@@ -1,0 +1,17 @@
+[package]
+name = "zte-stub-gen"
+description = "Writes the `zte` Python package's .pyi stubs from the built extension module."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+pyo3-introspection.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
