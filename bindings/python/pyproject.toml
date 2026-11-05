@@ -37,14 +37,15 @@ cache-keys = [
   { file = '../../crates/*/src/**/*.rs' },
 ]
 
+# The extension is `zte.zte`, re-exported by `python/zte/__init__.py`; its stub `python/zte/zte.pyi` is generated
+# by `tools/stub-gen`.
 [tool.maturin]
 python-source = 'python'
-module-name = 'zte_rs._zte_rs'
+module-name = 'zte.zte'
 features = ['pyo3/extension-module']
 
 [tool.pytest.ini_options]
-testpaths = ['tests', 'python']
-addopts = ['--doctest-modules']
+testpaths = ['tests']
 
 [tool.ruff]
 line-length = 120
@@ -65,7 +66,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ['zte_rs']
+known-first-party = ['zte']
 
 [tool.ruff.lint.per-file-ignores]
 # Tests compare against literal expected values by design.

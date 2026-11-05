@@ -1,6 +1,6 @@
 [package]
 name = "zte-py"
-description = "Python bindings for zte-rs (the `zte_rs` package), built with maturin."
+description = "Python bindings for zte-rs (the `zte` package), built with maturin."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,13 +8,14 @@ license.workspace = true
 authors.workspace = true
 
 [lib]
-name = "_zte_rs"
+name = "_zte"
 crate-type = ["cdylib"]
 
 [dependencies]
 zte.workspace = true
 blake3.workspace = true
-pyo3 = { workspace = true, features = ["extension-module"] }
+# `experimental-inspect` embeds every signature and docstring in the library, for `tools/stub-gen`.
+pyo3 = { workspace = true, features = ["extension-module", "experimental-inspect"] }
 serde_json.workspace = true
 
 [build-dependencies]

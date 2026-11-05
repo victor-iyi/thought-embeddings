@@ -35,6 +35,7 @@
 
 mod error;
 mod key;
+mod location;
 mod manifest;
 mod producer;
 mod store;
@@ -42,6 +43,7 @@ mod tier;
 
 pub use error::{BoxError, StoreError};
 pub use key::{Key, Recipe};
+pub use location::{STORE_ENV, WORKSPACE_MARKER, default_root, find_workspace};
 pub use manifest::{Determinism, FileEntry, Manifest};
 pub use producer::{LOCK_HASH, Producer};
 pub use store::{Artifact, GcOptions, GcReport, Outcome, Store, StoreStatus, Verification};

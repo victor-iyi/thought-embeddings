@@ -2,7 +2,7 @@
 
 Thought embeddings from EEG, built natively in Rust: a ground-up redesign of the Python
 [`zte`](https://github.com/victor-iyi/zte) research system on the ZuCo corpus, with a Rust API, a Python API
-(`zte_rs`) and one command-line tool (`zte-rs`).
+(`zte`) and one command-line tool (`zte-rs`).
 
 zte-rs is not a port. It keeps what the Python system validated, fixes what its measurements showed was wrong,
 reads the 63.80 GB corpus once into a content-addressed store, and judges every result against brain-free floors
@@ -29,7 +29,7 @@ that builds it:
 | `zte-lens` | 7 | Saliency, attention and latency read-outs |
 | `zte` | | The Rust API in one dependency: re-exports every crate and lists where each stands |
 | `zte-cli` | | The `zte-rs` binary |
-| `zte-py` | | The `zte_rs` Python package (maturin), in `bindings/python` |
+| `zte-py` | | The `zte` Python package (maturin), in `bindings/python` |
 
 The TPU engine (phase 8) is deferred.
 
@@ -42,7 +42,7 @@ for the Python package, [uv](https://docs.astral.sh/uv/).
 cargo build --release
 ./target/release/zte-rs --help
 ./target/release/zte-rs bench            # measure this machine; shows every crate's phase
-./target/release/zte-rs store status     # the store lives in res/store (override: --store or ZTE_STORE)
+./target/release/zte-rs store status     # res/store at the checkout root, from any folder (or --store, ZTE_STORE)
 
 scripts/check.sh                         # everything CI runs: fmt, clippy, tests, docs, Python package
 ```
@@ -52,8 +52,8 @@ The Python package:
 ```sh
 cd bindings/python
 uv sync                                  # builds the Rust extension with maturin
-uv run python -c "import zte_rs; print(zte_rs.crates())"
-uv run pytest
+uv run python -c "import zte; print(zte.crates())"
+uv run python -m pytest
 ```
 
 ## The store
@@ -75,9 +75,11 @@ training step) on the machine it runs on. Every zte-rs speed or memory claim is 
 machine:
 
 ```sh
-uv run --project ~/dev/zte python tools/baseline/profile_python.py --probe all --mat <results*.mat> \
+uv run --project ../zte python tools/baseline/profile_python.py --probe all --mat <results*.mat> \
   --out res/baseline/python_<machine>.json
 ```
+
+It finds the Python repository from `--zte-root`, else `ZTE_PYTHON_ROOT`, else a `zte` directory beside this checkout.
 
 ## Experiments
 

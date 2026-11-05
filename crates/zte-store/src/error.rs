@@ -70,6 +70,12 @@ pub enum StoreError {
   /// A pin name contained characters other than letters, digits, `-`, `_` and `.`.
   #[error("invalid pin name {0:?}: use letters, digits, '-', '_' and '.'")]
   InvalidPinName(String),
+  /// No store root was given, no zte-rs checkout was found, and no data directory is known.
+  #[error("no store root given: name one or set ZTE_STORE (no zte-rs checkout and no home or data directory found)")]
+  NoDefaultRoot,
+  /// `ZTE_STORE` held a relative path, which would name a different store in every directory.
+  #[error("ZTE_STORE must be an absolute path, not {0:?}")]
+  RelativeStoreEnv(PathBuf),
 }
 
 /// Attaches a path to an I/O error.

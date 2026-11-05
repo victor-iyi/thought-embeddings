@@ -14,9 +14,10 @@ use zte::store::{DirTier, Store};
 #[derive(Debug, Parser)]
 #[command(name = "zte-rs", version, about, arg_required_else_help = true)]
 struct Cli {
-  /// Root of the local content-addressed store.
-  #[arg(long, global = true, env = "ZTE_STORE", default_value = "res/store")]
-  store: PathBuf,
+  /// Root of the local content-addressed store [default: `$ZTE_STORE`, else `res/store` in the enclosing zte-rs
+  /// checkout, else `zte-rs/store` in the user's data directory].
+  #[arg(long, global = true)]
+  store: Option<PathBuf>,
 
   /// A directory used as the persistent remote tier (for example a mounted Google Drive folder).
   #[arg(long, global = true, env = "ZTE_STORE_REMOTE")]
@@ -56,7 +57,11 @@ enum Command {
 }
 
 fn open_store(cli: &Cli) -> anyhow::Result<Store> {
-  let store = Store::open(&cli.store)?;
+  let root = match &cli.store {
+    Some(root) => root.clone(),
+    None => zte::store::default_root()?,
+  };
+  let store = Store::open(root)?;
   Ok(match &cli.remote {
     Some(remote) => store.with_remote(DirTier::open(remote)?),
     None => store,

@@ -12,8 +12,11 @@ Two probes, each run on the machine whose numbers it reports:
 
 Run it inside the Python `zte` environment, so the measured code is the code that produced the published results:
 
-    uv run --project ~/dev/zte python tools/baseline/profile_python.py --probe all \\
-        --mat ~/dev/zte/res/data/zuco_extracted/<...>/resultsZAB_SR.mat --out res/baseline/python_m5.json
+    uv run --project ../zte python tools/baseline/profile_python.py --probe all \\
+        --mat ../zte/res/data/zuco_extracted/<...>/resultsZAB_SR.mat --out res/baseline/python_m5.json
+
+The Python repository is found from `--zte-root`, else `$ZTE_PYTHON_ROOT`, else a `zte` directory beside this
+checkout, so the command works from any folder on any machine that keeps that layout.
 
 Example:
     >>> lengths = synthetic_lengths(4, seed=0)
@@ -22,9 +25,14 @@ Example:
 
 """
 
+# This script runs inside the Python `zte` environment, not this checkout's: there `zte` is the Python repository
+# (not this repo's Rust-backed package) and `torch` is installed, so neither resolves here.
+# pyright: reportMissingImports=false
+
 import argparse
 import csv
 import json
+import os
 import platform
 import random
 import resource
@@ -38,10 +46,29 @@ from typing import Any, Literal, get_args
 type Device = Literal['auto', 'cpu', 'cuda', 'mps']
 type Probe = Literal['ingest', 'frontend', 'all']
 
-DEFAULT_ZTE_ROOT = Path('~/dev/zte').expanduser()
+ZTE_ROOT_ENV = 'ZTE_PYTHON_ROOT'
+CHECKOUT = Path(__file__).resolve().parents[2]
 FLAGSHIP_CONFIG = Path('experiments/flagship/zte_raw_aligned.yaml')
 ZAB_SR_WORDS = Path('res/_zstage/real/ZAB_SR_words.csv')
 N_CHANNELS = 105
+
+
+def default_zte_root() -> Path:
+    """Locates the Python `zte` repository without assuming a home-directory layout.
+
+    Returns:
+        Path: `$ZTE_PYTHON_ROOT` when set, else `zte` beside this checkout.
+
+    Example:
+        >>> os.environ.pop(ZTE_ROOT_ENV, None) and None
+        >>> default_zte_root() == CHECKOUT.parent / 'zte'
+        True
+
+    """
+    if value := os.environ.get(ZTE_ROOT_ENV):
+        return Path(value).expanduser()
+
+    return CHECKOUT.parent / 'zte'
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -53,7 +80,12 @@ def parse_arguments() -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--probe', choices=get_args(Probe.__value__), default='all', help='Which probe to run.')
-    parser.add_argument('--zte-root', type=Path, default=DEFAULT_ZTE_ROOT, help='The Python zte repository.')
+    parser.add_argument(
+        '--zte-root',
+        type=Path,
+        default=None,
+        help=f'The Python zte repository (default: ${ZTE_ROOT_ENV}, else zte beside this checkout).',
+    )
     parser.add_argument('--config', type=Path, default=None, help='Experiment YAML (default: the flagship).')
     parser.add_argument('--mat', type=Path, default=None, help='One results*.mat file for the ingest probe.')
     parser.add_argument('--lengths', type=Path, default=None, help='A *_words.csv giving real sentence lengths.')
@@ -63,7 +95,13 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument('--warmup', type=int, default=3, help='Untimed steps before timing.')
     parser.add_argument('--seed', type=int, default=42, help='Seed for the batch shape and contents.')
     parser.add_argument('--out', type=Path, default=None, help='Write the JSON report here.')
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.zte_root = (args.zte_root or default_zte_root()).expanduser()
+    # Only the frontend probe reads the repository; the ingest probe needs just `--mat`.
+    if args.probe != 'ingest' and not args.zte_root.is_dir():
+        parser.error(f'no Python zte repository at {args.zte_root}: pass --zte-root or set {ZTE_ROOT_ENV}')
+
+    return args
 
 
 def peak_rss_mib() -> float:
@@ -220,7 +258,7 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
 def main() -> None:
     """Runs the requested probes and prints (and optionally writes) the report."""
     args = parse_arguments()
-    zte_root = args.zte_root.expanduser()
+    zte_root: Path = args.zte_root
     report: dict[str, Any] = {
         'machine': {
             'platform': platform.platform(),

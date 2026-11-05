@@ -36,6 +36,15 @@ ENV/
 env.bak/
 venv.bak/
 
+# Python executables
+*.exe
+*.dll
+*.dylib
+*.egg-info
+*.so
+/bindings/python/build
+/bindings/python/dist
+
 # mypy
 .mypy_cache/
 .dmypy.json
