@@ -1,0 +1,16 @@
+[package]
+name = "zte-lens"
+description = "Lens: saliency, attention and latency read-outs for one reading"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+zte-store.workspace = true
+zte-nn.workspace = true
+zte-verdict.workspace = true
+
+[lints]
+workspace = true

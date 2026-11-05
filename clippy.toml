@@ -1,0 +1,2 @@
+# Proper nouns that appear in doc comments and are not code.
+doc-valid-idents = ["..", "CubeCL", "ROCm", "ZuCo", "BLAKE3", "PyO3", "InfoNCE", "StableHLO", "Qwen2", "Qwen2.5", "PJRT", "MAT", "LOSO", "fp64", "bf16", "N400"]

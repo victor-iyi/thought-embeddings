@@ -1,0 +1,25 @@
+[package]
+name = "zte-store"
+description = "Content-addressed artifact store: every expensive result is computed once and verified on read."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+blake3 = { workspace = true, features = ["mmap"] }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+blake3.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

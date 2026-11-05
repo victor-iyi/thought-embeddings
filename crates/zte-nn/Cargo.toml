@@ -1,0 +1,15 @@
+[package]
+name = "zte-nn"
+description = "Model definitions on Burn: the thought encoder, Qwen2.5 and Scribe's bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+zte-store.workspace = true
+zte-kernels.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+# Python outside the package (tools/): the same conventions as bindings/python/pyproject.toml.
+line-length = 120
+target-version = "py314"
+
+[format]
+quote-style = "single"
+skip-magic-trailing-comma = false
+
+[lint]
+select = [
+  # PyLint
+  "PL",
+  # PyFlakes
+  "F",
+  # Isort
+  "I",
+]

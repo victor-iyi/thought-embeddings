@@ -1,0 +1,16 @@
+[package]
+name = "zte-train"
+description = "Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+zte-store.workspace = true
+zte-data.workspace = true
+zte-nn.workspace = true
+
+[lints]
+workspace = true

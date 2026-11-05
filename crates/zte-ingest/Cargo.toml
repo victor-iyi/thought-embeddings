@@ -1,0 +1,14 @@
+[package]
+name = "zte-ingest"
+description = "Ranged fetch of the ZuCo zips and a streaming MAT v5 parser into the canonical store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+zte-store.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "zte-scribe"
+description = "Scribe, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+zte-store.workspace = true
+zte-nn.workspace = true
+zte-train.workspace = true
+zte-verdict.workspace = true
+
+[lints]
+workspace = true

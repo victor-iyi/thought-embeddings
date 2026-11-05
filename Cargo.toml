@@ -1,0 +1,78 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "bindings/python"]
+# `zte-py` (bindings/python) is an extension module: maturin builds it (see bindings/python/README.md), and
+# `cargo test` skips it (scripts/check.sh passes `--exclude zte-py`), so plain cargo needs no Python.
+default-members = [
+  "crates/zte-store",
+  "crates/zte-ingest",
+  "crates/zte-data",
+  "crates/zte-kernels",
+  "crates/zte-nn",
+  "crates/zte-train",
+  "crates/zte-scribe",
+  "crates/zte-verdict",
+  "crates/zte-lens",
+  "crates/zte",
+  "crates/zte-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+authors = ["Victor I. Afolabi <iyiola.afolabi@stu.mmu.ac.uk>"]
+description = "zte-rs: thought embeddings from EEG, built natively in Rust."
+
+[workspace.dependencies]
+# Internal crates.
+zte-store = { path = "crates/zte-store" }
+zte-ingest = { path = "crates/zte-ingest" }
+zte-data = { path = "crates/zte-data" }
+zte-kernels = { path = "crates/zte-kernels" }
+zte-nn = { path = "crates/zte-nn" }
+zte-train = { path = "crates/zte-train" }
+zte-scribe = { path = "crates/zte-scribe" }
+zte-verdict = { path = "crates/zte-verdict" }
+zte-lens = { path = "crates/zte-lens" }
+zte = { path = "crates/zte" }
+
+# External crates.
+anyhow = "1.0.104"
+blake3 = { version = "1.8.7", features = ["rayon"] }
+clap = { version = "4.6.7", features = ["derive", "env"] }
+pyo3 = "0.30.1"
+pyo3-build-config = "0.30.1"
+rayon = "1.12.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+toml = "1.2.0"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# The release default (`strip = "debuginfo"`) leaves the extension's LINKEDIT string pool misaligned with the
+# macOS 27 command-line tools, and dyld then refuses to load it. Executables are unaffected.
+[profile.release.package.zte-py]
+strip = "none"
+
+# Tests and benchmarks hash real buffers; keep them fast in debug builds.
+[profile.dev.package.blake3]
+opt-level = 3

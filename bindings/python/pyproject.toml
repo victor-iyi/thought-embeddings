@@ -1,0 +1,72 @@
+[build-system]
+requires = ['maturin>=1.9,<2']
+build-backend = 'maturin'
+
+[project]
+name = 'zte-rs'
+description = 'Thought embeddings from EEG, built natively in Rust: the Python API.'
+readme = 'README.md'
+requires-python = '>=3.14'
+license = { text = 'MIT' }
+authors = [{ name = 'Victor I. Afolabi', email = 'iyiola.afolabi@stu.mmu.ac.uk' }]
+keywords = ['eeg', 'zuco', 'bci', 'embeddings', 'rust']
+classifiers = [
+  'Programming Language :: Rust',
+  'Programming Language :: Python :: 3.14',
+  'Programming Language :: Python :: Free Threading',
+]
+dynamic = ['version']
+
+[dependency-groups]
+dev = [
+  'maturin>=1.9,<2',
+  'pytest>=9.0',
+  'ruff>=0.16',
+]
+
+[tool.uv]
+# Rebuild the extension when any Rust source or the lock changes, not only when this file does.
+cache-keys = [
+  { file = 'pyproject.toml' },
+  { file = 'Cargo.toml' },
+  { file = 'build.rs' },
+  { file = 'src/**/*.rs' },
+  { file = '../../Cargo.toml' },
+  { file = '../../Cargo.lock' },
+  { file = '../../crates/*/Cargo.toml' },
+  { file = '../../crates/*/src/**/*.rs' },
+]
+
+[tool.maturin]
+python-source = 'python'
+module-name = 'zte_rs._zte_rs'
+features = ['pyo3/extension-module']
+
+[tool.pytest.ini_options]
+testpaths = ['tests', 'python']
+addopts = ['--doctest-modules']
+
+[tool.ruff]
+line-length = 120
+target-version = 'py314'
+
+[tool.ruff.format]
+quote-style = 'single'
+skip-magic-trailing-comma = false
+
+[tool.ruff.lint]
+select = [
+  # PyLint
+  'PL',
+  # PyFlakes
+  'F',
+  # Isort
+  'I',
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ['zte_rs']
+
+[tool.ruff.lint.per-file-ignores]
+# Tests compare against literal expected values by design.
+'tests/*' = ['PLR2004']

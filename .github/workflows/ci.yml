@@ -1,0 +1,30 @@
+# Runs scripts/check.sh on Linux and on Apple silicon, so CI and a local run can never drift apart.
+# Nothing here publishes anything.
+#
+# GPU jobs (CUDA on Linux, Metal on a self-hosted Mac) join in phase 3, when the first GPU code exists;
+# GitHub-hosted runners have no GPU to test against.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the toolchain pinned in rust-toolchain.toml (recent rustup no longer does this on `rustup show`).
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.14'
+      - run: scripts/check.sh

@@ -1,0 +1,137 @@
+# The experiments zte-rs carries forward from the Python zte: 13 of its 80 configs, one new experiment (kutas)
+# and one study (wolpaw-anchors).
+#
+# Only recipes with the best measured results, or with untested potential the evidence points to, are rebuilt;
+# the other 67 are skipped (counts by reason at the bottom). Families are named after the BCI researcher whose
+# work they test; arms are named by what they change. Evidence is quoted from the Python repository's
+# `docs/RESULTS.md` and the dissertation records, on real ZuCo, with its basis. "Stale" means measured under the
+# mis-fitted length projection and not yet re-run. Nothing here has been run in zte-rs yet.
+#
+# The design document's "Experiments carried forward" table is the readable copy of this file.
+
+[[experiment]]
+name = "berger"
+honours = "Hans Berger, who recorded the first human EEG (1924)"
+legacy = ["ablation/exp17_base.yaml"]
+phase = 4
+change = "The base recipe: residual coding off, gallery cross-entropy off (both falsified in the exp16 sweep)"
+evidence = "Built on exp16_residual_off: held-out Top-1 0.0371, effective-rank ratio 0.289 (ZAB fold, seed 42; stale)"
+
+[[experiment]]
+name = "berger-sentence"
+honours = "Hans Berger"
+legacy = ["alignment/sentence/combined.yaml"]
+phase = 4
+change = "Contrastive term on the pooled sentence vector"
+evidence = "12-fold LOSO: subject probe 0.8091 -> 0.3546 at pooled effective rank 233.5 of 768 (best geometry)"
+
+[[experiment]]
+name = "berger-token"
+honours = "Hans Berger"
+legacy = ["alignment/token/combined.yaml"]
+phase = 4
+change = "Contrastive term on four fixed intra-word slices"
+evidence = "Rank percentile 0.9699 over 12 folds; inside the +-1 length band Top-1 0.0475 vs chance 0.0285, 10 of 12 folds p < 0.05"
+
+[[experiment]]
+name = "berger-swap"
+honours = "Hans Berger"
+legacy = ["alignment/sentence/hardneg.yaml"]
+phase = 5
+change = "Semantic swap-pair hard negatives at the sentence level"
+evidence = "Not yet measured; the owner's first priority for the next experiments"
+
+[[experiment]]
+name = "berger-vicreg"
+honours = "Hans Berger"
+legacy = ["ablation/exp17_sent_vicreg.yaml"]
+phase = 5
+change = "VICReg variance and covariance on sentence slices"
+evidence = "Config only, never run"
+
+[[experiment]]
+name = "berger-taskpure"
+honours = "Hans Berger"
+legacy = ["ablation/exp17_task_blocked.yaml"]
+phase = 5
+change = "Task-pure negatives (now the default; this arm measures them against mixed-task negatives)"
+evidence = "Config only; motivated by task-stimulus association Cramer V = 0.998"
+
+[[experiment]]
+name = "berger-legacy"
+honours = "Hans Berger"
+legacy = ["flagship/zte_raw_aligned.yaml"]
+phase = 4
+change = "The Python architecture (width 40, no stride, 350-sample window, no mask) on the new instrument"
+evidence = "Rank percentile 0.9672 (0.9635-0.9708), seed 41, ZAB fold; tied with every flagship"
+
+[[experiment]]
+name = "kutas"
+honours = "Marta Kutas, who discovered the N400 (1980)"
+legacy = []
+phase = 5
+change = "Onset-locked epochs cut from the continuous signal, so the N400 lies inside the epoch"
+evidence = "New; depends on the phase-1 probe finding continuous rawData with recoverable onsets"
+
+[[experiment]]
+name = "vidal-nr"
+honours = "Jacques Vidal, who named the brain-computer interface (1973)"
+legacy = ["parallax/parallax_nr.yaml"]
+phase = 5
+change = "Encoder trained on NR only; scored on NR, SR and TSR (the transfer matrix)"
+evidence = "NR -> SR, never-seen subject on never-seen sentences: rank percentile 0.9507 / 0.9647 / 0.9715 (seeds 42-44; stale)"
+
+[[experiment]]
+name = "vidal-sr"
+honours = "Jacques Vidal"
+legacy = ["parallax/parallax_sr.yaml"]
+phase = 5
+change = "Encoder trained on SR only; scored on NR, SR and TSR"
+evidence = "SR -> NR: rank percentile 0.9515 / 0.9577 / 0.9591 (seeds 42-44; stale)"
+
+[[experiment]]
+name = "lawhern-eegnet"
+honours = "Vernon Lawhern, first author of EEGNet (2018)"
+legacy = ["benchmark/eegnet_clip.yaml"]
+phase = 5
+change = "EEGNet frontend under the same objective and schedule (baseline)"
+evidence = "The paper's baseline arm; formal baselines were asked for in the supervisor's 4 Sept review"
+
+[[experiment]]
+name = "schirrmeister-deepconvnet"
+honours = "Robin Schirrmeister, first author of Deep ConvNet (2017)"
+legacy = ["benchmark/deepconvnet_clip.yaml"]
+phase = 5
+change = "Deep ConvNet frontend under the same objective and schedule (baseline)"
+evidence = "The paper's baseline arm"
+
+[[experiment]]
+name = "birbaumer"
+honours = "Niels Birbaumer, whose Thought Translation Device let locked-in patients spell (1999)"
+legacy = ["flagship/decode_zte_v2.yaml", "decoder/decode_v2_pmi.yaml"]
+phase = 6
+change = "Scribe: frozen encoder (trained on the same subject-and-stimulus split), PMI rescoring, eight controls"
+evidence = "Rescoring rank percentile 0.7244 unstratified (exp13); free generation a null (p = 0.96 and 0.19)"
+
+[[experiment]]
+name = "wolpaw-anchors"
+honours = "Jonathan Wolpaw, who set the field's measures of BCI performance"
+legacy = ["zte-calibrate (a study, not a YAML)"]
+phase = 5
+change = "Anchor-calibration curve: retrieval as a function of enrolled anchors"
+evidence = "50-anchor point -0.0043 / -0.0046; the owner's second priority"
+
+# The 67 skipped configs, by reason (they sum to 67).
+[skipped]
+archived_after_measurement = 17
+exp12_alignment_ablations_measured_noops = 4
+exp16_mechanism_ablations_falsified = 5
+zte_encoder_v3_collapse = 1
+lexical_unmeasured_superseded = 3
+word_level_and_per_task_level_variants = 10
+band_power_invariance_and_early_studies = 8
+exp17_align_train_becomes_enrollment_basis = 1
+decoder_ablations_and_variants = 14
+decoder_smoke_test = 1
+tied_flagships_superseded_by_berger = 2
+parallax_tsr_null_in_task = 1
