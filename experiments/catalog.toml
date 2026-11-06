@@ -1,137 +1,1007 @@
-# The experiments zte-rs carries forward from the Python zte: 13 of its 80 configs, one new experiment (kutas)
-# and one study (wolpaw-anchors).
+# The experiments zte-rs carries forward from the Python zte: 15 of its 81 configs, four new experiments (kutas,
+# blankertz-ema, nicolelis-ensemble, gratton) and one study (wolpaw-anchors), 18 entries in all.
 #
-# Only recipes with the best measured results, or with untested potential the evidence points to, are rebuilt;
-# the other 67 are skipped (counts by reason at the bottom). Families are named after the BCI researcher whose
-# work they test; arms are named by what they change. Evidence is quoted from the Python repository's
-# `docs/RESULTS.md` and the dissertation records, on real ZuCo, with its basis. "Stale" means measured under the
-# mis-fitted length projection and not yet re-run. Nothing here has been run in zte-rs yet.
+# Only recipes with the best measured results, or with untested potential the evidence points to, are rebuilt; the
+# other 66 configs are skipped (counts by reason at the bottom). Families are named after the BCI and EEG researcher
+# whose work they test; arms are named by what they change. The baseline is `berger-token`.
 #
-# The design document's "Experiments carried forward" table is the readable copy of this file.
+# Evidence is re-read from the Python run archive (Drive folder 1tPDT2wL1Z84k8wJpb8IaPJth50LONulB) and the Python
+# repository, and every number is cited by `[sources]` key plus table and row. Each evidence record carries its basis:
+# gallery and its size, queries, positives per query, the post-processing fit, chance, and the floor and verdict exactly
+# as the source prints them. A basis field the source does not print is listed in `unrecorded`, never guessed.
+# `test_selected` marks numbers whose checkpoint was chosen on the held-out reader (before Python commit ce76397);
+# `stale` marks numbers measured under the mis-fitted length projection; `verified = false` marks numbers that could
+# not be re-opened. Leak-free means `test_selected = false`. Nothing here has been run in zte-rs yet: Python verdicts
+# mix bases (a full-gallery floor beside a stratified score), and zte-rs Verdict recomputes every floor on one basis.
+#
+# This file is the source of truth for what is carried forward; the design document's "Experiments carried forward"
+# table is a summary written before the counts below were checked against the Python checkout, and may lag.
+
+# Python's experiment configs (`experiments/**/*.yaml` at commit ce76397): carried `legacy` plus `[skipped]` paths.
+python_configs = 81
+
+# The zte-rs default contrastive objective, shared by every arm unless an arm says otherwise. It is not an experiment:
+# per-anchor +-1 length masks are built into zte-rs from phase 4, so Python's suggested `luck-lengthband` arm is the
+# default here rather than a variant to compare.
+[default_objective]
+name = "luck"
+honours = "Steven J. Luck, whose ERP methodology made matched comparisons and confound control the norm in EEG"
+phase = 4
+change = "Per anchor, contrastive negatives come only from sentences within +-1 word of the positive's length, task-pure"
+rationale = "Length alone out-retrieves every Python encoder (see the floors in berger-token's evidence); training on the basis that is scored removes the free length route from the gradient"
+
+[sources.index_2026_10_20]
+drive_id = "1ivzbzfvnn7SDdWCwuTfwfyWZiO-h63E4"
+path = "2026-10-20/experiments/INDEX.md"
+note = "Leak-free round (Python commit ce76397, checkpoint chosen on a training reader); 44 runs, held-out Top-1 per run"
+
+[sources.index_2026_08_29]
+drive_id = "1ISFBCdBRj3ye3A86fFgoFOAn_ho8rHAh"
+path = "2026-08-29/experiments/INDEX.md"
+note = "Test-selected round: the held-out reader was also the validation reader"
+
+[sources.levels]
+drive_id = "1Z_ZdFh-k73Lt8ypvwfkgfDtludfb-psp"
+path = "2026-10-20/analysis/evidence_suite_trval/levels/levels.md"
+note = "Cross-level and length-stratified tables over 12 LOSO folds, seed 42; footer names commit ce76397e22bc50148b011a6461f92fda520158c5"
+
+[sources.loso_token]
+drive_id = "1rngTx2iw16TZKmiGLggxKYm7BM6TGZvp"
+path = "2026-10-20/analysis/evidence_suite_trval/loso/LOSO_token.md"
+
+[sources.loso_word]
+drive_id = "1djhsMifmiR_T1GCQ4HxNLbWM7XuC1brR"
+path = "2026-10-20/analysis/evidence_suite_trval/loso/LOSO_word.md"
+
+[sources.loso_sentence]
+drive_id = "1U3luQ3sTx1dYeMq1PHbCt9rFZWdBA170"
+path = "2026-10-20/analysis/evidence_suite_trval/loso/LOSO_sentence.md"
+
+[sources.parallax]
+drive_id = "12Lv67yGWmK5WL4Y2CW8W4P8A_IbAm0y_"
+path = "2026-10-20/analysis/evidence_suite_trval/transfer/PARALLAX.md"
+note = "Holdout ZAB, seed 42; rank percentile chance 0.5; post-processing fitted on non-holdout subjects of the eval task"
+
+[sources.calibration]
+drive_id = "1KONfZ7Iu2Akfr3U7M4w0kSYEYCSaxNaj"
+path = "2026-10-20/analysis/evidence_suite_trval/calibration/calibration.md"
+
+[sources.evidence_board]
+drive_id = "1VrdoRFkWdp8RxR9HpVCiTbpzy-wapP_-"
+path = "2026-10-20/analysis/evidence_suite_trval/board/evidence.md"
+note = "Provenance roots name align_sentence_combined_trval_loZAB_s42, the encoder the calibration rows were measured on"
+
+[sources.confound_audit]
+drive_id = "1o3X1PEWhWYI9UnaT_Mi_7UXy0faf4cH_"
+path = "2026-10-20/analysis/evidence_suite_trval/audit/confound_audit.md"
+
+[sources.python_results]
+repository = "zte"
+path = "docs/RESULTS.md"
+note = "The Python repository's results page; its parallax and exp16 tables are marked stale there (lines 130, 161)"
+
+[sources.python_demo_notebook]
+repository = "zte"
+path = "notebooks/zte_demo.ipynb"
+
+[sources.python_tbme_notebook]
+repository = "zte"
+path = "notebooks/zte_tbme.ipynb"
+note = "Not present in the local Python checkout; numbers quoted from it are unverified"
+
+[sources.catalog_v1]
+repository = "zte-rs"
+path = "experiments/catalog.toml at commit 49c0833"
+note = "The first catalogue; numbers it quoted without a re-openable source are carried as unverified"
 
 [[experiment]]
 name = "berger"
 honours = "Hans Berger, who recorded the first human EEG (1924)"
 legacy = ["ablation/exp17_base.yaml"]
 phase = 4
-change = "The base recipe: residual coding off, gallery cross-entropy off (both falsified in the exp16 sweep)"
-evidence = "Built on exp16_residual_off: held-out Top-1 0.0371, effective-rank ratio 0.289 (ZAB fold, seed 42; stale)"
+role = "skeleton"
+status = "unmeasured"
+change = "The objective skeleton every arm shares: residual coding off, gallery cross-entropy off (both falsified in the exp16 sweep)"
+rationale = "Not a comparand: exp17_base never ran on real ZuCo in any Drive round read, so it is unmeasured; its exp16 ancestor is stale and test-selected"
 
-[[experiment]]
-name = "berger-sentence"
-honours = "Hans Berger"
-legacy = ["alignment/sentence/combined.yaml"]
-phase = 4
-change = "Contrastive term on the pooled sentence vector"
-evidence = "12-fold LOSO: subject probe 0.8091 -> 0.3546 at pooled effective rank 233.5 of 768 (best geometry)"
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, exp16_residual_off (the arm exp17_base was built on)"
+value = 0.0371
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "word-count oracle, 53 hits of 700"
+floor_verdict = "below the 53-hit word-count oracle; should not be quoted as a comparand again"
+source = "python_results"
+locator = "exp16 table, row exp16_residual_off s42 (line 108); verdict lines 218-221"
+stale = true
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
 
 [[experiment]]
 name = "berger-token"
 honours = "Hans Berger"
 legacy = ["alignment/token/combined.yaml"]
 phase = 4
-change = "Contrastive term on four fixed intra-word slices"
-evidence = "Rank percentile 0.9699 over 12 folds; inside the +-1 length band Top-1 0.0475 vs chance 0.0285, 10 of 12 folds p < 0.05"
+role = "baseline"
+status = "measured"
+change = "Contrastive term on four fixed intra-word slices: the zte-rs baseline, trained and selected leak-free on seeds 42-44"
+rationale = "The only Python level that survives leak-free selection in every fold: 12/12 folds beat chance, 1/12 collapsed"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1 lift over chance, mean over folds"
+value = 0.0180
+spread = 0.0103
+gallery = "full, the other readers' readings of every sentence"
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed; 12/12 folds beat chance, 0 converged, 1 collapsed (ZDM)"
+source = "loso_token"
+locator = "summary bullets; per-fold table (ZDM row: COLLAPSE)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "queries", "positives"]
+note = "Range +0.0043 to +0.0329; fit is the levels.md post-processing column for the same runs. LOSO_*.md prints the lift and per-fold Top-1 only; chance is Top-1 minus lift. Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1"
+value = 0.0194
+hits = 163
+gallery = "full"
+gallery_size = 700
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0014
+floor = "oracle floor Top-1 0.1014 (total sub-word piece count); length floor rank pct 0.9525"
+floor_verdict = "NO -- below a brain-free floor"
+source = "levels"
+locator = "Cross-level retrieval table, row token (163, exp 12.0)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives"]
+note = "Mixed basis: the rank CI lower bound 0.9559 clears the 0.9525 length floor, so the NO is driven by Top-1 against the piece oracle; zte-rs recomputes both floors paired per query on one gallery. Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile"
+value = 0.9663
+spread = 0.0185
+interval = [0.9559, 0.9749]
+gallery = "full"
+gallery_size = 700
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.5
+floor = "length floor rank pct 0.9525 (oracle, tol 1)"
+floor_verdict = "NO -- below a brain-free floor"
+source = "levels"
+locator = "Cross-level retrieval table, row token"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives"]
+note = "Chance 0.5 is the closed-set rank-percentile chance PARALLAX.md states; levels.md does not print it. Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1"
+value = 0.0425
+hits = 357
+gallery = "length-stratified"
+gallery_size = 35
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0285
+floor = "oracle ceiling Top-1 0.9443 (ordered per-word piece profile)"
+floor_verdict = "NO -- below a brain-free floor"
+source = "levels"
+locator = "Length-stratified twin table, row token (357, exp 239.5; fold p 0.0034)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives"]
+note = "The strongest honest Python number: clears stratified chance (239.5 expected). evidence.md row granularity.token prints 357/8400 (p=0); gallery 35 is the size levels.md prints. Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile"
+value = 0.9256
+spread = 0.0110
+interval = [0.9198, 0.9313]
+gallery = "length-stratified"
+gallery_size = 35
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+floor = "0.9525 (length oracle (tol=1)), a full-gallery floor"
+floor_verdict = "below a brain-free floor"
+source = "evidence_board"
+locator = "The board, row 'Does the token-level encoder retrieve a held-out reader's sentence?'"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives", "chance"]
+note = "Mixed basis: a stratified score against a full-gallery floor. levels.md prints the same 0.9256 (fold p 0.064) with verdict 'NO -- below a brain-free floor'. Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, length-stratified, mean over folds"
+value = 0.0475
+spread = 0.0085
+gallery = "length-stratified"
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "unrecorded"
+chance = 0.0285
+floor = "length-only oracle at +-1 word, rank pct 0.9525"
+floor_verdict = "No level clears it; 10/12 folds p < 0.05"
+source = "python_results"
+locator = "Alignment-levels table, row token (line 174)"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Superseded by the leak-free 357/8400 above. Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, 12 folds"
+value = 0.9699
+gallery = "unrecorded"
+seeds = [42]
+folds = 12
+fit = "unrecorded"
+chance = 0.5
+floor = "unrecorded"
+floor_verdict = "unrecorded"
+source = "python_tbme_notebook"
+locator = "line 1974 (as quoted by the first catalogue)"
+stale = false
+test_selected = true
+verified = false
+unrecorded = ["gallery_size", "queries", "positives"]
+note = "The notebook is not in the local Python checkout, so this number could not be re-opened"
+
+[[experiment]]
+name = "berger-word"
+honours = "Hans Berger"
+legacy = ["alignment/word/combined.yaml"]
+phase = 4
+role = "arm"
+status = "measured"
+change = "Contrastive term on whole words: the second-best leak-free level, un-skipped as the baseline's nearest comparison"
+rationale = "Leak-free it beats every carried sentence-level arm: 11/12 folds above chance against 5/12 for sentence"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1 lift over chance, mean over folds"
+value = 0.0112
+spread = 0.0096
+gallery = "full, the other readers' readings of every sentence"
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed; 11/12 folds beat chance, 0 converged, 4 collapsed"
+source = "loso_word"
+locator = "summary bullets; per-fold table (ZDM, ZDN, ZKH, ZKW: COLLAPSE)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "queries", "positives"]
+note = "Range -0.0014 to +0.0271. LOSO_*.md prints the lift and per-fold Top-1 only; chance is Top-1 minus lift. Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile"
+value = 0.9510
+spread = 0.0279
+interval = [0.9358, 0.9654]
+gallery = "full"
+gallery_size = 700
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.5
+floor = "length floor rank pct 0.9525; oracle floor Top-1 0.1014 (total)"
+floor_verdict = "NO -- below a brain-free floor"
+source = "levels"
+locator = "Cross-level retrieval table, row word (Top-1 106, exp 12.0)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives"]
+note = "Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1"
+value = 0.0389
+hits = 327
+gallery = "length-stratified"
+gallery_size = 35
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0285
+floor = "oracle ceiling Top-1 0.9443"
+floor_verdict = "NO -- below a brain-free floor"
+source = "levels"
+locator = "Length-stratified twin table, row word (327, exp 239.5; fold p 0.0063)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives"]
+note = "evidence.md row granularity.word prints 327/8400 (p=2.93e-08), a query-level tail rather than the fold test. Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment]]
+name = "berger-sentence"
+honours = "Hans Berger"
+legacy = ["alignment/sentence/combined.yaml"]
+phase = 5
+role = "ablation"
+status = "measured"
+change = "Contrastive term on the pooled sentence vector; demoted to an ablation of the token baseline"
+rationale = "Leak-free it is a null: 11/12 folds collapse; its earlier positive numbers came from choosing the checkpoint on the test reader"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1 lift over chance, mean over folds"
+value = 0.0006
+spread = 0.0014
+gallery = "full, the other readers' readings of every sentence"
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed; 5/12 folds beat chance, 0 converged, 11 collapsed (ZJS partial)"
+source = "loso_sentence"
+locator = "summary bullets; per-fold table"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "queries", "positives"]
+note = "LOSO_*.md prints the lift and per-fold Top-1 only; chance is Top-1 minus lift. Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1"
+value = 0.0261
+hits = 219
+gallery = "length-stratified"
+gallery_size = 35
+queries = 8400
+seeds = [42]
+folds = 12
+fit = "train split"
+chance = 0.0285
+floor = "oracle ceiling Top-1 0.9443"
+floor_verdict = "NO -- below a brain-free floor"
+source = "levels"
+locator = "Length-stratified twin table, row sentence (219, exp 239.5; fold p 0.17); full-gallery row: rank 0.9215, Top-1 17"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["positives"]
+note = "Below stratified chance. evidence.md row granularity.sentence prints 219/8400 (p=0.917), a query-level tail. Gallery is levels.md's printed column, 1/chance in sentence-equivalents (zte cli/levels.py `_effective_gallery`); Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "probe"
+metric = "subject-probe accuracy (linear probe of reader identity), embedding vs raw features"
+value = 0.3546
+gallery = "not a retrieval metric"
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+floor = "raw-feature probe 0.8091; noise 0.0895"
+floor_verdict = "none printed"
+source = "python_demo_notebook"
+locator = "line 1198, 'subject probe (accuracy)'"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "queries", "positives", "chance"]
+note = "One ZAB fold, not 12-fold LOSO as the first catalogue said; its 'effective rank 233.5 of 768' is in no local document and is dropped"
 
 [[experiment]]
 name = "berger-swap"
 honours = "Hans Berger"
 legacy = ["alignment/sentence/hardneg.yaml"]
 phase = 5
-change = "Semantic swap-pair hard negatives at the sentence level"
-evidence = "Not yet measured; the owner's first priority for the next experiments"
+role = "arm"
+status = "measured"
+change = "Semantic swap-pair hard negatives, re-tested on the token baseline (Python measured them only at the sentence level)"
+rationale = "Leak-free at the sentence level it is a null, but that level collapses in 11/12 folds, so the negatives were never tested on an encoder that learns; the owner's first priority"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, align_sentence_hardneg_trval_loZAB_s42"
+value = 0.0
+hits = 0
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_10_20"
+locator = "row align_sentence_hardneg_trval_loZAB_s42 (eff-rank 0.185)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Chance 1/700 is the held-out chance LOSO_token.md implies for ZAB (Top-1 minus lift). Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, align_sentence_hardneg_loZAB_s42"
+value = 0.0271
+hits = 19
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_08_29"
+locator = "row align_sentence_hardneg_loZAB_s42 (eff-rank 0.299)"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
 
 [[experiment]]
 name = "berger-vicreg"
 honours = "Hans Berger"
 legacy = ["ablation/exp17_sent_vicreg.yaml"]
 phase = 5
+role = "arm"
+status = "unmeasured"
 change = "VICReg variance and covariance on sentence slices"
-evidence = "Config only, never run"
+rationale = "Config only, never run; collapse is the dominant leak-free failure (see berger-sentence)"
 
 [[experiment]]
 name = "berger-taskpure"
 honours = "Hans Berger"
 legacy = ["ablation/exp17_task_blocked.yaml"]
 phase = 5
+role = "ablation"
+status = "unmeasured"
 change = "Task-pure negatives (now the default; this arm measures them against mixed-task negatives)"
-evidence = "Config only; motivated by task-stimulus association Cramer V = 0.998"
+rationale = "Config only; motivated by the confound audit: no stimulus appears under two tasks, Cramer's V(task, stimulus) 0.998 over 160,804 words (confound_audit.md section 1)"
 
 [[experiment]]
 name = "berger-legacy"
 honours = "Hans Berger"
 legacy = ["flagship/zte_raw_aligned.yaml"]
 phase = 4
+role = "comparison"
+status = "measured"
 change = "The Python architecture (width 40, no stride, 350-sample window, no mask) on the new instrument"
-evidence = "Rank percentile 0.9672 (0.9635-0.9708), seed 41, ZAB fold; tied with every flagship"
+rationale = "Separates instrument from architecture: the same recipe, re-measured leak-free under zte-rs Verdict"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, zte_raw_aligned seed 41"
+value = 0.9672
+interval = [0.9635, 0.9708]
+hits = 9
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [41]
+folds = 1
+fit = "unrecorded"
+chance = 0.5
+floor = "none printed in this table"
+floor_verdict = "none printed; length-stratified rank pct 0.9271"
+source = "python_results"
+locator = "held-out board (2026-08-13), row flagship/zte_raw_aligned (seed 41) (line 14)"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Seed 42 gives 0.9670 with 8 hits (line 15): the Top-1 gap between seeds is one query. No leak-free counterpart exists. Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
 
 [[experiment]]
 name = "kutas"
 honours = "Marta Kutas, who discovered the N400 (1980)"
 legacy = []
 phase = 5
+role = "new"
+status = "new"
 change = "Onset-locked epochs cut from the continuous signal, so the N400 lies inside the epoch"
-evidence = "New; depends on the phase-1 probe finding continuous rawData with recoverable onsets"
+rationale = "Depends on word onsets being recoverable from results*.mat. Measured on all 36 parsed files (corpus index 9249981d7efc, L2 layout 1): only resultsZJS_NR.mat has misaligned segments, 611 at +1 against 2130 at 0 and 431 own, across 42 sentences; every other file is all 0 or own. Onsets hold except in those 42 ZJS NR sentences, whose treatment by the views is an open ledger item"
 
 [[experiment]]
 name = "vidal-nr"
 honours = "Jacques Vidal, who named the brain-computer interface (1973)"
 legacy = ["parallax/parallax_nr.yaml"]
 phase = 5
+role = "arm"
+status = "measured"
 change = "Encoder trained on NR only; scored on NR, SR and TSR (the transfer matrix)"
-evidence = "NR -> SR, never-seen subject on never-seen sentences: rank percentile 0.9507 / 0.9647 / 0.9715 (seeds 42-44; stale)"
+rationale = "Tests whether a code learnt on one task reaches never-seen stimuli; leak-free NR -> SR clears rank chance but scores 0 Top-1 hits"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, train NR -> eval SR (never-seen reader, never-seen stimuli)"
+value = 0.9241
+interval = [0.9166, 0.9315]
+hits = 0
+gallery = "SR task gallery, held-out reader ZAB"
+queries = 400
+seeds = [42]
+folds = 1
+fit = "non-holdout subjects of the eval task"
+chance = 0.5
+floor = "chance rank percentile 0.5"
+floor_verdict = "none printed for this cell; length-stratified 0.9227, Top-1 0/400 (p=1)"
+source = "parallax"
+locator = "Per-seed cells table, row NR / SR / 42"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "The printed chance Top-1 is the mean positives over gallery readings; PARALLAX.md says the percentile ranks the first of ~11 cross-subject readings of the true sentence"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, NR -> SR, seeds 42 / 43 / 44 (first of three)"
+value = 0.9507
+gallery = "SR task gallery, held-out reader ZAB"
+seeds = [42, 43, 44]
+folds = 1
+fit = "unrecorded"
+chance = 0.5
+floor = "none printed"
+floor_verdict = "none printed; length-stratified ~0.92-0.93"
+source = "python_results"
+locator = "parallax transfer matrix (2026-08-16/17), row NR -> SR (line 140): 0.9507 / 0.9647 / 0.9715"
+stale = true
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "queries", "positives"]
+note = "Marked stale at line 161 (length projection fitted in the wrong frame)"
 
 [[experiment]]
 name = "vidal-sr"
 honours = "Jacques Vidal"
 legacy = ["parallax/parallax_sr.yaml"]
 phase = 5
+role = "arm"
+status = "measured"
 change = "Encoder trained on SR only; scored on NR, SR and TSR"
-evidence = "SR -> NR: rank percentile 0.9515 / 0.9577 / 0.9591 (seeds 42-44; stale)"
+rationale = "Its SR -> TSR cell is the best leak-free novel cell and the only one evidence.md says may be quoted on its own"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, train SR -> eval TSR (never-seen reader, never-seen stimuli)"
+value = 0.9456
+interval = [0.9395, 0.9515]
+hits = 2
+gallery = "TSR task gallery, held-out reader ZAB"
+queries = 407
+seeds = [42]
+folds = 1
+fit = "non-holdout subjects of the eval task"
+chance = 0.5
+floor = "0.5000 (chance rank percentile)"
+floor_verdict = "clears its floor"
+source = "evidence_board"
+locator = "The board, row 'Is cross-subject retrieval semantics, or memorised passages?'; PARALLAX.md per-seed row SR / TSR / 42"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Clears chance only: no length floor is printed for this cell; length-stratified 0.9342; Top-1 2/407 (p=0.3) is below the 10 hits the board needs. The printed chance Top-1 is the mean positives over gallery readings; PARALLAX.md says the percentile ranks the first of ~11 cross-subject readings of the true sentence"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, train SR -> eval NR (never-seen reader, never-seen stimuli)"
+value = 0.9355
+interval = [0.9266, 0.9436]
+hits = 4
+gallery = "NR task gallery, held-out reader ZAB"
+queries = 300
+seeds = [42]
+folds = 1
+fit = "non-holdout subjects of the eval task"
+chance = 0.5
+floor = "chance rank percentile 0.5"
+floor_verdict = "none printed for this cell; length-stratified 0.9199, Top-1 4/300 (p=0.019)"
+source = "parallax"
+locator = "Per-seed cells table, row SR / NR / 42"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "The printed chance Top-1 is the mean positives over gallery readings; PARALLAX.md says the percentile ranks the first of ~11 cross-subject readings of the true sentence"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out rank percentile, SR -> NR, seeds 42 / 43 / 44 (first of three)"
+value = 0.9515
+gallery = "NR task gallery, held-out reader ZAB"
+seeds = [42, 43, 44]
+folds = 1
+fit = "unrecorded"
+chance = 0.5
+floor = "none printed"
+floor_verdict = "none printed"
+source = "python_results"
+locator = "parallax transfer matrix (2026-08-16/17), row SR -> NR (line 141): 0.9515 / 0.9577 / 0.9591"
+stale = true
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "queries", "positives"]
 
 [[experiment]]
 name = "lawhern-eegnet"
 honours = "Vernon Lawhern, first author of EEGNet (2018)"
 legacy = ["benchmark/eegnet_clip.yaml"]
 phase = 5
+role = "comparison"
+status = "measured"
 change = "EEGNet frontend under the same objective and schedule (baseline)"
-evidence = "The paper's baseline arm; formal baselines were asked for in the supervisor's 4 Sept review"
+rationale = "Formal baselines were asked for in the supervisor's 4 Sept review; leak-free it beats the sentence conformer at ZAB"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, benchmark_eegnet_clip_trval_loZAB_s42"
+value = 0.0100
+hits = 7
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_10_20"
+locator = "row benchmark_eegnet_clip_trval_loZAB_s42 (eff-rank 0.531)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, benchmark_eegnet_clip_loZAB_s42"
+value = 0.0057
+hits = 4
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_08_29"
+locator = "row benchmark_eegnet_clip_loZAB_s42 (eff-rank 0.557)"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
 
 [[experiment]]
 name = "schirrmeister-deepconvnet"
 honours = "Robin Schirrmeister, first author of Deep ConvNet (2017)"
 legacy = ["benchmark/deepconvnet_clip.yaml"]
 phase = 5
+role = "comparison"
+status = "measured"
 change = "Deep ConvNet frontend under the same objective and schedule (baseline)"
-evidence = "The paper's baseline arm"
+rationale = "The paper's baseline arm; leak-free it beats the sentence conformer at ZAB"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, benchmark_deepconvnet_clip_trval_loZAB_s42"
+value = 0.0129
+hits = 9
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_10_20"
+locator = "row benchmark_deepconvnet_clip_trval_loZAB_s42 (eff-rank 0.541)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, benchmark_deepconvnet_clip_loZAB_s42"
+value = 0.0171
+hits = 12
+gallery = "full, held-out reader ZAB"
+queries = 700
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.0014
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_08_29"
+locator = "row benchmark_deepconvnet_clip_loZAB_s42 (eff-rank 0.541)"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
 
 [[experiment]]
 name = "birbaumer"
 honours = "Niels Birbaumer, whose Thought Translation Device let locked-in patients spell (1999)"
-legacy = ["flagship/decode_zte_v2.yaml", "decoder/decode_v2_pmi.yaml"]
+legacy = [
+  "flagship/decode_zte_v2.yaml",
+  "decoder/decode_v2_pmi.yaml",
+  "parallax/parallax_nr_stimsplit.yaml",
+]
 phase = 6
-change = "Scribe: frozen encoder (trained on the same subject-and-stimulus split), PMI rescoring, eight controls"
-evidence = "Rescoring rank percentile 0.7244 unstratified (exp13); free generation a null (p = 0.96 and 0.19)"
+role = "decoder"
+status = "measured"
+change = "Scribe: frozen encoder trained on the decoder's own subject-and-stimulus split (parallax_nr_stimsplit), PMI rescoring, eight controls"
+rationale = "The rescoring signal is entirely length and free generation is a null; the 2026-10-23 decode_parallax_nr_stimenc artifacts (generation.json, capacity.json) are unread and unverified"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "decoder-rescoring rank percentile, exp13_decode_frozen_e5raw"
+value = 0.7244
+interval = [0.6835, 0.7654]
+gallery = "unstratified, held-out reader ZAB"
+queries = 105
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+chance = 0.5
+floor = "length-stratified rescoring 0.4349 (0.3743-0.4998)"
+floor_verdict = "the decoder's rescoring contribution is entirely length"
+source = "python_results"
+locator = "decoder table (2026-08-13), rows 'Decoder-rescoring rank percentile' and 'length-stratified' (lines 72-73)"
+stale = false
+test_selected = true
+verified = true
+unrecorded = ["gallery_size", "positives"]
+note = "Free-running generation vs its worst control -0.0117, permutation p = 0.96 (line 74); decode_v2 generation p = 0.19 (line 93)"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "held-out Top-1, parallax_nr_stimsplit_loZAB_s42 (the encoder free generation reads)"
+value = 0.0133
+gallery = "NR task, held-out reader ZAB, the decoder split's test sentences"
+seeds = [42]
+folds = 1
+fit = "unrecorded"
+floor = "none printed"
+floor_verdict = "none printed"
+source = "index_2026_10_20"
+locator = "row parallax_nr_stimsplit_loZAB_s42 (eff-rank 0.457)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size", "queries", "positives", "chance"]
+note = "INDEX.md prints 0.013333333333333334 and nothing of the basis; the decoder split holds 45 test sentences (the YAML's header), which does not fix the query count. Python scores a held-out reading against every other reader's readings and takes the first of its ~11 same-sentence positives (zte evaluation/audit/scoreboard.py `cross_subject_holdout_retrieval`)"
 
 [[experiment]]
 name = "wolpaw-anchors"
 honours = "Jonathan Wolpaw, who set the field's measures of BCI performance"
 legacy = ["zte-calibrate (a study, not a YAML)"]
 phase = 5
-change = "Anchor-calibration curve: retrieval as a function of enrolled anchors"
-evidence = "50-anchor point -0.0043 / -0.0046; the owner's second priority"
+role = "study"
+status = "measured"
+change = "Anchor-calibration curve: retrieval as a function of enrolled anchors, procrustes and ridge maps"
+rationale = "The owner's second priority; the only positive leak-free Python curve was measured on a collapsed encoder, so it must be re-run on the token baseline"
 
-# The 67 skipped configs, by reason (they sum to 67).
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "rank-percentile lift at 50 anchors, procrustes map, over the gallery-matched uncalibrated control"
+value = 0.0064
+interval = [0.0049, 0.0078]
+gallery = "length-stratified, anchors excluded from queries and gallery, reader ZAB"
+queries = 650
+positives = 11
+seeds = [42]
+folds = 1
+fit = "none (post-processing); the map is fitted on the anchors only"
+chance = 0.9176
+floor = "shuffled-anchor control 0.9153; uncalibrated 0.9176 (calibrated 0.9239)"
+floor_verdict = "lift at 50 anchors clears the gallery-matched control and the shuffled-anchor control"
+source = "calibration"
+locator = "procrustes table, row 50 anchors (n gallery 7150.0 as printed)"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size"]
+note = "Chance here is the gallery-matched uncalibrated score. The encoder is align_sentence_combined_trval_loZAB_s42 (evidence.md provenance), which collapsed (LOSO_sentence.md, ZAB row). evidence.md quotes +0.0069 against the n=0 row instead. n gallery 7150 as printed counts cohort readings (650 sentences x 11 readers) before the length restriction (zte evaluation/audit/calibration.py:202), so the stratified gallery is smaller and unprinted; positives 11 = 7150 / 650, the first hit scored"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "rank-percentile lift at 50 anchors, ridge map, over the gallery-matched uncalibrated control"
+value = -0.0016
+interval = [-0.0024, -0.0008]
+gallery = "length-stratified, anchors excluded from queries and gallery, reader ZAB"
+queries = 650
+positives = 11
+seeds = [42]
+folds = 1
+fit = "none (post-processing); the map is fitted on the anchors only"
+chance = 0.9176
+floor = "shuffled-anchor control 0.9140"
+floor_verdict = "no measurable lift from calibration at any anchor count (best was 200)"
+source = "calibration"
+locator = "ridge table, row 50 anchors"
+stale = false
+test_selected = false
+verified = true
+unrecorded = ["gallery_size"]
+note = "n gallery 7150 as printed counts cohort readings (650 sentences x 11 readers) before the length restriction (zte evaluation/audit/calibration.py:202), so the stratified gallery is smaller and unprinted; positives 11 = 7150 / 650, the first hit scored"
+
+[[experiment.evidence]]
+kind = "retrieval"
+metric = "anchor-calibration lift at 50 anchors"
+value = -0.0043
+gallery = "unrecorded"
+fit = "unrecorded"
+floor = "unrecorded"
+floor_verdict = "unrecorded"
+source = "catalog_v1"
+locator = "entry wolpaw-anchors, evidence '50-anchor point -0.0043 / -0.0046'"
+stale = false
+test_selected = true
+verified = false
+unrecorded = ["gallery_size", "queries", "positives", "chance"]
+note = "Not found in any re-opened document; superseded by the leak-free calibration.md rows above"
+
+[[experiment]]
+name = "blankertz-ema"
+honours = "Benjamin Blankertz (Berlin BCI), who made regularised, selection-robust classifiers standard in EEG decoding"
+legacy = []
+phase = 5
+role = "new"
+status = "new"
+change = "Exponential or stochastic weight averaging over a fixed epoch budget, set once by inner LOSO on training readers, instead of early-stopping checkpoint choice"
+rationale = "Leak-free, no fold of any level converged: sentence collapsed in 11/12, word 4/12, token 1/12 (LOSO_sentence.md, LOSO_word.md, LOSO_token.md); the test-selected numbers were the pre-collapse checkpoints the held-out reader picked"
+
+[[experiment]]
+name = "nicolelis-ensemble"
+honours = "Miguel Nicolelis, who showed that decoding from neuronal populations beats any single unit"
+legacy = []
+phase = 5
+role = "new"
+status = "new"
+change = "Score the held-out reader with the mean of L2-normalised embeddings from the three seeded token baselines, paired against each member on the same queries"
+rationale = "Single-seed Top-1 on ZuCo moves by single queries between seeds (see berger-legacy's evidence); the three seeds already run for the baseline's error bars are reused, so the only added cost is evaluation"
+
+[[experiment]]
+name = "gratton"
+honours = "Gabriele Gratton (Gratton, Coles and Donchin 1983), whose ocular-artifact correction is used across reading EEG"
+legacy = []
+phase = 5
+role = "new"
+status = "new"
+change = "Regress each reader's eye-tracking channels (rawET gaze x, y and pupil) out of the 105-channel EEG, fitted per reader on an Enrollment basis disjoint from scored queries; add a fixation-only brain-free reader as a same-basis floor"
+rationale = "ZuCo is free-viewing reading and the eyes track word length: |rho| with word_len is TRT 0.30, n_fixations 0.30, is_omitted 0.39 over 160,804 words (confound_audit.md section 3), so ocular artifacts may carry the length signal that beats every encoder"
+
+# The 66 skipped configs, by reason, as paths under the Python repository's `experiments/`. With the 15 carried
+# `legacy` configs they are every one of `python_configs`; tests/catalog.rs checks the lists against the Python
+# checkout when it is present.
 [skipped]
-archived_after_measurement = 17
-exp12_alignment_ablations_measured_noops = 4
-exp16_mechanism_ablations_falsified = 5
-zte_encoder_v3_collapse = 1
-lexical_unmeasured_superseded = 3
-word_level_and_per_task_level_variants = 10
-band_power_invariance_and_early_studies = 8
-exp17_align_train_becomes_enrollment_basis = 1
-decoder_ablations_and_variants = 14
-decoder_smoke_test = 1
-tied_flagships_superseded_by_berger = 2
-parallax_tsr_null_in_task = 1
+archived_after_measurement = [
+  "archive/clip_bge_meaning.yaml",
+  "archive/clip_e5_bandpower.yaml",
+  "archive/clip_e5_meaning.yaml",
+  "archive/clip_e5_meaning_raw_v2.yaml",
+  "archive/clip_mpnet_meaning.yaml",
+  "archive/clip_qwen_bandpower.yaml",
+  "archive/exp1_skipgram_rope_et.yaml",
+  "archive/exp2_masked_rope_eegonly.yaml",
+  "archive/exp3_cpc_rope_et.yaml",
+  "archive/exp4_skipgram_loso.yaml",
+  "archive/exp5_raw_conformer_masked.yaml",
+  "archive/exp6_skipgram_eegonly_invariant.yaml",
+  "archive/exp7_sota_geom_invariance.yaml",
+  "archive/study_all_levers.yaml",
+  "archive/study_anticone_off.yaml",
+  "archive/study_anticone_on.yaml",
+  "archive/zte_raw_aligned_wide.yaml",
+]
+exp12_alignment_ablations_measured_noops = [
+  "ablation/exp12_adapter_off.yaml",
+  "ablation/exp12_align_fit_train.yaml",
+  "ablation/exp12_align_off.yaml",
+  "ablation/exp12_orthogonality_off.yaml",
+]
+exp16_mechanism_ablations_falsified = [
+  "ablation/exp16_consensus_off.yaml",
+  "ablation/exp16_gallery_band_off.yaml",
+  "ablation/exp16_gallery_off.yaml",
+  "ablation/exp16_length_projection_off.yaml",
+  "ablation/exp16_residual_off.yaml",
+]
+zte_encoder_v3_collapse = ["flagship/zte_encoder_v3.yaml"]
+lexical_unmeasured_superseded = [
+  "ablation/exp14_lexical_off.yaml",
+  "ablation/exp14_lexical_reader_off.yaml",
+  "flagship/zte_lexical_raw.yaml",
+]
+word_level_and_per_task_level_variants = [
+  "alignment/sentence/nr.yaml",
+  "alignment/sentence/sr.yaml",
+  "alignment/sentence/tsr.yaml",
+  "alignment/token/nr.yaml",
+  "alignment/token/sr.yaml",
+  "alignment/token/tsr.yaml",
+  "alignment/word/nr.yaml",
+  "alignment/word/sr.yaml",
+  "alignment/word/tsr.yaml",
+]
+band_power_invariance_and_early_studies = [
+  "ablation/feature_bandpower_mlp.yaml",
+  "ablation/feature_invariance_off.yaml",
+  "ablation/feature_spatial_off.yaml",
+  "ablation/study_invariance_baseline_loso.yaml",
+  "ablation/study_invariance_full_loso.yaml",
+  "ablation/study_vicreg_off.yaml",
+  "ablation/study_vicreg_on.yaml",
+  "benchmark/baseline_skipgram_loso.yaml",
+]
+exp17_align_train_becomes_enrollment_basis = ["ablation/exp17_align_train.yaml"]
+decoder_ablations_and_variants = [
+  "decoder/decode_encoder_only.yaml",
+  "decoder/decode_frozen_aligned.yaml",
+  "decoder/decode_frozen_e5raw.yaml",
+  "decoder/decode_joint_e5raw.yaml",
+  "decoder/decode_nostage0_ablation.yaml",
+  "decoder/decode_parallax_nr.yaml",
+  "decoder/decode_parallax_nr_joint.yaml",
+  "decoder/decode_v2_bandpower.yaml",
+  "decoder/decode_v2_evidence_only.yaml",
+  "decoder/decode_v2_ladder_only.yaml",
+  "decoder/decode_v2_no_length_stage.yaml",
+  "decoder/decode_v2_pooled.yaml",
+  "decoder/decode_words_ablation.yaml",
+  "decoder/rebaseline_e5raw.yaml",
+]
+decoder_smoke_test = ["decoder/smoke/decode_tiny_mps.yaml"]
+tied_flagships_superseded_by_berger = ["flagship/clip_e5_meaning_raw.yaml", "flagship/clip_e5_raw.yaml"]
+parallax_tsr_null_in_task = ["parallax/parallax_tsr.yaml"]

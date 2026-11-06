@@ -16,20 +16,20 @@ by construction. The full design and plan live in the design document:
 baseline profiler. Every other crate exists, is wired into the CLI and the Python package, and reports the phase
 that builds it:
 
-| Crate | Phase | What it is for |
-| --- | --- | --- |
-| `zte-store` | 0 (built) | Content-addressed artifacts, verified reads, local and remote tiers, pins and GC |
-| `zte-ingest` | 1 | Ranged fetch of the ZuCo zips and a streaming MAT v5 parser into the canonical store |
-| `zte-data` | 2 | Views: epochs, masks, splits, fits and packed batches |
-| `zte-verdict` | 2 | Metrics that carry their basis, brain-free floors and statistics |
-| `zte-kernels` | 3 | Custom CubeCL kernels, only where a profile shows stock operations dominate |
-| `zte-nn` | 3 | Models on Burn: the thought encoder, Qwen2.5 and Scribe's bridge |
-| `zte-train` | 4 | The stratified sampler, runs keyed by recipe, the fold x seed x arm matrix |
-| `zte-scribe` | 6 | Scribe, the decoder, gated by eight controls |
-| `zte-lens` | 7 | Saliency, attention and latency read-outs |
-| `zte` | | The Rust API in one dependency: re-exports every crate and lists where each stands |
-| `zte-cli` | | The `zte-rs` binary |
-| `zte-py` | | The `zte` Python package (maturin), in `bindings/python` |
+| Crate         | Phase     | What it is for                                                                       |
+| ------------- | --------- | ------------------------------------------------------------------------------------ |
+| `zte-store`   | 0 (built) | Content-addressed artifacts, verified reads, local and remote tiers, pins and GC     |
+| `zte-ingest`  | 1         | Ranged fetch of the ZuCo zips and a streaming MAT v5 parser into the canonical store |
+| `zte-data`    | 2         | Views: epochs, masks, splits, fits and packed batches                                |
+| `zte-verdict` | 2         | Metrics that carry their basis, brain-free floors and statistics                     |
+| `zte-kernels` | 3         | Custom CubeCL kernels, only where a profile shows stock operations dominate          |
+| `zte-nn`      | 3         | Models on Burn: the thought encoder, Qwen2.5 and Scribe's bridge                     |
+| `zte-train`   | 4         | The stratified sampler, runs keyed by recipe, the fold x seed x arm matrix           |
+| `zte-scribe`  | 6         | Scribe, the decoder, gated by eight controls                                         |
+| `zte-lens`    | 7         | Saliency, attention and latency read-outs                                            |
+| `zte`         |           | The Rust API in one dependency: re-exports every crate and lists where each stands   |
+| `zte-cli`     |           | The `zte-rs` binary                                                                  |
+| `zte-py`      |           | The `zte` Python package (maturin), in `bindings/python`                             |
 
 The TPU engine (phase 8) is deferred.
 
@@ -83,10 +83,11 @@ It finds the Python repository from `--zte-root`, else `ZTE_PYTHON_ROOT`, else a
 
 ## Experiments
 
-`experiments/catalog.toml` lists 14 experiments, named after BCI researchers (`berger`, `vidal`, `lawhern`,
-`schirrmeister`, `birbaumer`, `wolpaw`, `kutas`). Twelve are built on the 13 Python configs carried forward;
-`kutas` is new, and `wolpaw-anchors` is a study rather than a config. The catalogue also accounts for the 67 configs
-skipped.
+`experiments/catalog.toml` lists 18 entries, named after BCI and EEG researchers (`berger`, `vidal`, `lawhern`,
+`schirrmeister`, `birbaumer`, `wolpaw`, `kutas`, `blankertz`, `nicolelis`, `gratton`). Thirteen are built on the 15
+Python configs carried forward (of 81); `kutas`, `blankertz-ema`, `nicolelis-ensemble` and `gratton` are new, and
+`wolpaw-anchors` is a study rather than a config. The catalogue lists each of the other 66 configs under the reason it
+is skipped.
 
 ## Licence
 
