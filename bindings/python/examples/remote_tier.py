@@ -22,7 +22,9 @@ def run(scratch: Path) -> None:
         scratch (Path): An empty directory to hold both stores and the remote.
 
     """
+    # A remote tier is a mount that must already exist; here it is a fresh directory.
     remote = scratch / 'remote'
+    remote.mkdir(parents=True, exist_ok=True)
     laptop = Store(scratch / 'laptop', remote)
     cloud = Store(scratch / 'cloud', remote)
 

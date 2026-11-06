@@ -20,7 +20,8 @@ cargo fmt --all -- --check
 echo '==> clippy'
 cargo clippy --workspace --all-targets -- -D warnings
 echo '==> tests'
-# zte-py is an extension module; its tests run under pytest below, against the maturin build.
+# zte-py is an extension module: its tests run under pytest below, against the maturin build. It holds no Rust unit
+# tests (its pure logic lives in the zte crates), so the workspace builds once, under one feature set.
 cargo test --workspace --exclude zte-py
 echo '==> docs'
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --quiet
@@ -38,7 +39,16 @@ echo '==> python package (build, stubs, ruff, pytest)'
   uv run cargo run --quiet --package zte-stub-gen -- --check
   uv run ruff format --check . ../../tools
   uv run ruff check . ../../tools
+  # Docstring sections against the signatures: `Args:` and `Returns:` carry the annotated types.
+  uv run pydoclint --quiet . ../../tools
   # `python -m` avoids console-script shebangs: they keep the path a venv was built at, so a moved checkout breaks them.
+  uv run python -m pytest -q
+)
+
+echo '==> parity oracle (pytest; ruff runs above, over tools/)'
+(
+  cd tools/parity
+  uv sync --quiet --locked
   uv run python -m pytest -q
 )
 

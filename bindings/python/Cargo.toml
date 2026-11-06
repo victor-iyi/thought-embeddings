@@ -17,6 +17,7 @@ blake3.workspace = true
 # `experimental-inspect` embeds every signature and docstring in the library, for `tools/stub-gen`.
 pyo3 = { workspace = true, features = ["extension-module", "experimental-inspect"] }
 serde_json.workspace = true
+tracing.workspace = true
 
 [build-dependencies]
 pyo3-build-config.workspace = true

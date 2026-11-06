@@ -8,7 +8,10 @@ description = 'Thought embeddings from EEG, built natively in Rust: the Python A
 readme = 'README.md'
 requires-python = '>=3.14'
 license = { text = 'MIT' }
-authors = [{ name = 'Victor I. Afolabi', email = 'iyiola.afolabi@stu.mmu.ac.uk' }]
+authors = [
+  { name = 'Victor I. Afolabi', email = 'iyiola.afolabi@stu.mmu.ac.uk' },
+  { name = 'Victor I. Afolabi', email = 'javafolabi@gmail.com' },
+]
 keywords = ['eeg', 'zuco', 'bci', 'embeddings', 'rust']
 classifiers = [
   'Programming Language :: Rust',
@@ -16,16 +19,19 @@ classifiers = [
   'Programming Language :: Python :: Free Threading',
 ]
 dynamic = ['version']
+dependencies = [
+  'numpy>=2.5.4',
+]
 
 [dependency-groups]
 dev = [
   'maturin>=1.9,<2',
+  'pydoclint>=0.12',
   'pytest>=9.0',
-  'ruff>=0.16',
+  'ruff>=0.17.4',
 ]
 
 [tool.uv]
-# Rebuild the extension when any Rust source or the lock changes, not only when this file does.
 cache-keys = [
   { file = 'pyproject.toml' },
   { file = 'Cargo.toml' },
@@ -33,12 +39,38 @@ cache-keys = [
   { file = 'src/**/*.rs' },
   { file = '../../Cargo.toml' },
   { file = '../../Cargo.lock' },
-  { file = '../../crates/*/Cargo.toml' },
-  { file = '../../crates/*/src/**/*.rs' },
+  { file = '../../crates/zte/Cargo.toml' },
+  { file = '../../crates/zte/build.rs' },
+  { file = '../../crates/zte/src/**/*.rs' },
+  { file = '../../crates/zte-store/Cargo.toml' },
+  { file = '../../crates/zte-store/build.rs' },
+  { file = '../../crates/zte-store/src/**/*.rs' },
+  { file = '../../crates/zte-ingest/Cargo.toml' },
+  { file = '../../crates/zte-ingest/build.rs' },
+  { file = '../../crates/zte-ingest/src/**/*.rs' },
+  { file = '../../crates/zte-data/Cargo.toml' },
+  { file = '../../crates/zte-data/build.rs' },
+  { file = '../../crates/zte-data/src/**/*.rs' },
+  { file = '../../crates/zte-kernels/Cargo.toml' },
+  { file = '../../crates/zte-kernels/build.rs' },
+  { file = '../../crates/zte-kernels/src/**/*.rs' },
+  { file = '../../crates/zte-nn/Cargo.toml' },
+  { file = '../../crates/zte-nn/build.rs' },
+  { file = '../../crates/zte-nn/src/**/*.rs' },
+  { file = '../../crates/zte-train/Cargo.toml' },
+  { file = '../../crates/zte-train/build.rs' },
+  { file = '../../crates/zte-train/src/**/*.rs' },
+  { file = '../../crates/zte-scribe/Cargo.toml' },
+  { file = '../../crates/zte-scribe/build.rs' },
+  { file = '../../crates/zte-scribe/src/**/*.rs' },
+  { file = '../../crates/zte-verdict/Cargo.toml' },
+  { file = '../../crates/zte-verdict/build.rs' },
+  { file = '../../crates/zte-verdict/src/**/*.rs' },
+  { file = '../../crates/zte-lens/Cargo.toml' },
+  { file = '../../crates/zte-lens/build.rs' },
+  { file = '../../crates/zte-lens/src/**/*.rs' },
 ]
 
-# The extension is `zte.zte`, re-exported by `python/zte/__init__.py`; its stub `python/zte/zte.pyi` is generated
-# by `tools/stub-gen`.
 [tool.maturin]
 python-source = 'python'
 module-name = 'zte.zte'
@@ -46,6 +78,20 @@ features = ['pyo3/extension-module']
 
 [tool.pytest.ini_options]
 testpaths = ['tests']
+
+# Google-style docstrings whose `Args:` and `Returns:` types match the signature, for every Python file in the
+# checkout (scripts/check.sh runs it over this package and `tools/`). `Raises:` is not checked: most errors come
+# from the native module, which a body-only check cannot see.
+[tool.pydoclint]
+style = 'google'
+arg-type-hints-in-docstring = true
+arg-type-hints-in-signature = true
+check-return-types = true
+skip-checking-short-docstrings = true
+skip-checking-raises = true
+allow-init-docstring = true
+check-class-attributes = false
+exclude = '\.git|\.venv|__pycache__|target'
 
 [tool.ruff]
 line-length = 120
@@ -63,6 +109,9 @@ select = [
   'F',
   # Isort
   'I',
+  # Docstrings: the summary on the opening quotes, and a summary-only docstring on one line.
+  'D200',
+  'D212',
 ]
 
 [tool.ruff.lint.isort]

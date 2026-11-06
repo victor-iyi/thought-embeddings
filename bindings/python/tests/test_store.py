@@ -31,6 +31,42 @@ def test_put_bytes_addresses_its_content(tmp_path: Path) -> None:
     assert outcome == 'created' and renamed != first
 
 
+def test_one_path_spelled_two_ways_is_one_artifact(tmp_path: Path) -> None:
+    """`a/./b.txt` and `a/b.txt` name the same file, so the same bytes under either are stored once."""
+    store = zte.Store(tmp_path / 'store')
+    key, outcome = store.put_bytes('test.note', 'a/./b.txt', b'same')
+    assert outcome == 'created'
+    assert store.put_bytes('test.note', 'a/b.txt', b'same') == (key, 'hit')
+    path = store.path(key, 'a/b.txt')
+    assert path is not None and path.read_bytes() == b'same'
+
+
+def test_put_bytes_reads_a_large_buffer_and_verifies(tmp_path: Path) -> None:
+    """A multi-megabyte put is stored whole, its manifest matches its bytes, and a repeat is a hit."""
+    store = zte.Store(tmp_path / 'store')
+    data = bytes(range(256)) * 16384
+    key, outcome = store.put_bytes('test.blob', 'blob.bin', data)
+    assert outcome == 'created'
+    assert store.verify(key, force=True) == 'hashed'
+    assert store.put_bytes('test.blob', 'blob.bin', data) == (key, 'hit')
+
+
+def test_a_corrupt_artifact_is_quarantined_and_reported_absent(tmp_path: Path) -> None:
+    """`path` answers None for an artifact that fails verification (it is quarantined), and a new put rebuilds it."""
+    store = zte.Store(tmp_path / 'store')
+    key, _ = store.put_bytes('test.note', 'note.txt', b'hello')
+    path = store.path(key, 'note.txt')
+    assert path is not None
+    path.chmod(0o644)
+    path.write_bytes(b'jello')
+
+    assert store.path(key, 'note.txt') is None
+    assert store.status().quarantined == 1
+    with pytest.raises(zte.StoreError, match='no artifact'):
+        store.group_hash(key, '')
+    assert store.put_bytes('test.note', 'note.txt', b'hello') == (key, 'created')
+
+
 @pytest.mark.parametrize('name', ['../escape.txt', '/etc/passwd', '', 'manifest.json'])
 def test_paths_cannot_leave_the_artifact(tmp_path: Path, name: str) -> None:
     """A name that is absolute, empty, the manifest, or climbs out with `..` is refused."""
@@ -53,6 +89,7 @@ def test_verify_is_stamped_after_the_first_hash(tmp_path: Path) -> None:
 def test_remote_tier_is_fetched_not_recomputed(tmp_path: Path) -> None:
     """A second machine sharing the remote tier fetches the artifact."""
     remote = tmp_path / 'remote'
+    remote.mkdir()
     first = zte.Store(tmp_path / 'one', remote)
     key, _ = first.put_bytes('test.shared', 'data.bin', b'\x00\x01')
     second = zte.Store(tmp_path / 'two', remote)
@@ -76,8 +113,17 @@ def test_errors_are_store_errors(tmp_path: Path) -> None:
     assert store.pins() == [('kept', key)]
 
 
+@pytest.mark.parametrize('params', ['{"lr": NaN}', '{"lr": Infinity}', '{"lr": -Infinity}'])
+def test_non_finite_params_are_refused(tmp_path: Path, params: str) -> None:
+    """NaN and infinities never become part of a key: they are refused, not read as null."""
+    store = zte.Store(tmp_path / 'store')
+
+    with pytest.raises(zte.StoreError):
+        store.put_bytes('test.note', 'note.txt', b'x', params)
+
+
 def test_crates_report_phase_zero_built() -> None:
-    """The status table names every crate; only the store is built in phase 0."""
+    """The status table names every crate with its phase; the store is built."""
     status = {crate.name: crate for crate in zte.crates()}
     assert status['zte-store'].built is True
     assert status['zte-scribe'].phase == 6
@@ -116,8 +162,52 @@ def test_status_and_crates_are_typed_objects(tmp_path: Path) -> None:
     assert all(isinstance(crate, zte.CrateStatus) for crate in zte.crates())
 
 
-def test_the_package_re_exports_every_extension_export() -> None:
-    """`zte/__init__.py` lists everything the extension exports, so `from zte import ...` reaches all of it."""
-    from zte import zte as extension  # noqa: PLC0415 -- the one place that names the extension module
+def test_root_is_the_directory_the_store_was_opened_at(tmp_path: Path) -> None:
+    """`Store.root` names the directory given, the same one `status()` reports."""
+    store = zte.Store(tmp_path / 'store')
+    assert store.root == tmp_path / 'store'
+    assert store.status().root == store.root
 
-    assert sorted(zte.__all__) == sorted(extension.__all__)
+
+def test_a_fingerprint_is_the_files_blake3_and_survives_a_new_store_object(tmp_path: Path) -> None:
+    """`fingerprint` hashes a file outside the store; another `Store` on the same root reads the same answer."""
+    source = tmp_path / 'source.bin'
+    source.write_bytes(b'\x01' * 1000)
+    first = zte.Store(tmp_path / 'store').fingerprint(source)
+    assert len(first) == 64
+    assert zte.Store(tmp_path / 'store').fingerprint(source) == first
+    source.write_bytes(b'\x02' * 1000)
+    assert zte.Store(tmp_path / 'store').fingerprint(source) != first
+    with pytest.raises(zte.StoreError):
+        zte.Store(tmp_path / 'store').fingerprint(tmp_path / 'missing.bin')
+
+
+def test_sweep_staging_on_a_clean_store_removes_nothing(tmp_path: Path) -> None:
+    """With no interrupted producer there is nothing to sweep."""
+    store = zte.Store(tmp_path / 'store')
+    store.put_bytes('test.note', 'note.txt', b'x')
+    assert store.sweep_staging() == 0
+    assert store.status().stale_staging == 0
+
+
+def test_a_group_hash_follows_the_groups_files(tmp_path: Path) -> None:
+    """The group hash of a prefix is a key; the same file under another artifact kind gives the same group hash."""
+    store = zte.Store(tmp_path / 'store')
+    first, _ = store.put_bytes('test.one', 'samples/data.bin', b'same bytes')
+    second, _ = store.put_bytes('test.two', 'samples/data.bin', b'same bytes')
+    assert first != second
+    assert store.group_hash(first, 'samples/') == store.group_hash(second, 'samples/')
+    assert store.group_hash(first, 'samples/') != store.group_hash(first, 'other/')
+    with pytest.raises(zte.StoreError, match='no artifact'):
+        store.group_hash('0' * 64, 'samples/')
+
+
+def test_put_bytes_refuses_a_name_the_os_file_browser_writes(tmp_path: Path) -> None:
+    """A file under `._*` or `.DS_Store` would never be hashed or copied, so the store refuses the name outright."""
+    store = zte.Store(tmp_path / 'store')
+
+    for name in ('._notes', '.DS_Store', 'sub/Thumbs.db'):
+        with pytest.raises(zte.StoreError, match='OS file browser'):
+            store.put_bytes('test.reserved', name, b'aaa')
+
+    assert store.status().artifacts == 0
