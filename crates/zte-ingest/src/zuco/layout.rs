@@ -1,0 +1,304 @@
+//! The on-disk layout of one file's L2 artifact: file names, table columns and the codes stored in them.
+//!
+//! Every table is an NPY file (little-endian, C order) that `numpy.load(path, mmap_mode='r')` opens on its own;
+//! `fields/schema.json` repeats the column names below so a reader needs no Rust.
+
+use serde::Serialize;
+
+/// Version of this layout; part of every L2 recipe, so a change re-parses instead of misreading.
+pub const LAYOUT_VERSION: u32 = 1;
+
+/// The variable every ZuCo `results*.mat` file holds: a `1 x N` struct array, one element per sentence.
+pub const VARIABLE: &str = "sentenceData";
+
+/// EEG channels: rows of a `rawData` or `rawEEG` matrix.
+pub const EEG_CHANNELS: usize = 105;
+
+/// Eye-tracking channels of a `rawET` matrix: time (ms), gaze x, gaze y, pupil.
+pub const ET_CHANNELS: usize = 4;
+
+/// The pattern of a sentence's EEG matrix (`105 x T` single).
+pub const RAW_DATA: &str = "sentenceData.rawData";
+
+/// The pattern of one fixation's EEG segment (`105 x T` single inside the word's `rawEEG` cell).
+pub const RAW_EEG: &str = "sentenceData.word.rawEEG{}";
+
+/// The pattern of one fixation's eye-tracking segment (`4 x T` single inside the word's `rawET` cell).
+pub const RAW_ET: &str = "sentenceData.word.rawET{}";
+
+/// The pattern whose struct elements are words.
+pub const WORD: &str = "sentenceData.word";
+
+/// Sentence EEG, `(rows, 105)` f32: every `105 x T` single `rawData`, time-major, in sentence order.
+pub const EEG: &str = "samples/eeg.npy";
+
+/// Segment EEG not held in a sentence buffer, `(rows, 105)` f32: own segments and the tails of prefix slices.
+pub const EEG_OWN: &str = "samples/eeg_own.npy";
+
+/// Eye tracking, `(rows, 4)` f32: every `4 x T` single `rawET` segment, time-major, in file order.
+pub const ET: &str = "samples/et.npy";
+
+/// One row per sentence, `(sentences, 3)` u64: see [`sentence`].
+pub const SENTENCES: &str = "index/sentences.npy";
+
+/// One row per fixation slot (sentence, word, cell index), `(segments, 15)` i64: see [`segment`].
+pub const SEGMENTS: &str = "index/segments.npy";
+
+/// One row per value of the whole tree in file (depth-first) order, `(values, 8)` u32: see [`node`].
+pub const FIELDS_INDEX: &str = "fields/fields_index.npy";
+
+/// The small codes of every value, `(values, 5)` u8, row for row with [`FIELDS_INDEX`]: see [`kind`].
+pub const FIELDS_KINDS: &str = "fields/fields_kinds.npy";
+
+/// Every value's dimensions, concatenated, `(n,)` u32; a value's dims are `dims[start..start + ndims]`.
+pub const FIELDS_DIMS: &str = "fields/dims.npy";
+
+/// Byte ranges of the unique value blocks inside the decompressed [`FIELDS_BLOB`], `(blocks, 2)` u64: offset, length.
+pub const FIELDS_BLOCKS: &str = "fields/blocks.npy";
+
+/// Unique value blocks (identical bytes stored once), one zstd frame.
+pub const FIELDS_BLOB: &str = "fields/fields.zst";
+
+/// The registry: path patterns, struct field sets, class and storage counts, column names.
+pub const SCHEMA: &str = "fields/schema.json";
+
+/// Deterministic counts: values by presence, NaNs, segments by kind and alignment, text, dedup bytes.
+pub const REPORT: &str = "report.json";
+
+/// The column groups, each with its own group hash for early cutoff.
+pub const GROUPS: [&str; 3] = ["samples/", "index/", "fields/"];
+
+/// Marks an absent reference in u32 columns.
+pub const NO_REF: u32 = u32::MAX;
+
+/// Marks an absent reference or offset in the i64 segment table.
+pub const NONE: i64 = -1;
+
+/// The alignment of a segment whose bytes are in no sentence buffer.
+pub const ALIGNMENT_NONE: i64 = i64::MIN;
+
+/// Columns of [`SENTENCES`].
+pub mod sentence {
+  /// First row of the sentence's EEG in [`EEG`](super::EEG).
+  pub const EEG_START: usize = 0;
+  /// Rows (samples) of the sentence's EEG; 0 without one.
+  pub const ROWS: usize = 1;
+  /// 1 if `rawData` is a `105 x T` single matrix held in [`EEG`](super::EEG), else 0 (it is a generic value).
+  pub const HAS_RAW: usize = 2;
+  /// Number of columns.
+  pub const WIDTH: usize = 3;
+  /// Column names, in order.
+  pub const NAMES: [&str; WIDTH] = ["eeg_start", "rows", "has_raw"];
+}
+
+/// Columns of [`SEGMENTS`].
+pub mod segment {
+  /// Sentence index.
+  pub const SENTENCE: usize = 0;
+  /// Word index inside the sentence's `word` struct array.
+  pub const WORD: usize = 1;
+  /// Index inside the word's `rawEEG` / `rawET` cell.
+  pub const CELL: usize = 2;
+  /// [`SegmentKind`](super::SegmentKind) code of the EEG segment.
+  pub const KIND: usize = 3;
+  /// The sentence whose buffer holds the segment's first rows, or `NONE`.
+  pub const BUFFER: usize = 4;
+  /// First row in [`EEG`](super::EEG), or `NONE`.
+  pub const START: usize = 5;
+  /// Rows read from [`EEG`](super::EEG).
+  pub const ROWS_IN: usize = 6;
+  /// First row in [`EEG_OWN`](super::EEG_OWN), or `NONE`.
+  pub const OWN_START: usize = 7;
+  /// Rows read from [`EEG_OWN`](super::EEG_OWN).
+  pub const OWN_ROWS: usize = 8;
+  /// `BUFFER - SENTENCE` (-1, 0 or +1) for a slice or prefix slice, else `ALIGNMENT_NONE`.
+  pub const ALIGNMENT: usize = 9;
+  /// [`EtKind`](super::EtKind) code of the eye-tracking segment.
+  pub const ET_KIND: usize = 10;
+  /// First row in [`ET`](super::ET), or `NONE`.
+  pub const ET_START: usize = 11;
+  /// Rows in [`ET`](super::ET).
+  pub const ET_ROWS: usize = 12;
+  /// Row of the EEG cell element in the fields index, or `NONE`.
+  pub const EEG_NODE: usize = 13;
+  /// Row of the eye-tracking cell element in the fields index, or `NONE`.
+  pub const ET_NODE: usize = 14;
+  /// Number of columns.
+  pub const WIDTH: usize = 15;
+  /// Column names, in order.
+  pub const NAMES: [&str; WIDTH] = [
+    "sentence",
+    "word",
+    "cell",
+    "kind",
+    "buffer",
+    "start",
+    "rows_in",
+    "own_start",
+    "own_rows",
+    "alignment",
+    "et_kind",
+    "et_start",
+    "et_rows",
+    "eeg_node",
+    "et_node",
+  ];
+}
+
+/// Columns of [`FIELDS_INDEX`].
+pub mod node {
+  /// Path pattern id (`schema.json` `paths`).
+  pub const PATH: usize = 0;
+  /// Row of the enclosing struct or cell value, or `NO_REF` for the root.
+  pub const PARENT: usize = 1;
+  /// Sentence index (top-level element), or `NO_REF` for the root.
+  pub const SENTENCE: usize = 2;
+  /// The value's position in its parent: the struct element index for a field value, the cell index for a cell item.
+  pub const ELEMENT: usize = 3;
+  /// First entry of the value's dims in [`FIELDS_DIMS`](super::FIELDS_DIMS).
+  pub const DIMS_START: usize = 4;
+  /// Number of dims; 0 only for a zero-byte `[]`.
+  pub const NDIMS: usize = 5;
+  /// What [`Source`](super::Source) points at: block id, sentence index or segment row; `NO_REF` for none.
+  pub const REF: usize = 6;
+  /// Field set id for a struct, imaginary block id for a complex array, else `NO_REF`.
+  pub const AUX: usize = 7;
+  /// Number of columns.
+  pub const WIDTH: usize = 8;
+  /// Column names, in order.
+  pub const NAMES: [&str; WIDTH] = [
+    "path",
+    "parent",
+    "sentence",
+    "element",
+    "dims_start",
+    "ndims",
+    "ref",
+    "aux",
+  ];
+}
+
+/// Columns of [`FIELDS_KINDS`].
+pub mod kind {
+  /// MATLAB class code (1 cell, 2 struct, 4 char, 6..15 numeric), or 0 for a zero-byte `[]`.
+  pub const CLASS: usize = 0;
+  /// Flag bits: [`LOGICAL`] and [`COMPLEX`].
+  pub const FLAGS: usize = 1;
+  /// Storage type code of the data as it was on disk (`miUINT8` = 2 ...), or 0.
+  pub const STORAGE: usize = 2;
+  /// Storage type code of the imaginary part, or 0.
+  pub const IMAG_STORAGE: usize = 3;
+  /// [`Source`](super::Source) code.
+  pub const SOURCE: usize = 4;
+  /// Number of columns.
+  pub const WIDTH: usize = 5;
+  /// Column names, in order.
+  pub const NAMES: [&str; WIDTH] = ["class", "flags", "storage", "imag_storage", "source"];
+  /// The array is `logical` (its class code is `uint8`'s).
+  pub const LOGICAL: u8 = 1;
+  /// The array has an imaginary part.
+  pub const COMPLEX: u8 = 2;
+}
+
+/// Where a value's data lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum Source {
+  /// No data: a container, a zero-byte `[]` or a value with zero elements.
+  None = 0,
+  /// A block of [`FIELDS_BLOB`]: numeric data in the class's type (little-endian), logical as `u8` 0/1, char as
+  /// UTF-16 code units (`u16`).
+  Block = 1,
+  /// The sentence's rows in [`EEG`].
+  Sentence = 2,
+  /// An EEG segment, described by a row of [`SEGMENTS`].
+  Segment = 3,
+  /// An eye-tracking segment, described by a row of [`SEGMENTS`].
+  Et = 4,
+}
+
+impl Source {
+  /// Every source, in code order.
+  pub const ALL: [Self; 5] = [Self::None, Self::Block, Self::Sentence, Self::Segment, Self::Et];
+
+  /// The source with this code.
+  #[must_use]
+  pub fn from_code(code: u8) -> Option<Self> {
+    Self::ALL.get(usize::from(code)).copied()
+  }
+}
+
+/// How an EEG segment's samples are stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum SegmentKind {
+  /// The slot has no `rawEEG` element (only `rawET`).
+  Absent = 0,
+  /// Every row is a contiguous run of one sentence buffer, verified bit for bit.
+  Slice = 1,
+  /// The first rows end a sentence buffer (verified); the rest are in [`EEG_OWN`].
+  PrefixSlice = 2,
+  /// Every row is in [`EEG_OWN`].
+  Own = 3,
+  /// Not a `105 x T` single matrix (a `1 x 1` double NaN placeholder, say): stored as a generic value.
+  Other = 4,
+}
+
+impl SegmentKind {
+  /// Every kind, in code order.
+  pub const ALL: [Self; 5] = [Self::Absent, Self::Slice, Self::PrefixSlice, Self::Own, Self::Other];
+
+  /// The kind with this code.
+  #[must_use]
+  pub fn from_code(code: i64) -> Option<Self> {
+    usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
+  }
+
+  /// The name used in reports.
+  #[must_use]
+  pub const fn name(self) -> &'static str {
+    match self {
+      Self::Absent => "absent",
+      Self::Slice => "slice",
+      Self::PrefixSlice => "prefix_slice",
+      Self::Own => "own",
+      Self::Other => "other",
+    }
+  }
+}
+
+/// How an eye-tracking segment is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum EtKind {
+  /// The slot has no `rawET` element.
+  Absent = 0,
+  /// A `4 x T` single matrix held in [`ET`].
+  Samples = 1,
+  /// Anything else: stored as a generic value.
+  Other = 2,
+}
+
+impl EtKind {
+  /// Every kind, in code order.
+  pub const ALL: [Self; 3] = [Self::Absent, Self::Samples, Self::Other];
+
+  /// The kind with this code.
+  #[must_use]
+  pub fn from_code(code: i64) -> Option<Self> {
+    usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
+  }
+
+  /// The name used in reports.
+  #[must_use]
+  pub const fn name(self) -> &'static str {
+    match self {
+      Self::Absent => "absent",
+      Self::Samples => "samples",
+      Self::Other => "other",
+    }
+  }
+}

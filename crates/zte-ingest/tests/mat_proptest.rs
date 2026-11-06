@@ -1,0 +1,42 @@
+//! Any value the writer can encode reads back bit for bit, in every layout, whole or streamed.
+
+#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+
+mod common;
+mod strategies;
+
+use common::{open, round_trip};
+use proptest::prelude::*;
+use strategies::value;
+use zte_ingest::mat::testing::{WriteOptions, write_mat};
+use zte_ingest::mat::{ByteOrder, Value};
+
+fn layout() -> impl Strategy<Value = WriteOptions> {
+  (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(big, compress, small_elements)| WriteOptions {
+    order: if big { ByteOrder::Big } else { ByteOrder::Little },
+    compress,
+    small_elements,
+  })
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+  #[test]
+  fn any_value_reads_back_exactly_as_written(value in value(), options in layout()) {
+    prop_assert_eq!(round_trip(&value, options), value);
+  }
+
+  #[test]
+  fn streamed_struct_elements_equal_the_whole_struct(value in value(), options in layout()) {
+    if let Value::Struct(whole) = &value {
+      let bytes = write_mat(&[("s", &value)], options).unwrap();
+      let mut file = open(bytes).unwrap();
+      let reader = file.next_variable().unwrap().unwrap().into_struct_array().unwrap();
+      prop_assert_eq!(reader.fields(), &whole.fields[..]);
+      let streamed: Vec<Vec<Value>> = reader.map(|e| e.unwrap().into_values()).collect();
+      let expected: Vec<Vec<Value>> = whole.elements().map(<[Value]>::to_vec).collect();
+      prop_assert_eq!(streamed, expected);
+    }
+  }
+}

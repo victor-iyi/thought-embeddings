@@ -1,14 +1,33 @@
 [package]
 name = "zte-ingest"
-description = "Ranged fetch of the ZuCo zips and a streaming MAT v5 parser into the canonical store"
+description = "A streaming MAT v5 parser that reads the ZuCo corpus into the canonical store, losslessly and once"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Exposes `mat::testing`, a MAT v5 writer used to build edge-case files for tests.
+testing = []
+
 [dependencies]
+blake3.workspace = true
+bytemuck.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-indicatif.workspace = true
 zte-store.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+# The crate's own tests use the writer behind the `testing` feature.
+zte-ingest = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
