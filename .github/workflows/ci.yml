@@ -20,11 +20,12 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Installs the toolchain pinned in rust-toolchain.toml (recent rustup no longer does this on `rustup show`).
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - uses: astral-sh/setup-uv@v6
+      # setup-uv publishes no moving major tag, so the release is named in full.
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: '3.14'
       - run: scripts/check.sh

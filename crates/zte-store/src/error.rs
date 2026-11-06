@@ -64,6 +64,13 @@ pub enum StoreError {
   /// A file path was absolute, empty, or tried to leave its artifact (`..`).
   #[error("invalid artifact path {0:?}: use a relative path without '..'")]
   InvalidPath(String),
+  /// A file name the operating system's file browser writes (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`); the
+  /// store ignores those names in a published artifact, so it never lets a producer use one.
+  #[error("artifact path {0:?} uses a name the OS file browser writes (.DS_Store, ._*, Thumbs.db, desktop.ini)")]
+  ReservedPath(String),
+  /// Garbage collection could not read every manifest or pin, so it cannot tell what is reachable.
+  #[error("garbage collection refused: {0}; run `zte-rs store verify` or fix the pin, then try again")]
+  GcRefused(String),
   /// No pin of this name exists.
   #[error("no pin named {0:?}")]
   PinNotFound(String),
@@ -76,6 +83,36 @@ pub enum StoreError {
   /// `ZTE_STORE` held a relative path, which would name a different store in every directory.
   #[error("ZTE_STORE must be an absolute path, not {0:?}")]
   RelativeStoreEnv(PathBuf),
+  /// A remote tier was named by a relative path, which would name a different place in every directory.
+  #[error("the remote tier must be an absolute path, not {0:?}")]
+  RelativeRemote(PathBuf),
+  /// A remote tier's root does not exist (an unmounted drive, say); it is never created on local disk.
+  #[error("the remote tier {0} does not exist or is not a directory: mount it, or create it first")]
+  RemoteMissing(PathBuf),
+  /// Work was cancelled through a [`Cancel`](crate::Cancel); nothing was published.
+  #[error("cancelled")]
+  Cancelled,
+  /// A producer supplied a file entry that does not match what it left in staging.
+  #[error("producer for {key} supplied a wrong entry for {path:?}: {reason}")]
+  Prehashed {
+    /// The artifact being produced.
+    key: Key,
+    /// The entry's path, relative to the artifact.
+    path: String,
+    /// What did not match.
+    reason: &'static str,
+  },
+  /// An NPY file is malformed, or is not of the requested type.
+  #[error("NPY file {path}: {reason}")]
+  Npy {
+    /// The file.
+    path: PathBuf,
+    /// What is wrong with it.
+    reason: String,
+  },
+  /// A source file changed while it was being fingerprinted.
+  #[error("source {0} changed while it was being hashed")]
+  SourceChanged(PathBuf),
 }
 
 /// Attaches a path to an I/O error.

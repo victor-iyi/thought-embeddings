@@ -11,13 +11,13 @@ pub const STORE_ENV: &str = "ZTE_STORE";
 /// A file only the zte-rs repository has, relative to its root; finding it locates the repository.
 pub const WORKSPACE_MARKER: &str = "experiments/catalog.toml";
 
-/// The store root to use when none is given: `$ZTE_STORE`, else `res/store` in the zte-rs checkout enclosing the
-/// current directory or the running executable, else `zte-rs/store` in the user's data directory.
+// Order: `$ZTE_STORE`, else `res/store` in the zte-rs checkout enclosing the current directory or the running
+// executable, else `zte-rs/store` in the user's data directory.
+/// The store root to use when none is given.
 ///
 /// # Errors
 ///
-/// Fails when `$ZTE_STORE` is relative, when the current directory cannot be read, or when no checkout is found and
-/// no data directory is known.
+/// `$ZTE_STORE` is relative, the current directory is unreadable, or there is no checkout and no data directory.
 pub fn default_root() -> Result<PathBuf, StoreError> {
   if let Some(root) = env::var_os(STORE_ENV)
     .filter(|value| !value.is_empty())

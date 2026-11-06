@@ -8,42 +8,72 @@ use crate::key::Key;
 use crate::manifest::{MANIFEST, Manifest, safe_path};
 use crate::store::unique_name;
 
+// A tier is never trusted: everything fetched from it is verified against its manifest before the local store accepts
+// it, so a torn or concurrent write on the remote side can cost a re-fetch but never a wrong result.
 /// A place artifacts can be fetched from and published to.
-///
-/// A tier is never trusted: everything fetched from it is verified against its manifest before the local store
-/// accepts it, so a torn or concurrent write on the remote side can cost a re-fetch but never a wrong result.
 pub trait Tier: Send + Sync {
   /// A human-readable description, for status output.
   fn describe(&self) -> String;
 
   /// Whether the tier holds a complete copy (manifest present) of `key`.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the tier cannot be read.
   fn has(&self, key: &Key) -> Result<bool, StoreError>;
 
   /// The tier's manifest for `key`, if it holds a complete copy.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] or [`StoreError::Json`] if the manifest cannot be read, and [`StoreError::Corrupt`] if it
+  /// does not describe `key`.
   fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError>;
 
   /// Copies the artifact's files and manifest into the empty directory `dest`. Returns `false` if the tier does not
   /// hold the artifact.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if a file cannot be copied into `dest`.
   fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError>;
 
   /// Publishes a verified local artifact. Does nothing if the tier already holds a complete copy.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] or [`StoreError::Json`] if the upload cannot be written or renamed into place.
   fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError>;
 }
 
+// Uploads go to a temporary name with the manifest written last, then are renamed into place. On filesystems where
+// rename is not atomic (Drive's FUSE mount among them) a reader can still meet a partial copy; it fails verification
+// and is fetched again, so correctness never rests on the rename.
 /// A tier backed by a directory: a mounted Google Drive folder, a network share or a second disk.
-///
-/// Uploads go to a temporary name with the manifest written last, then are renamed into place. On filesystems where
-/// rename is not atomic (Drive's FUSE mount among them) a reader can still meet a partial copy; it fails
-/// verification and is fetched again, so correctness never rests on the rename.
 #[derive(Debug, Clone)]
 pub struct DirTier {
   root: PathBuf,
 }
 
 impl DirTier {
-  /// Opens (and creates if needed) a directory tier.
+  // An unmounted Drive path silently created on local disk would take every upload with the machine, so the root
+  // must already exist; only `objects/` and `tmp/` are created beneath it.
+  /// Opens a directory tier rooted at an absolute, existing directory.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::RelativeRemote`] if `root` is relative, [`StoreError::RemoteMissing`] if it is not an existing
+  /// directory, and [`StoreError::Io`] if `objects/` or `tmp/` cannot be created under it.
   pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
     let root = root.into();
+    if root.is_relative() {
+      return Err(StoreError::RelativeRemote(root));
+    }
+
+    if !root.is_dir() {
+      return Err(StoreError::RemoteMissing(root));
+    }
+
     for sub in ["objects", "tmp"] {
       let path = root.join(sub);
       fs::create_dir_all(&path).map_err(io(&path))?;

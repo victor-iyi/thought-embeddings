@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{BoxError, StoreError, io, json};
 use crate::key::{Key, Recipe};
-use crate::manifest::{self, Determinism, FORMAT, MANIFEST, Manifest, safe_path};
+use crate::manifest::{self, Determinism, FORMAT, FileEntry, MANIFEST, Manifest, safe_path};
+use crate::npy::Npy;
+use crate::sources::{Identity, SOURCES};
 use crate::tier::Tier;
 
 /// How an artifact was obtained.
@@ -55,8 +57,21 @@ impl Artifact {
   }
 
   /// Absolute path of one of the artifact's files. Fails for a path that is absolute or leaves the artifact.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::InvalidPath`] or [`StoreError::ReservedPath`] if `relative` may not name an artifact file.
   pub fn path(&self, relative: &str) -> Result<PathBuf, StoreError> {
     Ok(self.dir.join(safe_path(relative)?))
+  }
+
+  /// Maps one of the artifact's NPY files; the store never rewrites a published file, so the map stays valid.
+  ///
+  /// # Errors
+  ///
+  /// As [`Artifact::path`] and [`Npy::open`].
+  pub fn npy(&self, relative: &str) -> Result<Npy, StoreError> {
+    Npy::open(self.path(relative)?)
   }
 }
 
@@ -65,8 +80,10 @@ impl Artifact {
 pub struct StoreStatus {
   /// The store's root directory.
   pub root: PathBuf,
-  /// Number of published artifacts.
+  /// Number of published artifacts whose manifest reads.
   pub artifacts: usize,
+  /// Published artifacts whose manifest does not parse; `zte-rs store verify` quarantines them.
+  pub unreadable: usize,
   /// Total bytes of their files.
   pub bytes: u64,
   /// Number of pins.
@@ -139,11 +156,12 @@ struct Stamp {
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A name no other staging directory, in this or any other process, will use.
+/// A name no other staging directory, in this or any other process, will use. It starts with the full key, so a sweep
+/// can take that key's lock before removing it.
 pub(crate) fn unique_name(key: &Key) -> String {
   let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
   let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-  format!("{}-{}-{nanos}-{count}", &key.to_hex()[..16], std::process::id())
+  format!("{key}-{}-{nanos}-{count}", std::process::id())
 }
 
 fn now_unix_ms() -> u64 {
@@ -153,30 +171,73 @@ fn now_unix_ms() -> u64 {
   u64::try_from(millis).unwrap_or(u64::MAX)
 }
 
+/// The key a staging or quarantine entry is named after: the first 64 characters of its name, when they are one.
+fn entry_key(name: &str) -> Option<Key> {
+  name.get(..64).and_then(|hex| hex.parse().ok())
+}
+
+/// Whether `path` was last modified at least `age` ago; `false` when that cannot be read or lies in the future.
+fn is_older(path: &Path, age: Duration) -> bool {
+  fs::symlink_metadata(path)
+    .and_then(|meta| meta.modified())
+    .ok()
+    .and_then(|time| time.elapsed().ok())
+    .is_some_and(|elapsed| elapsed >= age)
+}
+
 fn file_stamp(relative: &str, path: &Path) -> Result<FileStamp, StoreError> {
-  let meta = fs::metadata(path).map_err(io(path))?;
-  let mtime_ns = meta
-    .modified()
-    .map_err(io(path))?
-    .duration_since(UNIX_EPOCH)
-    .map_or(0, |d| d.as_nanos());
-  #[cfg(unix)]
-  let (ctime_ns, inode) = {
-    use std::os::unix::fs::MetadataExt;
-    (
-      i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
-      meta.ino(),
-    )
-  };
-  #[cfg(not(unix))]
-  let (ctime_ns, inode) = (0, 0);
+  let identity = Identity::of(&fs::metadata(path).map_err(io(path))?);
   Ok(FileStamp {
     path: relative.to_owned(),
-    bytes: meta.len(),
-    mtime_ns,
-    ctime_ns,
-    inode,
+    bytes: identity.bytes,
+    mtime_ns: identity.mtime_ns,
+    ctime_ns: identity.ctime_ns,
+    inode: identity.inode,
   })
+}
+
+/// Merges the entries a producer hashed while writing with hashes of every other file in staging.
+fn collect_files(key: Key, staging: &Path, supplied: Vec<FileEntry>) -> Result<Vec<FileEntry>, StoreError> {
+  let wrong = |path: &str, reason| StoreError::Prehashed {
+    key,
+    path: path.to_owned(),
+    reason,
+  };
+  let mut known = std::collections::BTreeMap::new();
+  for entry in supplied {
+    let path = entry.path.clone();
+    if known.insert(path.clone(), entry).is_some() {
+      return Err(wrong(&path, "supplied twice"));
+    }
+  }
+  let listed = manifest::list_staging_files(staging)?;
+  for path in &listed {
+    safe_path(path)?;
+  }
+  // Durable before the manifest names them, so a stamp written after a power loss never vouches for lost blocks.
+  manifest::sync_files(staging, &listed)?;
+  let mut files = Vec::with_capacity(listed.len());
+  let mut unhashed = Vec::new();
+  for path in listed {
+    match known.remove(&path) {
+      Some(entry) => {
+        // A stat, not a hash: the producer hashed these bytes as it wrote them.
+        let on_disk = staging.join(safe_path(&path)?);
+        let bytes = fs::metadata(&on_disk).map_err(io(&on_disk))?.len();
+        if bytes != entry.bytes {
+          return Err(wrong(&path, "its size differs from the file in staging"));
+        }
+        files.push(entry);
+      }
+      None => unhashed.push(path),
+    }
+  }
+  if let Some(path) = known.keys().next() {
+    return Err(wrong(path, "no such file in staging"));
+  }
+  files.extend(manifest::hash_files(staging, &unhashed)?);
+  files.sort_by(|a, b| a.path.cmp(&b.path));
+  Ok(files)
 }
 
 /// A staging directory that removes itself unless it was renamed into place.
@@ -200,12 +261,12 @@ impl std::ops::Deref for Staging {
 /// The local, content-addressed store.
 ///
 /// Layout under the root: `objects/<2 hex>/<key>/` (files + `manifest.json`), `tmp/` (staging), `locks/`, `pins/`,
-/// `stamps/` (verification stamps) and `quarantine/` (artifacts that failed verification).
+/// `stamps/` (verification stamps), `quarantine/` (artifacts that failed verification) and `sources/` (local-only
+/// fingerprints of source files, see [`Store::fingerprint`]).
 #[derive(Clone)]
 pub struct Store {
   root: PathBuf,
   remote: Option<Arc<dyn Tier>>,
-  lock_poll: Duration,
 }
 
 impl std::fmt::Debug for Store {
@@ -226,17 +287,17 @@ struct KeyLock {
 
 impl Store {
   /// Opens (and creates if needed) a store rooted at `root`.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the store's directories cannot be created.
   pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
     let root = root.into();
-    for sub in ["objects", "tmp", "locks", "pins", "stamps", "quarantine"] {
+    for sub in ["objects", "tmp", "locks", "pins", "stamps", "quarantine", SOURCES] {
       let path = root.join(sub);
       fs::create_dir_all(&path).map_err(io(&path))?;
     }
-    Ok(Self {
-      root,
-      remote: None,
-      lock_poll: Duration::from_millis(50),
-    })
+    Ok(Self { root, remote: None })
   }
 
   /// Adds a remote tier: misses are fetched from it, and new artifacts are published to it.
@@ -267,27 +328,57 @@ impl Store {
   }
 
   /// Returns the artifact for `key`, from the local store or else the remote tier, verified.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the store or the remote tier cannot be read, and [`StoreError::Nondeterministic`] if a
+  /// fetched copy disagrees with the one held locally. An artifact that fails verification is quarantined and reported
+  /// absent, not as an error.
   pub fn get(&self, key: &Key) -> Result<Option<Artifact>, StoreError> {
-    Ok(self.lookup(key)?.map(|(artifact, _)| artifact))
-  }
-
-  fn lookup(&self, key: &Key) -> Result<Option<(Artifact, Outcome)>, StoreError> {
-    if self.contains(key) {
-      match self.verify(key, false) {
-        Ok(_) => {
-          let dir = self.object_dir(key);
-          let manifest = Manifest::read_for(&dir, key)?;
-          return Ok(Some((Artifact { manifest, dir }, Outcome::Hit)));
-        }
-        // Quarantined: fall through and fetch or produce it afresh.
-        Err(StoreError::Corrupt { .. }) => {}
-        Err(error) => return Err(error),
-      }
+    if let Some(artifact) = self.local(key)? {
+      return Ok(Some(artifact));
     }
+
     let Some(remote) = &self.remote else { return Ok(None) };
     if !remote.has(key)? {
       return Ok(None);
     }
+
+    // One fetch per key per machine: a concurrent caller waits here, then finds the copy this one installed.
+    let _lock = self.lock(key)?;
+
+    Ok(self.lookup_held(key)?.map(|(artifact, _)| artifact))
+  }
+
+  /// The local copy of `key`, verified; `None` when there is none or it was just quarantined.
+  fn local(&self, key: &Key) -> Result<Option<Artifact>, StoreError> {
+    if !self.contains(key) {
+      return Ok(None);
+    }
+
+    match self.verify_inner(key, false) {
+      Ok((manifest, _)) => Ok(Some(Artifact {
+        manifest,
+        dir: self.object_dir(key),
+      })),
+      // Quarantined: the caller fetches or produces it afresh.
+      Err(StoreError::Corrupt { .. }) => Ok(None),
+      Err(error) => Err(error),
+    }
+  }
+
+  /// The local copy of `key`, else a verified copy from the remote tier. The caller holds the key's lock, which also
+  /// keeps `sweep_staging` away from the fetch's staging.
+  fn lookup_held(&self, key: &Key) -> Result<Option<(Artifact, Outcome)>, StoreError> {
+    if let Some(artifact) = self.local(key)? {
+      return Ok(Some((artifact, Outcome::Hit)));
+    }
+
+    let Some(remote) = &self.remote else { return Ok(None) };
+    if !remote.has(key)? {
+      return Ok(None);
+    }
+
     let staging = self.staging_dir(key)?;
     match remote.fetch(key, &staging) {
       Ok(true) => {}
@@ -297,34 +388,46 @@ impl Store {
         return Ok(None);
       }
     }
-    let checked = Manifest::read_for(&staging, key).and_then(|manifest| Self::check_files(&manifest, &staging));
-    if let Err(error) = checked {
-      tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
-      return Ok(None);
-    }
-    let outcome = if self.install(&staging, key)? {
-      Outcome::Fetched
-    } else {
-      Outcome::Hit
+
+    let checked = Manifest::read_hashed_for(&staging, key)
+      .and_then(|(manifest, hash)| Self::check_files(&manifest, &staging).map(|()| (manifest, hash)));
+    let (manifest, manifest_hash) = match checked {
+      Ok(checked) => checked,
+      Err(error) => {
+        tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
+        return Ok(None);
+      }
     };
+
+    let mut durable = manifest::list_files(&staging)?;
+    durable.push(MANIFEST.to_owned());
+    manifest::sync_files(&staging, &durable)?;
     let dir = self.object_dir(key);
-    let manifest = Manifest::read_for(&dir, key)?;
-    if outcome == Outcome::Fetched {
+    if self.install(&staging, key)? {
       // These are the bytes just hashed in staging, renamed into place: stamp them rather than hash them again.
-      self.write_stamp(&manifest)?;
-    } else {
-      // Another reader installed its own copy first; that copy has not been checked by this one.
-      self.verify(key, true)?;
+      self.write_stamp(key, manifest_hash, self.file_stamps(&manifest)?)?;
+
+      return Ok(Some((Artifact { manifest, dir }, Outcome::Fetched)));
     }
-    Ok(Some((Artifact { manifest, dir }, outcome)))
+
+    // Another store sharing this root without sharing its locks installed a copy first; this one has not checked it.
+    let (manifest, _) = self.verify_inner(key, false)?;
+
+    Ok(Some((Artifact { manifest, dir }, Outcome::Hit)))
   }
 
-  /// Returns the artifact for `recipe`, producing it with `produce` only if neither the local store nor the remote
-  /// tier has it.
+  // `produce` writes into an empty staging directory; nothing is visible to readers until the files are hashed, the
+  // manifest is written last and the directory is renamed into place. Only one producer per key runs at a time on a
+  // machine; a second caller waits for the key's lock and then reuses the result. A producer that fails with
+  // `StoreError::Cancelled` makes this return `Cancelled`, with its staging removed.
+  /// Returns the artifact for `recipe`, running `produce` only if neither the local store nor the remote tier has it.
   ///
-  /// `produce` receives an empty staging directory and writes the artifact's files into it. Nothing is visible to
-  /// readers until the files are hashed, the manifest is written last and the directory is renamed into place. Only
-  /// one producer per key runs at a time on this machine; a second caller waits and then reuses the result.
+  /// # Errors
+  ///
+  /// - [`StoreError::Producer`] if `produce` fails, or [`StoreError::Cancelled`] if it was cancelled; nothing is
+  ///   published either way.
+  /// - [`StoreError::Nondeterministic`] if a deterministic producer's output differs from the remote tier's copy.
+  /// - [`StoreError::Io`] or [`StoreError::Json`] if the store cannot be read or written.
   pub fn get_or_create<F>(
     &self,
     recipe: &Recipe,
@@ -334,28 +437,52 @@ impl Store {
   where
     F: FnOnce(&Path) -> Result<(), BoxError>,
   {
+    self.get_or_create_prehashed(recipe, determinism, |dir| produce(dir).map(|()| Vec::new()))
+  }
+
+  // Supplied files are checked by size only (their writer hashed the bytes it wrote; `verify --force` re-reads them);
+  // every other file in staging is hashed as usual. An entry for a missing file, a repeated entry or a size mismatch
+  // fails with `StoreError::Prehashed` and publishes nothing.
+  /// [`Store::get_or_create`] for a producer that hashed some files as it wrote them and returns their entries.
+  ///
+  /// # Errors
+  ///
+  /// As [`Store::get_or_create`], plus [`StoreError::Prehashed`] if a returned entry names a missing file, repeats
+  /// one or has the wrong size.
+  pub fn get_or_create_prehashed<F>(
+    &self,
+    recipe: &Recipe,
+    determinism: Determinism,
+    produce: F,
+  ) -> Result<(Artifact, Outcome), StoreError>
+  where
+    F: FnOnce(&Path) -> Result<Vec<FileEntry>, BoxError>,
+  {
     let key = recipe.key();
-    if let Some(found) = self.lookup(&key)? {
-      return Ok(found);
+    if let Some(artifact) = self.local(&key)? {
+      return Ok((artifact, Outcome::Hit));
     }
-    let Some(_lock) = self.lock(&key)? else {
-      // Another producer finished while we waited.
-      return self.lookup(&key)?.ok_or(StoreError::Corrupt {
-        key,
-        path: MANIFEST.to_owned(),
-      });
-    };
-    if let Some(found) = self.lookup(&key)? {
+
+    // Blocks while another producer (or fetcher) of this key runs; it then finds that one's stamped result.
+    let lock = self.lock(&key)?;
+    if let Some(found) = self.lookup_held(&key)? {
       return Ok(found);
     }
 
     let staging = self.staging_dir(&key)?;
     let started = Instant::now();
-    if let Err(source) = produce(&staging) {
-      return Err(StoreError::Producer { key, source });
-    }
+    let supplied = match produce(&staging) {
+      Ok(supplied) => supplied,
+      Err(source) => {
+        return Err(match source.downcast::<StoreError>() {
+          Ok(error) if matches!(*error, StoreError::Cancelled) => StoreError::Cancelled,
+          Ok(error) => StoreError::Producer { key, source: error },
+          Err(source) => StoreError::Producer { key, source },
+        });
+      }
+    };
     let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let files = manifest::hash_files(&staging, &manifest::list_files(&staging)?)?;
+    let files = collect_files(key, &staging, supplied)?;
     let manifest = Manifest {
       format: FORMAT,
       key,
@@ -366,7 +493,7 @@ impl Store {
       wall_ms,
       created_unix_ms: now_unix_ms(),
     };
-    manifest.write(&staging)?;
+    let manifest_hash = manifest.write_hashed(&staging)?;
     // A deterministic producer that disagrees with the remote copy is reported before anything is installed, so the
     // disagreement is never served as a later hit.
     if determinism == Determinism::Exact
@@ -381,25 +508,27 @@ impl Store {
         remote: theirs.output,
       });
     }
-    let outcome = if self.install(&staging, &key)? {
-      Outcome::Created
-    } else {
-      Outcome::Raced
-    };
     let dir = self.object_dir(&key);
-    let artifact = Artifact {
-      manifest: Manifest::read_for(&dir, &key)?,
-      dir,
+    let (artifact, outcome) = if self.install(&staging, &key)? {
+      self.write_stamp(&key, manifest_hash, self.file_stamps(&manifest)?)?;
+      (Artifact { manifest, dir }, Outcome::Created)
+    } else {
+      // Another store sharing this root without sharing its locks published first; check its copy and keep it.
+      let (theirs, _) = self.verify_inner(&key, false)?;
+      if determinism == Determinism::Exact && theirs.output != manifest.output {
+        return Err(StoreError::Nondeterministic {
+          key,
+          local: manifest.output,
+          remote: theirs.output,
+        });
+      }
+      (Artifact { manifest: theirs, dir }, Outcome::Raced)
     };
-    if outcome == Outcome::Raced && determinism == Determinism::Exact && artifact.manifest.output != manifest.output {
-      return Err(StoreError::Nondeterministic {
-        key,
-        local: manifest.output,
-        remote: artifact.manifest.output,
-      });
-    }
-    self.write_stamp(&artifact.manifest)?;
+
+    // The local copy is complete and stamped: waiters need not wait for the upload.
+    drop(lock);
     self.publish_remote(&artifact);
+
     Ok((artifact, outcome))
   }
 
@@ -426,7 +555,13 @@ impl Store {
     }
     for attempt in 0..2 {
       match fs::rename(staging, &target) {
-        Ok(()) => return Ok(true),
+        Ok(()) => {
+          if let Some(parent) = target.parent() {
+            manifest::sync_dir(parent)?;
+          }
+
+          return Ok(true);
+        }
         Err(_) if target.join(MANIFEST).is_file() => {
           fs::remove_dir_all(staging).map_err(io(staging))?;
           return Ok(false);
@@ -448,8 +583,7 @@ impl Store {
     self.root.join("locks").join(format!("{key}.lock"))
   }
 
-  /// Tries the per-key lock once. `None` means another producer (in this or another process) holds it.
-  fn try_lock(&self, key: &Key) -> Result<Option<KeyLock>, StoreError> {
+  fn open_lock(&self, key: &Key) -> Result<(fs::File, PathBuf), StoreError> {
     let path = self.lock_path(key);
     let file = fs::OpenOptions::new()
       .write(true)
@@ -457,6 +591,13 @@ impl Store {
       .truncate(false)
       .open(&path)
       .map_err(io(&path))?;
+
+    Ok((file, path))
+  }
+
+  /// Tries the per-key lock once. `None` means another producer (in this or another process) holds it.
+  fn try_lock(&self, key: &Key) -> Result<Option<KeyLock>, StoreError> {
+    let (file, path) = self.open_lock(key)?;
     match file.try_lock() {
       Ok(()) => Ok(Some(KeyLock { _file: file })),
       Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -464,24 +605,21 @@ impl Store {
     }
   }
 
-  /// Takes the per-key lock, waiting for another producer if needed, or returns `None` if the artifact appeared while
-  /// waiting.
-  fn lock(&self, key: &Key) -> Result<Option<KeyLock>, StoreError> {
-    let started = Instant::now();
-    let mut next_report = Duration::from_secs(10);
-    loop {
-      if let Some(lock) = self.try_lock(key)? {
-        return Ok(Some(lock));
-      }
-      if self.contains(key) {
-        return Ok(None);
-      }
-      if started.elapsed() >= next_report {
-        tracing::info!(%key, waited_s = started.elapsed().as_secs(), "waiting for another producer of this key");
-        next_report *= 2;
-      }
-      std::thread::sleep(self.lock_poll);
+  /// Takes the per-key lock, blocking (not polling) while another producer holds it.
+  fn lock(&self, key: &Key) -> Result<KeyLock, StoreError> {
+    let (file, path) = self.open_lock(key)?;
+    match file.try_lock() {
+      Ok(()) => return Ok(KeyLock { _file: file }),
+      Err(fs::TryLockError::WouldBlock) => {}
+      Err(fs::TryLockError::Error(source)) => return Err(StoreError::Io { path, source }),
     }
+
+    tracing::info!(%key, "waiting for another producer of this key");
+    let started = Instant::now();
+    file.lock().map_err(io(&path))?;
+    tracing::debug!(%key, waited_ms = started.elapsed().as_millis(), "took the key's lock");
+
+    Ok(KeyLock { _file: file })
   }
 
   fn check_files(manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
@@ -515,39 +653,41 @@ impl Store {
     Ok(())
   }
 
-  fn current_stamp(&self, manifest: &Manifest) -> Result<Stamp, StoreError> {
+  /// What a stamp records about each of the artifact's files right now.
+  fn file_stamps(&self, manifest: &Manifest) -> Result<Vec<FileStamp>, StoreError> {
     let dir = self.object_dir(&manifest.key);
-    let (_, manifest_hash) = manifest::hash_file(&dir.join(MANIFEST))?;
-    let mut files = Vec::with_capacity(manifest.files.len());
-    for file in &manifest.files {
-      files.push(file_stamp(&file.path, &dir.join(safe_path(&file.path)?))?);
-    }
-    Ok(Stamp {
-      manifest: manifest_hash,
-      files,
-    })
+    manifest
+      .files
+      .iter()
+      .map(|file| file_stamp(&file.path, &dir.join(safe_path(&file.path)?)))
+      .collect()
   }
 
-  fn write_stamp(&self, manifest: &Manifest) -> Result<(), StoreError> {
-    let stamp = self.current_stamp(manifest)?;
-    let path = self.stamp_path(&manifest.key);
-    let text = serde_json::to_vec(&stamp).map_err(json(&path))?;
+  fn write_stamp(&self, key: &Key, manifest: Key, files: Vec<FileStamp>) -> Result<(), StoreError> {
+    let path = self.stamp_path(key);
+    let text = serde_json::to_vec(&Stamp { manifest, files }).map_err(json(&path))?;
+
     fs::write(&path, text).map_err(io(&path))
   }
 
-  /// Verifies a local artifact against its manifest.
+  // Only evidence of corruption quarantines: a file that does not match, an extra or missing file, or a manifest that
+  // does not parse or does not describe `key`. An I/O error (too many open files, say) is returned as it is and the
+  // artifact stays. Unless `force` is set, files whose stamp matches their last full verification are not re-hashed.
+  /// Verifies a local artifact against its manifest; a failure quarantines it and returns [`StoreError::Corrupt`].
   ///
-  /// Unless `force` is set, a file whose stamp (size, times, inode) matches the one from its last full verification
-  /// is not hashed again. A failed verification moves the artifact to `quarantine/` and returns
-  /// [`StoreError::Corrupt`], so the next request produces or fetches it afresh.
+  /// # Errors
   ///
-  /// Only evidence of corruption quarantines: a file that does not match, an extra or missing file, or a manifest that
-  /// does not parse or does not describe `key`. An I/O error (too many open files, say) is returned as it is and the
-  /// artifact stays.
+  /// [`StoreError::Corrupt`] if a file, the file list or the manifest does not match (the artifact is then
+  /// quarantined), and [`StoreError::Io`] if the artifact is not held or a file cannot be read.
   pub fn verify(&self, key: &Key, force: bool) -> Result<Verification, StoreError> {
+    Ok(self.verify_inner(key, force)?.1)
+  }
+
+  /// [`Store::verify`], also returning the manifest it read (once).
+  fn verify_inner(&self, key: &Key, force: bool) -> Result<(Manifest, Verification), StoreError> {
     let dir = self.object_dir(key);
-    let manifest = match Manifest::read_for(&dir, key) {
-      Ok(manifest) => manifest,
+    let (manifest, manifest_hash) = match Manifest::read_hashed_for(&dir, key) {
+      Ok(read) => read,
       Err(error @ (StoreError::Json { .. } | StoreError::Corrupt { .. } | StoreError::InvalidPath(_))) => {
         tracing::warn!(%key, %error, "unreadable manifest");
         self.quarantine(key)?;
@@ -558,19 +698,21 @@ impl Store {
       }
       Err(error) => return Err(error),
     };
-    if !force {
-      let stamp_path = self.stamp_path(key);
-      if let Ok(text) = fs::read(&stamp_path)
-        && let Ok(stamp) = serde_json::from_slice::<Stamp>(&text)
-        && let Ok(current) = self.current_stamp(&manifest)
-        && stamp.manifest == current.manifest
-        && stamp.files == current.files
-        // A stamped read still lists the directory, so an added file is noticed.
-        && manifest::list_files(&dir)?.iter().map(String::as_str).eq(manifest.files.iter().map(|f| f.path.as_str()))
-      {
-        return Ok(Verification::Stamped);
-      }
+
+    // Taken before hashing, so a file that changes while it is hashed no longer matches the stamp written below.
+    let current = self.file_stamps(&manifest).ok();
+    if !force
+      && let Some(current) = &current
+      && let Ok(text) = fs::read(self.stamp_path(key))
+      && let Ok(stamp) = serde_json::from_slice::<Stamp>(&text)
+      && stamp.manifest == manifest_hash
+      && stamp.files == *current
+      // A stamped read still lists the directory, so an added file is noticed.
+      && manifest::list_files(&dir)?.iter().map(String::as_str).eq(manifest.files.iter().map(|f| f.path.as_str()))
+    {
+      return Ok((manifest, Verification::Stamped));
     }
+
     match Self::check_files(&manifest, &dir) {
       Ok(()) => {}
       Err(error @ StoreError::Corrupt { .. }) => {
@@ -579,8 +721,14 @@ impl Store {
       }
       Err(error) => return Err(error),
     }
-    self.write_stamp(&manifest)?;
-    Ok(Verification::Hashed)
+
+    let files = match current {
+      Some(files) => files,
+      None => self.file_stamps(&manifest)?,
+    };
+    self.write_stamp(key, manifest_hash, files)?;
+
+    Ok((manifest, Verification::Hashed))
   }
 
   fn quarantine(&self, key: &Key) -> Result<(), StoreError> {
@@ -597,8 +745,12 @@ impl Store {
     Ok(())
   }
 
-  /// Every published artifact's manifest.
-  pub fn list(&self) -> Result<Vec<Manifest>, StoreError> {
+  /// The key of every published artifact (every object directory holding a manifest), without reading a manifest.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the objects directory cannot be listed.
+  pub fn keys(&self) -> Result<Vec<Key>, StoreError> {
     let objects = self.root.join("objects");
     let mut out = Vec::new();
     for shard in fs::read_dir(&objects).map_err(io(&objects))? {
@@ -606,15 +758,65 @@ impl Store {
       if !shard.is_dir() {
         continue;
       }
+
       for entry in fs::read_dir(&shard).map_err(io(&shard))? {
-        let dir = entry.map_err(io(&shard))?.path();
-        if dir.join(MANIFEST).is_file() {
-          out.push(Manifest::read(&dir)?);
+        let entry = entry.map_err(io(&shard))?;
+        let dir = entry.path();
+        if !dir.join(MANIFEST).is_file() {
+          continue;
+        }
+
+        if let Ok(key) = entry.file_name().to_string_lossy().parse() {
+          out.push(key);
+        } else {
+          tracing::warn!(path = %dir.display(), "skipping an object directory not named after a key");
         }
       }
     }
-    out.sort_by_key(|manifest| manifest.created_unix_ms);
+    out.sort();
+
     Ok(out)
+  }
+
+  // A manifest torn by a crash is the likeliest corruption; it is reported, not fatal, so the rest stay visible.
+  /// Every readable manifest, oldest first, and the keys whose manifest does not parse or does not describe its key.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the objects directory cannot be listed.
+  pub fn scan(&self) -> Result<(Vec<Manifest>, Vec<Key>), StoreError> {
+    let mut manifests = Vec::new();
+    let mut unreadable = Vec::new();
+    for key in self.keys()? {
+      match Manifest::read_for(&self.object_dir(&key), &key) {
+        Ok(manifest) => manifests.push(manifest),
+        Err(error @ (StoreError::Json { .. } | StoreError::Corrupt { .. } | StoreError::InvalidPath(_))) => {
+          tracing::warn!(%key, %error, "unreadable manifest; `zte-rs store verify` quarantines it");
+          unreadable.push(key);
+        }
+        Err(error) => return Err(error),
+      }
+    }
+    manifests.sort_by_key(|manifest| manifest.created_unix_ms);
+
+    Ok((manifests, unreadable))
+  }
+
+  /// Every published artifact's manifest, oldest first; fails if any manifest is unreadable (see [`Store::scan`]).
+  ///
+  /// # Errors
+  ///
+  /// As [`Store::scan`], plus [`StoreError::Corrupt`] for the first unreadable manifest.
+  pub fn list(&self) -> Result<Vec<Manifest>, StoreError> {
+    let (manifests, unreadable) = self.scan()?;
+    if let Some(key) = unreadable.first() {
+      return Err(StoreError::Corrupt {
+        key: *key,
+        path: MANIFEST.to_owned(),
+      });
+    }
+
+    Ok(manifests)
   }
 
   fn check_pin_name(name: &str) -> Result<(), StoreError> {
@@ -629,14 +831,47 @@ impl Store {
     }
   }
 
+  // Written beside the store's staging and renamed into place, so a crash leaves the old pin or the new one, never an
+  // empty file that garbage collection would have to guess about.
   /// Pins an artifact so garbage collection keeps it and everything it was computed from.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::InvalidPinName`] if `name` is refused, and [`StoreError::Io`] if the store does not hold `key` or
+  /// the pin cannot be written.
   pub fn pin(&self, name: &str, key: &Key) -> Result<(), StoreError> {
     Self::check_pin_name(name)?;
-    let path = self.root.join("pins").join(name);
-    fs::write(&path, key.to_hex()).map_err(io(&path))
+    let pins = self.root.join("pins");
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = self
+      .root
+      .join("tmp")
+      .join(format!("pin-{name}-{}-{nanos}-{count}", std::process::id()));
+    let written = fs::File::create(&temp).and_then(|mut file| {
+      std::io::Write::write_all(&mut file, key.to_hex().as_bytes())?;
+      file.sync_all()
+    });
+    if let Err(source) = written {
+      let _ = fs::remove_file(&temp);
+      return Err(StoreError::Io { path: temp, source });
+    }
+
+    let path = pins.join(name);
+    if let Err(source) = fs::rename(&temp, &path) {
+      let _ = fs::remove_file(&temp);
+      return Err(StoreError::Io { path, source });
+    }
+
+    manifest::sync_dir(&pins)
   }
 
   /// Removes a pin.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::InvalidPinName`] if `name` is refused, [`StoreError::PinNotFound`] if no such pin exists, and
+  /// [`StoreError::Io`] if it cannot be removed.
   pub fn unpin(&self, name: &str) -> Result<(), StoreError> {
     Self::check_pin_name(name)?;
     let path = self.root.join("pins").join(name);
@@ -646,76 +881,156 @@ impl Store {
     fs::remove_file(&path).map_err(io(&path))
   }
 
-  /// All pins, sorted by name.
+  /// All pins, sorted by name; an entry that is not a pin, or a pin that holds no key, is skipped with a warning.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the pins directory cannot be read.
   pub fn pins(&self) -> Result<Vec<(String, Key)>, StoreError> {
+    self.read_pins(false)
+  }
+
+  // Garbage collection reads pins strictly: a pin it skipped would turn everything only it protects into garbage.
+  /// All pins, sorted by name; `strict` makes any entry other than OS metadata that is not a valid pin an error.
+  fn read_pins(&self, strict: bool) -> Result<Vec<(String, Key)>, StoreError> {
     let dir = self.root.join("pins");
     let mut out = Vec::new();
     for entry in fs::read_dir(&dir).map_err(io(&dir))? {
-      let path = entry.map_err(io(&dir))?.path();
-      let text = fs::read_to_string(&path).map_err(io(&path))?;
-      let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-      out.push((name, text.trim().parse()?));
-    }
-    out.sort();
-    Ok(out)
-  }
+      let entry = entry.map_err(io(&dir))?;
+      let path = entry.path();
+      let name = entry.file_name().to_string_lossy().into_owned();
+      if manifest::is_os_metadata(&name) {
+        continue;
+      }
 
-  /// Key prefixes (the first 16 hex digits, as in staging names) whose lock some producer holds right now.
-  fn locked_prefixes(&self) -> Result<std::collections::HashSet<String>, StoreError> {
-    let dir = self.root.join("locks");
-    let mut out = std::collections::HashSet::new();
-    for entry in fs::read_dir(&dir).map_err(io(&dir))? {
-      let name = entry.map_err(io(&dir))?.file_name().to_string_lossy().into_owned();
-      if let Some(hex) = name.strip_suffix(".lock")
-        && let Ok(key) = hex.parse::<Key>()
-        && self.try_lock(&key)?.is_none()
-      {
-        out.insert(hex[..16].to_owned());
+      let is_file = entry.file_type().map_err(io(&path))?.is_file();
+      if !is_file || Self::check_pin_name(&name).is_err() {
+        if strict {
+          return Err(StoreError::GcRefused(format!("{} is not a pin", path.display())));
+        }
+        tracing::warn!(path = %path.display(), "skipping an entry in pins/ that is not a pin");
+        continue;
+      }
+
+      let text = fs::read_to_string(&path).map_err(io(&path))?;
+      match text.trim().parse() {
+        Ok(key) => out.push((name, key)),
+        Err(error) if strict => {
+          return Err(StoreError::GcRefused(format!(
+            "pin {} holds no key ({error})",
+            path.display()
+          )));
+        }
+        Err(error) => tracing::warn!(path = %path.display(), %error, "skipping a pin that holds no key"),
       }
     }
+    out.sort();
+
     Ok(out)
   }
 
-  /// Entries of `sub` older than `older_than`, skipping those whose key prefix is in `locked`. An entry whose age
-  /// cannot be read (or lies in the future) is not treated as stale.
-  fn old_entries(
-    &self,
-    sub: &str,
-    older_than: Duration,
-    locked: &std::collections::HashSet<String>,
-  ) -> Result<Vec<PathBuf>, StoreError> {
+  /// Entries of `sub` older than `older_than` whose key (the first 64 characters of the name) no producer holds,
+  /// with that key when the name has one. An entry whose age cannot be read (or lies in the future) is not stale.
+  fn old_entries(&self, sub: &str, older_than: Duration) -> Result<Vec<(PathBuf, Option<Key>)>, StoreError> {
     let dir = self.root.join(sub);
     let mut out = Vec::new();
     for entry in fs::read_dir(&dir).map_err(io(&dir))? {
-      let path = entry.map_err(io(&dir))?.path();
-      let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-      if name.get(..16).is_some_and(|prefix| locked.contains(prefix)) {
+      let entry = entry.map_err(io(&dir))?;
+      let path = entry.path();
+      if !is_older(&path, older_than) {
         continue;
       }
-      let age = fs::metadata(&path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok());
-      if age.is_some_and(|age| age >= older_than) {
-        out.push(path);
+
+      let key = entry_key(&entry.file_name().to_string_lossy());
+      if let Some(key) = &key
+        && self.try_lock(key)?.is_none()
+      {
+        continue;
+      }
+
+      out.push((path, key));
+    }
+
+    Ok(out)
+  }
+
+  /// Removes one staging or quarantine entry, holding its key's lock if it has one; `false` if a producer holds it.
+  fn remove_entry(&self, path: &Path, key: Option<&Key>) -> Result<bool, StoreError> {
+    let _lock = match key {
+      Some(key) => match self.try_lock(key)? {
+        Some(lock) => Some(lock),
+        None => return Ok(false),
+      },
+      None => None,
+    };
+
+    let result = if fs::symlink_metadata(path).map_err(io(path))?.is_dir() {
+      fs::remove_dir_all(path)
+    } else {
+      fs::remove_file(path)
+    };
+    match result {
+      Ok(()) => Ok(true),
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+      Err(source) => Err(StoreError::Io {
+        path: path.to_owned(),
+        source,
+      }),
+    }
+  }
+
+  // Safe while producers run: a live producer holds its key's lock for as long as its staging exists, and each entry
+  // is removed while holding that lock. An entry not named after a key (a stray file, an older build's staging, some
+  // other tool's scratch) is left until it is as old as garbage collection's staging threshold.
+  /// Removes every staging entry under `tmp/` whose key no producer holds, at once, and returns how many went.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the staging area cannot be listed or an entry cannot be removed.
+  pub fn sweep_staging(&self) -> Result<usize, StoreError> {
+    let dir = self.root.join("tmp");
+    let unnamed_age = GcOptions::default().staging_older_than;
+    let mut removed = 0;
+    for entry in fs::read_dir(&dir).map_err(io(&dir))? {
+      let entry = entry.map_err(io(&dir))?;
+      let path = entry.path();
+      let key = entry_key(&entry.file_name().to_string_lossy());
+      if key.is_none() && !is_older(&path, unnamed_age) {
+        continue;
+      }
+
+      if self.remove_entry(&path, key.as_ref())? {
+        removed += 1;
       }
     }
-    Ok(out)
+    if removed > 0 {
+      tracing::info!(removed, "swept staging left by interrupted producers");
+    }
+
+    Ok(removed)
   }
 
   /// Removes artifacts no pin reaches (directly or through recorded inputs) and stale staging directories. Reports
   /// only, unless `options.apply` is set.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::GcRefused`] if any manifest or pin is unreadable, since reachability cannot then be known, and
+  /// [`StoreError::Io`] if the store cannot be listed or an entry cannot be removed.
   pub fn gc(&self, options: GcOptions) -> Result<GcReport, StoreError> {
-    let manifests = self.list()?;
+    // An unreadable manifest hides the inputs it would keep alive, so nothing can be called unreachable past one.
+    let (manifests, unreadable) = self.scan()?;
+    if !unreadable.is_empty() {
+      let keys: Vec<String> = unreadable.iter().map(Key::to_hex).collect();
+      return Err(StoreError::GcRefused(format!(
+        "unreadable manifest for {}",
+        keys.join(", ")
+      )));
+    }
+
     let by_key: std::collections::HashMap<Key, &Manifest> = manifests.iter().map(|m| (m.key, m)).collect();
     let mut reachable = std::collections::HashSet::new();
-    let mut stack: Vec<Key> = self.pins()?.into_iter().map(|(_, key)| key).collect();
+    let mut stack: Vec<Key> = self.read_pins(true)?.into_iter().map(|(_, key)| key).collect();
     while let Some(key) = stack.pop() {
       if reachable.insert(key)
         && let Some(manifest) = by_key.get(&key)
@@ -739,9 +1054,8 @@ impl Store {
         report.unreachable_bytes += manifest.total_bytes();
       }
     }
-    let locked = self.locked_prefixes()?;
-    let staging = self.old_entries("tmp", options.staging_older_than, &locked)?;
-    let quarantine = self.old_entries("quarantine", options.staging_older_than, &locked)?;
+    let staging = self.old_entries("tmp", options.staging_older_than)?;
+    let quarantine = self.old_entries("quarantine", options.staging_older_than)?;
     report.stale_staging = staging.len();
     report.old_quarantine = quarantine.len();
     if options.apply {
@@ -758,14 +1072,18 @@ impl Store {
         removed.push(*key);
       }
       report.unreachable = removed;
-      for path in staging.into_iter().chain(quarantine) {
-        fs::remove_dir_all(&path).map_err(io(&path))?;
+      for (path, key) in staging.into_iter().chain(quarantine) {
+        self.remove_entry(&path, key.as_ref())?;
       }
     }
     Ok(report)
   }
 
   /// Publishes every local artifact the remote tier lacks. Returns how many were uploaded.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] or [`StoreError::Json`] if an artifact cannot be read or published to the remote tier.
   pub fn push(&self) -> Result<usize, StoreError> {
     let Some(remote) = &self.remote else { return Ok(0) };
     let mut pushed = 0;
@@ -779,17 +1097,20 @@ impl Store {
   }
 
   /// Counts for status output.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the store cannot be listed.
   pub fn status(&self) -> Result<StoreStatus, StoreError> {
-    let manifests = self.list()?;
+    let (manifests, unreadable) = self.scan()?;
     let quarantine = self.root.join("quarantine");
     Ok(StoreStatus {
       root: self.root.clone(),
       artifacts: manifests.len(),
+      unreadable: unreadable.len(),
       bytes: manifests.iter().map(Manifest::total_bytes).sum(),
       pins: self.pins()?.len(),
-      stale_staging: self
-        .old_entries("tmp", GcOptions::default().staging_older_than, &self.locked_prefixes()?)?
-        .len(),
+      stale_staging: self.old_entries("tmp", GcOptions::default().staging_older_than)?.len(),
       quarantined: fs::read_dir(&quarantine).map_err(io(&quarantine))?.count(),
       remote: self.remote.as_ref().map(|tier| tier.describe()),
     })

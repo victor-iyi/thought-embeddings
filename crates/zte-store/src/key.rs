@@ -6,6 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
+use crate::finite;
 use crate::producer::Producer;
 
 /// Domain-separation context for artifact keys. Changing it invalidates every key ever made.
@@ -84,15 +85,15 @@ impl fmt::Debug for Key {
   }
 }
 
-/// Everything that determines an artifact: its kind, its inputs, its parameters and its producer.
-///
-/// Two recipes with the same key are the same computation. Parameters are serialised to canonical JSON (object keys
-/// sorted), so the order in which a caller builds them never changes the key. Input order is semantic and is kept.
+// Parameters are hashed as canonical JSON (object keys sorted), so the order a caller builds them in never changes the
+// key; input order is semantic and is kept.
+/// Everything that determines an artifact: its kind, its inputs, its parameters and its producer. Two recipes with
+/// the same key are the same computation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recipe {
   /// What the artifact is, for example `ingest.l2.raw_samples` or `train.run`.
   pub kind: String,
-  /// Keys of the artifacts this one is computed from, in the order the producer reads them.
+  /// Keys (or group hashes) of what this one is computed from, in the order the producer reads them.
   pub inputs: Vec<Key>,
   /// Parameters that change the output, as canonical JSON.
   pub params: serde_json::Value,
@@ -112,19 +113,24 @@ impl Recipe {
     }
   }
 
-  /// Adds an input artifact.
+  /// Adds an input: an artifact's key, or a [`Manifest::group_hash`](crate::Manifest::group_hash) over the part of an
+  /// artifact this recipe reads (early cutoff: unchanged bytes there re-key nothing here).
   #[must_use]
   pub fn input(mut self, key: Key) -> Self {
     self.inputs.push(key);
     self
   }
 
-  /// Sets the parameters from any serialisable value.
+  // The canonical form sorts object keys bytewise (whatever map type serde uses) and writes an integral float as the
+  // integer it equals, so `350` and `350.0` (from Python or Rust) give one key. `serde_json` would turn NaN and
+  // infinities into `null`, which would give them `null`'s key, so they are refused first.
+  /// Sets the parameters from any serialisable value; a NaN or infinity anywhere in it is refused.
   ///
-  /// Parameters are hashed in a canonical form: object keys sorted bytewise (whatever map type serde uses), and a float
-  /// with no fractional part equal to the integer it represents, so `350` and `350.0` (from Python or Rust) give one
-  /// key. Non-finite floats must not be used: `serde_json` turns them into `null` before the store sees them.
+  /// # Errors
+  ///
+  /// [`StoreError::Params`] if `params` holds a NaN or an infinity, or cannot be serialised.
   pub fn params(mut self, params: &impl Serialize) -> Result<Self, StoreError> {
+    finite::check(params).map_err(|source| StoreError::Params { source })?;
     self.params = serde_json::to_value(params).map_err(|source| StoreError::Params { source })?;
     Ok(self)
   }

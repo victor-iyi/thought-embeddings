@@ -8,13 +8,25 @@
 //!   closure). [`Store::get_or_create`] runs a producer only when neither the local store nor the remote tier holds
 //!   the key, and at most one producer per key runs at a time on a machine (an operating-system lock, released even
 //!   if the producer's process dies).
-//! - **Verified reads.** Every file is hashed and checked against the manifest the first time it is read; a stamp of
-//!   sizes, modification and change times and inodes then lets later reads skip re-hashing until something changes.
-//!   A file that fails verification sends its artifact to quarantine, so a corrupt result is recomputed, never served.
+//! - **Verified reads.** Every file is hashed at publication (by the store, or by a hashing writer as it wrote the
+//!   bytes) and again whenever its stamp of size, modification and change times and inode no longer matches. A file
+//!   that fails verification sends its artifact to quarantine, so a corrupt result is recomputed, never served.
+//!   Prehashed bytes are trusted as their writer hashed them until `verify` is forced.
 //!
-//! Publication is crash-safe: a producer writes into a staging directory, the manifest is written last, and the
-//! directory is renamed into place. A [`Tier`] (for example a mounted Drive folder via [`DirTier`]) keeps a
+//! Publication is atomic: a producer writes into a staging directory, every file and then the manifest is synced, and
+//! the directory is renamed into place and its parent synced. That survives a process crash outright, and a power loss
+//! as far as the filesystem's `fsync` goes. A [`Tier`] (for example a mounted Drive folder via [`DirTier`]) keeps a
 //! persistent copy that survives ephemeral machines; nothing fetched from it is trusted before it verifies.
+//!
+//! Around that core:
+//!
+//! - [`producer!`] keys a producer by its own crate's dependency closure, so an upgrade elsewhere re-keys nothing.
+//! - [`Manifest::group_hash`] gives early cutoff: a recipe that takes a file group's content as input is untouched by
+//!   a re-run that leaves those bytes alone.
+//! - [`NpyWriter`] and [`BlobWriter`] hash while they write; [`Store::get_or_create_prehashed`] takes their entries
+//!   instead of reading the files back. [`Artifact::npy`] maps arrays back without a copy.
+//! - [`Cancel`] stops a producer cleanly; [`Store::sweep_staging`] clears what interrupted runs left.
+//! - [`Store::fingerprint`] hashes a source file once per version, with a local-only cache.
 //!
 //! ```
 //! use zte_store::{Determinism, Producer, Recipe, Store};
@@ -33,19 +45,35 @@
 //! # }
 //! ```
 
+#![deny(unsafe_code)]
+
+mod blob;
+mod cancel;
 mod error;
+mod finite;
+mod hashing;
 mod key;
 mod location;
+#[cfg(test)]
+mod lockfile;
 mod manifest;
+// The one place this crate maps files; its safety contract is at the top of the module.
+#[allow(unsafe_code)]
+mod mmap;
+mod npy;
 mod producer;
+mod sources;
 mod store;
 mod tier;
 
+pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
+pub use cancel::Cancel;
 pub use error::{BoxError, StoreError};
 pub use key::{Key, Recipe};
 pub use location::{STORE_ENV, WORKSPACE_MARKER, default_root, find_workspace};
 pub use manifest::{Determinism, FileEntry, Manifest};
-pub use producer::{LOCK_HASH, Producer};
+pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyWriter};
+pub use producer::{LOCK_HASH, Producer, closure};
 pub use store::{Artifact, GcOptions, GcReport, Outcome, Store, StoreStatus, Verification};
 pub use tier::{DirTier, Tier};
 
@@ -67,5 +95,5 @@ pub const STATUS: CrateStatus = CrateStatus {
   name: "zte-store",
   phase: 0,
   built: true,
-  summary: "Content-addressed artifacts, verified reads, local and remote tiers, pins and GC",
+  summary: "Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures",
 };
