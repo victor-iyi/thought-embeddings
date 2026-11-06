@@ -18,12 +18,14 @@
 //! ```
 
 pub mod error;
+mod location;
 pub mod mat;
 pub mod pipeline;
 pub mod probe;
 pub mod zuco;
 
 pub use error::IngestError;
+pub use location::{CORPUS_ENV, PARITY_ENV, default_corpus, default_parity};
 pub use pipeline::{
   CORPUS_PIN, CorpusFile, CorpusIndex, DEFAULT_JOBS, Options, ParityState, ParityStatus, ParseSummary, Task,
   VerifySummary, default_jobs, parse, pinned_index, require_verified, verified_index, verify,

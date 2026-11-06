@@ -70,7 +70,7 @@ pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
 pub use cancel::Cancel;
 pub use error::{BoxError, StoreError};
 pub use key::{Key, Recipe};
-pub use location::{STORE_ENV, WORKSPACE_MARKER, default_root, find_workspace};
+pub use location::{STORE_ENV, WORKSPACE_MARKER, checkout_res, default_root, find_workspace};
 pub use manifest::{Determinism, FileEntry, Manifest};
 pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyWriter};
 pub use producer::{LOCK_HASH, Producer, closure};

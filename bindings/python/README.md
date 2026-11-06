@@ -44,7 +44,7 @@ an artifact's files) and `sweep_staging()`. Store failures raise `StoreError`.
 import zte
 from zte.ingest import parse
 
-index = parse(zte.Store(), '/data/zuco_extracted', jobs=4)  # each file once, ever; a rerun is all hits
+index = parse(zte.Store())  # res/data/zuco, each file once, ever; a rerun is all hits
 file = index.file('ZAB', 'NR')
 eeg = file.eeg()  # (rows, 105) float32, a read-only numpy.memmap: no copy, no Rust in the way
 sentence = file.sentence_eeg(0)  # a view into eeg
@@ -54,7 +54,7 @@ segment = file.segment_eeg(12)  # one fixation's (T, 105) EEG, or None when it h
 `parse` runs the Rust pipeline on a worker thread and waits for it, so Ctrl-C works: the parse is cancelled, files in
 flight leave nothing behind, finished files stay in the store and a rerun parses only the rest; a second Ctrl-C stops
 waiting for the files in flight. `corpus` defaults to
-`$ZTE_CORPUS`. `zte.ingest.corpus(store)` reads the pinned index without parsing, and `probe(path)` dumps any MAT
+`$ZTE_CORPUS`, else `res/data/zuco` in the checkout. `zte.ingest.corpus(store)` reads the pinned index without parsing, and `probe(path)` dumps any MAT
 file's schema as a dict.
 
 Every L2 column is an NPY file, so each reader is `numpy.load(path, mmap_mode='r')` and a slice of it. A fixation

@@ -242,13 +242,15 @@ def test_probe_lists_the_schema_of_any_mat_file() -> None:
         probe(Path(__file__))
 
 
-def test_a_missing_corpus_is_an_ingest_error(store: zte.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without `corpus` or `$ZTE_CORPUS`, or with a folder holding no results file, `parse` raises `IngestError`."""
-    monkeypatch.delenv('ZTE_CORPUS', raising=False)
-    with pytest.raises(IngestError, match='ZTE_CORPUS'):
-        parse(store)
+def test_a_corpus_without_results_files_is_an_ingest_error(
+    store: zte.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder holding no results file, given or named by `$ZTE_CORPUS`, makes `parse` raise `IngestError`."""
     with pytest.raises(IngestError, match='no ZuCo results files'):
         parse(store, tmp_path)
+    monkeypatch.setenv('ZTE_CORPUS', str(tmp_path))
+    with pytest.raises(IngestError, match='no ZuCo results files'):
+        parse(store)
 
 
 def test_zte_corpus_names_the_default_corpus(store: zte.Store, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -566,8 +566,8 @@ def parse(store: Store, corpus: str | PathLike[str] | None = None, *, jobs: int 
 
     Args:
         store (Store): The store to parse into.
-        corpus (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to
-            `$ZTE_CORPUS`.
+        corpus (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to an
+            absolute `$ZTE_CORPUS`, else `res/data/zuco` in the zte-rs checkout.
         jobs (int | None): Files parsed at once; defaults to the available cores, fewer on a small-memory machine.
 
     Returns:
@@ -575,12 +575,12 @@ def parse(store: Store, corpus: str | PathLike[str] | None = None, *, jobs: int 
             `zte-rs ingest verify` passes for every file.
 
     Raises:
-        IngestError: No corpus was given, it holds no results file, or a file cannot be parsed.
+        IngestError: No corpus was given or found, it holds no results file, or a file cannot be parsed.
         StoreError: The store failed.
         KeyboardInterrupt: The parse was interrupted and cancelled.
 
     Example:
-        >>> index = zte.ingest.parse(zte.Store(), '/data/zuco_extracted')
+        >>> index = zte.ingest.parse(zte.Store())
         >>> len(index)
         36
     """

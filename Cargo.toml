@@ -49,7 +49,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 # never validates against its own key.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
-toml = "1.2.0"
+toml = "1.2.1"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "ansi", "fmt", "registry", "json"] }
@@ -59,7 +59,7 @@ tracing-appender = "0.2.5"
 tracing-chrome = "0.7.2"
 color-eyre = "0.6.5"
 # MAT v5 `miCOMPRESSED` elements are zlib streams; zlib-rs is the pure-Rust engine.
-flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 memmap2 = "0.9.12"
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 zstd = "0.14.3"

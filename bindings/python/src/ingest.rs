@@ -12,9 +12,6 @@ use zte::store::{Cancel, Store};
 use crate::convert::to_python;
 use crate::store::{PyStore, to_py};
 
-/// The environment variable naming the corpus folder when `corpus` is not given, as for `zte-rs ingest parse`.
-const CORPUS_ENV: &str = "ZTE_CORPUS";
-
 /// What the parse worker sends back.
 type ParseResult = Result<ParseSummary, Error>;
 
@@ -127,19 +124,20 @@ fn wait_after_cancel(py: Python<'_>, mut inbox: Receiver<ParseResult>) -> bool {
 ///
 /// Args:
 ///     store: The store to parse into.
-///     corpus: The corpus folder (or its `Matlab files` sub-folder). Defaults to `$ZTE_CORPUS`.
+///     corpus: The corpus folder (or its `Matlab files` sub-folder). Defaults to an absolute `$ZTE_CORPUS`, else
+///         `res/data/zuco` in the zte-rs checkout.
 ///     jobs: Files parsed at once (default: the available cores, fewer on a small-memory machine); 0 counts as 1.
 ///
 /// Returns:
 ///     The corpus index: `key`, `layout` and `files`, each file with its L2 artifact directory as `root`.
 ///
 /// Raises:
-///     IngestError: No corpus was given, it holds no results file, or a file cannot be parsed.
+///     IngestError: No corpus was given or found, it holds no results file, or a file cannot be parsed.
 ///     StoreError: The store failed.
 ///     KeyboardInterrupt: The parse was interrupted and cancelled.
 ///
 /// Example:
-///     >>> record = parse_index(store, 'zuco_extracted', jobs=4)
+///     >>> record = parse_index(store, None, jobs=4)
 ///     >>> len(record['files'])
 ///     36
 #[pyfunction]
@@ -150,10 +148,9 @@ pub(crate) fn parse_index(
   corpus: Option<PathBuf>,
   jobs: Option<usize>,
 ) -> PyResult<Py<PyAny>> {
-  let Some(corpus) = corpus.or_else(|| std::env::var_os(CORPUS_ENV).map(PathBuf::from)) else {
-    return Err(PyErr::new::<IngestError, _>(format!(
-      "no corpus folder: pass corpus= or set {CORPUS_ENV}"
-    )));
+  let corpus = match corpus {
+    Some(corpus) => corpus,
+    None => zte::ingest::default_corpus().map_err(to_py_ingest)?,
   };
   let store = store.get().inner.clone();
   let cancel = Cancel::new();

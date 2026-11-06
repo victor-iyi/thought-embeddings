@@ -43,6 +43,9 @@ cargo build --release
 ./target/release/zte-rs --help
 ./target/release/zte-rs bench            # measure this machine; shows every crate's phase
 ./target/release/zte-rs store status     # res/store at the checkout root, from any folder (or --store, ZTE_STORE)
+./target/release/zte-rs ingest parse     # res/data/zuco -> res/store (or --corpus, ZTE_CORPUS)
+./target/release/zte-rs ingest verify    # against tools/parity's digests in res/parity (or --parity, ZTE_PARITY)
+uv run --project tools/parity python -m parity res/data/zuco/'Matlab files'/results*.mat  # writes res/parity
 
 scripts/check.sh                         # everything CI runs: fmt, clippy, tests, docs, Python package
 ```
@@ -55,6 +58,19 @@ uv sync                                  # builds the Rust extension with maturi
 uv run python -c "import zte; print(zte.crates())"
 uv run python -m pytest
 ```
+
+## Data and artifacts: `res/`
+
+Everything zte-rs reads or makes lives in the checkout's `res/` folder, which git ignores:
+
+```text
+res/data/zuco    the ZuCo 1.0 extract (`Matlab files/results<SUBJECT>_<TASK>.mat`), read only
+res/parity       tools/parity's reference digests, one `<stem>.json` and `<stem>.source.json` per file
+res/store        the content-addressed store: every artifact, from L2 columns to runs
+```
+
+Each has an environment variable that overrides it with an absolute path (`ZTE_CORPUS`, `ZTE_PARITY`, `ZTE_STORE`), and
+a command-line flag that overrides that.
 
 ## The store
 

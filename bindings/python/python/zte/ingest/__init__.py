@@ -7,7 +7,7 @@ NPY columns read-only, so `file.eeg()` costs no copy however large the file.
 Example:
     >>> import zte
     >>> from zte.ingest import parse
-    >>> index = parse(zte.Store(), '/data/zuco_extracted')  # once; later calls are store hits
+    >>> index = parse(zte.Store())  # once; later calls are store hits
     >>> file = index.file('ZAB', 'NR')
     >>> file.eeg().shape, file.sentence_eeg(0).shape  # the real corpus store, corpus index 9249981d7efc
     ((757496, 105), (1837, 105))

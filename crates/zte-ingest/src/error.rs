@@ -50,6 +50,24 @@ pub enum IngestError {
   /// The corpus directory holds no `results<SUBJECT>_<TASK>.mat` file.
   #[error("no ZuCo results files (results<SUBJECT>_<TASK>.mat) in {0}")]
   NoFiles(PathBuf),
+  /// A folder-naming environment variable holds a relative path.
+  #[error("{var} must be an absolute path, not {}", path.display())]
+  RelativeEnv {
+    /// The variable.
+    var: &'static str,
+    /// Its value.
+    path: PathBuf,
+  },
+  /// No folder was given, its environment variable is unset, and the checkout's `res/` has none.
+  #[error("no {what} folder: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a zte-rs checkout".to_owned(), |path| path.display().to_string()))]
+  NoDefault {
+    /// What was looked for.
+    what: &'static str,
+    /// The environment variable that names it.
+    var: &'static str,
+    /// The checkout folder tried, if a checkout was found.
+    tried: Option<PathBuf>,
+  },
   /// No corpus index is pinned yet.
   #[error("no corpus index is pinned as {0:?}: run `zte-rs ingest parse` first")]
   NoCorpus(&'static str),

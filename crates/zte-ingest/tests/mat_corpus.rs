@@ -1,6 +1,6 @@
-//! The reader streams the real ZuCo files (run with `ZTE_CORPUS` set to the folder holding `Matlab files`).
+//! The reader streams the real ZuCo files: the checkout's `res/data/zuco`, or the folder `ZTE_CORPUS` names.
 //!
-//! `ZTE_CORPUS=<absolute dir> cargo test --release -p zte-ingest --test mat_corpus -- --ignored`
+//! `cargo test --release -p zte-ingest --test mat_corpus -- --ignored`
 
 #![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
@@ -9,15 +9,14 @@ use std::path::PathBuf;
 use zte_ingest::mat::{MatFile, Value};
 
 fn corpus_file(name: &str) -> Option<PathBuf> {
-  let root = PathBuf::from(std::env::var_os("ZTE_CORPUS")?);
-  assert!(root.is_absolute(), "ZTE_CORPUS must be an absolute path");
+  let root = zte_ingest::default_corpus().ok()?;
   Some(root.join("Matlab files").join(name))
 }
 
 #[test]
-#[ignore = "reads the real corpus; set ZTE_CORPUS"]
+#[ignore = "reads the real corpus: res/data/zuco or ZTE_CORPUS"]
 fn zab_tsr_holds_407_sentences_that_all_parse() {
-  let path = corpus_file("resultsZAB_TSR.mat").expect("set ZTE_CORPUS to the folder holding `Matlab files`");
+  let path = corpus_file("resultsZAB_TSR.mat").expect("the corpus is at res/data/zuco or ZTE_CORPUS");
   let mut file = MatFile::open(&path).unwrap();
   let reader = file
     .find("sentenceData")

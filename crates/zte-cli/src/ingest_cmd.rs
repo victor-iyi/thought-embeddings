@@ -7,7 +7,7 @@ use clap::Subcommand;
 use color_eyre::eyre::Result;
 use zte::ingest::pipeline::{CorpusFile, FileParity};
 use zte::ingest::zuco::{Agreement, SegmentCounts};
-use zte::ingest::{IngestError, Options, ParityStatus, default_jobs, probe_with};
+use zte::ingest::{IngestError, Options, ParityStatus, default_corpus, default_jobs, default_parity, probe_with};
 use zte::store::{Cancel, Store};
 
 use crate::store_cmd::human_bytes;
@@ -21,9 +21,10 @@ pub enum Action {
   },
   /// Parse every `results<SUBJECT>_<TASK>.mat` file into the store, once; a rerun does nothing.
   Parse {
-    /// The corpus folder (or its `Matlab files` sub-folder).
-    #[arg(long, env = "ZTE_CORPUS", value_name = "DIR")]
-    corpus: PathBuf,
+    /// The corpus folder (or its `Matlab files` sub-folder) [default: an absolute `$ZTE_CORPUS`, else
+    /// `res/data/zuco` in the checkout].
+    #[arg(long, value_name = "DIR")]
+    corpus: Option<PathBuf>,
     /// Files parsed at once (0 counts as 1) [default: the available cores, fewer on a small-memory machine].
     #[arg(long)]
     jobs: Option<usize>,
@@ -32,9 +33,10 @@ pub enum Action {
   Status,
   /// Compare every file's L2 digest with `tools/parity`'s digests (`<stem>.json`) and record the result.
   Verify {
-    /// The folder of reference digests written by `tools/parity`.
+    /// The folder of reference digests written by `tools/parity` [default: an absolute `$ZTE_PARITY`, else
+    /// `res/parity` in the checkout].
     #[arg(long, value_name = "DIR")]
-    parity: PathBuf,
+    parity: Option<PathBuf>,
     /// Succeed even if some files have no reference digest (the corpus then stays unverified).
     #[arg(long)]
     allow_missing: bool,
@@ -47,9 +49,15 @@ pub const INTERRUPTED: u8 = 130;
 pub fn run(store: impl FnOnce() -> Result<Store>, action: &Action, json: bool, cancel: &Cancel) -> Result<ExitCode> {
   let result = match action {
     Action::Probe { file } => probe_file(file, cancel, json),
-    Action::Parse { corpus, jobs } => parse(&store()?, corpus, jobs.unwrap_or_else(default_jobs), cancel, json),
+    Action::Parse { corpus, jobs } => {
+      let corpus = or_default(corpus.as_deref(), default_corpus)?;
+      parse(&store()?, &corpus, jobs.unwrap_or_else(default_jobs), cancel, json)
+    }
     Action::Status => return status(&store()?, json),
-    Action::Verify { parity, allow_missing } => verify(&store()?, parity, *allow_missing, cancel, json),
+    Action::Verify { parity, allow_missing } => {
+      let parity = or_default(parity.as_deref(), default_parity)?;
+      verify(&store()?, &parity, *allow_missing, cancel, json)
+    }
   };
 
   match result {
@@ -63,6 +71,11 @@ pub fn run(store: impl FnOnce() -> Result<Store>, action: &Action, json: bool, c
     }
     other => Ok(other?),
   }
+}
+
+// A folder given on the command line wins; otherwise the environment variable, then the checkout's `res/`.
+fn or_default(given: Option<&Path>, default: fn() -> Result<PathBuf, IngestError>) -> Result<PathBuf, IngestError> {
+  given.map_or_else(default, |path| Ok(path.to_path_buf()))
 }
 
 fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<ExitCode, IngestError> {

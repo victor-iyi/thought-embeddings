@@ -9,7 +9,7 @@ import pytest
 from scipy.io import savemat
 
 from parity import ParityError, digest_file, source_path, write_digest
-from parity.__main__ import main
+from parity.__main__ import main, parse_arguments
 
 
 def _u64(value: int) -> bytes:
@@ -202,3 +202,22 @@ def test_an_interrupted_rewrite_never_leaves_a_sidecar_naming_another_source(
     monkeypatch.undo()
     assert main([str(fixture), '--out', str(out)]) == 0
     assert json.loads(sidecar.read_text())['source_blake3'] == blake3.blake3(fixture.read_bytes()).hexdigest()
+
+
+def test_out_defaults_to_an_absolute_zte_parity_and_refuses_a_relative_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without `--out`, digests go where `zte-rs ingest verify` looks: `$ZTE_PARITY`, which must be absolute."""
+    monkeypatch.setenv('ZTE_PARITY', str(tmp_path))
+    assert parse_arguments(['a.mat']).out == tmp_path
+    monkeypatch.setenv('ZTE_PARITY', 'relative/parity')
+    with pytest.raises(SystemExit):
+        parse_arguments(['a.mat'])
+
+
+def test_out_defaults_to_res_parity_in_the_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With nothing named, the default is `res/parity` beside `experiments/catalog.toml` above the tool."""
+    monkeypatch.delenv('ZTE_PARITY', raising=False)
+    out = parse_arguments(['a.mat']).out
+    assert out.parts[-2:] == ('res', 'parity')
+    assert (out.parents[1] / 'experiments' / 'catalog.toml').is_file()

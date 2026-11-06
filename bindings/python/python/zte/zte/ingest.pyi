@@ -93,8 +93,8 @@ def parse_index(
 
     Args:
         store (Store): The store to parse into.
-        corpus (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to
-            `$ZTE_CORPUS`.
+        corpus (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to an
+            absolute `$ZTE_CORPUS`, else `res/data/zuco` in the zte-rs checkout.
         jobs (SupportsIndex | None): Files parsed at once (default: the available cores, fewer on a small-memory
             machine); 0 counts as 1.
 
@@ -103,12 +103,12 @@ def parse_index(
         `root`.
 
     Raises:
-        IngestError: No corpus was given, it holds no results file, or a file cannot be parsed.
+        IngestError: No corpus was given or found, it holds no results file, or a file cannot be parsed.
         StoreError: The store failed.
         KeyboardInterrupt: The parse was interrupted and cancelled.
 
     Example:
-        >>> record = parse_index(store, 'zuco_extracted', jobs=4)
+        >>> record = parse_index(store, None, jobs=4)
         >>> len(record['files'])
         36
     """

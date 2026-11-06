@@ -41,16 +41,46 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Final, Literal, TypedDict, get_args
 
 type Device = Literal['auto', 'cpu', 'cuda', 'mps']
 type Probe = Literal['ingest', 'frontend', 'all']
 
-ZTE_ROOT_ENV = 'ZTE_PYTHON_ROOT'
-CHECKOUT = Path(__file__).resolve().parents[2]
-FLAGSHIP_CONFIG = Path('experiments/flagship/zte_raw_aligned.yaml')
-ZAB_SR_WORDS = Path('res/_zstage/real/ZAB_SR_words.csv')
-N_CHANNELS = 105
+ZTE_ROOT_ENV: Final[str] = 'ZTE_PYTHON_ROOT'
+CHECKOUT: Final[Path] = Path(__file__).resolve().parents[2]
+FLAGSHIP_CONFIG: Final[Path] = Path('experiments/flagship/zte_raw_aligned.yaml')
+ZAB_SR_WORDS: Final[Path] = Path('res/_zstage/real/ZAB_SR_words.csv')
+N_CHANNELS: Final[int] = 105
+
+
+class ProbeIngest(TypedDict):
+    file: str
+    size_mib: float
+    seconds: float
+    mib_per_s: float | None
+    words: int
+    sentences: int
+    peak_rss_mib_before: float
+    peak_rss_mib_after: float
+
+
+class ProbeFrontend(TypedDict):
+    device: str
+    device_kind: str
+    autocast_dtype: str | None
+    grad_checkpoint: bool
+    sentences: int
+    real_words: int
+    padded_windows: int
+    window_samples: int
+    step_ms_median: float
+    step_ms_min: float
+    step_ms_max: float
+    steps: int
+    peak_device_mib: float | None
+    peak_rss_mib: float
+    scope: str
+    torch: str
 
 
 def default_zte_root() -> Path:
@@ -145,14 +175,14 @@ def real_lengths(words_csv: Path) -> list[int]:
     return list(counts.values())
 
 
-def probe_ingest(mat: Path) -> dict[str, Any]:
+def probe_ingest(mat: Path) -> ProbeIngest:
     """Times the Python loader on one `.mat` file.
 
     Args:
         mat (Path): A ZuCo `results*.mat` file.
 
     Returns:
-        dict[str, Any]: Wall time, size, throughput, word count and peak resident memory.
+        ProbeIngest: Wall time, size, throughput, word count and peak resident memory.
 
     """
     from zte.data.io import mat_loader  # noqa: PLC0415 -- imported where the probe runs
@@ -175,7 +205,7 @@ def probe_ingest(mat: Path) -> dict[str, Any]:
     }
 
 
-def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[int]) -> dict[str, Any]:
+def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[int]) -> ProbeFrontend:
     """Times forward and backward of the flagship frontend on a Python-shaped batch.
 
     Args:
@@ -184,7 +214,7 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
         lengths (list[int]): The sentence-length distribution batches are drawn from.
 
     Returns:
-        dict[str, Any]: Batch shape, precision, median and spread of step time, and peak device memory.
+        ProbeFrontend: Batch shape, precision, median and spread of step time, and peak device memory.
 
     """
     import torch  # noqa: PLC0415 -- the ingest probe must not need torch

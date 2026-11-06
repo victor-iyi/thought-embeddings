@@ -11,6 +11,9 @@ pub const STORE_ENV: &str = "ZTE_STORE";
 /// A file only the zte-rs repository has, relative to its root; finding it locates the repository.
 pub const WORKSPACE_MARKER: &str = "experiments/catalog.toml";
 
+/// The checkout folder that holds the corpus, the store and every other artifact; ignored by git.
+pub(crate) const RES_DIR: &str = "res";
+
 // Order: `$ZTE_STORE`, else `res/store` in the zte-rs checkout enclosing the current directory or the running
 // executable, else `zte-rs/store` in the user's data directory.
 /// The store root to use when none is given.
@@ -31,11 +34,8 @@ pub fn default_root() -> Result<PathBuf, StoreError> {
     return Ok(root);
   }
 
-  let cwd = env::current_dir().map_err(io("."))?;
-  let exe = env::current_exe().ok();
-  let workspace = find_workspace(&cwd).or_else(|| exe.as_deref().and_then(find_workspace));
-  if let Some(workspace) = workspace {
-    return Ok(workspace.join("res").join("store"));
+  if let Some(res) = checkout_res()? {
+    return Ok(res.join("store"));
   }
 
   let root = data_dir(cfg!(windows), cfg!(target_os = "macos"), |name| env::var_os(name))
@@ -45,6 +45,19 @@ pub fn default_root() -> Result<PathBuf, StoreError> {
   tracing::warn!(root = %root.display(), "no zte-rs checkout found; using the per-user store (set ZTE_STORE to share one)");
 
   Ok(root)
+}
+
+/// The `res/` folder of the zte-rs checkout enclosing the current directory or the running executable.
+///
+/// # Errors
+///
+/// [`StoreError::Io`] if the current directory cannot be read.
+pub fn checkout_res() -> Result<Option<PathBuf>, StoreError> {
+  let cwd = env::current_dir().map_err(io("."))?;
+  let exe = env::current_exe().ok();
+  let workspace = find_workspace(&cwd).or_else(|| exe.as_deref().and_then(find_workspace));
+
+  Ok(workspace.map(|workspace| workspace.join(RES_DIR)))
 }
 
 /// The nearest directory at or above `start` that holds [`WORKSPACE_MARKER`].
