@@ -6,5 +6,16 @@
   "pythonVersion": "3.14",
   "include": ["tools", "bindings/python"],
   "exclude": ["**/__pycache__", "**/.venv", "target", "res"],
-  "extraPaths": ["bindings/python/python"]
+  "extraPaths": ["bindings/python/python"],
+  "typeCheckingMode": "standard",
+  "executionEnvironments": [
+    {
+      "root": "tools/parity",
+      "extraPaths": [
+        "tools/parity",
+        "tools/parity/.venv/lib/python3.14/site-packages",
+        "tools/parity/.venv/Lib/site-packages"
+      ]
+    }
+  ]
 }

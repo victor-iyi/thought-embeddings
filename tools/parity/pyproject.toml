@@ -1,0 +1,48 @@
+[project]
+name = 'zte-parity'
+version = '0.1.0'
+description = 'Independent per-field digests of ZuCo .mat files, the oracle zte-ingest is checked against'
+requires-python = '>=3.14'
+dependencies = ['numpy>=2.3', 'scipy>=1.16', 'blake3>=1.0']
+
+[dependency-groups]
+dev = ['pytest>=8.4', 'ruff>=0.16']
+
+[build-system]
+requires = ['uv_build>=0.9,<0.14']
+build-backend = 'uv_build'
+
+[tool.uv.build-backend]
+module-name = 'parity'
+module-root = ''
+
+[tool.pytest.ini_options]
+testpaths = ['tests']
+
+[tool.ruff]
+line-length = 120
+target-version = 'py314'
+
+[tool.ruff.format]
+quote-style = 'single'
+skip-magic-trailing-comma = false
+
+[tool.ruff.lint]
+select = [
+  # PyLint
+  'PL',
+  # PyFlakes
+  'F',
+  # Isort
+  'I',
+  # Docstrings: the summary on the opening quotes, and a summary-only docstring on one line.
+  'D200',
+  'D212',
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ['parity']
+
+[tool.ruff.lint.per-file-ignores]
+# Tests compare against literal expected values by design.
+'tests/*' = ['PLR2004']
