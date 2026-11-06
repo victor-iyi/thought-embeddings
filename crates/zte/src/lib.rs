@@ -4,9 +4,13 @@
 //! lists where every crate stands against the implementation plan. The `zte-rs` binary and the Python package both
 //! read the list from here, so adding a crate means adding it once.
 //!
+//! [`telemetry`] installs the one `tracing` subscriber every host shares.
+//!
 //! ```
 //! assert!(zte::CRATES.iter().any(|c| c.name == "zte-store" && c.built));
 //! ```
+
+pub mod telemetry;
 
 pub use zte_store::CrateStatus;
 pub use {

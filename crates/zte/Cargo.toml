@@ -17,6 +17,17 @@ zte-train.workspace = true
 zte-scribe.workspace = true
 zte-verdict.workspace = true
 zte-lens.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-indicatif.workspace = true
+tracing-error.workspace = true
+tracing-appender.workspace = true
+tracing-chrome.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
