@@ -7,8 +7,10 @@
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use anstyle::{AnsiColor, Style};
+use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
-use zte::store::{Determinism, LOCK_HASH, Producer, Recipe, Store};
+use zte::store::{Determinism, LOCK_HASH, Recipe, Store};
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -69,8 +71,20 @@ fn ms(start: Instant) -> f64 {
   start.elapsed().as_secs_f64() * 1e3
 }
 
-pub fn run(store: &Store, args: &Args, json: bool) -> anyhow::Result<()> {
-  anyhow::ensure!(args.artifact_mib <= args.mib, "--artifact-mib must not exceed --mib");
+// Same disk as the real store, so the timings are that disk's. The name is not a key, so a concurrent sweep (an ingest
+// starting up) leaves it for a day, and a bench killed before its drop runs is still collected after that.
+/// A fresh scratch directory under `<root>/tmp/`, removed when dropped.
+fn scratch_dir(store: &Store) -> Result<tempfile::TempDir> {
+  Ok(
+    tempfile::Builder::new()
+      .prefix("bench-scratch-")
+      .tempdir_in(store.root().join("tmp"))?,
+  )
+}
+
+pub fn run(store: &Store, args: &Args, json: bool) -> Result<()> {
+  let _span = tracing::info_span!("bench", mib = args.mib, artifact_mib = args.artifact_mib).entered();
+  ensure!(args.artifact_mib <= args.mib, "--artifact-mib must not exceed --mib");
   let data = buffer(args.mib << 20);
 
   let start = Instant::now();
@@ -79,14 +93,13 @@ pub fn run(store: &Store, args: &Args, json: bool) -> anyhow::Result<()> {
   let start = Instant::now();
   let all = blake3::Hasher::new().update_rayon(&data).finalize();
   let all_s = start.elapsed().as_secs_f64();
-  anyhow::ensure!(one == all, "single-core and multi-core hashes disagree");
+  ensure!(one == all, "single-core and multi-core hashes disagree");
 
-  // Publish and verify in a scratch store on the same disk as the real store (its `tmp/`), so the timings are that
-  // disk's, without polluting the real store.
-  let scratch = tempfile::tempdir_in(store.root().join("tmp"))?;
+  // Publish and verify in a scratch store, without polluting the real one.
+  let scratch = scratch_dir(store)?;
   let scratch_store = Store::open(scratch.path())?;
   let payload = &data[..args.artifact_mib << 20];
-  let recipe = Recipe::new("bench.payload", Producer::built_in("zte-cli/bench", "1"));
+  let recipe = Recipe::new("bench.payload", zte::store::producer!("zte-cli/bench", 1));
   let start = Instant::now();
   let (artifact, _) = scratch_store.get_or_create(&recipe, Determinism::Exact, |dir| {
     std::fs::write(dir.join("payload.bin"), payload)?;
@@ -121,7 +134,7 @@ pub fn run(store: &Store, args: &Args, json: bool) -> anyhow::Result<()> {
   };
 
   let text = serde_json::to_string_pretty(&report)?;
-  let recipe = Recipe::new("bench.report", Producer::built_in("zte-cli/bench", "1")).params(
+  let recipe = Recipe::new("bench.report", zte::store::producer!("zte-cli/bench", 1)).params(
     &serde_json::json!({ "measured_unix_ms": measured_unix_ms, "mib": args.mib, "artifact_mib": args.artifact_mib }),
   )?;
   let (saved, _) = store.get_or_create(&recipe, Determinism::Recipe, |dir| {
@@ -130,45 +143,97 @@ pub fn run(store: &Store, args: &Args, json: bool) -> anyhow::Result<()> {
   })?;
   // The latest report is kept through garbage collection; earlier ones are not.
   store.pin("bench-latest", &saved.key())?;
+  tracing::debug!(key = %saved.key(), "bench report saved");
 
   if json {
     println!("{text}");
     return Ok(());
   }
+  print_report(&report, &saved.path("report.json")?);
+  Ok(())
+}
+
+const LABEL: Style = Style::new().bold();
+const HEADER: Style = Style::new().bold().underline();
+const BUILT: Style = AnsiColor::Green.on_default();
+const NOT_BUILT: Style = AnsiColor::Yellow.on_default();
+
+// `anstream` strips the styles when stdout is not a terminal, under NO_COLOR, or with `--color never`.
+fn print_report(report: &Report, saved: &std::path::Path) {
   let m = &report.machine;
-  println!(
-    "machine        {} {} · {} logical cores · zte-rs {}",
-    m.os, m.arch, m.logical_cores, m.zte_rs
+  anstream::println!(
+    "{LABEL}machine{LABEL:#}        {} {} · {} logical cores · zte-rs {}",
+    m.os,
+    m.arch,
+    m.logical_cores,
+    m.zte_rs
   );
-  println!(
-    "blake3         {:.2} GiB/s one core · {:.2} GiB/s all cores ({} MiB)",
-    report.blake3_one_core_gib_s, report.blake3_all_cores_gib_s, args.mib
+  anstream::println!(
+    "{LABEL}blake3{LABEL:#}         {:.2} GiB/s one core · {:.2} GiB/s all cores ({} MiB)",
+    report.blake3_one_core_gib_s,
+    report.blake3_all_cores_gib_s,
+    report.buffer_mib
   );
-  println!(
-    "store          publish {:.1} ms · verify (hashed) {:.1} ms · verify (stamped) {:.2} ms ({} MiB artifact)",
-    report.publish_ms, report.verify_hashed_ms, report.verify_stamped_ms, args.artifact_mib
+  anstream::println!(
+    "{LABEL}store{LABEL:#}          publish {:.1} ms · verify (hashed) {:.1} ms · verify (stamped) {:.2} ms ({} MiB \
+     artifact)",
+    report.publish_ms,
+    report.verify_hashed_ms,
+    report.verify_stamped_ms,
+    report.artifact_mib
   );
-  println!(
-    "report         {} (pinned as bench-latest)",
-    saved.path("report.json")?.display()
+  anstream::println!(
+    "{LABEL}report{LABEL:#}         {} (pinned as bench-latest)",
+    saved.display()
   );
-  println!();
-  println!("{:<13}  {:>5}  {:<9}  summary", "crate", "phase", "status");
+  anstream::println!();
+  anstream::println!(
+    "{HEADER}{:<13}  {:>5}  {:<9}  summary{HEADER:#}",
+    "crate",
+    "phase",
+    "status"
+  );
   for c in &report.crates {
-    println!(
-      "{:<13}  {:>5}  {:<9}  {}",
+    let (style, status) = if c.built {
+      (BUILT, "built")
+    } else {
+      (NOT_BUILT, "not built")
+    };
+    anstream::println!(
+      "{:<13}  {:>5}  {style}{status:<9}{style:#}  {}",
       c.name,
       c.phase,
-      if c.built { "built" } else { "not built" },
       c.summary
     );
   }
-  Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-  use super::buffer;
+  use super::{buffer, scratch_dir};
+  use zte::store::Store;
+
+  #[test]
+  fn a_fresh_scratch_store_survives_a_sweep_and_an_abandoned_one_is_collected() -> Result<(), Box<dyn std::error::Error>>
+  {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let scratch = scratch_dir(&store)?;
+    assert_eq!(scratch.path().parent(), Some(root.path().join("tmp").as_path()));
+    store.sweep_staging()?;
+    assert!(scratch.path().is_dir(), "a running bench keeps its scratch store");
+
+    let abandoned = scratch.keep();
+    let day_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(25);
+    std::fs::File::open(&abandoned)?.set_modified(day_ago)?;
+    assert_eq!(store.status()?.stale_staging, 1);
+    assert_eq!(store.sweep_staging()?, 1);
+    assert!(
+      !abandoned.exists(),
+      "a bench killed before its drop is collected once old"
+    );
+    Ok(())
+  }
 
   #[test]
   fn buffer_is_deterministic_and_sized() {

@@ -1,9 +1,12 @@
 //! `zte-rs store ...`
 
+use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Subcommand;
-use zte::store::{GcOptions, Key, Store};
+use color_eyre::eyre::{Result, ensure};
+use serde::Serialize;
+use zte::store::{GcOptions, Key, Store, StoreError, Verification};
 
 #[derive(Debug, Subcommand)]
 pub enum Action {
@@ -11,7 +14,7 @@ pub enum Action {
   Status,
   /// List every artifact with its kind, size and key.
   Ls,
-  /// Verify one artifact (or all) against its manifest.
+  /// Verify one artifact (or all) against its manifest; exits non-zero if any failed, after checking the rest.
   Verify {
     /// The artifact's key; all artifacts when omitted.
     key: Option<Key>,
@@ -46,7 +49,7 @@ pub enum Action {
   Push,
 }
 
-fn human_bytes(bytes: u64) -> String {
+pub(crate) fn human_bytes(bytes: u64) -> String {
   const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
   let mut value = u128::from(bytes);
   let mut unit = 0;
@@ -63,7 +66,7 @@ fn human_bytes(bytes: u64) -> String {
   }
 }
 
-fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> anyhow::Result<()> {
+fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> Result<()> {
   let report = store.gc(GcOptions {
     apply,
     staging_older_than: Duration::from_hours(staging_hours),
@@ -86,7 +89,42 @@ fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> anyhow::Res
   Ok(())
 }
 
-pub fn run(store: &Store, action: &Action, json: bool) -> anyhow::Result<()> {
+/// One artifact's verification result.
+#[derive(Debug, Serialize)]
+struct Verified {
+  key: Key,
+  /// `ok`, `corrupt` (and quarantined) or `error` (an I/O failure; the artifact stays).
+  status: &'static str,
+  verification: Option<Verification>,
+  error: Option<String>,
+}
+
+/// Verifies every key, carrying on past failures, so one corrupt artifact never hides the state of the rest.
+fn verify_all(store: &Store, keys: Vec<Key>, force: bool) -> Vec<Verified> {
+  keys
+    .into_iter()
+    .map(|key| match store.verify(&key, force) {
+      Ok(how) => Verified {
+        key,
+        status: "ok",
+        verification: Some(how),
+        error: None,
+      },
+      Err(error) => Verified {
+        key,
+        status: if matches!(error, StoreError::Corrupt { .. }) {
+          "corrupt"
+        } else {
+          "error"
+        },
+        verification: None,
+        error: Some(error.to_string()),
+      },
+    })
+    .collect()
+}
+
+pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
   match action {
     Action::Status => {
       let status = store.status()?;
@@ -95,6 +133,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> anyhow::Result<()> {
       } else {
         println!("store         {}", status.root.display());
         println!("artifacts     {} ({})", status.artifacts, human_bytes(status.bytes));
+        println!("unreadable    {}", status.unreadable);
         println!("pins          {}", status.pins);
         println!("stale staging {}", status.stale_staging);
         println!("quarantined   {}", status.quarantined);
@@ -102,7 +141,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> anyhow::Result<()> {
       }
     }
     Action::Ls => {
-      let manifests = store.list()?;
+      let (manifests, unreadable) = store.scan()?;
       if json {
         println!("{}", serde_json::to_string_pretty(&manifests)?);
       } else {
@@ -110,29 +149,42 @@ pub fn run(store: &Store, action: &Action, json: bool) -> anyhow::Result<()> {
           println!("{}  {:>10}  {}", m.key, human_bytes(m.total_bytes()), m.recipe.kind);
         }
       }
+      if !unreadable.is_empty() {
+        anstream::eprintln!(
+          "{} artifacts have an unreadable manifest; `zte-rs store verify` quarantines them",
+          unreadable.len()
+        );
+      }
     }
     Action::Verify { key, force } => {
       let keys: Vec<Key> = match key {
         Some(key) => vec![*key],
-        None => store.list()?.into_iter().map(|m| m.key).collect(),
+        // Keys come from directory names, so an artifact whose manifest is torn is verified (and quarantined) too.
+        None => store.keys()?,
       };
-      let mut results = Vec::with_capacity(keys.len());
-      for key in keys {
-        let how = store.verify(&key, *force)?;
-        if !json {
-          println!(
-            "{key}  ok ({})",
-            serde_json::to_value(how)?.as_str().unwrap_or_default()
-          );
-        }
-        results.push(serde_json::json!({ "key": key, "verification": how }));
-      }
+      let results = verify_all(store, keys, *force);
       if json {
         println!("{}", serde_json::to_string_pretty(&results)?);
+      } else {
+        for row in &results {
+          match (&row.verification, &row.error) {
+            (Some(how), _) => println!(
+              "{}  ok ({})",
+              row.key,
+              serde_json::to_value(how)?.as_str().unwrap_or_default()
+            ),
+            (None, error) => println!("{}  {}: {}", row.key, row.status, error.as_deref().unwrap_or_default()),
+          }
+        }
+      }
+      let failed = results.iter().filter(|row| row.status != "ok").count();
+      if failed > 0 {
+        anstream::eprintln!("{failed} of {} artifacts failed verification", results.len());
+        return Ok(ExitCode::FAILURE);
       }
     }
     Action::Pin { name, key } => {
-      anyhow::ensure!(store.contains(key), "no artifact {key} in the local store");
+      ensure!(store.contains(key), "no artifact {key} in the local store");
       store.pin(name, key)?;
       if json {
         println!("{}", serde_json::json!({ "pinned": name, "key": key }));
@@ -168,12 +220,66 @@ pub fn run(store: &Store, action: &Action, json: bool) -> anyhow::Result<()> {
       }
     }
   }
-  Ok(())
+  Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
-  use super::human_bytes;
+  use zte::store::{BoxError, Determinism, Recipe, Store};
+
+  use super::{human_bytes, verify_all};
+
+  #[test]
+  fn verifying_everything_reports_every_artifact_past_a_corrupt_one() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let mut keys = Vec::new();
+    for n in 0..3 {
+      let recipe = Recipe::new("test.verify", zte::store::producer!("zte-cli/test", 1)).params(&n)?;
+      let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| -> Result<(), BoxError> {
+        std::fs::write(dir.join("a.txt"), format!("artifact {n}"))?;
+        Ok(())
+      })?;
+      keys.push(artifact.key());
+      if n == 0 {
+        std::fs::write(artifact.path("a.txt")?, "tampered")?;
+      }
+    }
+    let rows = verify_all(&store, keys.clone(), true);
+    let statuses: Vec<&str> = rows.iter().map(|row| row.status).collect();
+    assert_eq!(statuses, ["corrupt", "ok", "ok"]);
+    assert_eq!(rows.iter().map(|row| row.key).collect::<Vec<_>>(), keys);
+    Ok(())
+  }
+
+  #[test]
+  fn verifying_everything_quarantines_a_torn_manifest_and_reports_the_rest() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let mut made = Vec::new();
+    for n in 0..2 {
+      let recipe = Recipe::new("test.torn", zte::store::producer!("zte-cli/test", 1)).params(&n)?;
+      let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| -> Result<(), BoxError> {
+        std::fs::write(dir.join("a.txt"), format!("artifact {n}"))?;
+        Ok(())
+      })?;
+      made.push(artifact);
+    }
+    let (torn, healthy) = (&made[0], &made[1]);
+    let manifest = torn.path("a.txt")?.with_file_name("manifest.json");
+    let text = std::fs::read(&manifest)?;
+    std::fs::write(&manifest, &text[..50])?;
+
+    let keys = store.keys()?;
+    assert_eq!(keys.len(), 2);
+    let rows = verify_all(&store, keys, true);
+    let status = |key| rows.iter().find(|row| row.key == key).map(|row| row.status);
+    assert_eq!(status(torn.key()), Some("corrupt"));
+    assert_eq!(status(healthy.key()), Some("ok"));
+    assert_eq!(store.status()?.unreadable, 0);
+    assert_eq!(store.status()?.quarantined, 1);
+    Ok(())
+  }
 
   #[test]
   fn bytes_are_human_readable() {
