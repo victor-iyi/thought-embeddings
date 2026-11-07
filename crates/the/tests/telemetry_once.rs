@@ -2,7 +2,7 @@
 //!
 //! Its own test binary, so no other test has installed a global subscriber first.
 
-use zte::telemetry::{Options, TelemetryError};
+use the::telemetry::{Options, TelemetryError};
 
 #[test]
 fn a_second_init_is_refused_and_the_first_guard_flushes_the_json_log() -> Result<(), Box<dyn std::error::Error>> {
@@ -14,10 +14,10 @@ fn a_second_init_is_refused_and_the_first_guard_flushes_the_json_log() -> Result
     ..Options::default()
   };
 
-  let guard = zte::telemetry::init(options.clone())?;
-  tracing::info!(target: "zte::test", files = 3, "parsed");
+  let guard = the::telemetry::init(options.clone())?;
+  tracing::info!(target: "the::test", files = 3, "parsed");
   assert!(matches!(
-    zte::telemetry::init(options),
+    the::telemetry::init(options),
     Err(TelemetryError::AlreadyInitialised)
   ));
   drop(guard);

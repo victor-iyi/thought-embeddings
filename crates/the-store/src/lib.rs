@@ -1,6 +1,6 @@
-//! # zte-store
+//! # the-store
 //!
-//! The content-addressed artifact store every other zte-rs crate caches through. It implements two of the design's
+//! The content-addressed artifact store every other thought-embeddings crate caches through. It implements two of the design's
 //! principles directly:
 //!
 //! - **Compute once, address by content.** An artifact's [`Key`] is a BLAKE3 hash of its [`Recipe`]: its kind, the
@@ -13,10 +13,12 @@
 //!   that fails verification sends its artifact to quarantine, so a corrupt result is recomputed, never served.
 //!   Prehashed bytes are trusted as their writer hashed them until `verify` is forced.
 //!
-//! Publication is atomic: a producer writes into a staging directory, every file and then the manifest is synced, and
-//! the directory is renamed into place and its parent synced. That survives a process crash outright, and a power loss
-//! as far as the filesystem's `fsync` goes. A [`Tier`] (for example a mounted Drive folder via [`DirTier`]) keeps a
-//! persistent copy that survives ephemeral machines; nothing fetched from it is trusted before it verifies.
+//! Publication is atomic: a producer writes into a staging directory, the manifest is written, every file, the
+//! manifest and the staging directories are synced together, and only then is the directory renamed into place and
+//! its parent synced. That survives a process crash outright, and a power loss as far as the filesystem's `fsync`
+//! goes (`F_FULLFSYNC`, a flush of the drive's cache, on macOS). A [`Tier`] (for example a mounted Drive folder via
+//! [`DirTier`]) keeps a persistent copy that survives ephemeral machines; nothing fetched from it is trusted before it
+//! verifies.
 //!
 //! Around that core:
 //!
@@ -29,7 +31,7 @@
 //! - [`Store::fingerprint`] hashes a source file once per version, with a local-only cache.
 //!
 //! ```
-//! use zte_store::{Determinism, Producer, Recipe, Store};
+//! use the_store::{Determinism, Producer, Recipe, Store};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let root = tempfile::tempdir()?;
@@ -74,25 +76,37 @@ pub use location::{STORE_ENV, WORKSPACE_MARKER, checkout_res, default_root, find
 pub use manifest::{Determinism, FileEntry, Manifest};
 pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyWriter};
 pub use producer::{LOCK_HASH, Producer, closure};
+pub use sources::SourceReader;
 pub use store::{Artifact, GcOptions, GcReport, Outcome, Store, StoreStatus, Verification};
 pub use tier::{DirTier, Tier};
 
 /// Where a crate stands against the implementation plan.
+///
+/// Every crate in the workspace exports one as `STATUS`; the facade lists them all for the CLI and the Python
+/// package.
+///
+/// # Examples
+///
+/// ```
+/// let status = the_store::STATUS;
+/// assert_eq!(status.name, "the-store");
+/// assert!(status.built, "phase 0 is done");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CrateStatus {
   /// The crate's name.
   pub name: &'static str,
   /// The phase of the plan that builds it.
   pub phase: u8,
-  /// Whether its phase's work is done.
+  /// Whether its phase's gate has passed.
   pub built: bool,
   /// What the crate is for, in one line.
   pub summary: &'static str,
 }
 
-/// This crate's status.
+/// This crate's status: phase 0, built.
 pub const STATUS: CrateStatus = CrateStatus {
-  name: "zte-store",
+  name: "the-store",
   phase: 0,
   built: true,
   summary: "Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures",

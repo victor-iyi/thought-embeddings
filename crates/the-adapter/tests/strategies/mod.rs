@@ -1,10 +1,15 @@
-//! Proptest strategies for MAT values, shared by the reader and L2 property tests.
+//! Proptest strategies for MAT values, shared by the reader's property tests and those of any adapter's native parse
+//! (`the-data` includes this file by path, so proptest stays a dev-dependency, outside every producer's closure).
 
 #![allow(dead_code, reason = "each test binary uses a different subset")]
+#![allow(
+  clippy::unwrap_used,
+  reason = "test support: every length is a handful, far below u32::MAX"
+)]
 
 use proptest::prelude::*;
 use proptest::sample::subsequence;
-use zte_ingest::mat::{Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
+use the_adapter::mat::{Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
 
 // (class, storage) pairs where every storage value is exactly representable in the class.
 const EXACT_PAIRS: &[(NumericClass, DataType)] = &[
@@ -145,13 +150,15 @@ fn char_value() -> impl Strategy<Value = Value> {
     })
 }
 
+/// Any value without children: the zero-byte `[]`, a numeric, logical or char array.
 pub fn leaf() -> impl Strategy<Value = Value> {
   prop_oneof![Just(Value::Empty), numeric(), logical(), char_value()]
 }
 
+/// Any value, cells and structs nested up to four deep.
 pub fn value() -> impl Strategy<Value = Value> {
   leaf().prop_recursive(4, 48, 4, |inner| {
-    let names = vec!["a", "bb", "rawData", "word", "content", "x1"];
+    let names = vec!["a", "bb", "data", "label", "content", "x1"];
     prop_oneof![
       (prop::collection::vec(inner.clone(), 0..4), any::<bool>()).prop_map(|(items, column)| {
         let n = u32::try_from(items.len()).unwrap();

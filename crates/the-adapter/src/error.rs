@@ -1,8 +1,22 @@
-//! Errors of the ingest pipeline.
+//! Errors of the ingest engine and of the adapters it runs.
+//!
+//! One type, [`IngestError`], serves both, so an adapter's errors need no conversion inside the engine. A
+//! cancellation is [`IngestError::Cancelled`], or a wrapped [`StoreError::Cancelled`]; [`IngestError::is_cancelled`]
+//! tells either.
+//!
+//! # Examples
+//!
+//! ```
+//! use the_adapter::IngestError;
+//!
+//! let error = IngestError::io("missing.mat", std::io::ErrorKind::NotFound.into());
+//! assert!(error.to_string().starts_with("I/O error at missing.mat"));
+//! assert!(!error.is_cancelled());
+//! ```
 
 use std::path::{Path, PathBuf};
 
-use zte_store::{Key, StoreError};
+use the_store::{Key, StoreError};
 
 use crate::mat::MatError;
 
@@ -15,6 +29,9 @@ pub enum IngestError {
   /// The store failed.
   #[error(transparent)]
   Store(#[from] StoreError),
+  /// The intermediate representation refused a lowering or could not be written or read.
+  #[error(transparent)]
+  Ir(#[from] the_ir::IrError),
   /// A filesystem operation failed.
   #[error("I/O error at {path}: {source}")]
   Io {
@@ -31,25 +48,32 @@ pub enum IngestError {
     /// The underlying error.
     source: serde_json::Error,
   },
-  /// The file is a MAT file but not a ZuCo results file.
+  /// A file reads in its format but is not what the adapter expects of its dataset's source.
   #[error("{path}: {reason}")]
-  NotZuco {
+  Unrecognised {
     /// The file.
     path: PathBuf,
-    /// What is missing.
+    /// What is missing or unexpected.
     reason: String,
   },
-  /// An L2 artifact does not hold together (a reference out of range, a size that disagrees with its dims).
-  #[error("L2 artifact at {dir}: {reason}")]
+  /// A native artifact does not hold together (a reference out of range, a size that disagrees with its dims).
+  #[error("native artifact at {dir}: {reason}")]
   Layout {
     /// The artifact directory.
     dir: PathBuf,
     /// What is inconsistent.
     reason: String,
   },
-  /// The corpus directory holds no `results<SUBJECT>_<TASK>.mat` file.
-  #[error("no ZuCo results files (results<SUBJECT>_<TASK>.mat) in {0}")]
-  NoFiles(PathBuf),
+  /// The source folder holds none of the files the adapter recognises.
+  #[error("no {dataset} source files ({expected}) in {}", dir.display())]
+  NoUnits {
+    /// The dataset.
+    dataset: String,
+    /// The folder searched.
+    dir: PathBuf,
+    /// What the adapter looks for.
+    expected: &'static str,
+  },
   /// A folder-naming environment variable holds a relative path.
   #[error("{var} must be an absolute path, not {}", path.display())]
   RelativeEnv {
@@ -59,7 +83,7 @@ pub enum IngestError {
     path: PathBuf,
   },
   /// No folder was given, its environment variable is unset, and the checkout's `res/` has none.
-  #[error("no {what} folder: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a zte-rs checkout".to_owned(), |path| path.display().to_string()))]
+  #[error("no {what} folder: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a thought-embeddings checkout".to_owned(), |path| path.display().to_string()))]
   NoDefault {
     /// What was looked for.
     what: &'static str,
@@ -68,39 +92,31 @@ pub enum IngestError {
     /// The checkout folder tried, if a checkout was found.
     tried: Option<PathBuf>,
   },
-  /// No corpus index is pinned yet.
-  #[error("no corpus index is pinned as {0:?}: run `zte-rs ingest parse` first")]
-  NoCorpus(&'static str),
+  /// No source index of the dataset is pinned yet.
+  #[error("dataset {0:?} has no source index: run `the ingest build --dataset {0}` first")]
+  NotBuilt(String),
   /// Work was cancelled; finished files are kept and a rerun resumes after them.
   #[error("cancelled")]
   Cancelled,
-  /// Some files failed; the others were published.
-  #[error("{} of {total} files failed: {}", failures.len(), failures.iter().map(|(n, e)| format!("{n}: {e}")).collect::<Vec<_>>().join("; "))]
+  /// Some units failed; the others were published.
+  #[error("{} of {total} units failed: {}", failures.len(), failures.iter().map(|(n, e)| format!("{n}: {e}")).collect::<Vec<_>>().join("; "))]
   Files {
-    /// Files attempted.
+    /// Units attempted.
     total: usize,
-    /// (file name, error) for each failure.
+    /// (unit name, error) for each failure.
     failures: Vec<(String, String)>,
   },
-  /// The thread pool could not be built.
-  #[error("cannot start {jobs} worker threads: {reason}")]
-  Pool {
-    /// Threads asked for.
-    jobs: usize,
-    /// Why not.
-    reason: String,
-  },
-  /// The corpus index has files whose parity is unchecked or failed; later phases read only a verified corpus.
+  /// The source index has units whose parity is unchecked or failed; later phases read only a verified source.
   #[error(
-    "the corpus is not verified: {} unchecked, {} failed parity (run `zte-rs ingest verify --parity DIR`){}",
+    "the source is not verified: {} unchecked, {} failed parity (run `the ingest verify`){}",
     unchecked.len(),
     failed.len(),
     if failed.is_empty() { String::new() } else { format!("; failed: {}", failed.join(", ")) }
   )]
   Unverified {
-    /// Files with no parity check yet.
+    /// Units with no parity check yet.
     unchecked: Vec<String>,
-    /// Files whose parity check failed.
+    /// Units whose parity check failed.
     failed: Vec<String>,
   },
   /// A parity state other than `unchecked`, `pass` or `fail`.
@@ -117,7 +133,7 @@ pub enum IngestError {
   /// A reference digest was computed from another source file than the one indexed.
   #[error("the reference for {file} was computed from source {theirs}, but the indexed source is {ours} ({sidecar})")]
   StaleReference {
-    /// The corpus file.
+    /// The unit.
     file: String,
     /// The reference's source sidecar.
     sidecar: PathBuf,
@@ -126,16 +142,74 @@ pub enum IngestError {
     /// The indexed source hash.
     ours: Key,
   },
-  /// An artifact the corpus index names is gone from the store.
-  #[error("artifact {0} named by the corpus index is not in the store")]
+  /// An artifact an index names is gone from the store.
+  #[error("artifact {0} named by an index is not in the store")]
   MissingArtifact(Key),
-  /// The `corpus` pin names an index artifact that is gone or failed verification (and was quarantined).
-  #[error("the pinned corpus index {0} is gone from the store or failed verification; parse the corpus again")]
+  /// A dataset id no adapter implements.
+  #[error("no adapter lowers dataset {dataset:?}; implemented: {}", implemented.join(", "))]
+  UnknownDataset {
+    /// The id asked for.
+    dataset: String,
+    /// The ids that are implemented.
+    implemented: &'static [&'static str],
+  },
+  /// A vendored resource (a montage table, say) does not parse: a bug in the checkout, not in the data.
+  #[error("vendored {what} is malformed: {reason}")]
+  Vendored {
+    /// The resource.
+    what: &'static str,
+    /// What is wrong.
+    reason: String,
+  },
+  /// A pin names an index artifact that is gone or failed verification (and was quarantined).
+  #[error("the pinned index {0} is gone from the store or failed verification; build the dataset again")]
   LostIndex(Key),
+  /// The dataset's native parse has no independent reader to check it against.
+  #[error("dataset {0:?} has no independent reader to check its parse against")]
+  NoParity(String),
+  /// The dataset names no remote source to fetch from.
+  #[error("dataset {0:?} names no remote source; put its files in its source folder")]
+  NoRemote(String),
+  /// A download failed.
+  #[error("fetching {url}: {reason}")]
+  Fetch {
+    /// What was fetched.
+    url: String,
+    /// Why it failed.
+    reason: String,
+  },
+  /// A downloaded file's bytes do not match the checksum its source publishes.
+  #[error("{}: {algorithm} {actual} does not match the published {expected}", path.display())]
+  Checksum {
+    /// The file.
+    path: PathBuf,
+    /// The checksum's algorithm.
+    algorithm: &'static str,
+    /// The published checksum.
+    expected: String,
+    /// The checksum of the bytes received.
+    actual: String,
+  },
 }
 
 impl IngestError {
-  /// An I/O error at `path`.
+  /// An [`IngestError::Io`] at `path`: the shorthand every `map_err` on a filesystem call uses.
+  ///
+  /// # Arguments
+  ///
+  /// * `path` - The file or folder the operation was on; copied into the error.
+  /// * `source` - The operating system's error.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::path::Path;
+  ///
+  /// use the_adapter::IngestError;
+  ///
+  /// let error = IngestError::io("a/b.mat", std::io::ErrorKind::PermissionDenied.into());
+  /// assert!(matches!(&error, IngestError::Io { path, .. } if path == Path::new("a/b.mat")));
+  /// ```
   pub fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
     Self::Io {
       path: path.as_ref().to_path_buf(),
@@ -143,7 +217,20 @@ impl IngestError {
     }
   }
 
-  /// Whether this is (or wraps) a cancellation.
+  /// Whether this is a cancellation, the adapter's own ([`IngestError::Cancelled`]) or the store's
+  /// ([`StoreError::Cancelled`] wrapped in [`IngestError::Store`]); a caller reports either as "cancelled", not
+  /// as a failure.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_adapter::IngestError;
+  /// use the_store::StoreError;
+  ///
+  /// assert!(IngestError::Cancelled.is_cancelled());
+  /// assert!(IngestError::Store(StoreError::Cancelled).is_cancelled());
+  /// assert!(!IngestError::NotBuilt("zuco1".into()).is_cancelled());
+  /// ```
   #[must_use]
   pub fn is_cancelled(&self) -> bool {
     matches!(self, Self::Cancelled | Self::Store(StoreError::Cancelled))

@@ -1,7 +1,7 @@
 [project]
-name = 'zte-parity'
+name = 'the-parity'
 version = '0.1.0'
-description = 'Independent per-field digests of ZuCo .mat files, the oracle zte-ingest is checked against'
+description = 'Independent per-field digests of ZuCo .mat files, the oracle the-ingest is checked against'
 requires-python = '>=3.14'
 dependencies = ['numpy>=2.3', 'scipy>=1.16', 'blake3>=1.0']
 

@@ -1,4 +1,8 @@
 //! Opening a MAT v5 file and streaming its top-level variables.
+//!
+//! [`MatFile`] reads the 128-byte [`Header`], then one top-level element at a time: [`MatFile::next_variable`] reads a
+//! variable's [`VariableHeader`] and hands back a [`Variable`] whose payload is decoded only when asked. A variable
+//! dropped unread costs nothing more: the next one is found by seeking past it.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -14,15 +18,30 @@ use super::stream::{Segment, Stream};
 use super::types::{ArrayClass, ArrayFlags, ByteOrder, DataType, Dims};
 use super::value::Value;
 
-/// Size of the header that opens every MAT v5 file.
+/// Size in bytes of the header that opens every MAT v5 file; the first variable starts here.
 pub const HEADER_LEN: u64 = 128;
 
 // One large read buffer on the file keeps the inflater fed with few syscalls (a corpus file is up to 1.4 GB).
+/// The read buffer on the file (1 MiB).
 const FILE_BUFFER: usize = 1 << 20;
 // The parser's buffer over the inflated stream: tags and small payloads are served from it; large payloads bypass it.
+/// The parser's buffer over an element's (inflated) data (256 KiB).
 const STREAM_BUFFER: usize = 256 << 10;
 
 /// The 128-byte file header.
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::mat::testing::header;
+/// use the_adapter::mat::{ByteOrder, Header};
+///
+/// let bytes: [u8; 128] = header(ByteOrder::Big).try_into().expect("128 bytes");
+/// let parsed = Header::parse(&bytes)?;
+/// assert_eq!((parsed.order, parsed.version), (ByteOrder::Big, 0x0100));
+/// assert!(parsed.text.starts_with("MATLAB 5.0 MAT-file"));
+/// # Ok::<(), the_adapter::mat::MatError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
   /// The descriptive text (platform, creation date), trailing spaces removed.
@@ -38,10 +57,14 @@ pub struct Header {
 impl Header {
   /// Parses the header bytes.
   ///
+  /// # Arguments
+  ///
+  /// * `bytes` - The first 128 bytes of the file.
+  ///
   /// # Errors
   ///
   /// [`MatError::NotMat`] if the endian indicator is missing, the version is not `0x0100` (v7.3 files are HDF5),
-  /// or the text starts with a zero byte (a MAT v4 file).
+  /// or any of the first 4 bytes is zero (a MAT v4 file, whose first word is a small binary type code).
   pub fn parse(bytes: &[u8; 128]) -> Result<Self> {
     let order = match &bytes[126..128] {
       b"IM" => ByteOrder::Little,
@@ -57,7 +80,7 @@ impl Header {
     // MAT v4 files have no text header; their first bytes include zeros.
     if bytes[..4].contains(&0) {
       return Err(MatError::NotMat(
-        "header text starts with a zero byte (a MAT v4 file?)".into(),
+        "a zero byte in the header text's first 4 bytes (a MAT v4 file?)".into(),
       ));
     }
 
@@ -99,16 +122,39 @@ pub struct VariableHeader {
 ///
 /// Skipping a variable seeks past it without inflating it, so finding one variable in a large file costs only
 /// the headers of the variables before it.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+///
+/// use the_adapter::mat::testing::{WriteOptions, write_mat};
+/// use the_adapter::mat::{Data, MatFile, Numeric, Value};
+///
+/// let one = Value::Numeric(Numeric::new([1, 1], Data::F64(vec![1.0])));
+/// let bytes = write_mat(&[("a", &one), ("b", &one)], WriteOptions::default())?;
+///
+/// let mut file = MatFile::from_reader(Cursor::new(bytes))?;
+/// let names: Vec<String> = file.list()?.into_iter().map(|header| header.name).collect();
+/// assert_eq!(names, ["a", "b"]);
+/// while let Some(variable) = file.next_variable()? {
+///   assert_eq!(variable.read()?, one);
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct MatFile<R = BufReader<File>> {
+  /// The input, positioned anywhere: every read seeks first.
   source: R,
+  /// The parsed file header.
   header: Header,
   /// File offset of the next top-level tag.
   next: u64,
+  /// The input's length in bytes.
   len: u64,
 }
 
 impl MatFile {
-  /// Opens a file and reads its header.
+  /// Opens the file at `path` and reads its header, with a 1 MiB read buffer.
   ///
   /// # Errors
   ///
@@ -123,8 +169,29 @@ impl MatFile {
   }
 }
 
+impl<R: Read + Seek> MatFile<BufReader<R>> {
+  /// Reads the header from an unbuffered seekable source (a [`crate::Source`], say), buffered as [`MatFile::open`]
+  /// buffers a file.
+  ///
+  /// # Arguments
+  ///
+  /// * `source` - The whole MAT file, from its first byte; wrapped in a 1 MiB [`BufReader`] and owned by the result.
+  ///
+  /// # Errors
+  ///
+  /// As [`MatFile::from_reader`].
+  pub fn buffered(source: R) -> Result<Self> {
+    Self::from_reader(BufReader::with_capacity(FILE_BUFFER, source))
+  }
+}
+
 impl<R: BufRead + Seek> MatFile<R> {
-  /// Reads the header from any seekable buffered source (a file, or a `Cursor` over bytes).
+  /// Reads the header from any seekable buffered source (a file, or a [`Cursor`](std::io::Cursor) over bytes).
+  ///
+  /// # Arguments
+  ///
+  /// * `source` - The whole MAT file, from its first byte, at any position (it is seeked to its end once, to learn
+  ///   its length, then to the start); owned by the result.
   ///
   /// # Errors
   ///
@@ -161,13 +228,13 @@ impl<R: BufRead + Seek> MatFile<R> {
     self.len
   }
 
-  /// Whether the input holds no variables.
+  /// Whether the input holds no variables (it is no longer than the header).
   #[must_use]
   pub fn is_empty(&self) -> bool {
     self.len <= HEADER_LEN
   }
 
-  /// Starts again from the first variable.
+  /// Starts again from the first variable: the next [`MatFile::next_variable`] returns it.
   pub fn rewind(&mut self) {
     self.next = HEADER_LEN;
   }
@@ -273,7 +340,15 @@ impl<R: BufRead + Seek> MatFile<R> {
     }))
   }
 
-  /// The variable named `name`, skipping (without inflating) the ones before it.
+  /// The first variable named `name`, searching from the start and skipping (without inflating) the ones before it;
+  /// `None` if there is none.
+  ///
+  /// After it returns, [`MatFile::next_variable`] continues after the variable found (or at the end). After an error
+  /// the position is unspecified; [`MatFile::rewind`] starts again.
+  ///
+  /// # Arguments
+  ///
+  /// * `name` - The variable's exact name (case-sensitive; a prefix does not match).
   ///
   /// # Errors
   ///
@@ -292,18 +367,30 @@ impl<R: BufRead + Seek> MatFile<R> {
     self.next_variable()
   }
 
-  /// The headers of every variable, without decoding any payload.
+  /// The headers of every variable, without decoding any payload; afterwards the file is rewound, whether the
+  /// listing succeeded or not.
   ///
   /// # Errors
   ///
   /// As [`MatFile::next_variable`], for any variable in the file.
   pub fn list(&mut self) -> Result<Vec<VariableHeader>> {
     self.rewind();
+    let headers = self.headers();
+    self.rewind();
+
+    headers
+  }
+
+  /// The headers of every variable from the current position on (the body of [`MatFile::list`]).
+  ///
+  /// # Errors
+  ///
+  /// As [`MatFile::next_variable`], for any variable read.
+  fn headers(&mut self) -> Result<Vec<VariableHeader>> {
     let mut headers = Vec::new();
     while let Some(variable) = self.next_variable()? {
       headers.push(variable.header.clone());
     }
-    self.rewind();
 
     Ok(headers)
   }
@@ -311,7 +398,9 @@ impl<R: BufRead + Seek> MatFile<R> {
 
 /// A top-level element's data: the stored bytes, or the zlib stream inflating them and the time spent doing so.
 enum Body<'a, R> {
+  /// An `miMATRIX` element's bytes, limited to the element.
   Plain(io::Take<&'a mut R>),
+  /// An `miCOMPRESSED` element's inflater, and the time spent in it so far.
   Zlib(ZlibDecoder<io::Take<&'a mut R>>, Duration),
 }
 
@@ -330,12 +419,18 @@ impl<R: BufRead> Read for Body<'_, R> {
   }
 }
 
+/// The parser's stream over one top-level element's (inflated) data.
 type BodyStream<'a, R> = Stream<BufReader<Body<'a, R>>>;
 
 /// A top-level variable whose header has been read and whose payload has not.
+///
+/// It borrows its [`MatFile`]; dropping it unread skips it.
 pub struct Variable<'a, R: BufRead> {
+  /// What the variable is.
   header: VariableHeader,
+  /// The matrix header, or `None` for a zero-byte `[]`; taken by the method that reads the payload.
   matrix: Option<MatrixHeader>,
+  /// The element's data, positioned after the matrix header.
   stream: BodyStream<'a, R>,
   /// End of the matrix in the stream's coordinates.
   end: u64,
@@ -356,7 +451,7 @@ impl<'a, R: BufRead> Variable<'a, R> {
     &self.header.name
   }
 
-  /// Decodes the whole value.
+  /// Decodes the whole value; a zero-byte `[]` is [`Value::Empty`].
   ///
   /// # Errors
   ///
@@ -405,7 +500,7 @@ impl<'a, R: BufRead> Variable<'a, R> {
     })
   }
 
-  /// Bytes of the file consumed so far, and bytes decoded from the element so far.
+  /// Bytes of the file consumed so far, and bytes of the element's (inflated) data parsed so far.
   #[must_use]
   pub fn position(&self) -> Position {
     Progress {
@@ -417,6 +512,9 @@ impl<'a, R: BufRead> Variable<'a, R> {
 }
 
 /// How far a reader has got, for progress bars.
+///
+/// For a compressed element `input` counts compressed bytes the inflater has consumed, which runs ahead of `output`
+/// (inflated bytes parsed) by up to the parser's 256 KiB read-ahead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
   /// Absolute file offset consumed (compressed input, for a compressed element).
@@ -425,13 +523,17 @@ pub struct Position {
   pub output: u64,
 }
 
+/// What turns a stream's state into a [`Position`]: where the element's data starts and how long it is stored.
 #[derive(Clone, Copy)]
 struct Progress {
+  /// File offset of the element's data (after its tag).
   data: u64,
+  /// Bytes of the element after its tag, as stored.
   stored_len: u64,
 }
 
 impl Progress {
+  /// The position of `stream`, an element starting at [`Progress::data`].
   fn position<R: BufRead>(self, stream: &BodyStream<'_, R>) -> Position {
     let input = match stream.get_ref().get_ref() {
       Body::Zlib(zlib, _) => zlib.total_in(),
@@ -446,9 +548,14 @@ impl Progress {
 
 /// One element of a struct array, with the array's field names.
 #[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The field names are shared by every element of the array, so an element costs only its values.
 pub struct StructElement {
+  /// The element's linear (column-major) index, from 0.
   index: usize,
+  /// The array's field names, in file order.
   fields: Arc<[String]>,
+  /// The element's values, in field order.
   values: Vec<Value>,
 }
 
@@ -471,7 +578,11 @@ impl StructElement {
     &self.values
   }
 
-  /// The value of the named field.
+  /// The value of the field named `field`, if the array has it.
+  ///
+  /// # Arguments
+  ///
+  /// * `field` - The field's exact name.
   #[must_use]
   pub fn get(&self, field: &str) -> Option<&Value> {
     self.values.get(self.fields.iter().position(|f| f == field)?)
@@ -493,13 +604,21 @@ impl StructElement {
 ///
 /// After an error the reader yields nothing more: the stream position inside the element is unknown.
 pub struct StructArrayReader<'a, R: BufRead> {
+  /// The variable's header.
   header: VariableHeader,
+  /// The array's field names, shared with every element read.
   fields: Arc<[String]>,
+  /// The element's data, positioned at the next struct element.
   stream: BodyStream<'a, R>,
+  /// For [`StructArrayReader::position`].
   progress: Progress,
+  /// End of the matrix in the stream's coordinates.
   end: u64,
+  /// The number of elements in the array.
   len: usize,
+  /// The index of the next element to read.
   next: usize,
+  /// Whether an element failed to read; the reader then yields nothing more.
   failed: bool,
 }
 
@@ -562,6 +681,17 @@ impl<R: BufRead> StructArrayReader<'_, R> {
     result.map(Some)
   }
 
+  /// Reads element `index`'s field values from the stream, with the element and each field on the path.
+  ///
+  /// The array is the top-level variable (depth 1), so each field value is read at depth 2.
+  ///
+  /// # Arguments
+  ///
+  /// * `index` - The element's linear (column-major) index, from 0, for the error path.
+  ///
+  /// # Errors
+  ///
+  /// Any [`MatError`] [`Stream::read_child`] raises for a field value.
   fn read_element(&mut self, index: usize) -> Result<StructElement> {
     let mut values = Vec::with_capacity(self.fields.len());
     self.stream.path.push(Segment::Element {

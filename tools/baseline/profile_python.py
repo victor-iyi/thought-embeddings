@@ -1,4 +1,4 @@
-"""Profiles the Python `zte` pipeline: the baseline every zte-rs speed and memory claim is measured against.
+"""Profiles the Python `zte` pipeline: the baseline every thought-embeddings speed and memory claim is measured against.
 
 Two probes, each run on the machine whose numbers it reports:
 
@@ -15,14 +15,13 @@ Run it inside the Python `zte` environment, so the measured code is the code tha
     uv run --project ../zte python tools/baseline/profile_python.py --probe all \\
         --mat ../zte/res/data/zuco_extracted/<...>/resultsZAB_SR.mat --out res/baseline/python_m5.json
 
-The Python repository is found from `--zte-root`, else `$ZTE_PYTHON_ROOT`, else a `zte` directory beside this
+The Python repository is found from `--zte-root`, else `$THE_ZTE_ROOT`, else a `zte` directory beside this
 checkout, so the command works from any folder on any machine that keeps that layout.
 
 Example:
     >>> lengths = synthetic_lengths(4, seed=0)
     >>> len(lengths), all(3 <= n <= 43 for n in lengths)
     (4, True)
-
 """
 
 # This script runs inside the Python `zte` environment, not this checkout's: there `zte` is the Python repository
@@ -41,19 +40,47 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Final, Literal, TypedDict, get_args
+from typing import Final, Literal, TypedDict, get_args
 
 type Device = Literal['auto', 'cpu', 'cuda', 'mps']
-type Probe = Literal['ingest', 'frontend', 'all']
+"""The device the frontend probe runs on; `auto` lets the Python `zte` pick, as its training does."""
 
-ZTE_ROOT_ENV: Final[str] = 'ZTE_PYTHON_ROOT'
+type Probe = Literal['ingest', 'frontend', 'all']
+"""Which probes to run."""
+
+ZTE_ROOT_ENV: Final[str] = 'THE_ZTE_ROOT'
+"""The environment variable naming the Python `zte` repository."""
+
 CHECKOUT: Final[Path] = Path(__file__).resolve().parents[2]
+"""The thought-embeddings checkout holding this script."""
+
 FLAGSHIP_CONFIG: Final[Path] = Path('experiments/flagship/zte_raw_aligned.yaml')
+"""The flagship experiment's configuration, relative to the `zte` repository."""
+
 ZAB_SR_WORDS: Final[Path] = Path('res/_zstage/real/ZAB_SR_words.csv')
+"""ZAB's sentiment-reading word table, relative to the `zte` repository: the real sentence lengths."""
+
 N_CHANNELS: Final[int] = 105
+"""EEG channels in a ZuCo 1.0 recording, the frontend's input width."""
+
+SYNTHETIC_WORDS: Final[tuple[int, int]] = (3, 43)
+"""The shortest and longest sentence, in words, of ZAB SR: the range synthetic lengths are drawn from."""
 
 
 class ProbeIngest(TypedDict):
+    """The ingest probe's report.
+
+    Attributes:
+        file (str): The `.mat` file's name.
+        size_mib (float): Its size in MiB.
+        seconds (float): Wall time of the Python loader.
+        mib_per_s (float | None): Throughput, or None if the load took no measurable time.
+        words (int): Word rows the loader extracted.
+        sentences (int): Sentence rows the loader extracted.
+        peak_rss_mib_before (float): Peak resident memory before the load, in MiB.
+        peak_rss_mib_after (float): Peak resident memory after the load, in MiB.
+    """
+
     file: str
     size_mib: float
     seconds: float
@@ -65,6 +92,27 @@ class ProbeIngest(TypedDict):
 
 
 class ProbeFrontend(TypedDict):
+    """The frontend probe's report.
+
+    Attributes:
+        device (str): The device's name, as torch reports it.
+        device_kind (str): `cpu`, `cuda` or `mps`.
+        autocast_dtype (str | None): The mixed-precision dtype, or None at full precision.
+        grad_checkpoint (bool): Whether the model recomputes activations in the backward pass.
+        sentences (int): Sentences per batch.
+        real_words (int): Words in those sentences.
+        padded_windows (int): Word windows after padding every sentence to the longest.
+        window_samples (int): Samples per word window.
+        step_ms_median (float): Median training-step time, in ms.
+        step_ms_min (float): Fastest step, in ms.
+        step_ms_max (float): Slowest step, in ms.
+        steps (int): Timed steps.
+        peak_device_mib (float | None): Peak device memory in MiB, or None on the CPU.
+        peak_rss_mib (float): Peak resident memory in MiB.
+        scope (str): What the step covers and what it leaves out.
+        torch (str): The torch version.
+    """
+
     device: str
     device_kind: str
     autocast_dtype: str | None
@@ -87,13 +135,11 @@ def default_zte_root() -> Path:
     """Locates the Python `zte` repository without assuming a home-directory layout.
 
     Returns:
-        Path: `$ZTE_PYTHON_ROOT` when set, else `zte` beside this checkout.
+        Path: `$THE_ZTE_ROOT` when set, else `zte` beside this checkout.
 
     Example:
-        >>> os.environ.pop(ZTE_ROOT_ENV, None) and None
-        >>> default_zte_root() == CHECKOUT.parent / 'zte'
-        True
-
+        >>> default_zte_root().name  # with $THE_ZTE_ROOT unset  # doctest: +SKIP
+        'zte'
     """
     if value := os.environ.get(ZTE_ROOT_ENV):
         return Path(value).expanduser()
@@ -101,12 +147,21 @@ def default_zte_root() -> Path:
     return CHECKOUT.parent / 'zte'
 
 
-def parse_arguments() -> argparse.Namespace:
+def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Defines and parses the command-line arguments.
 
-    Returns:
-        argparse.Namespace: The parsed arguments.
+    Args:
+        argv (list[str] | None): The arguments, without the program name; `None` reads `sys.argv`.
 
+    Returns:
+        argparse.Namespace: The parsed arguments, `zte_root` resolved to a directory.
+
+    Raises:
+        SystemExit: The arguments are invalid, or a probe that needs the `zte` repository cannot find it.
+
+    Example:
+        >>> parse_arguments(['--probe', 'ingest', '--steps', '5']).steps
+        5
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--probe', choices=get_args(Probe.__value__), default='all', help='Which probe to run.')
@@ -125,7 +180,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument('--warmup', type=int, default=3, help='Untimed steps before timing.')
     parser.add_argument('--seed', type=int, default=42, help='Seed for the batch shape and contents.')
     parser.add_argument('--out', type=Path, default=None, help='Write the JSON report here.')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.zte_root = (args.zte_root or default_zte_root()).expanduser()
     # Only the frontend probe reads the repository; the ingest probe needs just `--mat`.
     if args.probe != 'ingest' and not args.zte_root.is_dir():
@@ -140,24 +195,32 @@ def peak_rss_mib() -> float:
     Returns:
         float: Peak resident set size (Linux reports KiB, macOS bytes).
 
+    Example:
+        >>> peak_rss_mib() > 0
+        True
     """
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak / (1 << 20) if sys.platform == 'darwin' else peak / 1024
 
 
 def synthetic_lengths(count: int, seed: int) -> list[int]:
-    """Draws sentence lengths uniformly from ZAB SR's observed range (3 to 43 words).
+    """Draws sentence lengths uniformly from ZAB SR's observed range (`SYNTHETIC_WORDS`: 3 to 43 words).
 
     Args:
         count (int): How many lengths to draw.
-        seed (int): Random seed.
+        seed (int): Random seed; the same seed always draws the same lengths.
 
     Returns:
         list[int]: Sentence lengths in words.
 
+    Example:
+        >>> synthetic_lengths(3, seed=0) == synthetic_lengths(3, seed=0)
+        True
     """
     rng = random.Random(seed)
-    return [rng.randint(3, 43) for _ in range(count)]
+    shortest, longest = SYNTHETIC_WORDS
+
+    return [rng.randint(shortest, longest) for _ in range(count)]
 
 
 def real_lengths(words_csv: Path) -> list[int]:
@@ -167,11 +230,18 @@ def real_lengths(words_csv: Path) -> list[int]:
         words_csv (Path): A `*_words.csv` written by the staging extractor.
 
     Returns:
-        list[int]: Words per sentence.
+        list[int]: Words per sentence, in order of each sentence's first word.
 
+    Raises:
+        KeyError: The table has no `sentence_idx` column.
+
+    Example:
+        >>> real_lengths(Path('ZAB_SR_words.csv'))[:3]  # doctest: +SKIP
+        [20, 11, 32]
     """
     with words_csv.open(newline='', encoding='utf-8') as handle:
         counts = Counter(row['sentence_idx'] for row in csv.DictReader(handle))
+
     return list(counts.values())
 
 
@@ -183,7 +253,6 @@ def probe_ingest(mat: Path) -> ProbeIngest:
 
     Returns:
         ProbeIngest: Wall time, size, throughput, word count and peak resident memory.
-
     """
     from zte.data.io import mat_loader  # noqa: PLC0415 -- imported where the probe runs
 
@@ -215,7 +284,6 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
 
     Returns:
         ProbeFrontend: Batch shape, precision, median and spread of step time, and peak device memory.
-
     """
     import torch  # noqa: PLC0415 -- the ingest probe must not need torch
     from zte.config import ZTEConfig  # noqa: PLC0415
@@ -235,12 +303,14 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
     inputs = torch.randn(padded_windows, N_CHANNELS, window, device=spec.device)
 
     def synchronise() -> None:
+        """Waits for the device's queued work, so a step's time includes it."""
         if spec.kind == 'cuda':
             torch.cuda.synchronize()
         elif spec.kind == 'mps':
             torch.mps.synchronize()
 
     def step() -> None:
+        """Runs one training step: forward under autocast, backward, optimiser update."""
         optimiser.zero_grad(set_to_none=True)
         with torch.autocast(spec.device.type, dtype=spec.autocast_dtype, enabled=spec.use_amp):
             out = model(inputs)
@@ -285,11 +355,15 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
     }
 
 
-def main() -> None:
-    """Runs the requested probes and prints (and optionally writes) the report."""
-    args = parse_arguments()
+def main(argv: list[str] | None = None) -> None:
+    """Runs the requested probes and prints (and optionally writes) the report.
+
+    Args:
+        argv (list[str] | None): The arguments, without the program name; `None` reads `sys.argv`.
+    """
+    args = parse_arguments(argv)
     zte_root: Path = args.zte_root
-    report: dict[str, Any] = {
+    report: dict[str, object] = {
         'machine': {
             'platform': platform.platform(),
             'machine': platform.machine(),
@@ -311,7 +385,8 @@ def main() -> None:
         if words_csv.is_file():
             lengths, source = real_lengths(words_csv), str(words_csv)
         else:
-            lengths, source = synthetic_lengths(400, args.seed), 'synthetic: uniform 3-43 words'
+            shortest, longest = SYNTHETIC_WORDS
+            lengths, source = synthetic_lengths(400, args.seed), f'synthetic: uniform {shortest}-{longest} words'
         config_path = args.config or zte_root / FLAGSHIP_CONFIG
         report['frontend'] = probe_frontend(args, config_path, lengths) | {'lengths_from': source}
 

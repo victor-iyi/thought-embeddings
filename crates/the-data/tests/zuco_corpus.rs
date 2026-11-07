@@ -1,7 +1,7 @@
 //! The L2 writer and digest on a real ZuCo file. Ignored by default; the corpus and reference digests come from the
-//! checkout's `res/data/zuco` and `res/parity`, or `ZTE_CORPUS` and `ZTE_PARITY`:
+//! checkout's `res/data/zuco1` and `res/parity/zuco1`, or `$THE_DATA/zuco1` and `$THE_PARITY/zuco1`:
 //!
-//! `cargo test --release -p zte-ingest --test zuco_corpus -- --ignored`
+//! `cargo test --release -p the-data --test zuco_corpus -- --ignored`
 
 #![allow(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
 
@@ -9,24 +9,31 @@ mod rebuild;
 
 use std::path::PathBuf;
 
-use zte_ingest::mat::MatFile;
-use zte_ingest::pipeline::write_l2;
-use zte_ingest::zuco::{Digest, L2File, compare, digest};
-use zte_store::Cancel;
+use the_data::zuco1::{Digest, L2File, compare, digest};
+use the_ingest::mat::MatFile;
+use the_store::Cancel;
 
 fn corpus_file(name: &str) -> Option<PathBuf> {
-  let root = zte_ingest::default_corpus().ok()?;
+  let root = the_ingest::default_source("zuco1").ok()?;
   [root.join("Matlab files").join(name), root.join(name)]
     .into_iter()
     .find(|p| p.is_file())
 }
 
+fn write_l2(
+  source: &std::path::Path,
+  dir: &std::path::Path,
+) -> (Vec<the_store::FileEntry>, the_data::zuco1::FileReport) {
+  let file = std::fs::File::open(source).unwrap();
+  the_data::zuco1::write_l2(file, source, dir, &Cancel::new(), &mut |_| {}).unwrap()
+}
+
 #[test]
-#[ignore = "needs the ZuCo corpus and its reference digests in res/ (or ZTE_CORPUS and ZTE_PARITY)"]
+#[ignore = "needs the ZuCo corpus and its reference digests in res/ (or THE_DATA/zuco1 and THE_PARITY/zuco1)"]
 fn zjs_nr_keeps_its_shifted_block_and_digests_like_scipy() {
   let source = corpus_file("resultsZJS_NR.mat").expect("the corpus holds resultsZJS_NR.mat");
   let work = tempfile::tempdir().unwrap();
-  let (_, report, _) = write_l2(&source, work.path(), &Cancel::new(), &mut |_| {}).unwrap();
+  let (_, report) = write_l2(&source, work.path());
 
   assert_eq!(report.sentences, 300);
   // A block of sentences whose word segments are slices of sentence i + 1's rawData, not their own.
@@ -40,7 +47,8 @@ fn zjs_nr_keeps_its_shifted_block_and_digests_like_scipy() {
 
   let ours = digest(&L2File::open(work.path()).unwrap(), &Cancel::new()).unwrap();
   // The scipy comparison is the point of this test: without its reference it fails rather than passing unchecked.
-  let dir = zte_ingest::default_parity().expect("the reference digests are at res/parity or ZTE_PARITY");
+  let dir =
+    the_ingest::default_parity("zuco1").expect("the reference digests are at res/parity/zuco1 or THE_PARITY/zuco1");
   let reference = std::fs::read(dir.join("resultsZJS_NR.json")).unwrap();
   let theirs: Digest = serde_json::from_slice(&reference).unwrap();
   let parity = compare(&ours, &theirs);
@@ -48,11 +56,11 @@ fn zjs_nr_keeps_its_shifted_block_and_digests_like_scipy() {
 }
 
 #[test]
-#[ignore = "needs the ZuCo corpus in res/data/zuco (or ZTE_CORPUS)"]
+#[ignore = "needs the ZuCo corpus in res/data/zuco1 (or THE_DATA/zuco1)"]
 fn zjs_nr_rebuilds_from_l2_exactly_as_the_reader_reads_it() {
   let source = corpus_file("resultsZJS_NR.mat").expect("the corpus holds resultsZJS_NR.mat");
   let work = tempfile::tempdir().unwrap();
-  write_l2(&source, work.path(), &Cancel::new(), &mut |_| {}).unwrap();
+  write_l2(&source, work.path());
 
   let read = MatFile::open(&source)
     .unwrap()

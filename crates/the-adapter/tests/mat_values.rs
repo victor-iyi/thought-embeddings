@@ -5,8 +5,8 @@
 mod common;
 
 use common::{layouts, open, read_first, round_trip};
-use zte_ingest::mat::testing::{WriteOptions, write_mat};
-use zte_ingest::mat::{
+use the_adapter::mat::testing::{WriteOptions, write_mat};
+use the_adapter::mat::{
   ArrayClass, ByteOrder, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value,
 };
 
@@ -188,7 +188,7 @@ fn a_one_by_one_cell_holds_its_single_item() {
 #[test]
 fn nested_structs_and_cells_round_trip() {
   let word = record(
-    &["content", "rawEEG"],
+    &["content", "samples"],
     vec![
       text("hello"),
       Value::Cell(Cell {
@@ -202,7 +202,7 @@ fn nested_structs_and_cells_round_trip() {
       }),
     ],
   );
-  let value = record(&["word", "content"], vec![word, text("hello world")]);
+  let value = record(&["channel", "content"], vec![word, text("hello world")]);
   for options in layouts() {
     assert_eq!(round_trip(&value, options), value, "{options:?}");
   }
@@ -343,10 +343,10 @@ fn variables_are_listed_found_and_skipped_without_reading_the_others() {
 
 #[test]
 fn struct_array_reader_streams_the_same_elements_read_returns() {
-  let fields = ["content", "rawData", "word"];
+  let fields = ["content", "rawData", "channel"];
   let mut values = Vec::new();
   for i in 0..5_u32 {
-    values.push(text(&format!("sentence {i}")));
+    values.push(text(&format!("trial {i}")));
     values.push(Value::Numeric(Numeric::new(
       Dims::new(&[3, i]),
       Data::F32(vec![f32::from(u16::try_from(i).unwrap()); 3 * i as usize]),
@@ -359,9 +359,9 @@ fn struct_array_reader_streams_the_same_elements_read_returns() {
   }
   let value = record(&fields, values);
   for options in layouts() {
-    let bytes = write_mat(&[("sentenceData", &value)], options).unwrap();
+    let bytes = write_mat(&[("trials", &value)], options).unwrap();
     let mut file = open(bytes.clone()).unwrap();
-    let mut reader = file.find("sentenceData").unwrap().unwrap().into_struct_array().unwrap();
+    let mut reader = file.find("trials").unwrap().unwrap().into_struct_array().unwrap();
     assert_eq!(reader.len(), 5);
     assert_eq!(reader.fields(), fields);
     let mut last = reader.position();
@@ -377,10 +377,7 @@ fn struct_array_reader_streams_the_same_elements_read_returns() {
       elements.push(element);
     }
     assert_eq!(elements.len(), 5);
-    assert_eq!(
-      elements[3].get("content").unwrap().as_char().unwrap().text(),
-      "sentence 3"
-    );
+    assert_eq!(elements[3].get("content").unwrap().as_char().unwrap().text(), "trial 3");
     let whole = value.as_struct().unwrap();
     for (element, expected) in elements.iter().zip(whole.elements()) {
       assert_eq!(element.values(), expected);

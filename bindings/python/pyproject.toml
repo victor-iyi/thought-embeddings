@@ -3,8 +3,8 @@ requires = ['maturin>=1.9,<2']
 build-backend = 'maturin'
 
 [project]
-name = 'zte-rs'
-description = 'Thought embeddings from EEG, built natively in Rust: the Python API.'
+name = 'thought-embeddings'
+description = 'Thought embeddings from brain recordings, built natively in Rust: the Python API.'
 readme = 'README.md'
 requires-python = '>=3.14'
 license = { text = 'MIT' }
@@ -27,7 +27,9 @@ dependencies = [
 dev = [
   'maturin>=1.9,<2',
   'pydoclint>=0.12',
+  "pyright[nodejs]>=1.1.414",
   'pytest>=9.0',
+  "pytest-cov>=7.1.0",
   'ruff>=0.17.4',
 ]
 
@@ -39,41 +41,51 @@ cache-keys = [
   { file = 'src/**/*.rs' },
   { file = '../../Cargo.toml' },
   { file = '../../Cargo.lock' },
-  { file = '../../crates/zte/Cargo.toml' },
-  { file = '../../crates/zte/build.rs' },
-  { file = '../../crates/zte/src/**/*.rs' },
-  { file = '../../crates/zte-store/Cargo.toml' },
-  { file = '../../crates/zte-store/build.rs' },
-  { file = '../../crates/zte-store/src/**/*.rs' },
-  { file = '../../crates/zte-ingest/Cargo.toml' },
-  { file = '../../crates/zte-ingest/build.rs' },
-  { file = '../../crates/zte-ingest/src/**/*.rs' },
-  { file = '../../crates/zte-data/Cargo.toml' },
-  { file = '../../crates/zte-data/build.rs' },
-  { file = '../../crates/zte-data/src/**/*.rs' },
-  { file = '../../crates/zte-kernels/Cargo.toml' },
-  { file = '../../crates/zte-kernels/build.rs' },
-  { file = '../../crates/zte-kernels/src/**/*.rs' },
-  { file = '../../crates/zte-nn/Cargo.toml' },
-  { file = '../../crates/zte-nn/build.rs' },
-  { file = '../../crates/zte-nn/src/**/*.rs' },
-  { file = '../../crates/zte-train/Cargo.toml' },
-  { file = '../../crates/zte-train/build.rs' },
-  { file = '../../crates/zte-train/src/**/*.rs' },
-  { file = '../../crates/zte-scribe/Cargo.toml' },
-  { file = '../../crates/zte-scribe/build.rs' },
-  { file = '../../crates/zte-scribe/src/**/*.rs' },
-  { file = '../../crates/zte-verdict/Cargo.toml' },
-  { file = '../../crates/zte-verdict/build.rs' },
-  { file = '../../crates/zte-verdict/src/**/*.rs' },
-  { file = '../../crates/zte-lens/Cargo.toml' },
-  { file = '../../crates/zte-lens/build.rs' },
-  { file = '../../crates/zte-lens/src/**/*.rs' },
+  { file = '../../crates/the/Cargo.toml' },
+  { file = '../../crates/the/build.rs' },
+  { file = '../../crates/the/src/**/*.rs' },
+  { file = '../../crates/the-store/Cargo.toml' },
+  { file = '../../crates/the-store/build.rs' },
+  { file = '../../crates/the-store/src/**/*.rs' },
+  { file = '../../crates/the-ir/Cargo.toml' },
+  { file = '../../crates/the-ir/build.rs' },
+  { file = '../../crates/the-ir/src/**/*.rs' },
+  { file = '../../crates/the-adapter/Cargo.toml' },
+  { file = '../../crates/the-adapter/build.rs' },
+  { file = '../../crates/the-adapter/src/**/*.rs' },
+  { file = '../../crates/the-ingest/Cargo.toml' },
+  { file = '../../crates/the-ingest/build.rs' },
+  { file = '../../crates/the-ingest/src/**/*.rs' },
+  { file = '../../crates/the-data/Cargo.toml' },
+  { file = '../../crates/the-data/build.rs' },
+  { file = '../../crates/the-data/src/**/*.rs' },
+  { file = '../../crates/the-kernels/Cargo.toml' },
+  { file = '../../crates/the-kernels/build.rs' },
+  { file = '../../crates/the-kernels/src/**/*.rs' },
+  { file = '../../crates/the-nn/Cargo.toml' },
+  { file = '../../crates/the-nn/build.rs' },
+  { file = '../../crates/the-nn/src/**/*.rs' },
+  { file = '../../crates/the-train/Cargo.toml' },
+  { file = '../../crates/the-train/build.rs' },
+  { file = '../../crates/the-train/src/**/*.rs' },
+  { file = '../../crates/the-scribe/Cargo.toml' },
+  { file = '../../crates/the-scribe/build.rs' },
+  { file = '../../crates/the-scribe/src/**/*.rs' },
+  { file = '../../crates/the-verdict/Cargo.toml' },
+  { file = '../../crates/the-verdict/build.rs' },
+  { file = '../../crates/the-verdict/src/**/*.rs' },
+  { file = '../../crates/the-lens/Cargo.toml' },
+  { file = '../../crates/the-lens/build.rs' },
+  { file = '../../crates/the-lens/src/**/*.rs' },
 ]
 
 [tool.maturin]
 python-source = 'python'
-module-name = 'zte.zte'
+module-name = 'thought_embeddings._native'
+# `the` ships beside the package: `import the` is `thought_embeddings` under the command line's name.
+python-packages = ['the']
+# The wheel takes `python/` as it is on disk; bytecode there may belong to modules that no longer exist.
+exclude = ['**/__pycache__/**', '**/*.pyc']
 features = ['pyo3/extension-module']
 
 [tool.pytest.ini_options]
@@ -109,14 +121,19 @@ select = [
   'F',
   # Isort
   'I',
+  # Pyupgrade: the newest syntax the 3.14 target allows (PEP 695 aliases, PEP 604 unions, unquoted annotations).
+  'UP',
   # Docstrings: the summary on the opening quotes, and a summary-only docstring on one line.
   'D200',
   'D212',
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ['zte']
+known-first-party = ['thought_embeddings', 'the']
 
 [tool.ruff.lint.per-file-ignores]
 # Tests compare against literal expected values by design.
 'tests/*' = ['PLR2004']
+# The `the` typing shells re-export each module whole, by design: a star import of a module with `__all__`, and
+# `__all__ as __all__`, which marks the import as a re-export in a `py.typed` package.
+'python/the/**' = ['F403', 'PLC0414']

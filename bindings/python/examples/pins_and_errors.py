@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from zte import Store, StoreError
+from the import Store, StoreError
 
 
 def attempt(label: str, action: Callable[[], object]) -> None:

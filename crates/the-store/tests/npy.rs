@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use zte_store::{Blob, BlobWriter, Bool, Dtype, FileEntry, Key, Npy, NpyDtype, NpyWriter, StoreError};
+use the_store::{Blob, BlobWriter, Bool, Dtype, FileEntry, Key, Npy, NpyDtype, NpyWriter, StoreError};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -141,6 +141,13 @@ fn numpy_written_files_open_and_malformed_ones_are_refused() -> TestResult {
       "object",
       numpy_style("{'descr': '|O', 'fortran_order': False, 'shape': (6,), }", &values),
     ),
+    (
+      "trailing byte",
+      numpy_style(
+        "{'descr': '<i8', 'fortran_order': False, 'shape': (2, 3), }",
+        &[&values[..], &[0_u8]].concat(),
+      ),
+    ),
     ("not npy", b"PK\x03\x04 a zip file".to_vec()),
     ("empty", Vec::new()),
   ];
@@ -152,6 +159,137 @@ fn numpy_written_files_open_and_malformed_ones_are_refused() -> TestResult {
       "{name} was accepted"
     );
   }
+  Ok(())
+}
+
+/// A file in NPY format `major.0` whose header text is `header` (unpadded) followed by `data`.
+fn versioned(major: u8, header: &str, data: &[u8]) -> Vec<u8> {
+  let mut out = b"\x93NUMPY".to_vec();
+  out.extend_from_slice(&[major, 0]);
+  if major == 1 {
+    out.extend_from_slice(&u16::try_from(header.len()).unwrap_or(u16::MAX).to_le_bytes());
+  } else {
+    out.extend_from_slice(&u32::try_from(header.len()).unwrap_or(u32::MAX).to_le_bytes());
+  }
+  out.extend_from_slice(header.as_bytes());
+  out.extend_from_slice(data);
+  out
+}
+
+#[test]
+fn version_two_and_three_headers_open_and_unknown_versions_do_not() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  // 6 + 2 + 4 + 52 = 64: the data starts aligned, as numpy lays it out.
+  let header = "{'descr': '<u4', 'fortran_order': False, 'shape': (2,)}";
+  let header = format!("{header:<51}\n");
+  let data: Vec<u8> = [7_u32, 9].iter().flat_map(|v| v.to_le_bytes()).collect();
+  for major in [2, 3] {
+    let path = dir.path().join(format!("v{major}.npy"));
+    fs::write(&path, versioned(major, &header, &data))?;
+    assert_eq!(Npy::open(&path)?.as_slice::<u32>()?, [7, 9], "version {major}");
+  }
+  for (name, bytes) in [
+    ("v4", versioned(4, &header, &data)),
+    ("v2 cut in its preamble", versioned(2, &header, &data)[..11].to_vec()),
+    (
+      "header longer than the file",
+      versioned(2, &header, &data)[..40].to_vec(),
+    ),
+  ] {
+    let path = dir.path().join(format!("{name}.npy"));
+    fs::write(&path, bytes)?;
+    assert!(
+      matches!(Npy::open(&path), Err(StoreError::Npy { .. })),
+      "{name} was accepted"
+    );
+  }
+  Ok(())
+}
+
+#[test]
+fn scalars_one_dimensional_fortran_arrays_and_absurd_shapes_are_judged_by_their_bytes() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  let open = |name: &str, header: &str, data: &[u8]| -> Result<Result<Npy, StoreError>, std::io::Error> {
+    let path = dir.path().join(name);
+    fs::write(&path, numpy_style(header, data))?;
+    Ok(Npy::open(&path))
+  };
+  let scalar = open(
+    "scalar.npy",
+    "{'descr': '<f8', 'fortran_order': False, 'shape': (), }",
+    &2.5_f64.to_le_bytes(),
+  )??;
+  assert_eq!((scalar.shape(), scalar.len()), (&[][..], 1));
+  assert_eq!(scalar.as_slice::<f64>()?, [2.5]);
+  // Fortran order means nothing for one dimension, so numpy may write it and the bytes are still C order.
+  let vector = open(
+    "vector.npy",
+    "{'descr': '|i1', 'fortran_order': True, 'shape': (3,), }",
+    &[1, 2, 3],
+  )??;
+  assert_eq!(vector.as_slice::<i8>()?, [1, 2, 3]);
+  let overflow = open(
+    "overflow.npy",
+    "{'descr': '<f8', 'fortran_order': False, 'shape': (4294967296, 4294967296), }",
+    &[],
+  )?;
+  assert!(matches!(overflow, Err(StoreError::Npy { reason, .. }) if reason.contains("overflows")));
+  Ok(())
+}
+
+#[test]
+fn misaligned_data_is_readable_as_bytes_but_not_as_wider_elements() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  // 10 + 54 = 64 would align; 10 + 58 = 68 leaves the data four bytes past an eight-byte boundary.
+  let header = format!("{:<57}\n", "{'descr': '<i8', 'fortran_order': False, 'shape': (1,)}");
+  let path = dir.path().join("odd.npy");
+  fs::write(&path, versioned(1, &header, &5_i64.to_le_bytes()))?;
+  let array = Npy::open(&path)?;
+  assert_eq!(array.data(), 5_i64.to_le_bytes());
+  assert!(matches!(array.as_slice::<i64>(), Err(StoreError::Npy { .. })));
+  Ok(())
+}
+
+#[test]
+fn a_writer_refuses_shapes_it_cannot_describe() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  let refused = |result: Result<NpyWriter<u8>, StoreError>, why: &str| {
+    assert!(
+      matches!(&result, Err(StoreError::Npy { reason, .. }) if reason.contains(why)),
+      "{why}: {result:?}"
+    );
+  };
+  refused(NpyWriter::create(dir.path(), "zero.npy", &[3, 0]), "zero");
+  refused(
+    NpyWriter::create(dir.path(), "wide.npy", &[u64::MAX, u64::MAX]),
+    "overflows",
+  );
+  refused(
+    NpyWriter::create(dir.path(), "deep.npy", &[1; 1500]),
+    "too many dimensions",
+  );
+  let scalar = NpyWriter::write_array(dir.path(), "scalar.npy", &[], &[1_u8]);
+  assert!(matches!(scalar, Err(StoreError::Npy { reason, .. }) if reason.contains("zero-dimensional")));
+  assert!(!dir.path().join("zero.npy").exists(), "a refused shape creates no file");
+  Ok(())
+}
+
+#[test]
+fn large_writes_that_hash_while_writing_give_the_same_entry_as_small_ones() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  // 70,001 rows of 7 u32: about 1.96 MB, written once in one call (the overlapped path) and once in small pieces.
+  let data: Vec<u32> = (0..70_001_u32 * 7).map(|i| i.wrapping_mul(2_654_435_761)).collect();
+  let mut big = NpyWriter::<u32>::create(dir.path(), "big.npy", &[7])?;
+  big.write(&data)?;
+  let big = big.finish()?;
+  let mut small = NpyWriter::<u32>::create(dir.path(), "small.npy", &[7])?;
+  for piece in data.chunks(999) {
+    small.write(piece)?;
+  }
+  let small = small.finish()?;
+  assert_entry_matches_disk(dir.path(), &big)?;
+  assert_eq!((big.bytes, big.blake3), (small.bytes, small.blake3));
+  assert_eq!(Npy::open(dir.path().join("big.npy"))?.shape(), [70_001, 7]);
   Ok(())
 }
 
@@ -172,13 +310,13 @@ fn a_blob_round_trips_and_hashes_its_compressed_bytes() -> TestResult {
   Ok(())
 }
 
-/// The numpy interpreter for the cross-check: `ZTE_NUMPY_PYTHON`, else `python3`.
+/// The numpy interpreter for the cross-check: `THE_NUMPY_PYTHON`, else `python3`.
 fn numpy_python() -> String {
-  std::env::var("ZTE_NUMPY_PYTHON").unwrap_or_else(|_| "python3".to_owned())
+  std::env::var("THE_NUMPY_PYTHON").unwrap_or_else(|_| "python3".to_owned())
 }
 
 #[test]
-#[ignore = "needs a Python with numpy: set ZTE_NUMPY_PYTHON and run with --ignored"]
+#[ignore = "needs a Python with numpy: set THE_NUMPY_PYTHON and run with --ignored"]
 fn numpy_loads_what_the_writer_wrote_and_the_reader_opens_what_numpy_saved() -> TestResult {
   let dir = tempfile::tempdir()?;
   let data: Vec<f32> = (0_u16..105 * 3).map(|i| f32::from(i) - 7.25).collect();

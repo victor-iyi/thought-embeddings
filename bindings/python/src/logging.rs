@@ -1,21 +1,24 @@
-//! `zte.init_logging`: the Rust telemetry, with its coarse events forwarded to Python's `logging`.
-
-use std::sync::{Mutex, PoisonError};
+//! `thought_embeddings.init_logging`: the Rust telemetry, with its coarse events forwarded to Python's `logging`.
+//!
+//! [`init_logging`] installs the process-wide `tracing` subscriber of [`the::telemetry`] once. By
+//! default each event becomes one `logging` record ([`forward_to_python`]), under a logger named after the event's
+//! Rust target, so Python decides where it goes; with `forward=False` the subscriber prints to stderr itself.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyDict;
+use the::telemetry::{self, Color, Options, Record, TelemetryError, Verbosity, logger_name};
 use tracing::Level;
-use zte::telemetry::{self, Color, Options, Record, TelemetryError, Verbosity, logger_name};
 
-// Whether this module installed the subscriber; a mutex so concurrent first calls install it once.
-static INSTALLED: Mutex<bool> = Mutex::new(false);
-
-// `logging.getLogger`, looked up once.
+/// `logging.getLogger`, looked up on the first forwarded event and reused for every later one.
 static GET_LOGGER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
-/// Python's level number for a `tracing` level; TRACE sits below DEBUG at 5.
+/// Python's level number for a `tracing` level: `ERROR` 40 down to `DEBUG` 10, and `TRACE`, which Python lacks, at 5.
+///
+/// # Arguments
+///
+/// * `level` - The event's level.
 fn level_number(level: Level) -> u8 {
   match level {
     Level::ERROR => 40,
@@ -26,7 +29,15 @@ fn level_number(level: Level) -> u8 {
   }
 }
 
-/// Hands one event to `logging.getLogger(<name>).log(...)`, with the event's fields as `record.zte_fields`.
+/// Hands one event to `logging.getLogger(<name>).log(...)`, with the event's fields as `record.the_fields` and its
+/// Rust target as `record.the_target`.
+///
+/// It never fails the Rust caller: during interpreter shutdown the event is dropped, and an exception raised by the
+/// logger or a handler is reported through `sys.unraisablehook`.
+///
+/// # Arguments
+///
+/// * `record` - The event: its level, target, message and fields, borrowed for the call.
 fn forward_to_python(record: &Record<'_>) {
   // During interpreter shutdown there is nobody left to tell.
   let _ = Python::try_attach(|py| {
@@ -40,8 +51,8 @@ fn forward_to_python(record: &Record<'_>) {
         fields.set_item(name, value)?;
       }
       let extra = PyDict::new(py);
-      extra.set_item("zte_fields", fields)?;
-      extra.set_item("zte_target", record.target)?;
+      extra.set_item("the_fields", fields)?;
+      extra.set_item("the_target", record.target)?;
       let kwargs = PyDict::new(py);
       kwargs.set_item("extra", extra)?;
       logger.call_method("log", (level_number(record.level), record.to_string()), Some(&kwargs))?;
@@ -55,18 +66,21 @@ fn forward_to_python(record: &Record<'_>) {
   });
 }
 
-/// Installs zte's logging once per process: the Rust crates' events go to the Python logger `zte`.
+/// Installs the package's logging once per process, sending the Rust crates' events to Python's `logging`.
 ///
 /// Events from the Rust crates at `level` and above (INFO: one per file or stage, never per sample) are handed to
-/// `logging.getLogger('zte.<crate>.<module>')`, so `logging.basicConfig`, pytest's `caplog` and any handler see them;
-/// each record carries the event's fields as `record.zte_fields`. A dependency's warnings go to its own logger
-/// (`hyper.client`, say), never under `zte`. With `forward=False` they are printed to stderr
-/// instead, with progress bars when stderr is a terminal. A second call changes nothing.
+/// `logging.getLogger('thought_embeddings.<crate>.<module>')`, so `logging.basicConfig`, pytest's `caplog` and any
+/// handler see them; each record carries the event's fields as `record.the_fields` and its Rust target as
+/// `record.the_target`. A dependency's warnings go to its own logger (`hyper.client`, say), never under
+/// `thought_embeddings`. With `forward=False` they are printed to stderr instead, with progress bars when stderr is a
+/// terminal. A second call changes nothing; an exception raised while logging is reported through
+/// `sys.unraisablehook` and never interrupts the Rust work.
 ///
 /// Args:
-///     level: The most detail the Rust crates emit when `$ZTE_LOG` is unset: `'INFO'` (the default), `'DEBUG'`,
-///         `'TRACE'`, or `'WARNING'`/`'ERROR'` for warnings and errors only. Events at this level and above are
-///         forwarded.
+///     level: The most detail the Rust crates emit when `$THE_LOG` is unset: `'INFO'` (the default), `'DEBUG'`,
+///         `'TRACE'`, or `'WARNING'` for warnings and errors only. `'ERROR'` is the same as `'WARNING'`, since the
+///         Rust side has no errors-only level; set the Python logger's level to drop warnings too. Case does not
+///         matter, and `'WARN'` is accepted for `'WARNING'`.
 ///     color: Colour on stderr: `True`, `False`, or `None` to colour a terminal unless `$NO_COLOR` is set. Used only
 ///         with `forward=False`.
 ///     forward: Send events to Python's `logging` (the default) rather than printing them to stderr.
@@ -75,12 +89,12 @@ fn forward_to_python(record: &Record<'_>) {
 ///     `True` if this call installed logging, `False` if it was already installed.
 ///
 /// Raises:
-///     ValueError: `level` is not a known level, or `$ZTE_LOG` holds an invalid filter.
+///     ValueError: `level` is not a known level, or `$THE_LOG` holds an invalid filter.
 ///
 /// Example:
 ///     >>> import logging
 ///     >>> logging.basicConfig(level=logging.INFO)
-///     >>> zte.init_logging()
+///     >>> thought_embeddings.init_logging()
 ///     True
 #[pyfunction]
 #[pyo3(signature = (
@@ -115,11 +129,8 @@ pub(crate) fn init_logging(level: &str, color: Option<bool>, forward: bool) -> P
     chrome: None,
   };
 
-  // Held only while installing, which never waits on Python.
-  let mut installed = INSTALLED.lock().unwrap_or_else(PoisonError::into_inner);
-  if *installed {
-    return Ok(false);
-  }
+  // The telemetry crate refuses a second install itself (an earlier subscriber, or a racing call that lost to
+  // `set_global_default`, is `AlreadyInitialised`), so no flag of our own is needed.
   let result = if forward {
     telemetry::init_with_forward(options, forward_to_python)
   } else {
@@ -127,11 +138,8 @@ pub(crate) fn init_logging(level: &str, color: Option<bool>, forward: bool) -> P
   };
   match result {
     // No file sinks are configured, so the guard holds no writer to keep alive.
-    Ok(_guard) => {
-      *installed = true;
-      Ok(true)
-    }
-    // Another library installed a global subscriber first; it stays.
+    Ok(_guard) => Ok(true),
+    // This module, or another library, installed a global subscriber first; it stays.
     Err(TelemetryError::AlreadyInitialised) => Ok(false),
     Err(error) => Err(PyValueError::new_err(error.to_string())),
   }

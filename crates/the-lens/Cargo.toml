@@ -1,5 +1,5 @@
 [package]
-name = "zte-lens"
+name = "the-lens"
 description = "Lens: saliency, attention and latency read-outs for one reading"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-zte-store.workspace = true
-zte-nn.workspace = true
-zte-verdict.workspace = true
+the-store.workspace = true
+the-nn.workspace = true
+the-verdict.workspace = true
 
 [lints]
 workspace = true

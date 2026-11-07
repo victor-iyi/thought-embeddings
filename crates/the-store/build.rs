@@ -1,6 +1,6 @@
 //! Fingerprints the workspace's `Cargo.lock` so every artifact key carries its producer's dependency closure.
 //!
-//! Two fingerprints are emitted: `ZTE_LOCK_HASH`, the whole lock (the conservative closure of `Producer::built_in`),
+//! Two fingerprints are emitted: `THE_LOCK_HASH`, the whole lock (the conservative closure of `Producer::built_in`),
 //! and `closures.rs` in `OUT_DIR`, the hash of each workspace package's own normal and build dependency subgraph (used
 //! by `producer!`), so an upgrade re-keys only the artifacts of crates that link the upgraded package.
 
@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 mod lockfile;
 
 /// The first `Cargo.lock` at or above `start`: the lock of the workspace this crate is built in.
+///
+/// # Arguments
+///
+/// * `start` - the crate's manifest directory.
 fn find_lock(start: &Path) -> Option<PathBuf> {
   start
     .ancestors()
@@ -20,6 +24,12 @@ fn find_lock(start: &Path) -> Option<PathBuf> {
     .find(|lock| lock.is_file())
 }
 
+/// Emits `THE_LOCK_HASH` and writes `closures.rs`, watching the lock, this script's parser and every member manifest.
+///
+/// # Errors
+///
+/// An environment variable Cargo sets is missing, the lock or a manifest cannot be read or parsed, a dependency does
+/// not resolve, or `closures.rs` cannot be written.
 fn main() -> Result<(), Box<dyn Error>> {
   println!("cargo:rerun-if-changed=src/lockfile.rs");
   let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
@@ -38,12 +48,12 @@ fn main() -> Result<(), Box<dyn Error>> {
   } else {
     // Without a lock no key can cover dependencies: say so loudly rather than key everything by a constant.
     println!(
-      "cargo:warning=zte-store found no Cargo.lock above {manifest_dir}: `Producer::built_in` keys will not cover \
+      "cargo:warning=the-store found no Cargo.lock above {manifest_dir}: `Producer::built_in` keys will not cover \
          dependency upgrades, and `producer!` will not compile"
     );
     ("no-lockfile".to_owned(), std::collections::BTreeMap::new())
   };
-  println!("cargo:rustc-env=ZTE_LOCK_HASH={hash}");
+  println!("cargo:rustc-env=THE_LOCK_HASH={hash}");
 
   let mut table = String::from("/// Each workspace package's dependency-closure hash, sorted by package name.\n");
   table.push_str("pub(crate) const CLOSURES: &[(&str, &str)] = &[\n");

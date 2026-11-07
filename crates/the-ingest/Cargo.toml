@@ -1,0 +1,32 @@
+[package]
+name = "the-ingest"
+description = "The dataset-agnostic ingest engine: fetch, read once, parse, lower to THE-IR and index any dataset an adapter describes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Exposes `mat::testing` (from the-adapter), a MAT v5 writer used to build edge-case files for tests.
+testing = ["the-adapter/testing"]
+
+[dependencies]
+blake3.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-indicatif.workspace = true
+ureq.workspace = true
+the-adapter.workspace = true
+the-ir.workspace = true
+the-store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

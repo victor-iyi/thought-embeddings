@@ -1,0 +1,8 @@
+{
+  "blake3": "1.0.11",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "source": "resultsZAA_NR.mat",
+  "source_blake3": "278d69314f5926f3704ead6c1a3d3ecfe15f84b0309e028289e482e05ab65261",
+  "source_bytes": 6565
+}

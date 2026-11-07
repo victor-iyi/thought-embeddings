@@ -1,4 +1,35 @@
 //! Streams one `results*.mat` file's sentences into the L2 layout, one sentence at a time.
+//!
+//! [`L2Writer`] takes the root struct array's elements as the MAT reader yields them, so a file of several GB is
+//! parsed with three sentence buffers in memory. [`write_l2`](super::write_l2) drives it for a whole file;
+//! [`L2Writer`]'s own example drives it by hand.
+//!
+//! # Examples
+//!
+//! A one-sentence file whose `rawData` is `105 x 3`, written to L2: the report counts its sentence and EEG rows.
+//!
+//! ```
+//! # use the_ingest::mat::testing::{WriteOptions, write_mat};
+//! # use the_ingest::mat::{Char, Data, Numeric, Struct, Value};
+//! # let sentences = Value::Struct(Struct {
+//! #   dims: [1, 1].into(),
+//! #   fields: vec!["content".to_owned(), "rawData".to_owned()],
+//! #   values: vec![
+//! #     Value::Char(Char::from_text("One.")),
+//! #     Value::Numeric(Numeric::new([105, 3], Data::F32((0..315_u16).map(f32::from).collect()))),
+//! #   ],
+//! # });
+//! # let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
+//! # let work = tempfile::tempdir()?;
+//! use the_data::zuco1::write_l2;
+//!
+//! let dir = work.path().join("l2");
+//! let source = std::io::Cursor::new(bytes);
+//! let (_entries, report) = write_l2(source, "resultsZAB_NR.mat".as_ref(), &dir, &the_store::Cancel::new(), &mut |_| {})?;
+//! assert_eq!((report.sentences, report.sentences_with_raw), (1, 1));
+//! assert_eq!(report.samples.eeg_rows, 3);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -6,79 +37,160 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use zte_store::{BlobWriter, FileEntry, NpyWriter, StoreError};
+use the_store::{BlobWriter, FileEntry, NpyWriter, StoreError};
 
-use super::census::{CELL, Census};
 use super::layout::{
-  self, ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, LAYOUT_VERSION, NO_REF, NONE, SegmentKind, Source, kind,
-  node, segment, sentence,
+  self, ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, LAYOUT_VERSION, NO_REF, NONE, SegmentKind, Source,
+  block, kind, node, segment, sentence,
 };
 use super::placement::{Placement, place};
 use super::report::{BlockCounts, FieldCounts, FileReport, SampleCounts, SegmentCounts};
-use crate::error::IngestError;
-use crate::mat::{Data, Dims, Numeric, StructElement, Value};
+use the_adapter::IngestError;
+use the_adapter::mat::{CELL, Census};
+use the_adapter::mat::{Data, Dims, Numeric, StructElement, Value};
 
 /// What a path pattern means to the sample layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Special {
+  /// An ordinary value: a block, or nothing.
   None,
+  /// `sentenceData.rawData`: a sentence buffer for `samples/eeg.npy`.
   Sentence,
+  /// `sentenceData.word.rawEEG{}`: a fixation's EEG segment, placed against the sentence buffers.
   Eeg,
+  /// `sentenceData.word.rawET{}`: a fixation's eye tracking, for `samples/et.npy`.
   Et,
 }
 
 /// A sentence's EEG rows, kept while its neighbours' segments are placed.
 struct Buffer {
+  /// The sentence index.
   sentence: u32,
+  /// Its first row in `samples/eeg.npy`.
   start: u64,
+  /// Its samples, time-major (105 per row).
   data: Vec<f32>,
 }
 
 /// A segment of the current or previous sentence waiting for the next sentence's buffer.
 struct Pending {
+  /// The segment's row in the segment table.
   row: usize,
+  /// Its samples, time-major (105 per row).
   data: Vec<f32>,
 }
 
 /// Writes one file's L2 artifact into a staging directory.
 ///
 /// Segments of sentence `i` are placed once sentence `i + 1` has been read, because their bytes may sit in its
-/// buffer (a block of `resultsZJS_NR.mat` does exactly that); memory holds three sentence buffers and two sentences' segments.
+/// buffer (a block of `resultsZJS_NR.mat` does exactly that); memory holds three sentence buffers and two sentences'
+/// segments.
+///
+/// # Examples
+///
+/// Driving the writer by hand, as [`write_l2`](super::write_l2) does, over a two-sentence file:
+///
+/// ```
+/// # use the_ingest::mat::testing::{WriteOptions, write_mat};
+/// # use the_ingest::mat::{Char, Struct, Value};
+/// # let sentences = Value::Struct(Struct {
+/// #   dims: [1, 2].into(),
+/// #   fields: vec!["content".to_owned()],
+/// #   values: vec![Value::Char(Char::from_text("One.")), Value::Char(Char::from_text("Two."))],
+/// # });
+/// # let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
+/// # let work = tempfile::tempdir()?;
+/// use the_data::zuco1::L2Writer;
+/// use the_ingest::mat::MatFile;
+///
+/// let mut file = MatFile::buffered(std::io::Cursor::new(bytes))?;
+/// let variable = file.find("sentenceData")?.ok_or("no sentenceData")?;
+/// let dims = variable.header().dims.clone();
+/// let mut reader = variable.into_struct_array()?;
+/// let mut writer = L2Writer::create(work.path(), "sentenceData", &dims, reader.fields())?;
+/// while let Some(sentence) = reader.next_element()? {
+///   writer.push(sentence)?;
+/// }
+/// assert_eq!(writer.sentences(), 2);
+///
+/// let (_entries, report) = writer.finish()?;
+/// assert_eq!((report.sentences, report.sentences_with_raw), (2, 0));
+/// assert!(work.path().join("report.json").is_file());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct L2Writer {
+  /// The staging directory.
   dir: PathBuf,
+  /// Path patterns, classes, dims and counts of every value seen.
   census: Census,
+  /// The root variable's path id.
   root: u32,
+  /// Path ids of the root struct's fields, in field order.
   root_fields: Vec<u32>,
+  /// What each path id means to the sample layout, filled as paths appear.
   special: Vec<Special>,
+  /// `samples/eeg.npy`.
   eeg: NpyWriter<f32>,
+  /// Rows written to `eeg`.
   eeg_rows: u64,
+  /// `samples/eeg_own.npy`.
   own: NpyWriter<f32>,
+  /// Rows written to `own`.
   own_rows: u64,
+  /// `samples/eeg_prefix.npy`.
+  prefix: NpyWriter<f32>,
+  /// Rows written to `prefix`.
+  prefix_rows: u64,
+  /// `samples/et.npy`.
   et: NpyWriter<f32>,
+  /// Rows written to `et`.
   et_rows: u64,
-  blob: BlobWriter,
-  blob_len: u64,
-  blocks: Vec<[u64; 2]>,
-  block_ids: HashMap<[u8; 32], u32>,
+  /// The bulk and small frames of value blocks, by [`Frame`] code.
+  frames: [FrameWriter; 2],
+  /// Rows of `fields/blocks.npy`, by block id.
+  blocks: Vec<[u64; block::WIDTH]>,
+  /// Values stored as blocks, before dedup.
   block_values: u64,
+  /// Their bytes, before dedup.
   block_bytes: u64,
+  /// Rows of the fields index.
   nodes: Vec<[u32; node::WIDTH]>,
+  /// Rows of the kinds table.
   kinds: Vec<[u8; kind::WIDTH]>,
+  /// Every value's dims, concatenated.
   dims: Vec<u32>,
+  /// Rows of the sentence table.
   sentences: Vec<[u64; sentence::WIDTH]>,
+  /// Rows of the segment table.
   segments: Vec<[i64; segment::WIDTH]>,
+  /// The current sentence's segment rows by (word, cell).
   slots: HashMap<(u32, u32), usize>,
+  /// Sentence `i - 2`'s buffer while sentence `i` is pushed: sentence `i - 1`'s previous.
   older: Option<Buffer>,
+  /// Sentence `i - 1`'s buffer while sentence `i` is pushed.
   previous: Option<Buffer>,
+  /// Sentence `i`'s buffer, once its `rawData` is read.
   current: Option<Buffer>,
+  /// Sentence `i - 1`'s segments, placed once sentence `i` is read.
   waiting: Vec<Pending>,
+  /// Sentence `i`'s segments, read so far.
   pending: Vec<Pending>,
+  /// Rows of every `105 x T` single EEG segment, before placement.
   segment_rows: u64,
+  /// Sentences with a segment in a neighbour's buffer, by alignment.
   shifted: BTreeMap<i64, Vec<u64>>,
 }
 
 impl L2Writer {
   /// Starts an artifact in `dir` for the struct array `name` with dims `dims` and fields `fields`.
+  ///
+  /// # Arguments
+  ///
+  /// * `dir` - the directory to write into (a store producer's staging directory); created if missing.
+  /// * `name` - the root variable's name (`sentenceData`), the root of every path pattern.
+  /// * `dims` - the root struct array's dims, as its header gives them (`1 x N`).
+  /// * `fields` - the root struct's field names, in file order: [`push`](Self::push) takes each element's values in
+  ///   this order.
   ///
   /// # Errors
   ///
@@ -98,12 +210,15 @@ impl L2Writer {
       eeg_rows: 0,
       own: NpyWriter::create(dir, layout::EEG_OWN, &[EEG_CHANNELS as u64])?,
       own_rows: 0,
+      prefix: NpyWriter::create(dir, layout::EEG_PREFIX, &[EEG_CHANNELS as u64])?,
+      prefix_rows: 0,
       et: NpyWriter::create(dir, layout::ET, &[ET_CHANNELS as u64])?,
       et_rows: 0,
-      blob: BlobWriter::create(dir, layout::FIELDS_BLOB)?,
-      blob_len: 0,
+      frames: [
+        FrameWriter::create(dir, Frame::Bulk)?,
+        FrameWriter::create(dir, Frame::Small)?,
+      ],
       blocks: Vec::new(),
-      block_ids: HashMap::new(),
       block_values: 0,
       block_bytes: 0,
       nodes: Vec::new(),
@@ -128,20 +243,26 @@ impl L2Writer {
     row[node::NDIMS] = ndims;
     row[node::AUX] = set;
     let mut kinds = [0; kind::WIDTH];
-    kinds[kind::CLASS] = crate::mat::ArrayClass::Struct.code();
+    kinds[kind::CLASS] = the_adapter::mat::ArrayClass::Struct.code();
     writer.nodes.push(row);
     writer.kinds.push(kinds);
 
     Ok(writer)
   }
 
-  /// Sentences pushed so far.
+  /// Sentences pushed so far: the next sentence's index.
   #[must_use]
   pub fn sentences(&self) -> usize {
     self.sentences.len()
   }
 
-  /// Writes one sentence (one element of the root struct array).
+  /// Writes one sentence (one element of the root struct array) and places the previous sentence's segments, now
+  /// that the buffers on both sides of it are known.
+  ///
+  /// # Arguments
+  ///
+  /// * `element` - the next element of the root struct array, its values in the field order given to
+  ///   [`create`](Self::create).
   ///
   /// # Errors
   ///
@@ -195,6 +316,7 @@ impl L2Writer {
     let report = self.report();
     write_json(&dir.join(layout::SCHEMA), &self.schema())?;
     write_json(&dir.join(layout::REPORT), &report)?;
+    let [bulk, small] = self.frames;
     let mut entries = vec![
       table(&dir, layout::SENTENCES, &self.sentences)?,
       table(&dir, layout::SEGMENTS, &self.segments)?,
@@ -206,13 +328,16 @@ impl L2Writer {
     entries.extend([
       self.eeg.finish()?,
       self.own.finish()?,
+      self.prefix.finish()?,
       self.et.finish()?,
-      self.blob.finish()?,
+      bulk.blob.finish()?,
+      small.blob.finish()?,
     ]);
 
     Ok((entries, report))
   }
 
+  /// What path id `path` means to the sample layout, classifying every path up to it on first use.
   fn special(&mut self, path: u32) -> Special {
     while self.special.len() <= path as usize {
       let pattern = self.census.pattern(dense(self.special.len()));
@@ -227,6 +352,7 @@ impl L2Writer {
     self.special[path as usize]
   }
 
+  /// Appends `dims` (`None` for a zero-byte `[]`) to the dims column; returns its start and length.
   fn push_dims(&mut self, dims: Option<&Dims>) -> (u32, u32) {
     let start = dense(self.dims.len());
     let Some(dims) = dims else { return (start, 0) };
@@ -236,6 +362,16 @@ impl L2Writer {
   }
 
   /// Writes `value` (and, for a container, everything inside it) as rows of the fields index; returns its row.
+  ///
+  /// # Arguments
+  ///
+  /// * `value` - the value to write, consumed: sample matrices move into the sample files without a copy.
+  /// * `path` - its path id in the census.
+  /// * `parent` - the fields-index row of the struct or cell holding it.
+  /// * `sentence` - the sentence (root element) it belongs to.
+  /// * `element` - its position in its parent: the struct element index, or the cell index.
+  /// * `owner` - the struct element that owns it: for a cell item, the cell's own element (for `rawEEG{}`, the word),
+  ///   which keys its fixation slot together with `element`.
   fn emit(
     &mut self,
     value: Value,
@@ -256,8 +392,9 @@ impl L2Writer {
     row[node::DIMS_START] = dims_start;
     row[node::NDIMS] = ndims;
     let mut kinds = [0; kind::WIDTH];
-    kinds[kind::CLASS] = value.class().map_or(0, crate::mat::ArrayClass::code);
+    kinds[kind::CLASS] = value.class().map_or(0, the_adapter::mat::ArrayClass::code);
     let numel = value.numel();
+    let frame = Frame::of(matches!(value, Value::Char(_)), numel);
     let special = self.special(path);
     let mut samples = false;
 
@@ -277,9 +414,9 @@ impl L2Writer {
             }
             Err(numeric) => {
               if let Some((_, imag)) = &numeric.imag {
-                row[node::AUX] = self.block(imag.as_bytes())?;
+                row[node::AUX] = self.block(imag.as_bytes(), frame)?;
               }
-              (Source::Block, self.block(numeric.real.as_bytes())?)
+              (Source::Block, self.block(numeric.real.as_bytes(), frame)?)
             }
           };
           kinds[kind::SOURCE] = source as u8;
@@ -292,7 +429,7 @@ impl L2Writer {
         kinds[kind::STORAGE] = storage_code(logical.storage);
         if numel > 0 {
           let bytes: Vec<u8> = logical.data.iter().map(|&b| u8::from(b)).collect();
-          row[node::REF] = self.block(&bytes)?;
+          row[node::REF] = self.block(&bytes, frame)?;
           kinds[kind::SOURCE] = Source::Block as u8;
         }
         self.leaf(row, kinds);
@@ -300,7 +437,7 @@ impl L2Writer {
       Value::Char(text) => {
         kinds[kind::STORAGE] = storage_code(text.storage);
         if numel > 0 {
-          row[node::REF] = self.block(bytemuck::cast_slice(&text.units))?;
+          row[node::REF] = self.block(bytemuck::cast_slice(&text.units), frame)?;
           kinds[kind::SOURCE] = Source::Block as u8;
         }
         self.leaf(row, kinds);
@@ -337,6 +474,7 @@ impl L2Writer {
     Ok(id)
   }
 
+  /// Appends one value's fields-index `row` and its `kinds` row.
   fn leaf(&mut self, row: [u32; node::WIDTH], kinds: [u8; kind::WIDTH]) {
     self.nodes.push(row);
     self.kinds.push(kinds);
@@ -344,6 +482,10 @@ impl L2Writer {
 
   /// Writes a non-empty numeric array to a sample file if its pattern and shape say it belongs there; otherwise
   /// hands it back for a value block.
+  ///
+  /// A sentence's `rawData` goes to `samples/eeg.npy` at once; a fixation's EEG waits in `pending` to be placed; its
+  /// eye tracking goes to `samples/et.npy` at once. `sentence`, `owner` and `cell` key the fixation slot (sentence,
+  /// word, cell index); `id` is the value's fields-index row.
   fn samples(
     &mut self,
     numeric: Numeric,
@@ -397,7 +539,8 @@ impl L2Writer {
     }))
   }
 
-  /// Records a segment slot whose value is not a sample matrix (a NaN placeholder, say).
+  /// Records a segment slot whose value is not a sample matrix (a NaN placeholder, say), as kind `other` with its
+  /// fields-index row `id`; the slot is keyed by (`sentence`, `owner`, `cell`) as in [`samples`](Self::samples).
   fn note_other(&mut self, special: Special, sentence: u32, owner: u32, cell: u32, id: u32) {
     match special {
       Special::Eeg => {
@@ -414,7 +557,8 @@ impl L2Writer {
     }
   }
 
-  /// The segment row of (word, cell) in the current sentence, created on first use.
+  /// The segment row of (`word`, `cell`) in the current sentence (`sentence`), created on first use with every
+  /// column absent.
   fn slot(&mut self, sentence: u32, word: u32, cell: u32) -> usize {
     if let Some(&slot) = self.slots.get(&(word, cell)) {
       return slot;
@@ -437,7 +581,8 @@ impl L2Writer {
     slot
   }
 
-  /// Places sentence `index`'s segments: its own buffer is `previous`, the next is `current`, the one before `older`.
+  /// Places sentence `index`'s `waiting` segments: its own buffer is `previous`, the next is `current`, the one before
+  /// `older`.
   fn place_all(&mut self, waiting: Vec<Pending>, index: u32) -> Result<(), IngestError> {
     if waiting.is_empty() {
       return Ok(());
@@ -450,7 +595,9 @@ impl L2Writer {
     result
   }
 
-  /// Places segments of sentence `index` in `buffers` (own, next, previous), writing what no buffer holds.
+  /// Places the `waiting` segments of sentence `index` in `buffers` (own, next, previous, each ignored unless it
+  /// really is that sentence's), writing what no buffer holds: an own segment to `eeg_own`, a prefix slice whole to
+  /// `eeg_prefix`.
   fn place_with(
     &mut self,
     waiting: Vec<Pending>,
@@ -496,38 +643,52 @@ impl L2Writer {
         entry[segment::KIND] = SegmentKind::Own as i64;
       }
 
+      // A slice stores nothing; an own segment goes to `eeg_own`, a prefix slice whole (head included) to `eeg_prefix`.
       if rows_in < rows {
-        entry[segment::OWN_START] = signed(self.own_rows);
         entry[segment::OWN_ROWS] = signed((rows - rows_in) as u64);
-        self.own.write(&data[rows_in * EEG_CHANNELS..])?;
-        self.own_rows += (rows - rows_in) as u64;
+        if rows_in == 0 {
+          entry[segment::OWN_START] = signed(self.own_rows);
+          self.own.write(&data)?;
+          self.own_rows += rows as u64;
+        } else {
+          entry[segment::PREFIX_START] = signed(self.prefix_rows);
+          self.prefix.write(&data)?;
+          self.prefix_rows += rows as u64;
+        }
       }
     }
 
     Ok(())
   }
 
-  /// Stores value bytes once: identical bytes (by BLAKE3) share one block.
-  fn block(&mut self, bytes: &[u8]) -> Result<u32, IngestError> {
+  /// Stores `bytes` as a block of `frame`, once per frame: identical bytes (by BLAKE3) in the same frame share one
+  /// block. Returns the block id.
+  fn block(&mut self, bytes: &[u8], frame: Frame) -> Result<u32, IngestError> {
     self.block_values += 1;
     self.block_bytes += bytes.len() as u64;
     let hash = *blake3::hash(bytes).as_bytes();
-    if let Some(&id) = self.block_ids.get(&hash) {
+    let writer = &mut self.frames[frame as usize];
+    if let Some(&id) = writer.ids.get(&hash) {
       return Ok(id);
     }
 
     let id = dense(self.blocks.len());
-    self
+    writer
       .blob
       .write_all(bytes)
-      .map_err(|source| IngestError::io(self.dir.join(layout::FIELDS_BLOB), source))?;
-    self.blocks.push([self.blob_len, bytes.len() as u64]);
-    self.blob_len += bytes.len() as u64;
-    self.block_ids.insert(hash, id);
+      .map_err(|source| IngestError::io(self.dir.join(frame.path()), source))?;
+    let mut row = [0; block::WIDTH];
+    row[block::OFFSET] = writer.len;
+    row[block::BYTES] = bytes.len() as u64;
+    row[block::FRAME] = frame as u64;
+    self.blocks.push(row);
+    writer.len += bytes.len() as u64;
+    writer.ids.insert(hash, id);
 
     Ok(id)
   }
 
+  /// The file's `report.json`, from the counts gathered while writing.
   fn report(&self) -> FileReport {
     let mut segments = SegmentCounts {
       slots: self.segments.len() as u64,
@@ -581,6 +742,7 @@ impl L2Writer {
       samples: SampleCounts {
         eeg_rows: self.eeg_rows,
         eeg_own_rows: self.own_rows,
+        eeg_prefix_rows: self.prefix_rows,
         et_rows: self.et_rows,
         segment_rows: self.segment_rows,
       },
@@ -589,7 +751,8 @@ impl L2Writer {
         values: self.block_values,
         bytes: self.block_bytes,
         unique: self.blocks.len() as u64,
-        unique_bytes: self.blob_len,
+        unique_bytes: self.frames.iter().map(|f| f.len).sum(),
+        small_unique_bytes: self.frames[Frame::Small as usize].len,
       },
       fields: self
         .census
@@ -614,6 +777,7 @@ impl L2Writer {
     }
   }
 
+  /// The file's `schema.json`.
   fn schema(&self) -> Schema<'_> {
     Schema {
       layout: LAYOUT_VERSION,
@@ -646,7 +810,7 @@ impl L2Writer {
         segments: &segment::NAMES,
         fields_index: &node::NAMES,
         fields_kinds: &kind::NAMES,
-        blocks: &["offset", "bytes"],
+        blocks: &block::NAMES,
       },
       codes: Codes {
         source: Source::ALL.map(|s| match s {
@@ -657,6 +821,7 @@ impl L2Writer {
           Source::Et => "et",
         }),
         segment_kind: SegmentKind::ALL.map(SegmentKind::name),
+        frame: Frame::ALL.map(Frame::path),
         et_kind: EtKind::ALL.map(EtKind::name),
         alignment_none: ALIGNMENT_NONE,
         none: NONE,
@@ -667,53 +832,107 @@ impl L2Writer {
   }
 }
 
+/// One zstd frame of value blocks being written, with its dedup map.
+struct FrameWriter {
+  /// The frame's compressed stream.
+  blob: BlobWriter,
+  /// Decompressed bytes written so far: the next block's offset.
+  len: u64,
+  /// Block id by the BLAKE3 hash of its bytes.
+  ids: HashMap<[u8; 32], u32>,
+}
+
+impl FrameWriter {
+  /// Starts `frame`'s file in `dir`, empty.
+  fn create(dir: &Path, frame: Frame) -> Result<Self, StoreError> {
+    Ok(Self {
+      blob: BlobWriter::create(dir, frame.path())?,
+      len: 0,
+      ids: HashMap::new(),
+    })
+  }
+}
+
 /// `fields/schema.json`.
 #[derive(Serialize)]
 struct Schema<'a> {
+  /// [`LAYOUT_VERSION`].
   layout: u32,
+  /// The root variable.
   variable: &'a str,
+  /// Every path pattern, by id.
   paths: Vec<SchemaPath<'a>>,
+  /// Every struct field set, by id.
   field_sets: &'a [Vec<String>],
+  /// Struct elements per (path, field set).
   struct_elements: Vec<StructElements>,
+  /// Column names of every table.
   columns: Columns,
+  /// What the small codes in the tables mean.
   codes: Codes,
 }
 
 #[derive(Serialize)]
+/// One path pattern of `schema.json`.
 struct SchemaPath<'a> {
+  /// The path id the fields index uses.
   id: usize,
+  /// The pattern, such as `sentenceData.word.content`.
   pattern: &'a str,
+  /// Values per MATLAB class.
   classes: &'a BTreeMap<String, u64>,
-  dims: &'a BTreeMap<usize, super::census::DimsRange>,
+  /// Each dimension's range, by position.
+  dims: &'a BTreeMap<usize, the_adapter::mat::DimsRange>,
 }
 
 #[derive(Serialize)]
+/// How many elements the structs of one path and field set hold.
 struct StructElements {
+  /// The path id.
   path: u32,
+  /// The field set id.
   field_set: u32,
+  /// Struct elements, summed over values.
   elements: u64,
 }
 
 #[derive(Serialize)]
+/// Column names of every table, as `schema.json` repeats them.
 struct Columns {
+  /// [`sentence::NAMES`].
   sentences: &'static [&'static str],
+  /// [`segment::NAMES`].
   segments: &'static [&'static str],
+  /// [`node::NAMES`].
   fields_index: &'static [&'static str],
+  /// [`kind::NAMES`].
   fields_kinds: &'static [&'static str],
+  /// [`block::NAMES`].
   blocks: &'static [&'static str],
 }
 
 #[derive(Serialize)]
+/// What the codes stored in the tables mean, as `schema.json` lists them.
 struct Codes {
+  /// [`Source`] names, by code.
   source: [&'static str; 5],
+  /// [`SegmentKind`] names, by code.
   segment_kind: [&'static str; 5],
+  /// [`Frame`] files, by code.
+  frame: [&'static str; 2],
+  /// [`EtKind`] names, by code.
   et_kind: [&'static str; 3],
+  /// [`ALIGNMENT_NONE`].
   alignment_none: i64,
+  /// [`NONE`].
   none: i64,
+  /// [`NO_REF`].
   no_ref: u32,
+  /// The kind-row flag bits, by name.
   flags: [(&'static str, u8); 2],
 }
 
+/// An alignment as the report names it: `none`, `+1`, `0` or `-1`.
 fn alignment_name(alignment: i64) -> String {
   match alignment {
     ALIGNMENT_NONE => "none".to_owned(),
@@ -722,20 +941,24 @@ fn alignment_name(alignment: i64) -> String {
   }
 }
 
-fn storage_code(storage: crate::mat::DataType) -> u8 {
+/// A MAT storage type's code, as one byte.
+fn storage_code(storage: the_adapter::mat::DataType) -> u8 {
   u8::try_from(storage.code()).unwrap_or(u8::MAX)
 }
 
 // Rows, offsets and ids of one file stay far below 2^31; saturating keeps a broken file from wrapping silently.
+/// A row, id or count of one file as a `u32` column value, saturating.
 fn dense(len: usize) -> u32 {
   u32::try_from(len).unwrap_or(u32::MAX)
 }
 
+/// A row or count as an `i64` segment-table value, saturating.
 fn signed(value: u64) -> i64 {
   i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-fn table<T: zte_store::NpyDtype, const W: usize>(
+/// Writes `rows` as an `(n, W)` NPY table at `relative` in `dir`.
+fn table<T: the_store::NpyDtype, const W: usize>(
   dir: &Path,
   relative: &str,
   rows: &[[T; W]],
@@ -751,6 +974,7 @@ where
   )
 }
 
+/// Writes `value` as pretty JSON with a trailing newline.
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), IngestError> {
   let mut text = serde_json::to_vec_pretty(value).map_err(|source| IngestError::Json {
     path: path.to_path_buf(),

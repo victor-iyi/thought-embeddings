@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
-use zte_store::{Determinism, DirTier, GcOptions, Outcome, Producer, Recipe, Store, StoreError, Verification};
+use the_store::{Determinism, DirTier, GcOptions, Outcome, Producer, Recipe, Store, StoreError, Verification};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -14,7 +14,7 @@ fn recipe(kind: &str, params: &serde_json::Value) -> Result<Recipe, StoreError> 
   Recipe::new(kind, Producer::built_in("test", "1")).params(params)
 }
 
-fn write(text: &'static str) -> impl FnOnce(&std::path::Path) -> Result<(), zte_store::BoxError> {
+fn write(text: &'static str) -> impl FnOnce(&std::path::Path) -> Result<(), the_store::BoxError> {
   move |dir| {
     fs::create_dir_all(dir.join("nested"))?;
     fs::write(dir.join("a.txt"), text)?;
@@ -38,7 +38,7 @@ fn key_ignores_parameter_order_but_not_values_or_versions() -> TestResult {
   let newer =
     Recipe::new("k", Producer::built_in("test", "2")).params(&json!({ "window": 350, "tasks": ["SR", "NR"] }))?;
   assert_ne!(a.key(), newer.key());
-  assert_eq!(a.key().to_hex().parse::<zte_store::Key>()?, a.key());
+  assert_eq!(a.key().to_hex().parse::<the_store::Key>()?, a.key());
   Ok(())
 }
 
@@ -51,7 +51,7 @@ fn produces_once_then_hits() -> TestResult {
   assert_eq!(outcome, Outcome::Created);
   assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "hello");
   assert_eq!(artifact.manifest.files.len(), 2);
-  let (again, outcome) = store.get_or_create(&r, Determinism::Exact, |_| -> Result<(), zte_store::BoxError> {
+  let (again, outcome) = store.get_or_create(&r, Determinism::Exact, |_| -> Result<(), the_store::BoxError> {
     panic!("must not run")
   })?;
   assert_eq!(outcome, Outcome::Hit);
@@ -144,7 +144,7 @@ fn a_second_machine_fetches_instead_of_recomputing() -> TestResult {
   a.get_or_create(&r, Determinism::Exact, write("from machine one"))?;
 
   let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
-  let (artifact, outcome) = b.get_or_create(&r, Determinism::Exact, |_| -> Result<(), zte_store::BoxError> {
+  let (artifact, outcome) = b.get_or_create(&r, Determinism::Exact, |_| -> Result<(), the_store::BoxError> {
     panic!("must fetch")
   })?;
   assert_eq!(outcome, Outcome::Fetched);
@@ -251,7 +251,7 @@ fn a_remote_manifest_for_another_key_is_never_served() -> TestResult {
   let (one, _) = a.get_or_create(&recipe("one", &json!({}))?, Determinism::Exact, write("one"))?;
   let two = recipe("two", &json!({}))?;
   // Put artifact one's directory where artifact two belongs on the remote.
-  let shard = |k: zte_store::Key| remote.path().join("objects").join(&k.to_hex()[..2]).join(k.to_hex());
+  let shard = |k: the_store::Key| remote.path().join("objects").join(&k.to_hex()[..2]).join(k.to_hex());
   fs::create_dir_all(shard(two.key()).parent().ok_or("no parent")?)?;
   fs::rename(shard(one.key()), shard(two.key()))?;
 
@@ -339,14 +339,163 @@ fn a_truncated_manifest_is_quarantined_and_recomputed() -> TestResult {
 fn gc_spares_young_artifacts_and_live_staging() -> TestResult {
   let root = tempfile::tempdir()?;
   let store = Store::open(root.path())?;
-  let (young, _) = store.get_or_create(&recipe("young", &json!({}))?, Determinism::Exact, write("y"))?;
-  let report = store.gc(GcOptions {
+  let collect_all = GcOptions {
     apply: true,
     staging_older_than: Duration::ZERO,
     min_age: Duration::from_hours(1),
+  };
+  let (young, _) = store.get_or_create(&recipe("young", &json!({}))?, Determinism::Exact, |dir| {
+    fs::write(dir.join("a.txt"), "y")?;
+    // A producer holds its key's lock: its staging is neither counted as stale nor removed.
+    let report = store.gc(collect_all)?;
+    assert_eq!(report.stale_staging, 0);
+    assert!(dir.join("a.txt").is_file());
+    Ok(())
   })?;
+  let report = store.gc(collect_all)?;
   assert_eq!(report.spared, 1);
   assert!(store.contains(&young.key()));
+
+  // The same kind of entry with no producer behind it is stale, and goes.
+  let abandoned = store.root().join("tmp").join(format!("{}-abandoned", young.key()));
+  fs::create_dir(&abandoned)?;
+  assert_eq!(store.gc(collect_all)?.stale_staging, 1);
+  assert!(!abandoned.exists());
+  Ok(())
+}
+
+#[test]
+fn a_manifest_rewritten_behind_its_stamp_is_caught_and_quarantined() -> TestResult {
+  type Tamper = fn(&mut the_store::Manifest);
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let cases: [(&str, Tamper, &str); 2] = [
+    // A file's recorded hash changes while the file does not: the stamp no longer vouches for this manifest.
+    (
+      "file hash",
+      |manifest| manifest.files[0].blake3 = the_store::Key::from(blake3::hash(b"other")),
+      "a.txt",
+    ),
+    // Only the output hash changes: every file matches, but `output` no longer summarises them.
+    (
+      "output",
+      |manifest| manifest.output = the_store::Key::from(blake3::hash(b"other")),
+      "manifest.json",
+    ),
+  ];
+  for (name, tamper, blamed) in cases {
+    let (artifact, _) = store.get_or_create(
+      &recipe("tampered", &json!({ "case": name }))?,
+      Determinism::Exact,
+      write(name),
+    )?;
+    assert_eq!(
+      store.verify(&artifact.key(), false)?,
+      Verification::Stamped,
+      "{name}: stamped before"
+    );
+    let mut manifest = artifact.manifest.clone();
+    tamper(&mut manifest);
+    manifest.write(&artifact.dir)?;
+    let result = store.verify(&artifact.key(), false);
+    assert!(
+      matches!(&result, Err(StoreError::Corrupt { path, .. }) if path == blamed),
+      "{name}: {result:?}"
+    );
+    assert!(!store.contains(&artifact.key()), "{name}: not quarantined");
+  }
+  Ok(())
+}
+
+/// Copies the published directory of `artifact` (from the store `from`) to the same place under `to`'s root.
+fn plant(artifact: &the_store::Artifact, from: &Store, to: &Store) -> Result<(), the_store::BoxError> {
+  let target = to.root().join(artifact.dir.strip_prefix(from.root())?);
+  for file in &artifact.manifest.files {
+    let dest = target.join(&file.path);
+    if let Some(parent) = dest.parent() {
+      fs::create_dir_all(parent)?;
+    }
+    fs::copy(artifact.dir.join(&file.path), dest)?;
+  }
+  fs::copy(artifact.dir.join("manifest.json"), target.join("manifest.json"))?;
+  Ok(())
+}
+
+#[test]
+fn a_copy_another_store_installs_first_wins_and_an_exact_disagreement_is_an_error() -> TestResult {
+  let (mine, theirs) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let (store, other) = (Store::open(mine.path())?, Store::open(theirs.path())?);
+  let tmp_entries = || fs::read_dir(store.root().join("tmp")).map(Iterator::count);
+
+  // Another store sharing this root without its locks publishes while this producer runs: its copy is kept.
+  let r = recipe("race", &json!({ "case": "same" }))?;
+  let (published, _) = other.get_or_create(&r, Determinism::Exact, write("same"))?;
+  let (artifact, outcome) = store.get_or_create(&r, Determinism::Exact, |dir| {
+    plant(&published, &other, &store)?;
+    write("same")(dir)
+  })?;
+  assert_eq!(outcome, Outcome::Raced);
+  assert_eq!(
+    artifact.manifest, published.manifest,
+    "theirs, created_unix_ms included"
+  );
+  // Their copy was hashed before it was kept, and stamped once it passed.
+  assert_eq!(store.verify(&r.key(), false)?, Verification::Stamped);
+  assert_eq!(tmp_entries()?, 0);
+
+  // Their copy is checked, not trusted: a damaged one is quarantined and this run publishes nothing.
+  let r = recipe("race", &json!({ "case": "damaged" }))?;
+  let (published, _) = other.get_or_create(&r, Determinism::Exact, write("same"))?;
+  let result = store.get_or_create(&r, Determinism::Exact, |dir| {
+    plant(&published, &other, &store)?;
+    fs::write(
+      store
+        .root()
+        .join(published.dir.strip_prefix(other.root())?)
+        .join("a.txt"),
+      "smae",
+    )?;
+    write("same")(dir)
+  });
+  assert!(
+    matches!(&result, Err(StoreError::Corrupt { path, .. }) if path == "a.txt"),
+    "{result:?}"
+  );
+  assert!(!store.contains(&r.key()));
+  assert_eq!(tmp_entries()?, 0);
+
+  // Different bytes: an exact producer is an error, a recipe-deterministic one keeps theirs.
+  for (determinism, case) in [(Determinism::Exact, "exact"), (Determinism::Recipe, "recipe")] {
+    let r = recipe("race", &json!({ "case": case }))?;
+    let (published, _) = other.get_or_create(&r, determinism, write("theirs"))?;
+    let result = store.get_or_create(&r, determinism, |dir| {
+      plant(&published, &other, &store)?;
+      write("mine")(dir)
+    });
+    if determinism == Determinism::Exact {
+      assert!(
+        matches!(&result, Err(StoreError::Nondeterministic { key, local, remote })
+          if *key == r.key() && *remote == published.manifest.output && local != remote),
+        "{result:?}"
+      );
+    } else {
+      let (artifact, outcome) = result?;
+      assert_eq!(
+        (outcome, artifact.manifest.output),
+        (Outcome::Raced, published.manifest.output)
+      );
+    }
+    assert_eq!(
+      fs::read_to_string(
+        store
+          .root()
+          .join(published.dir.strip_prefix(other.root())?)
+          .join("a.txt")
+      )?,
+      "theirs"
+    );
+    assert_eq!(tmp_entries()?, 0, "{case}");
+  }
   Ok(())
 }
 
@@ -357,7 +506,7 @@ fn a_dead_producer_does_not_leave_its_key_locked() -> TestResult {
   let r = recipe("crash", &json!({}))?;
   // A producer that panics unwinds and drops its lock; the operating system does the same for a killed process.
   let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    let _ = store.get_or_create(&r, Determinism::Exact, |_| -> Result<(), zte_store::BoxError> {
+    let _ = store.get_or_create(&r, Determinism::Exact, |_| -> Result<(), the_store::BoxError> {
       panic!("producer crashed")
     });
   }));

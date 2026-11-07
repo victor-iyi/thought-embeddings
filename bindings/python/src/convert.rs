@@ -1,10 +1,27 @@
-//! Serde values as plain Python objects, for records whose shape the Rust crates already define.
+//! Rust values as plain Python objects: serde records as `dict`/`list` trees, and values as Python spells them.
+//!
+//! The Rust crates already define the shape of every record they return (a source index, a fetch summary, a MAT
+//! schema), so the bindings serialise it with serde and hand Python the tree, rather than mirroring each struct as a
+//! class that would have to be kept in step.
 
+use pyo3::BoundObject as _;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use serde_json::Value;
 
 /// Converts a JSON value to `None`, `bool`, `int`, `float`, `str`, `list` or `dict`, recursively.
+///
+/// Integers stay exact: an unsigned value above `i64::MAX` (a 64-bit content id, say) becomes the same Python `int`,
+/// never a float. Object keys arrive sorted, as `serde_json` stores them.
+///
+/// # Arguments
+///
+/// * `py` - The attached interpreter that owns the new objects.
+/// * `value` - The record to convert; it is only read.
+///
+/// # Errors
+///
+/// Any `PyErr` Python raises while building a `list` or `dict` (in practice only `MemoryError`).
 pub(crate) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
   Ok(match value {
     Value::Null => py.None().into_bound(py),
@@ -15,6 +32,7 @@ pub(crate) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'
       } else if let Some(n) = number.as_i64() {
         n.into_pyobject(py)?.into_any()
       } else {
+        // serde_json holds only finite floats, so a number that is neither integer is always an `f64`.
         number.as_f64().unwrap_or(f64::NAN).into_pyobject(py)?.into_any()
       }
     }
@@ -34,4 +52,26 @@ pub(crate) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'
       dict.into_any()
     }
   })
+}
+
+/// `repr(value)` as Python computes it, for `__repr__` methods that must quote the way Python does.
+///
+/// Rust's `{:?}` quotes strings with `"` and prints `true`; Python's `repr` quotes with `'` (switching to `"` when the
+/// text holds a `'`) and prints `True`, so a `__repr__` built from it reads as Python.
+///
+/// # Arguments
+///
+/// * `py` - The attached interpreter.
+/// * `value` - Anything PyO3 can convert to a Python object, such as `&str`, `bool` or `&Path`.
+///
+/// # Errors
+///
+/// The conversion's error, or whatever the object's own `__repr__` raises.
+pub(crate) fn repr<'py, T>(py: Python<'py>, value: T) -> PyResult<String>
+where
+  T: IntoPyObject<'py>,
+{
+  let object = value.into_pyobject(py).map_err(Into::into)?.into_bound().into_any();
+
+  Ok(object.repr()?.to_string())
 }

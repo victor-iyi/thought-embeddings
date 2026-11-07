@@ -1,12 +1,12 @@
 //! Digests L2 artifact directories one after another and prints each digest's pattern count and time; used to measure
 //! the digest stage alone.
 //!
-//! `cargo run --release -p zte-ingest --example l2_digest -- <artifact dir>...`
+//! `cargo run --release -p the-data --example l2_digest -- <artifact dir>...`
 
 use std::time::Instant;
 
-use zte_ingest::zuco::{L2File, digest};
-use zte_store::Cancel;
+use the_data::zuco1::{L2File, digest};
+use the_store::Cancel;
 
 fn main() -> anyhow::Result<()> {
   for dir in std::env::args().skip(1) {

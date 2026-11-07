@@ -1,5 +1,5 @@
 [package]
-name = "zte-train"
+name = "the-train"
 description = "Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-zte-store.workspace = true
-zte-data.workspace = true
-zte-nn.workspace = true
+the-store.workspace = true
+the-data.workspace = true
+the-nn.workspace = true
 
 [lints]
 workspace = true

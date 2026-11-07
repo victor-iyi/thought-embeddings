@@ -1,8 +1,8 @@
-//! One `tracing` subscriber for every zte-rs host: the `zte-rs` binary, the Python package, and tests.
+//! One `tracing` subscriber for every thought-embeddings host: the `the` binary, the Python package, and tests.
 //!
 //! [`init`] installs, once per process: a compact console layer on stderr, live progress bars when stderr is a
-//! terminal and the span-trace layer `color-eyre` reads, all filtered by `ZTE_LOG` or else the [`Verbosity`]; and an
-//! optional JSON-lines log file and an optional Chrome trace, filtered by `ZTE_LOG` or else [`Verbosity::files`].
+//! terminal and the span-trace layer `color-eyre` reads, all filtered by `THE_LOG` or else the [`Verbosity`]; and an
+//! optional JSON-lines log file and an optional Chrome trace, filtered by `THE_LOG` or else [`Verbosity::files`].
 //! [`init_with_forward`] adds a [`ForwardLayer`], which hands each event at [`Verbosity::level`] and above to a
 //! callback (the Python package forwards them to `logging`).
 //!
@@ -14,7 +14,7 @@
 //! progress layer, as under Python, in a pipe or in tests, those calls do nothing.
 //!
 //! ```
-//! use zte::telemetry::IndicatifSpanExt;
+//! use the::telemetry::IndicatifSpanExt;
 //!
 //! let span = tracing::info_span!("parse", files = 3, indicatif.pb_show = tracing::field::Empty);
 //! span.pb_set_length(3);
@@ -22,6 +22,33 @@
 //! for _ in 0..3 {
 //!   span.pb_inc(1);
 //! }
+//! // No subscriber is installed here, so the span is disabled and every bar call above was a no-op, not an error.
+//! assert!(span.is_disabled());
+//! ```
+//!
+//! # Installing
+//!
+//! A host calls [`init`] once, early, and holds the [`Guard`] until it exits; `cargo run -p the
+//! --example progress` shows the console and the bars.
+//!
+//! ```standalone_crate
+//! use the::telemetry::{self, Options, Verbosity};
+//!
+//! let dir = tempfile::tempdir()?;
+//! let log = dir.path().join("logs").join("run.jsonl");
+//! let guard = telemetry::init(Options {
+//!   verbosity: Verbosity::Quiet,
+//!   console: false,
+//!   json_log: Some(log.clone()),
+//!   ..Options::default()
+//! })?;
+//! // Below the console's level, but the log file records the workspace's debug events whatever the console shows.
+//! tracing::debug!(target: "the_example", files = 3, "parsed");
+//! drop(guard); // flushes the log
+//!
+//! let line = std::fs::read_to_string(&log)?;
+//! assert!(line.contains(r#""message":"parsed""#) && line.contains(r#""files":3"#));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use std::fmt::{self, Write as _};
@@ -46,42 +73,88 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 pub use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-/// The environment variable whose filter directives override the verbosity, as in `ZTE_LOG=zte_ingest=trace`.
-pub const LOG_ENV: &str = "ZTE_LOG";
+/// The environment variable whose filter directives override the verbosity, as in `THE_LOG=the_ingest=trace`.
+pub const LOG_ENV: &str = "THE_LOG";
 
-/// The logger every zte event goes to in a host with named loggers (Python's `logging`), or to a child of.
-pub const LOGGER: &str = "zte";
+/// The logger every event of this workspace goes to in a host with named loggers (Python's `logging`), or a child of it.
+pub const LOGGER: &str = "thought_embeddings";
 
-// A dependency's event keeps its own name (`hyper::client` -> `hyper.client`), so it never passes as zte's own.
-/// The dotted logger name for a `tracing` target: `zte_ingest::pipeline` -> `zte.ingest.pipeline`.
+/// The prefix of every workspace library crate's `tracing` target (`the_store`, `the_ingest`, ...).
+const CRATE_PREFIX: &str = "the_";
+
+// The facade and the `the` binary share the crate name `the`; their module names never overlap (`telemetry` against
+// `bench`, `ingest_cmd`, ...), so one mapping serves both.
+/// The prefix of the facade's and the `the` binary's module targets (`the::telemetry`, `the::bench`).
+const MODULE_PREFIX: &str = "the::";
+
+// A dependency's event keeps its own name (`hyper::client` -> `hyper.client`), so it never passes as the workspace's own.
+/// The dotted logger name for a `tracing` target: `the_ingest::pipeline` -> `thought_embeddings.ingest.pipeline`.
+///
+/// Workspace library crates (`the_*`) and the modules of the facade and the `the` binary (`the::*`) map under
+/// [`LOGGER`]; any other target keeps its own name with `::` turned into `.`.
+///
+/// # Arguments
+///
+/// * `target` - a `tracing` target, usually a module path.
+///
+/// # Examples
+///
+/// ```
+/// use the::telemetry::logger_name;
+///
+/// assert_eq!(logger_name("the_store::gc"), "thought_embeddings.store.gc");
+/// assert_eq!(logger_name("the::bench"), "thought_embeddings.bench");
+/// assert_eq!(logger_name("hyper::client"), "hyper.client");
+/// ```
 #[must_use]
 pub fn logger_name(target: &str) -> String {
-  match target.strip_prefix("zte_") {
+  if let Some(rest) = target.strip_prefix(CRATE_PREFIX) {
+    return format!("{LOGGER}.{}", rest.replace("::", "."));
+  }
+
+  match target.strip_prefix(MODULE_PREFIX) {
     Some(rest) => format!("{LOGGER}.{}", rest.replace("::", ".")),
+    None if target == "the" => LOGGER.to_owned(),
     None => target.replace("::", "."),
   }
 }
 
 // Bars belong to spans that opted in, and those set a length, so the template always has a bar to draw.
+/// The `indicatif` template of every progress bar: spinner, span name and fields, bar, count, elapsed time and ETA.
 const PROGRESS_TEMPLATE: &str = "{span_child_prefix}{spinner:.green} {span_name}{{{span_fields}}} {wide_bar:.cyan/blue} {human_pos}/{human_len} \
    {elapsed_precise} eta {eta}";
 
-/// How much the console says when `ZTE_LOG` is unset; every zte crate's target starts with `zte`.
+/// How much the console says when `THE_LOG` is unset; workspace targets start `the_` or `the::`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Verbosity {
   /// Warnings and errors only.
   Quiet,
-  /// Information from zte crates, warnings from dependencies.
+  /// Information from workspace crates, warnings from dependencies.
   #[default]
   Normal,
-  /// Debug from zte crates, information from dependencies.
+  /// Debug from workspace crates, information from dependencies.
   Debug,
-  /// Everything from zte crates, debug from dependencies.
+  /// Everything from workspace crates, debug from dependencies.
   Trace,
 }
 
 impl Verbosity {
-  /// The level a command line asks for with `-q` and a count of `-v`; quiet wins.
+  /// The level a command line asks for with `-q` and a count of `-v`; quiet wins, and two or more `-v` mean trace.
+  ///
+  /// # Arguments
+  ///
+  /// * `quiet` - whether `-q` was given.
+  /// * `verbose` - how many times `-v` was given.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the::telemetry::Verbosity;
+  ///
+  /// assert_eq!(Verbosity::from_flags(false, 0), Verbosity::Normal);
+  /// assert_eq!(Verbosity::from_flags(false, 5), Verbosity::Trace);
+  /// assert_eq!(Verbosity::from_flags(true, 2), Verbosity::Quiet);
+  /// ```
   #[must_use]
   pub fn from_flags(quiet: bool, verbose: u8) -> Self {
     match (quiet, verbose) {
@@ -92,18 +165,38 @@ impl Verbosity {
     }
   }
 
-  /// The `EnvFilter` directives this level stands for.
+  /// The [`EnvFilter`] directives this level stands for: workspace targets at the level, dependencies one step quieter.
+  ///
+  /// Directives match targets by string prefix, so the facade's and the binary's are named `the::` (their modules): a
+  /// bare `the=` would also catch a dependency such as `thiserror` or `thread_local`. The crate root (target `the`)
+  /// therefore gets the dependency level, and the `the` binary logs from `main.rs` under an explicit `the::` target.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the::telemetry::Verbosity;
+  ///
+  /// assert!(Verbosity::Debug.directives().contains("the_=debug"));
+  /// ```
   #[must_use]
   pub fn directives(self) -> &'static str {
     match self {
       Self::Quiet => "warn",
-      Self::Normal => "warn,zte=info",
-      Self::Debug => "info,zte=debug",
-      Self::Trace => "debug,zte=trace",
+      Self::Normal => "warn,the_=info,the::=info",
+      Self::Debug => "info,the_=debug,the::=debug",
+      Self::Trace => "debug,the_=trace,the::=trace",
     }
   }
 
-  /// The most verbose level this verbosity shows from zte crates: what a [`ForwardLayer`] hands on.
+  /// The most verbose level this verbosity shows from workspace crates: what a [`ForwardLayer`] hands on.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the::telemetry::Verbosity;
+  ///
+  /// assert_eq!(Verbosity::Quiet.level(), tracing::Level::WARN);
+  /// ```
   #[must_use]
   pub fn level(self) -> Level {
     match self {
@@ -114,9 +207,19 @@ impl Verbosity {
     }
   }
 
-  // A log or trace file is read after the fact, when it is too late to ask for more, so it records zte's debug detail
+  // A log or trace file is read after the fact, when it is too late to ask for more, so it records the workspace's debug detail
   // whatever the console shows; `-vv` deepens both. Nothing pays for it unless a file was asked for.
-  /// The `EnvFilter` directives for the JSON log and the Chrome trace at this level: never less than debug from zte.
+  /// The [`EnvFilter`] directives for the JSON log and the Chrome trace at this level: never less than debug from the
+  /// workspace.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the::telemetry::Verbosity;
+  ///
+  /// assert_eq!(Verbosity::Quiet.files(), Verbosity::Debug.directives());
+  /// assert_eq!(Verbosity::Trace.files(), Verbosity::Trace.directives());
+  /// ```
   #[must_use]
   pub fn files(self) -> &'static str {
     match self {
@@ -139,7 +242,20 @@ pub enum Color {
 }
 
 impl Color {
-  /// Whether to colour a stream, given whether it is a terminal.
+  /// Whether to colour a stream, given whether it is a terminal; [`Color::Auto`] also reads `NO_COLOR`.
+  ///
+  /// # Arguments
+  ///
+  /// * `is_terminal` - whether the stream is a terminal (`std::io::IsTerminal`).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the::telemetry::Color;
+  ///
+  /// assert!(Color::Always.resolve(false));
+  /// assert!(!Color::Auto.resolve(false), "a pipe is never coloured unless asked");
+  /// ```
   #[must_use]
   pub fn resolve(self, is_terminal: bool) -> bool {
     match self {
@@ -150,10 +266,11 @@ impl Color {
   }
 }
 
-/// What [`init`] installs.
+/// What [`init`] installs; [`Options::default`] is a coloured-when-possible console at [`Verbosity::Normal`] with
+/// progress bars and no files.
 #[derive(Debug, Clone)]
 pub struct Options {
-  /// Console level when `ZTE_LOG` is unset.
+  /// Console level when `THE_LOG` is unset.
   pub verbosity: Verbosity,
   /// Console colour.
   pub color: Color,
@@ -161,7 +278,7 @@ pub struct Options {
   pub console: bool,
   /// Draw progress bars for opted-in spans; they are drawn only when stderr is a terminal.
   pub progress: bool,
-  /// Append events, as JSON lines, to this file: `ZTE_LOG`'s, else [`Verbosity::files`]'s, whatever the console shows.
+  /// Append events, as JSON lines, to this file: `THE_LOG`'s, else [`Verbosity::files`]'s, whatever the console shows.
   pub json_log: Option<PathBuf>,
   /// Write a Chrome trace (`chrome://tracing`, Perfetto) of spans to this file, filtered as the JSON log is.
   pub chrome: Option<PathBuf>,
@@ -186,7 +303,7 @@ pub enum TelemetryError {
   /// A global subscriber is already installed in this process; the first one stays.
   #[error("telemetry is already initialised in this process")]
   AlreadyInitialised,
-  /// `ZTE_LOG` holds directives `EnvFilter` cannot parse.
+  /// `THE_LOG` holds directives `EnvFilter` cannot parse.
   #[error("{LOG_ENV} is not a valid filter: {source}")]
   Filter {
     /// The parse failure.
@@ -210,7 +327,9 @@ pub enum TelemetryError {
 #[must_use = "dropping the guard stops the file writers"]
 #[derive(Default)]
 pub struct Guard {
+  /// The JSON log's writer thread; dropping it flushes the queued lines. `None` without a JSON log.
   json: Option<WorkerGuard>,
+  /// The Chrome trace's writer; dropping it writes the closing bracket. `None` without a trace.
   chrome: Option<FlushGuard>,
 }
 
@@ -257,7 +376,9 @@ impl fmt::Display for Record<'_> {
 /// `tracing` events from it.
 #[derive(Debug, Clone)]
 pub struct ForwardLayer<F> {
+  /// Called with each event that passes `level`.
   callback: F,
+  /// The most verbose level handed on.
   level: Level,
 }
 
@@ -266,6 +387,29 @@ where
   F: Fn(&Record<'_>) + Send + Sync + 'static,
 {
   /// Forward INFO, WARN and ERROR events to `callback`.
+  ///
+  /// # Arguments
+  ///
+  /// * `callback` - called with each [`Record`], on the emitting thread.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::sync::{Arc, Mutex};
+  ///
+  /// use the::telemetry::{ForwardLayer, Record};
+  /// use tracing_subscriber::layer::SubscriberExt as _;
+  ///
+  /// let seen = Arc::new(Mutex::new(Vec::new()));
+  /// let sink = Arc::clone(&seen);
+  /// let layer = ForwardLayer::new(move |record: &Record<'_>| sink.lock().unwrap().push(record.to_string()));
+  /// tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+  ///   tracing::info!(files = 3, "parsed");
+  ///   tracing::debug!("below INFO: not forwarded");
+  /// });
+  ///
+  /// assert_eq!(*seen.lock().unwrap(), ["parsed files=3"]);
+  /// ```
   pub fn new(callback: F) -> Self {
     Self {
       callback,
@@ -274,6 +418,10 @@ where
   }
 
   /// Forward events at `level` and above instead.
+  ///
+  /// # Arguments
+  ///
+  /// * `level` - the most verbose level handed on: [`Level::DEBUG`] forwards DEBUG, INFO, WARN and ERROR.
   #[must_use]
   pub fn with_level(mut self, level: Level) -> Self {
     self.level = level;
@@ -308,9 +456,12 @@ where
   }
 }
 
+/// Gathers an event's fields as text: the `message` field apart, every other field as `(name, value)`.
 #[derive(Default)]
 struct FieldCollector {
+  /// The `message` field, empty when the event has none.
   message: String,
+  /// Every other field, in the order the event recorded them.
   fields: Vec<(&'static str, String)>,
 }
 
@@ -336,20 +487,55 @@ impl Visit for FieldCollector {
 
 /// Install the process-wide subscriber; a second call returns [`TelemetryError::AlreadyInitialised`].
 ///
+/// The returned [`Guard`] keeps the file writers alive: hold it until the process is about to exit. The module
+/// documentation has a complete example.
+///
+/// # Arguments
+///
+/// * `options` - the console level and colour, progress bars, and the optional JSON log and Chrome trace files. A
+///   log file's parent directories are created; it is appended to, while a trace file is truncated.
+///
 /// # Errors
 ///
 /// - [`TelemetryError::AlreadyInitialised`] if a global subscriber is already installed.
-/// - [`TelemetryError::Filter`] if `ZTE_LOG` holds an invalid filter.
+/// - [`TelemetryError::Filter`] if `THE_LOG` holds an invalid filter.
 /// - [`TelemetryError::Open`] if a log or trace file cannot be opened.
+/// - [`TelemetryError::Template`] if the progress bar template is malformed (a build defect a unit test guards).
 pub fn init(options: Options) -> Result<Guard, TelemetryError> {
   install::<fn(&Record<'_>)>(options, None)
 }
 
 /// [`init`], plus a [`ForwardLayer`] that hands `forward` every event at [`Verbosity::level`] and above.
 ///
+/// The forwarded events also pass `THE_LOG` when it is set, so a host sees exactly what its console would.
+///
+/// # Arguments
+///
+/// * `options` - as for [`init`]; `console: false` suits a host that shows the forwarded events itself.
+/// * `forward` - called with each event on the emitting thread; keep it cheap and do not log from it.
+///
 /// # Errors
 ///
 /// As [`init`].
+///
+/// # Examples
+///
+/// ```standalone_crate
+/// use std::sync::{Arc, Mutex};
+///
+/// use the::telemetry::{self, Options, Record};
+///
+/// let seen = Arc::new(Mutex::new(Vec::new()));
+/// let sink = Arc::clone(&seen);
+/// let options = Options { console: false, ..Options::default() };
+/// let _guard = telemetry::init_with_forward(options, move |record: &Record<'_>| {
+///   sink.lock().unwrap().push((record.level, record.message.clone()));
+/// })?;
+/// tracing::warn!(target: "the_example", "disk nearly full");
+///
+/// assert_eq!(*seen.lock().unwrap(), [(tracing::Level::WARN, "disk nearly full".to_owned())]);
+/// # Ok::<(), telemetry::TelemetryError>(())
+/// ```
 pub fn init_with_forward<F>(options: Options, forward: F) -> Result<Guard, TelemetryError>
 where
   F: Fn(&Record<'_>) + Send + Sync + 'static,
@@ -359,6 +545,11 @@ where
   install(options, Some(layer))
 }
 
+/// Opens `path` for appending, creating it and its parent directories when missing.
+///
+/// # Errors
+///
+/// [`TelemetryError::Open`], naming `path`, if a directory or the file cannot be created or opened.
 fn open_for_append(path: &Path) -> Result<File, TelemetryError> {
   let open = || {
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -373,7 +564,11 @@ fn open_for_append(path: &Path) -> Result<File, TelemetryError> {
   })
 }
 
-/// `ZTE_LOG`'s filter when it is set, else one built from `fallback`.
+/// `THE_LOG`'s filter when it is set and not blank, else one built from `fallback`.
+///
+/// # Errors
+///
+/// [`TelemetryError::Filter`] if the directives used do not parse.
 fn filter(fallback: &str) -> Result<EnvFilter, TelemetryError> {
   let directives = match std::env::var(LOG_ENV) {
     Ok(directives) if !directives.trim().is_empty() => directives,
@@ -383,6 +578,16 @@ fn filter(fallback: &str) -> Result<EnvFilter, TelemetryError> {
   Ok(EnvFilter::builder().parse(directives)?)
 }
 
+/// Builds every layer `options` asks for, plus `forward`, and installs them as the global subscriber.
+///
+/// # Arguments
+///
+/// * `options` - what to install.
+/// * `forward` - an optional forwarding layer, filtered as the console is.
+///
+/// # Errors
+///
+/// As [`init`].
 fn install<F>(options: Options, forward: Option<ForwardLayer<F>>) -> Result<Guard, TelemetryError>
 where
   F: Fn(&Record<'_>) + Send + Sync + 'static,
@@ -490,11 +695,16 @@ mod tests {
   use super::*;
 
   #[test]
-  fn zte_targets_map_under_the_zte_logger() {
-    assert_eq!(logger_name("zte_ingest::pipeline"), "zte.ingest.pipeline");
-    assert_eq!(logger_name("zte_store"), "zte.store");
-    assert_eq!(logger_name("zte"), "zte");
-    assert_eq!(logger_name("zte::telemetry"), "zte.telemetry");
+  fn workspace_targets_map_under_the_package_logger() {
+    assert_eq!(
+      logger_name("the_ingest::pipeline"),
+      "thought_embeddings.ingest.pipeline"
+    );
+    assert_eq!(logger_name("the_store"), "thought_embeddings.store");
+    assert_eq!(logger_name("the::telemetry"), "thought_embeddings.telemetry");
+    assert_eq!(logger_name("the::bench"), "thought_embeddings.bench");
+    assert_eq!(logger_name("the"), "thought_embeddings");
+    assert_eq!(logger_name("tempfile::dir"), "tempfile.dir");
   }
 
   #[test]
@@ -549,7 +759,7 @@ mod tests {
   fn a_record_displays_as_message_then_fields() {
     let record = Record {
       level: Level::INFO,
-      target: "zte",
+      target: "the_ingest",
       message: "done".to_owned(),
       fields: vec![("files", "3".to_owned())],
       file: None,
@@ -577,8 +787,59 @@ mod tests {
     }
   }
 
+  /// The `(target, level)` of every event `emit` sends that `directives` lets through.
+  fn passing(directives: &str, emit: impl FnOnce()) -> Vec<(String, Level)> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let layer = ForwardLayer::new(move |record: &Record<'_>| {
+      sink
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((record.target.to_owned(), record.level));
+    })
+    .with_level(Level::TRACE);
+    let filter = EnvFilter::builder().parse(directives).unwrap_or_default();
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(layer.with_filter(filter)), emit);
+
+    seen.lock().unwrap_or_else(PoisonError::into_inner).clone()
+  }
+
   #[test]
-  fn the_files_never_record_less_than_debug_from_zte() {
+  fn debug_verbosity_shows_workspace_debug_but_not_lookalike_dependencies() {
+    let seen = passing(Verbosity::Debug.directives(), || {
+      tracing::debug!(target: "the_ingest::engine", "library");
+      tracing::debug!(target: "the::bench", "binary module");
+      tracing::debug!(target: "the::telemetry", "facade");
+      tracing::debug!(target: "the", "binary root");
+      tracing::debug!(target: "thiserror", "a dependency that starts with the");
+      tracing::info!(target: "thiserror", "its information");
+      tracing::trace!(target: "the_store", "too fine");
+    });
+
+    let targets: Vec<&str> = seen.iter().map(|(target, _)| target.as_str()).collect();
+    assert_eq!(
+      targets,
+      ["the_ingest::engine", "the::bench", "the::telemetry", "thiserror"],
+      "the bare `the` root and `thiserror` get the dependency level (info), not the workspace's"
+    );
+  }
+
+  #[test]
+  fn quiet_verbosity_passes_warnings_from_everywhere_and_nothing_quieter() {
+    let seen = passing(Verbosity::Quiet.directives(), || {
+      tracing::info!(target: "the_ingest", "hidden");
+      tracing::warn!(target: "the", "root warning");
+      tracing::error!(target: "hyper", "dependency error");
+    });
+
+    assert_eq!(
+      seen,
+      [("the".to_owned(), Level::WARN), ("hyper".to_owned(), Level::ERROR)]
+    );
+  }
+
+  #[test]
+  fn the_files_never_record_less_than_debug_from_the_workspace() {
     for verbosity in [Verbosity::Quiet, Verbosity::Normal, Verbosity::Debug] {
       assert_eq!(verbosity.files(), Verbosity::Debug.directives(), "{verbosity:?}");
     }
@@ -603,5 +864,102 @@ mod tests {
   #[test]
   fn the_progress_template_parses() {
     assert!(ProgressStyle::with_template(PROGRESS_TEMPLATE).is_ok());
+  }
+
+  #[test]
+  fn a_forward_layer_with_a_lower_level_forwards_debug_but_not_trace() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let layer = ForwardLayer::new(move |record: &Record<'_>| {
+      sink
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(record.message.clone());
+    })
+    .with_level(Level::DEBUG);
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+      tracing::trace!("too fine");
+      tracing::debug!("debug");
+      tracing::error!("error");
+    });
+
+    assert_eq!(*seen.lock().unwrap_or_else(PoisonError::into_inner), ["debug", "error"]);
+  }
+
+  #[test]
+  fn a_forwarded_record_names_its_target_file_and_line() {
+    let seen = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&seen);
+    let layer = ForwardLayer::new(move |record: &Record<'_>| {
+      *sink.lock().unwrap_or_else(PoisonError::into_inner) =
+        Some((record.target.to_owned(), record.file.map(str::to_owned), record.line));
+    });
+    let line = line!() + 2;
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+      tracing::info!(target: "the_test::forward", "located");
+    });
+
+    let (target, file, at) = seen
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .clone()
+      .unwrap_or_default();
+    assert_eq!(target, "the_test::forward");
+    assert!(file.is_some_and(|file| file.ends_with("telemetry.rs")));
+    assert_eq!(at, Some(line));
+  }
+
+  #[test]
+  fn an_event_without_a_message_forwards_an_empty_one() {
+    let seen = forwarded(|| tracing::info!(files = 3));
+
+    assert_eq!(
+      seen,
+      vec![(Level::INFO, String::new(), vec![("files", "3".to_owned())])]
+    );
+  }
+
+  #[test]
+  fn opening_for_append_creates_the_parents_and_keeps_earlier_lines() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write as _;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a").join("b").join("run.jsonl");
+    writeln!(open_for_append(&path)?, "first")?;
+    writeln!(open_for_append(&path)?, "second")?;
+
+    assert_eq!(std::fs::read_to_string(&path)?, "first\nsecond\n");
+    Ok(())
+  }
+
+  #[test]
+  fn opening_under_a_file_fails_naming_the_path() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let blocker = dir.path().join("file");
+    std::fs::write(&blocker, "")?;
+    let path = blocker.join("run.jsonl");
+
+    match open_for_append(&path) {
+      Err(TelemetryError::Open { path: named, .. }) => assert_eq!(named, path),
+      other => return Err(format!("expected Open, got {other:?}").into()),
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn default_options_draw_a_console_with_bars_and_write_no_files() {
+    let options = Options::default();
+
+    assert_eq!((options.verbosity, options.color), (Verbosity::Normal, Color::Auto));
+    assert!(options.console && options.progress);
+    assert!(options.json_log.is_none() && options.chrome.is_none());
+  }
+
+  #[test]
+  fn a_guard_shows_which_writers_it_holds() {
+    assert_eq!(
+      format!("{:?}", Guard::default()),
+      "Guard { json: false, chrome: false }"
+    );
   }
 }

@@ -1,5 +1,5 @@
 [package]
-name = "zte-store"
+name = "the-store"
 description = "Content-addressed artifact store: every expensive result is computed once and verified on read."
 version.workspace = true
 edition.workspace = true

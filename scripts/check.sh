@@ -15,16 +15,41 @@ elif git --no-pager grep --untracked -nIE "$home_paths" -- ':!*.lock' ':!scripts
   exit 1
 fi
 
+# A venv is not relocatable: its console scripts keep the folder it was built in, so after the checkout moves they fail
+# to spawn. Sync the venv in the current folder, rebuilding it when its scripts name another one.
+sync_venv() {
+  local shebang
+  shebang="$(head -n 1 .venv/bin/pytest 2> /dev/null || true)"
+  if [[ -n "$shebang" && "$shebang" != "#!$PWD/.venv/bin/python"* ]]; then
+    echo "$PWD/.venv was built in another folder; reinstalling it"
+    uv sync --quiet --locked --reinstall
+  else
+    uv sync --quiet --locked
+  fi
+}
+
 echo '==> rustfmt'
 cargo fmt --all -- --check
 echo '==> clippy'
 cargo clippy --workspace --all-targets -- -D warnings
+
+echo '==> private docs (every item, public or private, carries a doc comment)'
+# Its own target dir: the lint and feature set differ from the pass above, and sharing one would make each pass
+# invalidate the other's cache on every run.
+CARGO_TARGET_DIR=target/clippy-docs cargo clippy --workspace --lib --bins --examples --all-features -- -D warnings \
+  -W clippy::missing_docs_in_private_items
 echo '==> tests'
-# zte-py is an extension module: its tests run under pytest below, against the maturin build. It holds no Rust unit
-# tests (its pure logic lives in the zte crates), so the workspace builds once, under one feature set.
-cargo test --workspace --exclude zte-py
+# the-py is an extension module: its tests run under pytest below, against the maturin build. It holds no Rust unit
+# tests (its pure logic lives in the library crates), so the workspace builds once, under one feature set.
+cargo test --workspace --exclude the-py
 echo '==> docs'
-RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --quiet
+# `-D warnings` covers rustdoc's lints; cargo's own warnings (two targets documenting to one path) are caught here.
+doc_log="$(RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --quiet 2>&1)" || { echo "$doc_log"; exit 1; }
+if [[ -n "$doc_log" ]]; then
+  echo "$doc_log"
+  echo 'cargo doc printed warnings'
+  exit 1
+fi
 
 if [[ "${1:-}" == '--rust-only' ]]; then
   echo 'rust checks passed'
@@ -34,13 +59,15 @@ fi
 echo '==> python package (build, stubs, ruff, pytest)'
 (
   cd bindings/python
-  uv sync --quiet --locked
+  sync_venv
   # The .pyi stubs are generated from the extension; fail if they no longer match it.
-  uv run cargo run --quiet --package zte-stub-gen -- --check
+  uv run cargo run --quiet --package the-stub-gen -- --check
   uv run ruff format --check . ../../tools
   uv run ruff check . ../../tools
   # Docstring sections against the signatures: `Args:` and `Returns:` carry the annotated types.
   uv run pydoclint --quiet . ../../tools
+  # The editor's view: Pylance and pyright report nothing, for this package and tools/ (pyrightconfig.json).
+  uv run pyright -p ../../pyrightconfig.json
   # `python -m` avoids console-script shebangs: they keep the path a venv was built at, so a moved checkout breaks them.
   uv run python -m pytest -q
 )
@@ -48,7 +75,7 @@ echo '==> python package (build, stubs, ruff, pytest)'
 echo '==> parity oracle (pytest; ruff runs above, over tools/)'
 (
   cd tools/parity
-  uv sync --quiet --locked
+  sync_venv
   uv run python -m pytest -q
 )
 

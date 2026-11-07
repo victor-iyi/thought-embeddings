@@ -1,4 +1,22 @@
 //! Where a segment's samples already are: a bit-exact run of some sentence buffer, its tail, or nowhere.
+//!
+//! The L2 writer stores a fixation's EEG segment again only when no nearby sentence buffer already holds it;
+//! [`place`] is the search that decides.
+//!
+//! # Examples
+//!
+//! ```
+//! use the_data::zuco1::{Placement, place};
+//!
+//! // Two channels per row; the buffer holds rows (0, 0.5), (1, 1.5), (2, 2.5).
+//! let buffer = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5];
+//! assert_eq!(place(&[1.0, 1.5], &[Some(&buffer)], 2), Placement::Slice { buffer: 0, start: 1 });
+//! assert_eq!(
+//!   place(&[2.0, 2.5, 9.0, 9.5], &[Some(&buffer)], 2),
+//!   Placement::PrefixSlice { buffer: 0, start: 2, rows_in: 1 }
+//! );
+//! assert_eq!(place(&[7.0, 7.5], &[Some(&buffer)], 2), Placement::Own);
+//! ```
 
 /// Where a segment's rows were found, relative to the candidate buffers it was searched in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +47,19 @@ pub enum Placement {
 ///
 /// The scan compares one value per row (the first channel) and verifies a hit over every value, so it costs one
 /// pass over each candidate plus one comparison per true match. Comparing bits rather than floats makes NaNs
-/// match themselves and keeps `-0.0` apart from `0.0`.
+/// match themselves and keeps `-0.0` apart from `0.0`. A candidate's trailing partial row, if any, is ignored.
+///
+/// # Arguments
+///
+/// * `segment` - the segment's samples, time-major: `rows * channels` values.
+/// * `candidates` - the buffers to search, in order of preference; `None` stands for a buffer that does not exist
+///   and keeps the others' indices stable.
+/// * `channels` - values per row, in both the segment and the buffers.
+///
+/// # Returns
+///
+/// [`Placement::Own`] also for a segment that cannot be placed at all: empty, zero channels, or a length that is not
+/// a whole number of rows.
 #[must_use]
 pub fn place(segment: &[f32], candidates: &[Option<&[f32]>], channels: usize) -> Placement {
   if channels == 0 || segment.is_empty() || !segment.len().is_multiple_of(channels) {
@@ -134,6 +164,32 @@ mod tests {
     assert_eq!(
       place(&rows(1..3), &[Some(&buffer)], 2),
       Placement::Slice { buffer: 0, start: 1 }
+    );
+  }
+
+  #[test]
+  fn an_empty_or_ragged_segment_or_zero_channels_is_own_even_when_a_buffer_starts_with_it() {
+    let buffer = rows(0..4);
+    assert_eq!(place(&[], &[Some(&buffer)], 2), Placement::Own);
+    assert_eq!(place(&buffer[..3], &[Some(&buffer)], 2), Placement::Own, "1.5 rows");
+    assert_eq!(place(&buffer[..2], &[Some(&buffer)], 0), Placement::Own);
+    assert_eq!(
+      place(&buffer[..2], &[None, None], 2),
+      Placement::Own,
+      "no buffer exists"
+    );
+  }
+
+  #[test]
+  fn a_segment_longer_than_the_whole_buffer_is_a_prefix_slice_of_all_its_rows() {
+    let buffer = rows(0..3);
+    assert_eq!(
+      place(&rows(0..5), &[Some(&buffer)], 2),
+      Placement::PrefixSlice {
+        buffer: 0,
+        start: 0,
+        rows_in: 3
+      }
     );
   }
 

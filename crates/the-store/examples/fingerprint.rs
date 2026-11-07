@@ -1,10 +1,10 @@
 //! Times `Store::fingerprint` over every file in a directory, twice: the first pass hashes, the second hits the cache.
 //!
-//! `cargo run --release -p zte-store --example fingerprint -- <store root> <directory>`
+//! `cargo run --release -p the-store --example fingerprint -- <store root> <directory>`
 
 use std::time::Instant;
 
-use zte_store::Store;
+use the_store::Store;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut args = std::env::args().skip(1);

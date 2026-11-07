@@ -1,4 +1,9 @@
 //! Hash-while-writing: file writers that know their BLAKE3 the moment they finish, so nothing is read back to hash.
+//!
+//! Two shapes are covered. [`HashingWriter`] hashes a stream written front to back (a zstd blob). [`HeaderLastHasher`]
+//! hashes a file whose fixed-size header is written last, over a placeholder, once the body it describes is complete
+//! (an NPY array, whose leading dimension is known only at the end): it hashes the body as it streams and merges the
+//! header in at the end, using BLAKE3's tree structure, so the result equals `blake3::hash(header ++ body)`.
 
 use std::io::{self, Write};
 
@@ -6,17 +11,25 @@ use blake3::hazmat::{ChainingValue, HasherExt, Mode, merge_subtrees_non_root, me
 
 use crate::key::Key;
 
-/// Size of a header that is written last, after the body it describes: four BLAKE3 chunks (one 4 KiB page).
+// Four chunks are a complete BLAKE3 subtree, which is what lets the header's hash be merged in after the body's.
+/// Size in bytes of a header that is written last, after the body it describes: four BLAKE3 chunks (one 4 KiB page).
 pub(crate) const HEADER_LEN: usize = 4 * blake3::CHUNK_LEN;
 
 /// A writer that hashes and counts every byte passed through to `inner`.
 #[derive(Debug)]
 pub(crate) struct HashingWriter<W> {
+  /// Where the bytes go.
   inner: W,
+  /// BLAKE3 state over every byte `inner` accepted; its count is the byte count.
   hasher: blake3::Hasher,
 }
 
 impl<W: Write> HashingWriter<W> {
+  /// Wraps `inner`, with nothing hashed yet.
+  ///
+  /// # Arguments
+  ///
+  /// * `inner` - the writer that receives the bytes; owned until [`HashingWriter::finish`] hands it back.
   pub(crate) fn new(inner: W) -> Self {
     Self {
       inner,
@@ -24,7 +37,7 @@ impl<W: Write> HashingWriter<W> {
     }
   }
 
-  /// The inner writer, the byte count and the BLAKE3 of everything written.
+  /// The inner writer (not flushed), the number of bytes it accepted and their BLAKE3.
   pub(crate) fn finish(self) -> (W, u64, Key) {
     (self.inner, self.hasher.count(), self.hasher.finalize().into())
   }
@@ -52,12 +65,42 @@ pub(crate) struct HeaderLastHasher {
   region_start: u64,
   /// Bytes already in the current region.
   filled: u64,
+  /// BLAKE3 state over the current region, with its input offset set to `region_start`.
   current: blake3::Hasher,
   /// Chaining values of the completed regions, in order.
   done: Vec<ChainingValue>,
+  /// Bytes of the current region not yet hashed: fewer than one step, held until a step boundary or the region's end.
+  pending: Vec<u8>,
+}
+
+// BLAKE3 hashes in parallel only along aligned power-of-two subtrees, and a hasher fed pieces that end off such a
+// boundary (an NPY body arrives in rows, 1,050,000 bytes say) is left aligned to a single chunk: on 1 GiB in 1.05 MB
+// pieces, `update_rayon` on one hasher took 0.226 s against 0.060 s for the same bytes in one call. Hashing only
+// whole, aligned steps and holding the rest restores most of it: this hasher then took 0.099 s with 1 MiB steps
+// (0.187 s with 64 KiB, 0.090 s with 4 MiB, which holds four times the memory per open writer).
+/// Bytes hashed per step: a power of two, so in a region at least this long every step starts on a subtree boundary.
+const STEP: usize = 1 << 20;
+
+// The size below which BLAKE3's documentation finds multithreading slower than one SIMD thread.
+/// Shortest input worth hashing on every core.
+const PARALLEL_MIN: usize = 128 << 10;
+
+/// Hashes `data` into `hasher`, on every core when it is long enough to gain from it.
+///
+/// # Arguments
+///
+/// * `hasher` - the state to extend; the bytes follow whatever it already holds.
+/// * `data` - the bytes to hash.
+fn hash_into(hasher: &mut blake3::Hasher, data: &[u8]) {
+  if data.len() >= PARALLEL_MIN {
+    hasher.update_rayon(data);
+  } else {
+    hasher.update(data);
+  }
 }
 
 impl HeaderLastHasher {
+  /// A hasher for a body that starts right after a [`HEADER_LEN`]-byte header, with nothing hashed yet.
   pub(crate) fn new() -> Self {
     let region_start = HEADER_LEN as u64;
     let mut current = blake3::Hasher::new();
@@ -67,22 +110,24 @@ impl HeaderLastHasher {
       filled: 0,
       current,
       done: Vec::new(),
+      pending: Vec::new(),
     }
   }
 
-  /// Hashes the next bytes of the body.
+  /// Hashes the next bytes of the body, in any piece sizes: the result depends only on the bytes, in order.
+  ///
+  /// # Arguments
+  ///
+  /// * `data` - the body bytes that follow those already given; may be empty.
   pub(crate) fn update(&mut self, mut data: &[u8]) {
     while !data.is_empty() {
       let room = usize::try_from(self.region_start - self.filled).unwrap_or(usize::MAX);
       let (now, rest) = data.split_at(room.min(data.len()));
-      if now.len() >= 1 << 20 {
-        self.current.update_rayon(now);
-      } else {
-        self.current.update(now);
-      }
+      self.absorb(now);
       self.filled += now.len() as u64;
       data = rest;
       if self.filled == self.region_start {
+        self.flush_pending();
         self.done.push(self.current.finalize_non_root());
         self.region_start *= 2;
         self.filled = 0;
@@ -92,8 +137,43 @@ impl HeaderLastHasher {
     }
   }
 
-  /// The BLAKE3 of `header ++ body`.
+  /// Hashes `data`, all inside the current region, in whole steps; a remainder short of a step waits in `pending`.
+  ///
+  /// # Arguments
+  ///
+  /// * `data` - bytes that fit in what is left of the current region; [`HeaderLastHasher::update`] splits at
+  ///   region boundaries before calling this.
+  fn absorb(&mut self, mut data: &[u8]) {
+    // A region shorter than a step is held whole and hashed when it ends; a longer one is a power of two at least a
+    // step long, so it starts on a step boundary.
+    if !self.pending.is_empty() {
+      let take = (STEP - self.pending.len()).min(data.len());
+      self.pending.extend_from_slice(&data[..take]);
+      data = &data[take..];
+      if self.pending.len() < STEP {
+        return;
+      }
+      self.flush_pending();
+    }
+    let whole = data.len() - data.len() % STEP;
+    let (aligned, tail) = data.split_at(whole);
+    hash_into(&mut self.current, aligned);
+    self.pending.extend_from_slice(tail);
+  }
+
+  /// Hashes whatever `pending` holds.
+  fn flush_pending(&mut self) {
+    hash_into(&mut self.current, &self.pending);
+    self.pending.clear();
+  }
+
+  /// The BLAKE3 of `header ++ body`, where the body is every byte given to [`HeaderLastHasher::update`].
+  ///
+  /// # Arguments
+  ///
+  /// * `header` - the final header, exactly as it is written over the placeholder at the start of the file.
   pub(crate) fn finish(mut self, header: &[u8; HEADER_LEN]) -> Key {
+    self.flush_pending();
     let last = if self.filled > 0 {
       self.current.finalize_non_root()
     } else if let Some(last) = self.done.pop() {
@@ -139,11 +219,13 @@ mod tests {
       61_441,
       100_000,
       (1 << 21) + 4096 * 3 + 5,
+      // Reaches the [8 MiB, 16 MiB) region, where whole multi-step runs hash in place on every core.
+      (9 << 20) + 77,
     ];
     for len in lengths {
       let body = bytes(len);
-      for step in [1, 7, 1000, 4096, 65_536, usize::MAX] {
-        if step == 1 && len > 20_000 {
+      for step in [1, 7, 1000, 4096, 65_536, 65_537, 1_050_000, usize::MAX] {
+        if (step == 1 && len > 20_000) || (step < 4096 && len > 1 << 22) {
           continue;
         }
         let mut hasher = HeaderLastHasher::new();
@@ -159,6 +241,55 @@ mod tests {
         );
       }
     }
+  }
+
+  /// A writer that takes at most three bytes per call and counts its flushes.
+  #[derive(Default)]
+  struct Trickle {
+    taken: Vec<u8>,
+    flushes: usize,
+  }
+
+  impl Write for Trickle {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+      let take = buf.len().min(3);
+      self.taken.extend_from_slice(&buf[..take]);
+      Ok(take)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+      self.flushes += 1;
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn a_short_write_hashes_only_the_bytes_the_inner_writer_took() -> io::Result<()> {
+    let mut writer = HashingWriter::new(Trickle::default());
+    assert_eq!(writer.write(b"abcdef")?, 3);
+    writer.flush()?;
+    let (inner, count, key) = writer.finish();
+    assert_eq!(inner.taken, b"abc");
+    assert_eq!(inner.flushes, 1, "flush reaches the inner writer");
+    assert_eq!(count, 3);
+    assert_eq!(key, Key::from(blake3::hash(b"abc")));
+    Ok(())
+  }
+
+  #[test]
+  fn an_empty_body_hashes_as_the_header_alone_and_empty_updates_change_nothing() {
+    let header = [7_u8; HEADER_LEN];
+    assert_eq!(
+      HeaderLastHasher::new().finish(&header),
+      Key::from(blake3::hash(&header))
+    );
+    let mut hasher = HeaderLastHasher::new();
+    hasher.update(&[]);
+    hasher.update(b"x");
+    hasher.update(&[]);
+    let mut whole = header.to_vec();
+    whole.push(b'x');
+    assert_eq!(hasher.finish(&header), Key::from(blake3::hash(&whole)));
   }
 
   #[test]

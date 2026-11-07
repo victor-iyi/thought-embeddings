@@ -1,12 +1,16 @@
 //! Per-package dependency closures from a `Cargo.lock`.
 //!
 //! Compiled twice: by `build.rs`, which writes the closure table the library embeds, and by the library's unit tests.
+//!
+//! The flow is [`parse`] the lock, [`workspace_dev_only`] to learn which edges only tests use, then [`closures`] to
+//! hash, for each workspace package, every package it can link. The result keys `producer!`, so an upgrade re-keys
+//! only the crates that reach the upgraded package.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Domain-separation context for a closure hash. Changing it re-keys every artifact a workspace producer made.
-const CLOSURE_CONTEXT: &str = "zte-rs 2026-11 producer closure v1";
+const CLOSURE_CONTEXT: &str = "thought-embeddings 2026-11 producer closure v1";
 
 /// One `[[package]]` entry of a lock file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -23,11 +27,25 @@ pub struct LockPackage {
   pub dependencies: Vec<String>,
 }
 
+/// The string value of `field` in a `[[package]]` table, or `None` when it is absent or not a string.
+///
+/// # Arguments
+///
+/// * `table` - one `[[package]]` entry of the lock.
+/// * `field` - the key to read, for example `source` or `checksum`.
 fn text(table: &toml::Table, field: &str) -> Option<String> {
   table.get(field).and_then(toml::Value::as_str).map(str::to_owned)
 }
 
-/// Parses the `[[package]]` entries of a lock file.
+/// Parses the `[[package]]` entries of a lock file, in file order; a lock without any yields an empty list.
+///
+/// # Arguments
+///
+/// * `lock` - the text of a `Cargo.lock` (any version that uses `[[package]]` tables).
+///
+/// # Errors
+///
+/// A message if the text is not TOML, or an entry is not a table or lacks a `name` or `version`.
 pub fn parse(lock: &str) -> Result<Vec<LockPackage>, String> {
   let table: toml::Table = lock
     .parse()
@@ -58,6 +76,16 @@ pub fn parse(lock: &str) -> Result<Vec<LockPackage>, String> {
 }
 
 /// Resolves a dependency spec (`name`, `name version` or `name version (source)`) to one package's index.
+///
+/// # Arguments
+///
+/// * `spec` - one entry of a package's `dependencies` list, as the lock writes it.
+/// * `by_name` - every package's indices in `packages`, grouped by name.
+/// * `packages` - the parsed lock.
+///
+/// # Errors
+///
+/// A message if no package matches `spec`, or more than one does.
 fn resolve(spec: &str, by_name: &HashMap<&str, Vec<usize>>, packages: &[LockPackage]) -> Result<usize, String> {
   let mut parts = spec.splitn(3, ' ');
   let name = parts.next().unwrap_or_default();
@@ -82,6 +110,13 @@ fn resolve(spec: &str, by_name: &HashMap<&str, Vec<usize>>, packages: &[LockPack
 pub type DevOnly = BTreeMap<String, BTreeSet<String>>;
 
 /// The dependency table names of one kind, in `[<kind>]` and every `[target.<cfg>.<kind>]`.
+///
+/// A renamed dependency is reported under the package name the lock uses.
+///
+/// # Arguments
+///
+/// * `manifest` - a parsed member `Cargo.toml`.
+/// * `kind` - `dependencies`, `build-dependencies` or `dev-dependencies`.
 fn dependency_names(manifest: &toml::Table, kind: &str) -> BTreeSet<String> {
   let targets = manifest
     .get("target")
@@ -105,6 +140,16 @@ fn dependency_names(manifest: &toml::Table, kind: &str) -> BTreeSet<String> {
 }
 
 /// A member manifest's package name and the dependencies it lists only as dev-dependencies.
+///
+/// A package listed both as a dev-dependency and as a normal or build dependency is linked, so it is not dev-only.
+///
+/// # Arguments
+///
+/// * `manifest` - the text of a workspace member's `Cargo.toml`.
+///
+/// # Errors
+///
+/// A message if the text is not TOML or has no `[package] name`.
 pub fn dev_only_of(manifest: &str) -> Result<(String, BTreeSet<String>), String> {
   let table: toml::Table = manifest
     .parse()
@@ -130,6 +175,18 @@ pub fn dev_only_of(manifest: &str) -> Result<(String, BTreeSet<String>), String>
 // Cargo resolves dev-dependencies only for workspace members, so dropping these edges there is exact: the lock does
 // not record dependency kinds, but the members' manifests do.
 /// Reads the workspace members under `root` and returns their dev-only dependencies and every manifest read.
+///
+/// Members are taken from `[workspace] members`, as plain paths or as `dir/*` (every subdirectory holding a
+/// `Cargo.toml`). The manifests come back sorted, with the root manifest last, so `build.rs` can watch them all.
+///
+/// # Arguments
+///
+/// * `root` - the workspace root: the directory holding `Cargo.toml` and `Cargo.lock`.
+///
+/// # Errors
+///
+/// A message if a manifest cannot be read or parsed, a `dir/*` directory cannot be listed, or a member uses a glob
+/// other than a trailing `/*`.
 pub fn workspace_dev_only(root: &Path) -> Result<(DevOnly, Vec<PathBuf>), String> {
   let read = |path: &Path| std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()));
   let root_manifest = root.join("Cargo.toml");
@@ -174,6 +231,19 @@ pub fn workspace_dev_only(root: &Path) -> Result<(DevOnly, Vec<PathBuf>), String
 }
 
 /// The lock's dependency graph, with each workspace member's dev-only edges removed.
+///
+/// # Arguments
+///
+/// * `packages` - the parsed lock; indices into it are the graph's nodes.
+/// * `dev_only` - each member's dev-only dependency names, from [`workspace_dev_only`].
+///
+/// # Returns
+///
+/// For each package, in `packages` order, the indices of the packages it depends on.
+///
+/// # Errors
+///
+/// A message if a dependency spec does not resolve to exactly one package (see [`resolve`]).
 fn graph(packages: &[LockPackage], dev_only: &DevOnly) -> Result<Vec<Vec<usize>>, String> {
   let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
   for (index, package) in packages.iter().enumerate() {
@@ -200,6 +270,11 @@ fn graph(packages: &[LockPackage], dev_only: &DevOnly) -> Result<Vec<Vec<usize>>
 }
 
 /// Indices of every package reachable from `root`, itself included.
+///
+/// # Arguments
+///
+/// * `edges` - the graph from [`graph`].
+/// * `root` - the index to start from.
 fn reach(edges: &[Vec<usize>], root: usize) -> BTreeSet<usize> {
   let mut seen = BTreeSet::new();
   let mut stack = vec![root];
@@ -214,6 +289,19 @@ fn reach(edges: &[Vec<usize>], root: usize) -> BTreeSet<usize> {
 
 /// The closure hash of every path (workspace) package: BLAKE3 over the sorted name, version, source and checksum of
 /// each package it reaches through normal and build dependencies, itself included.
+///
+/// # Arguments
+///
+/// * `packages` - the parsed lock.
+/// * `dev_only` - each member's dev-only dependency names; their edges are left out of the closure.
+///
+/// # Returns
+///
+/// 64-character hex hashes keyed by package name, for path packages only (those without a `source`).
+///
+/// # Errors
+///
+/// A message if a dependency spec does not resolve to exactly one package.
 pub fn closures(packages: &[LockPackage], dev_only: &DevOnly) -> Result<BTreeMap<String, String>, String> {
   let edges = graph(packages, dev_only)?;
   let mut out = BTreeMap::new();
@@ -320,9 +408,9 @@ checksum = "cc"
     let lock = std::fs::read_to_string(workspace().join("Cargo.lock"))?;
     let (dev_only, _) = workspace_dev_only(&workspace())?;
     let table = closures(&parse(&lock)?, &dev_only)?;
-    assert!(table.contains_key("zte-store"));
-    assert!(table.contains_key("zte-cli"));
-    assert_ne!(table["zte-store"], table["zte-cli"]);
+    assert!(table.contains_key("the-store"));
+    assert!(table.contains_key("the-cli"));
+    assert_ne!(table["the-store"], table["the-cli"]);
     Ok(())
   }
 
@@ -395,23 +483,128 @@ libc = "0.2"
     assert!(
       manifests
         .iter()
-        .any(|path| path.ends_with("crates/zte-ingest/Cargo.toml"))
+        .any(|path| path.ends_with("crates/the-ingest/Cargo.toml"))
     );
     let edges = graph(&packages, &dev_only)?;
     let root = packages
       .iter()
-      .position(|package| package.name == "zte-ingest")
-      .ok_or("no zte-ingest in the lock")?;
+      .position(|package| package.name == "the-ingest")
+      .ok_or("no the-ingest in the lock")?;
     let reached: BTreeSet<&str> = reach(&edges, root)
       .into_iter()
       .map(|index| packages[index].name.as_str())
       .collect();
-    assert!(reached.contains("blake3") && reached.contains("zte-store"));
-    assert!(!reached.contains("proptest"), "a dev-dependency of zte-ingest");
+    assert!(reached.contains("blake3") && reached.contains("the-store"));
+    assert!(!reached.contains("proptest"), "a dev-dependency of the-ingest");
     assert!(
       !reached.contains("tempfile"),
-      "a dev-dependency of zte-ingest and zte-store"
+      "a dev-dependency of the-ingest and the-store"
     );
+
+    // A dataset's artifacts are keyed on its adapter crate's closure, which must not reach the engine's download or
+    // progress stack: an upgrade there would otherwise re-parse every source.
+    let data = packages
+      .iter()
+      .position(|package| package.name == "the-data")
+      .ok_or("no the-data in the lock")?;
+    let reached: BTreeSet<&str> = reach(&edges, data)
+      .into_iter()
+      .map(|index| packages[index].name.as_str())
+      .collect();
+    assert!(reached.contains("the-adapter") && reached.contains("flate2"));
+    for engine_only in ["the-ingest", "ureq", "sha2", "tracing-indicatif", "rustls"] {
+      assert!(!reached.contains(engine_only), "the-data reaches {engine_only}");
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn a_malformed_lock_is_an_error_and_an_empty_one_has_no_packages() -> TestResult {
+    assert_eq!(parse("version = 4\n")?, []);
+    let message = |text: &str| parse(text).err().unwrap_or_default();
+    assert!(message("[[package").starts_with("Cargo.lock is not TOML"));
+    assert!(message("package = [1]").contains("not a table"));
+    assert!(message("[[package]]\nname = \"x\"").contains("lacks a name or version"));
+    let parsed = parse("[[package]]\nname = \"x\"\nversion = \"1\"\ndependencies = [\"y\", 3]")?;
+    assert_eq!(parsed[0].dependencies, ["y"], "a non-string dependency is skipped");
+    assert_eq!(
+      (parsed[0].source.as_deref(), parsed[0].checksum.as_deref()),
+      (None, None)
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn a_dependency_resolves_by_name_version_and_source() -> TestResult {
+    let lock = format!(
+      "{LOCK}\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/serde\"\n"
+    );
+    let packages = parse(&lock)?;
+    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, package) in packages.iter().enumerate() {
+      by_name.entry(package.name.as_str()).or_default().push(index);
+    }
+    let git = resolve("serde 1.0.0 (git+https://example.com/serde)", &by_name, &packages)?;
+    assert_eq!(packages[git].source.as_deref(), Some("git+https://example.com/serde"));
+    assert!(
+      resolve("serde 1.0.0", &by_name, &packages).is_err(),
+      "two sources share 1.0.0"
+    );
+    assert_eq!(packages[resolve("serde 2.0.0", &by_name, &packages)?].version, "2.0.0");
+    Ok(())
+  }
+
+  /// Writes a workspace under a temporary root: a root manifest with `members`, and one member per `(dir, manifest)`.
+  fn workspace_at(members: &str, crates: &[(&str, &str)]) -> Result<tempfile::TempDir, std::io::Error> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+      root.path().join("Cargo.toml"),
+      format!("[workspace]\nmembers = {members}\n"),
+    )?;
+    for (dir, manifest) in crates {
+      std::fs::create_dir_all(root.path().join(dir))?;
+      std::fs::write(root.path().join(dir).join("Cargo.toml"), manifest)?;
+    }
+    Ok(root)
+  }
+
+  #[test]
+  fn members_are_read_from_plain_paths_and_trailing_globs() -> TestResult {
+    let member = |name: &str| format!("[package]\nname = \"{name}\"\n[dev-dependencies]\nproptest = \"1\"\n");
+    let (one, two, tool) = (member("one"), member("two"), member("tool"));
+    let root = workspace_at(
+      r#"["crates/*", "tools/tool"]"#,
+      &[
+        ("crates/one", &one),
+        ("crates/two", &two),
+        ("tools/tool", &tool),
+        ("crates/empty-dir/sub", ""),
+      ],
+    )?;
+    // A directory under the glob without a manifest is skipped.
+    std::fs::remove_file(root.path().join("crates/empty-dir/sub/Cargo.toml"))?;
+    let (dev_only, manifests) = workspace_dev_only(root.path())?;
+    assert_eq!(dev_only.keys().collect::<Vec<_>>(), ["one", "tool", "two"]);
+    assert!(dev_only.values().all(|dev| dev.contains("proptest")));
+    assert_eq!(manifests.len(), 4);
+    assert_eq!(
+      manifests.last(),
+      Some(&root.path().join("Cargo.toml")),
+      "the root manifest comes last"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn an_unsupported_glob_or_a_missing_member_is_an_error() -> TestResult {
+    let glob = workspace_at(r#"["crates/the-*"]"#, &[])?;
+    assert!(workspace_dev_only(glob.path()).is_err_and(|error| error.contains("unsupported member glob")));
+    let missing = workspace_at(r#"["crates/gone"]"#, &[])?;
+    assert!(workspace_dev_only(missing.path()).is_err_and(|error| error.contains("crates/gone")));
+    let nameless = workspace_at(r#"["crates/x"]"#, &[("crates/x", "[package]\n")])?;
+    assert!(workspace_dev_only(nameless.path()).is_err_and(|error| error.contains("no package name")));
+    let unlisted = workspace_at(r#"["absent/*"]"#, &[])?;
+    assert!(workspace_dev_only(unlisted.path()).is_err());
     Ok(())
   }
 }

@@ -1,66 +1,48 @@
-"""The ZuCo corpus, parsed into the store once and read back as NumPy arrays without copying.
+"""The ingest engine for any implemented dataset: fetch its files, build it into the store once, verify its parse.
 
-`parse` streams every `results<SUBJECT>_<TASK>.mat` file into a lossless L2 artifact (each file once, ever) and pins
-the corpus index; `corpus` reads the pinned index; `probe` dumps any MAT file's schema. Each `IngestedFile` maps its
-NPY columns read-only, so `file.eeg()` costs no copy however large the file.
+`build` runs a dataset's adapter (`DATASETS` lists them) and returns the dataset as THE-IR; `source` reads its source
+index (one `Unit` per recording's source files); `fetch` downloads its published files; `verify` checks its native
+parse against an independent reader; `probe` dumps any MAT file's schema. Readers of a dataset's native artifacts
+live in `thought_embeddings.data`.
 
 Example:
-    >>> import zte
-    >>> from zte.ingest import parse
-    >>> index = parse(zte.Store())  # once; later calls are store hits
-    >>> file = index.file('ZAB', 'NR')
-    >>> file.eeg().shape, file.sentence_eeg(0).shape  # the real corpus store, corpus index 9249981d7efc
-    ((757496, 105), (1837, 105))
+    >>> import thought_embeddings
+    >>> from thought_embeddings.ingest import build, source
+    >>> zuco = build(thought_embeddings.Store(), 'zuco1')  # once; later calls are store hits  # doctest: +SKIP
+    >>> len(zuco.recordings), source(thought_embeddings.Store(), 'zuco1').native  # the full extract  # doctest: +SKIP
+    (36, 'zuco1.l2')
 """
 
-from ..zte import ingest as _native
-from .corpus import (
-    EEG_CHANNELS,
-    ET_CHANNELS,
-    ET_KINDS,
-    SEGMENT_COLUMNS,
-    SEGMENT_KINDS,
-    SENTENCE_COLUMNS,
-    CorpusIndex,
-    EtKind,
-    Float32Array,
-    IngestedFile,
-    Parity,
-    ParityState,
-    SampleCounts,
-    SegmentCounts,
-    SegmentKind,
-    Task,
-    corpus,
-    parse,
-)
+from typing import Final
+
+from .._native import ingest as _native
+from .build import build
 from .schema import DimsRange, PathStats, Probe, VariableProbe, probe
+from .source import FetchedFile, FetchOutcome, Parity, ParityState, SourceFile, SourceIndex, Unit, fetch, source, verify
+
+DATASETS: Final[tuple[str, ...]] = tuple(_native.DATASETS)
+"""The ids of the datasets with an adapter, as `the datasets` marks them."""
 
 IngestError = _native.IngestError
+"""Raised when a dataset cannot be fetched, built, read or verified."""
 
 __all__ = [
-    'EEG_CHANNELS',
-    'ET_CHANNELS',
-    'ET_KINDS',
-    'SEGMENT_COLUMNS',
-    'SEGMENT_KINDS',
-    'SENTENCE_COLUMNS',
-    'CorpusIndex',
+    'DATASETS',
     'DimsRange',
-    'EtKind',
-    'Float32Array',
+    'FetchOutcome',
+    'FetchedFile',
     'IngestError',
-    'IngestedFile',
     'Parity',
     'ParityState',
     'PathStats',
     'Probe',
-    'SampleCounts',
-    'SegmentCounts',
-    'SegmentKind',
-    'Task',
+    'SourceFile',
+    'SourceIndex',
+    'Unit',
     'VariableProbe',
-    'corpus',
-    'parse',
+    'build',
+    'fetch',
     'probe',
+    'source',
+    'verify',
 ]

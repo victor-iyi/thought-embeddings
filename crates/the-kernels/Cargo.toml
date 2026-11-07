@@ -1,5 +1,5 @@
 [package]
-name = "zte-kernels"
+name = "the-kernels"
 description = "Custom CubeCL kernels, written only where a profile shows stock operations dominate"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-zte-store.workspace = true
+the-store.workspace = true
 
 [lints]
 workspace = true

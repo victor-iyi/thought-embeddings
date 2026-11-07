@@ -1,4 +1,20 @@
 //! Errors of the MAT v5 reader, each with the byte offset and the MATLAB path it occurred at.
+//!
+//! [`MatError`] says what kind of failure it was (the input could not be read, ended early, does not inflate, is
+//! structurally wrong, or holds a class the reader does not decode); [`Malformed`] details a structural defect, and
+//! [`Location`] says where.
+//!
+//! # Examples
+//!
+//! ```
+//! use std::io::Cursor;
+//!
+//! use the_adapter::mat::{MatError, MatFile};
+//!
+//! let error = MatFile::from_reader(Cursor::new(vec![0_u8; 16])).err().expect("16 bytes are no MAT file");
+//! assert!(matches!(error, MatError::NotMat(_)));
+//! assert!(error.location().is_none());
+//! ```
 
 use std::fmt;
 use std::io;
@@ -6,7 +22,9 @@ use std::path::PathBuf;
 
 use super::types::{ArrayClass, DataType, NumericClass};
 
-/// Where in a file an error occurred.
+/// Where in a file an error occurred: the top-level element, the offset inside it and the MATLAB path being read.
+///
+/// Its [`Display`](fmt::Display) reads `at trials(3).content (byte 96 of the inflated element at file byte 128)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
   /// File offset of the top-level element's tag.
@@ -15,12 +33,25 @@ pub struct Location {
   pub offset: u64,
   /// Whether the element is `miCOMPRESSED`.
   pub compressed: bool,
-  /// The MATLAB path of the value being read, such as `sentenceData(17).word(3).rawEEG{2}`; empty at top level.
+  /// The MATLAB path of the value being read, such as `trials(17).channel(3).samples{2}`; empty at top level.
   pub path: String,
 }
 
 impl Location {
   /// A location in the file outside any element (the header or a top-level tag).
+  ///
+  /// # Arguments
+  ///
+  /// * `offset` - The file offset, in bytes from the start of the file.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_adapter::mat::Location;
+  ///
+  /// let at = Location::file(128);
+  /// assert_eq!(at.to_string(), "at <top level> (byte 0 of the element at file byte 128)");
+  /// ```
   #[must_use]
   pub fn file(offset: u64) -> Self {
     Self {
@@ -48,7 +79,7 @@ impl fmt::Display for Location {
   }
 }
 
-/// A structural defect in the file.
+/// A structural defect in the file: bytes that read but cannot be what the format says they are.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Malformed {
   /// A tag whose type or length cannot be valid.
@@ -126,6 +157,9 @@ pub enum Malformed {
 }
 
 /// Everything that can go wrong reading a MAT v5 file.
+///
+/// Errors raised inside an element carry a boxed [`Location`] (see [`MatError::location`]), which keeps the error
+/// two words wide on the happy path.
 #[derive(Debug, thiserror::Error)]
 pub enum MatError {
   /// The file could not be opened.
@@ -142,7 +176,7 @@ pub enum MatError {
   /// An I/O error while reading.
   #[error("I/O error {at}: {source}")]
   Io {
-    /// Where.
+    /// Where it occurred.
     at: Box<Location>,
     /// The underlying error.
     source: io::Error,
@@ -150,13 +184,13 @@ pub enum MatError {
   /// The input ended inside an element.
   #[error("input truncated {at}")]
   Truncated {
-    /// Where.
+    /// Where it occurred.
     at: Box<Location>,
   },
   /// A compressed element is not a valid zlib stream.
   #[error("corrupt compressed data {at}: {source}")]
   Corrupt {
-    /// Where.
+    /// Where it occurred.
     at: Box<Location>,
     /// The decoder's error.
     source: io::Error,
@@ -166,7 +200,7 @@ pub enum MatError {
   Malformed {
     /// What is wrong.
     kind: Malformed,
-    /// Where.
+    /// Where it occurred.
     at: Box<Location>,
   },
   /// An array class this reader does not decode (object, sparse, function handle, opaque).
@@ -174,7 +208,7 @@ pub enum MatError {
   Unsupported {
     /// The class.
     class: ArrayClass,
-    /// Where.
+    /// Where it occurred.
     at: Box<Location>,
   },
   /// A variable of the wrong class for the requested reader.
@@ -190,7 +224,8 @@ pub enum MatError {
 }
 
 impl MatError {
-  /// The location of the error, when it occurred inside the file.
+  /// The location of the error, when it occurred inside the file; `None` for [`MatError::Open`],
+  /// [`MatError::NotMat`] and [`MatError::WrongClass`].
   #[must_use]
   pub fn location(&self) -> Option<&Location> {
     match self {
@@ -203,7 +238,17 @@ impl MatError {
     }
   }
 
-  /// The structural defect, if this is one.
+  /// The structural defect, if this is a [`MatError::Malformed`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_adapter::mat::{Location, Malformed, MatError};
+  ///
+  /// let error = MatError::Malformed { kind: Malformed::BadLogical, at: Box::new(Location::file(128)) };
+  /// assert_eq!(error.malformed(), Some(&Malformed::BadLogical));
+  /// assert_eq!(error.location().map(|at| at.element), Some(128));
+  /// ```
   #[must_use]
   pub fn malformed(&self) -> Option<&Malformed> {
     if let Self::Malformed { kind, .. } = self {
@@ -213,7 +258,10 @@ impl MatError {
     }
   }
 
-  /// Classifies an I/O error from reading inside an element.
+  /// Classifies an I/O error from reading inside an element at `at`.
+  ///
+  /// An early end of input is [`MatError::Truncated`]; invalid input or data (what the zlib decoder reports for a
+  /// corrupt stream) is [`MatError::Corrupt`]; anything else is [`MatError::Io`].
   pub(crate) fn from_io(source: io::Error, at: Location) -> Self {
     let at = Box::new(at);
     match source.kind() {
@@ -224,5 +272,5 @@ impl MatError {
   }
 }
 
-/// The reader's result type.
+/// The reader's result type: [`MatError`] unless stated.
 pub type Result<T, E = MatError> = std::result::Result<T, E>;

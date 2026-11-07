@@ -5,9 +5,10 @@
 mod common;
 
 use common::{layouts, open, read_first};
-use zte_ingest::mat::testing::{WriteOptions, compressed_element, header, matrix_element, nested_cells, write_mat};
-use zte_ingest::mat::{
-  ArrayClass, ByteOrder, Cell, Char, Data, Dims, MAX_DEPTH, Malformed, MatError, Numeric, Struct, Value,
+use the_adapter::mat::testing::{WriteOptions, compressed_element, header, matrix_element, nested_cells, write_mat};
+use the_adapter::mat::{
+  ArrayClass, ByteOrder, Cell, Char, Data, Dims, MAX_DEPTH, MAX_FIELDLESS_ELEMENTS, Malformed, MatError, Numeric,
+  Struct, Value,
 };
 
 const PLAIN: WriteOptions = WriteOptions {
@@ -137,16 +138,23 @@ fn negative_dimensions_are_rejected() {
 }
 
 #[test]
-fn a_cell_claiming_more_children_than_its_bytes_hold_is_rejected_before_allocating() {
+fn a_cell_claiming_more_children_than_its_bytes_hold_is_rejected_by_its_count_before_any_child_is_read() {
   let value = Value::Cell(Cell {
     dims: Dims::new(&[100_000, 100_000]),
     items: vec![],
   });
   let error = read_first(write_mat(&[("v", &value)], PLAIN).unwrap()).unwrap_err();
-  assert!(
-    matches!(error.malformed(), Some(Malformed::ElementBeyondParent { .. })),
+  // The whole claim (10^10 children of at least an 8-byte tag each) is refused against the 0 bytes left after the
+  // header: flags (16), dims (16) and the small-element name (8). Reading a first child would report an 8-byte tag.
+  assert_eq!(
+    error.malformed(),
+    Some(&Malformed::ElementBeyondParent {
+      len: 8 * 100_000 * 100_000,
+      remaining: 0
+    }),
     "{error}"
   );
+  assert_eq!(error.location().unwrap().offset, 40);
 }
 
 #[test]
@@ -193,13 +201,13 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
   let words = |second: Value| {
     Value::Struct(Struct {
       dims: Dims::row(2),
-      fields: vec!["rawEEG".into()],
+      fields: vec!["samples".into()],
       values: vec![good.clone(), second],
     })
   };
   let sentences = Value::Struct(Struct {
     dims: Dims::row(3),
-    fields: vec!["content".into(), "word".into()],
+    fields: vec!["content".into(), "channel".into()],
     values: vec![
       Value::Char(Char::from_text("a")),
       words(good.clone()),
@@ -210,13 +218,10 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
     ],
   });
   for options in layouts() {
-    let bytes = write_mat(&[("sentenceData", &sentences)], options).unwrap();
+    let bytes = write_mat(&[("trials", &sentences)], options).unwrap();
     let error = read_first(bytes.clone()).unwrap_err();
-    assert_eq!(error.location().unwrap().path, "sentenceData(3).word(2).rawEEG{2}");
-    assert!(
-      error.to_string().contains("sentenceData(3).word(2).rawEEG{2}"),
-      "{error}"
-    );
+    assert_eq!(error.location().unwrap().path, "trials(3).channel(2).samples{2}");
+    assert!(error.to_string().contains("trials(3).channel(2).samples{2}"), "{error}");
 
     // The streaming reader yields the good elements, then the error, then nothing.
     let mut file = open(bytes).unwrap();
@@ -230,7 +235,7 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
     assert_eq!(results.len(), 3);
     assert!(results[0].is_ok() && results[1].is_ok());
     let error = results[2].as_ref().unwrap_err();
-    assert_eq!(error.location().unwrap().path, "sentenceData(3).word(2).rawEEG{2}");
+    assert_eq!(error.location().unwrap().path, "trials(3).channel(2).samples{2}");
   }
 }
 
@@ -361,6 +366,91 @@ fn a_struct_array_with_no_fields_and_huge_dims_is_refused_at_once() {
   }
 }
 
+/// A `1 x n` struct array with no fields.
+fn fieldless(n: u32) -> Value {
+  Value::Struct(Struct {
+    dims: Dims::row(n),
+    fields: vec![],
+    values: vec![],
+  })
+}
+
+#[test]
+fn a_struct_array_with_no_fields_may_have_exactly_the_limit_of_elements_and_no_more() {
+  let limit = u32::try_from(MAX_FIELDLESS_ELEMENTS).unwrap();
+  for options in layouts() {
+    let at_limit = fieldless(limit);
+    let bytes = write_mat(&[("v", &at_limit)], options).unwrap();
+    assert_eq!(read_first(bytes.clone()).unwrap(), at_limit, "{options:?}");
+    let mut file = open(bytes).unwrap();
+    let mut reader = file.next_variable().unwrap().unwrap().into_struct_array().unwrap();
+    assert_eq!(reader.len(), MAX_FIELDLESS_ELEMENTS);
+    assert_eq!(reader.next_element().unwrap().unwrap().values(), []);
+
+    let over = Malformed::FieldlessStruct {
+      numel: u64::from(limit) + 1,
+      limit: u64::from(limit),
+    };
+    let bytes = write_mat(&[("v", &fieldless(limit + 1))], options).unwrap();
+    let error = read_first(bytes.clone()).unwrap_err();
+    assert_eq!(error.malformed(), Some(&over), "{error}");
+    let mut file = open(bytes).unwrap();
+    let error = file
+      .next_variable()
+      .unwrap()
+      .unwrap()
+      .into_struct_array()
+      .err()
+      .unwrap();
+    assert_eq!(error.malformed(), Some(&over), "{error}");
+  }
+}
+
+/// `levels` nested `1x1` cells around a scalar double: the scalar sits `levels` levels below the outermost cell.
+fn chain(levels: usize) -> Value {
+  let mut value = double([1, 1], &[1.0]);
+  for _ in 0..levels {
+    value = Value::Cell(Cell {
+      dims: Dims::row(1),
+      items: vec![value],
+    });
+  }
+  value
+}
+
+#[test]
+fn a_streamed_struct_array_enforces_the_same_depth_limit_as_reading_it_whole() {
+  // The struct is depth 1 and its field depth 2, so `chain(MAX_DEPTH - 2)` puts the scalar at exactly MAX_DEPTH.
+  for (levels, accepted) in [(MAX_DEPTH - 2, true), (MAX_DEPTH - 1, false)] {
+    let value = Value::Struct(Struct {
+      dims: Dims::row(1),
+      fields: vec!["deep".into()],
+      values: vec![chain(levels)],
+    });
+    for options in layouts() {
+      let bytes = write_mat(&[("s", &value)], options).unwrap();
+
+      let whole = read_first(bytes.clone());
+      let mut file = open(bytes).unwrap();
+      let mut reader = file.next_variable().unwrap().unwrap().into_struct_array().unwrap();
+      let streamed = reader.next_element().map(|element| element.unwrap().into_values());
+
+      if accepted {
+        assert_eq!(whole.unwrap(), value, "{options:?}");
+        assert_eq!(streamed.unwrap(), [chain(levels)], "{options:?}");
+      } else {
+        for error in [whole.unwrap_err(), streamed.unwrap_err()] {
+          assert_eq!(
+            error.malformed(),
+            Some(&Malformed::DepthExceeded { limit: MAX_DEPTH }),
+            "{error}"
+          );
+        }
+      }
+    }
+  }
+}
+
 #[test]
 fn a_small_struct_array_with_no_fields_still_reads() {
   let value = Value::Struct(Struct {
@@ -392,7 +482,7 @@ fn a_char_payload_must_fill_its_dims_exactly() {
   // Dims say 1 x 5, but the UTF-8 payload decodes to four code units.
   let value = Value::Char(Char {
     dims: Dims::row(5),
-    storage: zte_ingest::mat::DataType::Utf8,
+    storage: the_adapter::mat::DataType::Utf8,
     units: "abcd".encode_utf16().collect(),
   });
   for options in layouts() {

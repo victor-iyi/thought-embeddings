@@ -1,0 +1,62 @@
+{
+  "sentenceData#dims": {
+    "blake3": "8fabca74cad15f3e334eed4c994efdcdb4c995a2deed9b778de2a01aa44c519b",
+    "count": 1
+  },
+  "sentenceData.content": {
+    "blake3": "33dc9eaf021743967e663917461f9a542121e810e849f44108d187e87eab02fb",
+    "count": 3
+  },
+  "sentenceData.omissionRate": {
+    "blake3": "8e763d768ddf73e73408ae3cedece843d65848cd2aea7e8c2b7b15b04aa2d845",
+    "count": 3
+  },
+  "sentenceData.rawData": {
+    "blake3": "1aa2269077dd829d9e35f2f222f9c29b1afa31931ad1c25830ffa8ee34571ad6",
+    "count": 3
+  },
+  "sentenceData.word": {
+    "blake3": "a6c8338a936739d29f3ea333d6476ea484c4c21c453052b0060b40989f45719a",
+    "count": 1
+  },
+  "sentenceData.word#dims": {
+    "blake3": "8f222e9f12ebf05e46378183d55f7cb0432623884f96989000d627eb5ca4558f",
+    "count": 2
+  },
+  "sentenceData.word.FFD": {
+    "blake3": "e264ea73a2ef9b4a7e52d5f6506ff3c1079629ac6ac531547ae69b4d23a5e7e2",
+    "count": 4
+  },
+  "sentenceData.word.content": {
+    "blake3": "443ca11cda3f24a0f412fad70e320f9e0e333c7bfe3877f1b97b9ace0a3cd901",
+    "count": 4
+  },
+  "sentenceData.word.nFixations": {
+    "blake3": "da0d0a9919e1226914db43eca2dc1beb405efc57ad04d39b640e2510435c60a0",
+    "count": 4
+  },
+  "sentenceData.word.rawEEG": {
+    "blake3": "5487240fcbc23af73f145197d6bc280a4566a1f7ad1c86b1bccbf747fec19350",
+    "count": 1
+  },
+  "sentenceData.word.rawEEG#dims": {
+    "blake3": "04ecb003bb7ee7985e43728f6851d09d2c13d17ea2879372426d0060778cd434",
+    "count": 3
+  },
+  "sentenceData.word.rawEEG{}": {
+    "blake3": "d45d6e1339fe3d5aea0b6ea6a780826f02b109f9b06e033f2e50f91682332557",
+    "count": 5
+  },
+  "sentenceData.word.rawET": {
+    "blake3": "5487240fcbc23af73f145197d6bc280a4566a1f7ad1c86b1bccbf747fec19350",
+    "count": 1
+  },
+  "sentenceData.word.rawET#dims": {
+    "blake3": "dc0a9369152ca8bcc827a57907b4d48c1dd4682ca67215082e677613c639a727",
+    "count": 3
+  },
+  "sentenceData.word.rawET{}": {
+    "blake3": "ed047b6f49f78330bbd8d9575e74659a6d24f65b74e5d901999390e29169e0a8",
+    "count": 6
+  }
+}

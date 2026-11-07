@@ -6,7 +6,7 @@ recipe always lands on the same key and different bytes never collide.
 Run it from `bindings/python`:
 
     uv run python examples/store_basics.py                       # a scratch store, deleted on exit
-    uv run python examples/store_basics.py --root /tmp/zte-demo  # keep the store to inspect it afterwards
+    uv run python examples/store_basics.py --root /tmp/the-demo  # keep the store to inspect it afterwards
 
 """
 
@@ -15,7 +15,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from zte import Store
+from the import Store
 
 
 def parse_arguments() -> argparse.Namespace:

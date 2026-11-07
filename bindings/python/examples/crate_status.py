@@ -1,4 +1,4 @@
-"""Print where every zte-rs crate stands against the implementation plan, as `zte-rs bench` does.
+"""Print where every thought-embeddings crate stands against the implementation plan, as `the bench` does.
 
 Run it from `bindings/python`:
 
@@ -6,14 +6,14 @@ Run it from `bindings/python`:
 
 """
 
-import zte
+import the
 
 
 def main() -> None:
     """Prints the version and one row per crate: name, phase, built, summary."""
-    print(f'zte {zte.__version__}\n')
+    print(f'thought_embeddings {the.__version__}\n')
     print(f'{"crate":<12} {"phase":>5}  {"built":<5}  summary')
-    for crate in zte.crates():
+    for crate in the.crates():
         built = 'yes' if crate.built else 'no'
         print(f'{crate.name:<12} {crate.phase:>5}  {built:<5}  {crate.summary}')
 

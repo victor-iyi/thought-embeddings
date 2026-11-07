@@ -1,18 +1,18 @@
-//! `zte-rs` opens the same store wherever it is run from.
+//! `the` opens the same store wherever it is run from.
 
 use std::path::Path;
 use std::process::Command;
 
-use zte::store::{STORE_ENV, WORKSPACE_MARKER};
+use the::store::{STORE_ENV, WORKSPACE_MARKER};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn store_root(cwd: &Path) -> Result<String, Box<dyn std::error::Error>> {
-  let output = Command::new(env!("CARGO_BIN_EXE_zte-rs"))
+  let output = Command::new(env!("CARGO_BIN_EXE_the"))
     .args(["--json", "store", "status"])
     .current_dir(cwd)
     .env_remove(STORE_ENV)
-    .env_remove("ZTE_STORE_REMOTE")
+    .env_remove("THE_STORE_REMOTE")
     .output()?;
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
   let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
@@ -20,7 +20,7 @@ fn store_root(cwd: &Path) -> Result<String, Box<dyn std::error::Error>> {
   Ok(status["root"].as_str().ok_or("status has a root")?.to_owned())
 }
 
-// Assumes the system temporary directory is not inside a zte-rs checkout.
+// Assumes the system temporary directory is not inside a thought-embeddings checkout.
 #[test]
 fn every_subdirectory_of_a_checkout_shares_one_store() -> TestResult {
   let checkout = tempfile::tempdir()?;
@@ -28,7 +28,7 @@ fn every_subdirectory_of_a_checkout_shares_one_store() -> TestResult {
   let marker = checkout.join(WORKSPACE_MARKER);
   std::fs::create_dir_all(marker.parent().ok_or("marker has a parent")?)?;
   std::fs::write(&marker, "")?;
-  let nested = checkout.join("crates").join("zte-cli");
+  let nested = checkout.join("crates").join("the-cli");
   std::fs::create_dir_all(&nested)?;
 
   let expected = checkout.join("res").join("store");
@@ -42,9 +42,9 @@ fn every_subdirectory_of_a_checkout_shares_one_store() -> TestResult {
 }
 
 #[test]
-fn a_relative_zte_store_is_refused() -> TestResult {
+fn a_relative_the_store_is_refused() -> TestResult {
   let cwd = tempfile::tempdir()?;
-  let output = Command::new(env!("CARGO_BIN_EXE_zte-rs"))
+  let output = Command::new(env!("CARGO_BIN_EXE_the"))
     .args(["store", "status"])
     .current_dir(cwd.path())
     .env(STORE_ENV, "relative/store")
@@ -61,7 +61,7 @@ fn a_relative_zte_store_is_refused() -> TestResult {
 
 #[test]
 fn help_lists_the_global_logging_flags() -> TestResult {
-  let output = Command::new(env!("CARGO_BIN_EXE_zte-rs")).arg("--help").output()?;
+  let output = Command::new(env!("CARGO_BIN_EXE_the")).arg("--help").output()?;
   let help = String::from_utf8(output.stdout)?;
 
   assert!(output.status.success());
@@ -85,15 +85,15 @@ fn log_json_writes_events_where_it_is_told_from_any_directory() -> TestResult {
   let cwd = dir.path().join("elsewhere");
   std::fs::create_dir_all(&cwd)?;
   let log = dir.path().join("logs").join("run.jsonl");
-  let output = Command::new(env!("CARGO_BIN_EXE_zte-rs"))
-    // No `-v`: the file records zte's debug events whatever the console's level.
+  let output = Command::new(env!("CARGO_BIN_EXE_the"))
+    // No `-v`: the file records the workspace's debug events whatever the console's level.
     .args(["--color", "never", "--json", "--store"])
     .arg(dir.path().join("store"))
     .arg("--log-json")
     .arg(&log)
     .args(["bench", "--mib", "1", "--artifact-mib", "1"])
     .current_dir(&cwd)
-    .env_remove("ZTE_LOG")
+    .env_remove("THE_LOG")
     .output()?;
 
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -124,14 +124,14 @@ fn a_relative_or_missing_remote_is_refused() -> TestResult {
     std::path::PathBuf::from("relative/remote"),
     dir.path().join("not-mounted"),
   ] {
-    let output = Command::new(env!("CARGO_BIN_EXE_zte-rs"))
+    let output = Command::new(env!("CARGO_BIN_EXE_the"))
       .args(["--color", "never", "--store"])
       .arg(dir.path().join("store"))
       .arg("--remote")
       .arg(&remote)
       .args(["store", "status"])
       .current_dir(dir.path())
-      .env_remove("ZTE_STORE_REMOTE")
+      .env_remove("THE_STORE_REMOTE")
       .output()?;
     assert!(!output.status.success(), "{remote:?} was accepted");
   }

@@ -1,6 +1,6 @@
 {
   // Editor analysis (Pylance, pyright) for the Python in this checkout, against the package's own venv
-  // (`cd bindings/python && uv sync`). `zte` also resolves from `bindings/python/python/zte` before then.
+  // (`cd bindings/python && uv sync`). `thought_embeddings` also resolves from `bindings/python/python/thought_embeddings` before then.
   "venvPath": "bindings/python",
   "venv": ".venv",
   "pythonVersion": "3.14",

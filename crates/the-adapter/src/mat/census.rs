@@ -1,19 +1,41 @@
 //! Path patterns and what was seen at each: classes, storage types, dims, presence, NaNs and text.
 //!
 //! A *path pattern* is a value's dotted field path with indices removed and cell items written `{}`, as in
-//! `sentenceData.word.rawEEG{}`. Patterns get dense ids in first-seen order, so ids are deterministic per file.
+//! `trials.channel.data{}`. Patterns get dense ids in first-seen order, so ids are deterministic per file.
+//!
+//! # Examples
+//!
+//! ```
+//! use the_adapter::mat::{CELL, Census, Cell, Char, Dims, Value};
+//!
+//! let words = Value::Cell(Cell {
+//!   dims: Dims::row(2),
+//!   items: vec![Value::Char(Char::from_text("caf\u{e9}")), Value::Empty],
+//! });
+//! let mut census = Census::new();
+//! let root = census.root("words");
+//! census.walk(root, &words);
+//! census.finish();
+//!
+//! let items = census.child(root, CELL);
+//! assert_eq!(census.pattern(items), "words{}");
+//! let stats = &census.paths()[items as usize];
+//! assert_eq!((stats.present, stats.empty, stats.non_ascii), (1, 1, 1));
+//! assert_eq!(stats.classes.get("char/miUTF8"), Some(&1));
+//! ```
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::mat::{Data, Dims, Value};
+use super::{Data, Dims, Value};
 
 /// The child name that stands for a cell's items.
 pub const CELL: &str = "{}";
 
-/// The smallest and largest size seen in each dimension, for one number of dims.
+/// The smallest and largest size seen in each dimension, for one number of dims (each dimension independently, so
+/// `min` and `max` need not be dims any one value had).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DimsRange {
   /// Per-dimension minimum.
@@ -25,7 +47,7 @@ pub struct DimsRange {
 /// Everything recorded about one path pattern.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PathStats {
-  /// The pattern, such as `sentenceData.word.FFD`.
+  /// The pattern, such as `trials.channel.label`.
   pub pattern: String,
   /// Values with at least one element.
   pub present: u64,
@@ -52,13 +74,19 @@ pub struct PathStats {
 /// The registry of path patterns and struct field sets, with per-pattern statistics.
 #[derive(Debug, Default)]
 pub struct Census {
+  /// Every pattern's statistics, indexed by id.
   paths: Vec<PathStats>,
+  /// Pattern -> id.
   ids: HashMap<String, u32>,
+  /// Per pattern id, child name -> child id, so a walk interns each child once.
   children: Vec<HashMap<String, u32>>,
+  /// Every field set, indexed by id.
   field_sets: Vec<Vec<String>>,
+  /// Field set -> id.
   field_set_ids: HashMap<Vec<String>, u32>,
-  // (struct pattern, field set) -> struct elements carrying that field set, for the `missing` counts.
+  /// (struct pattern, field set) -> struct elements carrying that field set, for the `missing` counts.
   struct_elements: BTreeMap<(u32, u32), u64>,
+  /// Scratch space for a value's `class/storage` key, reused so recording a value does not allocate.
   key: String,
 }
 
@@ -69,12 +97,24 @@ impl Census {
     Self::default()
   }
 
-  /// The id of a root pattern (a variable name).
+  /// The id of the root pattern `name` (a variable name), interning it if new.
+  ///
+  /// # Arguments
+  ///
+  /// * `name` - The top-level variable's name, which is its pattern.
   pub fn root(&mut self, name: &str) -> u32 {
     self.intern(name)
   }
 
-  /// The id of `parent`'s child `name` (a field name, or [`CELL`]).
+  /// The id of `parent`'s child `name` (a field name, or [`CELL`]), interning it if new.
+  ///
+  /// A field child's pattern is `parent.name`; a cell's items are `parent{}`. An unknown `parent` gets the pattern
+  /// `.name` (or `{}`) and is not remembered as its child.
+  ///
+  /// # Arguments
+  ///
+  /// * `parent` - The id of the containing pattern, from [`Census::root`] or an earlier [`Census::child`].
+  /// * `name` - A field name, or [`CELL`] for the items of a cell array.
   pub fn child(&mut self, parent: u32, name: &str) -> u32 {
     if let Some(&id) = self
       .children
@@ -98,7 +138,11 @@ impl Census {
     id
   }
 
-  /// The id of a struct's field list (in its own order).
+  /// The id of a struct's field list `names` (in its own order: `[a, b]` and `[b, a]` are two sets).
+  ///
+  /// # Arguments
+  ///
+  /// * `names` - The struct's field names, in file order; interned (copied) if new.
   pub fn field_set(&mut self, names: &[String]) -> u32 {
     if let Some(&id) = self.field_set_ids.get(names) {
       return id;
@@ -111,7 +155,7 @@ impl Census {
     id
   }
 
-  /// The pattern of an id.
+  /// The pattern of id `id`; empty for an unknown id.
   #[must_use]
   pub fn pattern(&self, id: u32) -> &str {
     self.paths.get(id as usize).map_or("", |p| p.pattern.as_str())
@@ -135,7 +179,13 @@ impl Census {
     &self.struct_elements
   }
 
-  /// Records one value seen at `path` (its own class, dims, NaNs and text; not its children).
+  /// Records one value seen at pattern `path` (its own class, dims, NaNs and text; not its children); an unknown id
+  /// records nothing.
+  ///
+  /// # Arguments
+  ///
+  /// * `path` - The id of the value's pattern.
+  /// * `value` - The value seen there; only its own class, storage, dims, NaN count and text flags are read.
   pub fn record(&mut self, path: u32, value: &Value) {
     self.key.clear();
     // Writing to a String cannot fail.
@@ -167,7 +217,16 @@ impl Census {
   }
 
   /// Records the root struct array at `path` (its class and dims, not its elements); returns its field set and the
-  /// ids of its fields.
+  /// ids of its fields, in field order.
+  ///
+  /// This is how a streamed struct array is recorded: its elements are then walked one at a time under the returned
+  /// field ids.
+  ///
+  /// # Arguments
+  ///
+  /// * `path` - The id of the struct array's pattern (normally from [`Census::root`]).
+  /// * `dims` - The array's dimensions; their product is the element count recorded.
+  /// * `fields` - The array's field names, in file order.
   pub fn record_root(&mut self, path: u32, dims: &Dims, fields: &[String]) -> (u32, Vec<u32>) {
     let set = self.field_set(fields);
     self.key.clear();
@@ -179,8 +238,8 @@ impl Census {
     (set, ids)
   }
 
-  // Counts the class in `self.key`, the presence and the dims of one value; `None` if `path` is unknown or the value
-  // is a zero-byte `[]` (nothing more to record).
+  /// Counts the class in `self.key`, the presence and the dims of one value; `None` if `path` is unknown or the value
+  /// is a zero-byte `[]` (nothing more to record).
   fn record_shape(&mut self, path: u32, dims: Option<&[u32]>, numel: usize) -> Option<&mut PathStats> {
     let stats = self.paths.get_mut(path as usize)?;
     if let Some(count) = stats.classes.get_mut(self.key.as_str()) {
@@ -220,11 +279,22 @@ impl Census {
   }
 
   /// Records that a struct value at `path` with field set `set` has `elements` elements.
+  ///
+  /// # Arguments
+  ///
+  /// * `path` - The id of the struct's pattern.
+  /// * `set` - The id of its field list, from [`Census::field_set`].
+  /// * `elements` - Its element count, added to that pair's running total.
   pub fn record_struct(&mut self, path: u32, set: u32, elements: usize) {
     *self.struct_elements.entry((path, set)).or_default() += elements as u64;
   }
 
   /// Records `value` at `path` and everything inside it (the walk `probe` uses; the L2 writer walks on its own).
+  ///
+  /// # Arguments
+  ///
+  /// * `path` - The id of `value`'s pattern; cell items and struct fields are recorded under its children.
+  /// * `value` - The value to record, recursively.
   pub fn walk(&mut self, path: u32, value: &Value) {
     self.record(path, value);
     match value {
@@ -249,6 +319,8 @@ impl Census {
   }
 
   /// Fills in `missing`: for each struct pattern, the elements whose field set lacks a field another set has.
+  ///
+  /// Call it once, after everything is recorded; it sets the counts rather than adding to them.
   pub fn finish(&mut self) {
     let mut union: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for &(path, set) in self.struct_elements.keys() {
@@ -276,6 +348,7 @@ impl Census {
     }
   }
 
+  /// The id of `pattern`, adding it with empty statistics if new.
   fn intern(&mut self, pattern: &str) -> u32 {
     if let Some(&id) = self.ids.get(pattern) {
       return id;
@@ -294,11 +367,22 @@ impl Census {
 }
 
 // Ids index in-memory vectors of patterns and field sets; a file would need four billion of them to overflow.
+/// The id of the next entry of a vector holding `len` entries.
 fn dense_id(len: usize) -> u32 {
   u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-/// NaN values in a floating buffer (integers hold none).
+/// The number of NaN values in `data` (integer buffers hold none).
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::mat::Data;
+/// use the_adapter::mat::census::nan_count;
+///
+/// assert_eq!(nan_count(&Data::F32(vec![f32::NAN, 1.0, f32::NAN])), 2);
+/// assert_eq!(nan_count(&Data::I8(vec![0])), 0);
+/// ```
 #[must_use]
 pub fn nan_count(data: &Data) -> u64 {
   match data {
@@ -313,6 +397,7 @@ mod tests {
   use super::*;
   use crate::mat::{Char, Numeric, Struct};
 
+  /// A `1x1` struct with the given fields, each holding one NaN.
   fn word(fields: &[&str]) -> Value {
     let fields: Vec<String> = fields.iter().map(|&f| f.to_owned()).collect();
     let values = fields

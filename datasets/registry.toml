@@ -1,0 +1,81 @@
+# Every dataset thought-embeddings knows: the ones with an adapter (`implemented`), the next ones (`planned`), and
+# researched `candidate`s. Each record was fact-checked against its descriptor paper and repository page (2026-11-06).
+# A field that could not be confirmed says so; nothing is guessed.
+#
+# `tier` is the integration priority: 1 = EEG with language stimuli, word-aligned and open, to add next; 2 = a strong
+# secondary (MEG, another language or paradigm, request-only access); 3 = auxiliary.
+# `capabilities` are what the dataset is EXPECTED to give once lowered to THE-IR (`the_ir::Capability` names). They
+# exist to plan experiments; the IR computes the real list from the data, and building a dataset whose computed list
+# lacks an expected capability is reported by `the ingest build`, so this file cannot drift from the data silently.
+# `properties` are the design properties the dataset can test: 1 subject invariance, 2 compositionality, 3 device
+# and montage agnosticism, 4 decodability, 5 falsifiability. `subjects` counts subjects with usable neural data;
+# `subjects_note` is the source's own wording.
+
+schema = 1
+surveyed = "2026-11-06"
+
+[[dataset]]
+id = "zuco1"
+name = "ZuCo 1.0 (Zurich Cognitive Language Processing Corpus)"
+aliases = ["ZuCo", "ZuCo 1", "Zurich Cognitive Language Processing Corpus"]
+status = "implemented"
+tier = 1
+confidence = "high"
+modality = "EEG + eye tracking"
+co_recorded = "eye tracking (EyeLink 1000 Plus, 500 Hz) with pupil size"
+paradigm = "natural reading (self-paced, free eye movements); task1 SR (Stanford Sentiment Treebank sentences, sentiment questions), task2 NR (Wikipedia relation sentences), task3 TSR (task-specific relation-annotation reading)"
+stimulus_unit = "sentence (word-level via fixations)"
+language = "English"
+subjects = 12
+subjects_note = "12 healthy adult native English speakers; 5 F / 7 M; all right-handed; age range reported inconsistently (22-54 in the text, 25-51 in Table 2)"
+channels_and_device = "128-ch EGI Geodesic HydroCel; 105 scalp channels used, 9 EOG for artefact removal, neck/face channels discarded; reference Cz"
+sampling_rate_hz = "500 (EEG, 0.1-100 Hz band-pass); EyeLink 1000 Plus at 500 Hz"
+hours_or_trials = "about 4-6 h of reading per subject over two 2-3 h sessions; 1,107 sentences, 21,629 words, 154,173 fixations in total"
+word_level_alignment = "Yes: EYE-EEG synchronisation (error up to 2 ms); fixations mapped to words; per-word FFD, GD, TRT, SFD, GPT (each with pupil size), number of fixations, mean pupil size; fixation-locked band power in 8 bands (theta1 4-6, theta2 6.5-8, alpha1 8.5-10, alpha2 10.5-13, beta1 13.5-18, beta2 18.5-30, gamma1 30.5-40, gamma2 40-49.5 Hz)"
+file_format = "MATLAB .mat (EEG + ET, one per subject) in per-task OSF folders; raw EEG, raw ET samples, feature-extraction scripts"
+preprocessing_state = "both (Automagic 1.4.6: clean_rawdata, spherical-spline interpolation, 0.5 Hz high-pass, 49-51 Hz notch, EOG regression, MARA threshold 0.52; +/-90 uV rejection for fixation-locked features)"
+size = "unknown on OSF; the project's own Drive copy is 63.80 GB across three zips (repository CLAUDE.md)"
+license_and_access = "CC BY 4.0; public, no registration"
+access_url = "https://osf.io/q3zws/"
+paper_citation = "Hollenstein N., Rotsztejn J., Troendle M., Pedroni A., Zhang C., Langer N. (2018). ZuCo, a simultaneous EEG and eye-tracking resource for natural sentence reading. Scientific Data 5:180291."
+doi = "10.1038/sdata.2018.291 (paper); 10.17605/OSF.IO/Q3ZWS (data)"
+capabilities = ["text.sentence", "text.word", "neural.sentence", "neural.fixation", "events.word", "gaze.stream", "gaze.features", "montage.positions", "subjects.multi", "stimuli.shared", "tasks.multi"]
+properties = [1, 2, 4, 5]
+relevance = "Baseline corpus: tests (1) via LOSO over 12, (5) gaze/length/sub-word floors from the same files, (4) known sentence text, (2) word-level fixation epochs. Cannot test (3) alone."
+caveats = "N=12; task and sentence set confounded; inconsistent age range; band power precomputed per fixation/sentence; eye-movement confound (hence gaze floors); single cap and lab. Active corpus."
+adapter = "the_ingest::zuco"
+adapter_notes = "Already integrated (the-ingest MAT v5 parser). Keep it as the reference adapter: per-subject .mat per task folder (task1- SR, task2 - NR, task3 - TSR); fixations mapped to words give word events with source=fixation; carry FFD/GD/TRT/SFD/GPT/nFix/pupil as gaze covariates for floors; the 8 precomputed band-power features are a derivative, not the signal. Time-domain work re-epochs continuous EEG. Montage: EGI HydroCel-128 template positions, 105 scalp channels kept, 9 EOG typed as EOG, Cz reference. Record task (SR/NR/TSR) as condition because task and sentence set are confounded. Assign corpus-global sentence ids so ZuCo 2.0 overlap is detectable."
+evidence = ["https://pmc.ncbi.nlm.nih.gov/articles/PMC6289117/", "https://www.nature.com/articles/sdata2018291", "https://osf.io/q3zws/", "https://api.osf.io/v2/nodes/q3zws/", "https://api.osf.io/v2/licenses/563c1cf88c5e4a3877f9e96a/", "https://api.osf.io/v2/nodes/q3zws/files/osfstorage/"]
+
+[[dataset]]
+id = "zuco2"
+name = "ZuCo 2.0"
+aliases = ["ZuCo2", "Zurich Cognitive Language Processing Corpus 2.0"]
+status = "planned"
+tier = 1
+confidence = "high"
+modality = "EEG + eye tracking"
+co_recorded = "eye tracking (EyeLink 1000 Plus), pupil size; relation annotations (TSR)"
+paradigm = "natural reading (NR) and task-specific reading/annotation (TSR) of Wikipedia sentences, one at a time"
+stimulus_unit = "sentence (word-level via fixations)"
+language = "English"
+subjects = 18
+subjects_note = "18 released (19 recorded; 1 excluded for eye-tracking calibration problems)"
+channels_and_device = "128-ch EGI Geodesic HydroCel; 105 scalp EEG, 9 EOG, 14 neck/face discarded; reference Cz; impedance < 40 kOhm (same rig and lab as ZuCo 1.0)"
+sampling_rate_hz = "500 (EEG, 0.1-100 Hz band-pass); EyeLink 1000 Plus at 500 Hz"
+hours_or_trials = "739 sentences: 349 NR + 390 TSR; 63 sentences appear in both tasks"
+word_level_alignment = "Yes: fixation-onset-locked EEG (fixations < 100 ms dropped, only inside word boundaries); per-fixation band power in 8 bands; wordbounds_NR*.mat; word-level FFD, SFD, GD, TRT, GPT, nFix, pupil; sentence-level band power"
+file_format = "MATLAB .mat throughout (results*_NR.mat / results*_TSR.mat; raw and preprocessed subject folders); task materials .csv; MAT version not verified"
+preprocessing_state = "both (Automagic v1.4.6, bad-channel interpolation, MARA; 90 uV criterion)"
+size = "at least 163.5 GB on OSF (lower bound; task1 NR Matlab files 34.6 GB, task2 TSR Matlab files 32.7 GB, plus raw/preprocessed folders)"
+license_and_access = "Open, no registration; OSF license CC-BY 4.0"
+access_url = "https://osf.io/2urht/"
+paper_citation = "Hollenstein N., Troendle M., Zhang C., Langer N. (2020). ZuCo 2.0: A Dataset of Physiological Recordings During Natural Reading and Annotation. Proc. LREC 2020, pp. 138-146, Marseille. ELRA."
+doi = "none registered; cite arXiv:1912.00903"
+capabilities = ["text.sentence", "text.word", "neural.sentence", "neural.fixation", "events.word", "gaze.stream", "gaze.features", "montage.positions", "subjects.multi", "stimuli.shared", "tasks.multi"]
+properties = [1, 2, 4, 5]
+relevance = "Most direct extension: 18 new subjects for (1) at larger N and cross-corpus (train ZuCo 1.0 -> test ZuCo 2.0); overlap sentences give paired items; NR vs TSR probes (5) content vs task state; same gaze floors; supports (2) and (4)."
+caveats = "Same cap/lab/pipeline as ZuCo 1.0 (no test of 3); sentence overlap with ZuCo 1.0 (100 NR + 85 TSR) and within tasks (63) requires dedup; TSR adds a task-state confound; >160 GB."
+adapter = ""
+adapter_notes = "Reuse the ZuCo 1.0 adapter almost unchanged (same rig, EGI HydroCel-128, 105+9 EOG, Cz). Read results*_NR.mat / results*_TSR.mat and wordbounds_NR*.mat; verify MAT version (v5 vs v7.3/HDF5 is unverified) and add an HDF5 path if needed. Subject ids prefixed by corpus (Y vs Z) and kept distinct. Sentence text must be normalised to corpus-global ids: 100 NR + 85 TSR sentences overlap ZuCo 1.0 and 63 sentences appear in both ZuCo 2.0 tasks, so splits deduplicate by text id. Download selectively (Matlab files folders first; total at least 163.5 GB)."
+evidence = ["https://arxiv.org/abs/1912.00903", "https://aclanthology.org/2020.lrec-1.18/", "https://osf.io/2urht/", "https://api.osf.io/v2/nodes/2urht/", "https://api.osf.io/v2/nodes/2urht/files/osfstorage/"]

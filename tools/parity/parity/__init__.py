@@ -1,4 +1,4 @@
-"""Per-field-pattern BLAKE3 digests of a ZuCo `results*.mat` file: the independent oracle zte-ingest is checked against.
+"""Per-field-pattern BLAKE3 digests of a ZuCo `results*.mat` file: the independent oracle the-ingest is checked against.
 
 The digest is defined on MATLAB values, not on bytes on disk, so two readers that agree on every value agree on every
 digest whatever storage types, compression or element order the file used. The specification, which the Rust side
@@ -36,8 +36,10 @@ mirrors byte for byte:
 (0x0) reads back with shape (0,) and the MATLAB dims cannot be recovered.
 
 Example:
-    >>> digest = digest_file('resultsZAB_TSR.mat')  # doctest: +SKIP
-    >>> digest['sentenceData.word.rawEEG{}']['count']  # doctest: +SKIP
+    >>> digest = digest_value(np.array([[1.0, 2.0]]), 'v')
+    >>> digest['v']['count'], len(digest['v']['blake3'])
+    (1, 64)
+    >>> digest_file('resultsZAB_TSR.mat')['sentenceData.word.rawEEG{}']['count']  # doctest: +SKIP
 """
 
 import json
@@ -65,7 +67,7 @@ LOAD_OPTIONS: Final[dict[str, bool]] = {
 }
 """The `scipy.io.loadmat` settings the digest is defined under."""
 
-# numpy dtype kind and size -> MATLAB class name. Booleans are `logical`; `<U1` is `char`.
+# Booleans are `logical` and `<U1` is `char`; they are handled before this table is consulted.
 _NUMERIC_CLASSES: Final[dict[str, str]] = {
     'f8': 'double',
     'f4': 'single',
@@ -78,8 +80,10 @@ _NUMERIC_CLASSES: Final[dict[str, str]] = {
     'u4': 'uint32',
     'u8': 'uint64',
 }
+"""MATLAB class name of each numeric NumPy dtype, keyed by its kind and size in bytes (`'f8'` -> `'double'`)."""
 
 _U64: Final = np.dtype('<u8')
+"""The dtype of every length, dims count and dim the digest feeds: unsigned 64-bit little-endian."""
 
 type Digest = dict[str, dict[str, str | int]]
 """Pattern -> `{'blake3': hex digest, 'count': values fed}`."""
@@ -228,7 +232,9 @@ def digest_file(path: os.PathLike[str] | str) -> Digest:
         Digest: The digest, as `digest_value` returns it.
 
     Raises:
-        ParityError: The file lacks `sentenceData`, or holds a value the digest cannot represent faithfully.
+        OSError: The file cannot be opened or read.
+        ParityError: The file is not a readable MAT file, lacks `sentenceData`, or holds a value the digest cannot
+            represent faithfully.
 
     Example:
         >>> digest_file('resultsZAB_TSR.mat')['sentenceData#dims']['count']  # doctest: +SKIP
@@ -241,6 +247,12 @@ def digest_file(path: os.PathLike[str] | str) -> Digest:
             loaded = loadmat(os.fspath(path), variable_names=[VARIABLE], **LOAD_OPTIONS)
         except np.exceptions.ComplexWarning as error:
             raise ParityError(f'{path}: complex values cannot be digested under mat_dtype=True') from error
+        except OSError:
+            raise
+        # scipy reports a truncated or malformed file with whatever its parser trips on (MatReadError, ValueError,
+        # IndexError, struct.error, zlib.error, ...), so any other failure to load is this file's, not the run's.
+        except Exception as error:
+            raise ParityError(f'{path}: not a readable MAT file ({type(error).__name__}: {error})') from error
 
     if VARIABLE not in loaded:
         raise ParityError(f'{path}: no variable {VARIABLE!r}')
@@ -268,7 +280,7 @@ def write_digest(digest: Digest | dict[str, str | int], out: Path) -> None:
 def source_record(path: os.PathLike[str] | str) -> dict[str, str | int]:
     """Identify the source a digest is computed from: its BLAKE3 and size, and the library versions that read it.
 
-    `zte-rs ingest verify` refuses a reference whose recorded source differs from the file it indexed, and a rerun of
+    `the ingest verify` refuses a reference whose recorded source differs from the file it indexed, and a rerun of
     this tool reuses a digest only while its recorded source still matches the file.
 
     Args:

@@ -1,9 +1,18 @@
-"""The corpus index as typed objects, with zero-copy NumPy readers for each file's L2 columns.
+"""ZuCo 1.0's native parse (L2) as typed objects, with zero-copy NumPy readers for each file's L2 columns.
 
+`corpus` reads the built ZuCo 1.0 source index as a `Corpus` of `L2File`s; `parse` builds the dataset first (once).
 Every L2 column is an NPY file inside a store artifact, so it opens with `numpy.load(path, mmap_mode='r')`: nothing
 is copied or decoded, pages are read on first touch, and the arrays are read-only because the store's files are
-immutable. Only a prefix-slice segment, whose rows live in two files, is assembled into a new array. NumPy is imported
-by the first reader that needs it, so `import zte` stays cheap for store-only use.
+immutable. Every segment, a prefix slice included, is a view into one column; nothing is assembled. NumPy is imported
+by the first reader that needs it, so `import thought_embeddings` stays cheap for store-only use.
+
+Example:
+    >>> import thought_embeddings
+    >>> from thought_embeddings.data import zuco1
+    >>> corpus = zuco1.corpus(thought_embeddings.Store())
+    >>> file = corpus.file('ZAA', 'NR')
+    >>> file.sentence_eeg(0).shape, file.segment_kind(0), file.segment_eeg(0).shape
+    ((6, 105), 'slice', (3, 105))
 """
 
 import json
@@ -15,10 +24,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, SupportsIndex, cast
 
+from .._native import ingest as _ingest
+from .._native import zuco1 as _native
+from ..ingest.build import build
+from ..ingest.source import Parity, SourceIndex, Unit, source
 from ..store import Store
-from ..zte import ingest as _native
 
-# NumPy costs most of `import zte`; annotations and `type` aliases are lazy, so only the readers import it at run time.
+# NumPy costs most of `import thought_embeddings`; annotations and `type` aliases are lazy, so only the readers import
+# it at run time.
 if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
@@ -27,19 +40,20 @@ type Task = Literal['SR', 'NR', 'TSR']
 """A reading task: `'SR'` sentiment, `'NR'` natural reading, `'TSR'` task-specific (relation) reading."""
 
 type SegmentKind = Literal['absent', 'slice', 'prefix_slice', 'own', 'other']
-"""How a fixation's EEG is stored; see `IngestedFile.segment_eeg`."""
+"""How a fixation's EEG is stored; see `L2File.segment_eeg`."""
 
 type EtKind = Literal['absent', 'samples', 'other']
-"""How a fixation's eye tracking is stored; see `IngestedFile.segment_et`."""
+"""How a fixation's eye tracking is stored; see `L2File.segment_et`."""
 
-type ParityState = Literal['unchecked', 'pass', 'fail']
-"""Whether a file's digest was compared with the independent reference, and how it came out."""
+DATASET: Final[str] = _native.DATASET
+"""The dataset id."""
 
 type Float32Array = npt.NDArray[np.float32]
 """A float32 array: a read-only memory map or view of one, unless documented as a copy."""
 
 # The native module's JSON-shaped records; every key is read once, here, into typed fields.
 type _Record = Mapping[str, object]
+"""One record of the native module: a JSON object decoded into Python values."""
 
 SEGMENT_KINDS: Final[tuple[SegmentKind, ...]] = cast(tuple[SegmentKind, ...], tuple(_native.SEGMENT_KINDS))
 """EEG segment kinds, indexed by the code in the segment table's `kind` column."""
@@ -48,10 +62,10 @@ ET_KINDS: Final[tuple[EtKind, ...]] = cast(tuple[EtKind, ...], tuple(_native.ET_
 """Eye-tracking segment kinds, indexed by the code in the segment table's `et_kind` column."""
 
 SENTENCE_COLUMNS: Final[tuple[str, ...]] = tuple(_native.SENTENCE_COLUMNS)
-"""Column names of `IngestedFile.sentence_table()`."""
+"""Column names of `L2File.sentence_table()`."""
 
 SEGMENT_COLUMNS: Final[tuple[str, ...]] = tuple(_native.SEGMENT_COLUMNS)
-"""Column names of `IngestedFile.segment_table()`."""
+"""Column names of `L2File.segment_table()`."""
 
 EEG_CHANNELS: Final[int] = _native.EEG_CHANNELS
 """EEG channels: the second dimension of every EEG array."""
@@ -60,22 +74,24 @@ ET_CHANNELS: Final[int] = _native.ET_CHANNELS
 """Eye-tracking channels (time in ms, gaze x, gaze y, pupil): the second dimension of every eye-tracking array."""
 
 _SENTENCE: Final[Mapping[str, int]] = MappingProxyType({name: i for i, name in enumerate(SENTENCE_COLUMNS)})
+"""Column index of each sentence-table column, by name."""
+
 _SEGMENT: Final[Mapping[str, int]] = MappingProxyType({name: i for i, name in enumerate(SEGMENT_COLUMNS)})
+"""Column index of each segment-table column, by name."""
 
 
 def _int(record: _Record, name: str) -> int:
+    """Reads the integer field `name` of a native record."""
     return int(cast(int, record[name]))
 
 
-def _str(record: _Record, name: str) -> str:
-    return str(record[name])
-
-
 def _mapping(record: _Record, name: str) -> _Record:
+    """Reads the object field `name` of a native record."""
     return cast(_Record, record[name])
 
 
 def _counts(record: _Record, name: str) -> Mapping[str, int]:
+    """Reads the object field `name` of a native record as read-only integer counts by key."""
     return MappingProxyType({key: int(cast(int, value)) for key, value in _mapping(record, name).items()})
 
 
@@ -91,21 +107,23 @@ class SampleCounts:
     """Rows of one file's sample columns.
 
     Attributes:
-        eeg_rows (int): Rows of sentence EEG (`IngestedFile.eeg()`).
-        eeg_own_rows (int): Rows of segment EEG no sentence buffer holds (`IngestedFile.eeg_own()`).
-        et_rows (int): Rows of eye tracking (`IngestedFile.et()`).
+        eeg_rows (int): Rows of sentence EEG (`L2File.eeg()`).
+        eeg_own_rows (int): Rows of own segments, which no sentence buffer holds (`L2File.eeg_own()`).
+        et_rows (int): Rows of eye tracking (`L2File.et()`).
         segment_rows (int): Rows of every `105 x T` EEG segment before deduplication against sentence buffers.
+        eeg_prefix_rows (int): Rows of prefix slices, stored whole, head included (`L2File.eeg_prefix()`).
 
     Example:
-        >>> counts = index.files[0].samples
+        >>> counts = corpus.files[0].samples
         >>> counts.eeg_rows, counts.dedup_fraction
-        (11, 0.5)
+        (11, 0.41666666666666663)
     """
 
     eeg_rows: int
     eeg_own_rows: int
     et_rows: int
     segment_rows: int
+    eeg_prefix_rows: int = 0
 
     @property
     def dedup_fraction(self) -> float:
@@ -113,7 +131,7 @@ class SampleCounts:
         if self.segment_rows == 0:
             return 0.0
 
-        return 1.0 - self.eeg_own_rows / self.segment_rows
+        return 1.0 - (self.eeg_own_rows + self.eeg_prefix_rows) / self.segment_rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +139,7 @@ class SegmentCounts:
     """Fixation slots of one file, by how their samples are stored.
 
     Attributes:
-        slots (int): Fixation slots (sentence, word, cell index): rows of `IngestedFile.segment_table()`.
+        slots (int): Fixation slots (sentence, word, cell index): rows of `L2File.segment_table()`.
         eeg (Mapping[str, int]): Slots per EEG kind, every one of `SEGMENT_KINDS` present (0 when none).
         et (Mapping[str, int]): Slots per eye-tracking kind, every one of `ET_KINDS` present (0 when none).
         alignment (Mapping[str, int]): EEG segments per alignment: `'0'`, `'+1'`, `'-1'` (the buffer's sentence
@@ -129,7 +147,7 @@ class SegmentCounts:
         shifted_sentences (Mapping[str, tuple[int, ...]]): Sentences with a segment of each non-zero alignment.
 
     Example:
-        >>> index.files[0].segments.eeg['slice']
+        >>> corpus.files[0].segments.eeg['slice']
         2
     """
 
@@ -141,29 +159,8 @@ class SegmentCounts:
 
 
 @dataclass(frozen=True, slots=True)
-class Parity:
-    """How a file's L2 digest compared with the independent reference digest (`zte-rs ingest verify`).
-
-    Attributes:
-        state (ParityState): `'unchecked'` until a comparison ran, then `'pass'` or `'fail'`.
-        key (str | None): The parity artifact's key, once a comparison ran.
-        patterns (int): Path patterns compared.
-        mismatched (int): Patterns that did not match.
-
-    Example:
-        >>> index.files[0].parity.state
-        'unchecked'
-    """
-
-    state: ParityState
-    key: str | None = None
-    patterns: int = 0
-    mismatched: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class IngestedFile:
-    """One `results<SUBJECT>_<TASK>.mat` file as parsed into the store, with readers for its L2 columns.
+class L2File:
+    """One `results<SUBJECT>_<TASK>.mat` file as parsed into the store (L2), with readers for its L2 columns.
 
     Two files are equal when they name the same source and L2 artifact. The readers map each NPY column once per
     object and return read-only views into it.
@@ -174,7 +171,7 @@ class IngestedFile:
         task (Task): The reading task.
         root (Path): The L2 artifact's directory in the store.
         l2 (str): The L2 artifact's key.
-        digest (str): The digest artifact's key.
+        digest (str | None): The digest artifact's key, once `thought_embeddings.ingest.verify` computed one.
         source_blake3 (str): BLAKE3 of the source `.mat` file.
         source_bytes (int): The source file's size.
         sentences (int): Sentences.
@@ -186,11 +183,11 @@ class IngestedFile:
         samples (SampleCounts): Rows of the sample columns.
         segments (SegmentCounts): Fixation slots by storage kind and alignment.
         groups (Mapping[str, str]): Group hash of each column group (`'samples/'`, `'index/'`, `'fields/'`).
-        bytes (Mapping[str, int]): Bytes per column group, and `report.json` under its own name.
+        bytes (Mapping[str, int]): Bytes per column group.
         parity (Parity): The comparison with the reference digest.
 
     Example:
-        >>> file = index.file('ZAB', 'NR')
+        >>> file = corpus.file('ZAB', 'SR')
         >>> file.eeg().shape
         (11, 105)
         >>> file.sentence_eeg(1).shape
@@ -202,7 +199,7 @@ class IngestedFile:
     task: Task
     root: Path
     l2: str
-    digest: str
+    digest: str | None
     source_blake3: str
     source_bytes: int
     sentences: int
@@ -219,32 +216,35 @@ class IngestedFile:
     _arrays: dict[str, np.ndarray] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @classmethod
-    def _from_record(cls, record: _Record) -> IngestedFile:
-        """Builds a file from one entry of the native corpus index."""
-        samples = _mapping(record, 'samples')
-        segments = _mapping(record, 'segments')
-        parity = _mapping(record, 'parity')
+    def _from_unit(cls, unit: Unit, eeg_offset: int) -> L2File:
+        """Builds a file from one unit of the source index, its summary being ZuCo's L2 counts."""
+        summary = cast(_Record, unit.summary)
+        samples = _mapping(summary, 'samples')
+        segments = _mapping(summary, 'segments')
         shifted = _mapping(segments, 'shifted_sentences')
+        if unit.root is None or unit.native is None or unit.task is None or len(unit.sources) != 1:
+            raise ValueError(f'{unit.name} is not a parsed ZuCo 1.0 results file')
 
         return cls(
-            name=_str(record, 'name'),
-            subject=_str(record, 'subject'),
-            task=cast(Task, _str(record, 'task')),
-            root=Path(_str(record, 'root')),
-            l2=_str(record, 'l2'),
-            digest=_str(record, 'digest'),
-            source_blake3=_str(record, 'source_blake3'),
-            source_bytes=_int(record, 'source_bytes'),
-            sentences=_int(record, 'sentences'),
-            sentences_with_raw=_int(record, 'sentences_with_raw'),
-            words=_int(record, 'words'),
-            values=_int(record, 'values'),
-            eeg_offset=_int(record, 'eeg_offset'),
+            name=unit.name,
+            subject=unit.subject,
+            task=cast(Task, unit.task),
+            root=unit.root,
+            l2=unit.native,
+            digest=unit.digest,
+            source_blake3=unit.sources[0].blake3,
+            source_bytes=unit.sources[0].bytes,
+            sentences=_int(summary, 'sentences'),
+            sentences_with_raw=_int(summary, 'sentences_with_raw'),
+            words=_int(summary, 'words'),
+            values=_int(summary, 'values'),
+            eeg_offset=eeg_offset,
             samples=SampleCounts(
                 eeg_rows=_int(samples, 'eeg_rows'),
                 eeg_own_rows=_int(samples, 'eeg_own_rows'),
                 et_rows=_int(samples, 'et_rows'),
                 segment_rows=_int(samples, 'segment_rows'),
+                eeg_prefix_rows=_int(samples, 'eeg_prefix_rows'),
             ),
             segments=SegmentCounts(
                 slots=_int(segments, 'slots'),
@@ -255,14 +255,9 @@ class IngestedFile:
                     {key: tuple(cast(list[int], value)) for key, value in shifted.items()}
                 ),
             ),
-            groups=MappingProxyType({key: str(value) for key, value in _mapping(record, 'groups').items()}),
-            bytes=_counts(record, 'bytes'),
-            parity=Parity(
-                state=cast(ParityState, _str(parity, 'state')),
-                key=cast(str | None, parity.get('key')),
-                patterns=int(cast(int, parity.get('patterns', 0))),
-                mismatched=int(cast(int, parity.get('mismatched', 0))),
-            ),
+            groups=unit.groups,
+            bytes=unit.bytes,
+            parity=unit.parity,
         )
 
     def path(self, relative: str | PathLike[str]) -> Path:
@@ -284,7 +279,7 @@ class IngestedFile:
         """Maps one NPY column read-only, once per object."""
         array = self._arrays.get(relative)
         if array is None:
-            import numpy as np  # noqa: PLC0415 -- deferred so `import zte` does not pay for NumPy
+            import numpy as np  # noqa: PLC0415 -- deferred so `import thought_embeddings` does not pay for NumPy
 
             array = np.load(self.root / relative, mmap_mode='r')
             self._arrays[relative] = array
@@ -304,16 +299,28 @@ class IngestedFile:
         return self._column(_native.EEG_PATH)
 
     def eeg_own(self) -> Float32Array:
-        """Maps the segment EEG no sentence buffer holds: own segments and the tails of prefix slices.
+        """Maps the EEG of own segments, which no sentence buffer holds.
 
         Returns:
             Float32Array: A read-only `(rows, 105)` memory map.
 
         Example:
             >>> file.eeg_own().shape
-            (5, 105)
+            (3, 105)
         """
         return self._column(_native.EEG_OWN_PATH)
+
+    def eeg_prefix(self) -> Float32Array:
+        """Maps the prefix slices, each stored whole: its head repeats the end of a sentence buffer, its tail follows.
+
+        Returns:
+            Float32Array: A read-only `(rows, 105)` memory map.
+
+        Example:
+            >>> file.eeg_prefix().shape
+            (4, 105)
+        """
+        return self._column(_native.EEG_PREFIX_PATH)
 
     def et(self) -> Float32Array:
         """Maps every eye-tracking segment, in file order.
@@ -323,7 +330,7 @@ class IngestedFile:
 
         Example:
             >>> file.et().shape
-            (10, 4)
+            (12, 4)
         """
         return self._column(_native.ET_PATH)
 
@@ -343,11 +350,11 @@ class IngestedFile:
         """Maps the segment table: one row per fixation slot (sentence, word, cell index), columns `SEGMENT_COLUMNS`.
 
         Returns:
-            npt.NDArray[np.int64]: A read-only `(slots, 15)` memory map; absent references are -1.
+            npt.NDArray[np.int64]: A read-only `(slots, 16)` memory map; absent references are -1.
 
         Example:
-            >>> file.segment_table()[:, SEGMENT_COLUMNS.index('kind')].tolist()
-            [1, 4, 2, 3]
+            >>> [SEGMENT_KINDS[code] for code in file.segment_table()[:, SEGMENT_COLUMNS.index('kind')]]
+            ['slice', 'other', 'slice', 'absent', 'prefix_slice', 'own']
         """
         return self._column(_native.SEGMENTS_PATH)
 
@@ -394,14 +401,14 @@ class IngestedFile:
         """Returns one fixation's EEG segment, wherever its rows are stored.
 
         A `'slice'` is a view into a sentence buffer (`eeg()`), possibly a neighbouring sentence's when the
-        recording is misaligned; an `'own'` segment is a view into `eeg_own()`. A `'prefix_slice'` ends a sentence
-        buffer and continues in `eeg_own()`, so its rows are concatenated into a new array: the one case that copies.
+        recording is misaligned; an `'own'` segment is a view into `eeg_own()`, and a `'prefix_slice'` (which ends a
+        sentence buffer and continues past it) a view into `eeg_prefix()`, where it is stored whole.
 
         Args:
             segment (SupportsIndex): The slot's row in `segment_table()`; negative counts from the end.
 
         Returns:
-            Float32Array | None: The `(T, 105)` segment, read-only unless it is a prefix slice's copy; `None` when the
+            Float32Array | None: The `(T, 105)` segment, a read-only view; `None` when the
             slot has no `105 x T` single EEG (`'absent'`, or `'other'` such as a NaN placeholder).
 
         Raises:
@@ -424,11 +431,8 @@ class IngestedFile:
             case 'own':
                 return self.eeg_own()[own_start : own_start + own_rows]
             case 'prefix_slice':
-                import numpy as np  # noqa: PLC0415 -- deferred so `import zte` does not pay for NumPy
-
-                head = self.eeg()[start : start + rows_in]
-                tail = self.eeg_own()[own_start : own_start + own_rows]
-                return np.concatenate((head, tail))
+                prefix_start = int(row[_SEGMENT['prefix_start']])
+                return self.eeg_prefix()[prefix_start : prefix_start + rows_in + own_rows]
             case 'absent' | 'other':
                 return None
 
@@ -471,47 +475,48 @@ class IngestedFile:
 
 
 @dataclass(frozen=True, slots=True)
-class CorpusIndex:
-    """The pinned corpus index: one `IngestedFile` per results file, sorted by name.
+class Corpus:
+    """ZuCo 1.0 as built into the store: one `L2File` per results file, sorted by name.
 
     Attributes:
-        key (str): The index artifact's key; it changes whenever any file's L2 or parity does.
-        layout (int): The L2 layout version of every file listed.
+        key (str): The source index artifact's key; it changes whenever any file's L2 or parity does.
         verified (bool): Whether every file passed its parity check when the index was published; later phases read
             only a verified corpus (see `require_verified`).
-        files (tuple[IngestedFile, ...]): The files, sorted by name.
+        files (tuple[L2File, ...]): The files, sorted by name.
+        index (SourceIndex): The source index the corpus reads.
 
     Example:
-        >>> index = zte.ingest.parse(store, corpus)
-        >>> len(index), index.file('ZAB', 'SR').sentences
+        >>> corpus = thought_embeddings.data.zuco1.parse(store, corpus_dir)
+        >>> len(corpus), corpus.file('ZAB', 'SR').sentences
         (2, 3)
     """
 
     key: str
-    layout: int
     verified: bool
-    files: tuple[IngestedFile, ...]
+    files: tuple[L2File, ...]
+    index: SourceIndex = field(repr=False, compare=False)
 
     @classmethod
-    def _from_record(cls, record: _Record) -> CorpusIndex:
-        """Builds the index from the native module's record."""
-        files = cast(list[_Record], record['files'])
+    def _from_index(cls, index: SourceIndex) -> Corpus:
+        """Reads the source index's units as L2 files, each with its offset into the concatenated EEG."""
+        files = []
+        offset = 0
+        for unit in index.units:
+            file = L2File._from_unit(unit, offset)
+            files.append(file)
+            offset += file.samples.eeg_rows
 
-        return cls(
-            key=_str(record, 'key'),
-            layout=_int(record, 'layout'),
-            # Indexes published before the flag existed read as unverified, as they do in Rust.
-            verified=bool(record.get('verified', False)),
-            files=tuple(IngestedFile._from_record(file) for file in files),
-        )
+        return cls(key=index.key, verified=index.verified, files=tuple(files), index=index)
 
     def __len__(self) -> int:
+        """The number of files."""
         return len(self.files)
 
-    def __iter__(self) -> Iterator[IngestedFile]:
+    def __iter__(self) -> Iterator[L2File]:
+        """Iterates over the files, sorted by name."""
         return iter(self.files)
 
-    def file(self, subject: str, task: Task) -> IngestedFile:
+    def file(self, subject: str, task: Task) -> L2File:
         """Finds one subject's file for one task.
 
         Args:
@@ -519,94 +524,112 @@ class CorpusIndex:
             task (Task): The reading task.
 
         Returns:
-            IngestedFile: The file.
+            L2File: The file.
 
         Raises:
-            KeyError: The index holds no such file.
+            KeyError: The corpus holds no such file.
 
         Example:
-            >>> index.file('ZAA', 'NR').name
+            >>> corpus.file('ZAA', 'NR').name
             'resultsZAA_NR.mat'
         """
         for candidate in self.files:
             if candidate.subject == subject and candidate.task == task:
                 return candidate
 
-        raise KeyError(f'no {task} file for subject {subject!r} in the corpus index')
+        raise KeyError(f'no {task} file for subject {subject!r} in the corpus')
 
     @property
     def all_pass(self) -> bool:
         """Whether every file passed its parity check against the reference digest."""
-        return all(file.parity.state == 'pass' for file in self.files)
+        return self.index.all_pass
 
     def require_verified(self) -> None:
         """The gate every consumer of the corpus calls: raises unless every file passed its parity check.
 
         Raises:
-            IngestError: The index is unverified, naming how many files are unchecked and which failed.
+            IngestError: The corpus is unverified, naming how many files are unchecked and which failed.
 
         Example:
-            >>> zte.ingest.parse(store, corpus).require_verified()
+            >>> corpus.require_verified()
             Traceback (most recent call last):
-            zte.ingest.IngestError: the corpus is not verified: 36 unchecked, 0 failed parity ...
+            thought_embeddings.ingest.IngestError: the source is not verified: 2 unchecked, 0 failed parity...
         """
-        # The gate itself is Rust's, so the Python package can never accept an index the `zte-rs` binary refuses.
-        _native.require_verified(self.verified, [(file.name, file.parity.state) for file in self.files])
+        self.index.require_verified()
 
 
-def parse(store: Store, corpus: str | PathLike[str] | None = None, *, jobs: int | None = None) -> CorpusIndex:
-    """Parses every `results<SUBJECT>_<TASK>.mat` file of a corpus into the store, once, and pins the index.
+def parse(store: Store, source_dir: str | PathLike[str] | None = None, *, jobs: int | None = None) -> Corpus:
+    """Builds ZuCo 1.0 into the store, once, and returns its L2 corpus.
 
-    A file already in the store costs one cached fingerprint check, so a rerun on an unchanged corpus does no work.
-    The parse runs on a Rust worker thread while this call waits, so Ctrl-C works: it cancels the parse, files in
-    flight leave nothing behind, finished files stay published (a rerun parses only the rest), and
-    `KeyboardInterrupt` is raised; a second Ctrl-C stops waiting for the files in flight. A parse that had already
-    finished keeps its index pinned and says so at INFO. Progress and timings are logged to the `zte` logger after
-    `zte.init_logging()`.
+    The build parses every results file into L2 and lowers it into THE-IR; a rerun on an unchanged corpus does no
+    work. It runs on a Rust worker thread while this call waits, so Ctrl-C cancels it cleanly (finished files stay
+    published and a rerun does only the rest).
 
     Args:
-        store (Store): The store to parse into.
-        corpus (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to an
-            absolute `$ZTE_CORPUS`, else `res/data/zuco` in the zte-rs checkout.
-        jobs (int | None): Files parsed at once; defaults to the available cores, fewer on a small-memory machine.
+        store (Store): The store to build into.
+        source_dir (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to
+            `zuco1` under an absolute `$THE_DATA`, else under `res/data` in the thought-embeddings checkout.
+        jobs (int | None): Files run at once; defaults to the available cores, fewer on a small-memory machine.
 
     Returns:
-        CorpusIndex: The corpus index, now pinned as `corpus`. It stays unverified (`verified` is `False`) until
-            `zte-rs ingest verify` passes for every file.
+        Corpus: The corpus. It is unverified (`verified` is `False`) until `the ingest verify` has passed for every
+            file; a pass is carried across builds while each file's L2 and the digest specification are unchanged.
 
     Raises:
         IngestError: No corpus was given or found, it holds no results file, or a file cannot be parsed.
-        StoreError: The store failed.
-        KeyboardInterrupt: The parse was interrupted and cancelled.
 
     Example:
-        >>> index = zte.ingest.parse(zte.Store())
-        >>> len(index)
+        >>> corpus = thought_embeddings.data.zuco1.parse(thought_embeddings.Store())  # doctest: +SKIP
+        >>> len(corpus)  # the full ZuCo 1.0 extract  # doctest: +SKIP
         36
     """
-    return CorpusIndex._from_record(_native.parse_index(store, corpus, jobs))
+    build(store, DATASET, source_dir, jobs=jobs)
+    built = corpus(store)
+    if built is None:
+        raise _ingest.IngestError(f'{DATASET} was built but its source index is not pinned')
+
+    return built
 
 
-def corpus(store: Store) -> CorpusIndex | None:
-    """Reads the pinned corpus index without parsing anything.
+def corpus(store: Store) -> Corpus | None:
+    """Reads the built ZuCo 1.0 corpus without building anything.
 
     Args:
         store (Store): The store to read.
 
     Returns:
-        CorpusIndex | None: The index, verified or not, or `None` if no corpus has been parsed into this store. Call
+        Corpus | None: The corpus, verified or not, or `None` if ZuCo 1.0 was never built into this store. Call
             `require_verified()` before reading it for anything downstream of ingest.
 
     Raises:
         IngestError: The index or one of its L2 artifacts cannot be read, or the pinned index is gone or failed
-            verification (parse again to rebuild it).
-        StoreError: The store failed.
+            verification (build again to rebuild it).
 
     Example:
-        >>> index = zte.ingest.corpus(zte.Store())
-        >>> index is None or index.layout == 1
-        True
+        >>> thought_embeddings.data.zuco1.corpus(thought_embeddings.Store()) is None
+        False
     """
-    record = _native.pinned_index(store)
+    index = source(store, DATASET)
 
-    return None if record is None else CorpusIndex._from_record(record)
+    return None if index is None else Corpus._from_index(index)
+
+
+__all__ = [
+    'DATASET',
+    'EEG_CHANNELS',
+    'ET_CHANNELS',
+    'ET_KINDS',
+    'SEGMENT_COLUMNS',
+    'SEGMENT_KINDS',
+    'SENTENCE_COLUMNS',
+    'Corpus',
+    'EtKind',
+    'Float32Array',
+    'L2File',
+    'SampleCounts',
+    'SegmentCounts',
+    'SegmentKind',
+    'Task',
+    'corpus',
+    'parse',
+]

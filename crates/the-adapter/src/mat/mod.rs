@@ -3,21 +3,60 @@
 //! [`MatFile`] yields top-level variables one at a time; [`Variable::read`] decodes one into a [`Value`] tree, and
 //! [`Variable::into_struct_array`] streams a large struct array element by element, so memory stays bounded by one
 //! element. Compressed elements are inflated as they are parsed, never whole. Every error carries the byte offset and
-//! the MATLAB path (such as `sentenceData(17).word(3).rawEEG{2}`) it occurred at.
+//! the MATLAB path (such as `trials(17).channel(3).samples{2}`) it occurred at ([`Location`]).
+//!
+//! The reader is lossless: each value keeps the storage type it was read from ([`Numeric::storage`],
+//! [`Char::storage`]), floating values compare bit for bit (a class conversion refuses a NaN whose payload would not
+//! survive it), and a zero-byte `[]` ([`Value::Empty`]) stays distinct from a typed `0x0` array. Forged lengths,
+//! dimensions and nesting are bounded: a length longer than its parent element is refused before it is read, nesting
+//! stops at [`MAX_DEPTH`], an empty struct array at [`MAX_FIELDLESS_ELEMENTS`] elements, and a forged length inside a
+//! compressed element (whose inflated size the file controls) costs at most one 64 MiB allocation before the input
+//! runs out.
+//!
+//! [`census`] records what is at each path pattern, and the `testing` feature adds the `testing` module, a writer
+//! for building edge-case files (the examples here use it).
+//!
+//! # Examples
+//!
+//! Streaming a struct array element by element:
+//!
+//! ```
+//! use std::io::Cursor;
+//!
+//! use the_adapter::mat::testing::{WriteOptions, write_mat};
+//! use the_adapter::mat::{Char, Dims, MatFile, Struct, Value};
+//!
+//! let trials = Value::Struct(Struct {
+//!   dims: Dims::row(2),
+//!   fields: vec!["content".into()],
+//!   values: vec![Value::Char(Char::from_text("first")), Value::Char(Char::from_text("second"))],
+//! });
+//! let bytes = write_mat(&[("trials", &trials)], WriteOptions::default())?;
+//!
+//! let mut file = MatFile::from_reader(Cursor::new(bytes))?;
+//! let variable = file.find("trials")?.expect("the file holds it");
+//! let mut texts = Vec::new();
+//! for element in variable.into_struct_array()? {
+//!   let element = element?;
+//!   texts.push(element.get("content").and_then(Value::as_char).map(Char::text));
+//! }
+//! assert_eq!(texts, [Some("first".to_owned()), Some("second".to_owned())]);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! On a file on disk, [`MatFile::open`] buffers the reads:
 //!
 //! ```no_run
-//! use zte_ingest::mat::MatFile;
+//! use the_adapter::mat::MatFile;
 //!
 //! let mut file = MatFile::open("results.mat")?;
-//! if let Some(variable) = file.find("sentenceData")? {
-//!   for element in variable.into_struct_array()? {
-//!     let element = element?;
-//!     let _content = element.get("content");
-//!   }
+//! for header in file.list()? {
+//!   println!("{} {:?} {}", header.name, header.class, header.dims);
 //! }
-//! # Ok::<(), zte_ingest::mat::MatError>(())
+//! # Ok::<(), the_adapter::mat::MatError>(())
 //! ```
 
+pub mod census;
 mod error;
 mod file;
 mod parse;
@@ -28,6 +67,7 @@ mod value;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use census::{CELL, Census, DimsRange, PathStats};
 pub use error::{Location, Malformed, MatError, Result};
 pub use file::{HEADER_LEN, Header, MatFile, Position, StructArrayReader, StructElement, Variable, VariableHeader};
 pub use parse::{MAX_DEPTH, MAX_FIELDLESS_ELEMENTS};

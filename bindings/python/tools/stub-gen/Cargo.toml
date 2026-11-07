@@ -1,6 +1,6 @@
 [package]
-name = "zte-stub-gen"
-description = "Writes the `zte` Python package's .pyi stubs from the built extension module."
+name = "the-stub-gen"
+description = "Writes the `thought_embeddings` Python package's .pyi stubs from the built extension module."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,10 @@ publish = false
 anyhow.workspace = true
 pyo3-introspection.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 [package]
-name = "zte-ingest"
-description = "A streaming MAT v5 parser that reads the ZuCo corpus into the canonical store, losslessly and once"
+name = "the-adapter"
+description = "The adapter contract every dataset implements for the `the-ingest` engine, and the source-format readers adapters share"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,22 +12,20 @@ authors.workspace = true
 testing = []
 
 [dependencies]
-blake3.workspace = true
 bytemuck.workspace = true
 flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
-tracing-indicatif.workspace = true
-zte-store.workspace = true
+the-ir.workspace = true
+the-store.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 # The crate's own tests use the writer behind the `testing` feature.
-zte-ingest = { workspace = true, features = ["testing"] }
+the-adapter = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

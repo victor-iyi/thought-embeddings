@@ -1,11 +1,11 @@
 //! Times streaming an f32 array through `NpyWriter` (write and hash in one pass) against hashing the finished file
 //! again, the work a prehashed entry saves.
 //!
-//! `cargo run --release -p zte-store --example npy_throughput -- <scratch directory> [MiB]`
+//! `cargo run --release -p the-store --example npy_throughput -- <scratch directory> [MiB]`
 
 use std::time::Instant;
 
-use zte_store::{Key, NpyWriter};
+use the_store::{Key, NpyWriter};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut args = std::env::args().skip(1);

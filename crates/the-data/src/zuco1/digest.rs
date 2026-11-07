@@ -1,15 +1,33 @@
 //! Per-pattern BLAKE3 digests of a file's values, computed from its L2 artifact, and their comparison with the
 //! digests `tools/parity` computes from the `.mat` with scipy.
+//!
+//! [`digest()`] computes a [`Digest`] from an [`L2File`] alone; [`to_json`] writes it byte for byte as
+//! `tools/parity` does; [`compare`] sets two digests side by side, pattern by pattern, as a [`Parity`].
+//!
+//! # Examples
+//!
+//! ```
+//! use the_data::zuco1::{Agreement, Digest, PatternDigest, compare};
+//!
+//! let entry = |hash: &str, count| PatternDigest { blake3: hash.repeat(64), count };
+//! let ours = Digest::from([("a".to_owned(), entry("0", 2)), ("b".to_owned(), entry("1", 1))]);
+//! let theirs = Digest::from([("a".to_owned(), entry("0", 2)), ("b".to_owned(), entry("2", 1))]);
+//!
+//! let parity = compare(&ours, &theirs);
+//! assert!(!parity.pass);
+//! assert_eq!((parity.matched, parity.mismatched), (1, 1));
+//! assert_eq!(parity.patterns["b"].agreement, Agreement::Differs);
+//! ```
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use zte_store::Cancel;
+use the_store::Cancel;
 
-use super::l2::L2File;
-use super::layout::{EtKind, SegmentKind, Source, kind, node, segment, sentence};
-use crate::error::IngestError;
-use crate::mat::{ArrayClass, NumericClass};
+use super::l2::{L2File, decode_utf16};
+use super::layout::{kind, node};
+use the_adapter::IngestError;
+use the_adapter::mat::{ArrayClass, NumericClass};
 
 // A zero-byte `[]` has no dims in the file. scipy (1.18.1, whatever the context or `mat_dtype`) returns it as a
 // `1 x 0` double, and the digest is defined on values as scipy loads them, so `[]` digests with these dims; L2 itself
@@ -31,6 +49,22 @@ pub type Digest = BTreeMap<String, PatternDigest>;
 
 /// The digest as JSON: sorted keys, two-space indentation, a trailing newline (byte-identical to `tools/parity`'s).
 ///
+/// # Arguments
+///
+/// * `digest` - the digest to write; its map is sorted already, so the keys come out sorted.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco1::{Digest, PatternDigest};
+/// use the_data::zuco1::digest::to_json;
+///
+/// let digest = Digest::from([("x".to_owned(), PatternDigest { blake3: "ab".to_owned(), count: 3 })]);
+/// let text = String::from_utf8(to_json(&digest)?).expect("JSON is UTF-8");
+/// assert_eq!(text, "{\n  \"x\": {\n    \"blake3\": \"ab\",\n    \"count\": 3\n  }\n}\n");
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+///
 /// # Errors
 ///
 /// Only if `serde_json` fails to serialize, which a [`Digest`] of strings and counts does not.
@@ -41,19 +75,24 @@ pub fn to_json(digest: &Digest) -> Result<Vec<u8>, serde_json::Error> {
   Ok(text)
 }
 
+/// One digest being fed: a hasher and the values fed so far.
 #[derive(Default)]
 struct Pattern {
+  /// BLAKE3 over every value fed, in order.
   hasher: blake3::Hasher,
+  /// Values fed.
   count: u64,
 }
 
 impl Pattern {
+  /// Feeds a leaf's tag: its class `name` (`double`, `char`, `empty` ...), length-prefixed, then its `dims` record.
   fn tag(&mut self, name: &str, dims: &[u32]) {
     self.hasher.update(&(name.len() as u64).to_le_bytes());
     self.hasher.update(name.as_bytes());
     self.dims(dims);
   }
 
+  /// Feeds a dims record: the count, then each dim, as u64 little-endian.
   fn dims(&mut self, dims: &[u32]) {
     self.hasher.update(&(dims.len() as u64).to_le_bytes());
     for &d in dims {
@@ -63,6 +102,7 @@ impl Pattern {
 }
 
 // Polled this often while digesting: a file has about a million values, so a cancel lands within milliseconds.
+/// Values between two cancellation checks.
 const CANCEL_EVERY: usize = 1 << 14;
 
 /// Computes the digest of every value in an L2 artifact, polling `cancel` as it goes.
@@ -80,10 +120,16 @@ const CANCEL_EVERY: usize = 1 << 14;
 /// digest is `{pattern: {"blake3": hex, "count": values fed}}`, as JSON with sorted keys, two-space indentation
 /// and a trailing newline.
 ///
+/// # Arguments
+///
+/// * `l2` - the artifact to digest; both of its frames of value blocks are decompressed.
+/// * `cancel` - polled every 16,384 values; the digest stops once it fires.
+///
 /// # Errors
 ///
 /// [`IngestError::Layout`] if the artifact does not hold together (tables of the wrong shape, an id or
-/// range out of bounds), and a cancellation error (see [`IngestError::is_cancelled`]) if `cancel` fires.
+/// range out of bounds, a value whose bytes do not fill its dims), and a cancellation error (see
+/// [`IngestError::is_cancelled`]) if `cancel` fires.
 pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
   let nodes = l2.nodes()?;
   let kinds = l2.kinds()?;
@@ -129,13 +175,10 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
     pattern.count += 1;
 
     if class == ArrayClass::Char.code() {
-      let units = data(l2, row, *kinds)?;
+      let units = l2.value_bytes(row, *kinds)?;
       check_len(l2, units.len(), numel, 2, row)?;
       text.clear();
-      text.extend(
-        char::decode_utf16(units.as_chunks::<2>().0.iter().map(|&unit| u16::from_le_bytes(unit)))
-          .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
-      );
+      decode_utf16(&units, &mut text);
       pattern.tag("char", dims);
       pattern.hasher.update(&(text.len() as u64).to_le_bytes());
       pattern.hasher.update(text.as_bytes());
@@ -150,7 +193,7 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
       (numeric.name(), numeric.data_type().size().unwrap_or(1))
     };
     pattern.tag(name, dims);
-    let real = data(l2, row, *kinds)?;
+    let real = l2.value_bytes(row, *kinds)?;
     check_len(l2, real.len(), numel, size, row)?;
     pattern.hasher.update(&real);
     if kinds[kind::FLAGS] & kind::COMPLEX != 0 {
@@ -175,6 +218,7 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
   Ok(digest)
 }
 
+/// A pattern's digest entry: its hash in hex (64 digits) and its count.
 fn finish(pattern: &Pattern) -> PatternDigest {
   PatternDigest {
     blake3: pattern.hasher.finalize().to_hex().to_string(),
@@ -182,6 +226,8 @@ fn finish(pattern: &Pattern) -> PatternDigest {
   }
 }
 
+/// Checks a value of `bytes` bytes holds `numel` elements of `size` bytes each; a [`IngestError::Layout`] naming
+/// `row`'s path and sentence if not (or if `numel * size` overflows).
 fn check_len(
   l2: &L2File,
   bytes: usize,
@@ -200,59 +246,6 @@ fn check_len(
     row[node::SENTENCE],
     needed.map_or_else(|| "more than the address space".to_owned(), |n| n.to_string())
   )))
-}
-
-/// A leaf's data bytes, wherever its source keeps them; one contiguous slice, or a prefix slice's two parts joined.
-fn data<'a>(
-  l2: &'a L2File,
-  row: &[u32; node::WIDTH],
-  kinds: [u8; kind::WIDTH],
-) -> Result<std::borrow::Cow<'a, [u8]>, IngestError> {
-  let reference = row[node::REF];
-  let source = Source::from_code(kinds[kind::SOURCE]).ok_or_else(|| l2.layout("unknown source code".into()))?;
-  let segment_row = |l2: &'a L2File| {
-    l2.segments()?
-      .get(reference as usize)
-      .ok_or_else(|| l2.layout(format!("segment {reference} out of range")))
-  };
-
-  Ok(match source {
-    Source::None => std::borrow::Cow::Borrowed(&[][..]),
-    Source::Block => std::borrow::Cow::Borrowed(l2.block(reference)?),
-    Source::Sentence => {
-      let s = l2
-        .sentences()?
-        .get(reference as usize)
-        .ok_or_else(|| l2.layout(format!("sentence {reference} out of range")))?;
-      std::borrow::Cow::Borrowed(l2.eeg_bytes(s[sentence::EEG_START], s[sentence::ROWS])?)
-    }
-    Source::Segment => {
-      let s = segment_row(l2)?;
-      let count = |column: usize| u64::try_from(s[column]).unwrap_or(0);
-      match SegmentKind::from_code(s[segment::KIND]) {
-        Some(SegmentKind::Slice) => {
-          std::borrow::Cow::Borrowed(l2.eeg_bytes(count(segment::START), count(segment::ROWS_IN))?)
-        }
-        Some(SegmentKind::Own) => {
-          std::borrow::Cow::Borrowed(l2.eeg_own_bytes(count(segment::OWN_START), count(segment::OWN_ROWS))?)
-        }
-        Some(SegmentKind::PrefixSlice) => {
-          let mut joined = l2.eeg_bytes(count(segment::START), count(segment::ROWS_IN))?.to_vec();
-          joined.extend_from_slice(l2.eeg_own_bytes(count(segment::OWN_START), count(segment::OWN_ROWS))?);
-          std::borrow::Cow::Owned(joined)
-        }
-        _ => return Err(l2.layout(format!("segment {reference} holds no samples"))),
-      }
-    }
-    Source::Et => {
-      let s = segment_row(l2)?;
-      if EtKind::from_code(s[segment::ET_KIND]) != Some(EtKind::Samples) {
-        return Err(l2.layout(format!("segment {reference} holds no eye tracking")));
-      }
-      let count = |column: usize| u64::try_from(s[column]).unwrap_or(0);
-      std::borrow::Cow::Borrowed(l2.et_bytes(count(segment::ET_START), count(segment::ET_ROWS))?)
-    }
-  })
 }
 
 /// How one pattern compares.
@@ -280,20 +273,30 @@ pub struct PatternParity {
   pub theirs: Option<PatternDigest>,
 }
 
-/// The outcome of comparing an L2 digest with an independent reference digest.
+/// The outcome of comparing an L2 digest with an independent reference digest ([`compare`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parity {
-  /// Whether every pattern matches.
+  /// Whether every pattern matches and at least one does: a comparison of nothing proves nothing.
   pub pass: bool,
   /// Patterns that match.
   pub matched: u64,
-  /// Patterns that do not.
+  /// Patterns that do not: they differ, or only one side has them.
   pub mismatched: u64,
   /// Every pattern of either side.
   pub patterns: BTreeMap<String, PatternParity>,
 }
 
-/// Compares two digests pattern by pattern.
+/// Compares two digests pattern by pattern: a pattern matches when both have it with the same hash and count.
+///
+/// # Arguments
+///
+/// * `ours` - the digest computed from L2.
+/// * `theirs` - the reference digest, computed independently (by `tools/parity`).
+///
+/// # Returns
+///
+/// Every pattern of either digest, each with its [`Agreement`] and both entries; it passes only when every pattern
+/// matches and there is at least one, so two empty digests do not pass.
 #[must_use]
 pub fn compare(ours: &Digest, theirs: &Digest) -> Parity {
   let mut patterns = BTreeMap::new();
@@ -320,10 +323,120 @@ pub fn compare(ours: &Digest, theirs: &Digest) -> Parity {
   let matched = patterns.values().filter(|p| p.agreement == Agreement::Match).count() as u64;
   let mismatched = patterns.len() as u64 - matched;
 
+  // Two empty digests agree on nothing: under the honesty rule that is no evidence of parity, so no pass.
   Parity {
-    pass: mismatched == 0,
+    pass: mismatched == 0 && matched > 0,
     matched,
     mismatched,
     patterns,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A digest entry whose hash is `digit` 64 times.
+  fn entry(digit: char, count: u64) -> PatternDigest {
+    PatternDigest {
+      blake3: digit.to_string().repeat(64),
+      count,
+    }
+  }
+
+  /// A digest of `(pattern, entry)` pairs.
+  fn digest_of(entries: &[(&str, PatternDigest)]) -> Digest {
+    entries
+      .iter()
+      .map(|(name, e)| ((*name).to_owned(), e.clone()))
+      .collect()
+  }
+
+  #[test]
+  fn every_pattern_of_either_side_is_classified_once() {
+    let ours = digest_of(&[
+      ("same", entry('a', 1)),
+      ("hash", entry('b', 1)),
+      ("count", entry('c', 1)),
+      ("mine", entry('d', 1)),
+    ]);
+    let theirs = digest_of(&[
+      ("same", entry('a', 1)),
+      ("hash", entry('e', 1)),
+      ("count", entry('c', 2)),
+      ("yours", entry('f', 1)),
+    ]);
+
+    let parity = compare(&ours, &theirs);
+
+    let agreements: Vec<(&str, Agreement)> = parity.patterns.iter().map(|(n, p)| (n.as_str(), p.agreement)).collect();
+    assert_eq!(
+      agreements,
+      [
+        ("count", Agreement::Differs),
+        ("hash", Agreement::Differs),
+        ("mine", Agreement::OnlyOurs),
+        ("same", Agreement::Match),
+        ("yours", Agreement::OnlyTheirs),
+      ]
+    );
+    assert_eq!((parity.pass, parity.matched, parity.mismatched), (false, 1, 4));
+    assert_eq!(parity.patterns["mine"].theirs, None);
+    assert_eq!(parity.patterns["yours"].ours, None);
+    assert_eq!(parity.patterns["count"].theirs, Some(entry('c', 2)));
+  }
+
+  #[test]
+  fn identical_digests_pass_but_two_empty_ones_compare_nothing_and_do_not() {
+    let one = digest_of(&[("x", entry('1', 3)), ("x#dims", entry('2', 1))]);
+
+    assert!(compare(&one, &one).pass);
+    assert_eq!(compare(&one, &one).matched, 2);
+    let empty = compare(&Digest::new(), &Digest::new());
+    assert!(!empty.pass && empty.patterns.is_empty());
+    assert_eq!((empty.matched, empty.mismatched), (0, 0));
+    assert!(!compare(&one, &Digest::new()).pass, "a missing reference is not a pass");
+  }
+
+  #[test]
+  fn the_json_form_round_trips_and_ends_in_a_newline() -> Result<(), serde_json::Error> {
+    let digest = digest_of(&[("b", entry('1', 3)), ("a", entry('2', 1))]);
+
+    let text = to_json(&digest)?;
+
+    assert_eq!(text.last(), Some(&b'\n'));
+    assert!(
+      text.windows(3).position(|w| w == b"\"a\"") < text.windows(3).position(|w| w == b"\"b\""),
+      "sorted keys"
+    );
+    assert_eq!(serde_json::from_slice::<Digest>(&text)?, digest);
+    Ok(())
+  }
+
+  #[test]
+  fn a_tag_is_length_prefixed_so_name_and_dims_cannot_run_together() {
+    let hash = |name: &str, dims: &[u32]| {
+      let mut pattern = Pattern::default();
+      pattern.tag(name, dims);
+      pattern.hasher.finalize()
+    };
+
+    let mut by_hand = blake3::Hasher::new();
+    by_hand.update(&6_u64.to_le_bytes());
+    by_hand.update(b"double");
+    for word in [2_u64, 1, 3] {
+      by_hand.update(&word.to_le_bytes());
+    }
+    assert_eq!(
+      hash("double", &[1, 3]),
+      by_hand.finalize(),
+      "u64 length, name, u64 count, u64 dims"
+    );
+    assert_ne!(hash("double", &[1, 3]), hash("double", &[3, 1]));
+    assert_ne!(
+      hash("empty", &EMPTY_DIMS),
+      hash("empty", &[]),
+      "a zero-byte [] digests as 1 x 0"
+    );
   }
 }

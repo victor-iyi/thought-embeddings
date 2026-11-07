@@ -1,24 +1,30 @@
-"""zte: thought embeddings from EEG, built natively in Rust.
+"""thought_embeddings: thought embeddings from brain recordings, built natively in Rust.
 
-The heavy lifting lives in the Rust crates; this package exposes them by area, so the Python API and the `zte-rs`
-command line never diverge:
+The heavy lifting lives in the Rust crates; this package exposes them by area, so the Python API and the `the` command
+line never diverge:
 
-- `zte.store`: the content-addressed store (`Store`, `StoreError`, `StoreStatus`), also importable from `zte`.
-- `zte.ingest`: the ZuCo corpus parsed into the store once, read back as NumPy arrays without copying.
+- `thought_embeddings.store`: the content-addressed store (`Store`, `StoreError`, `StoreStatus`), also importable
+  from `thought_embeddings`.
+- `thought_embeddings.ingest`: the engine, for any dataset: fetch its files, build it into the store once (native
+  parse, lowering to THE-IR), verify its parse.
+- `thought_embeddings.ir`: THE-IR, the dataset-agnostic representation every later stage reads, as NumPy arrays
+  without copying.
+- `thought_embeddings.data`: one module per dataset for what only it has (`zuco1`: ZuCo 1.0's L2 files).
 
-`init_logging` forwards the Rust crates' events to the Python logger `zte`; `crates` lists where every crate stands.
+`init_logging` forwards the Rust crates' events to the Python logger `thought_embeddings`; `crates` lists where every
+crate stands.
 
 Example:
     >>> import tempfile
-    >>> import zte
-    >>> store = zte.Store(tempfile.mkdtemp())
+    >>> import thought_embeddings
+    >>> store = thought_embeddings.Store(tempfile.mkdtemp())
     >>> store.put_bytes('demo.note', 'note.txt', b'hello')[1]
     'created'
 """
 
-from . import ingest, store
+from . import data, ingest, ir, store
+from ._native import CrateStatus, __version__, crates, init_logging
 from .store import Store, StoreError, StoreStatus
-from .zte import CrateStatus, __version__, crates, init_logging
 
 __all__ = [
     'CrateStatus',
@@ -27,7 +33,9 @@ __all__ = [
     'StoreStatus',
     '__version__',
     'crates',
+    'data',
     'ingest',
     'init_logging',
+    'ir',
     'store',
 ]

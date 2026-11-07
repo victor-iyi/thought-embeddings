@@ -1,21 +1,34 @@
-"""Tests for `zte.ingest` on the committed two-file corpus, whose every sample is a known formula of its position."""
+"""Tests for `thought_embeddings.data.zuco1` (and the engine under it) on the committed two-file corpus, whose every sample is a known formula of its position."""
 
 import _thread
 import dataclasses
 import logging
 import shutil
+import sys
 import time
 from pathlib import Path
+from typing import Final
 
 import numpy as np
 import pytest
 from conftest import CORPUS
 
-import zte
-from zte.ingest import IngestedFile, IngestError, corpus, parse, probe
+import thought_embeddings
+from thought_embeddings.data.zuco1 import (
+    ET_KINDS,
+    SEGMENT_COLUMNS,
+    SEGMENT_KINDS,
+    Corpus,
+    L2File,
+    SampleCounts,
+    corpus,
+    parse,
+)
+from thought_embeddings.ingest import IngestError, probe
 
 # File number `f` of the fixture formula, by subject.
-FILE_NUMBER = {'ZAA': 0, 'ZAB': 1}
+FILE_NUMBER: Final[dict[str, int]] = {'ZAA': 0, 'ZAB': 1}
+"""The fixture formula's file number `f` for each subject."""
 
 
 def formula(f: int, sentence: int, rows: range, sign: float = 1.0) -> np.ndarray:
@@ -37,29 +50,30 @@ def formula(f: int, sentence: int, rows: range, sign: float = 1.0) -> np.ndarray
 
 
 @pytest.fixture
-def index(store: zte.Store) -> zte.ingest.CorpusIndex:
+def index(store: thought_embeddings.Store) -> Corpus:
     """The fixture corpus parsed into a fresh store.
 
     Args:
-        store (zte.Store): An empty store.
+        store (thought_embeddings.Store): An empty store.
 
     Returns:
-        zte.ingest.CorpusIndex: The pinned index.
+        Corpus: The pinned index.
 
     """
     return parse(store, CORPUS, jobs=2)
 
 
-def test_parse_indexes_every_results_file(index: zte.ingest.CorpusIndex) -> None:
+def test_parse_indexes_every_results_file(index: Corpus) -> None:
     """Both fixture files are listed by name with their subject, task and counts."""
     assert [file.name for file in index] == ['resultsZAA_NR.mat', 'resultsZAB_SR.mat']
     assert [(file.subject, file.task) for file in index] == [('ZAA', 'NR'), ('ZAB', 'SR')]
-    assert index.layout == 1
+    assert index.index.native == 'zuco1.l2'
     assert len(index.key) == 64
     for file in index:
         assert (file.sentences, file.sentences_with_raw, file.words) == (3, 2, 4)
-        assert file.samples == zte.ingest.SampleCounts(eeg_rows=11, eeg_own_rows=5, et_rows=12, segment_rows=12)
-        assert file.samples.dedup_fraction == pytest.approx(7 / 12)  # 7 of 12 segment rows are slices
+        assert file.samples == SampleCounts(eeg_rows=11, eeg_own_rows=3, et_rows=12, segment_rows=12, eeg_prefix_rows=4)
+        # 5 of 12 segment rows are slices; the own segment's 3 and the prefix slice's 4 (its head too) are stored.
+        assert file.samples.dedup_fraction == pytest.approx(5 / 12)
         assert dict(file.segments.eeg) == {'absent': 1, 'slice': 2, 'prefix_slice': 1, 'own': 1, 'other': 1}
         assert dict(file.segments.et) == {'absent': 0, 'samples': 5, 'other': 1}
         assert dict(file.segments.alignment) == {'+1': 1, '0': 2, 'none': 1}
@@ -71,30 +85,30 @@ def test_parse_indexes_every_results_file(index: zte.ingest.CorpusIndex) -> None
     assert not index.all_pass
 
 
-def test_a_second_parse_is_a_hit_with_the_same_index(store: zte.Store, index: zte.ingest.CorpusIndex) -> None:
+def test_a_second_parse_is_a_hit_with_the_same_index(store: thought_embeddings.Store, index: Corpus) -> None:
     """Parsing an unchanged corpus again produces nothing and returns the same pinned index."""
     artifacts = store.status().artifacts
     again = parse(store, CORPUS)
     assert again == index
     assert store.status().artifacts == artifacts
     assert corpus(store) == index
-    assert ('corpus', index.key) in store.pins()
+    assert ('source.zuco1', index.key) in store.pins()
 
 
-def test_a_store_without_a_parse_has_no_corpus(store: zte.Store) -> None:
+def test_a_store_without_a_parse_has_no_corpus(store: thought_embeddings.Store) -> None:
     """`corpus` answers None rather than raising when nothing was parsed."""
     assert corpus(store) is None
 
 
-def test_segment_counts_list_every_kind(index: zte.ingest.CorpusIndex) -> None:
+def test_segment_counts_list_every_kind(index: Corpus) -> None:
     """Every EEG and eye-tracking kind is a key of the counts, 0 when the file has none, so lookups never raise."""
     for file in index:
-        assert tuple(file.segments.eeg) == zte.ingest.SEGMENT_KINDS
-        assert tuple(file.segments.et) == zte.ingest.ET_KINDS
+        assert tuple(file.segments.eeg) == SEGMENT_KINDS
+        assert tuple(file.segments.et) == ET_KINDS
         assert file.segments.et['absent'] == 0
 
 
-def test_a_parsed_corpus_is_unverified_and_the_gate_refuses_it(index: zte.ingest.CorpusIndex) -> None:
+def test_a_parsed_corpus_is_unverified_and_the_gate_refuses_it(index: Corpus) -> None:
     """A parse pins the index unverified, and `require_verified` names how many files are unchecked."""
     assert not index.verified
     assert not index.all_pass
@@ -103,38 +117,40 @@ def test_a_parsed_corpus_is_unverified_and_the_gate_refuses_it(index: zte.ingest
         index.require_verified()
 
 
-def test_a_verified_index_passes_the_gate(index: zte.ingest.CorpusIndex) -> None:
-    """An index flagged verified whose every file passed parity goes through `require_verified`."""
-    passed = dataclasses.replace(index.files[0].parity, state='pass')
-    files = tuple(dataclasses.replace(file, parity=passed) for file in index)
-    verified = dataclasses.replace(index, verified=True, files=files)
+def test_a_verified_index_passes_the_gate(index: Corpus) -> None:
+    """An index flagged verified whose every unit passed parity goes through `require_verified`."""
+    source = index.index
+    passed = dataclasses.replace(source.units[0].parity, state='pass')
+    units = tuple(dataclasses.replace(unit, parity=passed) for unit in source)
+    verified = dataclasses.replace(source, verified=True, units=units)
 
     verified.require_verified()
+    dataclasses.replace(index, index=verified).require_verified()
     with pytest.raises(IngestError, match='2 unchecked'):
-        dataclasses.replace(verified, files=index.files).require_verified()
+        dataclasses.replace(verified, units=source.units).require_verified()
 
     # The gate is Rust's: a parity state it does not know is refused, never read as a pass.
-    odd = dataclasses.replace(index.files[0].parity, state='passed')
+    odd = dataclasses.replace(source.units[0].parity, state='passed')
     with pytest.raises(IngestError, match='unknown parity state'):
-        dataclasses.replace(verified, files=(dataclasses.replace(index.files[0], parity=odd),)).require_verified()
+        dataclasses.replace(verified, units=(dataclasses.replace(source.units[0], parity=odd),)).require_verified()
 
 
-def test_a_corrupt_pinned_index_is_an_ingest_error_not_absence(store: zte.Store, index: zte.ingest.CorpusIndex) -> None:
+def test_a_corrupt_pinned_index_is_an_ingest_error_not_absence(store: thought_embeddings.Store, index: Corpus) -> None:
     """A pinned index that fails verification raises `IngestError` rather than reading as never parsed; a parse heals it."""
-    path = store.path(index.key, 'corpus.json')
+    path = store.path(index.key, 'source.json')
     assert path is not None
     path.chmod(0o644)
     text = path.read_bytes()
     path.write_bytes(text[:-1] + (b'x' if text[-1:] != b'x' else b'y'))
 
-    with pytest.raises(IngestError, match='pinned corpus index'):
+    with pytest.raises(IngestError, match='pinned index'):
         corpus(store)
 
     assert parse(store, CORPUS) == index
     assert corpus(store) == index
 
 
-def test_the_index_records_hashes_the_store_can_check(store: zte.Store, index: zte.ingest.CorpusIndex) -> None:
+def test_the_index_records_hashes_the_store_can_check(store: thought_embeddings.Store, index: Corpus) -> None:
     """Each file's source hash is the store's fingerprint of it, and each group hash is the store's group hash."""
     for file in index:
         assert store.fingerprint(CORPUS / file.name) == file.source_blake3
@@ -143,7 +159,7 @@ def test_the_index_records_hashes_the_store_can_check(store: zte.Store, index: z
 
 
 @pytest.mark.parametrize('subject', ['ZAA', 'ZAB'])
-def test_sentence_eeg_is_a_read_only_view_of_the_recorded_samples(index: zte.ingest.CorpusIndex, subject: str) -> None:
+def test_sentence_eeg_is_a_read_only_view_of_the_recorded_samples(index: Corpus, subject: str) -> None:
     """Sentence EEG equals the formula bit for bit, is a view into the mapped column, and cannot be written."""
     file = index.file(subject, 'NR' if subject == 'ZAA' else 'SR')
     f = FILE_NUMBER[subject]
@@ -161,8 +177,8 @@ def test_sentence_eeg_is_a_read_only_view_of_the_recorded_samples(index: zte.ing
         first[0, 0] = 0.0
 
 
-def test_segments_resolve_each_storage_kind(index: zte.ingest.CorpusIndex) -> None:
-    """A slice and an own segment are views; a prefix slice is a copy joining its buffer's tail and its own rows."""
+def test_segments_resolve_each_storage_kind(index: Corpus) -> None:
+    """Every kind is a view: a slice into a sentence buffer, an own segment into `eeg_own`, a prefix slice into `eeg_prefix`."""
     file = index.file('ZAA', 'NR')
     kinds = ['slice', 'other', 'slice', 'absent', 'prefix_slice', 'own']
     assert [file.segment_kind(j) for j in range(6)] == kinds
@@ -186,7 +202,9 @@ def test_segments_resolve_each_storage_kind(index: zte.ingest.CorpusIndex) -> No
     assert prefix is not None
     expected = np.concatenate((formula(0, 1, range(3, 5)), formula(0, 1, range(50, 52), sign=-1.0)))
     np.testing.assert_array_equal(prefix, expected)
-    assert not np.shares_memory(prefix, file.eeg()) and not np.shares_memory(prefix, file.eeg_own())
+    assert np.shares_memory(prefix, file.eeg_prefix()) and not np.shares_memory(prefix, file.eeg_own())
+    assert prefix.shape[0] == file.samples.eeg_prefix_rows, 'the file has one prefix slice, stored whole'
+    np.testing.assert_array_equal(prefix[:2], file.sentence_eeg(1)[-2:], 'its head repeats the end of its buffer')
 
     own = file.segment_eeg(5)
     assert own is not None
@@ -194,7 +212,7 @@ def test_segments_resolve_each_storage_kind(index: zte.ingest.CorpusIndex) -> No
     assert np.shares_memory(own, file.eeg_own())
 
 
-def test_eye_tracking_segments_are_views(index: zte.ingest.CorpusIndex) -> None:
+def test_eye_tracking_segments_are_views(index: Corpus) -> None:
     """Each fixation's eye tracking is a `(T, 4)` view holding `10 s + t + c / 10`."""
     file = index.file('ZAB', 'SR')
     first = file.segment_et(0)
@@ -209,7 +227,7 @@ def test_eye_tracking_segments_are_views(index: zte.ingest.CorpusIndex) -> None:
     assert sum(segment.shape[0] for segment in segments if segment is not None) == file.samples.et_rows
 
 
-def test_a_slot_out_of_range_raises_index_error(index: zte.ingest.CorpusIndex) -> None:
+def test_a_slot_out_of_range_raises_index_error(index: Corpus) -> None:
     """Sentence and segment indices are checked like any sequence index."""
     file = index.files[0]
     with pytest.raises(IndexError):
@@ -218,17 +236,21 @@ def test_a_slot_out_of_range_raises_index_error(index: zte.ingest.CorpusIndex) -
         file.segment_eeg(6)
     with pytest.raises(KeyError, match='ZZZ'):
         index.file('ZZZ', 'NR')
+    # A known subject with a task it was not recorded on: the task must match too, not only the subject.
+    with pytest.raises(KeyError, match="no SR file for subject 'ZAA'"):
+        index.file('ZAA', 'SR')
+    assert (index.file('ZAB', 'SR').subject, index.file('ZAB', 'SR').task) == ('ZAB', 'SR')
 
 
-def test_files_are_frozen_and_hashable(index: zte.ingest.CorpusIndex) -> None:
-    """An `IngestedFile` cannot be changed, and equal files (same source and L2) hash alike."""
+def test_files_are_frozen_and_hashable(index: Corpus) -> None:
+    """An `L2File` cannot be changed, and equal files (same source and L2) hash alike."""
     file = index.files[0]
     with pytest.raises(dataclasses.FrozenInstanceError):
         file.name = 'other'  # type: ignore[misc]
     copy = dataclasses.replace(file)
     assert copy == file and copy is not file
     assert {file: 1}[copy] == 1
-    assert isinstance(file, IngestedFile)
+    assert isinstance(file, L2File)
 
 
 def test_probe_lists_the_schema_of_any_mat_file() -> None:
@@ -243,24 +265,29 @@ def test_probe_lists_the_schema_of_any_mat_file() -> None:
 
 
 def test_a_corpus_without_results_files_is_an_ingest_error(
-    store: zte.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    store: thought_embeddings.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A folder holding no results file, given or named by `$ZTE_CORPUS`, makes `parse` raise `IngestError`."""
-    with pytest.raises(IngestError, match='no ZuCo results files'):
+    """A folder holding no results file, given or found as `zuco1` in `$THE_DATA`, makes `parse` raise `IngestError`."""
+    with pytest.raises(IngestError, match='no zuco1 source files'):
         parse(store, tmp_path)
-    monkeypatch.setenv('ZTE_CORPUS', str(tmp_path))
-    with pytest.raises(IngestError, match='no ZuCo results files'):
+    (tmp_path / 'zuco1').mkdir()
+    monkeypatch.setenv('THE_DATA', str(tmp_path))
+    with pytest.raises(IngestError, match='no zuco1 source files'):
         parse(store)
 
 
-def test_zte_corpus_names_the_default_corpus(store: zte.Store, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`$ZTE_CORPUS` stands in for `corpus`, as it does for `zte-rs ingest parse`."""
-    monkeypatch.setenv('ZTE_CORPUS', str(CORPUS))
+def test_the_data_names_the_default_corpus(
+    store: thought_embeddings.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`$THE_DATA/zuco1` stands in for the source folder, as it does for `the ingest build`."""
+    (tmp_path / 'zuco1').symlink_to(CORPUS, target_is_directory=True)
+    monkeypatch.setenv('THE_DATA', str(tmp_path))
     assert len(parse(store)) == 2
 
 
 # The waiting thread checks for signals every 150 ms; holding the worker this long gives it three chances.
-HOLD_SECONDS = 0.45
+HOLD_SECONDS: Final[float] = 0.45
+"""How long the stalled parse holds its worker, in seconds."""
 
 
 class InterruptOn(logging.Handler):
@@ -288,16 +315,16 @@ class InterruptOn(logging.Handler):
             time.sleep(HOLD_SECONDS)
 
 
-def parse_interrupted_on(store: zte.Store, source: Path, message: str) -> None:
+def parse_interrupted_on(store: thought_embeddings.Store, source: Path, message: str) -> None:
     """Parses `source`, pressing Ctrl-C when the parse logs `message`, and checks that `KeyboardInterrupt` is raised.
 
     Args:
-        store (zte.Store): The store to parse into.
+        store (thought_embeddings.Store): The store to parse into.
         source (Path): The corpus folder.
         message (str): The start of the event that triggers the interrupt.
 
     """
-    logger = logging.getLogger('zte.ingest.pipeline')
+    logger = logging.getLogger('thought_embeddings.ingest.engine')
     handler = InterruptOn(message)
     logger.addHandler(handler)
     previous = logger.level
@@ -313,12 +340,12 @@ def parse_interrupted_on(store: zte.Store, source: Path, message: str) -> None:
 
 
 def test_ctrl_c_cancels_the_parse_and_a_rerun_finishes(
-    forwarded_logging: None, store: zte.Store, tmp_path: Path
+    forwarded_logging: None, store: thought_embeddings.Store, tmp_path: Path
 ) -> None:
     """KeyboardInterrupt cancels the parse, publishes no index and leaves no staging; a rerun parses every file."""
     source = tmp_path / 'corpus'
     shutil.copytree(CORPUS, source)
-    parse_interrupted_on(store, source, 'ingesting the corpus')
+    parse_interrupted_on(store, source, 'building')
 
     assert corpus(store) is None
     status = store.status()
@@ -330,15 +357,117 @@ def test_ctrl_c_cancels_the_parse_and_a_rerun_finishes(
 
 
 def test_ctrl_c_after_the_parse_finished_keeps_the_index_and_says_so(
-    forwarded_logging: None, store: zte.Store, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    forwarded_logging: None, store: thought_embeddings.Store, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """An interrupt that lands once the index is pinned still raises, and an INFO event says the parse had finished."""
     source = tmp_path / 'corpus'
     shutil.copytree(CORPUS, source)
-    with caplog.at_level(logging.INFO, logger='zte'):
-        parse_interrupted_on(store, source, 'corpus parsed')
+    with caplog.at_level(logging.INFO, logger='thought_embeddings'):
+        parse_interrupted_on(store, source, 'dataset built')
 
     finished = [record for record in caplog.records if 'already finished' in record.getMessage()]
-    assert finished and finished[0].name.startswith('zte.')
+    assert finished and finished[0].name.startswith('thought_embeddings.')
     index = corpus(store)
     assert index is not None and len(index) == 2
+
+
+@pytest.mark.parametrize(
+    ('counts', 'expected'),
+    [
+        (SampleCounts(eeg_rows=0, eeg_own_rows=0, et_rows=0, segment_rows=0), 0.0),
+        (SampleCounts(eeg_rows=10, eeg_own_rows=0, et_rows=0, segment_rows=8), 1.0),
+        (SampleCounts(eeg_rows=10, eeg_own_rows=8, et_rows=0, segment_rows=8), 0.0),
+        (SampleCounts(eeg_rows=10, eeg_own_rows=2, et_rows=0, segment_rows=8, eeg_prefix_rows=4), 0.25),
+    ],
+)
+def test_dedup_fraction_counts_own_and_prefix_rows_as_stored(counts: SampleCounts, expected: float) -> None:
+    """The fraction is 1 - stored / segment rows, where own and whole prefix rows are stored; 0 with no segment rows."""
+    assert counts.dedup_fraction == pytest.approx(expected)
+
+
+def test_a_unit_that_is_not_a_parsed_results_file_is_refused(index: Corpus) -> None:
+    """A unit without an L2 artifact, a task, or exactly one source file cannot become an `L2File`."""
+    unit = index.index.units[0]
+    assert L2File._from_unit(unit, 0) == index.files[0]
+
+    for broken in (
+        dataclasses.replace(unit, root=None),
+        dataclasses.replace(unit, native=None),
+        dataclasses.replace(unit, task=None),
+        dataclasses.replace(unit, sources=unit.sources * 2),
+    ):
+        with pytest.raises(ValueError, match='is not a parsed ZuCo 1.0 results file'):
+            L2File._from_unit(broken, 0)
+
+
+def test_the_parse_report_agrees_with_the_index_counts(index: Corpus) -> None:
+    """`report()` reads the file's `report.json`; its sentence count is the index's, and `path` names that file."""
+    for file in index:
+        assert file.path('report.json') == file.root / 'report.json'
+        report = file.report()
+        assert report['sentences'] == file.sentences
+        assert isinstance(report, dict) and len(report) > 1
+
+
+def test_each_column_is_mapped_once_per_file(index: Corpus) -> None:
+    """Every reader serves the same read-only map on every call rather than mapping the column again."""
+    file = index.files[0]
+    for reader in (file.eeg, file.eeg_own, file.eeg_prefix, file.et, file.sentence_table, file.segment_table):
+        first = reader()
+        assert reader() is first
+        assert first.flags.writeable is False
+
+
+def test_indices_may_be_numpy_integers(index: Corpus) -> None:
+    """Any `SupportsIndex` selects a sentence or slot, so indices read from a NumPy table work unconverted."""
+    file = index.file('ZAA', 'NR')
+    np.testing.assert_array_equal(file.sentence_eeg(np.int64(1)), file.sentence_eeg(1))
+    assert file.segment_kind(np.uint8(4)) == 'prefix_slice'
+    segment = file.segment_et(np.int32(0))
+    assert segment is not None and segment.shape == (3, 4)
+    with pytest.raises(TypeError):
+        file.sentence_eeg(1.0)  # type: ignore[arg-type]
+
+
+def test_segment_kinds_match_the_index_counts(index: Corpus) -> None:
+    """Counting the segment table's kinds gives the per-kind counts the index records, for EEG and eye tracking."""
+    for file in index:
+        table = file.segment_table()
+        assert len(table) == file.segments.slots
+        eeg = [SEGMENT_KINDS[code] for code in table[:, SEGMENT_COLUMNS.index('kind')]]
+        et = [ET_KINDS[code] for code in table[:, SEGMENT_COLUMNS.index('et_kind')]]
+        assert {kind: eeg.count(kind) for kind in SEGMENT_KINDS} == dict(file.segments.eeg)
+        assert {kind: et.count(kind) for kind in ET_KINDS} == dict(file.segments.et)
+        stored = sum(
+            0 if (segment := file.segment_eeg(j)) is None else len(segment) for j in range(file.segments.slots)
+        )
+        assert stored == file.samples.segment_rows
+
+
+def test_a_parse_whose_index_cannot_be_read_back_is_an_ingest_error(
+    store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the source pin is gone right after the build, `parse` raises `IngestError` rather than returning None."""
+    monkeypatch.setattr(sys.modules['thought_embeddings.data.zuco1'], 'corpus', lambda _: None)
+
+    with pytest.raises(IngestError, match='source index is not pinned'):
+        parse(store, CORPUS, jobs=1)
+
+
+def test_parse_forwards_its_jobs_to_the_build(store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`parse(..., jobs=n)` builds ZuCo 1.0 from the given folder with exactly `n` jobs."""
+    module = sys.modules['thought_embeddings.data.zuco1']
+    real = module.build
+    calls: list[tuple[object, ...]] = []
+
+    def recording(
+        store: thought_embeddings.Store, dataset_id: str, source: object, *, jobs: int | None = None
+    ) -> object:
+        calls.append((dataset_id, source, jobs))
+
+        return real(store, dataset_id, source, jobs=jobs)
+
+    monkeypatch.setattr(module, 'build', recording)
+
+    assert len(parse(store, CORPUS, jobs=2)) == 2
+    assert calls == [('zuco1', CORPUS, 2)]

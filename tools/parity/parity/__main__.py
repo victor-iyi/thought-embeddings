@@ -3,15 +3,17 @@
 Usage:
     uv run --project tools/parity python -m parity <file.mat>... [--out DIR]
 
-`DIR` defaults to an absolute `$ZTE_PARITY`, else `res/parity` in the zte-rs checkout, where `zte-rs ingest verify`
-looks for it. Each `<stem>.mat` becomes `DIR/<stem>.json`, with `DIR/<stem>.source.json` naming the source it was computed from
-(BLAKE3, size, library versions). Files are processed sequentially because scipy loads a whole variable into memory (up
-to about 2 GB for the largest ZuCo file). A digest is reused only while its recorded source still matches the file
-(unless `--force`), so an interrupted run resumes where it stopped and a changed file is never served a stale digest.
+`DIR` defaults to `zuco1` under an absolute `$THE_PARITY`, else `res/parity/zuco1` in the thought-embeddings checkout,
+where `the ingest verify --dataset zuco1` looks for it. Each `<stem>.mat` becomes `DIR/<stem>.json`, with
+`DIR/<stem>.source.json` naming the source it was computed from (BLAKE3, size, library versions). Files are processed
+sequentially because scipy loads a whole variable into memory (up to about 2 GB for the largest ZuCo file). A digest is
+reused only while its recorded source still matches the file (unless `--force`), so an interrupted run resumes where
+it stopped and a changed file is never served a stale digest. A file that cannot be read or digested is logged and
+skipped; the exit status is 1 if any was.
 
 Example:
-    >>> parse_arguments(['a.mat', '--out', 'digests']).out  # doctest: +SKIP
-    PosixPath('digests')
+    >>> parse_arguments(['a.mat', '--out', 'digests']).out.name
+    'digests'
 """
 
 import argparse
@@ -28,37 +30,42 @@ from typing import Final
 from parity import ParityError, digest_file, source_path, source_record, write_digest
 
 logger = logging.getLogger('parity')
+"""This tool's logger: one INFO line per file digested or skipped, one ERROR line per file that failed."""
 
-PARITY_ENV: Final[str] = 'ZTE_PARITY'
-"""The environment variable naming the digest folder, as `zte-rs ingest verify` reads it."""
+PARITY_ENV: Final[str] = 'THE_PARITY'
+"""The environment variable naming the root of the per-dataset reference-digest folders; it must be absolute."""
+
+DATASET: Final[str] = 'zuco1'
+"""The dataset these digests check: the folder under the reference root they are written to."""
 
 WORKSPACE_MARKER: Final[str] = 'experiments/catalog.toml'
-"""A file only the zte-rs checkout has; finding it above this tool locates the checkout."""
+"""A file only the thought-embeddings checkout has; finding it above this tool locates the checkout."""
 
 
 def default_out() -> Path | None:
-    """Return the digest folder `zte-rs ingest verify` reads by default, or `None` if there is none to name.
+    """Return the digest folder `the ingest verify` reads by default, or `None` if there is none to name.
 
     Returns:
-        Path | None: An absolute `$ZTE_PARITY`, else `res/parity` in the checkout holding this tool, else `None`.
+        Path | None: `zuco1` under an absolute `$THE_PARITY`, else `res/parity/zuco1` in the checkout holding this tool,
+            else `None`.
 
     Raises:
-        ValueError: `$ZTE_PARITY` is set to a relative path.
+        ValueError: `$THE_PARITY` is set to a relative path.
 
     Example:
         >>> default_out()  # doctest: +SKIP
-        PosixPath('.../zte-rs/res/parity')
+        PosixPath('.../thought-embeddings/res/parity/zuco1')
     """
     if named := os.environ.get(PARITY_ENV):
         # A relative value would name a different folder in every directory the variable follows the user into.
         if not Path(named).is_absolute():
             raise ValueError(f'{PARITY_ENV} must be an absolute path, not {named}')
 
-        return Path(named)
+        return Path(named) / DATASET
 
     checkout = next((dir for dir in Path(__file__).resolve().parents if (dir / WORKSPACE_MARKER).is_file()), None)
 
-    return None if checkout is None else checkout / 'res' / 'parity'
+    return None if checkout is None else checkout / 'res' / 'parity' / DATASET
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -71,13 +78,15 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         argparse.Namespace: The parsed namespace: `files`, `out`, `force`.
 
     Example:
-        >>> parse_arguments(['a.mat', '--out', 'd']).files  # doctest: +SKIP
-        [PosixPath('a.mat')]
+        >>> [path.name for path in parse_arguments(['a.mat', '--out', 'd']).files]
+        ['a.mat']
     """
     parser = argparse.ArgumentParser(prog='python -m parity', description=(__doc__ or '').split('\n\n')[0])
     parser.add_argument('files', nargs='+', type=Path, help='the .mat files to digest')
     parser.add_argument(
-        '--out', type=Path, help='directory for the <stem>.json digests [default: $ZTE_PARITY, else res/parity]'
+        '--out',
+        type=Path,
+        help='directory for the <stem>.json digests [default: $THE_PARITY/zuco1, else res/parity/zuco1]',
     )
     parser.add_argument('--force', action='store_true', help='recompute digests that already exist')
     arguments = parser.parse_args(argv)
@@ -89,7 +98,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
             parser.error(str(error))
 
         if arguments.out is None:
-            parser.error(f'no --out given, {PARITY_ENV} is unset and no zte-rs checkout holds this tool')
+            parser.error(f'no --out given, {PARITY_ENV} is unset and no thought-embeddings checkout holds this tool')
 
     # Two inputs with one stem would write the same `<stem>.json`, the second silently replacing the first.
     duplicates = sorted(stem for stem, n in Counter(path.stem for path in arguments.files).items() if n > 1)
@@ -103,9 +112,12 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
 def _recorded_source(out: Path) -> dict[str, object] | None:
     """Return the source record beside the digest `out`, or `None` if there is no readable one."""
     try:
-        return json.loads(source_path(out).read_text(encoding='utf-8'))
+        loaded = json.loads(source_path(out).read_text(encoding='utf-8'))
     except OSError, ValueError:
         return None
+
+    # Valid JSON that is not an object (`[1]`, `null`) names no source either.
+    return loaded if isinstance(loaded, dict) else None
 
 
 def main(argv: list[str] | None = None) -> int:

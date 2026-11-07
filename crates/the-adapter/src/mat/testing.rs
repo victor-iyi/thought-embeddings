@@ -1,7 +1,33 @@
 //! A MAT v5 writer for building test files, including deliberately malformed ones.
 //!
 //! It writes every layout the reader accepts: either byte order, compressed or plain elements, small data elements,
-//! narrow storage types and every char encoding, as recorded in each [`Value`].
+//! narrow storage types and every char encoding, as recorded in each [`Value`]. It checks nothing a reader would
+//! refuse (dims that disagree with the data, say), so tests can write broken files on purpose.
+//!
+//! Behind the `testing` feature, meant for dev-dependencies only, so no producer's build carries it.
+//!
+//! # Examples
+//!
+//! ```
+//! use std::io::Cursor;
+//!
+//! use the_adapter::mat::testing::{WriteOptions, write_mat};
+//! use the_adapter::mat::{ByteOrder, Data, DataType, Dims, MatFile, Numeric, Value};
+//!
+//! // A double array stored as miUINT8, big-endian and uncompressed, as an old MATLAB might write it.
+//! let value = Value::Numeric(Numeric {
+//!   dims: Dims::row(2),
+//!   storage: DataType::UInt8,
+//!   real: Data::F64(vec![1.0, 200.0]),
+//!   imag: None,
+//! });
+//! let options = WriteOptions { order: ByteOrder::Big, compress: false, small_elements: true };
+//! let bytes = write_mat(&[("v", &value)], options)?;
+//!
+//! let mut file = MatFile::from_reader(Cursor::new(bytes))?;
+//! assert_eq!(file.next_variable()?.expect("one variable").read()?, value);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::io::Write as _;
 
@@ -12,7 +38,7 @@ use super::stream::Element;
 use super::types::{ArrayClass, ArrayFlags, ByteOrder, DataType, Dims, NumericClass};
 use super::value::{Data, Value};
 
-/// How to lay out a file.
+/// How to lay out a file; the default is MATLAB's own: little-endian, compressed, small elements packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WriteOptions {
   /// Byte order of every number.
@@ -52,10 +78,10 @@ pub enum EncodeError {
   TooLarge,
 }
 
-/// The 128-byte file header.
+/// The 128-byte file header for byte order `order`, with a descriptive text naming this writer.
 #[must_use]
 pub fn header(order: ByteOrder) -> Vec<u8> {
-  let mut bytes = format!("MATLAB 5.0 MAT-file, Platform: zte-ingest testing, byte order {order:?}").into_bytes();
+  let mut bytes = format!("MATLAB 5.0 MAT-file, Platform: the-ingest testing, byte order {order:?}").into_bytes();
   bytes.resize(116, b' ');
   bytes.extend_from_slice(&[0; 8]);
   bytes.extend_from_slice(&match order {
@@ -70,7 +96,7 @@ pub fn header(order: ByteOrder) -> Vec<u8> {
   bytes
 }
 
-/// A complete file holding `variables`, in order.
+/// A complete file holding `variables`, as `(name, value)` pairs in file order.
 ///
 /// # Errors
 ///
@@ -133,6 +159,9 @@ pub fn compressed_element(element: &[u8], order: ByteOrder) -> Result<Vec<u8>, E
 }
 
 /// A `miMATRIX` element of `depth` nested `1x1` cells around an empty array, built without recursion.
+///
+/// A depth far beyond [`crate::mat::MAX_DEPTH`] (100 000, say) is how tests check the reader refuses a depth bomb
+/// without overflowing its stack.
 #[must_use]
 pub fn nested_cells(depth: u32, order: ByteOrder) -> Vec<u8> {
   // Each level adds a tag (8), array flags (16), 1x1 dims (16) and an empty name (8): 48 bytes.
@@ -154,12 +183,16 @@ pub fn nested_cells(depth: u32, order: ByteOrder) -> Vec<u8> {
   bytes
 }
 
+/// Writes elements into a byte buffer in the layout `options` asks for.
 struct Encoder {
+  /// The bytes written so far.
   bytes: Vec<u8>,
+  /// The layout.
   options: WriteOptions,
 }
 
 impl Encoder {
+  /// Appends `value` in the file's byte order.
   fn word(&mut self, value: u32) {
     self.bytes.extend_from_slice(&self.options.order.u32_bytes(value));
   }
@@ -181,6 +214,7 @@ impl Encoder {
     Ok(())
   }
 
+  /// Writes a data element of type `dtype` holding `values`, swapped to the file's byte order.
   fn values<T: Element>(&mut self, dtype: DataType, values: &[T]) -> Result<(), EncodeError> {
     if self.options.order == ByteOrder::NATIVE {
       self.element(dtype, bytemuck::cast_slice(values))
@@ -190,6 +224,7 @@ impl Encoder {
     }
   }
 
+  /// Writes `data` as storage type `storage`, converting each value exactly.
   fn data(&mut self, storage: DataType, data: &Data) -> Result<(), EncodeError> {
     let class = data.class();
     let target = storage.numeric_class().ok_or(EncodeError::BadStorage(storage))?;
@@ -211,6 +246,7 @@ impl Encoder {
     }
   }
 
+  /// Writes `value` as an `miMATRIX` element named `name`: a zero-byte element for [`Value::Empty`].
   fn matrix(&mut self, name: &str, value: &Value) -> Result<(), EncodeError> {
     self.word(DataType::Matrix.code());
     let len_at = self.bytes.len();
@@ -251,6 +287,7 @@ impl Encoder {
     Ok(())
   }
 
+  /// Writes the payload of `value`, after its flags, dims and name.
   fn body(&mut self, value: &Value) -> Result<(), EncodeError> {
     match value {
       Value::Empty => Ok(()),

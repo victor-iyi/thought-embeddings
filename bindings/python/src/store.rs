@@ -1,13 +1,18 @@
-//! `zte.store`: the content-addressed store.
+//! `thought_embeddings.store`: the content-addressed store, as the Python classes [`PyStore`] (`Store`),
+//! [`StoreStatus`] and [`StoreError`].
+//!
+//! Every method wraps one call on [`the::store::Store`] and releases the interpreter while it touches
+//! the disk. Keys cross the boundary as 64 hex characters and outcomes as the lower-case names the store serialises
+//! (`'created'`, `'hit'`, ...), so Python never sees a Rust type it cannot print.
 
 use std::path::PathBuf;
 
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use zte::store::{Determinism, DirTier, FileEntry, Key, Producer, Recipe};
+use the::store::{Determinism, DirTier, FileEntry, Key, Producer, Recipe};
 
-/// An error raised by the zte-rs store.
+/// An error raised by the store.
 ///
 /// Raised for a refused path, a bad key, a missing artifact, a failed verification or an I/O failure. Its text is
 /// the store's message.
@@ -19,33 +24,59 @@ use zte::store::{Determinism, DirTier, FileEntry, Key, Producer, Recipe};
 ///     ...     print(error)
 ///     not a valid key: "not-a-key"
 // A class rather than `create_exception!`, so it is recorded in the library and appears in the generated stub.
-#[pyclass(extends = PyException, module = "zte.store", frozen)]
+#[pyclass(extends = PyException, module = "thought_embeddings.store", frozen)]
 pub(crate) struct StoreError {
+  /// The message `str(error)` returns.
   message: String,
 }
 
 #[pymethods]
 impl StoreError {
+  /// Creates the error with its message, as Python code raising it would.
+  ///
+  /// Args:
+  ///     message: The text `str(error)` returns.
+  ///
+  /// Example:
+  ///     >>> str(StoreError('no such pin'))
+  ///     'no such pin'
   #[new]
   fn new(message: String) -> Self {
     Self { message }
   }
 
+  /// The store's message, unchanged.
+  ///
+  /// Returns:
+  ///     The message the error was raised with.
   fn __str__(&self) -> &str {
     &self.message
   }
 }
 
-/// Wraps any displayable error as a `StoreError`.
+/// Wraps any displayable error as a Python `StoreError` whose message is the error's `Display` text.
+///
+/// # Arguments
+///
+/// * `error` - The failure to report: a [`the::store::StoreError`], a serde error, or a message.
 pub(crate) fn to_py(error: impl std::fmt::Display) -> PyErr {
   PyErr::new::<StoreError, _>(error.to_string())
 }
 
 // The output is the caller's bytes and nothing else, so no dependency can change it: a constant closure keeps the key
 // stable across lockfile changes, where `Producer::built_in` would re-key every artifact on any dependency bump.
-/// The producer of `Store.put_bytes` artifacts.
-const PUT_BYTES: (&str, &str, &str) = ("zte-py/put_bytes", "3", "content-only");
+/// The producer of `Store.put_bytes` artifacts, as (name, version, closure); changing any of them re-keys them all.
+const PUT_BYTES: (&str, &str, &str) = ("the-py/put_bytes", "3", "content-only");
 
+/// Parses a key written as 64 hex characters.
+///
+/// # Arguments
+///
+/// * `text` - The key as Python passed it.
+///
+/// # Errors
+///
+/// A `StoreError` naming `text` if it is not 64 hex characters.
 fn parse_key(text: &str) -> PyResult<Key> {
   text.parse().map_err(to_py)
 }
@@ -56,7 +87,7 @@ fn parse_key(text: &str) -> PyResult<Key> {
 ///     >>> status = store.status()
 ///     >>> status.artifacts, status.pins
 ///     (0, 0)
-#[pyclass(module = "zte.store", frozen, get_all)]
+#[pyclass(module = "thought_embeddings.store", frozen, get_all)]
 pub(crate) struct StoreStatus {
   /// The store's root directory.
   root: PathBuf,
@@ -78,13 +109,21 @@ pub(crate) struct StoreStatus {
 
 #[pymethods]
 impl StoreStatus {
-  fn __repr__(&self) -> String {
-    format!(
-      "StoreStatus(root={:?}, artifacts={}, bytes={})",
-      self.root.display().to_string(),
+  /// The root, artifact count and size, as Python would spell them.
+  ///
+  /// Returns:
+  ///     The text, with the root quoted as Python quotes a string.
+  ///
+  /// Example:
+  ///     >>> Store('/tmp/store').status()
+  ///     StoreStatus(root='/tmp/store', artifacts=0, bytes=0)
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    Ok(format!(
+      "StoreStatus(root={}, artifacts={}, bytes={})",
+      crate::convert::repr(py, self.root.to_string_lossy())?,
       self.artifacts,
       self.bytes
-    )
+    ))
   }
 }
 
@@ -98,9 +137,10 @@ impl StoreStatus {
 ///     >>> key, outcome = store.put_bytes('demo.note', 'note.txt', b'hello')
 ///     >>> outcome
 ///     'created'
-#[pyclass(name = "Store", module = "zte.store", frozen)]
+#[pyclass(name = "Store", module = "thought_embeddings.store", frozen)]
 pub(crate) struct PyStore {
-  pub(crate) inner: zte::store::Store,
+  /// The Rust store: a root path and a shared remote handle, cheap to clone, so worker threads take their own.
+  pub(crate) inner: the::store::Store,
 }
 
 #[pymethods]
@@ -108,24 +148,24 @@ impl PyStore {
   /// Opens a store, creating it if needed.
   ///
   /// Args:
-  ///     root: The store directory. Without one it opens the store `zte-rs` would: `$ZTE_STORE` (absolute), else
+  ///     root: The store directory. Without one it opens the store `the` would: `$THE_STORE` (absolute), else
   ///         `res/store` in the enclosing checkout, else the user's data directory.
   ///     remote: An existing directory used as the remote tier (a mount, say): artifacts missing locally are fetched
   ///         from it, never redone.
   ///
   /// Raises:
-  ///     StoreError: The directory cannot be created, `$ZTE_STORE` is relative, or `remote` is not a directory.
+  ///     StoreError: The directory cannot be created, `$THE_STORE` is relative, or `remote` is not a directory.
   ///
   /// Example:
-  ///     >>> store = Store(tempfile.mkdtemp(), remote='/mnt/shared/zte-store')
+  ///     >>> store = Store(tempfile.mkdtemp(), remote='/mnt/shared/the-store')
   #[new]
   #[pyo3(signature = (root = None, remote = None))]
   fn new(root: Option<PathBuf>, remote: Option<PathBuf>) -> PyResult<Self> {
     let root = match root {
       Some(root) => root,
-      None => zte::store::default_root().map_err(to_py)?,
+      None => the::store::default_root().map_err(to_py)?,
     };
-    let store = zte::store::Store::open(root).map_err(to_py)?;
+    let store = the::store::Store::open(root).map_err(to_py)?;
     let inner = match remote {
       Some(remote) => store.with_remote(DirTier::open(remote).map_err(to_py)?),
       None => store,
@@ -216,7 +256,7 @@ impl PyStore {
     params_json: &str,
   ) -> PyResult<(String, String)> {
     let params: serde_json::Value = serde_json::from_str(params_json).map_err(to_py)?;
-    let relative = zte::store::Manifest::check_path(name).map_err(to_py)?.to_path_buf();
+    let relative = the::store::Manifest::check_path(name).map_err(to_py)?.to_path_buf();
     // The key names the file as the manifest records it, so two spellings of one path are one artifact.
     let canonical = relative
       .components()
@@ -314,11 +354,14 @@ impl PyStore {
   ///     >>> store.pin('kept', key)
   fn pin(&self, py: Python<'_>, name: &str, key: &str) -> PyResult<()> {
     let key = parse_key(key)?;
-    if !self.inner.contains(&key) {
-      return Err(to_py(format!("no artifact {key} in the local store")));
-    }
 
-    py.detach(|| self.inner.pin(name, &key)).map_err(to_py)
+    py.detach(|| {
+      if !self.inner.contains(&key) {
+        return Err(to_py(format!("no artifact {key} in the local store")));
+      }
+
+      self.inner.pin(name, &key).map_err(to_py)
+    })
   }
 
   /// Lists the pins.
@@ -400,7 +443,18 @@ impl PyStore {
     Ok(artifact.manifest.group_hash(prefix).to_hex())
   }
 
-  fn __repr__(&self) -> String {
-    format!("Store('{}')", self.inner.root().display())
+  /// The store as the call that opens it: `Store('<root>')`.
+  ///
+  /// Returns:
+  ///     The text, with the root quoted as Python quotes a string.
+  ///
+  /// Example:
+  ///     >>> Store('/tmp/store')
+  ///     Store('/tmp/store')
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    Ok(format!(
+      "Store({})",
+      crate::convert::repr(py, self.inner.root().to_string_lossy())?
+    ))
   }
 }

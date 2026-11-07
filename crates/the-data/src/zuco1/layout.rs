@@ -2,11 +2,30 @@
 //!
 //! Every table is an NPY file (little-endian, C order) that `numpy.load(path, mmap_mode='r')` opens on its own;
 //! `fields/schema.json` repeats the column names below so a reader needs no Rust.
+//!
+//! The tables are indexed by the column constants of [`block`], [`sentence`], [`segment`], [`node`] and [`kind`];
+//! the small codes stored in them are [`Source`], [`Frame`], [`SegmentKind`] and [`EtKind`], each with `from_code`
+//! for reading a code back.
+//!
+//! # Examples
+//!
+//! ```
+//! use the_data::zuco1::layout::{self, SegmentKind, segment};
+//!
+//! // A segment row read from `index/segments.npy` is indexed by its column constants.
+//! let mut row = [layout::NONE; segment::WIDTH];
+//! row[segment::KIND] = SegmentKind::PrefixSlice as i64;
+//! assert_eq!(SegmentKind::from_code(row[segment::KIND]), Some(SegmentKind::PrefixSlice));
+//! assert_eq!(segment::NAMES[segment::PREFIX_START], "prefix_start");
+//! assert_eq!(layout::GROUPS.iter().filter(|g| layout::EEG_PREFIX.starts_with(*g)).count(), 1);
+//! ```
 
 use serde::Serialize;
 
+// 2: prefix slices are stored whole in their own column (the lowering adopts it instead of reassembling them), and
+// char and one-element values have a zstd frame of their own (the lowering reads only those, not the whole blob).
 /// Version of this layout; part of every L2 recipe, so a change re-parses instead of misreading.
-pub const LAYOUT_VERSION: u32 = 1;
+pub const LAYOUT_VERSION: u32 = 2;
 
 /// The variable every ZuCo `results*.mat` file holds: a `1 x N` struct array, one element per sentence.
 pub const VARIABLE: &str = "sentenceData";
@@ -32,8 +51,16 @@ pub const WORD: &str = "sentenceData.word";
 /// Sentence EEG, `(rows, 105)` f32: every `105 x T` single `rawData`, time-major, in sentence order.
 pub const EEG: &str = "samples/eeg.npy";
 
-/// Segment EEG not held in a sentence buffer, `(rows, 105)` f32: own segments and the tails of prefix slices.
+/// Segment EEG not held in a sentence buffer, `(rows, 105)` f32: every [own](SegmentKind::Own) segment, in segment
+/// order.
 pub const EEG_OWN: &str = "samples/eeg_own.npy";
+
+// A prefix slice's head is already in a sentence buffer; storing the whole segment (its head twice) lets every reader
+// take it as one contiguous run, so the lowering adopts this file instead of reading the rows back and writing them.
+/// Prefix slices, whole, `(rows, 105)` f32: every [prefix slice](SegmentKind::PrefixSlice) segment, head and tail,
+/// in segment order; its first [`ROWS_IN`](segment::ROWS_IN) rows repeat (bit for bit, verified) the end of its
+/// buffer in [`EEG`].
+pub const EEG_PREFIX: &str = "samples/eeg_prefix.npy";
 
 /// Eye tracking, `(rows, 4)` f32: every `4 x T` single `rawET` segment, time-major, in file order.
 pub const ET: &str = "samples/et.npy";
@@ -41,7 +68,8 @@ pub const ET: &str = "samples/et.npy";
 /// One row per sentence, `(sentences, 3)` u64: see [`sentence`].
 pub const SENTENCES: &str = "index/sentences.npy";
 
-/// One row per fixation slot (sentence, word, cell index), `(segments, 15)` i64: see [`segment`].
+/// One row per fixation slot (sentence, word, cell index), `(segments, W)` i64 with `W` = [`segment::WIDTH`]: see
+/// [`segment`].
 pub const SEGMENTS: &str = "index/segments.npy";
 
 /// One row per value of the whole tree in file (depth-first) order, `(values, 8)` u32: see [`node`].
@@ -53,11 +81,14 @@ pub const FIELDS_KINDS: &str = "fields/fields_kinds.npy";
 /// Every value's dimensions, concatenated, `(n,)` u32; a value's dims are `dims[start..start + ndims]`.
 pub const FIELDS_DIMS: &str = "fields/dims.npy";
 
-/// Byte ranges of the unique value blocks inside the decompressed [`FIELDS_BLOB`], `(blocks, 2)` u64: offset, length.
+/// Where each unique value block is, `(blocks, 3)` u64: see [`block`].
 pub const FIELDS_BLOCKS: &str = "fields/blocks.npy";
 
-/// Unique value blocks (identical bytes stored once), one zstd frame.
+/// Unique value blocks of every [bulk](Frame::Bulk) value (identical bytes stored once), one zstd frame.
 pub const FIELDS_BLOB: &str = "fields/fields.zst";
+
+/// Unique value blocks of every [small](Frame::Small) value (identical bytes stored once), one zstd frame.
+pub const FIELDS_SMALL: &str = "fields/small.zst";
 
 /// The registry: path patterns, struct field sets, class and storage counts, column names.
 pub const SCHEMA: &str = "fields/schema.json";
@@ -76,6 +107,20 @@ pub const NONE: i64 = -1;
 
 /// The alignment of a segment whose bytes are in no sentence buffer.
 pub const ALIGNMENT_NONE: i64 = i64::MIN;
+
+/// Columns of [`FIELDS_BLOCKS`].
+pub mod block {
+  /// Byte offset of the block inside its decompressed frame.
+  pub const OFFSET: usize = 0;
+  /// Length of the block in bytes.
+  pub const BYTES: usize = 1;
+  /// [`Frame`](super::Frame) code of the frame holding the block.
+  pub const FRAME: usize = 2;
+  /// Number of columns.
+  pub const WIDTH: usize = 3;
+  /// Column names, in order.
+  pub const NAMES: [&str; WIDTH] = ["offset", "bytes", "frame"];
+}
 
 /// Columns of [`SENTENCES`].
 pub mod sentence {
@@ -101,30 +146,35 @@ pub mod segment {
   pub const CELL: usize = 2;
   /// [`SegmentKind`](super::SegmentKind) code of the EEG segment.
   pub const KIND: usize = 3;
-  /// The sentence whose buffer holds the segment's first rows, or `NONE`.
+  /// The sentence whose buffer holds the segment's first rows, or [`NONE`](super::NONE).
   pub const BUFFER: usize = 4;
-  /// First row in [`EEG`](super::EEG), or `NONE`.
+  /// First row in [`EEG`](super::EEG), or [`NONE`](super::NONE).
   pub const START: usize = 5;
   /// Rows read from [`EEG`](super::EEG).
   pub const ROWS_IN: usize = 6;
-  /// First row in [`EEG_OWN`](super::EEG_OWN), or `NONE`.
+  /// First row in [`EEG_OWN`](super::EEG_OWN) of an own segment, or [`NONE`](super::NONE).
   pub const OWN_START: usize = 7;
-  /// Rows read from [`EEG_OWN`](super::EEG_OWN).
+  /// Rows no sentence buffer holds: all of an own segment's (in [`EEG_OWN`](super::EEG_OWN)), or a prefix slice's
+  /// tail (the last rows of its copy in [`EEG_PREFIX`](super::EEG_PREFIX)); else 0.
   pub const OWN_ROWS: usize = 8;
-  /// `BUFFER - SENTENCE` (-1, 0 or +1) for a slice or prefix slice, else `ALIGNMENT_NONE`.
+  /// [`BUFFER`] minus [`SENTENCE`] (-1, 0 or +1) for a slice or prefix slice, else
+  /// [`ALIGNMENT_NONE`](super::ALIGNMENT_NONE).
   pub const ALIGNMENT: usize = 9;
   /// [`EtKind`](super::EtKind) code of the eye-tracking segment.
   pub const ET_KIND: usize = 10;
-  /// First row in [`ET`](super::ET), or `NONE`.
+  /// First row in [`ET`](super::ET), or [`NONE`](super::NONE).
   pub const ET_START: usize = 11;
   /// Rows in [`ET`](super::ET).
   pub const ET_ROWS: usize = 12;
-  /// Row of the EEG cell element in the fields index, or `NONE`.
+  /// Row of the EEG cell element in the fields index, or [`NONE`](super::NONE).
   pub const EEG_NODE: usize = 13;
-  /// Row of the eye-tracking cell element in the fields index, or `NONE`.
+  /// Row of the eye-tracking cell element in the fields index, or [`NONE`](super::NONE).
   pub const ET_NODE: usize = 14;
+  /// First row in [`EEG_PREFIX`](super::EEG_PREFIX) of a prefix slice, whose `ROWS_IN + OWN_ROWS` rows are there
+  /// whole, or [`NONE`](super::NONE).
+  pub const PREFIX_START: usize = 15;
   /// Number of columns.
-  pub const WIDTH: usize = 15;
+  pub const WIDTH: usize = 16;
   /// Column names, in order.
   pub const NAMES: [&str; WIDTH] = [
     "sentence",
@@ -142,6 +192,7 @@ pub mod segment {
     "et_rows",
     "eeg_node",
     "et_node",
+    "prefix_start",
   ];
 }
 
@@ -149,9 +200,9 @@ pub mod segment {
 pub mod node {
   /// Path pattern id (`schema.json` `paths`).
   pub const PATH: usize = 0;
-  /// Row of the enclosing struct or cell value, or `NO_REF` for the root.
+  /// Row of the enclosing struct or cell value, or [`NO_REF`](super::NO_REF) for the root.
   pub const PARENT: usize = 1;
-  /// Sentence index (top-level element), or `NO_REF` for the root.
+  /// Sentence index (top-level element), or [`NO_REF`](super::NO_REF) for the root.
   pub const SENTENCE: usize = 2;
   /// The value's position in its parent: the struct element index for a field value, the cell index for a cell item.
   pub const ELEMENT: usize = 3;
@@ -159,9 +210,10 @@ pub mod node {
   pub const DIMS_START: usize = 4;
   /// Number of dims; 0 only for a zero-byte `[]`.
   pub const NDIMS: usize = 5;
-  /// What [`Source`](super::Source) points at: block id, sentence index or segment row; `NO_REF` for none.
+  /// What [`Source`](super::Source) points at: block id, sentence index or segment row; [`NO_REF`](super::NO_REF)
+  /// for none.
   pub const REF: usize = 6;
-  /// Field set id for a struct, imaginary block id for a complex array, else `NO_REF`.
+  /// Field set id for a struct, imaginary block id for a complex array, else [`NO_REF`](super::NO_REF).
   pub const AUX: usize = 7;
   /// Number of columns.
   pub const WIDTH: usize = 8;
@@ -207,8 +259,8 @@ pub mod kind {
 pub enum Source {
   /// No data: a container, a zero-byte `[]` or a value with zero elements.
   None = 0,
-  /// A block of [`FIELDS_BLOB`]: numeric data in the class's type (little-endian), logical as `u8` 0/1, char as
-  /// UTF-16 code units (`u16`).
+  /// A value block, in [`FIELDS_BLOB`] or [`FIELDS_SMALL`] as its [`block::FRAME`] says: numeric data in the class's
+  /// type (little-endian), logical as `u8` 0/1, char as UTF-16 code units (`u16`).
   Block = 1,
   /// The sentence's rows in [`EEG`].
   Sentence = 2,
@@ -222,10 +274,100 @@ impl Source {
   /// Every source, in code order.
   pub const ALL: [Self; 5] = [Self::None, Self::Block, Self::Sentence, Self::Segment, Self::Et];
 
-  /// The source with this code.
+  /// The source with this code, or `None` for a code no source has.
+  ///
+  /// # Arguments
+  ///
+  /// * `code` - a value of the [`kind::SOURCE`] column.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::Source;
+  ///
+  /// assert_eq!(Source::from_code(Source::Segment as u8), Some(Source::Segment));
+  /// assert_eq!(Source::from_code(5), None);
+  /// ```
   #[must_use]
   pub fn from_code(code: u8) -> Option<Self> {
     Self::ALL.get(usize::from(code)).copied()
+  }
+}
+
+/// Which zstd frame of `fields/` holds a value block.
+///
+/// The split is by value shape, not by meaning: a reader of text and scalars (the IR lowering) decompresses the
+/// small frame alone, a few MB, instead of the whole blob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum Frame {
+  /// [`FIELDS_BLOB`]: every block of a value of two or more elements that is not char.
+  Bulk = 0,
+  /// [`FIELDS_SMALL`]: every block of a char value or of a value of exactly one element (a complex value's imaginary
+  /// part goes with its real part).
+  Small = 1,
+}
+
+impl Frame {
+  /// Every frame, in code order.
+  pub const ALL: [Self; 2] = [Self::Bulk, Self::Small];
+
+  /// The frame with this code, or `None` for a code no frame has.
+  ///
+  /// # Arguments
+  ///
+  /// * `code` - a value of the [`block::FRAME`] column.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::Frame;
+  ///
+  /// assert_eq!(Frame::from_code(1), Some(Frame::Small));
+  /// assert_eq!(Frame::from_code(2), None);
+  /// ```
+  #[must_use]
+  pub fn from_code(code: u64) -> Option<Self> {
+    usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
+  }
+
+  /// The frame a value's blocks go to: [`Small`](Self::Small) for a char value or one of exactly one element.
+  ///
+  /// # Arguments
+  ///
+  /// * `char` - whether the value is of class `char`.
+  /// * `numel` - the value's element count (the product of its dims).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::Frame;
+  ///
+  /// assert_eq!(Frame::of(false, 1), Frame::Small);
+  /// assert_eq!(Frame::of(true, 300), Frame::Small);
+  /// assert_eq!(Frame::of(false, 105), Frame::Bulk);
+  /// ```
+  #[must_use]
+  pub const fn of(char: bool, numel: usize) -> Self {
+    if char || numel == 1 { Self::Small } else { Self::Bulk }
+  }
+
+  /// The artifact file holding the frame, relative to the artifact directory.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::{FIELDS_SMALL, Frame};
+  ///
+  /// assert_eq!(Frame::Small.path(), FIELDS_SMALL);
+  /// ```
+  #[must_use]
+  pub const fn path(self) -> &'static str {
+    match self {
+      Self::Bulk => FIELDS_BLOB,
+      Self::Small => FIELDS_SMALL,
+    }
   }
 }
 
@@ -238,7 +380,7 @@ pub enum SegmentKind {
   Absent = 0,
   /// Every row is a contiguous run of one sentence buffer, verified bit for bit.
   Slice = 1,
-  /// The first rows end a sentence buffer (verified); the rest are in [`EEG_OWN`].
+  /// The first rows end a sentence buffer (verified); the whole segment is in [`EEG_PREFIX`].
   PrefixSlice = 2,
   /// Every row is in [`EEG_OWN`].
   Own = 3,
@@ -250,13 +392,34 @@ impl SegmentKind {
   /// Every kind, in code order.
   pub const ALL: [Self; 5] = [Self::Absent, Self::Slice, Self::PrefixSlice, Self::Own, Self::Other];
 
-  /// The kind with this code.
+  /// The kind with this code, or `None` for a code no kind has (a negative one included).
+  ///
+  /// # Arguments
+  ///
+  /// * `code` - a value of the [`segment::KIND`] column.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::SegmentKind;
+  ///
+  /// assert_eq!(SegmentKind::from_code(3), Some(SegmentKind::Own));
+  /// assert_eq!(SegmentKind::from_code(-1), None);
+  /// ```
   #[must_use]
   pub fn from_code(code: i64) -> Option<Self> {
     usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
   }
 
-  /// The name used in reports.
+  /// The name used in reports (`report.json`'s `segments.eeg` keys) and in `schema.json`.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::SegmentKind;
+  ///
+  /// assert_eq!(SegmentKind::PrefixSlice.name(), "prefix_slice");
+  /// ```
   #[must_use]
   pub const fn name(self) -> &'static str {
     match self {
@@ -286,13 +449,26 @@ impl EtKind {
   /// Every kind, in code order.
   pub const ALL: [Self; 3] = [Self::Absent, Self::Samples, Self::Other];
 
-  /// The kind with this code.
+  /// The kind with this code, or `None` for a code no kind has (a negative one included).
+  ///
+  /// # Arguments
+  ///
+  /// * `code` - a value of the [`segment::ET_KIND`] column.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco1::layout::EtKind;
+  ///
+  /// assert_eq!(EtKind::from_code(1), Some(EtKind::Samples));
+  /// assert_eq!(EtKind::from_code(3), None);
+  /// ```
   #[must_use]
   pub fn from_code(code: i64) -> Option<Self> {
     usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
   }
 
-  /// The name used in reports.
+  /// The name used in reports (`report.json`'s `segments.et` keys) and in `schema.json`.
   #[must_use]
   pub const fn name(self) -> &'static str {
     match self {

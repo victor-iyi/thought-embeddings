@@ -1,7 +1,9 @@
-//! The experiment catalogue stays consistent: unique names, accounted configs, and every number with its basis.
+//! The experiment catalogue stays consistent, however few entries it holds: unique names, every number with its basis
+//! and its dataset, and every experiment schedulable on the datasets it names.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use the::ir::{Capability, Requirement};
 use toml::{Table, Value};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -33,8 +35,46 @@ fn catalogue() -> Result<Table, Box<dyn std::error::Error>> {
   Ok(std::fs::read_to_string(path)?.parse()?)
 }
 
-fn experiments(catalogue: &Table) -> Result<&Vec<Value>, &'static str> {
-  catalogue["experiment"].as_array().ok_or("experiment must be an array")
+fn registry() -> Result<Table, Box<dyn std::error::Error>> {
+  let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../datasets/registry.toml");
+
+  Ok(std::fs::read_to_string(path)?.parse()?)
+}
+
+fn strings<'a>(table: &'a Table, key: &str) -> Vec<&'a str> {
+  table
+    .get(key)
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect()
+}
+
+/// Whether a capability list (by name) meets one requirement, parsed by the IR's own rule (`a|b` is met by either).
+fn satisfies(capabilities: &HashSet<&str>, requirement: &str) -> Result<bool, Box<dyn std::error::Error>> {
+  let held: Vec<Capability> = capabilities
+    .iter()
+    .filter_map(|name| Capability::from_name(name))
+    .collect();
+
+  Ok(Requirement::parse(requirement)?.met_by(&held))
+}
+
+/// Every table of the array `key`; none when the catalogue has no such entries yet.
+fn tables<'a>(catalogue: &'a Table, key: &str) -> Vec<&'a Table> {
+  catalogue
+    .get(key)
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_table)
+    .collect()
+}
+
+/// Every `[[experiment]]`.
+fn experiments(catalogue: &Table) -> Vec<&Table> {
+  tables(catalogue, "experiment")
 }
 
 fn text<'a>(table: &'a Table, key: &str) -> Option<&'a str> {
@@ -65,180 +105,34 @@ fn number(table: &Table, key: &str) -> Option<f64> {
 #[test]
 fn names_are_unique_and_honour_someone() -> TestResult {
   let catalogue = catalogue()?;
-  let experiments = experiments(&catalogue)?;
+  assert_eq!(catalogue["schema"].as_integer(), Some(2));
+  let experiments = experiments(&catalogue);
 
-  let names: HashSet<&str> = experiments.iter().filter_map(|e| e["name"].as_str()).collect();
+  let names: HashSet<&str> = experiments.iter().filter_map(|e| text(e, "name")).collect();
   assert_eq!(names.len(), experiments.len(), "experiment names must be unique");
-  assert_eq!(
-    experiments.len(),
-    18,
-    "13 entries on legacy configs (birbaumer has three), 4 new experiments and 1 study"
-  );
 
-  for experiment in experiments.iter().filter_map(Value::as_table) {
+  for experiment in &experiments {
     let name = text(experiment, "name").ok_or("every experiment has a name")?;
     for field in ["honours", "change", "role", "status"] {
       assert!(text(experiment, field).is_some(), "{name}: `{field}` must be non-empty");
     }
   }
 
-  let default = catalogue["default_objective"]
-    .as_table()
-    .ok_or("default_objective must be a table")?;
-  assert_eq!(
-    text(default, "name"),
-    Some("luck"),
-    "the default objective is named `luck`"
-  );
-  assert!(
-    !names.contains("luck"),
-    "`luck` is the default objective, not an experiment"
-  );
-  Ok(())
-}
-
-/// Every carried `legacy` YAML path, relative to the Python repository's `experiments/`.
-fn legacy_configs(catalogue: &Table) -> Result<Vec<&str>, &'static str> {
-  Ok(
-    experiments(catalogue)?
-      .iter()
-      .flat_map(|e| e["legacy"].as_array().into_iter().flatten())
-      .filter_map(Value::as_str)
-      .filter(|path| {
-        std::path::Path::new(path)
-          .extension()
-          .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml"))
-      })
-      .collect(),
-  )
-}
-
-/// Every skipped YAML path, relative to the Python repository's `experiments/`, with its reason.
-fn skipped_configs(catalogue: &Table) -> Result<Vec<(&str, &str)>, &'static str> {
-  let skipped = catalogue["skipped"].as_table().ok_or("skipped must be a table")?;
-  let mut paths = Vec::new();
-  for (reason, files) in skipped {
-    let files = files.as_array().ok_or("each skip reason lists its YAML paths")?;
-    assert!(!files.is_empty(), "skip reason `{reason}` lists no config");
-    for file in files {
-      paths.push((reason.as_str(), file.as_str().ok_or("skipped paths are strings")?));
-    }
-  }
-
-  Ok(paths)
-}
-
-/// The Python checkout, as the CLI finds it: `ZTE_PYTHON_ROOT`, else a `zte` directory beside this checkout.
-fn python_checkout() -> Option<std::path::PathBuf> {
-  let root = std::env::var_os("ZTE_PYTHON_ROOT").map_or_else(
-    || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../zte"),
-    std::path::PathBuf::from,
-  );
-
-  root.join("experiments").is_dir().then_some(root)
-}
-
-/// Every `*.yaml` under `dir`, as `/`-joined paths relative to `base`.
-fn yaml_files(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) -> std::io::Result<()> {
-  for entry in std::fs::read_dir(dir)? {
-    let path = entry?.path();
-    if path.is_dir() {
-      yaml_files(base, &path, out)?;
-    } else if path.extension().is_some_and(|ext| ext == "yaml") {
-      let relative = path.strip_prefix(base).map_err(std::io::Error::other)?;
-      let parts: Vec<String> = relative
-        .iter()
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect();
-      out.push(parts.join("/"));
-    }
-  }
-
-  Ok(())
-}
-
-#[test]
-fn legacy_and_skipped_configs_account_for_every_python_config() -> TestResult {
-  let catalogue = catalogue()?;
-  let legacy = legacy_configs(&catalogue)?;
-  let skipped = skipped_configs(&catalogue)?;
-
-  let carried: HashSet<&str> = legacy.iter().copied().collect();
-  assert_eq!(
-    carried.len(),
-    legacy.len(),
-    "a config is carried by one experiment only"
-  );
-  assert_eq!(carried.len(), 15, "15 of Python's configs are carried forward");
-
-  let mut every: HashSet<&str> = carried.clone();
-  for (reason, path) in &skipped {
+  if let Some(default) = catalogue.get("default_objective").and_then(Value::as_table) {
+    let objective = text(default, "name").ok_or("the default objective has a name")?;
     assert!(
-      every.insert(path),
-      "{path} ({reason}) is listed twice, or both carried and skipped"
+      !names.contains(objective),
+      "`{objective}` is the default objective, not an experiment"
     );
   }
-  let total = catalogue["python_configs"]
-    .as_integer()
-    .ok_or("python_configs must be an integer")?;
-  assert_eq!(total, 81);
-  assert_eq!(
-    i64::try_from(every.len())?,
-    total,
-    "carried plus skipped must be every config"
-  );
-
-  // Checked against the real files whenever the Python checkout is present (CI has none).
-  if let Some(root) = python_checkout() {
-    let experiments = root.join("experiments");
-    let mut found = Vec::new();
-    yaml_files(&experiments, &experiments, &mut found)?;
-    let found: HashSet<&str> = found.iter().map(String::as_str).collect();
-
-    let missing: Vec<&&str> = found.difference(&every).collect();
-    let stale: Vec<&&str> = every.difference(&found).collect();
-    assert!(
-      missing.is_empty(),
-      "Python configs neither carried nor skipped: {missing:?}"
-    );
-    assert!(
-      stale.is_empty(),
-      "catalogue names configs the Python checkout lacks: {stale:?}"
-    );
-  }
-  Ok(())
-}
-
-#[test]
-fn the_baseline_is_berger_token_with_its_failed_verdict() -> TestResult {
-  let catalogue = catalogue()?;
-  let experiments = experiments(&catalogue)?;
-
-  let baselines: Vec<&Table> = experiments
-    .iter()
-    .filter_map(Value::as_table)
-    .filter(|e| text(e, "role") == Some("baseline"))
-    .collect();
-  assert_eq!(baselines.len(), 1, "exactly one baseline");
-  let baseline = baselines[0];
-  assert_eq!(text(baseline, "name"), Some("berger-token"));
-
-  // The leak-free full-gallery verdict is quoted as printed, even though it fails.
-  assert!(
-    evidence(baseline).any(
-      |record| record.get("test_selected").and_then(Value::as_bool) == Some(false)
-        && text(record, "gallery") == Some("full")
-        && text(record, "floor_verdict") == Some("NO -- below a brain-free floor")
-    ),
-    "berger-token must carry its leak-free 'below a brain-free floor' verdict"
-  );
   Ok(())
 }
 
 #[test]
 fn every_number_carries_a_source_and_its_basis() -> TestResult {
   let catalogue = catalogue()?;
-  let sources = catalogue["sources"].as_table().ok_or("sources must be a table")?;
+  let empty = Table::new();
+  let sources = catalogue.get("sources").and_then(Value::as_table).unwrap_or(&empty);
 
   for (key, source) in sources {
     let source = source.as_table().ok_or("each source is a table")?;
@@ -249,12 +143,10 @@ fn every_number_carries_a_source_and_its_basis() -> TestResult {
     );
   }
 
-  let mut records = 0;
-  for experiment in experiments(&catalogue)?.iter().filter_map(Value::as_table) {
+  for experiment in experiments(&catalogue) {
     let name = text(experiment, "name").unwrap_or("?");
 
     for record in evidence(experiment) {
-      records += 1;
       let metric = text(record, "metric").unwrap_or("?");
       let at = format!("{name}: {metric}");
 
@@ -312,15 +204,6 @@ fn every_number_carries_a_source_and_its_basis() -> TestResult {
             "{at}: retrieval numbers carry `{field}` or name it in `unrecorded`"
           );
         }
-
-        // Python scores a held-out reading against every other reader's readings, so its positives are the
-        // ~11 cross-subject readings of the sentence: a single positive would misstate the basis.
-        if let Some(positives) = number(record, "positives") {
-          assert!(
-            positives > 1.0,
-            "{at}: Python's cross-subject galleries hold more than one positive"
-          );
-        }
       }
 
       if record.get("verified").and_then(Value::as_bool) == Some(false) {
@@ -331,7 +214,6 @@ fn every_number_carries_a_source_and_its_basis() -> TestResult {
       }
     }
   }
-  assert!(records > 0, "the catalogue carries evidence");
   Ok(())
 }
 
@@ -339,7 +221,7 @@ fn every_number_carries_a_source_and_its_basis() -> TestResult {
 fn hit_rates_and_chance_agree_with_their_counts() -> TestResult {
   let catalogue = catalogue()?;
 
-  for experiment in experiments(&catalogue)?.iter().filter_map(Value::as_table) {
+  for experiment in experiments(&catalogue) {
     let name = text(experiment, "name").unwrap_or("?");
 
     for record in evidence(experiment) {
@@ -372,6 +254,128 @@ fn hit_rates_and_chance_agree_with_their_counts() -> TestResult {
         assert!(
           (chance - positives / size).abs() < 5e-5,
           "{name}: {metric}: chance {chance} != {positives}/{size}"
+        );
+      }
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn requirements_protocols_and_datasets_name_things_that_exist() -> TestResult {
+  let catalogue = catalogue()?;
+  let registry = registry()?;
+  let datasets: HashSet<&str> = registry["dataset"]
+    .as_array()
+    .ok_or("the registry lists datasets")?
+    .iter()
+    .filter_map(|d| d["id"].as_str())
+    .collect();
+  let mut names = HashSet::new();
+  for protocol in tables(&catalogue, "protocol") {
+    let name = text(protocol, "name").ok_or("every protocol has a name")?;
+    assert!(names.insert(name), "protocol {name} is listed twice");
+    assert!(
+      matches!(text(protocol, "scope"), Some("within" | "across")),
+      "{name}: scope"
+    );
+    assert!(text(protocol, "description").is_some(), "{name}: description");
+    assert!(
+      protocol
+        .get("min_subjects")
+        .and_then(Value::as_integer)
+        .is_some_and(|n| n >= 1)
+    );
+    for requirement in strings(protocol, "requires") {
+      for option in requirement.split('|') {
+        assert!(
+          Capability::from_name(option).is_some(),
+          "{name}: unknown capability {option}"
+        );
+      }
+    }
+  }
+
+  for experiment in experiments(&catalogue) {
+    let name = text(experiment, "name").ok_or("every experiment has a name")?;
+    let requires = strings(experiment, "requires");
+    assert!(!requires.is_empty(), "{name}: requires names at least one capability");
+    for requirement in requires {
+      for option in requirement.split('|') {
+        assert!(
+          Capability::from_name(option).is_some(),
+          "{name}: unknown capability {option}"
+        );
+      }
+    }
+    let used = strings(experiment, "protocols");
+    assert!(!used.is_empty(), "{name}: scored under at least one protocol");
+    for protocol in used {
+      assert!(names.contains(protocol), "{name}: unknown protocol {protocol}");
+    }
+    let scheduled = strings(experiment, "datasets");
+    assert!(!scheduled.is_empty(), "{name}: scheduled on at least one dataset");
+    for dataset in &scheduled {
+      assert!(
+        datasets.contains(dataset),
+        "{name}: dataset {dataset} is not in datasets/registry.toml"
+      );
+    }
+    for record in evidence(experiment) {
+      let dataset =
+        text(record, "dataset").ok_or_else(|| format!("{name}: every evidence record names its dataset"))?;
+      assert!(
+        datasets.contains(dataset),
+        "{name}: evidence on unregistered dataset {dataset}"
+      );
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn every_scheduled_experiment_fits_its_datasets_and_protocols() -> TestResult {
+  let catalogue = catalogue()?;
+  let registry = registry()?;
+  let protocols: HashMap<&str, &Table> = tables(&catalogue, "protocol")
+    .into_iter()
+    .filter_map(|p| Some((text(p, "name")?, p)))
+    .collect();
+  let datasets: HashMap<&str, &Table> = registry["dataset"]
+    .as_array()
+    .ok_or("the registry lists datasets")?
+    .iter()
+    .filter_map(Value::as_table)
+    .filter_map(|d| Some((text(d, "id")?, d)))
+    .collect();
+
+  for experiment in experiments(&catalogue) {
+    let name = text(experiment, "name").unwrap_or("?");
+    let scheduled = strings(experiment, "datasets");
+    for protocol in strings(experiment, "protocols") {
+      let protocol = protocols[protocol];
+      let across = text(protocol, "scope") == Some("across");
+      assert!(
+        !across || scheduled.len() >= 2,
+        "{name}: an across-dataset protocol needs at least two datasets"
+      );
+      for dataset in &scheduled {
+        let card = datasets[dataset];
+        let capabilities: HashSet<&str> = strings(card, "capabilities").into_iter().collect();
+        for requirement in strings(experiment, "requires")
+          .into_iter()
+          .chain(strings(protocol, "requires"))
+        {
+          assert!(
+            satisfies(&capabilities, requirement)?,
+            "{name} on {dataset}: the registry's capabilities lack {requirement}"
+          );
+        }
+        let subjects = card.get("subjects").and_then(Value::as_integer).unwrap_or(0);
+        let needed = protocol.get("min_subjects").and_then(Value::as_integer).unwrap_or(1);
+        assert!(
+          subjects >= needed,
+          "{name} on {dataset}: {subjects} subjects, the protocol needs {needed}"
         );
       }
     }

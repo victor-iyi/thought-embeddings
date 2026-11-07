@@ -1,18 +1,21 @@
 [package]
-name = "zte-cli"
-description = "The zte-rs command: one binary, nine subcommands."
+name = "the-cli"
+description = "The thought-embeddings command: one binary, nine subcommands."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+# The facade crate is also `the`, and both would document to target/doc/the; the facade's API page is the one to keep
+# (the binary's private items are held to their docs by clippy instead).
 [[bin]]
-name = "zte-rs"
+name = "the"
 path = "src/main.rs"
+doc = false
 
 [dependencies]
-zte.workspace = true
+the.workspace = true
 anstream.workspace = true
 anstyle.workspace = true
 blake3.workspace = true
@@ -28,4 +31,5 @@ tracing.workspace = true
 workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 toml.workspace = true

@@ -1,116 +1,173 @@
-# zte (Python)
+# thought_embeddings (Python)
 
-The Python API of [zte-rs](../../README.md). The Rust crates do the work; this package is a thin, typed layer over
-them, so the Python API and the `zte-rs` command line never diverge.
+The Python API of [thought-embeddings](../../README.md): a thin, typed layer over the Rust crates, so Python and the
+`the` command line never diverge.
 
 ```sh
-uv sync          # builds the extension with maturin (Python 3.14+)
+uv sync                    # builds the Rust extension with maturin (Python 3.14+)
 uv run python -m pytest
 ```
 
-The distribution is `zte-rs`, the import name is `zte`, and it depends on NumPy. It is organised by area, one
-subpackage per Rust crate that has a Python face:
+| Distribution         | Import                              | Depends on |
+| -------------------- | ----------------------------------- | ---------- |
+| `thought-embeddings` | `thought_embeddings`, or `the`      | NumPy      |
 
-| Import       | What it holds                                                                                             |
-| ------------ | --------------------------------------------------------------------------------------------------------- |
-| `zte`        | `init_logging`, `crates`, `__version__`, and the store's names re-exported (`from zte import Store`)      |
-| `zte.store`  | `Store`, `StoreError`, `StoreStatus`: the content-addressed store                                         |
-| `zte.ingest` | `parse`, `corpus`, `probe`, `CorpusIndex`, `IngestedFile`, `IngestError`: the ZuCo corpus as NumPy arrays |
+`import the` gives the very same package, and `the.<module>` is the same module object, so `the.StoreError` catches
+what `thought_embeddings` raises.
 
-Later phases add `zte.data`, `zte.verdict` and so on in the same way.
+> [!WARNING]
+> An unrelated PyPI project also installs a top-level `the`. If both are in one environment, write
+> `import thought_embeddings as the`.
+
+```mermaid
+flowchart LR
+  py["thought_embeddings<br/>(pure Python, typed)"] --> native["_native<br/>(PyO3 extension)"]
+  native --> rust["the-store · the-ingest · the-ir · the-data"]
+  rust --> store[("res/store")]
+  store -. "NPY, memory-mapped" .-> py
+```
+
+Arrays come back as read-only memory maps of store files: no copy and no Rust in the read path.
+
+## Modules
+
+| Import                      | Holds                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `thought_embeddings`        | `init_logging`, `crates`, `__version__`, and the store's names                |
+| `thought_embeddings.store`  | `Store`, `StoreError`, `StoreStatus`                                          |
+| `thought_embeddings.ingest` | `fetch`, `build`, `verify`, `source` (`SourceIndex`, `Unit`), `probe`, `DATASETS`, `IngestError` |
+| `thought_embeddings.ir`     | `dataset`, `Dataset`, `Recording`, `content_id`, `IrError`                    |
+| `thought_embeddings.data`   | one module per dataset's native artifacts: `zuco1` (`parse`, `corpus`, `Corpus`, `L2File`) |
+
+Later phases add `verdict` and the rest the same way.
 
 ## The store
 
 ```python
 import tempfile
 
-from zte import Store, StoreError, crates
+from the import Store, crates
 
-store = Store(tempfile.mkdtemp())  # a scratch store; Store() opens the real one
-key, outcome = store.put_bytes('demo.note', 'note.txt', b'hello')  # 'created' the first time, then 'hit'
+store = Store(tempfile.mkdtemp())  # scratch store; Store() opens the real one
+key, outcome = store.put_bytes('demo.note', 'note.txt', b'hello')  # 'created', then 'hit'
 print(store.status())
-print(crates())  # where every crate stands against the implementation plan
+print(crates())  # where every crate stands
 ```
 
-`zte.Store()` with no root opens the store `zte-rs` uses, from any folder: `$ZTE_STORE` (absolute), else
-`res/store` in the enclosing checkout, else `zte-rs/store` in the user's data directory. A remote tier is always
-passed explicitly. Besides `put_bytes`, `path`, `verify`, `pin` and `keys`, a store offers `fingerprint(path)` (a
-source file's BLAKE3, cached until the file changes), `group_hash(key, prefix)` (the early-cutoff key of one group of
-an artifact's files) and `sweep_staging()`. Store failures raise `StoreError`.
+`Store()` resolves its root like the CLI: `$THE_STORE` -> `res/store` in the enclosing checkout -> the user's data
+directory. A remote tier is always passed explicitly. Also: `path`, `verify`, `pin`, `keys`, `fingerprint(path)`,
+`group_hash(key, prefix)`, `sweep_staging()`.
 
-## The corpus
+## Datasets in THE-IR
 
 ```python
-import zte
-from zte.ingest import parse
+import the
+from the import ir
 
-index = parse(zte.Store())  # res/data/zuco, each file once, ever; a rerun is all hits
-file = index.file('ZAB', 'NR')
-eeg = file.eeg()  # (rows, 105) float32, a read-only numpy.memmap: no copy, no Rust in the way
-sentence = file.sentence_eeg(0)  # a view into eeg
-segment = file.segment_eeg(12)  # one fixation's (T, 105) EEG, or None when it has none
+store = the.Store()
+zuco = the.ingest.build(store, 'zuco1')  # parse, lower, index, pin; fetch=True downloads first
+print(sorted(zuco.capabilities))
+print(zuco.missing(['neural.word_onset|neural.fixation']))  # what an experiment needs and this lacks
+
+for event, samples in zuco.recording(0).epochs('fixation', 'eeg'):
+    ...  # (rows, channels) float32 views into the store
+
+texts = zuco.texts()  # content id -> (level, text)
+assert ir.dataset(store, 'zuco1') == zuco  # read back without building
 ```
 
-`parse` runs the Rust pipeline on a worker thread and waits for it, so Ctrl-C works: the parse is cancelled, files in
-flight leave nothing behind, finished files stay in the store and a rerun parses only the rest; a second Ctrl-C stops
-waiting for the files in flight. `corpus` defaults to
-`$ZTE_CORPUS`, else `res/data/zuco` in the checkout. `zte.ingest.corpus(store)` reads the pinned index without parsing, and `probe(path)` dumps any MAT
-file's schema as a dict.
+Every table is an NPY file (`events()`, `extents()`, `spans(stream)`, `part(stream, k)`, `features()`, ...), mapped
+read-only and checked by Rust on open. Codes index `EVENT_KINDS`, `LEVELS`, `TIMINGS`, `ROLES`.
 
-Every L2 column is an NPY file, so each reader is `numpy.load(path, mmap_mode='r')` and a slice of it. A fixation
-segment is a view into the sentence buffer that holds its rows (`'slice'`) or into `eeg_own()` (`'own'`); a
-`'prefix_slice'` ends one buffer and continues in `eeg_own()`, so `segment_eeg` concatenates it into a new array, the
-one reader that copies.
+| Mistake                         | Raises       |
+| ------------------------------- | ------------ |
+| unknown stream                  | `KeyError`   |
+| unknown event kind              | `ValueError` |
+| artifact fails its checks       | `IrError`    |
 
-NumPy is imported by the first array reader, not by `import zte`, so store-only scripts start without it.
+## The engine
+
+| Call                   | Does                                                                   |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `fetch(store, id)`     | download published files: parallel, resumable, SHA-256 checked         |
+| `build(store, id)`     | parse and lower once; a rerun is all hits                              |
+| `verify(store, id)`    | native parse vs an independent reader's digests                        |
+| `source(store, id)`    | the source index: one `Unit` per recording, with hashes and parity     |
+| `probe(path)`          | any MAT file's schema, as a dict                                       |
+
+Each call runs on a Rust worker thread, so **Ctrl-C works**: units in flight leave nothing behind, finished units
+stay, and a rerun does only the rest. The source folder defaults to `$THE_DATA/<id>`, else `res/data/<id>`.
+
+## ZuCo 1.0's native parse
+
+```python
+import the
+from the.data import zuco1
+
+corpus = zuco1.parse(the.Store())  # built once, ever
+file = corpus.file('ZAB', 'NR')
+eeg = file.eeg()  # (rows, 105) float32 numpy.memmap
+sentence = file.sentence_eeg(0)  # a view into eeg
+segment = file.segment_eeg(12)  # one fixation's (T, 105) EEG, or None
+```
+
+`zuco1.corpus(store)` reads without building. NumPy is imported by the first array reader, not by
+`import thought_embeddings`, so store-only scripts start without it.
 
 ## Logging
 
 ```python
 import logging
 
-import zte
+import the
 
 logging.basicConfig(level=logging.INFO)
-zte.init_logging()  # Rust events at INFO (the default) and above reach the logger `zte` (zte.ingest.pipeline, ...)
+the.init_logging()  # Rust events -> logger `thought_embeddings.*`
 ```
 
-Events are coarse (one per file or stage, never per sample) and carry their fields as `record.zte_fields`. A
-dependency's warnings go to its own logger (`hyper.client`, say), never under `zte`. With
-`init_logging(forward=False)` they are printed to stderr instead, with progress bars when stderr is a terminal.
-`$ZTE_LOG` overrides the level with `tracing` filter directives. A second call changes nothing.
+Events are coarse (one per file or stage) and carry their fields as `record.the_fields`. `init_logging(forward=False)`
+prints to stderr instead, with progress bars on a terminal. `$THE_LOG` takes `tracing` filter directives.
 
-[`examples/`](examples/README.md) has runnable walkthroughs of the store, the remote tier, pins and errors, and the
-corpus. Calls that touch the disk release the interpreter, and the module is marked safe for free-threaded Python.
+Disk-bound calls release the GIL, and the module is marked safe for free-threaded Python.
 
-## Layout and stubs
+## Examples
+
+[`examples/`](examples/README.md): the store, the remote tier, pins and errors, ZuCo's native parse, any dataset as
+THE-IR.
+
+## Layout
 
 ```text
-src/lib.rs                  the extension module `zte.zte` and its submodules `store` and `ingest` (PyO3)
-src/{store,ingest,logging}.rs  what each exports
-python/zte/__init__.py      the package: re-exports the root and the store
-python/zte/store/           the `zte.store` subpackage
-python/zte/ingest/          the `zte.ingest` subpackage: typed index and NumPy readers, in Python
-python/zte/zte/*.pyi        stubs of the native module: generated, never edited by hand
-tests/fixtures/zuco/        a two-file synthetic corpus (12 KB) from `cargo run -p zte-ingest --example zuco_fixture`
-tools/stub-gen              writes the stubs from the built extension
+src/                         the PyO3 extension `thought_embeddings._native`
+  lib.rs                     module and submodules: store, ingest, ir, zuco1
+  {store,ingest,ir,logging}.rs   what each exports; convert.rs: Rust -> Python values
+python/thought_embeddings/   the package: store/, ingest/, ir/, data/
+  _native/*.pyi              generated stubs, never edited by hand
+python/the/                  `import the`: alias shim + typing shells
+tests/fixtures/zuco/         a two-file synthetic corpus (12 KB)
+tests/fixtures/zuco-parity/  the independent reader's digests of it
+tools/stub-gen               writes the stubs
 ```
 
-PyO3's `experimental-inspect` feature records every class, function, signature and docstring in the built library, and
-`tools/stub-gen` reads them back (with `pyo3-introspection`) into the stub-only package `python/zte/zte/`, formatted by
-ruff; type checkers read it, while Python, finding no `__init__.py` there, imports the compiled module. The pure-Python
-subpackages carry their own inline annotations (and `py.typed`). Types and docs therefore live once, in the Rust source
-or the Python source. After changing the Rust API, regenerate and commit the stubs:
+## Stubs
+
+Types and docs live once, in the Rust or Python source. The `.pyi` stubs are generated:
+
+```mermaid
+flowchart LR
+  rs["Rust doc comments<br/>+ signatures"] --> so["built extension<br/>(experimental-inspect)"]
+  so --> gen["tools/stub-gen<br/>(pyo3-introspection)"] --> pyi["_native/*.pyi<br/>ruff-formatted"]
+```
 
 ```sh
-uv run cargo run -p zte-stub-gen            # rewrite python/zte/zte/*.pyi (and remove stubs of modules now gone)
-uv run cargo run -p zte-stub-gen -- --check # what scripts/check.sh runs: fail if a stub is stale
+uv run cargo run -p the-stub-gen             # rewrite the stubs after changing the Rust API
+uv run cargo run -p the-stub-gen -- --check  # what scripts/check.sh runs: fail if stale
 ```
 
-stub-gen reads the extension `uv` installed in `python/zte/` (`uv run` rebuilds it first when a Rust source changed),
-or one given with `--library <path>`, and builds `zte-py` itself only when neither exists.
+Rules that tests enforce:
 
-A new native export must be re-exported by its subpackage too (`tests/test_package.py` checks this). A Python type
-PyO3 cannot infer goes in the signature as text, for example
-`#[pyo3(signature = (key) -> "typing.Literal['hashed', 'stamped']")]`. Docstrings, in Rust and Python alike, follow the
-Google style: a summary, then `Args`, `Returns`, `Raises` and `Example`.
+- A new native export is re-exported by its subpackage (`tests/test_package.py`).
+- A type PyO3 cannot infer goes in the signature as text:
+  `#[pyo3(signature = (key) -> "typing.Literal['hashed', 'stamped']")]`.
+- Docstrings are Google style; every `>>>` example runs against the fixture corpus (`tests/test_docstrings.py`),
+  except the few marked `# doctest: +SKIP` that need real data or the network.

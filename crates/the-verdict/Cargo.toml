@@ -1,5 +1,5 @@
 [package]
-name = "zte-verdict"
+name = "the-verdict"
 description = "Evaluation: metrics that carry their basis, brain-free floors and statistics"
 version.workspace = true
 edition.workspace = true
@@ -8,8 +8,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-zte-store.workspace = true
-zte-data.workspace = true
+the-store.workspace = true
+the-data.workspace = true
 
 [lints]
 workspace = true

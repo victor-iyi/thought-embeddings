@@ -1,31 +1,93 @@
-"""Shared fixtures: the tiny ZuCo-shaped corpus committed beside the tests, and the logging bridge."""
+"""Shared fixtures: the tiny ZuCo-shaped corpus, the logging bridge, a network guard."""
 
+import socket
+import threading
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 
 import pytest
 
-import zte
+import thought_embeddings
 
-# Written by `cargo run -p zte-ingest --example zuco_fixture -- bindings/python/tests/fixtures/zuco`; that example's
+# Written by `cargo run -p the-data --example zuco_fixture -- bindings/python/tests/fixtures/zuco`; that example's
 # docstring gives the formula behind every sample, which the tests check value for value.
-CORPUS = Path(__file__).resolve().parent / 'fixtures' / 'zuco'
+CORPUS: Final[Path] = Path(__file__).resolve().parent / 'fixtures' / 'zuco'
+"""The two-file synthetic ZuCo-shaped corpus."""
+
+# Written by the independent scipy reader, `uv run --project tools/parity python -m parity <CORPUS>/*.mat --out <here>`;
+# `tools/parity/tests` checks that it still writes these exact digests, so a verify that passes against them means the
+# Rust parse and the scipy reader agree on every value of the fixture.
+PARITY: Final[Path] = Path(__file__).resolve().parent / 'fixtures' / 'zuco-parity'
+"""The independent scipy reader's reference digests of `CORPUS`."""
+
+
+class RefusingProxy:
+    """A local HTTP proxy that answers every request `403` and records what was asked of it.
+
+    Pointing `ALL_PROXY` and friends at it keeps every test in the package off the network: a fetch fails at its first
+    request, permanently, and the request line shows where it was going.
+    """
+
+    def __init__(self) -> None:
+        """Starts listening on a free local port, serving from a daemon thread."""
+        self.requests: list[str] = []
+        self._server = socket.create_server(('127.0.0.1', 0))
+        self.url = f'http://127.0.0.1:{self._server.getsockname()[1]}'
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        """Answers each connection with `403 Forbidden` until the socket is closed."""
+        while True:
+            try:
+                connection, _ = self._server.accept()
+            except OSError:
+                return
+            with connection:
+                self.requests.append(connection.recv(4096).split(b'\r\n', 1)[0].decode(errors='replace'))
+                connection.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+
+    def close(self) -> None:
+        """Stops accepting connections."""
+        self._server.close()
+
+
+@pytest.fixture(autouse=True)
+def proxy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RefusingProxy]:
+    """Routes every HTTP request through a refusing proxy and points `THE_DATA` at a scratch folder.
+
+    Args:
+        tmp_path (Path): pytest's per-test scratch directory.
+        monkeypatch (pytest.MonkeyPatch): Restores the environment afterwards.
+
+    Yields:
+        RefusingProxy: The proxy, whose `requests` show any attempted download.
+    """
+    refusing = RefusingProxy()
+    for name in ('ALL_PROXY', 'HTTPS_PROXY', 'HTTP_PROXY'):
+        monkeypatch.setenv(name, refusing.url)
+    for name in ('all_proxy', 'https_proxy', 'http_proxy', 'NO_PROXY', 'no_proxy'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('THE_DATA', str(tmp_path / 'data'))
+    yield refusing
+    refusing.close()
 
 
 @pytest.fixture(scope='session')
 def forwarded_logging() -> None:
-    """Installs zte's logging, forwarding Rust events to Python's `logging`, once for the whole test session."""
-    zte.init_logging()
+    """Installs the package's logging, forwarding Rust events to Python's `logging`, once for the whole test session."""
+    thought_embeddings.init_logging()
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> zte.Store:
+def store(tmp_path: Path) -> thought_embeddings.Store:
     """A fresh store in a scratch directory.
 
     Args:
         tmp_path (Path): pytest's per-test scratch directory.
 
     Returns:
-        zte.Store: An empty store.
+        thought_embeddings.Store: An empty store.
 
     """
-    return zte.Store(tmp_path / 'store')
+    return thought_embeddings.Store(tmp_path / 'store')

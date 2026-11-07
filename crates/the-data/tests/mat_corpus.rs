@@ -1,22 +1,22 @@
-//! The reader streams the real ZuCo files: the checkout's `res/data/zuco`, or the folder `ZTE_CORPUS` names.
+//! The reader streams the real ZuCo files: the checkout's `res/data/zuco1`, or the folder `THE_DATA/zuco1` names.
 //!
-//! `cargo test --release -p zte-ingest --test mat_corpus -- --ignored`
+//! `cargo test --release -p the-data --test mat_corpus -- --ignored`
 
 #![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 use std::path::PathBuf;
 
-use zte_ingest::mat::{MatFile, Value};
+use the_ingest::mat::{MatFile, Value};
 
 fn corpus_file(name: &str) -> Option<PathBuf> {
-  let root = zte_ingest::default_corpus().ok()?;
+  let root = the_ingest::default_source("zuco1").ok()?;
   Some(root.join("Matlab files").join(name))
 }
 
 #[test]
-#[ignore = "reads the real corpus: res/data/zuco or ZTE_CORPUS"]
+#[ignore = "reads the real corpus: res/data/zuco1 or THE_DATA/zuco1"]
 fn zab_tsr_holds_407_sentences_that_all_parse() {
-  let path = corpus_file("resultsZAB_TSR.mat").expect("the corpus is at res/data/zuco or ZTE_CORPUS");
+  let path = corpus_file("resultsZAB_TSR.mat").expect("the corpus is at res/data/zuco1 or THE_DATA/zuco1");
   let mut file = MatFile::open(&path).unwrap();
   let reader = file
     .find("sentenceData")

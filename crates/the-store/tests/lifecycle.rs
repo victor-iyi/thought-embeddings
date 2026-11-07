@@ -4,9 +4,9 @@ use std::fs;
 use std::sync::mpsc;
 
 use serde_json::json;
-use zte_store::{
-  BoxError, Cancel, Determinism, DirTier, FileEntry, Key, NpyWriter, Outcome, Recipe, Store, StoreError, Verification,
-  producer,
+use the_store::{
+  BoxError, Cancel, Determinism, DirTier, FileEntry, GcOptions, Key, NpyWriter, Outcome, Recipe, Store, StoreError,
+  Verification, producer,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -187,7 +187,7 @@ fn a_group_hash_follows_the_group_bytes_and_nothing_else() -> TestResult {
     "the prefix is part of the key"
   );
   // A downstream recipe that reads only `index/` is the same computation after the re-parse: early cutoff.
-  let view = |artifact: &zte_store::Artifact| {
+  let view = |artifact: &the_store::Artifact| {
     recipe("view", &json!({})).map(|r| r.input(artifact.manifest.group_hash("index/")))
   };
   assert_eq!(view(&a)?.key(), view(&b)?.key());
@@ -226,9 +226,9 @@ fn a_fingerprint_is_cached_until_the_file_changes() -> TestResult {
   // Local only: not an artifact, never pushed, never collected.
   assert_eq!(store.status()?.artifacts, 0);
   assert_eq!(store.push()?, 0);
-  store.gc(zte_store::GcOptions {
+  store.gc(the_store::GcOptions {
     apply: true,
-    ..zte_store::GcOptions::default()
+    ..the_store::GcOptions::default()
   })?;
   assert_eq!(fs::read_dir(store.root().join("sources"))?.count(), 1);
   Ok(())
@@ -284,12 +284,12 @@ fn os_metadata_files_neither_corrupt_an_artifact_nor_break_pins() -> TestResult 
   assert_eq!(store.status()?.pins, 1);
   // Garbage collection cannot know what a stray entry meant to protect, so it refuses until it is gone.
   assert!(matches!(
-    store.gc(zte_store::GcOptions::default()),
+    store.gc(the_store::GcOptions::default()),
     Err(StoreError::GcRefused(_))
   ));
   fs::remove_file(store.root().join("pins/not-a-key"))?;
   fs::remove_dir(store.root().join("pins/folder"))?;
-  assert_eq!(store.gc(zte_store::GcOptions::default())?.kept, 1);
+  assert_eq!(store.gc(the_store::GcOptions::default())?.kept, 1);
   Ok(())
 }
 
@@ -311,10 +311,10 @@ fn a_pin_that_holds_no_key_stops_gc_rather_than_freeing_what_it_protected() -> T
   assert_eq!(fs::read_to_string(store.root().join("pins/keep"))?, r.key().to_hex());
 
   fs::write(store.root().join("pins/keep"), b"")?;
-  let options = zte_store::GcOptions {
+  let options = the_store::GcOptions {
     apply: true,
     min_age: std::time::Duration::ZERO,
-    ..zte_store::GcOptions::default()
+    ..the_store::GcOptions::default()
   };
   assert!(matches!(store.gc(options), Err(StoreError::GcRefused(_))));
   assert!(
@@ -348,7 +348,7 @@ fn a_torn_manifest_is_reported_by_scan_and_stops_gc() -> TestResult {
   assert_eq!(store.status()?.unreadable, 1);
   assert!(matches!(store.list(), Err(StoreError::Corrupt { .. })));
   assert!(matches!(
-    store.gc(zte_store::GcOptions::default()),
+    store.gc(the_store::GcOptions::default()),
     Err(StoreError::GcRefused(_))
   ));
 
@@ -357,7 +357,7 @@ fn a_torn_manifest_is_reported_by_scan_and_stops_gc() -> TestResult {
     Err(StoreError::Corrupt { .. })
   ));
   assert_eq!(store.status()?.unreadable, 0);
-  assert_eq!(store.gc(zte_store::GcOptions::default())?.spared, 1);
+  assert_eq!(store.gc(the_store::GcOptions::default())?.spared, 1);
   Ok(())
 }
 
@@ -379,7 +379,7 @@ fn a_producer_cannot_publish_a_file_under_an_os_metadata_name() -> TestResult {
     assert!(!store.contains(&r.key()));
   }
   assert!(matches!(
-    zte_store::Manifest::check_path("._notes"),
+    the_store::Manifest::check_path("._notes"),
     Err(StoreError::ReservedPath(_))
   ));
   Ok(())
@@ -395,5 +395,191 @@ fn an_artifacts_npy_file_maps_through_the_artifact() -> TestResult {
   })?;
   assert_eq!(artifact.npy("x.npy")?.as_slice::<u32>()?, [1, 2, 3]);
   assert!(matches!(artifact.npy("../x.npy"), Err(StoreError::InvalidPath(_))));
+  Ok(())
+}
+
+#[test]
+fn a_source_read_once_is_fingerprinted_in_the_same_pass_whatever_the_reader_skips() -> TestResult {
+  use std::io::{Read, Seek, SeekFrom};
+
+  let root = tempfile::tempdir()?;
+  let sources = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let file = sources.path().join("source.bin");
+  let bytes: Vec<u8> = (0..3_000_000_u32).map(|i| (i % 251) as u8).collect();
+  fs::write(&file, &bytes)?;
+  assert_eq!(store.cached_fingerprint(&file)?, None, "never hashed");
+
+  // Read a header, skip ahead, come back and read on: every byte is hashed once, in order, and the gap is filled.
+  let mut reader = store.open_source(&file)?;
+  assert_eq!(reader.len(), 3_000_000);
+  let mut header = [0_u8; 128];
+  reader.read_exact(&mut header)?;
+  reader.seek(SeekFrom::Start(2_000_000))?;
+  let mut tail = [0_u8; 4096];
+  reader.read_exact(&mut tail)?;
+  reader.seek(SeekFrom::Start(0))?;
+  let mut front = vec![0_u8; 1_500_000];
+  reader.read_exact(&mut front)?;
+  let key = reader.finish()?;
+
+  let expected = Key::from(blake3::hash(&bytes));
+  assert_eq!(key, expected);
+  assert_eq!(store.cached_fingerprint(&file)?, Some(expected), "the pass cached it");
+  assert_eq!(store.fingerprint(&file)?, expected);
+
+  // A file that changes while open is refused, never cached under a stale hash.
+  let reader = store.open_source(&file)?;
+  fs::write(&file, b"rewritten")?;
+  assert!(matches!(reader.finish(), Err(StoreError::SourceChanged(_))));
+  Ok(())
+}
+
+#[test]
+fn an_artifact_keyed_after_it_is_produced_is_published_once() -> TestResult {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let produce = |content: &'static str| {
+    move |dir: &std::path::Path| -> Result<(Recipe, Vec<FileEntry>), BoxError> {
+      fs::write(dir.join("value.txt"), content)?;
+      Ok((recipe("late", &json!({ "content": content }))?, Vec::new()))
+    }
+  };
+
+  let (first, outcome) = store.create_keyed_after("late a", Determinism::Exact, produce("a"))?;
+  assert_eq!(outcome, Outcome::Created);
+  assert_eq!(first.key(), recipe("late", &json!({ "content": "a" }))?.key());
+  assert_eq!(fs::read_to_string(first.path("value.txt")?)?, "a");
+
+  // The same recipe again: the published copy wins and the new one is dropped, staging included.
+  let (again, outcome) = store.create_keyed_after("late a", Determinism::Exact, produce("a"))?;
+  assert_eq!((again.key(), outcome), (first.key(), Outcome::Raced));
+  assert_eq!(tmp_entries(&store)?, 0);
+
+  // A failing producer publishes nothing and leaves no staging.
+  let failed = store.create_keyed_after("late b", Determinism::Exact, |_| Err("no".into()));
+  assert!(matches!(failed, Err(StoreError::Producer { .. })));
+  assert_eq!(tmp_entries(&store)?, 0);
+  assert_eq!(store.status()?.artifacts, 1);
+  Ok(())
+}
+
+#[test]
+fn a_sweep_or_gc_while_a_keyed_after_producer_runs_leaves_its_staging_alone() -> TestResult {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  // A clone stands in for a second build (or Python's `Store.sweep_staging`) sweeping the same root.
+  let sweeper = store.clone();
+  let (artifact, outcome) = store.create_keyed_after("swept while producing", Determinism::Exact, |dir| {
+    fs::write(dir.join("a.txt"), "first")?;
+    assert_eq!(sweeper.sweep_staging()?, 0, "a live producer's staging was swept");
+    let report = sweeper.gc(GcOptions {
+      apply: true,
+      staging_older_than: std::time::Duration::ZERO,
+      min_age: std::time::Duration::ZERO,
+    })?;
+    assert_eq!(
+      report.stale_staging, 0,
+      "a live producer's staging was counted as stale"
+    );
+    assert!(dir.is_dir());
+    fs::write(dir.join("b.txt"), "second")?;
+    Ok((recipe("keyed.swept", &json!({}))?, Vec::new()))
+  })?;
+  assert_eq!(outcome, Outcome::Created);
+  let files: Vec<&str> = artifact.manifest.files.iter().map(|file| file.path.as_str()).collect();
+  assert_eq!(files, ["a.txt", "b.txt"]);
+  assert_eq!(
+    tmp_entries(&store)?,
+    0,
+    "the provisional staging is gone once installed"
+  );
+  // With no producer left, the provisional key is free again and its leftovers are swept.
+  fs::create_dir(
+    store
+      .root()
+      .join("tmp")
+      .join(format!("{}-left", Key::from(blake3::hash(b"swept while producing")))),
+  )?;
+  assert_eq!(store.sweep_staging()?, 1);
+  Ok(())
+}
+
+#[test]
+fn keyed_after_producers_with_the_same_hint_run_side_by_side() -> TestResult {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let (to_b, from_a) = mpsc::channel::<()>();
+  let (to_a, from_b) = mpsc::channel::<()>();
+  // Each producer announces itself and waits for the other: if one blocked the other (an exclusive provisional
+  // lock), the wait would time out instead.
+  let run = |send: mpsc::Sender<()>, receive: mpsc::Receiver<()>| {
+    let store = store.clone();
+    move || {
+      store.create_keyed_after("same hint", Determinism::Exact, move |dir| {
+        send.send(())?;
+        receive.recv_timeout(std::time::Duration::from_secs(10))?;
+        fs::write(dir.join("v.txt"), "same")?;
+        Ok((recipe("keyed.parallel", &json!({}))?, Vec::new()))
+      })
+    }
+  };
+  let (a, b) = std::thread::scope(|scope| {
+    let a = scope.spawn(run(to_b, from_b));
+    let b = scope.spawn(run(to_a, from_a));
+    (a.join(), b.join())
+  });
+  let (a, b) = (
+    a.map_err(|_| "producer a panicked")??,
+    b.map_err(|_| "producer b panicked")??,
+  );
+  let mut outcomes = [a.1, b.1];
+  outcomes.sort_by_key(|outcome| *outcome != Outcome::Created);
+  assert_eq!(outcomes, [Outcome::Created, Outcome::Raced]);
+  assert_eq!(a.0.key(), b.0.key());
+  assert_eq!(tmp_entries(&store)?, 0);
+  Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_producer_cannot_publish_a_symbolic_link_or_a_fifo() -> TestResult {
+  type Make = fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>;
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let outside = tempfile::tempdir()?;
+  fs::write(outside.path().join("target.txt"), "outside")?;
+  let link: Make = |dir, outside| std::os::unix::fs::symlink(outside.join("target.txt"), dir.join("sub/link.txt"));
+  let fifo: Make = |dir, _| {
+    let status = std::process::Command::new("mkfifo")
+      .arg(dir.join("sub/pipe"))
+      .status()?;
+    if status.success() {
+      Ok(())
+    } else {
+      Err(std::io::Error::other("mkfifo failed"))
+    }
+  };
+  for (name, make, expected) in [("link", link, "sub/link.txt"), ("fifo", fifo, "sub/pipe")] {
+    let r = recipe("special", &json!({ "kind": name }))?;
+    let result = store.get_or_create(&r, Determinism::Exact, |dir| -> Result<(), BoxError> {
+      fs::create_dir(dir.join("sub"))?;
+      fs::write(dir.join("sub/real.txt"), "real")?;
+      make(dir, outside.path())?;
+      Ok(())
+    });
+    assert!(
+      matches!(&result, Err(StoreError::SpecialFile(path)) if path == expected),
+      "{name}: {result:?}"
+    );
+    assert!(!store.contains(&r.key()), "{name} was published");
+    assert_eq!(tmp_entries(&store)?, 0, "{name} left staging behind");
+  }
+  // Keyed after producing: refused the same way.
+  let result = store.create_keyed_after("special late", Determinism::Exact, |dir| {
+    std::os::unix::fs::symlink(outside.path().join("target.txt"), dir.join("late.txt"))?;
+    Ok((recipe("special.late", &json!({}))?, Vec::new()))
+  });
+  assert!(matches!(result, Err(StoreError::SpecialFile(path)) if path == "late.txt"));
   Ok(())
 }

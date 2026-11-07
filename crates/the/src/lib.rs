@@ -1,34 +1,65 @@
-//! # zte
+//! # thought-embeddings
 //!
-//! The Rust API of zte-rs in one dependency: each crate is re-exported under a short module name, and [`CRATES`]
-//! lists where every crate stands against the implementation plan. The `zte-rs` binary and the Python package both
+//! The Rust API of thought-embeddings in one dependency: each crate is re-exported under a short module name, and [`CRATES`]
+//! lists where every crate stands against the implementation plan. The `the` binary and the Python package both
 //! read the list from here, so adding a crate means adding it once.
 //!
 //! [`telemetry`] installs the one `tracing` subscriber every host shares.
 //!
+//! | Module | Crate | What it holds |
+//! |---|---|---|
+//! | [`store`] | `the-store` | the content-addressed store: artifacts, recipes, pins, tiers, gc |
+//! | [`ir`] | `the-ir` | THE-IR, the dataset-agnostic intermediate representation |
+//! | [`adapter`] | `the-adapter` | the adapter contract and the native readers (MAT v5) |
+//! | [`ingest`] | `the-ingest` | the engine: fetch, build, verify, and the pinned indexes |
+//! | [`data`] | `the-data` | the dataset adapters and the dataset registry |
+//! | [`verdict`] | `the-verdict` | metrics with their basis, floors, statistics |
+//! | [`kernels`] | `the-kernels` | custom compute kernels |
+//! | [`nn`] | `the-nn` | the models |
+//! | [`train`] | `the-train` | training and the run matrix |
+//! | [`scribe`] | `the-scribe` | the decoder |
+//! | [`lens`] | `the-lens` | read-outs for one reading |
+//!
+//! # Examples
+//!
+//! Which crates are built, and a store opened through the facade:
+//!
 //! ```
-//! assert!(zte::CRATES.iter().any(|c| c.name == "zte-store" && c.built));
+//! use the::store::Store;
+//!
+//! let built: Vec<&str> = the::CRATES.iter().filter(|c| c.built).map(|c| c.name).collect();
+//! assert!(built.contains(&"the-store"));
+//!
+//! let dir = tempfile::tempdir()?;
+//! let store = Store::open(dir.path())?;
+//! assert_eq!(store.status()?.artifacts, 0);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 pub mod telemetry;
 
-pub use zte_store::CrateStatus;
+pub use the_store::CrateStatus;
 pub use {
-  zte_data as data, zte_ingest as ingest, zte_kernels as kernels, zte_lens as lens, zte_nn as nn, zte_scribe as scribe,
-  zte_store as store, zte_train as train, zte_verdict as verdict,
+  the_adapter as adapter, the_data as data, the_ingest as ingest, the_ir as ir, the_kernels as kernels,
+  the_lens as lens, the_nn as nn, the_scribe as scribe, the_store as store, the_train as train, the_verdict as verdict,
 };
 
-/// Every library crate in the workspace, in phase order.
-pub const CRATES: [CrateStatus; 9] = [
-  zte_store::STATUS,
-  zte_ingest::STATUS,
-  zte_data::STATUS,
-  zte_verdict::STATUS,
-  zte_kernels::STATUS,
-  zte_nn::STATUS,
-  zte_train::STATUS,
-  zte_scribe::STATUS,
-  zte_lens::STATUS,
+/// Every library crate in the workspace, in phase order, each listed once.
+///
+/// The `the bench` table and the Python package's `crates()` read this list, so a new crate is added here and nowhere
+/// else.
+pub const CRATES: [CrateStatus; 11] = [
+  the_store::STATUS,
+  the_ir::STATUS,
+  the_adapter::STATUS,
+  the_ingest::STATUS,
+  the_data::STATUS,
+  the_verdict::STATUS,
+  the_kernels::STATUS,
+  the_nn::STATUS,
+  the_train::STATUS,
+  the_scribe::STATUS,
+  the_lens::STATUS,
 ];
 
 #[cfg(test)]

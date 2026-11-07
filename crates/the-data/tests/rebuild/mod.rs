@@ -5,9 +5,9 @@
 use std::fs;
 use std::path::Path;
 
-use zte_ingest::mat::{ArrayClass, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
-use zte_ingest::zuco::L2File;
-use zte_ingest::zuco::layout::{self, NO_REF, Source, kind, node, segment, sentence};
+use the_data::zuco1::L2File;
+use the_data::zuco1::layout::{self, NO_REF, SegmentKind, Source, kind, node, segment, sentence};
+use the_ingest::mat::{ArrayClass, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
 
 // Rebuilds the value tree from an L2 artifact's tables alone: the inverse of the writer, column by column.
 struct Rebuild<'a> {
@@ -59,24 +59,37 @@ impl Rebuild<'_> {
       }
       Source::Segment => {
         let s = &self.l2.segments().unwrap()[reference];
-        let mut bytes = Vec::new();
-        if count(s, segment::ROWS_IN) > 0 {
-          bytes.extend(
+        let (rows_in, own_rows) = (count(s, segment::ROWS_IN), count(s, segment::OWN_ROWS));
+        match SegmentKind::from_code(s[segment::KIND]).unwrap() {
+          SegmentKind::Slice => {
+            assert_eq!(own_rows, 0, "a slice has no rows of its own");
+            self.l2.eeg_bytes(count(s, segment::START), rows_in).unwrap().to_vec()
+          }
+          SegmentKind::Own => {
+            assert_eq!((rows_in, s[segment::PREFIX_START]), (0, layout::NONE));
             self
               .l2
-              .eeg_bytes(count(s, segment::START), count(s, segment::ROWS_IN))
-              .unwrap(),
-          );
-        }
-        if count(s, segment::OWN_ROWS) > 0 {
-          bytes.extend(
-            self
+              .eeg_own_bytes(count(s, segment::OWN_START), own_rows)
+              .unwrap()
+              .to_vec()
+          }
+          SegmentKind::PrefixSlice => {
+            assert!(rows_in > 0 && own_rows > 0, "a prefix slice has a head and a tail");
+            assert_eq!(
+              s[segment::OWN_START],
+              layout::NONE,
+              "a prefix slice has nothing in eeg_own"
+            );
+            let whole = self
               .l2
-              .eeg_own_bytes(count(s, segment::OWN_START), count(s, segment::OWN_ROWS))
-              .unwrap(),
-          );
+              .eeg_prefix_bytes(count(s, segment::PREFIX_START), rows_in + own_rows)
+              .unwrap();
+            let head = self.l2.eeg_bytes(count(s, segment::START), rows_in).unwrap();
+            assert_eq!(&whole[..head.len()], head, "the stored head repeats the buffer's end");
+            whole.to_vec()
+          }
+          kind => panic!("segment {reference} of kind {kind:?} holds no samples"),
         }
-        bytes
       }
       Source::Et => {
         let s = &self.l2.segments().unwrap()[reference];

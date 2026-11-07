@@ -8,8 +8,8 @@ mod strategies;
 use common::{open, round_trip};
 use proptest::prelude::*;
 use strategies::value;
-use zte_ingest::mat::testing::{WriteOptions, write_mat};
-use zte_ingest::mat::{ByteOrder, Value};
+use the_adapter::mat::testing::{WriteOptions, write_mat};
+use the_adapter::mat::{ByteOrder, Value};
 
 fn layout() -> impl Strategy<Value = WriteOptions> {
   (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(big, compress, small_elements)| WriteOptions {

@@ -1,6 +1,6 @@
 [package]
-name = "zte-data"
-description = "Views over the canonical store: epochs, masks, splits, fits and packed batches"
+name = "the-data"
+description = "One adapter per dataset (ZuCo 1.0 first) for the `the-ingest` engine, the dataset registry, and views over THE-IR"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,22 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-zte-store.workspace = true
+blake3.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+the-adapter.workspace = true
+the-ir.workspace = true
+the-store.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+# The adapter's tests run it on the engine, over synthetic sources built with the MAT test writer.
+the-ingest = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

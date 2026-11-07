@@ -1,12 +1,12 @@
-"""Parse a ZuCo corpus into the store once, then read its EEG back as NumPy arrays without copying.
+"""Build ZuCo 1.0 into the store once, then read its L2 EEG back as NumPy arrays without copying.
 
-By default it parses the two-file synthetic corpus the tests use, into a scratch store, so it runs anywhere in a
-second. Point it at the real extract to parse that instead (about a minute, once; later runs are store hits):
+By default it builds the two-file synthetic corpus the tests use, into a scratch store, so it runs anywhere in a
+second. Point it at the real extract to build that instead (about a minute, once; later runs are store hits):
 
     uv run python examples/ingest_corpus.py
-    uv run python examples/ingest_corpus.py --corpus "$ZTE_CORPUS" --root /path/to/store
+    uv run python examples/ingest_corpus.py --corpus "$THE_DATA/zuco1" --root /path/to/store
 
-Press Ctrl-C during a long parse: it stops within a sentence, keeps the files that finished, and a rerun parses only
+Press Ctrl-C during a long build: it stops within a sentence, keeps the files that finished, and a rerun parses only
 the rest.
 
 """
@@ -17,10 +17,11 @@ import tempfile
 from pathlib import Path
 from typing import Final
 
-import zte
-from zte.ingest import parse
+import the
+from the.data.zuco1 import parse
 
 FIXTURE: Final[Path] = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'zuco'
+"""The two-file synthetic ZuCo-shaped corpus the tests use."""
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -38,7 +39,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def run(root: Path, corpus: Path, jobs: int) -> None:
-    """Parses the corpus twice (the second time is all store hits) and reads one file's arrays.
+    """Builds the corpus twice (the second time is all store hits) and reads one file's arrays.
 
     Args:
         root (Path): The store directory; created if it does not exist.
@@ -46,10 +47,10 @@ def run(root: Path, corpus: Path, jobs: int) -> None:
         jobs (int): Files parsed at once.
 
     """
-    store = zte.Store(root)
+    store = the.Store(root)
     index = parse(store, corpus, jobs=jobs)
     again = parse(store, corpus, jobs=jobs)
-    print(f'parsed:        {len(index)} files, index {index.key[:16]}... (rerun gives the same: {again == index})')
+    print(f'built:         {len(index)} files, index {index.key[:16]}... (rerun gives the same: {again == index})')
 
     for file in index:
         print(
@@ -62,7 +63,7 @@ def run(root: Path, corpus: Path, jobs: int) -> None:
     print(f'eeg():         {type(eeg).__name__} {eeg.shape} {eeg.dtype}, writeable: {eeg.flags.writeable}')
     print(f'sentence 0:    {file.sentence_eeg(0).shape}')
 
-    # Each fixation slot resolves to its rows wherever they are stored; only a prefix slice is copied.
+    # Each fixation slot resolves to its rows wherever they are stored, always as a view: nothing is copied.
     for slot in range(min(file.segments.slots, 4)):
         segment = file.segment_eeg(slot)
         shape = None if segment is None else segment.shape
@@ -73,7 +74,7 @@ def main() -> None:
     """Forwards the Rust crates' progress to `logging`, then runs on `--root` or a scratch store."""
     args = parse_arguments()
     logging.basicConfig(level=logging.INFO, format='%(name)s: %(message)s')
-    zte.init_logging()
+    the.init_logging()
     with tempfile.TemporaryDirectory() as scratch:
         run(args.root or Path(scratch) / 'store', args.corpus, args.jobs)
 

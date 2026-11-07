@@ -1,4 +1,4 @@
-//! A corpus parses under a limit of 256 open files: each job holds a handful, never one per field or per sentence.
+//! A corpus builds (parse and lowering) under a limit of 256 open files: each job holds a handful, never one per field or per sentence.
 
 #![allow(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
 #![cfg(unix)]
@@ -6,12 +6,13 @@
 use std::fs::{self, File};
 use std::process::Command;
 
-use zte_ingest::mat::testing::{WriteOptions, write_mat};
-use zte_ingest::mat::{Cell, Char, Data, Dims, Numeric, Struct, Value};
-use zte_ingest::pipeline::{self, Options};
-use zte_store::{Cancel, Store};
+use the_data::zuco1::Zuco1;
+use the_ingest::Options;
+use the_ingest::mat::testing::{WriteOptions, write_mat};
+use the_ingest::mat::{Cell, Char, Data, Dims, Numeric, Struct, Value};
+use the_store::{Cancel, Store};
 
-const CHILD: &str = "ZTE_NOFILE_CHILD";
+const CHILD: &str = "THE_NOFILE_CHILD";
 const LIMIT: usize = 256;
 const FILES: usize = 16;
 const NAME: &str = "a_corpus_parses_with_at_most_256_open_files";
@@ -77,7 +78,7 @@ fn a_corpus_parses_with_at_most_256_open_files() {
     cancel: Cancel::new(),
   };
 
-  let summary = pipeline::parse(&store, work.path(), &options).unwrap();
+  let summary = the_ingest::build(&store, &Zuco1, work.path(), &options).unwrap();
 
-  assert_eq!(summary.created(), FILES);
+  assert_eq!((summary.parsed(), summary.lowered()), (FILES, FILES));
 }

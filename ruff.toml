@@ -14,6 +14,8 @@ select = [
   "F",
   # Isort
   "I",
+  # Pyupgrade
+  "UP",
   # Docstrings: the summary on the opening quotes, and a summary-only docstring on one line.
   "D200",
   "D212",

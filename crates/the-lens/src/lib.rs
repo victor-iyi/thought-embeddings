@@ -1,16 +1,23 @@
-//! # zte-lens
+//! # the-lens
 //!
 //! Walks one reading through a checkpoint and reports word and channel saliency, the encoder's attention and the
 //! latency profile as JSON, with every description of the checkpoint read from the checkpoint itself.
 //!
 //! **Status:** phase 7 of the implementation plan; not built yet. This crate exists now so the workspace's
-//! dependency graph, the CLI and the Python package are wired end to end from phase 0.
+//! dependency graph, the CLI and the Python package are wired end to end from phase 0. Its only item is
+//! [`STATUS`], which `the::CRATES` lists and `the bench` prints.
+//!
+//! ```
+//! let status = the_lens::STATUS;
+//! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
+//! assert!(!status.summary.is_empty());
+//! ```
 
-use zte_store::CrateStatus;
+use the_store::CrateStatus;
 
-/// This crate's status.
+/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
 pub const STATUS: CrateStatus = CrateStatus {
-  name: "zte-lens",
+  name: "the-lens",
   phase: 7,
   built: false,
   summary: "Lens: saliency, attention and latency read-outs for one reading",

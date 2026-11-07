@@ -12,7 +12,7 @@ Run it from `bindings/python`:
 import tempfile
 from pathlib import Path
 
-from zte import Store
+from the import Store
 
 
 def run(scratch: Path) -> None:

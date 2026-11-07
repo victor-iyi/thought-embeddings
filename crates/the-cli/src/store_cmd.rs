@@ -1,4 +1,16 @@
-//! `zte-rs store ...`
+//! `the store ...`: inspect and maintain the content-addressed store.
+//!
+//! Every action is a thin layer over one [`Store`] method; with `--json` each prints one JSON document on stdout.
+//! `verify` exits with status 1 when any artifact failed, after checking every one, and `gc` only reports unless
+//! `--apply` is given.
+//!
+//! ```sh
+//! the store status
+//! the store verify --force            # hash every file, ignoring stamps
+//! the store pin zuco1-l2 <key>        # keep an artifact (and its inputs) through gc
+//! the store gc --apply                # remove what no pin reaches
+//! the --remote /mnt/drive/the store push
+//! ```
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -6,8 +18,15 @@ use std::time::Duration;
 use clap::Subcommand;
 use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
-use zte::store::{GcOptions, Key, Store, StoreError, Verification};
+use the::store::{GcOptions, Key, Store, StoreError, Verification};
 
+use crate::text::human_bytes;
+
+// `Duration::from_hours` panics past this; a bound in the parser turns a typo into a usage error instead of a crash.
+/// The largest `--staging-hours` accepted: the most hours a [`Duration`] can hold.
+const MAX_STAGING_HOURS: u64 = u64::MAX / 3600;
+
+/// The `the store` actions and their options.
 #[derive(Debug, Subcommand)]
 pub enum Action {
   /// Counts: artifacts, bytes, pins, stale staging, quarantine, remote tier.
@@ -41,31 +60,28 @@ pub enum Action {
     /// Delete for real.
     #[arg(long)]
     apply: bool,
-    /// Staging directories older than this many hours are stale.
-    #[arg(long, default_value_t = 24)]
+    /// Staging directories and quarantined artifacts older than this many hours are stale (0: all of them).
+    #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u64).range(..=MAX_STAGING_HOURS))]
     staging_hours: u64,
   },
   /// Upload every local artifact the remote tier lacks.
   Push,
 }
 
-pub(crate) fn human_bytes(bytes: u64) -> String {
-  const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let mut value = u128::from(bytes);
-  let mut unit = 0;
-  let mut tenths = 0;
-  while value >= 1024 && unit + 1 < UNITS.len() {
-    tenths = (value % 1024) * 10 / 1024;
-    value /= 1024;
-    unit += 1;
-  }
-  if unit == 0 {
-    format!("{value} B")
-  } else {
-    format!("{value}.{tenths} {}", UNITS[unit])
-  }
-}
-
+/// Runs garbage collection and prints its report: kept, spared, (would be) removed, stale staging and old quarantine.
+///
+/// # Arguments
+///
+/// * `store` - the store to collect.
+/// * `apply` - delete for real; otherwise only report.
+/// * `staging_hours` - staging directories and quarantined artifacts older than this many hours are stale; at most
+///   [`MAX_STAGING_HOURS`], which the parser enforces.
+/// * `json` - print the [`GcReport`](the::store::GcReport) as JSON instead.
+///
+/// # Errors
+///
+/// [`StoreError::GcRefused`] if any manifest or pin is unreadable (reachability cannot be known),
+/// [`StoreError::Io`] if an entry cannot be listed or removed, or a JSON serialisation error.
 fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> Result<()> {
   let report = store.gc(GcOptions {
     apply,
@@ -89,17 +105,28 @@ fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> Result<()> 
   Ok(())
 }
 
-/// One artifact's verification result.
+/// One artifact's verification result, as `the store verify` prints it.
 #[derive(Debug, Serialize)]
 struct Verified {
+  /// The artifact verified.
   key: Key,
-  /// `ok`, `corrupt` (and quarantined) or `error` (an I/O failure; the artifact stays).
+  /// `ok`, `corrupt` (and quarantined) or `error` (an I/O failure, or no such artifact; nothing is moved).
   status: &'static str,
+  /// How an `ok` artifact was checked (every file hashed, or stamps trusted); `None` otherwise.
   verification: Option<Verification>,
+  /// Why a `corrupt` or `error` artifact failed; `None` when it is `ok`.
   error: Option<String>,
 }
 
 /// Verifies every key, carrying on past failures, so one corrupt artifact never hides the state of the rest.
+///
+/// Rows come back in the order of `keys`. A corrupt artifact is quarantined by [`Store::verify`] itself.
+///
+/// # Arguments
+///
+/// * `store` - the store holding the artifacts.
+/// * `keys` - the artifacts to verify, in the order to report them.
+/// * `force` - hash every file even when its stamp says it is unchanged.
 fn verify_all(store: &Store, keys: Vec<Key>, force: bool) -> Vec<Verified> {
   keys
     .into_iter()
@@ -124,6 +151,19 @@ fn verify_all(store: &Store, keys: Vec<Key>, force: bool) -> Vec<Verified> {
     .collect()
 }
 
+/// Runs one `the store` action and returns its exit status: failure only when `verify` found a bad artifact.
+///
+/// # Arguments
+///
+/// * `store` - the open store, with its remote tier when `--remote` was given.
+/// * `action` - the action and its options.
+/// * `json` - print one JSON document instead of text.
+///
+/// # Errors
+///
+/// [`StoreError`] from the store (an unreadable root, an invalid pin name, gc refused on an unreadable manifest, a
+/// remote that cannot be written), an error when `pin` names a key the local store lacks, or a JSON serialisation
+/// error.
 pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
   match action {
     Action::Status => {
@@ -151,7 +191,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
       }
       if !unreadable.is_empty() {
         anstream::eprintln!(
-          "{} artifacts have an unreadable manifest; `zte-rs store verify` quarantines them",
+          "{} artifacts have an unreadable manifest; `the store verify` quarantines them",
           unreadable.len()
         );
       }
@@ -225,9 +265,9 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-  use zte::store::{BoxError, Determinism, Recipe, Store};
+  use the::store::{BoxError, Determinism, Recipe, Store};
 
-  use super::{human_bytes, verify_all};
+  use super::verify_all;
 
   #[test]
   fn verifying_everything_reports_every_artifact_past_a_corrupt_one() -> Result<(), Box<dyn std::error::Error>> {
@@ -235,7 +275,7 @@ mod tests {
     let store = Store::open(root.path())?;
     let mut keys = Vec::new();
     for n in 0..3 {
-      let recipe = Recipe::new("test.verify", zte::store::producer!("zte-cli/test", 1)).params(&n)?;
+      let recipe = Recipe::new("test.verify", the::store::producer!("the-cli/test", 1)).params(&n)?;
       let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| -> Result<(), BoxError> {
         std::fs::write(dir.join("a.txt"), format!("artifact {n}"))?;
         Ok(())
@@ -258,7 +298,7 @@ mod tests {
     let store = Store::open(root.path())?;
     let mut made = Vec::new();
     for n in 0..2 {
-      let recipe = Recipe::new("test.torn", zte::store::producer!("zte-cli/test", 1)).params(&n)?;
+      let recipe = Recipe::new("test.torn", the::store::producer!("the-cli/test", 1)).params(&n)?;
       let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| -> Result<(), BoxError> {
         std::fs::write(dir.join("a.txt"), format!("artifact {n}"))?;
         Ok(())
@@ -279,12 +319,5 @@ mod tests {
     assert_eq!(store.status()?.unreadable, 0);
     assert_eq!(store.status()?.quarantined, 1);
     Ok(())
-  }
-
-  #[test]
-  fn bytes_are_human_readable() {
-    assert_eq!(human_bytes(512), "512 B");
-    assert_eq!(human_bytes(1536), "1.5 KiB");
-    assert_eq!(human_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
   }
 }

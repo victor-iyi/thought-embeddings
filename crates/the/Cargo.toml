@@ -1,6 +1,6 @@
 [package]
-name = "zte"
-description = "zte-rs's Rust API: one dependency that re-exports every crate, and the list of where each stands."
+name = "the"
+description = "The thought-embeddings Rust API: one dependency that re-exports every crate, and the list of where each stands."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,15 +8,17 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-zte-store.workspace = true
-zte-ingest.workspace = true
-zte-data.workspace = true
-zte-kernels.workspace = true
-zte-nn.workspace = true
-zte-train.workspace = true
-zte-scribe.workspace = true
-zte-verdict.workspace = true
-zte-lens.workspace = true
+the-store.workspace = true
+the-ir.workspace = true
+the-adapter.workspace = true
+the-ingest.workspace = true
+the-data.workspace = true
+the-kernels.workspace = true
+the-nn.workspace = true
+the-train.workspace = true
+the-scribe.workspace = true
+the-verdict.workspace = true
+the-lens.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

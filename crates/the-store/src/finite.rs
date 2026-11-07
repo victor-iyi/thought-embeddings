@@ -1,19 +1,37 @@
 //! A serializer that writes nothing and fails on the first non-finite float, so recipe parameters never hash NaN as
 //! `null`.
+//!
+//! `serde_json` turns NaN and both infinities into `null`, which would give a recipe holding one the key of a recipe
+//! holding `null`. [`check`] walks any [`Serialize`] value through [`Finite`], which visits every float wherever it
+//! sits (a field, an option, a sequence element, a map key or value, an enum payload) and refuses the first one that
+//! is not finite; [`Recipe::params`](crate::Recipe::params) calls it before converting.
 
 use serde::ser::{self, Error as _, Serialize};
 
 /// The error [`check`] returns: `serde_json`'s, so it fits [`StoreError::Params`](crate::StoreError::Params).
 type Error = serde_json::Error;
 
-/// Fails if `value` holds a NaN or an infinity anywhere.
+/// Fails if `value` holds a NaN or an infinity anywhere; writes nothing and allocates only for the error.
+///
+/// # Arguments
+///
+/// * `value` - any serialisable value: a `serde_json::Value`, a struct of parameters, a collection.
+///
+/// # Errors
+///
+/// A [`serde_json::Error`] naming the first non-finite float met, or any error `value`'s own [`Serialize`] raises.
 pub(crate) fn check(value: &impl Serialize) -> Result<(), Error> {
   value.serialize(Finite)
 }
 
-/// Walks a value and checks every float.
+/// A [`ser::Serializer`] that produces nothing and checks every float it is shown with [`float`].
 struct Finite;
 
+/// `Ok` for a finite float; an error saying why NaN and infinities are refused otherwise.
+///
+/// # Arguments
+///
+/// * `value` - the float met, widened to `f64` (an `f32` widens exactly, NaN and infinities included).
 fn float(value: f64) -> Result<(), Error> {
   if value.is_finite() {
     Ok(())
@@ -215,6 +233,8 @@ impl ser::SerializeStructVariant for Finite {
 
 #[cfg(test)]
 mod tests {
+  use serde::{Serialize, Serializer};
+
   use super::check;
 
   #[test]
@@ -223,5 +243,124 @@ mod tests {
     assert!(check(&f64::NAN).is_err());
     assert!(check(&vec![1.0_f32, f32::INFINITY]).is_err());
     assert!(check(&std::collections::BTreeMap::from([("t", Some(f64::NEG_INFINITY))])).is_err());
+  }
+
+  /// One payload of every shape serde's data model has, each holding the float `x`.
+  #[derive(Serialize)]
+  enum Shape {
+    Unit,
+    Newtype(f64),
+    Tuple(u8, f64),
+    Struct { x: f64 },
+  }
+
+  #[derive(Serialize)]
+  struct Unit;
+
+  #[derive(Serialize)]
+  struct Newtype(f32);
+
+  #[derive(Serialize)]
+  struct Pair(i8, f64);
+
+  /// Every non-float scalar serde knows, plus a float in a struct field.
+  #[derive(Serialize)]
+  struct Scalars {
+    flag: bool,
+    small: (i8, i16, i32, i64, i128),
+    unsigned: (u8, u16, u32, u64, u128),
+    letter: char,
+    text: &'static str,
+    nothing: Option<f64>,
+    unit: (),
+    unit_struct: Unit,
+    x: f64,
+  }
+
+  /// A map whose only key is a float, and a byte string: shapes no derive above reaches.
+  struct FloatKey(f64);
+
+  impl Serialize for FloatKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+      use serde::ser::SerializeMap;
+      let mut map = serializer.serialize_map(Some(1))?;
+      map.serialize_key(&self.0)?;
+      map.serialize_value(&0_u8)?;
+      map.end()
+    }
+  }
+
+  struct Bytes;
+
+  impl Serialize for Bytes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+      serializer.serialize_bytes(b"raw")
+    }
+  }
+
+  fn scalars(x: f64) -> Scalars {
+    Scalars {
+      flag: true,
+      small: (-1, -2, -3, -4, -5),
+      unsigned: (1, 2, 3, 4, 5),
+      letter: 'k',
+      text: "text",
+      nothing: None,
+      unit: (),
+      unit_struct: Unit,
+      x,
+    }
+  }
+
+  #[test]
+  fn every_shape_of_the_data_model_passes_when_finite_and_fails_when_not() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+      for (name, finite, refused) in [
+        (
+          "newtype variant",
+          check(&Shape::Newtype(1.5)),
+          check(&Shape::Newtype(bad)),
+        ),
+        (
+          "tuple variant",
+          check(&Shape::Tuple(1, 1.5)),
+          check(&Shape::Tuple(1, bad)),
+        ),
+        (
+          "struct variant",
+          check(&Shape::Struct { x: 1.5 }),
+          check(&Shape::Struct { x: bad }),
+        ),
+        ("tuple struct", check(&Pair(1, 1.5)), check(&Pair(1, bad))),
+        ("tuple", check(&(1_u8, 1.5_f64)), check(&(1_u8, bad))),
+        ("struct field", check(&scalars(1.5)), check(&scalars(bad))),
+        ("map key", check(&FloatKey(1.5)), check(&FloatKey(bad))),
+        ("option", check(&Some(1.5_f64)), check(&Some(bad))),
+      ] {
+        assert!(finite.is_ok(), "{name}: a finite value was refused");
+        assert!(refused.is_err(), "{name}: {bad} was accepted");
+      }
+    }
+    assert!(check(&Newtype(f32::NAN)).is_err(), "an f32 NaN is caught too");
+    assert!(check(&Newtype(1.0)).is_ok());
+    assert!(check(&Shape::Unit).is_ok());
+    assert!(check(&Unit).is_ok());
+    assert!(check(&Bytes).is_ok());
+  }
+
+  #[test]
+  fn the_refusal_names_the_value_and_why() {
+    let Err(error) = check(&f64::NEG_INFINITY) else {
+      panic!("-inf was accepted")
+    };
+    let text = error.to_string();
+    assert!(text.starts_with("-inf is not a finite number"), "{text}");
+    assert!(text.contains("null"), "{text}");
+  }
+
+  #[test]
+  fn the_largest_finite_floats_are_accepted() {
+    assert!(check(&[f64::MAX, f64::MIN, f64::MIN_POSITIVE, -0.0]).is_ok());
+    assert!(check(&[f32::MAX, f32::MIN]).is_ok());
   }
 }

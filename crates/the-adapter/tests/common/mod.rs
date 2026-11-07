@@ -4,8 +4,8 @@
 
 use std::io::Cursor;
 
-use zte_ingest::mat::testing::{WriteOptions, write_mat};
-use zte_ingest::mat::{ByteOrder, MatError, MatFile, Value};
+use the_adapter::mat::testing::{WriteOptions, write_mat};
+use the_adapter::mat::{ByteOrder, MatError, MatFile, Value};
 
 /// Every layout the writer supports: both byte orders, compressed or not, small elements or not.
 pub fn layouts() -> Vec<WriteOptions> {

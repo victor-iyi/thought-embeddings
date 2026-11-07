@@ -2,17 +2,19 @@
 resolver = "3"
 members = ["crates/*", "bindings/python", "bindings/python/tools/stub-gen"]
 default-members = [
-  "crates/zte-store",
-  "crates/zte-ingest",
-  "crates/zte-data",
-  "crates/zte-kernels",
-  "crates/zte-nn",
-  "crates/zte-train",
-  "crates/zte-scribe",
-  "crates/zte-verdict",
-  "crates/zte-lens",
-  "crates/zte",
-  "crates/zte-cli",
+  "crates/the-store",
+  "crates/the-ir",
+  "crates/the-adapter",
+  "crates/the-ingest",
+  "crates/the-data",
+  "crates/the-kernels",
+  "crates/the-nn",
+  "crates/the-train",
+  "crates/the-scribe",
+  "crates/the-verdict",
+  "crates/the-lens",
+  "crates/the",
+  "crates/the-cli",
 ]
 
 [workspace.package]
@@ -21,20 +23,22 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 authors = ["Victor I. Afolabi <iyiola.afolabi@stu.mmu.ac.uk>", "Victor I. Afolabi <javafolabi@gmail.com>"]
-description = "zte-rs: thought embeddings from EEG, built natively in Rust."
+description = "thought-embeddings: thought embeddings from brain recordings, built natively in Rust."
 
 [workspace.dependencies]
 # Internal crates.
-zte-store = { path = "crates/zte-store" }
-zte-ingest = { path = "crates/zte-ingest" }
-zte-data = { path = "crates/zte-data" }
-zte-kernels = { path = "crates/zte-kernels" }
-zte-nn = { path = "crates/zte-nn" }
-zte-train = { path = "crates/zte-train" }
-zte-scribe = { path = "crates/zte-scribe" }
-zte-verdict = { path = "crates/zte-verdict" }
-zte-lens = { path = "crates/zte-lens" }
-zte = { path = "crates/zte" }
+the-store = { path = "crates/the-store" }
+the-ir = { path = "crates/the-ir" }
+the-adapter = { path = "crates/the-adapter" }
+the-ingest = { path = "crates/the-ingest" }
+the-data = { path = "crates/the-data" }
+the-kernels = { path = "crates/the-kernels" }
+the-nn = { path = "crates/the-nn" }
+the-train = { path = "crates/the-train" }
+the-scribe = { path = "crates/the-scribe" }
+the-verdict = { path = "crates/the-verdict" }
+the-lens = { path = "crates/the-lens" }
+the = { path = "crates/the" }
 
 # External crates.
 anyhow = "1.0.104"
@@ -50,6 +54,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
 toml = "1.2.1"
+# Text identity is defined on Unicode NFC, so precomposed and decomposed spellings of one word are one stimulus.
+unicode-normalization = "0.1.26"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "ansi", "fmt", "registry", "json"] }
@@ -61,6 +67,10 @@ color-eyre = "0.6.5"
 # MAT v5 `miCOMPRESSED` elements are zlib streams; zlib-rs is the pure-Rust engine.
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 memmap2 = "0.9.12"
+# Downloads of a dataset's published files: blocking (each runs on its own job thread), rustls, no async runtime.
+ureq = "3.5.1"
+# The checksum dataset hosts (OSF, Zenodo, OpenNeuro) publish for each file, checked as the file streams in.
+sha2 = "0.11.1"
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 zstd = "0.14.3"
 proptest = "1.12.0"
@@ -86,7 +96,7 @@ codegen-units = 1
 
 # The release default (`strip = "debuginfo"`) leaves the extension's LINKEDIT string pool misaligned with the
 # macOS 27 command-line tools, and dyld then refuses to load it. Executables are unaffected.
-[profile.release.package.zte-py]
+[profile.release.package.the-py]
 strip = "none"
 
 # Tests and benchmarks hash real buffers; keep them fast in debug builds.
