@@ -139,10 +139,12 @@ sequenceDiagram
   `swtch_pri` than in inflate).
 - `jobs` is clamped to `1..=units` (`jobs.rs:124`). The default is
 
-$$\text{jobs} = \max\left(1,\ \min\left(\text{cores},\ \left\lfloor \frac{\text{memory}/2}{\texttt{JOB\_MEMORY}} \right\rfloor\right)\right)$$
+  ```math
+  \text{jobs} = \max\left(1,\ \min\left(\text{cores},\ \left\lfloor \frac{\text{memory}/2}{\texttt{JOB\_MEMORY}} \right\rfloor\right)\right)
+  ```
 
   (`default_jobs`, `jobs.rs:69-76`). On a 10-core, 24 GiB machine (`sysctl hw.ncpu hw.memsize`: 10, 25769803776),
-  $\lfloor 12\,\text{GiB} / 640\,\text{MiB} \rfloor = 19$, so cores win: 10 jobs.
+  $\lfloor 12\thinspace\text{GiB} / 640\thinspace\text{MiB} \rfloor = 19$, so cores win: 10 jobs.
 - The 640 MiB budget is measured (`jobs.rs:31-34`): ZuCo 1.0's 10 largest files (10.9 GB), fingerprints cached, took
   18.1 s / 17.6 s with 4 jobs and 10.7 s with 10, and peak footprint grew from 0.98 GB to 1.70 GB.
 - `publish_dataset` opens and checks every recording with `par_iter`, then adds them to the index in order

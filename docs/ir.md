@@ -297,9 +297,9 @@ sequenceDiagram
 The slice arithmetic (`recording.rs:2015-2037`): for span $s$ in part $k$, an extent with onset $o$ and duration $d$
 on a stream of $c$ channels covers the elements
 
-$$
+```math
 \big[(s_{\mathit{start}} + o)\,c,\ \ (s_{\mathit{start}} + o + d)\,c\big)
-$$
+```
 
 of `part-<k>.npy`'s data. `fits_in` (`recording.rs:2048-2050`) first requires $o \ge 0$, $d > 0$ and
 $o + d \le s_{\mathit{rows}}$, so an extent can never read into the next span of the same part. Maps stay valid while

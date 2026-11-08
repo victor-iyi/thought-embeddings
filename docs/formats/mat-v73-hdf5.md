@@ -154,7 +154,7 @@ B-tree v1 node (type 1, chunks):
 key: | u32 stored bytes | u32 filter mask | u64 offset x rank | u64 0 (element offset) |
 ```
 
-The key length is $8 + 8\,(\text{rank} + 1)$ bytes (`chunk_leaves`, `hdf5/mod.rs:675-705`). A node is visited once per
+The key length is $8 + 8\thinspace(\text{rank} + 1)$ bytes (`chunk_leaves`, `hdf5/mod.rs:675-705`). A node is visited once per
 traversal, so a forged tree that loops is `Malformed` (`btree_head`, `hdf5/mod.rs:626-650`).
 
 Each chunk must lie on the chunk grid and inside the dataset (`check_offsets`, `hdf5/mod.rs:1039-1054`), and no

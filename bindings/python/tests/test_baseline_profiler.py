@@ -136,7 +136,10 @@ def test_peak_resident_memory_is_reported_in_mib(profiler: ModuleType) -> None:
 
     # A fresh interpreter peaks at tens of MiB: a KiB or byte mix-up lands far outside this range.
     assert 1 < before < 4096, before
-    assert 200 <= after - before <= 400, (before, after)
+
+    # The peak is a high-water mark: start-up may already have peaked above the resident size the block lands on, so
+    # the rise can be less than 256. Holding 256 MiB still lifts the peak to at least 256, and to at most 256 above it.
+    assert 256 <= after <= before + 256 + 64, (before, after)
 
 
 def test_every_example_in_the_profiler_runs(profiler: ModuleType) -> None:

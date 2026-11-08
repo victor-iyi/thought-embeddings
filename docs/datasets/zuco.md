@@ -213,9 +213,9 @@ $$
 | logical | `<pattern>` | $\mathrm{tag}(\texttt{logical}, d)$, then one byte 0 or 1 per element |
 | numeric | `<pattern>` | $\mathrm{tag}(\mathit{class}, d)$, the real part in the class's own type (little-endian, column-major), then the imaginary part if complex |
 
-$$
+```math
 \mathrm{digest}[p] = \big\{\ \texttt{blake3}: \mathrm{hex}\,\mathrm{BLAKE3}(\text{bytes fed to } p),\ \ \texttt{count}: \text{values fed to } p\ \big\}
-$$
+```
 
 The digest is written as JSON with sorted keys, two-space indentation and a trailing newline
 (`the_adapter::parity::to_json`, `parity.rs:63-68`), byte for byte what `tools/parity` writes. A pattern matches when
