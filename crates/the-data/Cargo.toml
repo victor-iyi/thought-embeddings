@@ -1,6 +1,6 @@
 [package]
 name = "the-data"
-description = "One adapter per dataset (ZuCo 1.0 first) for the `the-ingest` engine, the dataset registry, and views over THE-IR"
+description = "One adapter per dataset (ZuCo 1.0 and 2.0, which share the ZuCo results-file family) for the `the-ingest` engine, the dataset registry, and views over THE-IR"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,8 @@ the-store.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+# Doctests, examples and tests build MAT values and files with the readers' test writers.
+the-adapter = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 rayon.workspace = true
 tempfile.workspace = true

@@ -147,7 +147,22 @@ impl<R: Read + Seek> Mat73File<R> {
   /// [`Mat73Error::Hdf5`] if it is not a readable HDF5 file, [`Mat73Error::NotMat73`] if its header does not start
   /// with [`MAGIC`].
   pub fn open(source: R) -> Result<Self> {
-    let mut h5 = Hdf5File::open(source)?;
+    Self::open_with(source, false)
+  }
+
+  /// Opens a MAT v7.3 file as [`Mat73File::open`] does, choosing whether the source is read in order.
+  ///
+  /// # Arguments
+  ///
+  /// * `source` - The file.
+  /// * `in_order` - As for [`Hdf5File::open_with`]: `true` when the source fingerprints the bytes it reads in order
+  ///   (pass [`crate::Source::is_hashing`]), `false` to read only what the parse needs. The values are the same.
+  ///
+  /// # Errors
+  ///
+  /// As [`Mat73File::open`].
+  pub fn open_with(source: R, in_order: bool) -> Result<Self> {
+    let mut h5 = Hdf5File::open_with(source, in_order)?;
     let block = h5.user_block()?;
     let text = &block[..block.len().min(116)];
     let header = String::from_utf8_lossy(text).trim_end_matches(['\0', ' ']).to_owned();
@@ -241,7 +256,7 @@ impl<R: Read + Seek> Mat73File<R> {
       return Ok(None);
     };
     let object = self.h5.object(address)?;
-    if class(&object).as_deref() != Some("struct") || !matches!(object.kind, ObjectKind::Group(_)) {
+    if class(&object) != Some(Class::Struct) || !matches!(object.kind, ObjectKind::Group(_)) {
       return Err(malformed("not a struct").within(name));
     }
     let layout = self.struct_layout(&object).map_err(|e| e.within(name))?;
@@ -267,12 +282,12 @@ impl<R: Read + Seek> Mat73File<R> {
     let class = class(&object).ok_or_else(|| malformed("no MATLAB_class attribute"))?;
     for refused in ["MATLAB_sparse", "MATLAB_object_decode"] {
       if object.attribute(refused).is_some() {
-        return Err(unsupported(format!("a {class} value marked {refused}")));
+        return Err(unsupported(format!("a {} value marked {refused}", class_name(&object))));
       }
     }
 
     match &object.kind {
-      ObjectKind::Group(_) if class == "struct" => {
+      ObjectKind::Group(_) if class == Class::Struct => {
         let layout = self.struct_layout(&object)?;
         let mut values = Vec::with_capacity(layout.len() * layout.fields.len());
         for element in 0..layout.len() {
@@ -284,35 +299,35 @@ impl<R: Read + Seek> Mat73File<R> {
           values,
         }))
       }
-      ObjectKind::Group(_) => Err(unsupported(format!("a group of class {class}"))),
-      ObjectKind::Dataset(dataset) => self.dataset(&object, dataset, &class, depth),
+      ObjectKind::Group(_) => Err(unsupported(format!("a group of class {}", class_name(&object)))),
+      ObjectKind::Dataset(dataset) => self.dataset(&object, dataset, class, depth),
     }
   }
 
   /// Decodes a dataset of class `class`.
-  fn dataset(&mut self, object: &Object, dataset: &Dataset, class: &str, depth: usize) -> Result<Value> {
+  fn dataset(&mut self, object: &Object, dataset: &Dataset, class: Class, depth: usize) -> Result<Value> {
     let empty = object
       .attribute("MATLAB_empty")
       .and_then(Attribute::integer)
       .is_some_and(|e| e != 0);
-    if class == CANONICAL_EMPTY {
+    if class == Class::CanonicalEmpty {
       return if empty {
         Ok(Value::Empty)
       } else {
         Err(malformed("a canonical empty not marked MATLAB_empty"))
       };
     }
-    let data = self.h5.read(dataset)?;
     if empty {
-      return empty_value(class, &data);
+      let data = self.h5.read(dataset)?;
+      return empty_value(class, object, &data);
     }
     let dims = matlab_dims(&dataset.space.shape)?;
 
     match class {
-      "char" => {
+      Class::Char => {
         let units = match dataset.dtype {
-          Dtype::Int { size: 2, .. } => data.as_chunks::<2>().0.iter().map(|&b| u16::from_le_bytes(b)).collect(),
-          Dtype::Int { size: 1, .. } => data.iter().map(|&b| u16::from(b)).collect(),
+          Dtype::Int { size: 2, .. } => self.h5.read_as::<u16>(dataset)?,
+          Dtype::Int { size: 1, .. } => self.h5.read(dataset)?.into_iter().map(u16::from).collect(),
           ref other => return Err(malformed(format!("a char of HDF5 type {other:?}"))),
         };
         Ok(Value::Char(Char {
@@ -321,22 +336,23 @@ impl<R: Read + Seek> Mat73File<R> {
           units,
         }))
       }
-      "logical" => {
+      Class::Logical => {
         if !matches!(dataset.dtype, Dtype::Int { size: 1, .. }) {
           return Err(malformed(format!("a logical of HDF5 type {:?}", dataset.dtype)));
         }
         Ok(Value::Logical(Logical {
           dims,
           storage: DataType::UInt8,
-          data: data.iter().map(|&b| b != 0).collect(),
+          data: self.h5.read(dataset)?.into_iter().map(|b| b != 0).collect(),
         }))
       }
-      "cell" => {
+      Class::Cell => {
         if !matches!(dataset.dtype, Dtype::Reference { .. }) {
           return Err(malformed(format!("a cell of HDF5 type {:?}", dataset.dtype)));
         }
-        let mut items = Vec::new();
-        for (index, address) in self.h5.references(&data, object.address)?.into_iter().enumerate() {
+        let refs = self.references(dataset, object.address)?;
+        let mut items = Vec::with_capacity(refs.len());
+        for (index, address) in refs.into_iter().enumerate() {
           items.push(
             self
               .value(address, depth + 1)
@@ -345,21 +361,69 @@ impl<R: Read + Seek> Mat73File<R> {
         }
         Ok(Value::Cell(Cell { dims, items }))
       }
-      numeric => {
-        let class = numeric_class(numeric).ok_or_else(|| unsupported(format!("class {numeric}")))?;
+      Class::Numeric(class) => {
         if matches!(
           dataset.dtype,
           Dtype::VarLen { .. } | Dtype::String { .. } | Dtype::Reference { .. }
         ) {
           return Err(unsupported(format!(
-            "a {numeric} of HDF5 type {:?} (complex?)",
+            "a {} of HDF5 type {:?} (complex?)",
+            class.name(),
             dataset.dtype
           )));
         }
-        let real = data_of(class, &dataset.dtype, &data)?;
+        let real = self.numeric(class, dataset)?;
         Ok(Value::Numeric(Numeric::new(dims, real)))
       }
+      Class::Struct | Class::Other | Class::CanonicalEmpty => Err(unsupported(format!("class {}", class_name(object)))),
     }
+  }
+
+  /// The object addresses a reference dataset holds, decoded straight from its data when references are 8 bytes.
+  fn references(&mut self, dataset: &Dataset, at: u64) -> Result<Vec<u64>> {
+    if self.h5.address_size() == 8 && dataset.dtype.size(8) == 8 {
+      return Ok(self.h5.read_as::<u64>(dataset)?);
+    }
+    let data = self.h5.read(dataset)?;
+
+    Ok(self.h5.references(&data, at)?)
+  }
+
+  /// Decodes the data of `dataset` as values of `class`, whose own HDF5 type it must have.
+  fn numeric(&mut self, class: NumericClass, dataset: &Dataset) -> Result<Data> {
+    let expected = match class {
+      NumericClass::Double => Dtype::Float { size: 8 },
+      NumericClass::Single => Dtype::Float { size: 4 },
+      NumericClass::Int8 => Dtype::Int { size: 1, signed: true },
+      NumericClass::UInt8 => Dtype::Int { size: 1, signed: false },
+      NumericClass::Int16 => Dtype::Int { size: 2, signed: true },
+      NumericClass::UInt16 => Dtype::Int { size: 2, signed: false },
+      NumericClass::Int32 => Dtype::Int { size: 4, signed: true },
+      NumericClass::UInt32 => Dtype::Int { size: 4, signed: false },
+      NumericClass::Int64 => Dtype::Int { size: 8, signed: true },
+      NumericClass::UInt64 => Dtype::Int { size: 8, signed: false },
+    };
+    if dataset.dtype != expected {
+      return Err(malformed(format!(
+        "a {} stored as HDF5 {:?}",
+        class.name(),
+        dataset.dtype
+      )));
+    }
+    let h5 = &mut self.h5;
+
+    Ok(match class {
+      NumericClass::Double => Data::F64(h5.read_as(dataset)?),
+      NumericClass::Single => Data::F32(h5.read_as(dataset)?),
+      NumericClass::Int8 => Data::I8(h5.read_as(dataset)?),
+      NumericClass::UInt8 => Data::U8(h5.read_as(dataset)?),
+      NumericClass::Int16 => Data::I16(h5.read_as(dataset)?),
+      NumericClass::UInt16 => Data::U16(h5.read_as(dataset)?),
+      NumericClass::Int32 => Data::I32(h5.read_as(dataset)?),
+      NumericClass::UInt32 => Data::U32(h5.read_as(dataset)?),
+      NumericClass::Int64 => Data::I64(h5.read_as(dataset)?),
+      NumericClass::UInt64 => Data::U64(h5.read_as(dataset)?),
+    })
   }
 
   /// The dims, field names and per-field element references of the struct group `object`.
@@ -395,11 +459,10 @@ impl<R: Read + Seek> Mat73File<R> {
         .map(|&(_, a)| a)
         .ok_or_else(|| malformed(format!("field {field} has no member")))?;
       let member = self.h5.object(address)?;
-      if let (None, ObjectKind::Dataset(dataset)) = (class(&member), &member.kind)
+      if let (None, ObjectKind::Dataset(dataset)) = (class_bytes(&member), &member.kind)
         && matches!(dataset.dtype, Dtype::Reference { .. })
       {
-        let data = self.h5.read(dataset)?;
-        let refs = self.h5.references(&data, address)?;
+        let refs = self.references(dataset, address)?;
         arrays.push((matlab_dims(&dataset.space.shape)?, refs));
       }
       addresses.push(address);
@@ -506,27 +569,87 @@ impl<R: Read + Seek> StructArray<'_, R> {
   }
 }
 
-/// The `MATLAB_class` of an object, if it has one.
-fn class(object: &Object) -> Option<String> {
-  object.attribute("MATLAB_class").and_then(Attribute::text)
+/// A `MATLAB_class`, as this reader tells classes apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+  /// `struct`.
+  Struct,
+  /// `cell`.
+  Cell,
+  /// `char`.
+  Char,
+  /// `logical`.
+  Logical,
+  /// A numeric class (`double` .. `uint64`).
+  Numeric(NumericClass),
+  /// [`CANONICAL_EMPTY`].
+  CanonicalEmpty,
+  /// Any other class (`function_handle`, an object's class name, ...), refused where it is decoded.
+  Other,
+}
+
+impl Class {
+  /// The class named `name` (the attribute's bytes, trailing NULs and spaces removed).
+  fn from_name(name: &[u8]) -> Self {
+    match name {
+      b"struct" => Self::Struct,
+      b"cell" => Self::Cell,
+      b"char" => Self::Char,
+      b"logical" => Self::Logical,
+      b"double" => Self::Numeric(NumericClass::Double),
+      b"single" => Self::Numeric(NumericClass::Single),
+      b"int8" => Self::Numeric(NumericClass::Int8),
+      b"uint8" => Self::Numeric(NumericClass::UInt8),
+      b"int16" => Self::Numeric(NumericClass::Int16),
+      b"uint16" => Self::Numeric(NumericClass::UInt16),
+      b"int32" => Self::Numeric(NumericClass::Int32),
+      b"uint32" => Self::Numeric(NumericClass::UInt32),
+      b"int64" => Self::Numeric(NumericClass::Int64),
+      b"uint64" => Self::Numeric(NumericClass::UInt64),
+      name if name == CANONICAL_EMPTY.as_bytes() => Self::CanonicalEmpty,
+      _ => Self::Other,
+    }
+  }
+}
+
+/// The bytes of an object's `MATLAB_class`, if it has one (a string attribute).
+fn class_bytes(object: &Object) -> Option<&[u8]> {
+  object.attribute("MATLAB_class").and_then(Attribute::text_bytes)
+}
+
+/// The `MATLAB_class` of an object, if it has one, without allocating.
+fn class(object: &Object) -> Option<Class> {
+  class_bytes(object).map(Class::from_name)
+}
+
+/// The `MATLAB_class` of an object as text, for an error message.
+fn class_name(object: &Object) -> String {
+  object
+    .attribute("MATLAB_class")
+    .and_then(Attribute::text)
+    .unwrap_or_default()
 }
 
 /// MATLAB dims from an HDF5 shape: reversed, at least two (a scalar dataspace is `1 x 1`).
 fn matlab_dims(shape: &[u64]) -> Result<Dims> {
-  let mut dims: Vec<u32> = shape
-    .iter()
-    .rev()
-    .map(|&d| u32::try_from(d).map_err(|_| malformed(format!("dimension {d} exceeds MATLAB's"))))
-    .collect::<Result<_>>()?;
-  while dims.len() < 2 {
-    dims.push(1);
+  let convert = |d: u64| u32::try_from(d).map_err(|_| malformed(format!("dimension {d} exceeds MATLAB's")));
+  // Almost every array has two or three dims: decoded on the stack, as `Dims` keeps up to four inline.
+  if shape.len() <= 4 {
+    let mut dims = [1_u32; 4];
+    for (slot, &d) in dims.iter_mut().zip(shape.iter().rev()) {
+      *slot = convert(d)?;
+    }
+
+    return Ok(Dims::new(&dims[..shape.len().max(2)]));
   }
+  let dims: Vec<u32> = shape.iter().rev().map(|&d| convert(d)).collect::<Result<_>>()?;
 
   Ok(Dims::new(&dims))
 }
 
-/// An empty value of class `class` whose dataset holds its MATLAB dims (as unsigned integers, in MATLAB order).
-fn empty_value(class: &str, data: &[u8]) -> Result<Value> {
+/// An empty value of class `class` (of `object`) whose dataset holds its MATLAB dims (as unsigned integers, in MATLAB
+/// order).
+fn empty_value(class: Class, object: &Object, data: &[u8]) -> Result<Value> {
   let dims: Vec<u32> = data
     .as_chunks::<8>()
     .0
@@ -540,46 +663,27 @@ fn empty_value(class: &str, data: &[u8]) -> Result<Value> {
   let dims = Dims::new(&dims);
 
   Ok(match class {
-    "char" => Value::Char(Char {
+    Class::Char => Value::Char(Char {
       dims,
       storage: DataType::UInt16,
       units: Vec::new(),
     }),
-    "logical" => Value::Logical(Logical {
+    Class::Logical => Value::Logical(Logical {
       dims,
       storage: DataType::UInt8,
       data: Vec::new(),
     }),
-    "cell" => Value::Cell(Cell {
+    Class::Cell => Value::Cell(Cell {
       dims,
       items: Vec::new(),
     }),
-    "struct" => Value::Struct(Struct {
+    Class::Struct => Value::Struct(Struct {
       dims,
       fields: Vec::new(),
       values: Vec::new(),
     }),
-    numeric => {
-      let class = numeric_class(numeric).ok_or_else(|| unsupported(format!("class {numeric}")))?;
-      Value::Numeric(Numeric::new(dims, empty_data(class)))
-    }
-  })
-}
-
-/// The numeric class MATLAB names `name`.
-fn numeric_class(name: &str) -> Option<NumericClass> {
-  Some(match name {
-    "double" => NumericClass::Double,
-    "single" => NumericClass::Single,
-    "int8" => NumericClass::Int8,
-    "uint8" => NumericClass::UInt8,
-    "int16" => NumericClass::Int16,
-    "uint16" => NumericClass::UInt16,
-    "int32" => NumericClass::Int32,
-    "uint32" => NumericClass::UInt32,
-    "int64" => NumericClass::Int64,
-    "uint64" => NumericClass::UInt64,
-    _ => return None,
+    Class::Numeric(class) => Value::Numeric(Numeric::new(dims, empty_data(class))),
+    Class::CanonicalEmpty | Class::Other => return Err(unsupported(format!("class {}", class_name(object)))),
   })
 }
 
@@ -597,47 +701,4 @@ fn empty_data(class: NumericClass) -> Data {
     NumericClass::Int64 => Data::I64(Vec::new()),
     NumericClass::UInt64 => Data::U64(Vec::new()),
   }
-}
-
-/// Decodes little-endian `bytes` of HDF5 type `dtype` as values of `class`; the type must be the class's own.
-fn data_of(class: NumericClass, dtype: &Dtype, bytes: &[u8]) -> Result<Data> {
-  /// Decodes `bytes` as little-endian `$t`s.
-  macro_rules! le {
-    ($t:ty) => {
-      bytes
-        .as_chunks::<{ size_of::<$t>() }>()
-        .0
-        .iter()
-        .map(|&b| <$t>::from_le_bytes(b))
-        .collect()
-    };
-  }
-  let expected = match class {
-    NumericClass::Double => Dtype::Float { size: 8 },
-    NumericClass::Single => Dtype::Float { size: 4 },
-    NumericClass::Int8 => Dtype::Int { size: 1, signed: true },
-    NumericClass::UInt8 => Dtype::Int { size: 1, signed: false },
-    NumericClass::Int16 => Dtype::Int { size: 2, signed: true },
-    NumericClass::UInt16 => Dtype::Int { size: 2, signed: false },
-    NumericClass::Int32 => Dtype::Int { size: 4, signed: true },
-    NumericClass::UInt32 => Dtype::Int { size: 4, signed: false },
-    NumericClass::Int64 => Dtype::Int { size: 8, signed: true },
-    NumericClass::UInt64 => Dtype::Int { size: 8, signed: false },
-  };
-  if *dtype != expected {
-    return Err(malformed(format!("a {} stored as HDF5 {dtype:?}", class.name())));
-  }
-
-  Ok(match class {
-    NumericClass::Double => Data::F64(le!(f64)),
-    NumericClass::Single => Data::F32(le!(f32)),
-    NumericClass::Int8 => Data::I8(le!(i8)),
-    NumericClass::UInt8 => Data::U8(le!(u8)),
-    NumericClass::Int16 => Data::I16(le!(i16)),
-    NumericClass::UInt16 => Data::U16(le!(u16)),
-    NumericClass::Int32 => Data::I32(le!(i32)),
-    NumericClass::UInt32 => Data::U32(le!(u32)),
-    NumericClass::Int64 => Data::I64(le!(i64)),
-    NumericClass::UInt64 => Data::U64(le!(u64)),
-  })
 }

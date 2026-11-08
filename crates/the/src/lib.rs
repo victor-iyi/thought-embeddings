@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | [`store`] | `the-store` | the content-addressed store: artifacts, recipes, pins, tiers, gc |
 //! | [`ir`] | `the-ir` | THE-IR, the dataset-agnostic intermediate representation |
-//! | [`adapter`] | `the-adapter` | the adapter contract and the native readers (MAT v5) |
+//! | [`adapter`] | `the-adapter` | the adapter contract, the shared format readers (MAT v5, MAT v7.3 over HDF5), parity digests and sample conversion |
 //! | [`ingest`] | `the-ingest` | the engine: fetch, build, verify, and the pinned indexes |
 //! | [`data`] | `the-data` | the dataset adapters and the dataset registry |
 //! | [`verdict`] | `the-verdict` | metrics with their basis, floors, statistics |
@@ -62,6 +62,33 @@ pub const CRATES: [CrateStatus; 11] = [
   the_telepath::STATUS,
   the_lens::STATUS,
 ];
+
+// The Rust blocks of these pages compile and run under `cargo test --doc`, so a page's code cannot drift from the API
+// unnoticed. Only doctest builds see them; they add nothing to the crate.
+/// The `docs/ingest.md` page's Rust blocks, as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/ingest.md")]
+mod ingest_page {}
+
+/// The `docs/store.md` page's Rust blocks, as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/store.md")]
+mod store_page {}
+
+/// The `docs/datasets/zuco.md` page's Rust blocks, as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/datasets/zuco.md")]
+mod zuco_page {}
+
+/// The `docs/formats/mat-v5.md` page's Rust blocks, as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/formats/mat-v5.md")]
+mod mat_v5_page {}
+
+/// The `docs/formats/mat-v73-hdf5.md` page's Rust blocks, as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/formats/mat-v73-hdf5.md")]
+mod mat_v73_page {}
 
 #[cfg(test)]
 mod tests {

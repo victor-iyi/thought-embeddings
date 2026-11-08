@@ -20,10 +20,12 @@ use synthetic::{
 
 use proptest::prelude::*;
 use proptest::sample::subsequence;
-use the_data::zuco1::layout::{self, ALIGNMENT_NONE, EEG_CHANNELS, NONE, segment};
-use the_data::zuco1::{Digest, L2File, PatternDigest, SegmentKind, Zuco1, digest};
-use the_ingest::mat::testing::{WriteOptions, write_mat};
-use the_ingest::mat::{Dims, MatFile, Struct, Value};
+use the_adapter::mat::testing::{WriteOptions, write_mat};
+use the_adapter::mat::{Dims, MatFile, Struct, Value};
+use the_adapter::parity::{Digest, PatternDigest};
+use the_data::zuco::layout::{self, ALIGNMENT_NONE, EEG_CHANNELS, NONE, segment};
+use the_data::zuco::{L2File, SegmentKind, digest};
+use the_data::zuco1::ZUCO1;
 use the_ingest::{
   BuildSummary, IngestError, Options, ParityStatus, VerifySummary, pinned_source, probe, probe_with, verified_source,
 };
@@ -36,17 +38,17 @@ fn write_l2(
   dir: &Path,
   cancel: &Cancel,
   progress: &mut dyn FnMut(u64),
-) -> Result<(Vec<the_store::FileEntry>, the_data::zuco1::FileReport), IngestError> {
+) -> Result<(Vec<the_store::FileEntry>, the_data::zuco::FileReport), IngestError> {
   let file = fs::File::open(source).unwrap();
   the_data::zuco1::write_l2(file, source, dir, cancel, progress)
 }
 
 fn build(store: &Store, root: &Path) -> BuildSummary {
-  the_ingest::build(store, &Zuco1, root, &Options::default()).unwrap()
+  the_ingest::build(store, &ZUCO1, root, &Options::default()).unwrap()
 }
 
 fn verify(store: &Store, references: &Path) -> Result<VerifySummary, IngestError> {
-  the_ingest::verify(store, &Zuco1, references, &Options::default())
+  the_ingest::verify(store, &ZUCO1, references, &Options::default())
 }
 
 // The digest specification applied to a value tree directly: the oracle the L2 digest must agree with.
@@ -74,7 +76,7 @@ impl Oracle {
     let Some(dims) = value.dims() else {
       self.feed(
         path.to_owned(),
-        &[&tag("empty"), &dims_record(&the_data::zuco1::digest::EMPTY_DIMS)],
+        &[&tag("empty"), &dims_record(&the_data::zuco::EMPTY_DIMS)],
       );
       return;
     };
@@ -143,7 +145,7 @@ impl Oracle {
   }
 }
 
-fn parse_to(dir: &Path, source: &Path) -> the_data::zuco1::FileReport {
+fn parse_to(dir: &Path, source: &Path) -> the_data::zuco::FileReport {
   let (_, report) = write_l2(source, dir, &Cancel::new(), &mut |_| {}).unwrap();
   report
 }
@@ -287,7 +289,7 @@ fn the_last_sentence_finds_its_eeg_in_the_previous_buffer_and_a_sentence_shifted
 
 #[test]
 fn empty_values_of_every_shape_and_class_digest_with_their_own_dims() {
-  use the_ingest::mat::{Cell, Char, DataType};
+  use the_adapter::mat::{Cell, Char, DataType};
   // Every empty but the zero-byte `[]` keeps its own dims in the digest; `1 x 0` alone would hide a wrong rule.
   let empties = vec![
     double([0, 3], vec![]),
@@ -502,7 +504,7 @@ fn a_parsed_but_unchecked_corpus_is_pinned_unverified_and_the_gate_refuses_it() 
 fn write_reference(references: &Path, stem: &str, digest: &Digest) {
   fs::write(
     references.join(format!("{stem}.json")),
-    the_data::zuco1::digest::to_json(digest).unwrap(),
+    the_adapter::parity::to_json(digest).unwrap(),
   )
   .unwrap();
 }
@@ -608,7 +610,7 @@ fn verify_passes_on_a_true_reference_and_fails_on_a_wrong_one() {
   let mut truth = Oracle::digest(&corpus_value());
   fs::write(
     references.join("resultsZAA_NR.json"),
-    the_data::zuco1::digest::to_json(&truth).unwrap(),
+    the_adapter::parity::to_json(&truth).unwrap(),
   )
   .unwrap();
   let summary = verify(&store, &references).unwrap();
@@ -628,7 +630,7 @@ fn verify_passes_on_a_true_reference_and_fails_on_a_wrong_one() {
   truth.get_mut("sentenceData.content").unwrap().count += 1;
   fs::write(
     references.join("resultsZAA_NR.json"),
-    the_data::zuco1::digest::to_json(&truth).unwrap(),
+    the_adapter::parity::to_json(&truth).unwrap(),
   )
   .unwrap();
   let failed = verify(&store, &references).unwrap();
@@ -673,7 +675,7 @@ fn a_cancelled_build_publishes_no_index_and_a_rerun_does_only_the_unfinished_uni
   let cancel = Cancel::new();
   cancel.cancel();
 
-  let stopped = the_ingest::build(&store, &Zuco1, work.path(), &Options { jobs: 1, cancel });
+  let stopped = the_ingest::build(&store, &ZUCO1, work.path(), &Options { jobs: 1, cancel });
   assert!(matches!(stopped, Err(IngestError::Cancelled)));
   assert!(pinned_source(&store, DATASET).unwrap().is_none());
 
@@ -817,9 +819,9 @@ fn corpus_with_bulk_values() -> Value {
     values.extend(element.iter().cloned());
     values.push(double([105, 1], (0..105).map(f64::from).collect()));
     values.push(text("abcd"));
-    values.push(Value::Numeric(the_ingest::mat::Numeric::new(
+    values.push(Value::Numeric(the_adapter::mat::Numeric::new(
       [1, 4],
-      the_ingest::mat::Data::U16("abcd".encode_utf16().collect()),
+      the_adapter::mat::Data::U16("abcd".encode_utf16().collect()),
     )));
   }
   let mut names = sentences.fields.clone();
@@ -854,7 +856,7 @@ fn char_and_one_element_values_sit_in_the_small_frame_and_every_other_block_in_t
       continue;
     }
     let numel = l2.dims_of(row).unwrap().iter().map(|&d| d as usize).product();
-    let char = kinds[layout::kind::CLASS] == the_ingest::mat::ArrayClass::Char.code();
+    let char = kinds[layout::kind::CLASS] == the_adapter::mat::ArrayClass::Char.code();
     let frame = layout::Frame::of(char, numel);
     let id = row[layout::node::REF] as usize;
     assert_eq!(blocks[id][layout::block::FRAME], frame as u64, "row {row:?}");
@@ -920,7 +922,15 @@ fn the_lowering_inflates_the_small_frame_alone_and_the_digest_both() {
 
   let l2 = L2File::open(&out).unwrap();
   assert!(!l2.is_inflated(layout::Frame::Small) && !l2.is_inflated(layout::Frame::Bulk));
-  let (meta, _) = the_data::zuco1::lower_file(&l2, &unit, &[], &work.path().join("ir"), &Cancel::new()).unwrap();
+  let (meta, _) = the_data::zuco::lower_file(
+    &the_data::zuco1::ZUCO1,
+    &l2,
+    &unit,
+    &[],
+    &work.path().join("ir"),
+    &Cancel::new(),
+  )
+  .unwrap();
   assert!(meta.counts.events.values().sum::<u64>() > 0);
   assert!(
     l2.is_inflated(layout::Frame::Small),
@@ -993,7 +1003,7 @@ fn values_split_across_both_frames_rebuild_and_digest_exactly() {
 
 #[test]
 fn a_one_element_value_of_every_numeric_class_reads_back_as_its_scalar_and_nothing_else_does() {
-  use the_ingest::mat::{Data, DataType, Logical, Numeric};
+  use the_adapter::mat::{Data, DataType, Logical, Numeric};
   let numeric = |data: Data| Value::Numeric(Numeric::new([1, 1], data));
   let cases: Vec<(&str, Value, Option<f64>)> = vec![
     ("f64", numeric(Data::F64(vec![-2.5])), Some(-2.5)),
@@ -1078,7 +1088,7 @@ fn a_blocks_table_of_another_width_is_refused_not_misread() {
 
 #[test]
 fn complex_and_logical_values_rebuild_and_digest_as_the_specification_says() {
-  use the_ingest::mat::{Data, DataType, Numeric};
+  use the_adapter::mat::{Data, DataType, Numeric};
   let complex = |dims: [u32; 2], re: Vec<f64>, im: Vec<f64>| {
     Value::Numeric(Numeric {
       imag: Some((DataType::Double, Data::F64(im))),
@@ -1093,7 +1103,7 @@ fn complex_and_logical_values_rebuild_and_digest_as_the_specification_says() {
       complex([1, 1], vec![1.0], vec![-1.0]),
       complex([1, 3], vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0]),
       complex([1, 2], vec![7.0, 8.0], vec![7.0, 8.0]),
-      Value::Logical(the_ingest::mat::Logical {
+      Value::Logical(the_adapter::mat::Logical {
         dims: [1, 3].into(),
         storage: DataType::UInt8,
         data: vec![true, false, true],

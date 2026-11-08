@@ -78,7 +78,7 @@ mod card;
 mod dataset;
 mod error;
 pub mod layout;
-mod montage;
+pub mod montage;
 mod recording;
 mod text;
 

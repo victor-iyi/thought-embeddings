@@ -13,6 +13,8 @@
 //! - [`mat`] streams MAT v5 files (MATLAB `-v5` to `-v7`), and [`probe()`] dumps any MAT v5 file's schema.
 //! - [`mat73`] reads MAT v7.3 files (MATLAB `-v7.3`) into the same [`mat::Value`] trees, over [`hdf5`], a reader of
 //!   the HDF5 subset MATLAB writes.
+//! - [`parity`] holds the per-pattern digests a [`Parity`] check compares, and their comparison.
+//! - [`samples`] converts sample columns of either [`samples::Precision`] to the `f32` THE-IR streams hold.
 //! - [`IngestError`] is the one error type of adapters and of the engine.
 //!
 //! `the-ingest` runs adapters and re-exports everything here.
@@ -53,7 +55,9 @@ pub mod error;
 pub mod hdf5;
 pub mod mat;
 pub mod mat73;
+pub mod parity;
 pub mod probe;
+pub mod samples;
 pub mod source;
 
 pub use adapter::{Adapter, Compared, Job, Lowering, Native, Parity, Remote, RemoteFile, Unit};

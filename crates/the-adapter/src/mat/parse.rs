@@ -31,6 +31,11 @@ const RESERVE_CHILDREN: usize = 4096;
 /// The most elements a struct array with no fields may have; more is [`Malformed::FieldlessStruct`].
 pub const MAX_FIELDLESS_ELEMENTS: usize = 1 << 20;
 
+// Every MATLAB array of up to four dims (nearly all of them) is read without a heap allocation, as `Dims` keeps four
+// inline.
+/// The most dimensions a matrix header decodes from a stack buffer.
+const STACK_DIMS: usize = 4;
+
 /// The array-flags, dimensions and name subelements that open every non-empty `miMATRIX`.
 #[derive(Debug, Clone)]
 pub(crate) struct MatrixHeader {
@@ -82,16 +87,20 @@ impl<S: Read> Stream<S> {
         found: tag.dtype,
       }));
     }
-    let raw: Vec<i32> = self.read_all(&tag, end)?;
-    if raw.is_empty() {
-      return Err(self.malformed(Malformed::BadDims("no dimensions")));
-    }
-    let dims: Vec<u32> = raw
-      .iter()
-      .map(|&d| u32::try_from(d))
-      .collect::<std::result::Result<_, _>>()
-      .map_err(|_| self.malformed(Malformed::BadDims("negative dimension")))?;
-    let dims = Dims::new(&dims);
+    let dims = if tag.len.is_multiple_of(4) && tag.len as usize <= 4 * STACK_DIMS {
+      self.read_few_dims(&tag, end)?
+    } else {
+      let raw: Vec<i32> = self.read_all(&tag, end)?;
+      if raw.is_empty() {
+        return Err(self.malformed(Malformed::BadDims("no dimensions")));
+      }
+      let dims: Vec<u32> = raw
+        .iter()
+        .map(|&d| u32::try_from(d))
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| self.malformed(Malformed::BadDims("negative dimension")))?;
+      Dims::new(&dims)
+    };
     let numel = dims
       .checked_numel()
       .ok_or_else(|| self.malformed(Malformed::DimsOverflow))?;
@@ -117,6 +126,40 @@ impl<S: Read> Stream<S> {
       numel,
       name,
     })
+  }
+
+  /// Reads the dimensions of `tag`, a whole number of at most [`STACK_DIMS`] `miINT32`s, from a stack buffer: what
+  /// [`Stream::read_all`] would read, without allocating.
+  ///
+  /// # Arguments
+  ///
+  /// * `tag` - The dimensions' tag, just read.
+  /// * `end` - The stream offset (inflated, for a compressed element) past which no byte of this matrix may lie: the
+  ///   end of its own element.
+  ///
+  /// # Errors
+  ///
+  /// [`MatError::Malformed`] with [`Malformed::BadDims`] for no or a negative dimension; else as
+  /// [`Stream::read_exact`] and [`Stream::finish`].
+  fn read_few_dims(&mut self, tag: &Tag, end: u64) -> Result<Dims> {
+    let len = tag.len as usize;
+    let mut raw = [0_u8; 4 * STACK_DIMS];
+    match tag.small {
+      Some(inline) => raw[..len].copy_from_slice(&inline[..len]),
+      None => self.read_exact(&mut raw[..len])?,
+    }
+    self.finish(tag, end)?;
+    if len == 0 {
+      return Err(self.malformed(Malformed::BadDims("no dimensions")));
+    }
+
+    let mut dims = [0_u32; STACK_DIMS];
+    for (dim, &bytes) in dims.iter_mut().zip(raw[..len].as_chunks::<4>().0) {
+      *dim = u32::try_from(self.u32(bytes).cast_signed())
+        .map_err(|_| self.malformed(Malformed::BadDims("negative dimension")))?;
+    }
+
+    Ok(Dims::new(&dims[..len / 4]))
   }
 
   /// Skips the payload of `tag` (nothing, for a small element) and its padding.
@@ -340,8 +383,12 @@ impl<S: Read> Stream<S> {
         found: tag.dtype,
       }));
     }
-    let width: Vec<i32> = self.read_values(&tag, 1, end)?;
-    let width = usize::try_from(width.first().copied().unwrap_or(-1))
+    let width = match tag.small {
+      Some(inline) => inline,
+      None => self.read_array::<4>()?,
+    };
+    self.finish(&tag, end)?;
+    let width = usize::try_from(self.u32(width).cast_signed())
       .map_err(|_| self.malformed(Malformed::BadFieldNames("negative length")))?;
 
     let tag = self.read_tag(end)?;

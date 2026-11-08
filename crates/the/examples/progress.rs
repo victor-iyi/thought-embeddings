@@ -5,7 +5,7 @@
 //! writes every event to that file as JSON lines:
 //!
 //! ```sh
-//! cargo run -p the --example progress -- -v /tmp/progress.jsonl
+//! cargo run -p the --example progress -- -v res/logs/progress.jsonl
 //! ```
 
 use std::path::PathBuf;

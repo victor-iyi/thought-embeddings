@@ -97,6 +97,9 @@ pub struct Entry {
   pub license_and_access: String,
   /// Where it is obtained.
   pub access_url: String,
+  /// The adapter that implements it, as its card names it (`the_data::zuco1`); `None` until it is implemented.
+  #[serde(default)]
+  pub adapter: Option<String>,
 }
 
 /// The part of the registry file this crate reads: its `[[dataset]]` tables.
@@ -241,6 +244,11 @@ mod tests {
     for id in IMPLEMENTED {
       let entry = entry(id)?.ok_or("an implemented dataset is in the registry")?;
       assert_eq!(entry.status, Status::Implemented);
+      assert_eq!(
+        entry.adapter,
+        Some(crate::adapter(id)?.card().adapter),
+        "{id}: the registry names the adapter its card does"
+      );
     }
     assert_eq!(
       entries.iter().filter(|e| e.status == Status::Implemented).count(),

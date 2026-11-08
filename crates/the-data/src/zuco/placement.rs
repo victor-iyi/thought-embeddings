@@ -6,7 +6,7 @@
 //! # Examples
 //!
 //! ```
-//! use the_data::zuco1::{Placement, place};
+//! use the_data::zuco::{Placement, place};
 //!
 //! // Two channels per row; the buffer holds rows (0, 0.5), (1, 1.5), (2, 2.5).
 //! let buffer = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5];

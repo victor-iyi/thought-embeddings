@@ -620,7 +620,8 @@ impl TextTable {
 /// # Arguments
 ///
 /// * `dir` - the artifact directory, named in errors.
-/// * `name` - the table's file name, named in errors.
+/// * `name` - the table's file name, named in errors; formatted only when one is raised, so a caller on a hot path
+///   can pass a lazy [`Display`](std::fmt::Display) instead of a built `String`.
 /// * `npy` - the mapped table.
 ///
 /// # Errors
@@ -628,7 +629,7 @@ impl TextTable {
 /// [`IrError::Invalid`] if the table is not `(n, W)`, and [`IrError::Store`] if its dtype is not `T`.
 pub(crate) fn typed<'a, T: the_store::NpyDtype, const W: usize>(
   dir: &Path,
-  name: &str,
+  name: impl std::fmt::Display,
   npy: &'a Npy,
 ) -> Result<&'a [[T; W]], IrError>
 where
@@ -643,6 +644,17 @@ where
 
   bytemuck::try_cast_slice(npy.as_slice::<T>()?).map_err(|error| IrError::invalid(dir, format!("{name}: {error:?}")))
 }
+
+// Stored codes are read back through `ALL[code]` and counts are named in `ALL` order, so a reordered `ALL` fails the
+// build.
+/// Checks at compile time that [`Level::ALL`] lists the levels in code order.
+const _: () = {
+  let mut i = 0;
+  while i < Level::ALL.len() {
+    assert!(Level::ALL[i] as usize == i, "Level::ALL is out of code order");
+    i += 1;
+  }
+};
 
 #[cfg(test)]
 mod tests {

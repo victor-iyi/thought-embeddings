@@ -10,7 +10,7 @@ use std::path::Path;
 use common::{results_file, text, the, the_with};
 use serde_json::Value;
 
-use the::data::zuco1::Zuco1;
+use the::data::zuco1::ZUCO1;
 use the::ingest::Parity as _;
 use the::store::{Cancel, Store};
 
@@ -27,7 +27,7 @@ fn copy_own_digests(store_root: &Path, references: &Path, names: &[&str]) -> Tes
     let stem = unit.name.trim_end_matches(".mat");
     fs::write(
       references.join(format!("{stem}.json")),
-      Zuco1.digest(&native, &Cancel::new())?,
+      ZUCO1.digest(&native, &Cancel::new())?,
     )?;
   }
 

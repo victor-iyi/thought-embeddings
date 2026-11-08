@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use the_ingest::mat::{MatFile, Value};
+use the_adapter::mat::{MatFile, Value};
 
 fn corpus_file(name: &str) -> Option<PathBuf> {
   let root = the_ingest::default_source("zuco1").ok()?;

@@ -100,7 +100,19 @@ pub fn part_path(stream: &str, part: usize) -> String {
 /// ```
 #[must_use]
 pub fn spans_path(stream: &str) -> String {
-  format!("streams/{stream}/spans.npy")
+  SpansPath(stream).to_string()
+}
+
+// Readers name the spans table only in errors, once per span or extent read, so they hold this and format it only
+// when an error is raised, instead of allocating a path on every call.
+/// [`spans_path`] as a lazy [`Display`](std::fmt::Display), for error messages on hot read paths.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpansPath<'a>(pub(crate) &'a str);
+
+impl std::fmt::Display for SpansPath<'_> {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(formatter, "streams/{}/spans.npy", self.0)
+  }
 }
 
 /// Columns of a stream's spans: each span is a run of consecutive samples, recorded without a gap.
@@ -465,6 +477,27 @@ pub enum StreamKind {
   /// Anything else recorded alongside.
   Auxiliary,
 }
+
+// Stored codes are read back through `ALL[code]` and counts are named in `ALL` order, so a reordered `ALL` would
+// misread every stored row: the build fails instead.
+/// Checks at compile time that each code enum's `ALL` lists its variants in code order.
+const _: () = {
+  let mut i = 0;
+  while i < EventKind::ALL.len() {
+    assert!(EventKind::ALL[i] as usize == i, "EventKind::ALL is out of code order");
+    i += 1;
+  }
+  let mut i = 0;
+  while i < Timing::ALL.len() {
+    assert!(Timing::ALL[i] as usize == i, "Timing::ALL is out of code order");
+    i += 1;
+  }
+  let mut i = 0;
+  while i < Role::ALL.len() {
+    assert!(Role::ALL[i] as usize == i, "Role::ALL is out of code order");
+    i += 1;
+  }
+};
 
 #[cfg(test)]
 mod tests {

@@ -9,8 +9,9 @@ mod rebuild;
 
 use std::path::PathBuf;
 
-use the_data::zuco1::{Digest, L2File, compare, digest};
-use the_ingest::mat::MatFile;
+use the_adapter::mat::MatFile;
+use the_adapter::parity::{Digest, compare};
+use the_data::zuco::{L2File, digest};
 use the_store::Cancel;
 
 fn corpus_file(name: &str) -> Option<PathBuf> {
@@ -23,7 +24,7 @@ fn corpus_file(name: &str) -> Option<PathBuf> {
 fn write_l2(
   source: &std::path::Path,
   dir: &std::path::Path,
-) -> (Vec<the_store::FileEntry>, the_data::zuco1::FileReport) {
+) -> (Vec<the_store::FileEntry>, the_data::zuco::FileReport) {
   let file = std::fs::File::open(source).unwrap();
   the_data::zuco1::write_l2(file, source, dir, &Cancel::new(), &mut |_| {}).unwrap()
 }

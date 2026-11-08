@@ -1,16 +1,17 @@
 //! Streams one `results*.mat` file's sentences into the L2 layout, one sentence at a time.
 //!
-//! [`L2Writer`] takes the root struct array's elements as the MAT reader yields them, so a file of several GB is
-//! parsed with three sentence buffers in memory. [`write_l2`](super::write_l2) drives it for a whole file;
-//! [`L2Writer`]'s own example drives it by hand.
+//! [`L2Writer`] takes the root struct array's elements as a MAT reader yields them, so a file of several GB is
+//! parsed with three sentence buffers in memory, and streams every append-only table to disk as it grows. Each
+//! corpus's format reader ([`crate::zuco1::write_l2`], [`crate::zuco2::write_l2`]) drives it for a whole file through
+//! the same loop; [`L2Writer`]'s own example drives it by hand.
 //!
 //! # Examples
 //!
 //! A one-sentence file whose `rawData` is `105 x 3`, written to L2: the report counts its sentence and EEG rows.
 //!
 //! ```
-//! # use the_ingest::mat::testing::{WriteOptions, write_mat};
-//! # use the_ingest::mat::{Char, Data, Numeric, Struct, Value};
+//! # use the_adapter::mat::testing::{WriteOptions, write_mat};
+//! # use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
 //! # let sentences = Value::Struct(Struct {
 //! #   dims: [1, 1].into(),
 //! #   fields: vec!["content".to_owned(), "rawData".to_owned()],
@@ -33,21 +34,22 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use the_store::{BlobWriter, FileEntry, NpyWriter, StoreError};
+use the_adapter::IngestError;
+use the_adapter::mat::{CELL, Census, Data, Dims, Numeric, StructElement, Value};
+use the_adapter::samples::Precision;
+use the_store::{BlobWriter, Cancel, FileEntry, NpyDtype, NpyWriter, StoreError};
 
 use super::layout::{
-  self, ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, LAYOUT_VERSION, NO_REF, NONE, Precision, SegmentKind,
-  Source, block, kind, node, segment, sentence,
+  self, ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, LAYOUT_VERSION, NO_REF, NONE, SegmentKind, Source,
+  VARIABLE, block, kind, node, segment, sentence,
 };
 use super::placement::{Placement, place};
 use super::report::{BlockCounts, FieldCounts, FileReport, SampleCounts, SegmentCounts};
-use the_adapter::IngestError;
-use the_adapter::mat::{CELL, Census};
-use the_adapter::mat::{Data, Dims, Numeric, StructElement, Value};
 
 /// What a path pattern means to the sample layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,11 +147,11 @@ struct Pending {
 ///
 /// # Examples
 ///
-/// Driving the writer by hand, as [`write_l2`](super::write_l2) does, over a two-sentence file:
+/// Driving the writer by hand, as [`zuco1::write_l2`](crate::zuco1::write_l2) does, over a two-sentence file:
 ///
 /// ```
-/// # use the_ingest::mat::testing::{WriteOptions, write_mat};
-/// # use the_ingest::mat::{Char, Struct, Value};
+/// # use the_adapter::mat::testing::{WriteOptions, write_mat};
+/// # use the_adapter::mat::{Char, Struct, Value};
 /// # let sentences = Value::Struct(Struct {
 /// #   dims: [1, 2].into(),
 /// #   fields: vec!["content".to_owned()],
@@ -157,8 +159,9 @@ struct Pending {
 /// # });
 /// # let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
 /// # let work = tempfile::tempdir()?;
-/// use the_data::zuco1::{L2Writer, Precision};
-/// use the_ingest::mat::MatFile;
+/// use the_adapter::mat::MatFile;
+/// use the_adapter::samples::Precision;
+/// use the_data::zuco::L2Writer;
 ///
 /// let mut file = MatFile::buffered(std::io::Cursor::new(bytes))?;
 /// let variable = file.find("sentenceData")?.ok_or("no sentenceData")?;
@@ -206,18 +209,18 @@ pub struct L2Writer {
   et_rows: u64,
   /// The bulk and small frames of value blocks, by [`Frame`] code.
   frames: [FrameWriter; 2],
-  /// Rows of `fields/blocks.npy`, by block id.
-  blocks: Vec<[u64; block::WIDTH]>,
+  /// `fields/blocks.npy`, one row per block id.
+  blocks: Rows<u64, { block::WIDTH }>,
   /// Values stored as blocks, before dedup.
   block_values: u64,
   /// Their bytes, before dedup.
   block_bytes: u64,
-  /// Rows of the fields index.
-  nodes: Vec<[u32; node::WIDTH]>,
-  /// Rows of the kinds table.
-  kinds: Vec<[u8; kind::WIDTH]>,
-  /// Every value's dims, concatenated.
-  dims: Vec<u32>,
+  /// `fields/fields_index.npy`, one row per value.
+  nodes: Rows<u32, { node::WIDTH }>,
+  /// `fields/fields_kinds.npy`, row for row with `nodes`.
+  kinds: Rows<u8, { kind::WIDTH }>,
+  /// `fields/dims.npy`: every value's dims, concatenated.
+  dims: Rows<u32, 1>,
   /// Rows of the sentence table.
   sentences: Vec<[u64; sentence::WIDTH]>,
   /// Rows of the segment table.
@@ -286,12 +289,12 @@ impl L2Writer {
         FrameWriter::create(dir, Frame::Bulk)?,
         FrameWriter::create(dir, Frame::Small)?,
       ],
-      blocks: Vec::new(),
+      blocks: Rows::create(dir, layout::FIELDS_BLOCKS)?,
       block_values: 0,
       block_bytes: 0,
-      nodes: Vec::new(),
-      kinds: Vec::new(),
-      dims: Vec::new(),
+      nodes: Rows::create(dir, layout::FIELDS_INDEX)?,
+      kinds: Rows::create(dir, layout::FIELDS_KINDS)?,
+      dims: Rows::create(dir, layout::FIELDS_DIMS)?,
       sentences: Vec::new(),
       segments: Vec::new(),
       slots: HashMap::new(),
@@ -304,7 +307,7 @@ impl L2Writer {
       shifted: BTreeMap::new(),
     };
 
-    let (dims_start, ndims) = writer.push_dims(Some(dims));
+    let (dims_start, ndims) = writer.push_dims(Some(dims))?;
     let mut row = [NO_REF; node::WIDTH];
     row[node::PATH] = root;
     row[node::DIMS_START] = dims_start;
@@ -312,8 +315,7 @@ impl L2Writer {
     row[node::AUX] = set;
     let mut kinds = [0; kind::WIDTH];
     kinds[kind::CLASS] = the_adapter::mat::ArrayClass::Struct.code();
-    writer.nodes.push(row);
-    writer.kinds.push(kinds);
+    writer.leaf(row, kinds)?;
 
     Ok(writer)
   }
@@ -388,10 +390,10 @@ impl L2Writer {
     let mut entries = vec![
       table(&dir, layout::SENTENCES, &self.sentences)?,
       table(&dir, layout::SEGMENTS, &self.segments)?,
-      table(&dir, layout::FIELDS_INDEX, &self.nodes)?,
-      table(&dir, layout::FIELDS_KINDS, &self.kinds)?,
-      table(&dir, layout::FIELDS_BLOCKS, &self.blocks)?,
-      NpyWriter::write_array(&dir, layout::FIELDS_DIMS, &[self.dims.len() as u64], &self.dims)?,
+      self.nodes.finish()?,
+      self.kinds.finish()?,
+      self.blocks.finish()?,
+      self.dims.finish()?,
     ];
     entries.extend([
       self.eeg.finish()?,
@@ -421,12 +423,14 @@ impl L2Writer {
   }
 
   /// Appends `dims` (`None` for a zero-byte `[]`) to the dims column; returns its start and length.
-  fn push_dims(&mut self, dims: Option<&Dims>) -> (u32, u32) {
+  fn push_dims(&mut self, dims: Option<&Dims>) -> Result<(u32, u32), StoreError> {
     let start = dense(self.dims.len());
-    let Some(dims) = dims else { return (start, 0) };
-    self.dims.extend_from_slice(dims);
+    let Some(dims) = dims else { return Ok((start, 0)) };
+    for &dim in dims.iter() {
+      self.dims.push([dim])?;
+    }
 
-    (start, dense(dims.len()))
+    Ok((start, dense(dims.len())))
   }
 
   /// Writes `value` (and, for a container, everything inside it) as rows of the fields index; returns its row.
@@ -451,7 +455,7 @@ impl L2Writer {
   ) -> Result<u32, IngestError> {
     let id = dense(self.nodes.len());
     self.census.record(path, &value);
-    let (dims_start, ndims) = self.push_dims(value.dims());
+    let (dims_start, ndims) = self.push_dims(value.dims())?;
     let mut row = [NO_REF; node::WIDTH];
     row[node::PATH] = path;
     row[node::PARENT] = parent;
@@ -467,7 +471,7 @@ impl L2Writer {
     let mut samples = false;
 
     match value {
-      Value::Empty => self.leaf(row, kinds),
+      Value::Empty => self.leaf(row, kinds)?,
       Value::Numeric(numeric) => {
         kinds[kind::STORAGE] = storage_code(numeric.storage);
         if let Some((storage, _)) = &numeric.imag {
@@ -490,7 +494,7 @@ impl L2Writer {
           kinds[kind::SOURCE] = source as u8;
           row[node::REF] = reference;
         }
-        self.leaf(row, kinds);
+        self.leaf(row, kinds)?;
       }
       Value::Logical(logical) => {
         kinds[kind::FLAGS] |= kind::LOGICAL;
@@ -500,7 +504,7 @@ impl L2Writer {
           row[node::REF] = self.block(&bytes, frame)?;
           kinds[kind::SOURCE] = Source::Block as u8;
         }
-        self.leaf(row, kinds);
+        self.leaf(row, kinds)?;
       }
       Value::Char(text) => {
         kinds[kind::STORAGE] = storage_code(text.storage);
@@ -508,10 +512,10 @@ impl L2Writer {
           row[node::REF] = self.block(bytemuck::cast_slice(&text.units), frame)?;
           kinds[kind::SOURCE] = Source::Block as u8;
         }
-        self.leaf(row, kinds);
+        self.leaf(row, kinds)?;
       }
       Value::Cell(cell) => {
-        self.leaf(row, kinds);
+        self.leaf(row, kinds)?;
         let items = self.census.child(path, CELL);
         for (index, item) in cell.items.into_iter().enumerate() {
           // A cell item's owner is the cell's own element: for `rawEEG{}`, the word.
@@ -522,7 +526,7 @@ impl L2Writer {
         let set = self.census.field_set(&s.fields);
         self.census.record_struct(path, set, s.len());
         row[node::AUX] = set;
-        self.leaf(row, kinds);
+        self.leaf(row, kinds)?;
         let ids: Vec<u32> = s.fields.iter().map(|name| self.census.child(path, name)).collect();
         if !ids.is_empty() {
           for (index, item) in s.values.into_iter().enumerate() {
@@ -543,9 +547,9 @@ impl L2Writer {
   }
 
   /// Appends one value's fields-index `row` and its `kinds` row.
-  fn leaf(&mut self, row: [u32; node::WIDTH], kinds: [u8; kind::WIDTH]) {
-    self.nodes.push(row);
-    self.kinds.push(kinds);
+  fn leaf(&mut self, row: [u32; node::WIDTH], kinds: [u8; kind::WIDTH]) -> Result<(), StoreError> {
+    self.nodes.push(row)?;
+    self.kinds.push(kinds)
   }
 
   /// Writes a non-empty numeric array to a sample file if its pattern and shape say it belongs there; otherwise
@@ -757,14 +761,18 @@ impl L2Writer {
     Ok(())
   }
 
-  /// Stores `bytes` as a block of `frame`, once per frame: identical bytes (by BLAKE3) in the same frame share one
-  /// block. Returns the block id.
+  /// Stores `bytes` as a block of `frame`, once per frame: identical bytes in the same frame share one block (a
+  /// short block is compared by its bytes, a longer one by their BLAKE3). Returns the block id.
   fn block(&mut self, bytes: &[u8], frame: Frame) -> Result<u32, IngestError> {
     self.block_values += 1;
     self.block_bytes += bytes.len() as u64;
-    let hash = *blake3::hash(bytes).as_bytes();
     let writer = &mut self.frames[frame as usize];
-    if let Some(&id) = writer.ids.get(&hash) {
+    let key = BlockKey::of(bytes);
+    let known = match &key {
+      BlockKey::Short(short) => writer.short.get(short),
+      BlockKey::Long(hash) => writer.long.get(hash),
+    };
+    if let Some(&id) = known {
       return Ok(id);
     }
 
@@ -777,9 +785,12 @@ impl L2Writer {
     row[block::OFFSET] = writer.len;
     row[block::BYTES] = bytes.len() as u64;
     row[block::FRAME] = frame as u64;
-    self.blocks.push(row);
+    self.blocks.push(row)?;
     writer.len += bytes.len() as u64;
-    writer.ids.insert(hash, id);
+    match key {
+      BlockKey::Short(short) => writer.short.insert(short, id),
+      BlockKey::Long(hash) => writer.long.insert(hash, id),
+    };
 
     Ok(id)
   }
@@ -928,14 +939,73 @@ impl L2Writer {
   }
 }
 
-/// One zstd frame of value blocks being written, with its dedup map.
+/// One results file's root struct array, as a format reader yields it: one sentence at a time.
+pub(crate) trait Sentences {
+  /// The root struct's field names, in file order.
+  fn fields(&self) -> &[String];
+
+  /// The next element of the root struct array, or `None` past the last.
+  fn next_sentence(&mut self) -> Result<Option<StructElement>, IngestError>;
+
+  /// The input bytes consumed (or an estimate of them) once `read` sentences have been read, for progress.
+  fn consumed(&self, read: usize) -> u64;
+}
+
+/// Refuses a results file (at `path`) whose variables `names` include any besides [`VARIABLE`], which L2 would not
+/// keep.
+pub(crate) fn only_sentence_data(path: &Path, names: impl IntoIterator<Item = String>) -> Result<(), IngestError> {
+  let others: Vec<String> = names.into_iter().filter(|name| name != VARIABLE).collect();
+  if others.is_empty() {
+    return Ok(());
+  }
+
+  Err(IngestError::Unrecognised {
+    path: path.to_path_buf(),
+    reason: format!("holds variables besides {VARIABLE:?} that L2 would not keep: {others:?}"),
+  })
+}
+
+/// The refusal of a results file (at `path`) without [`VARIABLE`].
+pub(crate) fn no_sentence_data(path: &Path) -> IngestError {
+  IngestError::Unrecognised {
+    path: path.to_path_buf(),
+    reason: format!("no variable {VARIABLE:?}"),
+  }
+}
+
+/// Streams every sentence of `sentences`, the root struct array (dims `dims`) of a results file whose sample matrices
+/// are of `precision`, into an L2 artifact in `dir`; polls `cancel` and tells `progress` the input consumed once per
+/// sentence. Returns the streamed files' entries and the report.
+pub(crate) fn write_sentences(
+  sentences: &mut impl Sentences,
+  dims: &Dims,
+  precision: Precision,
+  dir: &Path,
+  cancel: &Cancel,
+  progress: &mut dyn FnMut(u64),
+) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
+  let mut writer = L2Writer::create(dir, VARIABLE, dims, sentences.fields(), precision)?;
+  while let Some(element) = sentences.next_sentence()? {
+    if cancel.is_cancelled() {
+      return Err(IngestError::Cancelled);
+    }
+    writer.push(element)?;
+    progress(sentences.consumed(writer.sentences()));
+  }
+
+  writer.finish()
+}
+
+/// One zstd frame of value blocks being written, with its dedup maps.
 struct FrameWriter {
   /// The frame's compressed stream.
   blob: BlobWriter,
   /// Decompressed bytes written so far: the next block's offset.
   len: u64,
-  /// Block id by the BLAKE3 hash of its bytes.
-  ids: HashMap<[u8; 32], u32>,
+  /// Block id of every short block, by its bytes.
+  short: HashMap<ShortBlock, u32>,
+  /// Block id of every longer block, by the BLAKE3 hash of its bytes.
+  long: HashMap<[u8; 32], u32>,
 }
 
 impl FrameWriter {
@@ -944,8 +1014,131 @@ impl FrameWriter {
     Ok(Self {
       blob: BlobWriter::create(dir, frame.path())?,
       len: 0,
-      ids: HashMap::new(),
+      short: HashMap::new(),
+      long: HashMap::new(),
     })
+  }
+}
+
+// Most blocks are scalars and short texts: comparing at most 64 bytes is as exact as a BLAKE3 key and skips hashing
+// them, so only longer blocks are keyed by their hash. Either key partitions blocks the same way (barring a BLAKE3
+// collision), so the ids and blob bytes are unchanged.
+/// The longest block deduplicated by its bytes rather than by their BLAKE3 hash.
+const SHORT_BLOCK: usize = 64;
+
+/// A block of at most [`SHORT_BLOCK`] bytes, kept inline as a map key.
+#[derive(Clone, Copy, Eq)]
+struct ShortBlock {
+  /// Bytes used in `bytes`.
+  len: u8,
+  /// The block's bytes, then zeros.
+  bytes: [u8; SHORT_BLOCK],
+}
+
+impl ShortBlock {
+  /// The block's bytes.
+  fn bytes(&self) -> &[u8] {
+    &self.bytes[..usize::from(self.len)]
+  }
+}
+
+impl PartialEq for ShortBlock {
+  fn eq(&self, other: &Self) -> bool {
+    self.bytes() == other.bytes()
+  }
+}
+
+impl Hash for ShortBlock {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.bytes().hash(state);
+  }
+}
+
+/// How a block is looked up among the blocks already stored in its frame.
+enum BlockKey {
+  /// By its bytes: a block of at most [`SHORT_BLOCK`] bytes.
+  Short(ShortBlock),
+  /// By the BLAKE3 hash of its bytes.
+  Long([u8; 32]),
+}
+
+impl BlockKey {
+  /// The key of a block of `bytes`.
+  fn of(bytes: &[u8]) -> Self {
+    match u8::try_from(bytes.len()) {
+      Ok(len) if bytes.len() <= SHORT_BLOCK => {
+        let mut short = ShortBlock {
+          len,
+          bytes: [0; SHORT_BLOCK],
+        };
+        short.bytes[..bytes.len()].copy_from_slice(bytes);
+        Self::Short(short)
+      }
+      _ => Self::Long(*blake3::hash(bytes).as_bytes()),
+    }
+  }
+}
+
+// Tables only ever appended to go to disk as they grow, through a staging buffer of this many bytes, instead of being
+// held whole until `finish` (about 41 MB for the largest ZuCo file). The NPY bytes and their hash depend only on the
+// rows, in order, never on how they were split into writes.
+/// Bytes of rows staged per table before they are handed to its NPY writer.
+const STAGED_BYTES: usize = 64 << 10;
+
+/// An append-only `(rows, W)` table streamed to an NPY file (`(rows,)` for `W` = 1), staged in a bounded buffer.
+struct Rows<T: NpyDtype, const W: usize> {
+  /// The NPY file being written.
+  writer: NpyWriter<T>,
+  /// Rows not yet handed to `writer`.
+  staged: Vec<[T; W]>,
+  /// Rows pushed so far.
+  len: usize,
+}
+
+impl<T: NpyDtype, const W: usize> Rows<T, W>
+where
+  [T; W]: bytemuck::Pod,
+{
+  /// Starts the table `relative` in `dir`, empty.
+  fn create(dir: &Path, relative: &str) -> Result<Self, StoreError> {
+    let row_shape: &[u64] = if W == 1 { &[] } else { &[W as u64] };
+    let capacity = (STAGED_BYTES / size_of::<[T; W]>()).max(1);
+
+    Ok(Self {
+      writer: NpyWriter::create(dir, relative, row_shape)?,
+      staged: Vec::with_capacity(capacity),
+      len: 0,
+    })
+  }
+
+  /// Rows pushed so far.
+  fn len(&self) -> usize {
+    self.len
+  }
+
+  /// Appends `row`, writing the staged rows out once the buffer is full.
+  fn push(&mut self, row: [T; W]) -> Result<(), StoreError> {
+    if self.staged.len() == self.staged.capacity() {
+      self.flush()?;
+    }
+    self.staged.push(row);
+    self.len += 1;
+
+    Ok(())
+  }
+
+  /// Hands every staged row to the NPY writer.
+  fn flush(&mut self) -> Result<(), StoreError> {
+    self.writer.write(bytemuck::cast_slice(&self.staged))?;
+    self.staged.clear();
+
+    Ok(())
+  }
+
+  /// Writes the remaining rows and the header; returns the file's manifest entry.
+  fn finish(mut self) -> Result<FileEntry, StoreError> {
+    self.flush()?;
+    self.writer.finish()
   }
 }
 
@@ -1078,4 +1271,84 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), IngestError> {
   })?;
   text.push(b'\n');
   fs::write(path, text).map_err(|source| IngestError::io(path, source))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// What a unit test returns, so setup failures surface through `?`.
+  type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+  #[test]
+  fn a_streamed_table_is_byte_for_byte_the_array_written_whole() -> TestResult {
+    let work = tempfile::tempdir()?;
+    // Enough rows to fill the staging buffer several times and end on a partial one.
+    let rows: Vec<[u32; node::WIDTH]> = (0..5_000_u32)
+      .map(|r| [r, r ^ 0x5a5a, 7, r % 3, 0, 1, NO_REF, r])
+      .collect();
+    let dims: Vec<u32> = (0..70_000_u32).map(|d| d.wrapping_mul(2_654_435_761)).collect();
+
+    let mut streamed = Rows::<u32, { node::WIDTH }>::create(work.path(), "streamed/index.npy")?;
+    let mut streamed_dims = Rows::<u32, 1>::create(work.path(), "streamed/dims.npy")?;
+    for &row in &rows {
+      streamed.push(row)?;
+    }
+    for &dim in &dims {
+      streamed_dims.push([dim])?;
+    }
+    assert_eq!((streamed.len(), streamed_dims.len()), (rows.len(), dims.len()));
+    let (index, dims_entry) = (streamed.finish()?, streamed_dims.finish()?);
+
+    let whole = table(work.path(), "whole/index.npy", &rows)?;
+    let whole_dims = NpyWriter::write_array(work.path(), "whole/dims.npy", &[dims.len() as u64], &dims)?;
+    for (streamed, whole) in [(&index, &whole), (&dims_entry, &whole_dims)] {
+      assert_eq!(
+        fs::read(work.path().join(&streamed.path))?,
+        fs::read(work.path().join(&whole.path))?
+      );
+      assert_eq!((streamed.bytes, &streamed.blake3), (whole.bytes, &whole.blake3));
+    }
+
+    let empty = Rows::<u64, { block::WIDTH }>::create(work.path(), "streamed/blocks.npy")?.finish()?;
+    let whole_empty = table::<u64, { block::WIDTH }>(work.path(), "whole/blocks.npy", &[])?;
+    assert_eq!(
+      fs::read(work.path().join(&empty.path))?,
+      fs::read(work.path().join(&whole_empty.path))?,
+      "an empty table too"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn blocks_share_an_id_exactly_when_their_bytes_and_frame_match_on_both_sides_of_the_short_limit() -> TestResult {
+    let work = tempfile::tempdir()?;
+    let mut writer = L2Writer::create(work.path(), VARIABLE, &[1, 0].into(), &[], Precision::Single)?;
+    let short = [7_u8; SHORT_BLOCK];
+    let long = [7_u8; SHORT_BLOCK + 1];
+    let mut prefix = short;
+    prefix[SHORT_BLOCK - 1] = 8;
+
+    let ids = [
+      writer.block(&short, Frame::Small)?,
+      writer.block(&short, Frame::Small)?,
+      writer.block(&short[..1], Frame::Small)?,
+      writer.block(&short, Frame::Bulk)?,
+      writer.block(&long, Frame::Bulk)?,
+      writer.block(&long, Frame::Bulk)?,
+      writer.block(&prefix, Frame::Small)?,
+      writer.block(&[], Frame::Small)?,
+      writer.block(&[], Frame::Small)?,
+    ];
+
+    assert_eq!(ids, [0, 0, 1, 2, 3, 3, 4, 5, 5]);
+    let (_, report) = writer.finish()?;
+    assert_eq!(
+      (report.blocks.values, report.blocks.unique),
+      (9, 6),
+      "every value counted, each distinct block once"
+    );
+    assert_eq!(report.blocks.small_unique_bytes, (SHORT_BLOCK + 1 + SHORT_BLOCK) as u64);
+    Ok(())
+  }
 }

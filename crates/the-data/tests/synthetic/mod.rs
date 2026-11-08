@@ -7,10 +7,10 @@
 use std::fs;
 use std::path::Path;
 
-use the_data::zuco1::layout::EEG_CHANNELS;
-use the_ingest::mat::testing::{WriteOptions, write_mat};
-use the_ingest::mat::{ByteOrder, Cell, Char, Data, DataType, Dims, Logical, Numeric, Struct, Value};
-use the_ingest::mat73::testing::write_mat73;
+use the_adapter::mat::testing::{WriteOptions, write_mat};
+use the_adapter::mat::{ByteOrder, Cell, Char, Data, DataType, Dims, Logical, Numeric, Struct, Value};
+use the_adapter::mat73::testing::write_mat73;
+use the_data::zuco::layout::EEG_CHANNELS;
 
 /// A deterministic stream of distinct finite floats in [1, 2), so every row is unique.
 pub struct Noise(pub u64);
@@ -167,7 +167,7 @@ pub fn corpus_value_seeded(seed: u64) -> Value {
       single(105, buffers[0].clone()),
       s0_words,
       Value::Numeric(Numeric {
-        storage: the_ingest::mat::DataType::UInt8,
+        storage: the_adapter::mat::DataType::UInt8,
         ..Numeric::new([1, 1], Data::F64(vec![0.0]))
       }),
     ],
@@ -248,9 +248,9 @@ pub fn as_zuco2(value: &Value) -> Value {
 
 /// Writes `value` as the `sentenceData` of a MAT v7.3 file `name` in `dir`, chunked and deflated (`shuffle`d or not).
 pub fn write_corpus_file_v73(dir: &Path, name: &str, value: &Value, shuffle: bool) -> std::path::PathBuf {
-  let options = the_ingest::mat73::testing::WriteOptions {
+  let options = the_adapter::mat73::testing::WriteOptions {
     shuffle,
-    ..the_ingest::mat73::testing::WriteOptions::default()
+    ..the_adapter::mat73::testing::WriteOptions::default()
   };
   let path = dir.join(name);
   fs::write(&path, write_mat73(&[("sentenceData", value)], options).unwrap()).unwrap();

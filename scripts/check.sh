@@ -42,6 +42,46 @@ echo '==> tests'
 # the-py is an extension module: its tests run under pytest below, against the maturin build. It holds no Rust unit
 # tests (its pure logic lives in the library crates), so the workspace builds once, under one feature set.
 cargo test --workspace --exclude the-py
+
+echo '==> examples (the self-contained ones: synthetic or committed inputs, no res/data)'
+# `cargo test` above built every example in the dev profile, so these only run. Several assert what they print and
+# zuco_parity exits non-zero when parity fails, so each one is a checked contract; a failure prints its output. The
+# examples that need real data (ir_matches_l2, `--file` and `--pinned` modes) and the benchmarks that take a scratch
+# folder (fingerprint, npy_throughput, publish_latency) are not run here, nor `progress`, which only sleeps to
+# show a bar (telemetry has its own tests).
+run_example() {
+  local package="$1" example="$2" log
+  shift 2
+  if ! log="$(cargo run --quiet --package "$package" --example "$example" -- "$@" 2>&1)"; then
+    echo "$log"
+    echo "example $example of $package failed: cargo run -p $package --example $example -- $*" >&2
+    exit 1
+  fi
+  echo "ok: $package $example${*:+ $*}"
+}
+run_example the-store walkthrough
+run_example the-ir lower_and_read
+run_example the-adapter mat_tree
+run_example the-adapter mat_stream --synthetic 2
+run_example the-adapter mat73_read
+run_example the-adapter hdf5_walk
+run_example the-ingest csv_dataset
+run_example the-data zuco_walkthrough --dataset zuco1
+run_example the-data zuco_walkthrough --dataset zuco2
+run_example the-data zuco1_l2
+run_example the-data zuco_parity
+run_example the pipeline
+# zuco_fixture regenerates the Python tests' committed fixture, which must come out byte for byte.
+# Scratch stays under res/ (git-ignored), as everything the checkout makes does.
+mkdir -p res/tmp
+fixture_out="$(mktemp -d res/tmp/fixture.XXXXXX)"
+trap 'rm -rf "$fixture_out"' EXIT
+run_example the-data zuco_fixture "$fixture_out"
+for committed in bindings/python/tests/fixtures/zuco/*.mat; do
+  cmp "$committed" "$fixture_out/$(basename "$committed")"
+done
+echo 'ok: zuco_fixture output equals bindings/python/tests/fixtures/zuco'
+
 echo '==> docs'
 # `-D warnings` covers rustdoc's lints; cargo's own warnings (two targets documenting to one path) are caught here.
 doc_log="$(RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --quiet 2>&1)" || { echo "$doc_log"; exit 1; }

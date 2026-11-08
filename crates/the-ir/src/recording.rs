@@ -1140,20 +1140,37 @@ impl RecordingCounts {
   /// * `extents` - the number of extent rows.
   /// * `texts` - the recording's text units, counted by level.
   fn of(events: &[[i64; event::WIDTH]], extents: usize, texts: &TextTable) -> Self {
-    let mut counts = Self {
-      extents: extents as u64,
-      ..Self::default()
-    };
+    // Counted by code into fixed slots (the last for unknown kinds), then named once per non-empty slot: the same
+    // maps as counting by name, without a String and a string-keyed search per row.
+    let mut by_kind = [0_u64; EventKind::ALL.len() + 1];
     for row in events {
-      let name = EventKind::from_code(row[event::KIND]).map_or("unknown", EventKind::name);
-      *counts.events.entry(name.to_owned()).or_default() += 1;
+      let slot = EventKind::from_code(row[event::KIND]).map_or(EventKind::ALL.len(), |kind| usize::from(kind as u8));
+      by_kind[slot] += 1;
     }
+    let mut by_level = [0_u64; Level::ALL.len()];
     for (_, level, _) in texts.iter() {
-      *counts.texts.entry(level.name().to_owned()).or_default() += 1;
+      by_level[usize::from(level.code())] += 1;
     }
 
-    counts
+    let names = EventKind::ALL.iter().map(|kind| kind.name()).chain(["unknown"]);
+    Self {
+      events: named(names.zip(by_kind)),
+      extents: extents as u64,
+      texts: named(Level::ALL.iter().map(|level| level.name()).zip(by_level)),
+    }
   }
+}
+
+/// The non-zero counts of `counts`, keyed by name: the form [`RecordingCounts`] stores.
+///
+/// # Arguments
+///
+/// * `counts` - each name with its count; a name with count 0 is left out.
+fn named<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> BTreeMap<String, u64> {
+  counts
+    .filter(|&(_, count)| count > 0)
+    .map(|(name, count)| (name.to_owned(), count))
+    .collect()
 }
 
 /// Whether `name` can name a stream: non-empty and made of `[a-z0-9_]`, so it is a safe folder name everywhere.
@@ -1615,11 +1632,15 @@ impl Recording {
   fn check_extents_and_counts(&self) -> Result<(), IrError> {
     let invalid = |reason: String| IrError::invalid(&self.dir, reason);
     let events = self.events()?;
+    // Viewed once per stream rather than once per extent row; check_streams has already viewed each, so none fails.
+    let spans = (0..self.streams.len())
+      .map(|stream| self.spans(stream))
+      .collect::<Result<Vec<_>, _>>()?;
     for row in self.extents()? {
       let [event, stream, span, onset, duration] = *row;
       let span_rows = usize::try_from(stream)
         .ok()
-        .and_then(|stream| self.spans(stream).ok())
+        .and_then(|stream| spans.get(stream))
         .and_then(|spans| usize::try_from(span).ok().and_then(|span| spans.get(span)))
         .map(|row| row[span::ROWS]);
       let fits = span_rows.is_some_and(|rows| fits_in(onset, duration, rows));
@@ -1808,7 +1829,7 @@ impl Recording {
       .get(stream)
       .ok_or_else(|| IrError::invalid(&self.dir, format!("no stream {stream}")))?;
 
-    typed(&self.dir, &layout::spans_path(&found.meta.name), &found.spans)
+    typed(&self.dir, layout::SpansPath(&found.meta.name), &found.spans)
   }
 
   /// The samples of one span, `rows x channels` time-major, without a copy.
@@ -2055,6 +2076,59 @@ mod tests {
         );
       }
     }
+  }
+
+  #[test]
+  fn counts_by_slot_equal_counting_by_name_row_by_row() -> Result<(), IrError> {
+    let mut texts = TextTable::new();
+    for (level, text) in [
+      (Level::Sentence, "One two."),
+      (Level::Sentence, "Three."),
+      (Level::Word, "One"),
+      (Level::Phoneme, "w"),
+      (Level::Passage, "A story."),
+    ] {
+      texts.insert(level, text)?;
+    }
+    let mut events: Vec<[i64; event::WIDTH]> = [0, 1, 1, 2, 2, 2, 3, 4, 4, -1, 5, 99, i64::MIN, 0]
+      .into_iter()
+      .map(|kind| [kind, NONE, NONE, 0, 0, 0])
+      .collect();
+
+    // The definition the slots replace: one String per row, counted in a string-keyed map.
+    let reference = |events: &[[i64; event::WIDTH]], extents: usize, texts: &TextTable| {
+      let mut counts = RecordingCounts {
+        extents: extents as u64,
+        ..RecordingCounts::default()
+      };
+      for row in events {
+        let name = EventKind::from_code(row[event::KIND]).map_or("unknown", EventKind::name);
+        *counts.events.entry(name.to_owned()).or_default() += 1;
+      }
+      for (_, level, _) in texts.iter() {
+        *counts.texts.entry(level.name().to_owned()).or_default() += 1;
+      }
+      counts
+    };
+    for extents in [0, 7] {
+      let counted = RecordingCounts::of(&events, extents, &texts);
+      assert_eq!(counted, reference(&events, extents, &texts));
+      assert_eq!(counted.events["unknown"], 4);
+      assert_eq!(
+        serde_json::to_string(&counted).ok(),
+        serde_json::to_string(&reference(&events, extents, &texts)).ok()
+      );
+    }
+    events.retain(|row| row[event::KIND] == 2);
+    let only = RecordingCounts::of(&events, 0, &TextTable::new());
+    assert_eq!(only, reference(&events, 0, &TextTable::new()));
+    assert_eq!(
+      only.events.keys().collect::<Vec<_>>(),
+      ["fixation"],
+      "empty kinds are absent"
+    );
+    assert!(only.texts.is_empty());
+    Ok(())
   }
 
   #[test]

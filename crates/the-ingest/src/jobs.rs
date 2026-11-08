@@ -246,16 +246,29 @@ mod tests {
   fn results_come_back_in_slice_order_even_when_later_items_finish_first() {
     let items: Vec<u64> = (0..4).collect();
     let finished = Mutex::new(Vec::new());
-    // Every item runs at once, and each later one is quicker: they finish last to first.
+    let changed = std::sync::Condvar::new();
+    // Every item runs at once, and each waits for the one after it: they finish last to first. A condition, not
+    // sleeps, so a loaded runner that starts threads late cannot reorder them.
     let results = on_threads(4, || {
       run(&items, 4, &Cancel::new(), |&i| {
-        thread::sleep(Duration::from_millis(40 * (4 - i)));
-        finished.lock().map_err(|_| IngestError::Cancelled)?.push(i);
+        let done = finished.lock().map_err(|_| IngestError::Cancelled)?;
+        let (mut done, wait) = changed
+          .wait_timeout_while(done, Duration::from_secs(10), |done| i < 3 && !done.contains(&(i + 1)))
+          .map_err(|_| IngestError::Cancelled)?;
+        if wait.timed_out() {
+          return Err(IngestError::Cancelled);
+        }
+        done.push(i);
+        changed.notify_all();
         Ok(i)
       })
     });
 
     assert_eq!(finished.into_inner().unwrap_or_default(), [3, 2, 1, 0]);
+    assert!(
+      results.iter().all(|(_, result)| result.is_ok()),
+      "an item timed out waiting for the next"
+    );
     let order: Vec<usize> = results.iter().map(|(index, _)| *index).collect();
     assert_eq!(order, [0, 1, 2, 3]);
   }

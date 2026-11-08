@@ -116,6 +116,28 @@ impl Source {
     self.bytes == 0
   }
 
+  /// Whether the source is fingerprinted as it is read (its fingerprint was not known when it was opened): a reader
+  /// that reads out of order should then read in order, so [`Source::finish`] has little left to hash.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_adapter::Source;
+  /// use the_store::Store;
+  ///
+  /// let dir = tempfile::tempdir()?;
+  /// std::fs::write(dir.path().join("a.bin"), b"bytes")?;
+  /// let store = Store::open(dir.path().join("store"))?;
+  ///
+  /// assert!(Source::open(&store, dir.path(), "a.bin", false)?.is_hashing());
+  /// assert!(!Source::open(&store, dir.path(), "a.bin", true)?.is_hashing());
+  /// # Ok::<(), Box<dyn std::error::Error>>(())
+  /// ```
+  #[must_use]
+  pub fn is_hashing(&self) -> bool {
+    matches!(self.reader, Reader::Hashing(_))
+  }
+
   /// Completes the fingerprint, reading only the bytes the parse skipped, and records it in the store.
   ///
   /// # Returns

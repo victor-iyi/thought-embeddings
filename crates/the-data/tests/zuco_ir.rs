@@ -15,12 +15,13 @@ use synthetic::{
   write_corpus_file_v73,
 };
 use the_adapter::Adapter;
-use the_data::zuco1::layout::{EEG_CHANNELS, EtKind, segment};
-use the_data::zuco1::{L2File, Zuco1};
-use the_data::zuco2::Zuco2;
+use the_adapter::mat::{Data, Struct, Value};
+use the_adapter::mat73::Mat73File;
+use the_data::zuco::L2File;
+use the_data::zuco::layout::{EEG_CHANNELS, EtKind, segment};
+use the_data::zuco1::ZUCO1;
+use the_data::zuco2::ZUCO2;
 use the_ingest::IngestError;
-use the_ingest::mat::{Data, Struct, Value};
-use the_ingest::mat73::Mat73File;
 use the_ingest::{BuildSummary, Options};
 use the_ir::layout::{NO_TEXT, event, event_text, extent};
 use the_ir::{Capability, ContentId, EventKind, Recording, normalize};
@@ -134,8 +135,8 @@ enum Corpus {
 impl Corpus {
   fn adapter(self) -> &'static (dyn Adapter + Send) {
     match self {
-      Self::Zuco1 => &Zuco1,
-      Self::Zuco2 => &Zuco2,
+      Self::Zuco1 => &ZUCO1,
+      Self::Zuco2 => &ZUCO2,
     }
   }
 }
@@ -395,7 +396,7 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
 
   let unit = &summary.source.units[0];
   let l2 = L2File::open(store.get(&unit.native.unwrap()).unwrap().unwrap().dir).unwrap();
-  assert_eq!(l2.precision().unwrap(), the_data::zuco1::Precision::Double);
+  assert_eq!(l2.precision().unwrap(), the_adapter::samples::Precision::Double);
   let recording = Recording::open(store.get(&summary.units[0].recording).unwrap().unwrap().dir).unwrap();
   let meta = recording.meta();
   assert_eq!(meta.id.dataset, "zuco2");

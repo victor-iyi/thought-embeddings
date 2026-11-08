@@ -1668,7 +1668,7 @@ mod tests {
   fn an_osf_project_is_listed_downloaded_and_checked_end_to_end() -> TestResult {
     let (address, _) = serve_at(|base| {
       move |request: &Seen, _| match request.path.as_str() {
-        "/nodes/q3zws/files/osfstorage/" => Reply::ok(
+        "/nodes/p/files/osfstorage/" => Reply::ok(
           serde_json::json!({ "data": [{
             "attributes": {
               "kind": "file", "materialized_path": "/sub/file.csv", "size": BODY.len(),
@@ -1684,7 +1684,7 @@ mod tests {
     });
     let bench = Bench::new()?;
     let toy = Toy {
-      remote: Some(Remote::Osf { project: "q3zws" }),
+      remote: Some(Remote::Osf { project: "p" }),
     };
 
     let summary = fetch_with(&bench.store, &toy, &bench.root(), &Options::default(), &FAST, &address)?;

@@ -7,7 +7,7 @@
 //! # Examples
 //!
 //! ```
-//! use the_data::zuco1::{FileReport, SampleCounts};
+//! use the_data::zuco::{FileReport, SampleCounts};
 //!
 //! let report = FileReport {
 //!   sentences: 2,
@@ -34,7 +34,7 @@ pub struct FileReport {
   pub variable: String,
   /// Sentences (root struct elements).
   pub sentences: u64,
-  /// Sentences whose `rawData` is a `105 x T` single matrix held in `samples/eeg.npy`.
+  /// Sentences whose `rawData` is a `105 x T` matrix of the file's precision, held in `samples/eeg.npy`.
   pub sentences_with_raw: u64,
   /// Elements of every `word` struct array.
   pub words: u64,
@@ -62,7 +62,7 @@ pub struct SampleCounts {
   pub eeg_prefix_rows: u64,
   /// Rows of `samples/et.npy`.
   pub et_rows: u64,
-  /// Rows of every `105 x T` single EEG segment, before deduplication against sentence buffers.
+  /// Rows of every `105 x T` EEG segment of the file's precision, before deduplication against sentence buffers.
   pub segment_rows: u64,
 }
 
@@ -73,7 +73,7 @@ impl SampleCounts {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::SampleCounts;
+  /// use the_data::zuco::SampleCounts;
   ///
   /// let counts = SampleCounts { eeg_own_rows: 3, eeg_prefix_rows: 5, segment_rows: 16, ..SampleCounts::default() };
   /// assert_eq!(counts.dedup_fraction(), 0.5);

@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use common::{TestResult, card, eeg, id, provenance, reading};
 use proptest::prelude::*;
 use the_ir::layout::{self, EVENTS, extent, span};
@@ -250,6 +252,64 @@ fn different_sentences_are_not_shared_and_a_missing_position_withholds_the_capab
   assert!(!index.has(Capability::StimuliShared));
   assert!(!index.has(Capability::MontagePositions));
   assert!(index.has(Capability::SubjectsMulti));
+  Ok(())
+}
+
+#[test]
+fn shared_texts_and_subjects_match_counting_every_readers_name() -> TestResult {
+  // Subjects reading overlapping sentences, one of them twice (two tasks), and an aggregate that reads them all.
+  let plan = [
+    ("S1", "NR", "Alpha beta", false),
+    ("S1", "TSR", "Alpha beta", false),
+    ("S2", "NR", "Gamma delta", false),
+    ("S3", "NR", "Gamma delta", false),
+    ("S3", "TSR", "Epsilon zeta", false),
+    ("S4", "NR", "Alpha beta", false),
+    ("grand", "NR", "Epsilon zeta", true),
+    ("S5", "NR", "Eta theta", false),
+  ];
+  let root = tempfile::tempdir()?;
+  let mut builder = DatasetBuilder::new(card());
+  // The definition the interned readers replace: every reader's name, per text, in a set.
+  let mut readers: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+  let mut subjects = BTreeSet::new();
+  for (n, (subject, task, sentence, aggregate)) in plan.into_iter().enumerate() {
+    let dir = root.path().join(format!("{n}"));
+    std::fs::create_dir_all(&dir)?;
+    reading(&dir, subject, sentence, true)?;
+    if aggregate || task != "NR" {
+      for (from, to) in [
+        (r#""aggregate": false"#, &*format!(r#""aggregate": {aggregate}"#)),
+        (r#""task": "NR""#, &*format!(r#""task": "{task}""#)),
+      ] {
+        common::edit_json(&dir, layout::RECORDING_JSON, from, to)?;
+      }
+    }
+    let recording = Recording::open(&dir)?;
+    if !aggregate {
+      subjects.insert(subject.to_owned());
+      for ids in recording.event_texts()? {
+        readers
+          .entry(ids[layout::event_text::TEXT])
+          .or_default()
+          .insert(subject.to_owned());
+      }
+    }
+    builder.add(Key::from_bytes([u8::try_from(n)?; 32]), &recording)?;
+  }
+  let out = root.path().join("dataset");
+  std::fs::create_dir_all(&out)?;
+  let (index, _) = builder.finish(&out, false, "test")?;
+
+  let shared = readers.values().filter(|names| names.len() >= 2).count() as u64;
+  assert_eq!(
+    (index.shared_texts, shared),
+    (2, 2),
+    "alpha beta and gamma delta; epsilon zeta only by S3 and grand"
+  );
+  assert_eq!(index.subjects, subjects.into_iter().collect::<Vec<_>>());
+  assert_eq!(index.subjects, ["S1", "S2", "S3", "S4", "S5"]);
+  assert_eq!(index.recordings.len(), plan.len());
   Ok(())
 }
 

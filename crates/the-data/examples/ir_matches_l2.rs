@@ -7,7 +7,7 @@
 //! `sentenceData.word.rawET{}`) through [`L2File::value_bytes`], the same values `the ingest verify` digests against
 //! the independent reader (scipy for v5, h5py for v7.3), so the two checks together tie THE-IR to the source files.
 //! It does not reuse the lowering's placement logic: a fixation is matched to its node by (sentence, word, cell), not
-//! by segment row.
+//! by segment row. Nothing is copied: each IR extent is compared in place with the L2 bytes its node borrows.
 //!
 //! `cargo run --release -p the-data --example ir_matches_l2 [zuco1|zuco2]`
 
@@ -17,8 +17,9 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use the_adapter::mat::{ArrayClass, NumericClass};
-use the_data::zuco1::layout::{EEG_CHANNELS, ET_CHANNELS, kind, node};
-use the_data::zuco1::{L2File, Precision};
+use the_adapter::samples::Precision;
+use the_data::zuco::L2File;
+use the_data::zuco::layout::{EEG_CHANNELS, ET_CHANNELS, kind, node};
 use the_ingest::{pinned_dataset, pinned_source};
 use the_ir::layout::{event, extent};
 use the_ir::{Dataset, EventKind};
@@ -55,23 +56,29 @@ struct Tally {
   uncovered: usize,
 }
 
-/// The `f32` bytes THE-IR must hold for an L2 value's sample bytes: a single's as they are, a double's rounded to
-/// nearest.
-fn as_ir(bytes: &[u8], class: NumericClass) -> Vec<u8> {
+/// Whether the IR samples `ours` are what THE-IR must hold for L2 sample bytes `theirs` of `class`: a single's bit
+/// for bit, a double's rounded to nearest; compared in place, value by value.
+fn same_samples(ours: &[f32], theirs: &[u8], class: NumericClass) -> bool {
   match class {
     #[expect(clippy::cast_possible_truncation, reason = "the rounding the lowering does")]
-    NumericClass::Double => bytes
-      .as_chunks::<8>()
-      .0
-      .iter()
-      .flat_map(|&b| (f64::from_le_bytes(b) as f32).to_le_bytes())
-      .collect(),
-    _ => bytes.to_vec(),
+    NumericClass::Double => {
+      let (doubles, rest) = theirs.as_chunks::<8>();
+      rest.is_empty()
+        && doubles.len() == ours.len()
+        && doubles
+          .iter()
+          .zip(ours)
+          .all(|(&b, v)| (f64::from_le_bytes(b) as f32).to_bits() == v.to_bits())
+    }
+    _ => bytemuck::cast_slice::<f32, u8>(ours) == theirs,
   }
 }
 
-/// The sample bytes L2 holds for each block of one file, as THE-IR must hold them, keyed as the IR keys them.
-fn l2_blocks(l2: &L2File) -> Result<BTreeMap<(Block, Kind), Vec<u8>>> {
+/// The fields-index row of each sample block of one file, keyed as the IR keys them.
+type Blocks = BTreeMap<(Block, Kind), usize>;
+
+/// The [`Blocks`] of one file and the class of its samples.
+fn l2_blocks(l2: &L2File) -> Result<(Blocks, NumericClass)> {
   let nodes = l2.nodes()?;
   let kinds = l2.kinds()?;
   let patterns = l2.patterns();
@@ -80,7 +87,7 @@ fn l2_blocks(l2: &L2File) -> Result<BTreeMap<(Block, Kind), Vec<u8>>> {
     Precision::Double => NumericClass::Double,
   };
   let mut blocks = BTreeMap::new();
-  for (row, &kinds) in nodes.iter().zip(kinds) {
+  for (index, (row, &kinds)) in nodes.iter().zip(kinds).enumerate() {
     let pattern = patterns.get(row[node::PATH] as usize).map(String::as_str);
     let (block, stream, channels) = match pattern {
       Some("sentenceData.rawData") => (Block::Sentence(row[node::SENTENCE] as usize), Kind::Eeg, EEG_CHANNELS),
@@ -112,16 +119,12 @@ fn l2_blocks(l2: &L2File) -> Result<BTreeMap<(Block, Kind), Vec<u8>>> {
       && dims.len() == 2
       && dims[0] as usize == channels
       && dims[1] > 0;
-    if samples
-      && blocks
-        .insert((block, stream), as_ir(&l2.value_bytes(row, kinds)?, class))
-        .is_some()
-    {
+    if samples && blocks.insert((block, stream), index).is_some() {
       bail!("two L2 nodes for {block:?} {stream:?}");
     }
   }
 
-  Ok(blocks)
+  Ok((blocks, class))
 }
 
 /// Compares one recording with its L2 file.
@@ -144,7 +147,8 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
   };
 
   let mut tally = Tally::default();
-  let mut expected = l2_blocks(l2)?;
+  let (mut expected, class) = l2_blocks(l2)?;
+  let (nodes, kinds) = (l2.nodes()?, l2.kinds()?);
   for row in recording.extents()? {
     let e = usize::try_from(row[extent::EVENT])?;
     let event_row = events.get(e).context("an extent's event out of range")?;
@@ -166,17 +170,21 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
       continue;
     };
 
-    let ours: &[u8] = bytemuck::cast_slice(recording.extent_samples(row)?);
+    let ours = recording.extent_samples(row)?;
     match expected.remove(&(block, kind)) {
-      Some(theirs) if theirs == ours => {
-        tally.equal += 1;
-        tally.values += ours.len() / 4;
+      Some(node) => {
+        let theirs = l2.value_bytes(&nodes[node], kinds[node])?;
+        if same_samples(ours, &theirs, class) {
+          tally.equal += 1;
+          tally.values += ours.len();
+        } else {
+          tally.problems.push(format!(
+            "{block:?} {kind:?}: IR {} values differ from L2's {}",
+            ours.len(),
+            theirs.len() / if class == NumericClass::Double { 8 } else { 4 }
+          ));
+        }
       }
-      Some(theirs) => tally.problems.push(format!(
-        "{block:?} {kind:?}: IR {} values differ from L2's {}",
-        ours.len() / 4,
-        theirs.len() / 4
-      )),
       None => tally
         .problems
         .push(format!("{block:?} {kind:?}: an IR extent L2 has no samples for")),
@@ -192,8 +200,11 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
 }
 
 fn main() -> Result<ExitCode> {
-  let id = std::env::args().nth(1).unwrap_or_else(|| "zuco1".to_owned());
-  if !["zuco1", "zuco2"].contains(&id.as_str()) {
+  let zuco = [the_data::zuco1::DATASET, the_data::zuco2::DATASET];
+  let id = std::env::args()
+    .nth(1)
+    .unwrap_or_else(|| the_data::zuco1::DATASET.to_owned());
+  if !zuco.contains(&id.as_str()) {
     bail!("{id} is not a ZuCo dataset (zuco1, zuco2)");
   }
   let store = Store::open(the_store::default_root()?)?;

@@ -1,22 +1,22 @@
 //! ZuCo 2.0 (Hollenstein et al. 2020): 18 subjects reading English Wikipedia sentences with simultaneous 105-channel
 //! EEG and eye tracking, in two tasks (normal reading, NR, and task-specific relation annotation, TSR), recorded with
-//! the same rig and lab as ZuCo 1.0. [`Zuco2`] is its adapter.
+//! the same rig and lab as ZuCo 1.0. [`ZUCO2`] is its adapter.
 //!
 //! Its `results<SUBJECT>_<TASK>.mat` files hold the same `sentenceData` schema as ZuCo 1.0's, but as MAT v7.3 (HDF5)
-//! files and in double precision: [`write_l2`] reads them with [`the_adapter::mat73`] into ZuCo 1.0's L2 layout
-//! (with `f64` sample columns), so the digest, the parity check against `tools/parity` and the lowering into THE-IR
-//! ([`ZUCO2`]) are ZuCo 1.0's, shared rather than copied. The [`card`] says what ZuCo 2.0's own pipeline did, and
-//! [`montage()`] places its 105 channels.
+//! files and in double precision: [`write_l2`] reads them with [`the_adapter::mat73`] into the L2 layout of the ZuCo
+//! results-file family ([`crate::zuco`], with `f64` sample columns), whose digest, parity check against
+//! `tools/parity` and lowering into THE-IR are shared with ZuCo 1.0. The [`card`] says what ZuCo 2.0's own pipeline
+//! did, and [`montage()`] places its 105 channels.
 //!
 //! # Examples
 //!
 //! A one-sentence results file written with the MAT v7.3 test writer, parsed into L2 and read back:
 //!
 //! ```
-//! use the_data::zuco1::{L2File, Precision};
-//! use the_data::zuco2;
-//! use the_ingest::mat::{Char, Data, Numeric, Struct, Value};
-//! use the_ingest::mat73::testing::{WriteOptions, write_mat73};
+//! use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
+//! use the_adapter::mat73::testing::{WriteOptions, write_mat73};
+//! use the_adapter::samples::Precision;
+//! use the_data::{zuco, zuco2};
 //! use the_store::Cancel;
 //!
 //! let sentences = Value::Struct(Struct {
@@ -33,21 +33,25 @@
 //! let l2_dir = work.path().join("l2");
 //!
 //! let (_entries, report) =
-//!   zuco2::write_l2(std::io::Cursor::new(bytes), &source, &l2_dir, &Cancel::new(), &mut |_| {})?;
+//!   zuco2::write_l2(std::io::Cursor::new(bytes), true, &source, &l2_dir, &Cancel::new(), &mut |_| {})?;
 //! assert_eq!((report.sentences, report.sentences_with_raw, report.samples.eeg_rows), (1, 1, 2));
-//! assert_eq!(L2File::open(&l2_dir)?.precision()?, Precision::Double);
+//! assert_eq!(zuco::L2File::open(&l2_dir)?.precision()?, Precision::Double);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-pub mod adapter;
+use std::io::{Read, Seek};
+use std::path::Path;
 
-use the_adapter::IngestError;
-use the_ir::{DatasetCard, Modality, Montage, Paradigm, PositionsProvenance};
+use the_adapter::mat::StructElement;
+use the_adapter::mat73::{Mat73File, StructArray};
+use the_adapter::samples::Precision;
+use the_adapter::{IngestError, Source};
+use the_ir::{DatasetCard, Modality, Montage, Paradigm};
+use the_store::{Cancel, FileEntry};
 
-pub use adapter::{OSF_PROJECT, Zuco2, parse_name, write_l2};
-
-use crate::zuco1::lower::Corpus;
-use crate::zuco1::montage::table_channels;
+use crate::zuco::layout::VARIABLE;
+use crate::zuco::writer::{Sentences, no_sentence_data, only_sentence_data, write_sentences};
+use crate::zuco::{Corpus, FileReport, Producers, Task, montage as table};
 
 /// The dataset id every ZuCo 2.0 recording carries.
 pub const DATASET: &str = "zuco2";
@@ -60,17 +64,51 @@ pub const ADAPTER: &str = "the_data::zuco2";
 /// The adapter's version; part of every lowering recipe, so a change re-lowers instead of misreading.
 pub const ADAPTER_VERSION: u32 = 4;
 
-/// Where the EEG sampling rate (500 Hz, ZuCo 1.0's [`EEG_RATE_HZ`](crate::zuco1::lower::EEG_RATE_HZ)) comes from.
+/// The EEG sampling rate ZuCo 2.0's preprocessed files record.
+pub const EEG_RATE_HZ: f64 = 500.0;
+
+/// Where [`EEG_RATE_HZ`] comes from.
 pub const EEG_RATE_SOURCE: &str = "declared: 500 Hz, EEG.srate and automagic.SamplingFrequency of ZuCo 2.0's \
   preprocessed EEGLAB files (read in gip_YDR_TSR1_EEG.mat and gip_YAC_NR2_EEG.mat)";
 
-/// ZuCo 2.0, as its recordings carry it: the lowering is ZuCo 1.0's.
-pub const ZUCO2: Corpus = Corpus {
+/// The id of the OSF project ZuCo 2.0 is published in (<https://osf.io/2urht/>).
+pub const OSF_PROJECT: &str = "2urht";
+
+/// ZuCo 2.0, as the engine runs it and its recordings carry it: tasks NR and TSR, MAT v7.3, double precision.
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::Adapter;
+/// use the_data::zuco::Task;
+/// use the_data::zuco2::ZUCO2;
+///
+/// assert_eq!((ZUCO2.id(), ZUCO2.card().name.as_str()), ("zuco2", "ZuCo 2.0"));
+/// assert!(!ZUCO2.has(Task::Sr), "ZuCo 2.0 has no sentiment task");
+/// assert_eq!(
+///   ZUCO2.place("/task2 - TSR/Matlab files/resultsYAC_TSR.mat").as_deref(),
+///   Some("Matlab files/resultsYAC_TSR.mat")
+/// );
+/// ```
+pub static ZUCO2: Corpus = Corpus {
   dataset: DATASET,
   adapter: ADAPTER,
   adapter_version: ADAPTER_VERSION,
-  eeg_rate_source: EEG_RATE_SOURCE,
+  card,
   montage,
+  eeg_rate_hz: EEG_RATE_HZ,
+  eeg_rate_source: EEG_RATE_SOURCE,
+  osf_project: OSF_PROJECT,
+  tasks: &[Task::Nr, Task::Tsr],
+  expected: "results<SUBJECT>_<NR|TSR>.mat, in the folder or its `Matlab files`",
+  precision: Precision::Double,
+  kind: "zuco2.l2",
+  producers: Producers {
+    l2: "the-data/zuco2-l2",
+    lower: "the-data/zuco2-lower",
+    digest: "the-data/zuco2-digest",
+  },
+  read,
 };
 
 /// The montage's name, as every ZuCo 2.0 recording's `eeg` stream carries it.
@@ -90,7 +128,8 @@ pub const POSITIONS_SOURCE: &str = "the EGI HydroCel template positions ZuCo 2.0
 pub const REFERENCE: &str = "common average (EEGLAB EEG.ref = 'common' in ZuCo 2.0's preprocessed files; recorded \
   against Cz, automagic.EEGReference)";
 
-/// The montage of every ZuCo 2.0 EEG matrix: ZuCo 1.0's 105 channels, E2 to E124 and Cz, in microvolts.
+/// The montage of every ZuCo 2.0 EEG matrix: the vendored table's 105 channels ([`crate::zuco::montage`], ZuCo 1.0's
+/// too), E2 to E124 and Cz, in microvolts.
 ///
 /// Every channel's status is unknown: ZuCo 2.0's pipeline interpolated bad channels, and the results files do not
 /// say which.
@@ -104,19 +143,12 @@ pub const REFERENCE: &str = "common average (EEGLAB EEG.ref = 'common' in ZuCo 2
 /// ```
 /// let montage = the_data::zuco2::montage()?;
 /// assert_eq!(montage.channels.len(), 105);
-/// assert_eq!(montage.channels, the_data::zuco1::montage()?.channels, "the same cap and table");
-/// assert_ne!(montage.name, the_data::zuco1::montage()?.name);
+/// assert_eq!(montage.channels, the_data::zuco::montage::channels()?, "ZuCo 1.0's cap and table");
+/// assert!(montage.name.contains("ZuCo 2.0"));
 /// # Ok::<(), the_adapter::IngestError>(())
 /// ```
 pub fn montage() -> Result<Montage, IngestError> {
-  Ok(Montage {
-    name: MONTAGE_NAME.to_owned(),
-    frame: Some(the_ir::Frame::HeadMetres),
-    provenance: Some(PositionsProvenance::Template),
-    positions_source: POSITIONS_SOURCE.to_owned(),
-    reference: Some(REFERENCE.to_owned()),
-    channels: table_channels()?,
-  })
+  table::template(MONTAGE_NAME, POSITIONS_SOURCE, REFERENCE)
 }
 
 // Every step below is read from the `automagic` record, `EEG.ref` and `EEG.etc` of ZuCo 2.0's preprocessed EEGLAB files
@@ -167,5 +199,114 @@ pub fn card() -> DatasetCard {
     .into(),
     adapter: ADAPTER.to_owned(),
     adapter_version: ADAPTER_VERSION,
+  }
+}
+
+/// Parses one MAT v7.3 results file `source` (at `path`, for errors) into an L2 artifact in `dir`, its sample
+/// columns double; returns the streamed files' entries and the report.
+///
+/// `cancel` is polled and `progress` told an estimate of the input consumed (the file's share of sentences read) once
+/// per sentence. A file holding any variable besides `sentenceData` is refused, since L2 would not keep it.
+///
+/// # Arguments
+///
+/// * `source` - the results file's bytes; HDF5 is read by address, so it is read out of order.
+/// * `in_order` - whether the reader must read the file front to back, as a source being fingerprinted while it is
+///   read needs ([`Source::is_hashing`]); out of order reads less.
+/// * `path` - where `source` came from, named by errors only; nothing is read from it.
+/// * `dir` - the directory to write the artifact into (a store producer's staging directory); created if missing.
+/// * `cancel` - polled once per sentence; the parse stops with [`IngestError::Cancelled`] once it fires.
+/// * `progress` - called once per sentence with the estimated input bytes consumed so far.
+///
+/// # Returns
+///
+/// The manifest entries of the files written while streaming and the file's [`FileReport`].
+///
+/// # Errors
+///
+/// [`IngestError::Mat73`] if the file cannot be read, [`IngestError::Unrecognised`] if it holds no `sentenceData` or
+/// another variable besides it, [`IngestError::Cancelled`] if `cancel` fires, and any error of
+/// [`L2Writer`](crate::zuco::L2Writer).
+pub fn write_l2(
+  source: impl Read + Seek,
+  in_order: bool,
+  path: &Path,
+  dir: &Path,
+  cancel: &Cancel,
+  progress: &mut dyn FnMut(u64),
+) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
+  let mut file = Mat73File::open_with(source, in_order)?;
+  let bytes = file.len();
+  only_sentence_data(path, file.list()?)?;
+  let Some(array) = file.struct_array(VARIABLE)? else {
+    return Err(no_sentence_data(path));
+  };
+  let dims = array.dims().clone();
+  let sentences = dims.numel().max(1) as u64;
+  let mut sentences = Elements {
+    array,
+    per_sentence: bytes / sentences,
+  };
+
+  write_sentences(&mut sentences, &dims, Precision::Double, dir, cancel, progress)
+}
+
+/// [`ZUCO2`]'s format reader: [`write_l2`] over the unit's source, in file order while the source is being hashed.
+fn read(
+  source: &mut Source,
+  dir: &Path,
+  cancel: &Cancel,
+  progress: &mut dyn FnMut(u64),
+) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
+  let path = source.path().to_path_buf();
+  let in_order = source.is_hashing();
+
+  write_l2(source, in_order, &path, dir, cancel, progress)
+}
+
+/// The root struct array of a MAT v7.3 results file, with the share of the file each sentence stands for.
+struct Elements<'a, R> {
+  /// The struct array.
+  array: StructArray<'a, R>,
+  /// The file's bytes over its sentences: HDF5 is read by address, so progress is estimated by sentences read.
+  per_sentence: u64,
+}
+
+impl<R: Read + Seek> Sentences for Elements<'_, R> {
+  fn fields(&self) -> &[String] {
+    self.array.fields()
+  }
+
+  fn next_sentence(&mut self) -> Result<Option<StructElement>, IngestError> {
+    Ok(self.array.next_element()?)
+  }
+
+  fn consumed(&self, read: usize) -> u64 {
+    self.per_sentence * read as u64
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_v5_results_file_is_refused_as_not_v73() {
+    use the_adapter::mat::testing::{WriteOptions, write_mat};
+
+    let bytes = write_mat(&[(VARIABLE, &the_adapter::mat::Value::Empty)], WriteOptions::default()).unwrap_or_default();
+    let work = tempfile::tempdir().ok();
+    let dir = work.as_ref().map(|w| w.path().join("l2")).unwrap_or_default();
+    for in_order in [true, false] {
+      let error = write_l2(
+        std::io::Cursor::new(&bytes),
+        in_order,
+        Path::new("x.mat"),
+        &dir,
+        &Cancel::new(),
+        &mut |_| {},
+      );
+      assert!(matches!(error, Err(IngestError::Mat73(_))), "{error:?}");
+    }
   }
 }

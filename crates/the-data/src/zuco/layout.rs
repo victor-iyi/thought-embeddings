@@ -5,12 +5,13 @@
 //!
 //! The tables are indexed by the column constants of [`block`], [`sentence`], [`segment`], [`node`] and [`kind`];
 //! the small codes stored in them are [`Source`], [`Frame`], [`SegmentKind`] and [`EtKind`], each with `from_code`
-//! for reading a code back.
+//! for reading a code back. The sample columns hold the file's precision
+//! ([`Precision`](the_adapter::samples::Precision)): `f32` for ZuCo 1.0, `f64` for ZuCo 2.0.
 //!
 //! # Examples
 //!
 //! ```
-//! use the_data::zuco1::layout::{self, SegmentKind, segment};
+//! use the_data::zuco::layout::{self, SegmentKind, segment};
 //!
 //! // A segment row read from `index/segments.npy` is indexed by its column constants.
 //! let mut row = [layout::NONE; segment::WIDTH];
@@ -27,51 +28,9 @@ use serde::Serialize;
 /// Version of this layout; part of every L2 recipe, so a change re-parses instead of misreading.
 pub const LAYOUT_VERSION: u32 = 2;
 
-/// The variable every ZuCo `results*.mat` file holds: a `1 x N` struct array, one element per sentence.
+/// The variable every ZuCo `results*.mat` file holds (ZuCo 1.0 and 2.0 alike): a `1 x N` struct array, one element
+/// per sentence.
 pub const VARIABLE: &str = "sentenceData";
-
-/// The floating class of a file's sample matrices, and so of its sample columns ([`EEG`], [`EEG_OWN`],
-/// [`EEG_PREFIX`], [`ET`]): `single` (`f32`) in ZuCo 1.0, `double` (`f64`) in ZuCo 2.0.
-///
-/// A `rawData`, `rawEEG{}` or `rawET{}` value of the other class is not a sample matrix of that file: it is kept as
-/// a generic value, as any other shape is.
-///
-/// # Examples
-///
-/// ```
-/// use the_data::zuco1::layout::Precision;
-///
-/// assert_eq!(Precision::Double.bytes(), 8);
-/// assert_eq!(Precision::Single.class_name(), "single");
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Precision {
-  /// `single`: the columns are little-endian `f32`.
-  Single,
-  /// `double`: the columns are little-endian `f64`.
-  Double,
-}
-
-impl Precision {
-  /// Bytes per sample value.
-  #[must_use]
-  pub const fn bytes(self) -> usize {
-    match self {
-      Self::Single => 4,
-      Self::Double => 8,
-    }
-  }
-
-  /// The MATLAB class of the sample matrices (`single`, `double`).
-  #[must_use]
-  pub const fn class_name(self) -> &'static str {
-    match self {
-      Self::Single => "single",
-      Self::Double => "double",
-    }
-  }
-}
 
 /// EEG channels: rows of a `rawData` or `rawEEG` matrix.
 pub const EEG_CHANNELS: usize = 105;
@@ -79,7 +38,7 @@ pub const EEG_CHANNELS: usize = 105;
 /// Eye-tracking channels of a `rawET` matrix: time (ms), gaze x, gaze y, pupil.
 pub const ET_CHANNELS: usize = 4;
 
-/// The pattern of a sentence's EEG matrix (`105 x T`, of the file's [`Precision`]).
+/// The pattern of a sentence's EEG matrix (`105 x T`, of the file's precision).
 pub const RAW_DATA: &str = "sentenceData.rawData";
 
 /// The pattern of one fixation's EEG segment (`105 x T` inside the word's `rawEEG` cell).
@@ -91,22 +50,22 @@ pub const RAW_ET: &str = "sentenceData.word.rawET{}";
 /// The pattern whose struct elements are words.
 pub const WORD: &str = "sentenceData.word";
 
-/// Sentence EEG, `(rows, 105)` in the file's [`Precision`]: every `105 x T` `rawData`, time-major, in sentence
+/// Sentence EEG, `(rows, 105)` in the file's precision: every `105 x T` `rawData`, time-major, in sentence
 /// order.
 pub const EEG: &str = "samples/eeg.npy";
 
-/// Segment EEG not held in a sentence buffer, `(rows, 105)` in the file's [`Precision`]: every
+/// Segment EEG not held in a sentence buffer, `(rows, 105)` in the file's precision: every
 /// [own](SegmentKind::Own) segment, in segment order.
 pub const EEG_OWN: &str = "samples/eeg_own.npy";
 
 // A prefix slice's head is already in a sentence buffer; storing the whole segment (its head twice) lets every reader
 // take it as one contiguous run, so the lowering adopts this file instead of reading the rows back and writing them.
-/// Prefix slices, whole, `(rows, 105)` in the file's [`Precision`]: every [prefix slice](SegmentKind::PrefixSlice)
+/// Prefix slices, whole, `(rows, 105)` in the file's precision: every [prefix slice](SegmentKind::PrefixSlice)
 /// segment, head and tail, in segment order; its first [`ROWS_IN`](segment::ROWS_IN) rows repeat (bit for bit,
 /// verified) the end of its buffer in [`EEG`].
 pub const EEG_PREFIX: &str = "samples/eeg_prefix.npy";
 
-/// Eye tracking, `(rows, 4)` in the file's [`Precision`]: every `4 x T` `rawET` segment, time-major, in file order.
+/// Eye tracking, `(rows, 4)` in the file's precision: every `4 x T` `rawET` segment, time-major, in file order.
 pub const ET: &str = "samples/et.npy";
 
 /// One row per sentence, `(sentences, 3)` u64: see [`sentence`].
@@ -328,7 +287,7 @@ impl Source {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::Source;
+  /// use the_data::zuco::layout::Source;
   ///
   /// assert_eq!(Source::from_code(Source::Segment as u8), Some(Source::Segment));
   /// assert_eq!(Source::from_code(5), None);
@@ -367,7 +326,7 @@ impl Frame {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::Frame;
+  /// use the_data::zuco::layout::Frame;
   ///
   /// assert_eq!(Frame::from_code(1), Some(Frame::Small));
   /// assert_eq!(Frame::from_code(2), None);
@@ -387,7 +346,7 @@ impl Frame {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::Frame;
+  /// use the_data::zuco::layout::Frame;
   ///
   /// assert_eq!(Frame::of(false, 1), Frame::Small);
   /// assert_eq!(Frame::of(true, 300), Frame::Small);
@@ -403,7 +362,7 @@ impl Frame {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::{FIELDS_SMALL, Frame};
+  /// use the_data::zuco::layout::{FIELDS_SMALL, Frame};
   ///
   /// assert_eq!(Frame::Small.path(), FIELDS_SMALL);
   /// ```
@@ -446,7 +405,7 @@ impl SegmentKind {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::SegmentKind;
+  /// use the_data::zuco::layout::SegmentKind;
   ///
   /// assert_eq!(SegmentKind::from_code(3), Some(SegmentKind::Own));
   /// assert_eq!(SegmentKind::from_code(-1), None);
@@ -461,7 +420,7 @@ impl SegmentKind {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::SegmentKind;
+  /// use the_data::zuco::layout::SegmentKind;
   ///
   /// assert_eq!(SegmentKind::PrefixSlice.name(), "prefix_slice");
   /// ```
@@ -503,7 +462,7 @@ impl EtKind {
   /// # Examples
   ///
   /// ```
-  /// use the_data::zuco1::layout::EtKind;
+  /// use the_data::zuco::layout::EtKind;
   ///
   /// assert_eq!(EtKind::from_code(1), Some(EtKind::Samples));
   /// assert_eq!(EtKind::from_code(3), None);

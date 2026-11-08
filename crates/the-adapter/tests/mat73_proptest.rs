@@ -64,10 +64,13 @@ proptest! {
   fn any_value_reads_back_as_written(value in value(), options in layout()) {
     let Some(value) = as_v73(&value) else { return Ok(()) };
     let bytes = write_mat73(&[("v", &value)], options).unwrap();
-    let mut file = Mat73File::open(Cursor::new(bytes)).unwrap();
+    let mut file = Mat73File::open(Cursor::new(bytes.clone())).unwrap();
     prop_assert_eq!(file.list().unwrap(), ["v"]);
-    prop_assert_eq!(file.read("v").unwrap(), Some(value));
+    prop_assert_eq!(file.read("v").unwrap(), Some(value.clone()));
     prop_assert_eq!(file.read("w").unwrap(), None);
+    // Read out of order (nothing fingerprints the source), the values are the same.
+    let mut unordered = Mat73File::open_with(Cursor::new(bytes), false).unwrap();
+    prop_assert_eq!(unordered.read("v").unwrap(), Some(value));
   }
 
   #[test]
@@ -186,7 +189,7 @@ fn a_streamed_parse_reads_every_byte_it_reaches_in_order_so_the_fingerprint_need
     reached: 0,
   };
   {
-    let mut file = Mat73File::open(&mut source).unwrap();
+    let mut file = Mat73File::open_with(&mut source, true).unwrap();
     let mut array = file.struct_array("sentenceData").unwrap().unwrap();
     while array.next_element().unwrap().is_some() {}
   }

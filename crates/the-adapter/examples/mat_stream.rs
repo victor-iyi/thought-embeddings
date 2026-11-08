@@ -3,7 +3,9 @@
 //! The walkthrough: open a file with [`MatFile::open`], read each top-level variable, stream struct arrays one
 //! element at a time with [`Variable::into_struct_array`](the_adapter::mat::Variable::into_struct_array) (memory stays
 //! bounded by one element), and count what was decoded. `--inflate-only` inflates every compressed element to
-//! nowhere instead, with the reader's buffering: the most any parse of the file could achieve.
+//! nowhere instead, with the reader's buffering: the most any parse of the file could achieve. Each line reports
+//! the bytes in (the file) and out (decoded), their ratio, and what was counted: struct elements streamed when
+//! parsing, `miCOMPRESSED` elements inflated in `--inflate-only` (a MATLAB file holds one per variable).
 //!
 //! ```sh
 //! # A real file:
@@ -62,15 +64,20 @@ fn main() -> anyhow::Result<()> {
 /// Reads `path` once (parsing it, or only inflating it) and prints the throughput.
 fn report(path: &Path, inflate_only: bool) -> anyhow::Result<()> {
   let start = Instant::now();
-  let (input, output, elements) = if inflate_only { inflate(path)? } else { stream(path)? };
+  let (input, output, count) = if inflate_only { inflate(path)? } else { stream(path)? };
   let seconds = start.elapsed().as_secs_f64();
   #[expect(clippy::cast_precision_loss, reason = "a report")]
   let (input_mb, output_mb) = (input as f64 / MB, output as f64 / MB);
+  let (mode, counted) = if inflate_only {
+    ("inflate-only", "compressed elements inflated")
+  } else {
+    ("parse", "struct elements streamed")
+  };
   println!(
-    "{} {}: {elements} elements, {input_mb:.1} MB in, {output_mb:.1} MB out, {seconds:.3} s, {:.0} MB/s in, \
-     {:.0} MB/s out",
-    if inflate_only { "inflate-only" } else { "parse" },
+    "{mode} {}: {count} {counted}, {input_mb:.1} MB in, {output_mb:.1} MB out (ratio {:.2}), {seconds:.3} s, \
+     {:.0} MB/s in, {:.0} MB/s out",
     path.display(),
+    output_mb / input_mb,
     input_mb / seconds,
     output_mb / seconds,
   );
@@ -79,11 +86,11 @@ fn report(path: &Path, inflate_only: bool) -> anyhow::Result<()> {
 }
 
 /// Parses every variable, streaming struct arrays one element at a time; returns (file bytes, bytes parsed from
-/// struct arrays, elements).
+/// struct arrays, struct elements).
 fn stream(path: &Path) -> anyhow::Result<(u64, u64, usize)> {
   let mut file = MatFile::open(path)?;
   let len = file.len();
-  let (mut output, mut elements) = (0, 0);
+  let (mut output, mut elements, mut whole) = (0, 0, 0);
   let mut census = Census::default();
   while let Some(variable) = file.next_variable()? {
     if variable.header().class == Some(ArrayClass::Struct) {
@@ -95,12 +102,12 @@ fn stream(path: &Path) -> anyhow::Result<(u64, u64, usize)> {
       output += reader.position().output;
     } else {
       census.add(&variable.read()?);
-      elements += 1;
+      whole += 1;
     }
   }
 
   println!(
-    "values {}, zero-byte [] {}, chars with U+FFFD {}",
+    "variables read whole {whole}, values {}, zero-byte [] {}, chars with U+FFFD {}",
     census.values, census.empty, census.replacement
   );
 
@@ -219,8 +226,21 @@ fn synthetic(sentences: u32) -> anyhow::Result<Vec<u8>> {
   Ok(write_mat(&[("sentenceData", &corpus)], WriteOptions::default())?)
 }
 
-/// A `CHANNELS x samples` `double` matrix: a deterministic smooth signal plus noise, so it compresses like recorded
-/// EEG rather than to nothing.
+/// Distinct noise values added to each sample.
+const NOISE_LEVELS: u64 = 4096;
+
+/// Microvolts between neighbouring noise values.
+const NOISE_STEP: f32 = 0.01;
+
+// Real ZuCo 1.0 files hold their EEG as `single` and inflate 1.28 (resultsZAB_TSR.mat: 565.3 MB in, 721.7 MB out) and
+// 1.25 (resultsZDN_NR.mat: 529.9 MB in, 662.3 MB out), measured with `--inflate-only`. Rounded to this, the synthetic
+// samples inflate 1.27 (`--synthetic 5`, 20 and 50 alike; 0.003 gave 1.26, 0.004 gave 1.30), so their MB/s compare
+// with a real file's; the earlier full-entropy `double` noise barely compressed (1.04).
+/// The resolution every sample is rounded to, in microvolts.
+const QUANTUM: f32 = 0.0035;
+
+/// A `CHANNELS x samples` `single` matrix: a deterministic smooth wave plus quantised noise, compressing like
+/// recorded EEG.
 fn eeg(samples: u32, seed: u32) -> Value {
   let mut state = u64::from(seed) | 1;
   let values = (0..CHANNELS * samples)
@@ -229,10 +249,12 @@ fn eeg(samples: u32, seed: u32) -> Value {
       state ^= state << 13;
       state ^= state >> 7;
       state ^= state << 17;
-      let noise = f64::from(u16::try_from(state % 1000).unwrap_or(0)) / 100.0;
-      (f64::from(i) / 40.0).sin() * 20.0 + noise
+      let level = f32::from(u16::try_from(state % NOISE_LEVELS).unwrap_or(0));
+      #[expect(clippy::cast_precision_loss, reason = "a sample index below 2^24 is exact")]
+      let wave = (i as f32 / 40.0).sin() * 20.0;
+      ((wave + level * NOISE_STEP) / QUANTUM).round() * QUANTUM
     })
     .collect();
 
-  Value::Numeric(Numeric::new([CHANNELS, samples], Data::F64(values)))
+  Value::Numeric(Numeric::new([CHANNELS, samples], Data::F32(values)))
 }

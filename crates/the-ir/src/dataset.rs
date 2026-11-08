@@ -395,8 +395,13 @@ pub struct DatasetBuilder {
   entries: Vec<RecordingEntry>,
   /// Every text of every recording, merged.
   texts: TextTable,
-  /// For each text presented with neural samples, the subjects who saw or heard it.
-  readers: BTreeMap<ContentId, BTreeSet<String>>,
+  // Only "two or more readers" is ever asked of a text, so each holds its first reader and whether another followed,
+  // not a set of subject names; subjects are interned so a text's reader is two bytes, not a cloned String.
+  /// For each text presented with neural samples to a (non-aggregate) subject: its first reader, as an index into
+  /// `interned`, and whether a second subject has read it since.
+  readers: BTreeMap<ContentId, Readers>,
+  /// Every non-aggregate subject added so far, to its index in the order first seen.
+  interned: BTreeMap<String, u16>,
   /// Subjects with neural samples for some event.
   subjects: BTreeSet<String>,
   /// Tasks of every recording.
@@ -405,6 +410,15 @@ pub struct DatasetBuilder {
   found: BTreeSet<Capability>,
   /// Whether every neural stream so far has complete positions.
   positions: bool,
+}
+
+/// Who has read one text with neural samples, as far as [`DatasetIndex::shared_texts`] needs to know.
+#[derive(Debug, Clone, Copy)]
+struct Readers {
+  /// The first subject who read it, as an index into [`DatasetBuilder`]'s interned subjects.
+  first: u16,
+  /// Whether a subject other than `first` has read it too.
+  shared: bool,
 }
 
 impl DatasetBuilder {
@@ -424,6 +438,7 @@ impl DatasetBuilder {
       entries: Vec::new(),
       texts: TextTable::new(),
       readers: BTreeMap::new(),
+      interned: BTreeMap::new(),
       subjects: BTreeSet::new(),
       tasks: BTreeSet::new(),
       found: BTreeSet::new(),
@@ -440,8 +455,9 @@ impl DatasetBuilder {
   ///
   /// # Errors
   ///
-  /// [`IrError::Invalid`] if the recording belongs to another dataset or repeats an identity, [`IrError::Collision`]
-  /// if its texts collide with earlier ones, and [`IrError::Store`] if a table cannot be read.
+  /// [`IrError::Invalid`] if the recording belongs to another dataset or repeats an identity, or brings the dataset
+  /// past 65,536 distinct subjects; [`IrError::Collision`] if its texts collide with earlier ones, and
+  /// [`IrError::Store`] if a table cannot be read.
   ///
   /// # Examples
   ///
@@ -460,15 +476,19 @@ impl DatasetBuilder {
         format!("recording {:?} is added twice", meta.id),
       ));
     }
+    let reader = if meta.id.aggregate {
+      None
+    } else {
+      Some(self.intern(recording.dir(), &meta.id.subject)?)
+    };
     self.texts.merge(recording.texts())?;
     self.tasks.insert(meta.id.task.clone());
 
-    let neural: BTreeSet<i64> = meta
+    // Indexed by an extent's stream column; a column naming no stream is not neural.
+    let neural: Vec<bool> = meta
       .streams
       .iter()
-      .enumerate()
-      .filter(|(_, stream)| stream.kind == StreamKind::Neural)
-      .map(|(index, _)| i64::try_from(index).unwrap_or(i64::MAX))
+      .map(|stream| stream.kind == StreamKind::Neural)
       .collect();
     for stream in meta.streams.iter().filter(|stream| stream.kind == StreamKind::Neural) {
       self.positions &= stream.montage.positions_complete();
@@ -484,7 +504,10 @@ impl DatasetBuilder {
     let texts = recording.event_texts()?;
     let mut has_neural = vec![false; events.len()];
     for row in recording.extents()? {
-      if neural.contains(&row[extent::STREAM])
+      if usize::try_from(row[extent::STREAM])
+        .ok()
+        .and_then(|stream| neural.get(stream))
+        .is_some_and(|&neural| neural)
         && let Some(flag) = usize::try_from(row[extent::EVENT])
           .ok()
           .and_then(|e| has_neural.get_mut(e))
@@ -492,6 +515,7 @@ impl DatasetBuilder {
         *flag = true;
       }
     }
+    let mut any_neural = false;
     for ((row, ids), &with_neural) in events.iter().zip(texts).zip(&has_neural) {
       let kind = EventKind::from_code(row[event::KIND]);
       if kind == Some(EventKind::Word) {
@@ -500,9 +524,7 @@ impl DatasetBuilder {
       if !with_neural {
         continue;
       }
-      if !meta.id.aggregate {
-        self.subjects.insert(meta.id.subject.clone());
-      }
+      any_neural = true;
       let capability = match kind {
         Some(EventKind::Sentence) => Capability::NeuralSentence,
         Some(EventKind::Fixation) => Capability::NeuralFixation,
@@ -511,13 +533,21 @@ impl DatasetBuilder {
         Some(EventKind::Word) | None => continue,
       };
       self.found.insert(capability);
-      if ids[event_text::TEXT] != NO_TEXT && !meta.id.aggregate {
+      if let Some(reader) = reader
+        && ids[event_text::TEXT] != NO_TEXT
+      {
         self
           .readers
           .entry(ContentId(ids[event_text::TEXT]))
-          .or_default()
-          .insert(meta.id.subject.clone());
+          .and_modify(|readers| readers.shared |= readers.first != reader)
+          .or_insert(Readers {
+            first: reader,
+            shared: false,
+          });
       }
+    }
+    if any_neural && !meta.id.aggregate {
+      self.subjects.insert(meta.id.subject.clone());
     }
 
     self.entries.push(RecordingEntry {
@@ -538,6 +568,32 @@ impl DatasetBuilder {
     });
 
     Ok(())
+  }
+
+  /// The index of `subject`, interning it on first sight.
+  ///
+  /// # Arguments
+  ///
+  /// * `dir` - the recording's directory, named in the error.
+  /// * `subject` - a non-aggregate recording's subject code.
+  ///
+  /// # Errors
+  ///
+  /// [`IrError::Invalid`] if `subject` would be the 65,537th distinct subject.
+  fn intern(&mut self, dir: &Path, subject: &str) -> Result<u16, IrError> {
+    if let Some(&index) = self.interned.get(subject) {
+      return Ok(index);
+    }
+
+    let index = u16::try_from(self.interned.len()).map_err(|_| {
+      IrError::invalid(
+        dir,
+        format!("subject {subject} is past the {} subjects a dataset holds", 1 << 16),
+      )
+    })?;
+    self.interned.insert(subject.to_owned(), index);
+
+    Ok(index)
   }
 
   /// Writes [`DATASET_JSON`] and the merged text tables into `dir`, and returns the index with the entries of the
@@ -581,7 +637,7 @@ impl DatasetBuilder {
         self.found.insert(capability);
       }
     }
-    let shared_texts = self.readers.values().filter(|readers| readers.len() >= 2).count() as u64;
+    let shared_texts = self.readers.values().filter(|readers| readers.shared).count() as u64;
     if shared_texts > 0 {
       self.found.insert(Capability::StimuliShared);
     }

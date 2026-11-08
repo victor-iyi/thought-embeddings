@@ -38,7 +38,7 @@ use the::store::{Cancel, Key, Store};
 use crate::text::{clip, human_bytes};
 
 /// The dataset a command acts on when none is named.
-const DEFAULT_DATASET: &str = "zuco1";
+const DEFAULT_DATASET: &str = the::data::DEFAULT;
 
 /// The `the ingest` actions and their options.
 #[derive(Debug, Subcommand)]

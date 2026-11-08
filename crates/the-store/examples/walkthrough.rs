@@ -9,9 +9,13 @@ use std::time::Duration;
 
 use the_store::{Determinism, GcOptions, NpyWriter, Outcome, Recipe, Store, StoreError, Verification, producer};
 
-/// Runs each step in a fresh store under a temporary directory, removed at the end.
+/// Runs each step in a fresh store under a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let scratch = tempfile::tempdir()?;
+  let tmp = the_store::checkout_res()?
+    .ok_or("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+    .join("tmp");
+  std::fs::create_dir_all(&tmp)?;
+  let scratch = tempfile::tempdir_in(&tmp)?;
   let store = Store::open(scratch.path().join("store"))?;
   println!("store at {}", store.root().display());
 

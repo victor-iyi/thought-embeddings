@@ -71,5 +71,25 @@ pub use census::{CELL, Census, DimsRange, PathStats};
 pub use error::{Location, Malformed, MatError, Result};
 pub use file::{HEADER_LEN, Header, MatFile, Position, StructArrayReader, StructElement, Variable, VariableHeader};
 pub use parse::{MAX_DEPTH, MAX_FIELDLESS_ELEMENTS};
+pub(crate) use stream::Element;
 pub use types::{ArrayClass, ArrayFlags, ByteOrder, DataType, Dims, NumericClass};
 pub use value::{Cell, Char, Data, Logical, Numeric, Struct, Value};
+
+/// Appends UTF-16 code units, stored as little-endian byte pairs, to `out` as text, lone surrogates as U+FFFD (a
+/// trailing odd byte is ignored): how a MATLAB char's stored units become a string.
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::mat::decode_utf16_le;
+///
+/// let mut text = String::from("> ");
+/// decode_utf16_le(&[0x68, 0, 0x69, 0, 0x00, 0xd8, 0x21, 0], &mut text);
+/// assert_eq!(text, "> hi\u{fffd}!");
+/// ```
+pub fn decode_utf16_le(units: &[u8], out: &mut String) {
+  out.extend(
+    char::decode_utf16(units.as_chunks::<2>().0.iter().map(|&unit| u16::from_le_bytes(unit)))
+      .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+  );
+}

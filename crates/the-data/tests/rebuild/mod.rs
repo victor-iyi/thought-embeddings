@@ -5,9 +5,9 @@
 use std::fs;
 use std::path::Path;
 
-use the_data::zuco1::L2File;
-use the_data::zuco1::layout::{self, NO_REF, SegmentKind, Source, kind, node, segment, sentence};
-use the_ingest::mat::{ArrayClass, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
+use the_adapter::mat::{ArrayClass, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
+use the_data::zuco::L2File;
+use the_data::zuco::layout::{self, NO_REF, SegmentKind, Source, kind, node, segment, sentence};
 
 // Rebuilds the value tree from an L2 artifact's tables alone: the inverse of the writer, column by column.
 struct Rebuild<'a> {

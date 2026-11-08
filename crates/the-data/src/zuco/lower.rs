@@ -1,115 +1,64 @@
 //! Lowers one ZuCo file's L2 artifact into one THE-IR recording: sentence EEG whole, fixation EEG as views into it
 //! where L2 found it there, eye tracking as a stream, and sentences, words and fixations as events.
 //!
-//! ZuCo 1.0 and ZuCo 2.0 share the results-file schema, so one lowering serves both; a [`Corpus`] says which
-//! dataset, adapter and montage a recording belongs to ([`ZUCO1`] here, `zuco2::ZUCO2` for ZuCo 2.0). Single-precision
-//! sample columns of L2 (ZuCo 1.0) are adopted as stream parts, the recording reusing their bytes and hashes;
-//! double-precision ones (ZuCo 2.0) are rounded to the IR's `f32` and written, the rounding counted among the
-//! omissions. Texts and word measures come from the small frame of value blocks alone. Every L2 content left out is
-//! counted, with its reason, in the recording's provenance.
+//! ZuCo 1.0 and ZuCo 2.0 share the results-file schema, so one lowering serves both; the [`Corpus`] says which
+//! dataset, adapter, EEG rate and montage a recording belongs to ([`crate::zuco1::ZUCO1`], [`crate::zuco2::ZUCO2`]).
+//! Single-precision sample columns of L2 (ZuCo 1.0) are adopted as stream parts, the recording reusing their bytes
+//! and hashes; double-precision ones (ZuCo 2.0) are rounded to the IR's `f32` and written, the rounding counted among
+//! the omissions. Texts and word measures come from the small frame of value blocks alone. Every L2 content left out
+//! is counted, with its reason, in the recording's provenance.
 //!
 //! # Examples
 //!
 //! ```
-//! use the_data::zuco1::{ADAPTER_VERSION, DATASET, card};
+//! # use the_adapter::mat::testing::{WriteOptions, write_mat};
+//! # use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
+//! # let sentences = Value::Struct(Struct {
+//! #   dims: [1, 1].into(),
+//! #   fields: vec!["content".to_owned(), "rawData".to_owned()],
+//! #   values: vec![
+//! #     Value::Char(Char::from_text("Hello there")),
+//! #     Value::Numeric(Numeric::new([105, 2], Data::F32(vec![0.5; 210]))),
+//! #   ],
+//! # });
+//! # let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
+//! # let work = tempfile::tempdir()?;
+//! # let l2_dir = work.path().join("l2");
+//! # the_data::zuco1::write_l2(std::io::Cursor::new(bytes), "resultsZAB_NR.mat".as_ref(), &l2_dir, &the_store::Cancel::new(), &mut |_| {})?;
+//! use the_adapter::Unit;
+//! use the_data::zuco::{L2File, lower_file};
+//! use the_data::zuco1::ZUCO1;
 //!
-//! let card = card();
-//! assert_eq!((card.id.as_str(), card.adapter_version), (DATASET, ADAPTER_VERSION));
-//! assert_eq!(card.doi.as_deref(), Some("10.1038/sdata.2018.291"));
+//! let unit = Unit {
+//!   name: "resultsZAB_NR.mat".to_owned(),
+//!   subject: "ZAB".to_owned(),
+//!   session: None,
+//!   task: Some("NR".to_owned()),
+//!   files: vec!["resultsZAB_NR.mat".to_owned()],
+//!   bytes: 0,
+//! };
+//! let l2 = L2File::open(&l2_dir)?;
+//! let (meta, _entries) = lower_file(&ZUCO1, &l2, &unit, &[], &work.path().join("ir"), &the_store::Cancel::new())?;
+//! assert_eq!((meta.id.dataset.as_str(), meta.provenance.adapter.as_str()), ("zuco1", "the_data::zuco1"));
+//! assert_eq!(meta.streams[0].rate_hz, ZUCO1.eeg_rate_hz);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use the_adapter::mat::ArrayClass;
+use the_adapter::samples::{Precision, RoundingLoss, rounding_loss, to_f32_le};
+use the_adapter::{IngestError, Unit};
 use the_ir::{
-  ContentId, DatasetCard, Event, EventId, EventKind, FeatureSpec, Level, Modality, Omission, Paradigm, Provenance,
-  RecordingId, RecordingMeta, RecordingWriter, SpanId, StreamId, StreamKind,
+  ContentId, Event, EventId, EventKind, FeatureSpec, Level, Omission, Provenance, RecordingId, RecordingMeta,
+  RecordingWriter, SpanId, StreamId, StreamKind,
 };
 use the_store::{Cancel, FileEntry};
 
+use super::adapter::Corpus;
 use super::l2::L2File;
-use super::layout::{self, ET_CHANNELS, EtKind, Precision, SegmentKind, node, segment, sentence};
-use super::montage::montage;
-use the_adapter::IngestError;
-use the_adapter::Unit;
-use the_adapter::mat::ArrayClass;
-
-/// The dataset id every ZuCo 1.0 recording carries.
-pub const DATASET: &str = "zuco1";
-
-/// The adapter's name, as recorded in the card and every recording's provenance.
-pub const ADAPTER: &str = "the_data::zuco1";
-
-// 4: prefix slices are adopted from L2's `eeg_prefix` column instead of being reassembled and written, and the own
-// part no longer carries their tails: the same events, extents, texts, features and span samples, other part files.
-/// The adapter's version; part of every lowering recipe, so a change re-lowers instead of misreading.
-pub const ADAPTER_VERSION: u32 = 4;
-
-/// The EEG sampling rate the ZuCo descriptor states.
-pub const EEG_RATE_HZ: f64 = 500.0;
-
-/// Where [`EEG_RATE_HZ`] comes from.
-pub const EEG_RATE_SOURCE: &str = "declared: 500 Hz, the EEG sampling rate stated by the ZuCo 1.0 descriptor \
-  (Hollenstein et al. 2018, Scientific Data 5:180291)";
-
-/// What sets one ZuCo corpus's recordings apart; everything else about lowering a results file is shared.
-#[derive(Debug, Clone, Copy)]
-pub struct Corpus {
-  /// The dataset id every recording carries (`zuco1`).
-  pub dataset: &'static str,
-  /// The adapter's name, as the card and every recording's provenance record it.
-  pub adapter: &'static str,
-  /// The adapter's version, as the provenance records it.
-  pub adapter_version: u32,
-  /// Where the EEG sampling rate comes from.
-  pub eeg_rate_source: &'static str,
-  /// The montage of every EEG matrix.
-  pub montage: fn() -> Result<the_ir::Montage, IngestError>,
-}
-
-/// ZuCo 1.0, as its recordings carry it.
-pub const ZUCO1: Corpus = Corpus {
-  dataset: DATASET,
-  adapter: ADAPTER,
-  adapter_version: ADAPTER_VERSION,
-  eeg_rate_source: EEG_RATE_SOURCE,
-  montage,
-};
-
-/// ZuCo 1.0's card: its citation, licence, access and everything its own pipeline did to the samples before release.
-#[must_use]
-pub fn card() -> DatasetCard {
-  DatasetCard {
-    id: DATASET.to_owned(),
-    name: "ZuCo 1.0".to_owned(),
-    version: "2018 release".to_owned(),
-    modality: Modality::Eeg,
-    paradigm: Paradigm::NaturalReading,
-    languages: vec!["en".to_owned()],
-    citation: "Hollenstein N, Rotsztejn J, Troendle M, Pedroni A, Zhang C, Langer N (2018). ZuCo, a simultaneous \
-      EEG and eye-tracking resource for natural sentence reading. Scientific Data 5:180291."
-      .to_owned(),
-    doi: Some("10.1038/sdata.2018.291".to_owned()),
-    license: "CC BY 4.0".to_owned(),
-    access: the_ir::Access::Open,
-    url: "https://osf.io/q3zws/".to_owned(),
-    preprocessing: [
-      "Automagic 1.4.6 pipeline (Pedroni et al. 2019)",
-      "bad channels detected and interpolated by spherical splines; which ones, per subject, the results files do \
-       not say",
-      "high-pass filtered at 0.5 Hz",
-      "notch filtered at 49-51 Hz",
-      "EOG regressed out",
-      "artefacts removed with MARA (threshold 0.52)",
-      "105 of 128 channels retained: eye, face and neck channels removed",
-      "re-referenced to the common average (EEGLAB EEG.ref = 'common')",
-    ]
-    .map(str::to_owned)
-    .into(),
-    adapter: ADAPTER.to_owned(),
-    adapter_version: ADAPTER_VERSION,
-  }
-}
+use super::layout::{self, ET_CHANNELS, EtKind, SegmentKind, node, segment, sentence};
 
 /// One per-word eye-tracking measure ZuCo supplies.
 struct Measure {
@@ -121,7 +70,8 @@ struct Measure {
   description: &'static str,
 }
 
-// Meanings as the ZuCo 1.0 descriptor defines them; a field absent from a file's schema is not declared for it.
+// Meanings as the ZuCo 1.0 descriptor defines them (ZuCo 2.0's results files hold the same fields); a field absent
+// from a file's schema is not declared for it.
 /// The word measures lowered as word features, in feature order.
 const MEASURES: [Measure; 12] = [
   Measure {
@@ -416,60 +366,54 @@ fn count(row: &[i64; segment::WIDTH], column: usize) -> u64 {
   u64::try_from(row[column]).unwrap_or(0)
 }
 
-/// Little-endian sample bytes of `precision` as `f32` values: single bit for bit, double rounded to nearest.
-fn floats(bytes: &[u8], precision: Precision) -> Vec<f32> {
-  match precision {
-    Precision::Single => bytes
-      .as_chunks::<4>()
-      .0
-      .iter()
-      .map(|&b| f32::from_le_bytes(b))
-      .collect(),
-    #[expect(
-      clippy::cast_possible_truncation,
-      reason = "IR streams are f32: a double sample rounds to nearest"
-    )]
-    Precision::Double => bytes
-      .as_chunks::<8>()
-      .0
-      .iter()
-      .map(|&b| f64::from_le_bytes(b) as f32)
-      .collect(),
-  }
+/// What one pass over the eye-tracking time column finds.
+#[derive(Debug, Clone, Copy, Default)]
+struct GazeScan {
+  /// The tracker's rate: (rate in Hz, median step in ms, steps), or `None` when no segment has two samples or the
+  /// median step is not positive and finite.
+  rate: Option<(f64, f64, usize)>,
+  /// What rounding the time column's doubles to `f32` changes; nothing for a single-precision file.
+  time_loss: RoundingLoss,
 }
 
-/// The eye tracker's rate measured on the time column of the eye-tracking segments `rows`: (rate in Hz, median step
-/// in ms, steps), or `None` when no segment has two samples or the median step is not positive and finite. Steps
-/// are taken within a segment only, never across two.
-fn measure_gaze_rate(
-  l2: &L2File,
-  rows: &[&[i64; segment::WIDTH]],
-  precision: Precision,
-) -> Result<Option<(f64, f64, usize)>, IngestError> {
-  let mut steps = Vec::new();
+/// Scans the time column of the eye-tracking segments `rows` once: measures the tracker's rate from the steps within
+/// each segment (never across two) at full precision, and for a double-precision file what rounding each time to `f32`
+/// loses.
+fn scan_gaze(l2: &L2File, rows: &[&[i64; segment::WIDTH]], precision: Precision) -> Result<GazeScan, IngestError> {
+  let samples: u64 = rows.iter().map(|row| count(row, segment::ET_ROWS)).sum();
+  let mut steps = Vec::with_capacity(usize::try_from(samples).unwrap_or(0));
+  let mut scan = GazeScan::default();
+  let row_bytes = ET_CHANNELS * precision.bytes();
   for row in rows {
     let bytes = l2.et_bytes(count(row, segment::ET_START), count(row, segment::ET_ROWS))?;
-    let row_bytes = ET_CHANNELS * precision.bytes();
-    // The time column, at full precision: a double's step is not rounded before it is measured.
-    let times: Vec<f64> = bytes
-      .chunks_exact(row_bytes)
-      .map(|sample| match precision {
+    let mut previous = None;
+    for sample in bytes.chunks_exact(row_bytes) {
+      // The time column, at full precision: a double's step is not rounded before it is measured.
+      let time = match precision {
         Precision::Single => f64::from(f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]])),
-        Precision::Double => f64::from_le_bytes([
-          sample[0], sample[1], sample[2], sample[3], sample[4], sample[5], sample[6], sample[7],
-        ]),
-      })
-      .collect();
-    steps.extend(times.windows(2).map(|pair| pair[1] - pair[0]));
+        Precision::Double => {
+          let time = &sample[..8];
+          let lost = rounding_loss(time);
+          scan.time_loss.changed += lost.changed;
+          scan.time_loss.max_abs = scan.time_loss.max_abs.max(lost.max_abs);
+          f64::from_le_bytes([time[0], time[1], time[2], time[3], time[4], time[5], time[6], time[7]])
+        }
+      };
+      if let Some(previous) = previous {
+        steps.push(time - previous);
+      }
+      previous = Some(time);
+    }
   }
   if steps.is_empty() {
-    return Ok(None);
+    return Ok(scan);
   }
 
   let middle = steps.len() / 2;
   let (_, &mut median, _) = steps.select_nth_unstable_by(middle, f64::total_cmp);
+  scan.rate = (median.is_finite() && median > 0.0).then(|| (1000.0 / median, median, steps.len()));
 
-  Ok((median.is_finite() && median > 0.0).then(|| (1000.0 / median, median, steps.len())))
+  Ok(scan)
 }
 
 /// The eye tracker's four channels, in `rawET` row order: time (ms), gaze x and y (pixels) and pupil (arbitrary).
@@ -503,14 +447,16 @@ fn small(value: usize) -> u32 {
   u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// Lowers `l2`, the L2 artifact of results file `unit`, into a recording written in `dir` (a store producer's staging
-/// directory), polling `cancel` once per sentence; returns the description and the entries of the files it hashed.
+/// Lowers `l2`, the L2 artifact of results file `unit` of `corpus`, into a recording written in `dir` (a store
+/// producer's staging directory), polling `cancel` once per sentence; returns the description and the entries of the
+/// files it hashed.
 ///
 /// `entries` are the L2 artifact's manifest entries: the sample files adopted as stream parts reuse their hashes.
 /// Every L2 content not lowered is listed, with a count and a reason, in the provenance's omissions.
 ///
 /// # Arguments
 ///
+/// * `corpus` - the corpus the file belongs to: the recording carries its dataset id, adapter, EEG rate and montage.
 /// * `l2` - the unit's L2 artifact; only its small frame of value blocks is decompressed.
 /// * `unit` - the results file it was parsed from: its subject, task and name go into the recording's id and
 ///   provenance.
@@ -529,21 +475,6 @@ fn small(value: usize) -> u32 {
 /// [`IngestError::Vendored`] if the montage does not parse, and a cancellation error (see
 /// [`IngestError::is_cancelled`]) if `cancel` fires.
 pub fn lower_file(
-  l2: &L2File,
-  unit: &Unit,
-  entries: &[FileEntry],
-  dir: &Path,
-  cancel: &Cancel,
-) -> Result<(RecordingMeta, Vec<FileEntry>), IngestError> {
-  lower_polling(&ZUCO1, l2, unit, entries, dir, cancel, cancel)
-}
-
-/// [`lower_file`] for the ZuCo corpus `corpus`: the recording carries its dataset id, adapter and montage.
-///
-/// # Errors
-///
-/// As [`lower_file`].
-pub fn lower_corpus(
   corpus: &Corpus,
   l2: &L2File,
   unit: &Unit,
@@ -552,6 +483,22 @@ pub fn lower_corpus(
   cancel: &Cancel,
 ) -> Result<(RecordingMeta, Vec<FileEntry>), IngestError> {
   lower_polling(corpus, l2, unit, entries, dir, cancel, cancel)
+}
+
+/// The fixation slots of `segments` by (sentence, word): their segment rows, in cell order.
+fn fixation_slots(segments: &[[i64; segment::WIDTH]]) -> BTreeMap<(i64, i64), Vec<usize>> {
+  let mut slots: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+  for (index, row) in segments.iter().enumerate() {
+    slots
+      .entry((row[segment::SENTENCE], row[segment::WORD]))
+      .or_default()
+      .push(index);
+  }
+  for rows in slots.values_mut() {
+    rows.sort_by_key(|&r| segments[r][segment::CELL]);
+  }
+
+  slots
 }
 
 // Split from `lower_file` so a test can fire each poll alone: the fields scan polls first, so one flag fired before
@@ -577,17 +524,7 @@ fn lower_polling(
   };
   let et_kind = |row: &[i64; segment::WIDTH]| EtKind::from_code(row[segment::ET_KIND]);
 
-  // Fixation slots by (sentence, word), in cell order.
-  let mut slots: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
-  for (index, row) in segments.iter().enumerate() {
-    slots
-      .entry((row[segment::SENTENCE], row[segment::WORD]))
-      .or_default()
-      .push(index);
-  }
-  for rows in slots.values_mut() {
-    rows.sort_by_key(|&r| segments[r][segment::CELL]);
-  }
+  let slots = fixation_slots(segments);
   let orphans: usize = slots
     .iter()
     .filter(|((s, w), _)| {
@@ -603,11 +540,12 @@ fn lower_polling(
     .filter(|&r| et_kind(&segments[r]) == Some(EtKind::Samples))
     .collect();
   et_rows.sort_by_key(|&r| segments[r][segment::ET_START]);
-  let gaze_rate = measure_gaze_rate(
+  let gaze = scan_gaze(
     l2,
     &et_rows.iter().map(|&r| &segments[r]).collect::<Vec<_>>(),
     precision,
   )?;
+  let gaze_rate = gaze.rate;
 
   let mut omissions = omissions(
     &fields,
@@ -626,7 +564,11 @@ fn lower_polling(
     run: None,
     aggregate: false,
   };
-  omissions.extend(rounding_omissions(l2, precision, gaze_rate.is_some())?);
+  omissions.extend(rounding_omissions(
+    l2,
+    precision,
+    gaze_rate.is_some().then_some(gaze.time_loss),
+  )?);
   let provenance = Provenance {
     adapter: corpus.adapter.to_owned(),
     adapter_version: corpus.adapter_version,
@@ -646,9 +588,20 @@ fn lower_polling(
     .collect();
   let mut writer = RecordingWriter::create(dir, id, the_ir::SignalForm::Segmented, provenance, specs)?;
   let mut streams = Streams::default();
-  write_eeg(&mut writer, corpus, l2, entries, precision, &mut streams)?;
+  // One conversion buffer for every double run of the lowering; it grows to the longest span and stays.
+  let mut scratch = Vec::new();
+  write_eeg(&mut writer, corpus, l2, entries, precision, &mut streams, &mut scratch)?;
   if let Some(rate) = gaze_rate {
-    write_gaze(&mut writer, l2, entries, &et_rows, rate, precision, &mut streams)?;
+    write_gaze(
+      &mut writer,
+      l2,
+      entries,
+      &et_rows,
+      rate,
+      precision,
+      &mut streams,
+      &mut scratch,
+    )?;
   }
 
   for (s, sentence) in fields.sentences.iter().enumerate() {
@@ -670,9 +623,14 @@ fn entry<'a>(entries: &'a [FileEntry], name: &str) -> Option<&'a FileEntry> {
   entries.iter().find(|e| e.path == name)
 }
 
-/// The omissions a double-precision file's lowering adds: the values it rounds to single, and the gaze time values
-/// that rounding changes (with a gaze stream, `gaze`); none for a single-precision file.
-fn rounding_omissions(l2: &L2File, precision: Precision, gaze: bool) -> Result<Vec<Omission>, IngestError> {
+/// The omissions a double-precision file's lowering adds: the values it rounds to single, and, with a gaze stream, the
+/// gaze time values that rounding changes (`gaze`: what rounding the time column loses); none for a single-precision
+/// file.
+fn rounding_omissions(
+  l2: &L2File,
+  precision: Precision,
+  gaze: Option<RoundingLoss>,
+) -> Result<Vec<Omission>, IngestError> {
   let mut omissions = Vec::new();
   let (rounded, time_error) = rounded_values(l2, precision, gaze)?;
   if rounded > 0 {
@@ -700,9 +658,13 @@ fn rounding_omissions(l2: &L2File, precision: Precision, gaze: bool) -> Result<V
 }
 
 /// Values the lowering rounds from double to single (none for a single-precision file, else every EEG value it lowers
-/// and, with a gaze stream, `gaze`, every eye-tracking value), and with a gaze stream the time values whose rounding
-/// changes them, with the largest change in ms.
-fn rounded_values(l2: &L2File, precision: Precision, gaze: bool) -> Result<(u64, Option<(u64, f64)>), IngestError> {
+/// and, with a gaze stream, every eye-tracking value), and with a gaze stream (`gaze`, what rounding its time column
+/// loses) the time values whose rounding changes them, with the largest change in ms.
+fn rounded_values(
+  l2: &L2File,
+  precision: Precision,
+  gaze: Option<RoundingLoss>,
+) -> Result<(u64, Option<(u64, f64)>), IngestError> {
   if precision == Precision::Single {
     return Ok((0, None));
   }
@@ -712,40 +674,25 @@ fn rounded_values(l2: &L2File, precision: Precision, gaze: bool) -> Result<(u64,
     .filter(|r| r[sentence::HAS_RAW] == 1)
     .map(|r| r[sentence::ROWS])
     .sum();
-  let (mut segment_rows, mut et_rows, mut changed, mut error) = (0, 0, 0, 0.0_f64);
+  let (mut segment_rows, mut et_rows) = (0, 0);
   for row in l2.segments()? {
     segment_rows += match SegmentKind::from_code(row[segment::KIND]) {
       Some(SegmentKind::Own) => count(row, segment::OWN_ROWS),
       Some(SegmentKind::PrefixSlice) => count(row, segment::ROWS_IN) + count(row, segment::OWN_ROWS),
       _ => 0,
     };
-    if gaze && EtKind::from_code(row[segment::ET_KIND]) == Some(EtKind::Samples) {
-      let rows = count(row, segment::ET_ROWS);
-      et_rows += rows;
-      for sample in l2
-        .et_bytes(count(row, segment::ET_START), rows)?
-        .as_chunks::<{ ET_CHANNELS * 8 }>()
-        .0
-      {
-        let time = f64::from_le_bytes([
-          sample[0], sample[1], sample[2], sample[3], sample[4], sample[5], sample[6], sample[7],
-        ]);
-        #[expect(clippy::cast_possible_truncation, reason = "the rounding the lowering does")]
-        let lost = (time - f64::from(time as f32)).abs();
-        if lost > 0.0 {
-          changed += 1;
-          error = error.max(lost);
-        }
-      }
+    if gaze.is_some() && EtKind::from_code(row[segment::ET_KIND]) == Some(EtKind::Samples) {
+      et_rows += count(row, segment::ET_ROWS);
     }
   }
   let values = (sentence_rows + segment_rows) * layout::EEG_CHANNELS as u64 + et_rows * ET_CHANNELS as u64;
 
-  Ok((values, gaze.then_some((changed, error))))
+  Ok((values, gaze.map(|loss| (loss.changed, loss.max_abs))))
 }
 
 /// The spans of `rows` (start, count) of one L2 sample column, in order, as part of `stream`: the column adopted
-/// whole as one part (reusing its hash from `entries`) when it is single, else each run rounded to `f32` and appended.
+/// whole as one part (reusing its hash from `entries`) when it is single, else each run rounded to `f32` through
+/// `scratch` and appended.
 fn add_spans(
   writer: &mut RecordingWriter,
   stream: StreamId,
@@ -753,6 +700,7 @@ fn add_spans(
   entries: &[FileEntry],
   (column, precision): (&str, Precision),
   rows: &[(u64, u64)],
+  scratch: &mut Vec<f32>,
 ) -> Result<Vec<SpanId>, IngestError> {
   if precision == Precision::Single {
     let part = writer.adopt_part(stream, &l2.dir().join(column), entry(entries, column))?;
@@ -771,14 +719,15 @@ fn add_spans(
         layout::EEG_PREFIX => l2.eeg_prefix_bytes(start, count)?,
         _ => l2.et_bytes(start, count)?,
       };
-      Ok(writer.append_span(stream, &floats(bytes, precision), None)?)
+      to_f32_le(bytes, precision, scratch);
+      Ok(writer.append_span(stream, scratch, None)?)
     })
     .collect()
 }
 
 /// Writes the `eeg` stream into `writer`: the sentence buffers, own segments and whole prefix slices of `l2`, each
 /// L2 column a part ([`add_spans`]); records in `streams` the stream (if any EEG exists), each sentence's span and
-/// each own or prefix segment's span.
+/// each own or prefix segment's span. `scratch` converts double runs.
 fn write_eeg(
   writer: &mut RecordingWriter,
   corpus: &Corpus,
@@ -786,6 +735,7 @@ fn write_eeg(
   entries: &[FileEntry],
   precision: Precision,
   streams: &mut Streams,
+  scratch: &mut Vec<f32>,
 ) -> Result<(), IngestError> {
   let sentence_rows = l2.sentences()?;
   let segments = l2.segments()?;
@@ -806,7 +756,7 @@ fn write_eeg(
   let eeg = writer.add_stream(
     "eeg",
     StreamKind::Neural,
-    EEG_RATE_HZ,
+    corpus.eeg_rate_hz,
     corpus.eeg_rate_source,
     (corpus.montage)()?,
   )?;
@@ -819,10 +769,15 @@ fn write_eeg(
       .iter()
       .map(|&s| (sentence_rows[s][sentence::EEG_START], sentence_rows[s][sentence::ROWS]))
       .collect();
-    for (s, span) in raw
-      .into_iter()
-      .zip(add_spans(writer, eeg, l2, entries, (layout::EEG, precision), &runs)?)
-    {
+    for (s, span) in raw.into_iter().zip(add_spans(
+      writer,
+      eeg,
+      l2,
+      entries,
+      (layout::EEG, precision),
+      &runs,
+      scratch,
+    )?) {
       streams.sentence_spans[s] = Some(span);
     }
   }
@@ -836,7 +791,7 @@ fn write_eeg(
         )
       })
       .collect();
-    let spans = add_spans(writer, eeg, l2, entries, (layout::EEG_OWN, precision), &runs)?;
+    let spans = add_spans(writer, eeg, l2, entries, (layout::EEG_OWN, precision), &runs, scratch)?;
     streams.segment_spans.extend(own.iter().copied().zip(spans));
   }
   if !prefix.is_empty() {
@@ -850,7 +805,15 @@ fn write_eeg(
         )
       })
       .collect();
-    let spans = add_spans(writer, eeg, l2, entries, (layout::EEG_PREFIX, precision), &runs)?;
+    let spans = add_spans(
+      writer,
+      eeg,
+      l2,
+      entries,
+      (layout::EEG_PREFIX, precision),
+      &runs,
+      scratch,
+    )?;
     streams.segment_spans.extend(prefix.iter().copied().zip(spans));
   }
   streams.eeg = Some(eeg);
@@ -862,7 +825,12 @@ fn write_eeg(
 // than refused.
 /// Writes the `gaze` stream into `writer` at `rate` (Hz, median step in ms, steps): `et.npy` of `l2` as one part
 /// ([`add_spans`]), one span per segment row of `et_rows` (sorted by start); records the stream and each segment's
-/// span in `streams`. A segment overlapping an earlier one is copied into a part of its own.
+/// span in `streams`. A segment overlapping an earlier one is copied into a part of its own, converted through
+/// `scratch`.
+#[expect(
+  clippy::too_many_arguments,
+  reason = "one lowering's state, threaded through its steps"
+)]
 fn write_gaze(
   writer: &mut RecordingWriter,
   l2: &L2File,
@@ -871,6 +839,7 @@ fn write_gaze(
   (rate, median, steps): (f64, f64, usize),
   precision: Precision,
   streams: &mut Streams,
+  scratch: &mut Vec<f32>,
 ) -> Result<(), IngestError> {
   let segments = l2.segments()?;
   let source = format!("measured: median step {median} ms over {steps} steps of the eye-tracking time column");
@@ -888,15 +857,16 @@ fn write_gaze(
     end = start + rows;
   }
   let runs: Vec<(u64, u64)> = placed.iter().map(|&(_, run)| run).collect();
-  let spans = add_spans(writer, gaze, l2, entries, (layout::ET, precision), &runs)?;
+  let spans = add_spans(writer, gaze, l2, entries, (layout::ET, precision), &runs, scratch)?;
   streams.gaze_spans.extend(placed.iter().map(|&(r, _)| r).zip(spans));
   for r in overlapping {
     let row = &segments[r];
-    let samples = floats(
+    to_f32_le(
       l2.et_bytes(count(row, segment::ET_START), count(row, segment::ET_ROWS))?,
       precision,
+      scratch,
     );
-    streams.gaze_spans.insert(r, writer.append_span(gaze, &samples, None)?);
+    streams.gaze_spans.insert(r, writer.append_span(gaze, scratch, None)?);
   }
   streams.gaze = Some(gaze);
 
@@ -1180,6 +1150,7 @@ fn omissions(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::zuco1::ZUCO1;
 
   #[test]
   fn band_power_fields_are_recognised_by_their_band_suffix_only() {
@@ -1266,8 +1237,8 @@ mod tests {
 
   /// Parses a two-sentence results file (each with rawData and one fixated word) into L2 under `work`.
   fn two_sentences(work: &Path) -> Result<L2File, Box<dyn std::error::Error>> {
+    use the_adapter::mat::testing::{WriteOptions, write_mat};
     use the_adapter::mat::{Cell, Char, Data, Numeric, Struct, Value};
-    use the_ingest::mat::testing::{WriteOptions, write_mat};
 
     // Distinct, exactly representable values, so no fixation can be found in a buffer it was not cut from.
     let samples = |rows: u16, seed: f32| {
@@ -1304,7 +1275,7 @@ mod tests {
       write_mat(&[("sentenceData", &value)], WriteOptions::default())?,
     )?;
     let dir = work.join("l2");
-    super::super::write_l2(
+    crate::zuco1::write_l2(
       std::fs::File::open(&source)?,
       &source,
       &dir,

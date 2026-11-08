@@ -8,8 +8,8 @@
 //! A two-sentence file without EEG, parsed and opened: one sentence row each, and no sample rows.
 //!
 //! ```
-//! # use the_ingest::mat::testing::{WriteOptions, write_mat};
-//! # use the_ingest::mat::{Char, Struct, Value};
+//! # use the_adapter::mat::testing::{WriteOptions, write_mat};
+//! # use the_adapter::mat::{Char, Struct, Value};
 //! # let sentences = Value::Struct(Struct {
 //! #   dims: [1, 2].into(),
 //! #   fields: vec!["content".to_owned()],
@@ -19,8 +19,8 @@
 //! # let work = tempfile::tempdir()?;
 //! # let dir = work.path().join("l2");
 //! # the_data::zuco1::write_l2(std::io::Cursor::new(bytes), "resultsZAB_NR.mat".as_ref(), &dir, &the_store::Cancel::new(), &mut |_| {})?;
-//! use the_data::zuco1::L2File;
-//! use the_data::zuco1::layout::sentence;
+//! use the_data::zuco::L2File;
+//! use the_data::zuco::layout::sentence;
 //!
 //! let l2 = L2File::open(&dir)?;
 //! assert_eq!(l2.sentences()?.len(), 2);
@@ -38,12 +38,14 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use the_store::{Blob, Dtype, Npy, NpyDtype};
 
+use the_adapter::IngestError;
+use the_adapter::mat::{ArrayClass, NumericClass, decode_utf16_le};
+use the_adapter::samples::Precision;
+
 use super::layout::{
-  self, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, Precision, SegmentKind, Source, block, kind, node, segment, sentence,
+  self, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, SegmentKind, Source, block, kind, node, segment, sentence,
 };
 use super::report::FileReport;
-use the_adapter::IngestError;
-use the_adapter::mat::{ArrayClass, NumericClass};
 
 /// One file's L2 artifact, opened for reading.
 ///
@@ -57,8 +59,8 @@ use the_adapter::mat::{ArrayClass, NumericClass};
 /// into an artifact in `dir` and read back:
 ///
 /// ```
-/// # use the_ingest::mat::testing::{WriteOptions, write_mat};
-/// # use the_ingest::mat::{Char, Data, Numeric, Struct, Value};
+/// # use the_adapter::mat::testing::{WriteOptions, write_mat};
+/// # use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
 /// # let sentences = Value::Struct(Struct {
 /// #   dims: [1, 1].into(),
 /// #   fields: vec!["content".to_owned(), "rawData".to_owned()],
@@ -71,8 +73,8 @@ use the_adapter::mat::{ArrayClass, NumericClass};
 /// # let work = tempfile::tempdir()?;
 /// # let dir = work.path().join("l2");
 /// # the_data::zuco1::write_l2(std::io::Cursor::new(bytes), "resultsZAB_NR.mat".as_ref(), &dir, &the_store::Cancel::new(), &mut |_| {})?;
-/// use the_data::zuco1::L2File;
-/// use the_data::zuco1::layout::{EEG_CHANNELS, Frame, sentence};
+/// use the_data::zuco::L2File;
+/// use the_data::zuco::layout::{EEG_CHANNELS, Frame, sentence};
 ///
 /// let l2 = L2File::open(&dir)?;
 /// let nodes = l2.nodes()?;
@@ -471,7 +473,7 @@ impl L2File {
     }
 
     let mut text = String::new();
-    decode_utf16(&self.value_bytes(row, kinds)?, &mut text);
+    decode_utf16_le(&self.value_bytes(row, kinds)?, &mut text);
 
     Ok(Some(text))
   }
@@ -574,15 +576,6 @@ impl L2File {
 
     bytemuck::try_cast_slice(npy.as_slice::<T>()?).map_err(|error| self.layout(format!("{name}: {error:?}")))
   }
-}
-
-/// Appends UTF-16 code units (little-endian byte pairs) to `out` as text, lone surrogates as U+FFFD: how every reader
-/// of L2 (the digest, the IR lowering) turns a MATLAB char into a string.
-pub(crate) fn decode_utf16(units: &[u8], out: &mut String) {
-  out.extend(
-    char::decode_utf16(units.as_chunks::<2>().0.iter().map(|&unit| u16::from_le_bytes(unit)))
-      .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
-  );
 }
 
 // The blocks table gives the decompressed size, so a frame is read into one allocation of exactly that size: growing

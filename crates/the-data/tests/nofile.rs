@@ -6,10 +6,10 @@
 use std::fs::{self, File};
 use std::process::Command;
 
-use the_data::zuco1::Zuco1;
+use the_adapter::mat::testing::{WriteOptions, write_mat};
+use the_adapter::mat::{Cell, Char, Data, Dims, Numeric, Struct, Value};
+use the_data::zuco1::ZUCO1;
 use the_ingest::Options;
-use the_ingest::mat::testing::{WriteOptions, write_mat};
-use the_ingest::mat::{Cell, Char, Data, Dims, Numeric, Struct, Value};
 use the_store::{Cancel, Store};
 
 const CHILD: &str = "THE_NOFILE_CHILD";
@@ -78,7 +78,7 @@ fn a_corpus_parses_with_at_most_256_open_files() {
     cancel: Cancel::new(),
   };
 
-  let summary = the_ingest::build(&store, &Zuco1, work.path(), &options).unwrap();
+  let summary = the_ingest::build(&store, &ZUCO1, work.path(), &options).unwrap();
 
   assert_eq!((summary.parsed(), summary.lowered()), (FILES, FILES));
 }
