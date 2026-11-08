@@ -173,8 +173,6 @@ scripts/check.sh               # fmt, clippy -D warnings, tests, docs, Python pa
 scripts/check.sh --rust-only
 ```
 
-Contributor rules are in [`CLAUDE.md`](CLAUDE.md).
-
 ## Licence
 
 MIT.
