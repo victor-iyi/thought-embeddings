@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+  <title>MAT v5 data element tags: normal and small</title>
+  <rect x="0" y="0" width="720" height="300" rx="8" fill="#ffffff"/>
+  <!-- Normal element -->
+  <text x="20" y="28" font-size="14" font-weight="bold" fill="#1f2937">Normal element (stream.rs:280-293, pad: 310-317)</text>
+  <g fill="#1f2937">
+    <text x="20" y="52">byte 0</text><text x="166" y="52">4</text><text x="312" y="52">8</text><text x="600" y="52">8 + len, then pad to 8</text>
+  </g>
+  <rect x="20" y="60" width="146" height="44" fill="#dbeafe" stroke="#1e40af"/>
+  <rect x="166" y="60" width="146" height="44" fill="#dcfce7" stroke="#166534"/>
+  <rect x="312" y="60" width="288" height="44" fill="#f3f4f6" stroke="#374151"/>
+  <rect x="600" y="60" width="100" height="44" fill="#fef3c7" stroke="#92400e" stroke-dasharray="4 3"/>
+  <g fill="#111827" text-anchor="middle">
+    <text x="93" y="80">u32 dtype</text><text x="93" y="96" font-size="11">upper 16 bits = 0</text>
+    <text x="239" y="80">u32 len</text><text x="239" y="96" font-size="11">payload bytes</text>
+    <text x="456" y="86">payload (len bytes)</text>
+    <text x="650" y="80">padding</text><text x="650" y="96" font-size="11">(-len) mod 8</text>
+  </g>
+  <!-- Small element -->
+  <text x="20" y="150" font-size="14" font-weight="bold" fill="#1f2937">Small element, len 1..4 (stream.rs:261-278)</text>
+  <g fill="#1f2937">
+    <text x="20" y="174">byte 0</text><text x="93" y="174">2</text><text x="166" y="174">4</text><text x="312" y="174">8 (no padding)</text>
+  </g>
+  <rect x="20" y="182" width="73" height="44" fill="#dbeafe" stroke="#1e40af"/>
+  <rect x="93" y="182" width="73" height="44" fill="#dcfce7" stroke="#166534"/>
+  <rect x="166" y="182" width="146" height="44" fill="#f3f4f6" stroke="#374151"/>
+  <g fill="#111827" text-anchor="middle">
+    <text x="56" y="202">u16</text><text x="56" y="218" font-size="11">dtype</text>
+    <text x="129" y="202">u16</text><text x="129" y="218" font-size="11">len (1..4)</text>
+    <text x="239" y="202">payload</text><text x="239" y="218" font-size="11">4 bytes, zero-filled</text>
+  </g>
+  <text x="20" y="262" fill="#374151" font-size="12">Little-endian ("IM") shown: the u16 halves are the two halves of word 0 read as a u32.</text>
+  <text x="20" y="282" fill="#374151" font-size="12">The reader takes small_len = word0 &gt;&gt; 16; non-zero means a small element, &gt; 4 is BadTag.</text>
+</svg>

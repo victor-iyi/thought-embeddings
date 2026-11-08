@@ -54,71 +54,64 @@ datasets, is one id: the cross-subject positive is a join, not a guess.
 
 ## Status
 
-| Crate          | Phase | Built | Purpose                                                              |
-|----------------|-------|-------|----------------------------------------------------------------------|
-| `the-store`    | 0     | ✅    | Content-addressed artifacts, verified reads, remote tier, pins, GC   |
-| `the-adapter`  | 1     | ✅    | The contract a dataset implements; shared readers (MAT v5, v7.3)     |
-| `the-ingest`   | 1     | ✅    | Fetch, read each byte once, parse, lower, index, verify              |
-| `the-ir`       | 1     | ✅    | THE-IR: writer, checked reader, capabilities                         |
-| `the-data`     | 2     | ⏳    | One adapter per dataset (`zuco1`, `zuco2`), the registry, views      |
-| `the-verdict`  | 2     | ⏳    | Metrics with their basis, brain-free floors, statistics              |
-| `the-kernels`  | 3     | ⏳    | Custom CubeCL kernels, only where a profile demands                  |
-| `the-nn`       | 3     | ⏳    | Models on Burn: montage-agnostic encoder, Qwen2.5, Telepath's bridge |
-| `the-train`    | 4     | ⏳    | Runs keyed by recipe; the fold x seed x arm x dataset matrix         |
-| `the-telepath` | 6     | ⏳    | The decoder, gated by eight controls                                 |
-| `the-lens`     | 7     | ⏳    | Saliency, attention and latency read-outs                            |
+<!-- crates:begin -->
+| Crate | Phase | Built | Summary |
+| --- | --- | --- | --- |
+| `the-store` | 0 | yes | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures |
+| `the-ir` | 1 | yes | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities |
+| `the-adapter` | 1 | yes | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3) |
+| `the-ingest` | 1 | yes | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity |
+| `the-data` | 2 | no | Adapters built (ZuCo 1.0, ZuCo 2.0) with the registry; views over THE-IR (epochs, splits, batches) not built yet |
+| `the-verdict` | 2 | no | Evaluation: metrics that carry their basis, brain-free floors and statistics |
+| `the-kernels` | 3 | no | Custom CubeCL kernels, written only where a profile shows stock operations dominate |
+| `the-nn` | 3 | no | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge |
+| `the-train` | 4 | no | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix |
+| `the-telepath` | 6 | no | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls |
+| `the-lens` | 7 | no | Lens: saliency, attention and latency read-outs for one reading |
+<!-- crates:end -->
 
 Also: `the` (Rust facade), `the-cli` (the binary), `the-py` (Python package, `bindings/python`). The TPU engine
-(phase 8) is deferred. `the bench` prints this table from the code.
+(phase 8) is deferred. `the bench` prints this table from the code, and `crates/the/tests/docs_crates.rs` keeps the
+copy here equal to it.
 
 ## Quick start
 
-Needs [rustup](https://rustup.rs) (the toolchain in `rust-toolchain.toml` installs itself) and, for Python,
+Needs [rustup](https://rustup.rs) (the pinned toolchain installs itself) and, for Python,
 [uv](https://docs.astral.sh/uv/).
 
 ```sh
 cargo build --release
 alias the=./target/release/the
 
-the datasets                        # the registry, and what this store has built
-the ingest build --dataset zuco1 --fetch   # download, parse, lower to THE-IR, index, pin
-the ingest verify --dataset zuco1   # native parse vs an independent reader's digests
-the ingest status                   # per unit: sources, native artifact, parity
-the store status                    # artifacts, bytes, pins, remote tier
-the bench                           # this machine + every crate's phase
+the datasets                                # the registry, and what this store has built
+the ingest build --dataset zuco1 --fetch    # download, parse, lower to THE-IR, index, pin
+the ingest verify --dataset zuco1           # native parse vs an independent reader's digests
 ```
-
-A rerun of `build` on unchanged sources is all store hits.
 
 ```python
 import the
-from the import ir
 
-zuco = ir.dataset(the.Store(), 'zuco1')     # None until `the ingest build` has run
-print(sorted(zuco.capabilities))
+zuco = the.ir.dataset(the.Store(), 'zuco1')  # None until it is built
 for event, samples in zuco.recording(0).epochs('fixation', 'eeg'):
-    ...                                     # (samples, channels) float32 views, no copy
+    ...                                      # (samples, channels) float32 views, no copy
 ```
 
-More in [`bindings/python`](bindings/python/README.md).
+**[docs/USAGE.md](docs/USAGE.md)** has the rest: debug and release builds, fetching and verifying each dataset, the
+store, the Python API, the examples, tests, and logging.
 
 ## Datasets
 
-| id      | Status      | Modality           | Subjects |
-| ------- | ----------- | ------------------ | -------- |
-| `zuco1` | implemented | EEG + eye tracking | 12       |
-| `zuco2` | planned     | EEG + eye tracking | 18       |
-
-Records live in [`datasets/registry.toml`](datasets/registry.toml); how to add one is in
-[`datasets/README.md`](datasets/README.md).
+Two are implemented, ZuCo 1.0 (`zuco1`) and ZuCo 2.0 (`zuco2`), both EEG with eye tracking; their table is in
+[`datasets/README.md`](datasets/README.md). Records live in [`datasets/registry.toml`](datasets/registry.toml); how to
+add one is in
+[`datasets/README.md`](datasets/README.md) and, step by step, [docs/adding-a-dataset.md](docs/adding-a-dataset.md).
+The two corpora are compared in [docs/datasets/zuco.md](docs/datasets/zuco.md).
 
 ## The store
 
-Every expensive result is an artifact named by what produced it:
-
-```text
-key = BLAKE3( kind, input keys, canonical params, producer + locked dependencies )
-```
+Every expensive result is an artifact named by what produced it: its key is a BLAKE3 hash of the producer (name,
+version, the `Cargo.lock` closure its crate reaches), its canonical params and its inputs' keys
+([docs/store.md](docs/store.md#the-key) has the formula, field by field).
 
 ```mermaid
 flowchart LR
@@ -129,8 +122,9 @@ flowchart LR
   remote -- no --> run["run producer<br/>(one per key at a time)"] --> created["created"]
 ```
 
-- Files are verified against their manifest on first read, then trusted while size and mtime hold.
-- THE-IR adopts native sample files as copy-on-write clones, so lowering costs almost no disk.
+- Files are verified against their manifest on first read, then trusted while size, mtime, ctime and inode hold.
+- THE-IR adopts a native sample column already in `f32` (ZuCo 1.0's) as a copy-on-write clone, so lowering it costs
+  almost no disk; a `double` column (ZuCo 2.0's) is rounded into new `f32` files.
 - The remote tier (`--remote <dir>` or `THE_STORE_REMOTE`, e.g. a mounted Drive folder) survives ephemeral machines.
 
 ```sh
@@ -156,20 +150,37 @@ root.
 
 ## The Python baseline
 
-Every speed or memory claim is a ratio against the Python `zte`, measured on the same machine:
+A speed or memory claim against the original system is a ratio against the Python `zte`, measured on the same machine
+([docs/performance.md](docs/performance.md) compares Rust builds before and after a change instead):
 
 ```sh
-uv run --project ../zte python tools/baseline/profile_python.py --probe all \
-  --mat <results*.mat> --out res/baseline/python_<machine>.json
+uv run --project ../zte python tools/baseline/profile_python.py --probe all --mat <results*.mat>
+# -> res/baseline/python-all-<system>-<arch>.json unless --out
 ```
 
 The Python checkout is found by `--zte-root`, else `THE_ZTE_ROOT`, else `../zte`.
 
+## Examples
+
+Every runnable example, Rust and Python, with its purpose, whether it needs real data, and its command, is listed in
+**[docs/examples.md](docs/examples.md)**. Three to start with, none needing data:
+
+```sh
+cargo run -p the --example pipeline               # the whole pipeline through the facade, stage by stage
+cargo run -p the-ingest --example csv_dataset     # the smallest complete adapter
+cargo run -p the-data --example zuco_walkthrough  # a synthetic ZuCo file through the engine
+```
+
+## Documentation
+
+**[docs/README.md](docs/README.md)** is the index: architecture, the store, THE-IR, the ingest engine, the MAT
+formats, the ZuCo corpora and their L2 layout, adding a dataset, the Python package, performance and the examples.
+Each page cites the code behind what it says.
+
 ## Development
 
 ```sh
-scripts/check.sh               # fmt, clippy -D warnings, tests, docs, Python package, ruff, pyright
-scripts/check.sh --rust-only
+scripts/check.sh               # everything CI runs; details in docs/USAGE.md
 ```
 
 ## Licence
