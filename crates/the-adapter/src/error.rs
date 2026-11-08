@@ -26,6 +26,9 @@ pub enum IngestError {
   /// A MAT file could not be read.
   #[error(transparent)]
   Mat(#[from] MatError),
+  /// A MAT v7.3 (HDF5) file could not be read.
+  #[error(transparent)]
+  Mat73(#[from] crate::mat73::Mat73Error),
   /// The store failed.
   #[error(transparent)]
   Store(#[from] StoreError),

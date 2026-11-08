@@ -598,6 +598,29 @@ impl StructElement {
   pub fn into_values(self) -> Vec<Value> {
     self.values
   }
+
+  /// An element built by another reader of the same values (the MAT v7.3 reader, say).
+  ///
+  /// # Arguments
+  ///
+  /// * `index` - The element's linear (column-major) index in its array.
+  /// * `fields` - The array's field names, shared by its elements.
+  /// * `values` - The element's values, one per field, in field order (not checked here).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::sync::Arc;
+  ///
+  /// use the_adapter::mat::{Char, StructElement, Value};
+  ///
+  /// let element = StructElement::new(0, Arc::from(["content".to_owned()]), vec![Value::Char(Char::from_text("hi"))]);
+  /// assert_eq!(element.get("content").and_then(Value::as_char).map(Char::text).as_deref(), Some("hi"));
+  /// ```
+  #[must_use]
+  pub fn new(index: usize, fields: Arc<[String]>, values: Vec<Value>) -> Self {
+    Self { index, fields, values }
+  }
 }
 
 /// Streams the elements of a top-level struct array in linear (column-major) order.

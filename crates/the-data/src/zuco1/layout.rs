@@ -30,39 +30,83 @@ pub const LAYOUT_VERSION: u32 = 2;
 /// The variable every ZuCo `results*.mat` file holds: a `1 x N` struct array, one element per sentence.
 pub const VARIABLE: &str = "sentenceData";
 
+/// The floating class of a file's sample matrices, and so of its sample columns ([`EEG`], [`EEG_OWN`],
+/// [`EEG_PREFIX`], [`ET`]): `single` (`f32`) in ZuCo 1.0, `double` (`f64`) in ZuCo 2.0.
+///
+/// A `rawData`, `rawEEG{}` or `rawET{}` value of the other class is not a sample matrix of that file: it is kept as
+/// a generic value, as any other shape is.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco1::layout::Precision;
+///
+/// assert_eq!(Precision::Double.bytes(), 8);
+/// assert_eq!(Precision::Single.class_name(), "single");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Precision {
+  /// `single`: the columns are little-endian `f32`.
+  Single,
+  /// `double`: the columns are little-endian `f64`.
+  Double,
+}
+
+impl Precision {
+  /// Bytes per sample value.
+  #[must_use]
+  pub const fn bytes(self) -> usize {
+    match self {
+      Self::Single => 4,
+      Self::Double => 8,
+    }
+  }
+
+  /// The MATLAB class of the sample matrices (`single`, `double`).
+  #[must_use]
+  pub const fn class_name(self) -> &'static str {
+    match self {
+      Self::Single => "single",
+      Self::Double => "double",
+    }
+  }
+}
+
 /// EEG channels: rows of a `rawData` or `rawEEG` matrix.
 pub const EEG_CHANNELS: usize = 105;
 
 /// Eye-tracking channels of a `rawET` matrix: time (ms), gaze x, gaze y, pupil.
 pub const ET_CHANNELS: usize = 4;
 
-/// The pattern of a sentence's EEG matrix (`105 x T` single).
+/// The pattern of a sentence's EEG matrix (`105 x T`, of the file's [`Precision`]).
 pub const RAW_DATA: &str = "sentenceData.rawData";
 
-/// The pattern of one fixation's EEG segment (`105 x T` single inside the word's `rawEEG` cell).
+/// The pattern of one fixation's EEG segment (`105 x T` inside the word's `rawEEG` cell).
 pub const RAW_EEG: &str = "sentenceData.word.rawEEG{}";
 
-/// The pattern of one fixation's eye-tracking segment (`4 x T` single inside the word's `rawET` cell).
+/// The pattern of one fixation's eye-tracking segment (`4 x T` inside the word's `rawET` cell).
 pub const RAW_ET: &str = "sentenceData.word.rawET{}";
 
 /// The pattern whose struct elements are words.
 pub const WORD: &str = "sentenceData.word";
 
-/// Sentence EEG, `(rows, 105)` f32: every `105 x T` single `rawData`, time-major, in sentence order.
+/// Sentence EEG, `(rows, 105)` in the file's [`Precision`]: every `105 x T` `rawData`, time-major, in sentence
+/// order.
 pub const EEG: &str = "samples/eeg.npy";
 
-/// Segment EEG not held in a sentence buffer, `(rows, 105)` f32: every [own](SegmentKind::Own) segment, in segment
-/// order.
+/// Segment EEG not held in a sentence buffer, `(rows, 105)` in the file's [`Precision`]: every
+/// [own](SegmentKind::Own) segment, in segment order.
 pub const EEG_OWN: &str = "samples/eeg_own.npy";
 
 // A prefix slice's head is already in a sentence buffer; storing the whole segment (its head twice) lets every reader
 // take it as one contiguous run, so the lowering adopts this file instead of reading the rows back and writing them.
-/// Prefix slices, whole, `(rows, 105)` f32: every [prefix slice](SegmentKind::PrefixSlice) segment, head and tail,
-/// in segment order; its first [`ROWS_IN`](segment::ROWS_IN) rows repeat (bit for bit, verified) the end of its
-/// buffer in [`EEG`].
+/// Prefix slices, whole, `(rows, 105)` in the file's [`Precision`]: every [prefix slice](SegmentKind::PrefixSlice)
+/// segment, head and tail, in segment order; its first [`ROWS_IN`](segment::ROWS_IN) rows repeat (bit for bit,
+/// verified) the end of its buffer in [`EEG`].
 pub const EEG_PREFIX: &str = "samples/eeg_prefix.npy";
 
-/// Eye tracking, `(rows, 4)` f32: every `4 x T` single `rawET` segment, time-major, in file order.
+/// Eye tracking, `(rows, 4)` in the file's [`Precision`]: every `4 x T` `rawET` segment, time-major, in file order.
 pub const ET: &str = "samples/et.npy";
 
 /// One row per sentence, `(sentences, 3)` u64: see [`sentence`].
@@ -128,7 +172,8 @@ pub mod sentence {
   pub const EEG_START: usize = 0;
   /// Rows (samples) of the sentence's EEG; 0 without one.
   pub const ROWS: usize = 1;
-  /// 1 if `rawData` is a `105 x T` single matrix held in [`EEG`](super::EEG), else 0 (it is a generic value).
+  /// 1 if `rawData` is a `105 x T` matrix of the file's precision held in [`EEG`](super::EEG), else 0 (it is a
+  /// generic value).
   pub const HAS_RAW: usize = 2;
   /// Number of columns.
   pub const WIDTH: usize = 3;
@@ -384,7 +429,7 @@ pub enum SegmentKind {
   PrefixSlice = 2,
   /// Every row is in [`EEG_OWN`].
   Own = 3,
-  /// Not a `105 x T` single matrix (a `1 x 1` double NaN placeholder, say): stored as a generic value.
+  /// Not a `105 x T` matrix of the file's precision (a `1 x 1` NaN placeholder, say): stored as a generic value.
   Other = 4,
 }
 
@@ -439,7 +484,7 @@ impl SegmentKind {
 pub enum EtKind {
   /// The slot has no `rawET` element.
   Absent = 0,
-  /// A `4 x T` single matrix held in [`ET`].
+  /// A `4 x T` matrix of the file's precision held in [`ET`].
   Samples = 1,
   /// Anything else: stored as a generic value.
   Other = 2,

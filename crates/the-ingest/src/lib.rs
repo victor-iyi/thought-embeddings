@@ -45,7 +45,7 @@ pub use jobs::{DEFAULT_JOBS, Options, default_jobs};
 pub use location::{DATA_ENV, PARITY_ENV, default_parity, default_source, source_dir};
 pub use the_adapter::{
   Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Probe, Remote, RemoteFile, Source, Unit, adapter,
-  error, mat, probe, probe_with, source,
+  error, hdf5, mat, mat73, probe, probe_with, source,
 };
 
 use the_store::CrateStatus;

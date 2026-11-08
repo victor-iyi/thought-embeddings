@@ -99,6 +99,6 @@ use the_store::CrateStatus;
 pub const STATUS: CrateStatus = CrateStatus {
   name: "the-ir",
   phase: 1,
-  built: false,
+  built: true,
   summary: "Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities",
 };

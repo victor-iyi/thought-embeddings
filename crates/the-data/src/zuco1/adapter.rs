@@ -31,7 +31,7 @@ use the_ir::DatasetCard;
 use the_store::{Artifact, Cancel, FileEntry, Producer, producer};
 
 use super::digest::{self, Digest};
-use super::layout::{GROUPS, LAYOUT_VERSION, VARIABLE};
+use super::layout::{GROUPS, LAYOUT_VERSION, Precision, VARIABLE};
 use super::lower::{self, ADAPTER_VERSION, DATASET};
 use super::{L2File, L2Writer, SampleCounts, SegmentCounts, montage};
 
@@ -163,19 +163,12 @@ impl Adapter for Zuco1 {
   // the results files are read.
   /// Lists only a task folder (not its materials) and its `Matlab files`.
   fn descend(&self, remote_folder: &str) -> bool {
-    let mut parts = remote_folder.trim_matches('/').split('/');
-    match (parts.next(), parts.next(), parts.next()) {
-      (Some(task), None, None) => task.starts_with("task") && !task.contains("material"),
-      (Some(task), Some(MATLAB_FILES), None) => task.starts_with("task"),
-      _ => false,
-    }
+    descend_tasks(remote_folder)
   }
 
   /// Places a results file of a `Matlab files` folder at `Matlab files/<name>`; every other file is skipped.
   fn place(&self, remote_path: &str) -> Option<String> {
-    let mut parts = remote_path.trim_matches('/').rsplit('/');
-    let (name, folder) = (parts.next()?, parts.next()?);
-    (folder == MATLAB_FILES && parse_name(name).is_some()).then(|| format!("{MATLAB_FILES}/{name}"))
+    place_results(remote_path, |_| true)
   }
 
   fn expected(&self) -> &'static str {
@@ -185,36 +178,7 @@ impl Adapter for Zuco1 {
   /// One unit per results file in `root`'s `Matlab files` folder when it has one, else in `root` itself; any other
   /// file or folder is ignored.
   fn discover(&self, root: &Path) -> Result<Vec<Unit>, IngestError> {
-    let nested = root.join(MATLAB_FILES);
-    let (dir, prefix) = if nested.is_dir() {
-      (nested, format!("{MATLAB_FILES}/"))
-    } else {
-      (root.to_path_buf(), String::new())
-    };
-    let entries = fs::read_dir(&dir).map_err(|source| IngestError::io(&dir, source))?;
-
-    let mut units = Vec::new();
-    for entry in entries {
-      let entry = entry.map_err(|source| IngestError::io(&dir, source))?;
-      let name = entry.file_name().to_string_lossy().into_owned();
-      let Some((subject, task)) = parse_name(&name) else {
-        continue;
-      };
-      let path = entry.path();
-      let meta = fs::metadata(&path).map_err(|source| IngestError::io(&path, source))?;
-      if meta.is_file() {
-        units.push(Unit {
-          files: vec![format!("{prefix}{name}")],
-          name,
-          subject,
-          session: None,
-          task: Some(task.name().to_owned()),
-          bytes: meta.len(),
-        });
-      }
-    }
-
-    Ok(units)
+    discover_results(root, |_| true)
   }
 
   fn native(&self) -> Option<&dyn Native> {
@@ -299,20 +263,7 @@ impl Native for Zuco1 {
 
   /// The artifact's [`Summary`], read from its `report.json`.
   fn summary(&self, artifact: &Artifact) -> Result<serde_json::Value, IngestError> {
-    let report = L2File::report(&artifact.dir)?;
-    let summary = Summary {
-      sentences: report.sentences,
-      sentences_with_raw: report.sentences_with_raw,
-      words: report.words,
-      values: report.values,
-      samples: report.samples,
-      segments: report.segments,
-    };
-
-    serde_json::to_value(summary).map_err(|source| IngestError::Json {
-      path: artifact.dir.clone(),
-      source,
-    })
+    summary(artifact)
   }
 
   fn parity(&self) -> Option<&dyn Parity> {
@@ -326,36 +277,121 @@ impl Parity for Zuco1 {
   }
 
   fn digest(&self, native: &Artifact, cancel: &Cancel) -> Result<Vec<u8>, IngestError> {
-    let computed = digest::digest(&L2File::open(&native.dir)?, cancel)?;
-
-    digest::to_json(&computed).map_err(|source| IngestError::Json {
-      path: native.dir.clone(),
-      source,
-    })
+    digest_json(native, cancel)
   }
 
   /// Compares two digest JSON documents pattern by pattern; the report is the [`Parity`](super::Parity) as JSON.
   fn compare(&self, ours: &[u8], theirs: &[u8]) -> Result<Compared, IngestError> {
-    let parse = |bytes: &[u8], what: &str| {
-      serde_json::from_slice::<Digest>(bytes).map_err(|source| IngestError::Json {
-        path: what.into(),
-        source,
-      })
-    };
-    let parity = digest::compare(&parse(ours, "our digest")?, &parse(theirs, "the reference digest")?);
-    let mut report = serde_json::to_vec_pretty(&parity).map_err(|source| IngestError::Json {
-      path: "parity".into(),
-      source,
-    })?;
-    report.push(b'\n');
-
-    Ok(Compared {
-      pass: parity.pass,
-      matched: parity.matched,
-      mismatched: parity.mismatched,
-      report,
-    })
+    compare_json(ours, theirs)
   }
+}
+
+/// Whether a ZuCo OSF project's folder `remote_folder` is listed: a task folder (not its materials) and its
+/// `Matlab files`, the only folders holding results files.
+pub(crate) fn descend_tasks(remote_folder: &str) -> bool {
+  let mut parts = remote_folder.trim_matches('/').split('/');
+  match (parts.next(), parts.next(), parts.next()) {
+    (Some(task), None, None) => task.starts_with("task") && !task.contains("material"),
+    (Some(task), Some(MATLAB_FILES), None) => task.starts_with("task"),
+    _ => false,
+  }
+}
+
+/// Where a ZuCo OSF project's file `remote_path` goes: a results file of a `Matlab files` folder whose task `accept`
+/// takes, at `Matlab files/<name>`; `None` for every other file.
+pub(crate) fn place_results(remote_path: &str, accept: fn(Task) -> bool) -> Option<String> {
+  let mut parts = remote_path.trim_matches('/').rsplit('/');
+  let (name, folder) = (parts.next()?, parts.next()?);
+  let wanted = folder == MATLAB_FILES && parse_name(name).is_some_and(|(_, task)| accept(task));
+
+  wanted.then(|| format!("{MATLAB_FILES}/{name}"))
+}
+
+/// One unit per results file (of a task `accept` takes) in `root`'s `Matlab files` folder when it has one, else in
+/// `root` itself; any other file or folder is ignored.
+pub(crate) fn discover_results(root: &Path, accept: fn(Task) -> bool) -> Result<Vec<Unit>, IngestError> {
+  let nested = root.join(MATLAB_FILES);
+  let (dir, prefix) = if nested.is_dir() {
+    (nested, format!("{MATLAB_FILES}/"))
+  } else {
+    (root.to_path_buf(), String::new())
+  };
+  let entries = fs::read_dir(&dir).map_err(|source| IngestError::io(&dir, source))?;
+
+  let mut units = Vec::new();
+  for entry in entries {
+    let entry = entry.map_err(|source| IngestError::io(&dir, source))?;
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let Some((subject, task)) = parse_name(&name).filter(|&(_, task)| accept(task)) else {
+      continue;
+    };
+    let path = entry.path();
+    let meta = fs::metadata(&path).map_err(|source| IngestError::io(&path, source))?;
+    if meta.is_file() {
+      units.push(Unit {
+        files: vec![format!("{prefix}{name}")],
+        name,
+        subject,
+        session: None,
+        task: Some(task.name().to_owned()),
+        bytes: meta.len(),
+      });
+    }
+  }
+
+  Ok(units)
+}
+
+/// A ZuCo L2 artifact's [`Summary`], read from its `report.json`, as JSON.
+pub(crate) fn summary(artifact: &Artifact) -> Result<serde_json::Value, IngestError> {
+  let report = L2File::report(&artifact.dir)?;
+  let summary = Summary {
+    sentences: report.sentences,
+    sentences_with_raw: report.sentences_with_raw,
+    words: report.words,
+    values: report.values,
+    samples: report.samples,
+    segments: report.segments,
+  };
+
+  serde_json::to_value(summary).map_err(|source| IngestError::Json {
+    path: artifact.dir.clone(),
+    source,
+  })
+}
+
+/// The digest of a ZuCo L2 artifact, as `tools/parity` writes it (JSON).
+pub(crate) fn digest_json(native: &Artifact, cancel: &Cancel) -> Result<Vec<u8>, IngestError> {
+  let computed = digest::digest(&L2File::open(&native.dir)?, cancel)?;
+
+  digest::to_json(&computed).map_err(|source| IngestError::Json {
+    path: native.dir.clone(),
+    source,
+  })
+}
+
+/// Compares our digest JSON with the reference's, pattern by pattern; the report is the [`Parity`](super::Parity)
+/// as JSON.
+pub(crate) fn compare_json(ours: &[u8], theirs: &[u8]) -> Result<Compared, IngestError> {
+  let parse = |bytes: &[u8], what: &str| {
+    serde_json::from_slice::<Digest>(bytes).map_err(|source| IngestError::Json {
+      path: what.into(),
+      source,
+    })
+  };
+  let parity = digest::compare(&parse(ours, "our digest")?, &parse(theirs, "the reference digest")?);
+  let mut report = serde_json::to_vec_pretty(&parity).map_err(|source| IngestError::Json {
+    path: "parity".into(),
+    source,
+  })?;
+  report.push(b'\n');
+
+  Ok(Compared {
+    pass: parity.pass,
+    matched: parity.matched,
+    mismatched: parity.mismatched,
+    report,
+  })
 }
 
 /// Parses one results file `source` (at `path`, for errors), read once front to back, into an L2 artifact in `dir`;
@@ -411,7 +447,7 @@ pub fn write_l2(
   };
   let dims = variable.header().dims.clone();
   let mut reader = variable.into_struct_array()?;
-  let mut writer = L2Writer::create(dir, VARIABLE, &dims, reader.fields())?;
+  let mut writer = L2Writer::create(dir, VARIABLE, &dims, reader.fields(), Precision::Single)?;
   while let Some(element) = reader.next_element()? {
     if cancel.is_cancelled() {
       return Err(IngestError::Cancelled);

@@ -21,6 +21,7 @@ the-store.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 proptest.workspace = true
+rayon.workspace = true
 tempfile.workspace = true
 # The adapter's tests run it on the engine, over synthetic sources built with the MAT test writer.
 the-ingest = { workspace = true, features = ["testing"] }

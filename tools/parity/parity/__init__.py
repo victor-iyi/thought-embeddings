@@ -1,5 +1,8 @@
 """Per-field-pattern BLAKE3 digests of a ZuCo `results*.mat` file: the independent oracle the-ingest is checked against.
 
+ZuCo 1.0's files are MAT v5, loaded with scipy; ZuCo 2.0's are MAT v7.3 (HDF5), loaded with h5py (libhdf5) into the
+values scipy would give (see `load_v73`), so one specification digests both.
+
 The digest is defined on MATLAB values, not on bytes on disk, so two readers that agree on every value agree on every
 digest whatever storage types, compression or element order the file used. The specification, which the Rust side
 mirrors byte for byte:
@@ -32,6 +35,14 @@ mirrors byte for byte:
 7. The digest of a file is the JSON object `{pattern: {"blake3": <hex digest>, "count": <values fed>}}`, written with
    sorted keys, two-space indentation and a trailing newline.
 
+A MAT v7.3 file is loaded with h5py instead of step 1, into the same values: a numeric, char or logical dataset's
+HDF5 shape is MATLAB's dims reversed (its transpose is the column-major MATLAB array, class from `MATLAB_class`); a
+char's `uint16` code units become one `<U1` each, as scipy's do; a `cell` dataset's object references and a struct
+group's per-field reference datasets (or, for a `1 x 1` struct, its members) are followed, field order from
+`MATLAB_fields`; a dataset marked `MATLAB_empty` holds its dims and is a zero-element array of them; MATLAB's
+`canonical empty` (a value never assigned) is the zero-byte `[]` of a v5 file, which scipy loads as `1 x 0`. The root
+struct array is digested one element at a time, so memory stays one sentence's worth.
+
 `chars_as_strings=False` is deliberate: with `True`, scipy folds a char array's last dim into the string, so `''`
 (0x0) reads back with shape (0,) and the MATLAB dims cannot be recovered.
 
@@ -52,6 +63,7 @@ from pathlib import Path
 from typing import Final
 
 import blake3
+import h5py
 import numpy as np
 from scipy.io import loadmat
 from scipy.io.matlab import mat_struct
@@ -90,6 +102,32 @@ type Digest = dict[str, dict[str, str | int]]
 
 type Chunk = bytes | memoryview
 """Bytes fed to a hasher: a small record, or a zero-copy view of a large array's data."""
+
+V73_MAGIC: Final[bytes] = b'MATLAB 7.3 MAT-file'
+"""The text a MAT v7.3 file's 512-byte header starts with."""
+
+CANONICAL_EMPTY: Final[str] = 'canonical empty'
+"""The `MATLAB_class` of a value never assigned: the zero-byte `[]` of a v5 file."""
+
+_V73_CLASSES: Final[dict[str, str]] = {
+    'double': 'f8',
+    'single': 'f4',
+    'int8': 'i1',
+    'int16': 'i2',
+    'int32': 'i4',
+    'int64': 'i8',
+    'uint8': 'u1',
+    'uint16': 'u2',
+    'uint32': 'u4',
+    'uint64': 'u8',
+}
+"""The NumPy kind and size (`'f8'`) of each numeric MATLAB class, which a v7.3 dataset must be stored as."""
+
+MIN_DIMS: Final[int] = 2
+"""MATLAB gives every array at least two dims."""
+
+type Node = h5py.Dataset | h5py.Group
+"""An HDF5 object a MATLAB value is stored as."""
 
 SOURCE_SUFFIX: Final[str] = '.source.json'
 """Suffix of the sidecar naming the source a digest `<stem>.json` was computed from (`<stem>.source.json`)."""
@@ -204,9 +242,14 @@ def digest_value(value: np.ndarray, root: str = VARIABLE) -> Digest:
         >>> sorted(digest_value(np.ones((1, 2)), 'v'))
         ['v']
     """
+    return _digest(_visit(value, root))
+
+
+def _digest(visits: Iterator[tuple[str, tuple[Chunk, ...]]]) -> Digest:
+    """Feed every visited value into its pattern's hasher; return the digest, keys sorted."""
     patterns: dict[str, _Pattern] = {}
 
-    for pattern, chunks in _visit(value, root):
+    for pattern, chunks in visits:
         entry = patterns.setdefault(pattern, _Pattern())
 
         for chunk in chunks:
@@ -219,11 +262,216 @@ def digest_value(value: np.ndarray, root: str = VARIABLE) -> Digest:
     }
 
 
+def is_v73(path: os.PathLike[str] | str) -> bool:
+    """Tell whether a file is MAT v7.3 (HDF5) by its header.
+
+    Args:
+        path (os.PathLike[str] | str): The `.mat` file.
+
+    Returns:
+        bool: Whether its first bytes are the v7.3 header.
+
+    Raises:
+        OSError: The file cannot be read.
+
+    Example:
+        >>> is_v73('resultsYAC_NR.mat')  # doctest: +SKIP
+        True
+    """
+    with open(path, 'rb') as file:
+        return file.read(len(V73_MAGIC)) == V73_MAGIC
+
+
+def _attribute_text(node: Node, name: str) -> str | None:
+    """Return a string attribute of an HDF5 object, or `None` if it has none."""
+    value = node.attrs.get(name)
+
+    return None if value is None else bytes(value).decode('ascii')
+
+
+def _node(item: object, path: str) -> Node:
+    """Return an HDF5 object as a dataset or group, refusing anything else (a named datatype, a broken link)."""
+    if not isinstance(item, h5py.Dataset | h5py.Group):
+        raise ParityError(f'{path}: an HDF5 object that is neither a dataset nor a group')
+
+    return item
+
+
+def _fields(group: h5py.Group) -> list[str]:
+    """Return a struct group's field names, in MATLAB order (`MATLAB_fields`)."""
+    names = group.attrs.get('MATLAB_fields')
+
+    return [] if names is None else [b''.join(name).decode('ascii') for name in names]
+
+
+def _struct_layout(
+    file: h5py.File, group: h5py.Group, path: str
+) -> tuple[tuple[int, ...], list[str], list[list[Node]]]:
+    """Return a struct group's MATLAB dims, fields and, per field, each element's object (column-major)."""
+    fields = _fields(group)
+
+    if sorted(fields) != sorted(group.keys()):
+        raise ParityError(f'{path}: members {sorted(group.keys())} are not the fields {fields}')
+
+    members = [_node(group[name], f'{path}.{name}') for name in fields]
+    # A struct array stores every field as a dataset of references with no class; a 1 x 1 struct its values.
+    arrays = [
+        member
+        for member in members
+        if isinstance(member, h5py.Dataset) and 'MATLAB_class' not in member.attrs and member.dtype == h5py.ref_dtype
+    ]
+
+    if fields and len(arrays) == len(fields):
+        dims = tuple(reversed(arrays[0].shape))
+        objects = [[_node(file[ref], path) for ref in array[()].ravel()] for array in arrays]
+
+        return dims, fields, objects
+
+    if arrays:
+        raise ParityError(f'{path}: a struct mixing reference fields and value fields')
+
+    return (1, 1), fields, [[member] for member in members]
+
+
+def _matlab_dims(shape: tuple[int, ...]) -> tuple[int, ...]:
+    """Return MATLAB dims from an HDF5 shape: reversed, padded with ones to at least two."""
+    dims = tuple(reversed(shape))
+
+    return dims + (1,) * (MIN_DIMS - len(dims))
+
+
+def _load_struct(file: h5py.File, group: h5py.Group, path: str) -> np.ndarray:
+    """Load a struct group as scipy loads a struct array: an object array of `mat_struct`, MATLAB dims."""
+    dims, fields, objects = _struct_layout(file, group, path)
+    elements = np.empty(int(np.prod(dims)), dtype=object)
+
+    for index in range(elements.size):
+        element = mat_struct()
+        # scipy sets the field order the same way; `mat_struct` declares no attributes for type checkers to see.
+        setattr(element, '_fieldnames', fields)
+
+        for name, column in zip(fields, objects, strict=True):
+            setattr(element, name, load_v73(file, column[index], f'{path}({index + 1}).{name}'))
+
+        elements[index] = element
+
+    return elements.reshape(dims, order='F')
+
+
+def _load_array(file: h5py.File, dataset: h5py.Dataset, matlab_class: str, path: str) -> np.ndarray:
+    """Load a non-empty cell, char, logical or numeric dataset as a column-major array of its MATLAB dims."""
+    data = dataset[()]
+    dims = _matlab_dims(data.shape)
+    flat = data.ravel()
+
+    if matlab_class == 'cell':
+        items = np.empty(flat.size, dtype=object)
+
+        for index, ref in enumerate(flat):
+            items[index] = load_v73(file, _node(file[ref], path), f'{path}{{{index + 1}}}')
+
+        return items.reshape(dims, order='F')
+
+    if matlab_class == 'char':
+        return np.array([chr(unit) for unit in flat], dtype='<U1').reshape(dims, order='F')
+
+    if matlab_class == 'logical':
+        return flat.astype(np.bool_).reshape(dims, order='F')
+
+    expected = _V73_CLASSES.get(matlab_class)
+
+    if expected is None or f'{data.dtype.kind}{data.dtype.itemsize}' != expected:
+        raise ParityError(f'{path}: unsupported value of class {matlab_class} stored as {data.dtype}')
+
+    return flat.reshape(dims, order='F')
+
+
+def load_v73(file: h5py.File, node: Node, path: str) -> np.ndarray:
+    """Load one MAT v7.3 value as `scipy.io.loadmat` would load its v5 counterpart under `LOAD_OPTIONS`.
+
+    Args:
+        file (h5py.File): The open file, to follow references in.
+        node (Node): The value's HDF5 object.
+        path (str): Its MATLAB path, for errors.
+
+    Returns:
+        np.ndarray: The value, MATLAB dims, column-major.
+
+    Raises:
+        ParityError: A value the digest cannot represent faithfully, or HDF5 objects MATLAB would not write.
+
+    Example:
+        >>> load_v73(file, file['sentenceData'], 'sentenceData').shape  # doctest: +SKIP
+        (1, 349)
+    """
+    matlab_class = _attribute_text(node, 'MATLAB_class')
+
+    if matlab_class is None:
+        raise ParityError(f'{path}: no MATLAB_class attribute')
+
+    for refused in ('MATLAB_sparse', 'MATLAB_object_decode'):
+        if refused in node.attrs:
+            raise ParityError(f'{path}: unsupported {matlab_class} value marked {refused}')
+
+    if isinstance(node, h5py.Group):
+        if matlab_class != 'struct':
+            raise ParityError(f'{path}: unsupported group of class {matlab_class}')
+
+        return _load_struct(file, node, path)
+
+    if node.attrs.get('MATLAB_empty', 0):
+        # A value never assigned is the zero-byte `[]` of a v5 file; any other empty array holds its MATLAB dims.
+        return np.zeros((1, 0)) if matlab_class == CANONICAL_EMPTY else np.zeros(tuple(int(dim) for dim in node[()]))
+
+    return _load_array(file, node, matlab_class, path)
+
+
+def digest_v73(path: os.PathLike[str] | str) -> Digest:
+    """Digest one MAT v7.3 file's `sentenceData`, one struct element at a time.
+
+    Args:
+        path (os.PathLike[str] | str): The `.mat` file.
+
+    Returns:
+        Digest: The digest, as `digest_value` returns it for the same values.
+
+    Raises:
+        OSError: The file cannot be opened.
+        ParityError: The file lacks `sentenceData`, holds another variable, or a value the digest cannot represent.
+
+    Example:
+        >>> digest_v73('resultsYAC_NR.mat')['sentenceData#dims']['count']  # doctest: +SKIP
+        1
+    """
+    with h5py.File(path, 'r') as file:
+        variables = sorted(name for name in file.keys() if not name.startswith('#'))
+
+        if variables != [VARIABLE]:
+            raise ParityError(f'{path}: variables {variables}, expected only {VARIABLE!r}')
+
+        root = file[VARIABLE]
+
+        if not isinstance(root, h5py.Group) or _attribute_text(root, 'MATLAB_class') != 'struct':
+            raise ParityError(f'{path}: {VARIABLE} is not a struct')
+
+        def visits() -> Iterator[tuple[str, tuple[Chunk, ...]]]:
+            """Yield the root's dims record, then each element's fields' visits, loading one element at a time."""
+            dims, fields, objects = _struct_layout(file, root, VARIABLE)
+            yield f'{VARIABLE}#dims', (_dims_record(dims),)
+
+            for index in range(int(np.prod(dims))):
+                for name, column in zip(fields, objects, strict=True):
+                    value = load_v73(file, column[index], f'{VARIABLE}({index + 1}).{name}')
+                    yield from _visit(value, f'{VARIABLE}.{name}')
+
+        return _digest(visits())
+
+
 def digest_file(path: os.PathLike[str] | str) -> Digest:
     """Load one `.mat` file's `sentenceData` and digest it.
 
-    The whole variable is held in memory while it is digested (scipy has no streaming reader), so callers process one
-    file at a time.
+    A MAT v5 file's whole variable is held in memory while it is digested (scipy has no streaming reader), so callers
+    process one file at a time; a MAT v7.3 file is digested one sentence at a time (`digest_v73`).
 
     Args:
         path (os.PathLike[str] | str): The `.mat` file.
@@ -240,6 +488,16 @@ def digest_file(path: os.PathLike[str] | str) -> Digest:
         >>> digest_file('resultsZAB_TSR.mat')['sentenceData#dims']['count']  # doctest: +SKIP
         1
     """
+    if is_v73(path):
+        try:
+            return digest_v73(path)
+        except ParityError:
+            raise
+        # The header was just read, so the file is readable: h5py reports a truncated or malformed HDF5 file with
+        # whatever its parser trips on (an OSError for a cut file, KeyError, ValueError, ...), which is this file's.
+        except Exception as error:
+            raise ParityError(f'{path}: not a readable MAT v7.3 file ({type(error).__name__}: {error})') from error
+
     with warnings.catch_warnings():
         # mat_dtype=True casts complex data to the real class dtype and only warns; a dropped imaginary part must fail.
         warnings.simplefilter('error', np.exceptions.ComplexWarning)
@@ -287,7 +545,7 @@ def source_record(path: os.PathLike[str] | str) -> dict[str, str | int]:
         path (os.PathLike[str] | str): The `.mat` file.
 
     Returns:
-        dict[str, str | int]: `{'source', 'source_blake3', 'source_bytes', 'scipy', 'numpy', 'blake3'}`.
+        dict[str, str | int]: `{'source', 'source_blake3', 'source_bytes', 'scipy', 'numpy', 'blake3', 'h5py'}`.
 
     Example:
         >>> source_record('resultsZAB_TSR.mat')['source_bytes']  # doctest: +SKIP
@@ -303,6 +561,7 @@ def source_record(path: os.PathLike[str] | str) -> dict[str, str | int]:
         'scipy': version('scipy'),
         'numpy': version('numpy'),
         'blake3': version('blake3'),
+        'h5py': version('h5py'),
     }
 
 

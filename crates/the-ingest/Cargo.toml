@@ -8,7 +8,8 @@ license.workspace = true
 authors.workspace = true
 
 [features]
-# Exposes `mat::testing` (from the-adapter), a MAT v5 writer used to build edge-case files for tests.
+# Exposes `mat::testing` and `mat73::testing` (from the-adapter), MAT v5 and v7.3 writers used to build edge-case
+# files for tests.
 testing = ["the-adapter/testing"]
 
 [dependencies]

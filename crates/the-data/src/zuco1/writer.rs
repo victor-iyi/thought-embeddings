@@ -40,8 +40,8 @@ use serde::Serialize;
 use the_store::{BlobWriter, FileEntry, NpyWriter, StoreError};
 
 use super::layout::{
-  self, ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, LAYOUT_VERSION, NO_REF, NONE, SegmentKind, Source,
-  block, kind, node, segment, sentence,
+  self, ALIGNMENT_NONE, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, LAYOUT_VERSION, NO_REF, NONE, Precision, SegmentKind,
+  Source, block, kind, node, segment, sentence,
 };
 use super::placement::{Placement, place};
 use super::report::{BlockCounts, FieldCounts, FileReport, SampleCounts, SegmentCounts};
@@ -62,6 +62,63 @@ enum Special {
   Et,
 }
 
+/// One sample matrix's values, time-major, in the file's [`Precision`].
+enum Samples {
+  /// `single` values.
+  Single(Vec<f32>),
+  /// `double` values.
+  Double(Vec<f64>),
+}
+
+impl Samples {
+  /// Values held.
+  fn len(&self) -> usize {
+    match self {
+      Self::Single(v) => v.len(),
+      Self::Double(v) => v.len(),
+    }
+  }
+}
+
+/// A sample column being written, in the file's [`Precision`].
+enum Column {
+  /// `f32` rows.
+  Single(NpyWriter<f32>),
+  /// `f64` rows.
+  Double(NpyWriter<f64>),
+}
+
+impl Column {
+  /// Starts the `(rows, channels)` column `relative` in `dir`.
+  fn create(dir: &Path, relative: &str, channels: usize, precision: Precision) -> Result<Self, StoreError> {
+    let shape = [channels as u64];
+    Ok(match precision {
+      Precision::Single => Self::Single(NpyWriter::create(dir, relative, &shape)?),
+      Precision::Double => Self::Double(NpyWriter::create(dir, relative, &shape)?),
+    })
+  }
+
+  /// Appends `samples`; they are of the column's precision, as [`L2Writer::samples`] only admits those.
+  fn write(&mut self, samples: &Samples) -> Result<(), StoreError> {
+    match (self, samples) {
+      (Self::Single(column), Samples::Single(data)) => column.write(data),
+      (Self::Double(column), Samples::Double(data)) => column.write(data),
+      _ => Err(StoreError::Npy {
+        path: PathBuf::from("samples"),
+        reason: "a sample matrix of the other precision".to_owned(),
+      }),
+    }
+  }
+
+  /// Finishes the column; returns its manifest entry.
+  fn finish(self) -> Result<FileEntry, StoreError> {
+    match self {
+      Self::Single(column) => column.finish(),
+      Self::Double(column) => column.finish(),
+    }
+  }
+}
+
 /// A sentence's EEG rows, kept while its neighbours' segments are placed.
 struct Buffer {
   /// The sentence index.
@@ -69,7 +126,7 @@ struct Buffer {
   /// Its first row in `samples/eeg.npy`.
   start: u64,
   /// Its samples, time-major (105 per row).
-  data: Vec<f32>,
+  data: Samples,
 }
 
 /// A segment of the current or previous sentence waiting for the next sentence's buffer.
@@ -77,7 +134,7 @@ struct Pending {
   /// The segment's row in the segment table.
   row: usize,
   /// Its samples, time-major (105 per row).
-  data: Vec<f32>,
+  data: Samples,
 }
 
 /// Writes one file's L2 artifact into a staging directory.
@@ -100,14 +157,14 @@ struct Pending {
 /// # });
 /// # let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
 /// # let work = tempfile::tempdir()?;
-/// use the_data::zuco1::L2Writer;
+/// use the_data::zuco1::{L2Writer, Precision};
 /// use the_ingest::mat::MatFile;
 ///
 /// let mut file = MatFile::buffered(std::io::Cursor::new(bytes))?;
 /// let variable = file.find("sentenceData")?.ok_or("no sentenceData")?;
 /// let dims = variable.header().dims.clone();
 /// let mut reader = variable.into_struct_array()?;
-/// let mut writer = L2Writer::create(work.path(), "sentenceData", &dims, reader.fields())?;
+/// let mut writer = L2Writer::create(work.path(), "sentenceData", &dims, reader.fields(), Precision::Single)?;
 /// while let Some(sentence) = reader.next_element()? {
 ///   writer.push(sentence)?;
 /// }
@@ -129,20 +186,22 @@ pub struct L2Writer {
   root_fields: Vec<u32>,
   /// What each path id means to the sample layout, filled as paths appear.
   special: Vec<Special>,
+  /// The class of the sample matrices; a matrix of another class is a generic value.
+  precision: Precision,
   /// `samples/eeg.npy`.
-  eeg: NpyWriter<f32>,
+  eeg: Column,
   /// Rows written to `eeg`.
   eeg_rows: u64,
   /// `samples/eeg_own.npy`.
-  own: NpyWriter<f32>,
+  own: Column,
   /// Rows written to `own`.
   own_rows: u64,
   /// `samples/eeg_prefix.npy`.
-  prefix: NpyWriter<f32>,
+  prefix: Column,
   /// Rows written to `prefix`.
   prefix_rows: u64,
   /// `samples/et.npy`.
-  et: NpyWriter<f32>,
+  et: Column,
   /// Rows written to `et`.
   et_rows: u64,
   /// The bulk and small frames of value blocks, by [`Frame`] code.
@@ -191,11 +250,19 @@ impl L2Writer {
   /// * `dims` - the root struct array's dims, as its header gives them (`1 x N`).
   /// * `fields` - the root struct's field names, in file order: [`push`](Self::push) takes each element's values in
   ///   this order.
+  /// * `precision` - the class of the file's sample matrices (`single` in ZuCo 1.0, `double` in ZuCo 2.0), and so of
+  ///   its sample columns.
   ///
   /// # Errors
   ///
   /// [`IngestError::Store`] if a streamed column or the value blob cannot be created in `dir`.
-  pub fn create(dir: &Path, name: &str, dims: &Dims, fields: &[String]) -> Result<Self, IngestError> {
+  pub fn create(
+    dir: &Path,
+    name: &str,
+    dims: &Dims,
+    fields: &[String],
+    precision: Precision,
+  ) -> Result<Self, IngestError> {
     let mut census = Census::new();
     let root = census.root(name);
     // The root is recorded as a struct without its elements, which arrive one at a time through `push`.
@@ -206,13 +273,14 @@ impl L2Writer {
       root,
       root_fields,
       special: Vec::new(),
-      eeg: NpyWriter::create(dir, layout::EEG, &[EEG_CHANNELS as u64])?,
+      precision,
+      eeg: Column::create(dir, layout::EEG, EEG_CHANNELS, precision)?,
       eeg_rows: 0,
-      own: NpyWriter::create(dir, layout::EEG_OWN, &[EEG_CHANNELS as u64])?,
+      own: Column::create(dir, layout::EEG_OWN, EEG_CHANNELS, precision)?,
       own_rows: 0,
-      prefix: NpyWriter::create(dir, layout::EEG_PREFIX, &[EEG_CHANNELS as u64])?,
+      prefix: Column::create(dir, layout::EEG_PREFIX, EEG_CHANNELS, precision)?,
       prefix_rows: 0,
-      et: NpyWriter::create(dir, layout::ET, &[ET_CHANNELS as u64])?,
+      et: Column::create(dir, layout::ET, ET_CHANNELS, precision)?,
       et_rows: 0,
       frames: [
         FrameWriter::create(dir, Frame::Bulk)?,
@@ -501,9 +569,10 @@ impl L2Writer {
       Special::None => return Ok(Err(numeric)),
     };
     let shaped = numeric.imag.is_none() && numeric.dims.len() == 2 && numeric.dims[0] as usize == channels;
-    let data = match numeric.real {
-      Data::F32(data) if shaped => data,
-      real => return Ok(Err(Numeric { real, ..numeric })),
+    let data = match (numeric.real, self.precision) {
+      (Data::F32(data), Precision::Single) if shaped => Samples::Single(data),
+      (Data::F64(data), Precision::Double) if shaped => Samples::Double(data),
+      (real, _) => return Ok(Err(Numeric { real, ..numeric })),
     };
     let rows = (data.len() / channels) as u64;
 
@@ -611,11 +680,38 @@ impl L2Writer {
       .zip(wanted)
       .map(|(buffer, wanted)| buffer.filter(|b| Some(b.sentence) == wanted))
       .collect();
-    let candidates: Vec<Option<&[f32]>> = buffers.iter().map(|b| b.map(|b| b.data.as_slice())).collect();
+    let single: Vec<Option<&[f32]>> = buffers
+      .iter()
+      .map(|b| {
+        b.and_then(|b| {
+          if let Samples::Single(v) = &b.data {
+            Some(v.as_slice())
+          } else {
+            None
+          }
+        })
+      })
+      .collect();
+    let double: Vec<Option<&[f64]>> = buffers
+      .iter()
+      .map(|b| {
+        b.and_then(|b| {
+          if let Samples::Double(v) = &b.data {
+            Some(v.as_slice())
+          } else {
+            None
+          }
+        })
+      })
+      .collect();
 
     for Pending { row, data } in waiting {
       let rows = data.len() / EEG_CHANNELS;
-      let (found, start, rows_in) = match place(&data, &candidates, EEG_CHANNELS) {
+      let placement = match &data {
+        Samples::Single(segment) => place(segment, &single, EEG_CHANNELS),
+        Samples::Double(segment) => place(segment, &double, EEG_CHANNELS),
+      };
+      let (found, start, rows_in) = match placement {
         Placement::Slice { buffer, start } => (buffers[buffer], start, rows),
         Placement::PrefixSlice { buffer, start, rows_in } => (buffers[buffer], start, rows_in),
         Placement::Own => (None, 0, 0),

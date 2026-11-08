@@ -55,6 +55,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+// ZuCo 2.0 (`crate::zuco2`) holds the same results-file schema, so the L2 layout, writer, reader, placement, digest and
+// lowering below serve both corpora; only reading the file (MAT v5 here, v7.3 there) and the corpus's identity differ.
 pub mod adapter;
 pub mod digest;
 pub mod l2;
@@ -68,9 +70,9 @@ pub mod writer;
 pub use adapter::{DIGEST_SPEC, OSF_PROJECT, Summary, Task, Zuco1, parse_name, write_l2};
 pub use digest::{Agreement, Digest, Parity, PatternDigest, PatternParity, compare, digest};
 pub use l2::L2File;
-pub use layout::{EtKind, LAYOUT_VERSION, SegmentKind, Source};
+pub use layout::{EtKind, LAYOUT_VERSION, Precision, SegmentKind, Source};
 pub use lower::{ADAPTER_VERSION, DATASET, card, lower_file};
 pub use montage::montage;
-pub use placement::{Placement, place};
+pub use placement::{Bits, Placement, place};
 pub use report::{BlockCounts, FieldCounts, FileReport, SampleCounts, SegmentCounts};
 pub use writer::L2Writer;

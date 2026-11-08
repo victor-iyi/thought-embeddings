@@ -5,10 +5,13 @@
 | id      | Status      | Tier | Device                         | Paradigm                      | Subjects | Source                            |
 | ------- | ----------- | ---- | ------------------------------ | ----------------------------- | -------- | --------------------------------- |
 | `zuco1` | implemented | 1    | 128-ch EGI HydroCel + EyeLink  | natural reading (SR, NR, TSR) | 12       | [OSF q3zws](https://osf.io/q3zws/) |
-| `zuco2` | planned     | 1    | same rig and lab as ZuCo 1.0   | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
+| `zuco2` | implemented | 1    | same rig and lab as ZuCo 1.0   | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
 
-`zuco1` is the reference adapter and regression baseline. `zuco2` comes next: 18 new subjects for cross-corpus LOSO,
-and 185 sentences shared with ZuCo 1.0 that force corpus-global text ids.
+`zuco1` is the reference adapter and regression baseline. `zuco2` adds 18 new subjects for cross-corpus LOSO, and
+sentences shared with ZuCo 1.0: text ids are hashes of normalised text, so the 155 identical sentence texts (measured on
+the pinned datasets; the paper counts 185 overlapping sentences, not all identical) share ids across corpora. Its results files are MAT
+v7.3 (HDF5), read by `the_adapter::mat73` into the same values as ZuCo 1.0's v5 files, so it shares ZuCo 1.0's L2
+layout, digest and lowering.
 
 ```sh
 the datasets            # implemented, planned and tier-1, with what this store has built

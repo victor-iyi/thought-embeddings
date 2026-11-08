@@ -1,13 +1,13 @@
 """Digest ZuCo `.mat` files one at a time and write one JSON per file.
 
 Usage:
-    uv run --project tools/parity python -m parity <file.mat>... [--out DIR]
+    uv run --project tools/parity python -m parity <file.mat>... [--dataset ID] [--out DIR]
 
-`DIR` defaults to `zuco1` under an absolute `$THE_PARITY`, else `res/parity/zuco1` in the thought-embeddings checkout,
-where `the ingest verify --dataset zuco1` looks for it. Each `<stem>.mat` becomes `DIR/<stem>.json`, with
-`DIR/<stem>.source.json` naming the source it was computed from (BLAKE3, size, library versions). Files are processed
-sequentially because scipy loads a whole variable into memory (up to about 2 GB for the largest ZuCo file). A digest is
-reused only while its recorded source still matches the file (unless `--force`), so an interrupted run resumes where
+`DIR` defaults to the dataset id (`zuco1`, or `zuco2` for ZuCo 2.0's v7.3 files) under an absolute `$THE_PARITY`,
+else `res/parity/<ID>` in the thought-embeddings checkout, where `the ingest verify --dataset <ID>` looks for it. Each
+`<stem>.mat` becomes `DIR/<stem>.json`, with `DIR/<stem>.source.json` naming the source it was computed from (BLAKE3,
+size, library versions). Files are processed sequentially because scipy loads a whole variable into memory (up to
+about 2 GB for the largest ZuCo 1.0 file). A digest is reused only while its recorded source still matches the file (unless `--force`), so an interrupted run resumes where
 it stopped and a changed file is never served a stale digest. A file that cannot be read or digested is logged and
 skipped; the exit status is 1 if any was.
 
@@ -35,19 +35,22 @@ logger = logging.getLogger('parity')
 PARITY_ENV: Final[str] = 'THE_PARITY'
 """The environment variable naming the root of the per-dataset reference-digest folders; it must be absolute."""
 
-DATASET: Final[str] = 'zuco1'
-"""The dataset these digests check: the folder under the reference root they are written to."""
+DATASETS: Final[tuple[str, ...]] = ('zuco1', 'zuco2')
+"""The datasets these digests check, each a folder under the reference root (`zuco1` is the default)."""
 
 WORKSPACE_MARKER: Final[str] = 'experiments/catalog.toml'
 """A file only the thought-embeddings checkout has; finding it above this tool locates the checkout."""
 
 
-def default_out() -> Path | None:
+def default_out(dataset: str = DATASETS[0]) -> Path | None:
     """Return the digest folder `the ingest verify` reads by default, or `None` if there is none to name.
 
+    Args:
+        dataset (str): The dataset id the digests are for.
+
     Returns:
-        Path | None: `zuco1` under an absolute `$THE_PARITY`, else `res/parity/zuco1` in the checkout holding this tool,
-            else `None`.
+        Path | None: `dataset` under an absolute `$THE_PARITY`, else `res/parity/<dataset>` in the checkout holding
+            this tool, else `None`.
 
     Raises:
         ValueError: `$THE_PARITY` is set to a relative path.
@@ -61,11 +64,11 @@ def default_out() -> Path | None:
         if not Path(named).is_absolute():
             raise ValueError(f'{PARITY_ENV} must be an absolute path, not {named}')
 
-        return Path(named) / DATASET
+        return Path(named) / dataset
 
     checkout = next((dir for dir in Path(__file__).resolve().parents if (dir / WORKSPACE_MARKER).is_file()), None)
 
-    return None if checkout is None else checkout / 'res' / 'parity' / DATASET
+    return None if checkout is None else checkout / 'res' / 'parity' / dataset
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -75,7 +78,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         argv (list[str] | None): The arguments, without the program name; `None` reads `sys.argv`.
 
     Returns:
-        argparse.Namespace: The parsed namespace: `files`, `out`, `force`.
+        argparse.Namespace: The parsed namespace: `files`, `dataset`, `out`, `force`.
 
     Example:
         >>> [path.name for path in parse_arguments(['a.mat', '--out', 'd']).files]
@@ -84,16 +87,22 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog='python -m parity', description=(__doc__ or '').split('\n\n')[0])
     parser.add_argument('files', nargs='+', type=Path, help='the .mat files to digest')
     parser.add_argument(
+        '--dataset',
+        choices=DATASETS,
+        default=DATASETS[0],
+        help='the dataset the files belong to, naming the default --out [default: zuco1]',
+    )
+    parser.add_argument(
         '--out',
         type=Path,
-        help='directory for the <stem>.json digests [default: $THE_PARITY/zuco1, else res/parity/zuco1]',
+        help='directory for the <stem>.json digests [default: $THE_PARITY/<dataset>, else res/parity/<dataset>]',
     )
     parser.add_argument('--force', action='store_true', help='recompute digests that already exist')
     arguments = parser.parse_args(argv)
 
     if arguments.out is None:
         try:
-            arguments.out = default_out()
+            arguments.out = default_out(arguments.dataset)
         except ValueError as error:
             parser.error(str(error))
 

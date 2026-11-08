@@ -57,10 +57,10 @@ datasets, is one id: the cross-subject positive is a join, not a guess.
 | Crate          | Phase | Built | Purpose                                                              |
 |----------------|-------|-------|----------------------------------------------------------------------|
 | `the-store`    | 0     | ✅    | Content-addressed artifacts, verified reads, remote tier, pins, GC   |
-| `the-adapter`  | 1     | ✅    | The contract a dataset implements; shared readers (MAT v5)           |
+| `the-adapter`  | 1     | ✅    | The contract a dataset implements; shared readers (MAT v5, v7.3)     |
 | `the-ingest`   | 1     | ✅    | Fetch, read each byte once, parse, lower, index, verify              |
-| `the-ir`       | 1     | ⏳    | THE-IR: writer, checked reader, capabilities                         |
-| `the-data`     | 2     | ⏳    | One adapter per dataset (`zuco1`), the registry, views               |
+| `the-ir`       | 1     | ✅    | THE-IR: writer, checked reader, capabilities                         |
+| `the-data`     | 2     | ⏳    | One adapter per dataset (`zuco1`, `zuco2`), the registry, views      |
 | `the-verdict`  | 2     | ⏳    | Metrics with their basis, brain-free floors, statistics              |
 | `the-kernels`  | 3     | ⏳    | Custom CubeCL kernels, only where a profile demands                  |
 | `the-nn`       | 3     | ⏳    | Models on Burn: montage-agnostic encoder, Qwen2.5, Telepath's bridge |

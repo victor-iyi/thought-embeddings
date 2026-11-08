@@ -126,6 +126,15 @@ macro_rules! names {
   }};
 }
 
+// Python's executable is the interpreter, which may resolve outside the checkout (a uv or Homebrew Python), so the
+// current directory and the executable alone would miss the checkout's `res/` when Python starts elsewhere. Called at
+// each default-path lookup rather than in a module init, which would hide the module's exports from `the-stub-gen`.
+/// Registers this crate's folder, inside the checkout the package was built from, as where the default store, data
+/// and parity folders are searched from; idempotent.
+pub(crate) fn anchor_checkout() {
+  the::store::anchor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+}
+
 /// thought_embeddings: thought embeddings from brain recordings, built natively in Rust.
 // The Cargo lib is `_native`, the module's Python name inside the `thought_embeddings` package, so it cannot clash
 // with the `thought_embeddings` facade crate it depends on. Declarative, so every export is recorded in the library for

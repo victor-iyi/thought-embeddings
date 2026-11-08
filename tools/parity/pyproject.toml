@@ -1,9 +1,9 @@
 [project]
 name = 'the-parity'
 version = '0.1.0'
-description = 'Independent per-field digests of ZuCo .mat files, the oracle the-ingest is checked against'
+description = 'Independent per-field digests of ZuCo .mat files (scipy, h5py), the oracle the-ingest is checked against'
 requires-python = '>=3.14'
-dependencies = ['numpy>=2.3', 'scipy>=1.16', 'blake3>=1.0']
+dependencies = ['numpy>=2.3', 'scipy>=1.16', 'blake3>=1.0', 'h5py>=3.15']
 
 [dependency-groups]
 dev = ['pytest>=8.4', 'ruff>=0.16']

@@ -1,4 +1,5 @@
-//! A synthetic ZuCo-shaped corpus built with the MAT test writer, shared by the L2 and IR tests.
+//! A synthetic ZuCo-shaped corpus built with the MAT test writers (v5 for ZuCo 1.0, v7.3 for ZuCo 2.0), shared by the
+//! L2 and IR tests.
 
 #![allow(dead_code, reason = "each test binary uses a different subset")]
 #![allow(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
@@ -8,7 +9,8 @@ use std::path::Path;
 
 use the_data::zuco1::layout::EEG_CHANNELS;
 use the_ingest::mat::testing::{WriteOptions, write_mat};
-use the_ingest::mat::{ByteOrder, Cell, Char, Data, Dims, Numeric, Struct, Value};
+use the_ingest::mat::{ByteOrder, Cell, Char, Data, DataType, Dims, Logical, Numeric, Struct, Value};
+use the_ingest::mat73::testing::write_mat73;
 
 /// A deterministic stream of distinct finite floats in [1, 2), so every row is unique.
 pub struct Noise(pub u64);
@@ -197,5 +199,60 @@ pub fn write_corpus_file(dir: &Path, name: &str, value: &Value) -> std::path::Pa
   };
   let path = dir.join(name);
   fs::write(&path, write_mat(&[("sentenceData", value)], options).unwrap()).unwrap();
+  path
+}
+
+/// `value` as ZuCo 2.0 stores it: every `single` array `double`, each value moved three quarters of an `f32` step up,
+/// so it is no `f32` and rounding it to nearest is told apart from truncating it (NaNs and infinities stay); every
+/// storage type the one a v7.3 file gives.
+pub fn as_zuco2(value: &Value) -> Value {
+  let nudge = |v: f32| {
+    if v.is_finite() {
+      f64::from(v) + 0.75 * (f64::from(v.next_up()) - f64::from(v))
+    } else {
+      f64::from(v)
+    }
+  };
+  match value {
+    Value::Numeric(Numeric {
+      dims,
+      real: Data::F32(data),
+      imag: None,
+      ..
+    }) => Value::Numeric(Numeric::new(
+      dims.clone(),
+      Data::F64(data.iter().map(|&v| nudge(v)).collect()),
+    )),
+    // A v7.3 file stores every array in its class's own type, and chars as UTF-16 code units.
+    Value::Numeric(n) => Value::Numeric(Numeric::new(n.dims.clone(), n.real.clone())),
+    Value::Char(c) => Value::Char(Char {
+      storage: DataType::UInt16,
+      ..c.clone()
+    }),
+    Value::Logical(l) => Value::Logical(Logical {
+      storage: DataType::UInt8,
+      ..l.clone()
+    }),
+    Value::Cell(c) => Value::Cell(Cell {
+      dims: c.dims.clone(),
+      items: c.items.iter().map(as_zuco2).collect(),
+    }),
+    Value::Struct(s) => Value::Struct(Struct {
+      dims: s.dims.clone(),
+      fields: s.fields.clone(),
+      values: s.values.iter().map(as_zuco2).collect(),
+    }),
+    Value::Empty => Value::Empty,
+  }
+}
+
+/// Writes `value` as the `sentenceData` of a MAT v7.3 file `name` in `dir`, chunked and deflated (`shuffle`d or not).
+pub fn write_corpus_file_v73(dir: &Path, name: &str, value: &Value, shuffle: bool) -> std::path::PathBuf {
+  let options = the_ingest::mat73::testing::WriteOptions {
+    shuffle,
+    ..the_ingest::mat73::testing::WriteOptions::default()
+  };
+  let path = dir.join(name);
+  fs::write(&path, write_mat73(&[("sentenceData", value)], options).unwrap()).unwrap();
   path
 }

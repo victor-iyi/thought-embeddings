@@ -136,6 +136,19 @@ def test_the_store_names_the_default_store(tmp_path: Path, monkeypatch: pytest.M
     assert thought_embeddings.Store().status().root == tmp_path / 'elsewhere'
 
 
+def test_without_the_store_the_default_is_the_checkouts_res_store_from_any_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `THE_STORE` unset, the store is `res/store` in this checkout, even from a folder outside it."""
+    checkout = Path(__file__).resolve().parents[3]
+    monkeypatch.delenv('THE_STORE', raising=False)
+    # Outside the checkout neither the folder nor the interpreter (often a uv or Homebrew Python) is inside it; the
+    # package's own anchor must find it.
+    monkeypatch.chdir(tmp_path)
+    assert (checkout / 'experiments' / 'catalog.toml').is_file()
+    assert thought_embeddings.Store().status().root == checkout / 'res' / 'store'
+
+
 def test_a_relative_the_store_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A relative `THE_STORE` would name a different store in every folder, so it is an error."""
     monkeypatch.chdir(tmp_path)

@@ -147,6 +147,22 @@ def default_zte_root() -> Path:
     return CHECKOUT.parent / 'zte'
 
 
+def default_out(probe: Probe) -> Path:
+    """Names the report file under this checkout's `res/`, where every thought-embeddings artifact lives.
+
+    Args:
+        probe (Probe): The probe that was run.
+
+    Returns:
+        Path: `res/baseline/python-<probe>-<system>-<arch>.json` in the checkout holding this script.
+
+    Example:
+        >>> default_out('ingest').relative_to(CHECKOUT).parts[:2]
+        ('res', 'baseline')
+    """
+    return CHECKOUT / 'res' / 'baseline' / f'python-{probe}-{platform.system().lower()}-{platform.machine()}.json'
+
+
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Defines and parses the command-line arguments.
 
@@ -179,7 +195,12 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--steps', type=int, default=10, help='Timed training steps.')
     parser.add_argument('--warmup', type=int, default=3, help='Untimed steps before timing.')
     parser.add_argument('--seed', type=int, default=42, help='Seed for the batch shape and contents.')
-    parser.add_argument('--out', type=Path, default=None, help='Write the JSON report here.')
+    parser.add_argument(
+        '--out',
+        type=Path,
+        default=None,
+        help='Write the JSON report here (default: res/baseline/python-<probe>-<system>-<arch>.json in this checkout).',
+    )
     args = parser.parse_args(argv)
     args.zte_root = (args.zte_root or default_zte_root()).expanduser()
     # Only the frontend probe reads the repository; the ingest probe needs just `--mat`.
@@ -392,9 +413,9 @@ def main(argv: list[str] | None = None) -> None:
 
     text = json.dumps(report, indent=2)
     print(text)
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text + '\n', encoding='utf-8')
+    out: Path = args.out or default_out(probe)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':

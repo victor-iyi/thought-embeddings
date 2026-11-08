@@ -78,8 +78,17 @@ pub fn montage() -> Result<Montage, IngestError> {
     provenance: Some(PositionsProvenance::Template),
     positions_source: POSITIONS_SOURCE.to_owned(),
     reference: Some(REFERENCE.to_owned()),
-    channels: channels(CSV)?,
+    channels: table_channels()?,
   })
+}
+
+/// The vendored table's 105 channels, in `rawData` row order: ZuCo 2.0's own channel locations are this table too.
+///
+/// # Errors
+///
+/// [`IngestError::Vendored`] if the vendored table does not parse.
+pub(crate) fn table_channels() -> Result<Vec<Channel>, IngestError> {
+  channels(CSV)
 }
 
 /// Parses a channel table (`label,x_m,y_m,z_m`, one row per channel; blank lines skipped) into EEG channels in

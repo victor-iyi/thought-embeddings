@@ -1,5 +1,7 @@
-//! ZuCo lowered into THE-IR: a synthetic two-subject corpus built with the MAT test writer, run through
-//! the engine (`the_ingest::build`) with the ZuCo adapter, and every sample, text and measure read back against the MAT values it came from.
+//! ZuCo lowered into THE-IR: a synthetic two-subject corpus built with the MAT test writers, run through the engine
+//! (`the_ingest::build`) with the ZuCo 1.0 adapter (MAT v5, single) and the ZuCo 2.0 adapter (MAT v7.3, double), and
+//! every sample, text and measure read back against the values the native reader gives for the source file: single
+//! samples bit for bit, double ones as their nearest single.
 
 #![allow(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
 
@@ -9,12 +11,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use synthetic::{
-  Noise, WORD, cell, corpus_value_seeded, double, nan, rows_of, single, structure, text, write_corpus_file,
+  Noise, WORD, as_zuco2, cell, corpus_value_seeded, double, nan, rows_of, single, structure, text, write_corpus_file,
+  write_corpus_file_v73,
 };
+use the_adapter::Adapter;
 use the_data::zuco1::layout::{EEG_CHANNELS, EtKind, segment};
 use the_data::zuco1::{L2File, Zuco1};
+use the_data::zuco2::Zuco2;
 use the_ingest::IngestError;
 use the_ingest::mat::{Data, Struct, Value};
+use the_ingest::mat73::Mat73File;
 use the_ingest::{BuildSummary, Options};
 use the_ir::layout::{NO_TEXT, event, event_text, extent};
 use the_ir::{Capability, ContentId, EventKind, Recording, normalize};
@@ -69,11 +75,14 @@ fn as_struct(value: &Value) -> Option<&Struct> {
   }
 }
 
-/// The samples of a `channels x T` single matrix, time-major (the column-major MAT data as it is).
-fn singles(value: Option<&Value>, channels: u32) -> Option<&[f32]> {
+/// The bits of the `f32` samples THE-IR must hold for a `channels x T` sample matrix, time-major (the column-major
+/// MAT data as it is): a single matrix's own, a double matrix's rounded to nearest; `None` for anything else.
+fn singles(value: Option<&Value>, channels: u32) -> Option<Vec<u32>> {
   match value? {
     Value::Numeric(n) if n.dims.len() == 2 && n.dims[0] == channels => match &n.real {
-      Data::F32(data) if !data.is_empty() => Some(data),
+      Data::F32(data) if !data.is_empty() => Some(bits(data)),
+      #[expect(clippy::cast_possible_truncation, reason = "the rounding under test")]
+      Data::F64(data) if !data.is_empty() => Some(data.iter().map(|&v| (v as f32).to_bits()).collect()),
       _ => None,
     },
     _ => None,
@@ -113,20 +122,66 @@ fn bits(samples: &[f32]) -> Vec<u32> {
   samples.iter().map(|v| v.to_bits()).collect()
 }
 
-fn corpus(dir: &Path) -> BTreeMap<String, Value> {
+/// Which corpus a synthetic source stands for.
+#[derive(Clone, Copy)]
+enum Corpus {
+  /// ZuCo 1.0: MAT v5, single samples, subjects `Z..`.
+  Zuco1,
+  /// ZuCo 2.0: MAT v7.3, double samples, subjects `Y..`.
+  Zuco2,
+}
+
+impl Corpus {
+  fn adapter(self) -> &'static (dyn Adapter + Send) {
+    match self {
+      Self::Zuco1 => &Zuco1,
+      Self::Zuco2 => &Zuco2,
+    }
+  }
+}
+
+/// Writes the two-subject corpus into `dir`; returns each file's `sentenceData` as the native reader reads it back.
+fn corpus_of(dir: &Path, corpus: Corpus) -> BTreeMap<String, Value> {
   std::fs::create_dir_all(dir).unwrap();
-  let files = BTreeMap::from([
-    ("resultsZAA_NR.mat".to_owned(), with_extra_sentence(7)),
-    ("resultsZAB_NR.mat".to_owned(), with_extra_sentence(11)),
-  ]);
-  for (name, value) in &files {
-    write_corpus_file(dir, name, value);
+  let mut files = BTreeMap::new();
+  for (subject, seed) in [("AA", 7), ("AB", 11)] {
+    let value = with_extra_sentence(seed);
+    let read = match corpus {
+      Corpus::Zuco1 => {
+        let name = format!("resultsZ{subject}_NR.mat");
+        write_corpus_file(dir, &name, &value);
+        (name, value)
+      }
+      Corpus::Zuco2 => {
+        let name = format!("resultsY{subject}_NR.mat");
+        let path = write_corpus_file_v73(dir, &name, &as_zuco2(&value), seed == 11);
+        let back = Mat73File::open(std::fs::File::open(path).unwrap())
+          .unwrap()
+          .read("sentenceData")
+          .unwrap();
+        assert_eq!(
+          back.as_ref(),
+          Some(&as_zuco2(&value)),
+          "the v7.3 file reads back as written"
+        );
+        (name, back.unwrap())
+      }
+    };
+    files.insert(read.0, read.1);
   }
   files
 }
 
+fn corpus(dir: &Path) -> BTreeMap<String, Value> {
+  corpus_of(dir, Corpus::Zuco1)
+}
+
+fn build_of(store: &Store, source: &Path, corpus: Corpus) -> BuildSummary {
+  the_ingest::build(store, corpus.adapter(), source, &Options::default()).unwrap()
+}
+
 fn build(store: &Store, source: &Path) -> BuildSummary {
-  the_ingest::build(store, &Zuco1, source, &Options::default()).unwrap()
+  build_of(store, source, Corpus::Zuco1)
 }
 
 /// Checks one recording against the MAT value it was lowered from, bit for bit.
@@ -172,7 +227,7 @@ fn check_recording(recording: &Recording, value: &Value) {
       EventKind::Sentence => {
         seen_sentences += 1;
         let raw = singles(field(sentences, s, "rawData"), 105);
-        assert_eq!(samples(row, eeg), raw.map(bits), "sentence {s}");
+        assert_eq!(samples(row, eeg), raw, "sentence {s}");
       }
       EventKind::Word => {
         let w = idx(event_row[event::WORD_INDEX]);
@@ -189,17 +244,9 @@ fn check_recording(recording: &Recording, value: &Value) {
         let words = as_struct(field(sentences, s, "word").unwrap()).unwrap();
         assert_eq!(text_of(ids[event_text::WORD]), content(field(words, w, "content")));
         let eeg_cell = singles(cell_item(field(words, w, "rawEEG"), c), 105);
-        assert_eq!(
-          samples(row, eeg),
-          eeg_cell.map(bits),
-          "EEG of sentence {s} word {w} cell {c}"
-        );
+        assert_eq!(samples(row, eeg), eeg_cell, "EEG of sentence {s} word {w} cell {c}");
         let et_cell = singles(cell_item(field(words, w, "rawET"), c), 4);
-        assert_eq!(
-          samples(row, gaze),
-          et_cell.map(bits),
-          "gaze of sentence {s} word {w} cell {c}"
-        );
+        assert_eq!(samples(row, gaze), et_cell, "gaze of sentence {s} word {w} cell {c}");
       }
       EventKind::WordOnset | EventKind::Trial => panic!("ZuCo has no {kind:?} events"),
     }
@@ -210,15 +257,26 @@ fn check_recording(recording: &Recording, value: &Value) {
 
 #[test]
 fn a_built_dataset_reads_back_every_sample_text_and_measure_of_the_source() {
+  reads_back(Corpus::Zuco1, ["ZAA", "ZAB"]);
+}
+
+#[test]
+fn a_built_zuco2_dataset_reads_back_every_text_and_measure_and_each_double_as_its_nearest_single() {
+  reads_back(Corpus::Zuco2, ["YAA", "YAB"]);
+}
+
+/// Builds `corpus` and checks every recording against the source as its native reader reads it.
+fn reads_back(corpus: Corpus, subjects: [&str; 2]) {
+  let id = corpus.adapter().id();
   let work = tempfile::tempdir().unwrap();
-  let files = corpus(&work.path().join("zuco1"));
+  let files = corpus_of(&work.path().join(id), corpus);
   let store = Store::open(work.path().join("store")).unwrap();
 
-  let summary = build(&store, &work.path().join("zuco1"));
+  let summary = build_of(&store, &work.path().join(id), corpus);
 
   let index = &summary.index;
   assert_eq!(index.recordings.len(), 2);
-  assert_eq!(index.subjects, ["ZAA", "ZAB"]);
+  assert_eq!(index.subjects, subjects);
   assert_eq!(index.tasks, ["NR"]);
   assert!(!index.verified, "the corpus has no parity check");
   assert!(index.verification.contains("not verified"), "{}", index.verification);
@@ -244,7 +302,7 @@ fn a_built_dataset_reads_back_every_sample_text_and_measure_of_the_source() {
   assert_eq!(index.texts["sentence"], 6);
   assert_eq!(index.shared_texts, 5, "the five sentences both subjects read with EEG");
 
-  let (key, dataset) = the_ingest::pinned_dataset(&store, "zuco1").unwrap().unwrap();
+  let (key, dataset) = the_ingest::pinned_dataset(&store, id).unwrap().unwrap();
   assert_eq!(key, summary.key);
   for entry in &dataset.index().recordings {
     let recording = dataset.recording(&store, entry).unwrap();
@@ -326,6 +384,76 @@ fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
       .any(|f| f.path.starts_with("streams/gaze/part-") && f.path != "streams/gaze/part-0.npy"),
     "no gaze samples were copied into a part of their own"
   );
+}
+
+#[test]
+fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s() {
+  let work = tempfile::tempdir().unwrap();
+  let files = corpus_of(work.path(), Corpus::Zuco2);
+  let store = Store::open(work.path().join("store")).unwrap();
+  let summary = build_of(&store, work.path(), Corpus::Zuco2);
+
+  let unit = &summary.source.units[0];
+  let l2 = L2File::open(store.get(&unit.native.unwrap()).unwrap().unwrap().dir).unwrap();
+  assert_eq!(l2.precision().unwrap(), the_data::zuco1::Precision::Double);
+  let recording = Recording::open(store.get(&summary.units[0].recording).unwrap().unwrap().dir).unwrap();
+  let meta = recording.meta();
+  assert_eq!(meta.id.dataset, "zuco2");
+  assert_eq!(meta.provenance.adapter, "the_data::zuco2");
+  assert_eq!(meta.streams[0].montage.name, the_data::zuco2::MONTAGE_NAME);
+
+  // Every EEG value lowered (sentence buffers, the own segment, the prefix slice whole) and every gaze value.
+  let report = L2File::report(l2.dir()).unwrap();
+  let eeg_values = (report.samples.eeg_rows + report.samples.eeg_own_rows + report.samples.eeg_prefix_rows) * 105;
+  let rounded = meta
+    .provenance
+    .omissions
+    .iter()
+    .find(|o| o.what.contains("rounded to nearest single"))
+    .unwrap();
+  assert_eq!(rounded.count, eeg_values + report.samples.et_rows * 4);
+  // The corpus's times (1000 + 2t ms, moved off the f32 grid) all change, each by under one f32 step at 1000 ms.
+  let times = meta
+    .provenance
+    .omissions
+    .iter()
+    .find(|o| o.what.starts_with("gaze time values"))
+    .unwrap();
+  assert_eq!(times.count, report.samples.et_rows);
+
+  // Written, not adopted: each stream is one written part holding every span, in the order zuco1 adopts them.
+  let eeg = &meta.streams[0];
+  assert_eq!((eeg.parts.len(), eeg.spans), (1, 5 + 1 + 1));
+  let gaze = meta.streams.iter().find(|s| s.name == "gaze").unwrap();
+  assert_eq!(gaze.parts.len(), 1);
+  assert_eq!(
+    gaze.rate_hz, 500.0,
+    "measured from the doubles' 2 ms steps: {}",
+    gaze.rate_source
+  );
+
+  // The same corpus as ZuCo 1.0 has the same omissions, but for the rounding and the sample class named.
+  let work1 = tempfile::tempdir().unwrap();
+  corpus(work1.path());
+  let store1 = Store::open(work1.path().join("store")).unwrap();
+  let summary1 = build(&store1, work1.path());
+  let recording1 = Recording::open(store1.get(&summary1.units[0].recording).unwrap().unwrap().dir).unwrap();
+  let theirs: Vec<String> = recording1
+    .meta()
+    .provenance
+    .omissions
+    .iter()
+    .map(|o| format!("{} {}", o.count, o.what.replace("single matrix", "double matrix")))
+    .collect();
+  let ours: Vec<String> = meta
+    .provenance
+    .omissions
+    .iter()
+    .filter(|o| o != &rounded && o != &times)
+    .map(|o| format!("{} {}", o.count, o.what))
+    .collect();
+  assert_eq!(ours, theirs);
+  assert_eq!(files.len(), 2);
 }
 
 #[test]

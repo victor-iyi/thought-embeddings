@@ -53,7 +53,7 @@ const NOT_BUILT: u8 = 2;
 #[command(name = "the", version, about, arg_required_else_help = true)]
 struct Cli {
   /// Root of the local content-addressed store [default: `$THE_STORE`, else `res/store` in the enclosing thought-embeddings
-  /// checkout, else `thought-embeddings/store` in the user's data directory].
+  /// checkout; outside a checkout one of the two is required].
   #[arg(long, global = true)]
   store: Option<PathBuf>,
 
@@ -310,6 +310,8 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
 /// A report printed by `color-eyre` (exit status 1) if telemetry cannot be installed (an invalid `THE_LOG`, a log
 /// file that cannot be opened) or the subcommand fails.
 fn main() -> Result<ExitCode> {
+  // A binary run from outside the checkout, by a path that leaves it, still finds the `res/` it was built in.
+  the::store::anchor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
   let cli = Cli::parse();
   install_error_report(cli.color)?;
   anstream::ColorChoice::from(cli.color).write_global();

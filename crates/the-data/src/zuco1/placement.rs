@@ -18,6 +18,20 @@
 //! assert_eq!(place(&[7.0, 7.5], &[Some(&buffer)], 2), Placement::Own);
 //! ```
 
+/// A sample type [`place`] compares by its bits: `f32` as `u32`, `f64` as `u64`.
+pub trait Bits: bytemuck::Pod {
+  /// The unsigned integer of the same width.
+  type Word: bytemuck::Pod + Eq;
+}
+
+impl Bits for f32 {
+  type Word = u32;
+}
+
+impl Bits for f64 {
+  type Word = u64;
+}
+
 /// Where a segment's rows were found, relative to the candidate buffers it was searched in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
@@ -61,17 +75,17 @@ pub enum Placement {
 /// [`Placement::Own`] also for a segment that cannot be placed at all: empty, zero channels, or a length that is not
 /// a whole number of rows.
 #[must_use]
-pub fn place(segment: &[f32], candidates: &[Option<&[f32]>], channels: usize) -> Placement {
+pub fn place<T: Bits>(segment: &[T], candidates: &[Option<&[T]>], channels: usize) -> Placement {
   if channels == 0 || segment.is_empty() || !segment.len().is_multiple_of(channels) {
     return Placement::Own;
   }
 
-  let segment: &[u32] = bytemuck::cast_slice(segment);
+  let segment: &[T::Word] = bytemuck::cast_slice(segment);
   let rows = segment.len() / channels;
   let first = segment[0];
   for (index, candidate) in candidates.iter().enumerate() {
     let Some(buffer) = candidate else { continue };
-    let buffer: &[u32] = bytemuck::cast_slice(buffer);
+    let buffer: &[T::Word] = bytemuck::cast_slice(buffer);
     let buffer_rows = buffer.len() / channels;
 
     for start in 0..buffer_rows {
@@ -190,6 +204,20 @@ mod tests {
         start: 0,
         rows_in: 3
       }
+    );
+  }
+
+  #[test]
+  fn doubles_are_placed_by_their_bits_as_singles_are() {
+    let buffer: Vec<f64> = rows(0..6).into_iter().map(f64::from).collect();
+    let segment: Vec<f64> = rows(2..4).into_iter().map(f64::from).collect();
+    assert_eq!(
+      place(&segment, &[Some(&buffer)], 2),
+      Placement::Slice { buffer: 0, start: 2 }
+    );
+    assert_eq!(
+      place(&[f64::NAN, -0.0], &[Some(&[f64::NAN, 0.0][..])], 2),
+      Placement::Own
     );
   }
 

@@ -295,7 +295,11 @@ pub(crate) fn fetch(
   let adapter = adapter(dataset)?;
   let root = match source {
     Some(source) => source,
-    None => the::ingest::source_dir(dataset).map_err(to_py_ingest)?,
+    None => {
+      crate::anchor_checkout();
+      the::ingest::source_dir(dataset)
+    }
+    .map_err(to_py_ingest)?,
   };
   let store = store.get().inner.clone();
   let cancel = Cancel::new();
@@ -355,7 +359,11 @@ pub(crate) fn verify(
   let adapter = adapter(dataset)?;
   let references = match references {
     Some(references) => references,
-    None => the::ingest::default_parity(dataset).map_err(to_py_ingest)?,
+    None => {
+      crate::anchor_checkout();
+      the::ingest::default_parity(dataset)
+    }
+    .map_err(to_py_ingest)?,
   };
   let store = store.get().inner.clone();
   let cancel = Cancel::new();
@@ -504,8 +512,16 @@ pub(crate) fn build(
   let adapter = adapter(dataset)?;
   let source = match source {
     Some(source) => source,
-    None if fetch => the::ingest::source_dir(dataset).map_err(to_py_ingest)?,
-    None => the::ingest::default_source(dataset).map_err(to_py_ingest)?,
+    None if fetch => {
+      crate::anchor_checkout();
+      the::ingest::source_dir(dataset)
+    }
+    .map_err(to_py_ingest)?,
+    None => {
+      crate::anchor_checkout();
+      the::ingest::default_source(dataset)
+    }
+    .map_err(to_py_ingest)?,
   };
   let store = store.get().inner.clone();
   let cancel = Cancel::new();

@@ -10,7 +10,9 @@
 //!   format nothing else reads well, and [`Parity`] checks that parse against an independent reader.
 //! - [`Job`] is what a running unit polls for cancellation and reports progress to.
 //! - [`Source`] is one source file opened for the single pass that both parses and fingerprints it.
-//! - [`mat`] streams MAT v5 files (MATLAB `-v5` to `-v7`), and [`probe()`] dumps any MAT file's schema.
+//! - [`mat`] streams MAT v5 files (MATLAB `-v5` to `-v7`), and [`probe()`] dumps any MAT v5 file's schema.
+//! - [`mat73`] reads MAT v7.3 files (MATLAB `-v7.3`) into the same [`mat::Value`] trees, over [`hdf5`], a reader of
+//!   the HDF5 subset MATLAB writes.
 //! - [`IngestError`] is the one error type of adapters and of the engine.
 //!
 //! `the-ingest` runs adapters and re-exports everything here.
@@ -48,7 +50,9 @@
 
 pub mod adapter;
 pub mod error;
+pub mod hdf5;
 pub mod mat;
+pub mod mat73;
 pub mod probe;
 pub mod source;
 
@@ -71,5 +75,5 @@ pub const STATUS: CrateStatus = CrateStatus {
   name: "the-adapter",
   phase: 1,
   built: true,
-  summary: "The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5)",
+  summary: "The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)",
 };

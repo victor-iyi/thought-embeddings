@@ -36,10 +36,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde::Deserialize;
-use the_store::{Blob, Npy, NpyDtype};
+use the_store::{Blob, Dtype, Npy, NpyDtype};
 
 use super::layout::{
-  self, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, SegmentKind, Source, block, kind, node, segment, sentence,
+  self, EEG_CHANNELS, ET_CHANNELS, EtKind, Frame, Precision, SegmentKind, Source, block, kind, node, segment, sentence,
 };
 use super::report::FileReport;
 use the_adapter::IngestError;
@@ -311,8 +311,34 @@ impl L2File {
     Ok(cell.get_or_init(|| bytes))
   }
 
-  /// Rows `start..start + rows` of sentence EEG ([`layout::EEG`]), as little-endian `f32` bytes, time-major: 105
-  /// values per row.
+  /// The class of the file's sample columns, from the dtype of [`layout::EEG`]: `single` (`f32`) for ZuCo 1.0,
+  /// `double` (`f64`) for ZuCo 2.0.
+  ///
+  /// # Errors
+  ///
+  /// [`IngestError::Layout`] if the column is neither `f32` nor `f64`, or the other sample columns disagree.
+  pub fn precision(&self) -> Result<Precision, IngestError> {
+    let of = |npy: &Npy, name: &str| match npy.dtype() {
+      Dtype::F32 => Ok(Precision::Single),
+      Dtype::F64 => Ok(Precision::Double),
+      other => Err(self.layout(format!("{name} has dtype {other:?}, not f32 or f64"))),
+    };
+    let precision = of(&self.eeg, layout::EEG)?;
+    for (npy, name) in [
+      (&self.eeg_own, layout::EEG_OWN),
+      (&self.eeg_prefix, layout::EEG_PREFIX),
+      (&self.et, layout::ET),
+    ] {
+      if of(npy, name)? != precision {
+        return Err(self.layout(format!("{name} is not of {}'s precision", layout::EEG)));
+      }
+    }
+
+    Ok(precision)
+  }
+
+  /// Rows `start..start + rows` of sentence EEG ([`layout::EEG`]), as little-endian bytes of the file's
+  /// [`precision`](Self::precision), time-major: 105 values per row.
   ///
   /// # Arguments
   ///
@@ -326,7 +352,8 @@ impl L2File {
     self.rows(&self.eeg, EEG_CHANNELS, start, rows, layout::EEG)
   }
 
-  /// Rows `start..start + rows` of own segment EEG ([`layout::EEG_OWN`]), as little-endian `f32` bytes, 105 per row.
+  /// Rows `start..start + rows` of own segment EEG ([`layout::EEG_OWN`]), as little-endian bytes of the file's
+  /// precision, 105 per row.
   ///
   /// # Arguments
   ///
@@ -340,8 +367,8 @@ impl L2File {
     self.rows(&self.eeg_own, EEG_CHANNELS, start, rows, layout::EEG_OWN)
   }
 
-  /// Rows `start..start + rows` of whole prefix slices ([`layout::EEG_PREFIX`]), as little-endian `f32` bytes, 105
-  /// per row.
+  /// Rows `start..start + rows` of whole prefix slices ([`layout::EEG_PREFIX`]), as little-endian bytes of the
+  /// file's precision, 105 per row.
   ///
   /// # Arguments
   ///
@@ -355,8 +382,8 @@ impl L2File {
     self.rows(&self.eeg_prefix, EEG_CHANNELS, start, rows, layout::EEG_PREFIX)
   }
 
-  /// Rows `start..start + rows` of eye tracking ([`layout::ET`]), as little-endian `f32` bytes, 4 per row (time in
-  /// ms, gaze x, gaze y, pupil).
+  /// Rows `start..start + rows` of eye tracking ([`layout::ET`]), as little-endian bytes of the file's precision, 4
+  /// per row (time in ms, gaze x, gaze y, pupil).
   ///
   /// # Arguments
   ///
@@ -515,7 +542,8 @@ impl L2File {
     }
   }
 
-  /// Rows `start..start + rows` of a `(n, width)` f32 column, as bytes; a layout error naming `name` if out of range.
+  /// Rows `start..start + rows` of a `(n, width)` float column, as bytes; a layout error naming `name` if out of
+  /// range.
   fn rows<'a>(
     &'a self,
     npy: &'a Npy,
@@ -525,7 +553,7 @@ impl L2File {
     name: &str,
   ) -> Result<&'a [u8], IngestError> {
     let out_of_range = || self.layout(format!("{name} rows {start}+{rows} out of range"));
-    let row_bytes = (width * 4) as u64;
+    let row_bytes = (width * if npy.dtype() == Dtype::F64 { 8 } else { 4 }) as u64;
     let from = start.checked_mul(row_bytes).ok_or_else(out_of_range)?;
     let to = start
       .checked_add(rows)

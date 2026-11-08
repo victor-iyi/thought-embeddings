@@ -104,9 +104,10 @@ pub enum StoreError {
   /// A pin name contained characters other than letters, digits, `-`, `_` and `.`.
   #[error("invalid pin name {0:?}: use letters, digits, '-', '_' and '.'")]
   InvalidPinName(String),
-  /// No store root was given, no thought-embeddings checkout was found, and no data directory is known.
+  /// No store root was given, `THE_STORE` is unset, and no thought-embeddings checkout encloses the current
+  /// directory, the executable or the registered anchor.
   #[error(
-    "no store root given: name one or set THE_STORE (no thought-embeddings checkout and no home or data directory found)"
+    "no store root given: run inside a thought-embeddings checkout (its res/store is the default), name a root, or set THE_STORE"
   )]
   NoDefaultRoot,
   /// `THE_STORE` held a relative path, which would name a different store in every directory.

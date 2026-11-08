@@ -8,7 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [features]
-# Exposes `mat::testing`, a MAT v5 writer used to build edge-case files for tests.
+# Exposes `mat::testing` and `mat73::testing`, MAT v5 and v7.3 writers used to build edge-case files for tests.
 testing = []
 
 [dependencies]
