@@ -44,7 +44,12 @@ class RefusingProxy:
             except OSError:
                 return
             with connection:
-                self.requests.append(connection.recv(4096).split(b'\r\n', 1)[0].decode(errors='replace'))
+                # The whole request head, not one `recv`: a partial read records a cut request line, and closing with
+                # unread bytes resets the connection, which the client retries as a transient failure.
+                head = b''
+                while b'\r\n\r\n' not in head and (chunk := connection.recv(4096)):
+                    head += chunk
+                self.requests.append(head.split(b'\r\n', 1)[0].decode(errors='replace'))
                 connection.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
 
     def close(self) -> None:

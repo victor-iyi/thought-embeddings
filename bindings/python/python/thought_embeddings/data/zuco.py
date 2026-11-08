@@ -1,6 +1,9 @@
-"""ZuCo 1.0's native parse (L2) as typed objects, with zero-copy NumPy readers for each file's L2 columns.
+"""The ZuCo corpora's native parse (L2) as typed objects, with zero-copy NumPy readers for each file's L2 columns.
 
-`corpus` reads the built ZuCo 1.0 source index as a `Corpus` of `L2File`s; `parse` builds the dataset first (once).
+ZuCo 1.0 and ZuCo 2.0 share one L2 layout, so one reader serves both: `corpus` reads a built ZuCo source index as a
+`Corpus` of `L2File`s; `parse` builds the dataset first (once). `thought_embeddings.data.zuco1` and
+`thought_embeddings.data.zuco2` bind the dataset. A file's sample columns keep its own precision: float32 for ZuCo 1.0,
+float64 for ZuCo 2.0.
 Every L2 column is an NPY file inside a store artifact, so it opens with `numpy.load(path, mmap_mode='r')`: nothing
 is copied or decoded, pages are read on first touch, and the arrays are read-only because the store's files are
 immutable. Every segment, a prefix slice included, is a view into one column; nothing is assembled. NumPy is imported
@@ -8,8 +11,8 @@ by the first reader that needs it, so `import thought_embeddings` stays cheap fo
 
 Example:
     >>> import thought_embeddings
-    >>> from thought_embeddings.data import zuco1
-    >>> corpus = zuco1.corpus(thought_embeddings.Store())
+    >>> from thought_embeddings.data import zuco
+    >>> corpus = zuco.corpus(thought_embeddings.Store(), 'zuco1')
     >>> file = corpus.file('ZAA', 'NR')
     >>> file.sentence_eeg(0).shape, file.segment_kind(0), file.segment_eeg(0).shape
     ((6, 105), 'slice', (3, 105))
@@ -25,7 +28,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, SupportsIndex, cast
 
 from .._native import ingest as _ingest
-from .._native import zuco1 as _native
+from .._native import zuco as _native
 from ..ingest.build import build
 from ..ingest.source import Parity, SourceIndex, Unit, source
 from ..store import Store
@@ -36,8 +39,11 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
+type Dataset = Literal['zuco1', 'zuco2']
+"""A dataset whose native parse is this layout: `'zuco1'` (ZuCo 1.0) or `'zuco2'` (ZuCo 2.0)."""
+
 type Task = Literal['SR', 'NR', 'TSR']
-"""A reading task: `'SR'` sentiment, `'NR'` natural reading, `'TSR'` task-specific (relation) reading."""
+"""A reading task: `'SR'` sentiment (ZuCo 1.0 only), `'NR'` natural reading, `'TSR'` task-specific (relation) reading."""
 
 type SegmentKind = Literal['absent', 'slice', 'prefix_slice', 'own', 'other']
 """How a fixation's EEG is stored; see `L2File.segment_eeg`."""
@@ -45,11 +51,12 @@ type SegmentKind = Literal['absent', 'slice', 'prefix_slice', 'own', 'other']
 type EtKind = Literal['absent', 'samples', 'other']
 """How a fixation's eye tracking is stored; see `L2File.segment_et`."""
 
-DATASET: Final[str] = _native.DATASET
-"""The dataset id."""
+DATASETS: Final[tuple[Dataset, ...]] = cast(tuple[Dataset, ...], tuple(_native.DATASETS))
+"""The datasets whose native parse is this layout."""
 
-type Float32Array = npt.NDArray[np.float32]
-"""A float32 array: a read-only memory map or view of one, unless documented as a copy."""
+type SampleArray = npt.NDArray[np.float32] | npt.NDArray[np.float64]
+"""A sample array in its file's precision (float32 for ZuCo 1.0, float64 for ZuCo 2.0): a read-only memory map or view
+of one, unless documented as a copy."""
 
 # The native module's JSON-shaped records; every key is read once, here, into typed fields.
 type _Record = Mapping[str, object]
@@ -175,7 +182,8 @@ class L2File:
         source_blake3 (str): BLAKE3 of the source `.mat` file.
         source_bytes (int): The source file's size.
         sentences (int): Sentences.
-        sentences_with_raw (int): Sentences whose `rawData` is a `105 x T` single matrix (the others have no EEG).
+        sentences_with_raw (int): Sentences whose `rawData` is a `105 x T` matrix of the file's precision (the others
+            have no EEG).
         words (int): Words.
         values (int): Values of the whole MATLAB tree.
         eeg_offset (int): Row of this file's first sentence EEG row if every file's `eeg()` were concatenated in
@@ -223,7 +231,7 @@ class L2File:
         segments = _mapping(summary, 'segments')
         shifted = _mapping(segments, 'shifted_sentences')
         if unit.root is None or unit.native is None or unit.task is None or len(unit.sources) != 1:
-            raise ValueError(f'{unit.name} is not a parsed ZuCo 1.0 results file')
+            raise ValueError(f'{unit.name} is not a parsed ZuCo results file')
 
         return cls(
             name=unit.name,
@@ -286,11 +294,11 @@ class L2File:
 
         return array
 
-    def eeg(self) -> Float32Array:
+    def eeg(self) -> SampleArray:
         """Maps every sentence's EEG, in sentence order.
 
         Returns:
-            Float32Array: A read-only `(rows, 105)` memory map, time-major (one row per sample).
+            SampleArray: A read-only `(rows, 105)` memory map, time-major (one row per sample).
 
         Example:
             >>> file.eeg().shape
@@ -298,11 +306,11 @@ class L2File:
         """
         return self._column(_native.EEG_PATH)
 
-    def eeg_own(self) -> Float32Array:
+    def eeg_own(self) -> SampleArray:
         """Maps the EEG of own segments, which no sentence buffer holds.
 
         Returns:
-            Float32Array: A read-only `(rows, 105)` memory map.
+            SampleArray: A read-only `(rows, 105)` memory map.
 
         Example:
             >>> file.eeg_own().shape
@@ -310,11 +318,11 @@ class L2File:
         """
         return self._column(_native.EEG_OWN_PATH)
 
-    def eeg_prefix(self) -> Float32Array:
+    def eeg_prefix(self) -> SampleArray:
         """Maps the prefix slices, each stored whole: its head repeats the end of a sentence buffer, its tail follows.
 
         Returns:
-            Float32Array: A read-only `(rows, 105)` memory map.
+            SampleArray: A read-only `(rows, 105)` memory map.
 
         Example:
             >>> file.eeg_prefix().shape
@@ -322,11 +330,11 @@ class L2File:
         """
         return self._column(_native.EEG_PREFIX_PATH)
 
-    def et(self) -> Float32Array:
+    def et(self) -> SampleArray:
         """Maps every eye-tracking segment, in file order.
 
         Returns:
-            Float32Array: A read-only `(rows, 4)` memory map: time (ms), gaze x, gaze y, pupil.
+            SampleArray: A read-only `(rows, 4)` memory map: time (ms), gaze x, gaze y, pupil.
 
         Example:
             >>> file.et().shape
@@ -358,14 +366,14 @@ class L2File:
         """
         return self._column(_native.SEGMENTS_PATH)
 
-    def sentence_eeg(self, sentence: SupportsIndex) -> Float32Array:
+    def sentence_eeg(self, sentence: SupportsIndex) -> SampleArray:
         """Returns one sentence's EEG.
 
         Args:
             sentence (SupportsIndex): The sentence index; negative counts from the end.
 
         Returns:
-            Float32Array: A read-only `(T, 105)` view into `eeg()`; `(0, 105)` for a sentence without EEG.
+            SampleArray: A read-only `(T, 105)` view into `eeg()`; `(0, 105)` for a sentence without EEG.
 
         Raises:
             IndexError: There is no such sentence.
@@ -397,7 +405,7 @@ class L2File:
         """
         return SEGMENT_KINDS[int(self.segment_table()[operator.index(segment), _SEGMENT['kind']])]
 
-    def segment_eeg(self, segment: SupportsIndex) -> Float32Array | None:
+    def segment_eeg(self, segment: SupportsIndex) -> SampleArray | None:
         """Returns one fixation's EEG segment, wherever its rows are stored.
 
         A `'slice'` is a view into a sentence buffer (`eeg()`), possibly a neighbouring sentence's when the
@@ -408,8 +416,8 @@ class L2File:
             segment (SupportsIndex): The slot's row in `segment_table()`; negative counts from the end.
 
         Returns:
-            Float32Array | None: The `(T, 105)` segment, a read-only view; `None` when the
-            slot has no `105 x T` single EEG (`'absent'`, or `'other'` such as a NaN placeholder).
+            SampleArray | None: The `(T, 105)` segment, a read-only view; `None` when the slot has no `105 x T` EEG of
+            the file's precision (`'absent'`, or `'other'` such as a NaN placeholder).
 
         Raises:
             IndexError: There is no such slot.
@@ -436,15 +444,15 @@ class L2File:
             case 'absent' | 'other':
                 return None
 
-    def segment_et(self, segment: SupportsIndex) -> Float32Array | None:
+    def segment_et(self, segment: SupportsIndex) -> SampleArray | None:
         """Returns one fixation's eye-tracking segment.
 
         Args:
             segment (SupportsIndex): The slot's row in `segment_table()`; negative counts from the end.
 
         Returns:
-            Float32Array | None: A read-only `(T, 4)` view into `et()`, or `None` when the slot has no `4 x T` single
-            eye tracking.
+            SampleArray | None: A read-only `(T, 4)` view into `et()`, or `None` when the slot has no `4 x T` eye
+            tracking of the file's precision.
 
         Raises:
             IndexError: There is no such slot.
@@ -476,9 +484,10 @@ class L2File:
 
 @dataclass(frozen=True, slots=True)
 class Corpus:
-    """ZuCo 1.0 as built into the store: one `L2File` per results file, sorted by name.
+    """A ZuCo corpus as built into the store: one `L2File` per results file, sorted by name.
 
     Attributes:
+        dataset (Dataset): The dataset the corpus is.
         key (str): The source index artifact's key; it changes whenever any file's L2 or parity does.
         verified (bool): Whether every file passed its parity check when the index was published; later phases read
             only a verified corpus (see `require_verified`).
@@ -486,19 +495,20 @@ class Corpus:
         index (SourceIndex): The source index the corpus reads.
 
     Example:
-        >>> corpus = thought_embeddings.data.zuco1.parse(store, corpus_dir)
+        >>> corpus = thought_embeddings.data.zuco.parse(store, 'zuco1', corpus_dir)
         >>> len(corpus), corpus.file('ZAB', 'SR').sentences
         (2, 3)
     """
 
+    dataset: Dataset
     key: str
     verified: bool
     files: tuple[L2File, ...]
     index: SourceIndex = field(repr=False, compare=False)
 
     @classmethod
-    def _from_index(cls, index: SourceIndex) -> Corpus:
-        """Reads the source index's units as L2 files, each with its offset into the concatenated EEG."""
+    def _from_index(cls, dataset: Dataset, index: SourceIndex) -> Corpus:
+        """Reads the source index of `dataset`: its units as L2 files, each with its offset into the concatenated EEG."""
         files = []
         offset = 0
         for unit in index.units:
@@ -506,7 +516,7 @@ class Corpus:
             files.append(file)
             offset += file.samples.eeg_rows
 
-        return cls(key=index.key, verified=index.verified, files=tuple(files), index=index)
+        return cls(dataset=dataset, key=index.key, verified=index.verified, files=tuple(files), index=index)
 
     def __len__(self) -> int:
         """The number of files."""
@@ -558,8 +568,10 @@ class Corpus:
         self.index.require_verified()
 
 
-def parse(store: Store, source_dir: str | PathLike[str] | None = None, *, jobs: int | None = None) -> Corpus:
-    """Builds ZuCo 1.0 into the store, once, and returns its L2 corpus.
+def parse(
+    store: Store, dataset: Dataset, source_dir: str | PathLike[str] | None = None, *, jobs: int | None = None
+) -> Corpus:
+    """Builds a ZuCo dataset into the store, once, and returns its L2 corpus.
 
     The build parses every results file into L2 and lowers it into THE-IR; a rerun on an unchanged corpus does no
     work. It runs on a Rust worker thread while this call waits, so Ctrl-C cancels it cleanly (finished files stay
@@ -567,8 +579,9 @@ def parse(store: Store, source_dir: str | PathLike[str] | None = None, *, jobs: 
 
     Args:
         store (Store): The store to build into.
+        dataset (Dataset): The dataset to build: `'zuco1'` or `'zuco2'`.
         source_dir (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to
-            `zuco1` under an absolute `$THE_DATA`, else under `res/data` in the thought-embeddings checkout.
+            the dataset id under an absolute `$THE_DATA`, else under `res/data` in the thought-embeddings checkout.
         jobs (int | None): Files run at once; defaults to the available cores, fewer on a small-memory machine.
 
     Returns:
@@ -579,26 +592,27 @@ def parse(store: Store, source_dir: str | PathLike[str] | None = None, *, jobs: 
         IngestError: No corpus was given or found, it holds no results file, or a file cannot be parsed.
 
     Example:
-        >>> corpus = thought_embeddings.data.zuco1.parse(thought_embeddings.Store())  # doctest: +SKIP
-        >>> len(corpus)  # the full ZuCo 1.0 extract  # doctest: +SKIP
+        >>> corpus = thought_embeddings.data.zuco.parse(thought_embeddings.Store(), 'zuco2')  # doctest: +SKIP
+        >>> len(corpus)  # the full ZuCo 2.0 extract  # doctest: +SKIP
         36
     """
-    build(store, DATASET, source_dir, jobs=jobs)
-    built = corpus(store)
+    build(store, dataset, source_dir, jobs=jobs)
+    built = corpus(store, dataset)
     if built is None:
-        raise _ingest.IngestError(f'{DATASET} was built but its source index is not pinned')
+        raise _ingest.IngestError(f'{dataset} was built but its source index is not pinned')
 
     return built
 
 
-def corpus(store: Store) -> Corpus | None:
-    """Reads the built ZuCo 1.0 corpus without building anything.
+def corpus(store: Store, dataset: Dataset) -> Corpus | None:
+    """Reads a built ZuCo corpus without building anything.
 
     Args:
         store (Store): The store to read.
+        dataset (Dataset): The dataset to read: `'zuco1'` or `'zuco2'`.
 
     Returns:
-        Corpus | None: The corpus, verified or not, or `None` if ZuCo 1.0 was never built into this store. Call
+        Corpus | None: The corpus, verified or not, or `None` if the dataset was never built into this store. Call
             `require_verified()` before reading it for anything downstream of ingest.
 
     Raises:
@@ -606,16 +620,16 @@ def corpus(store: Store) -> Corpus | None:
             verification (build again to rebuild it).
 
     Example:
-        >>> thought_embeddings.data.zuco1.corpus(thought_embeddings.Store()) is None
+        >>> thought_embeddings.data.zuco.corpus(thought_embeddings.Store(), 'zuco1') is None
         False
     """
-    index = source(store, DATASET)
+    index = source(store, dataset)
 
-    return None if index is None else Corpus._from_index(index)
+    return None if index is None else Corpus._from_index(dataset, index)
 
 
 __all__ = [
-    'DATASET',
+    'DATASETS',
     'EEG_CHANNELS',
     'ET_CHANNELS',
     'ET_KINDS',
@@ -623,9 +637,10 @@ __all__ = [
     'SEGMENT_KINDS',
     'SENTENCE_COLUMNS',
     'Corpus',
+    'Dataset',
     'EtKind',
-    'Float32Array',
     'L2File',
+    'SampleArray',
     'SampleCounts',
     'SegmentCounts',
     'SegmentKind',

@@ -9,9 +9,9 @@ from typing import Final, final
 from . import ingest as ingest
 from . import ir as ir
 from . import store as store
-from . import zuco1 as zuco1
+from . import zuco as zuco
 
-__all__ = ['__version__', 'CrateStatus', 'crates', 'init_logging', 'ingest', 'ir', 'store', 'zuco1']
+__all__ = ['__version__', 'CrateStatus', 'crates', 'init_logging', 'ingest', 'ir', 'store', 'zuco']
 
 __version__: Final[str]
 """The package version."""

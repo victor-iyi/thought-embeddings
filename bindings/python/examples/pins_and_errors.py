@@ -2,15 +2,29 @@
 
 Run it from `bindings/python`:
 
-    uv run python examples/pins_and_errors.py
+    uv run python examples/pins_and_errors.py                       # a scratch store, deleted on exit
+    uv run python examples/pins_and_errors.py --root /tmp/the-pins  # keep the store to inspect its pins
 
 """
 
+import argparse
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 from the import Store, StoreError
+
+
+def parse_arguments() -> argparse.Namespace:
+    """Defines and parses the command-line arguments.
+
+    Returns:
+        argparse.Namespace: The parsed arguments: `root`.
+
+    """
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--root', type=Path, default=None, help='Store directory (default: a temporary one).')
+    return parser.parse_args()
 
 
 def attempt(label: str, action: Callable[[], object]) -> None:
@@ -52,9 +66,10 @@ def run(root: Path) -> None:
 
 
 def main() -> None:
-    """Runs the walkthrough on a scratch store that is deleted afterwards."""
+    """Runs the walkthrough on `--root`, or on a scratch store that is deleted afterwards."""
+    args = parse_arguments()
     with tempfile.TemporaryDirectory() as scratch:
-        run(Path(scratch) / 'store')
+        run(args.root or Path(scratch) / 'store')
 
 
 if __name__ == '__main__':

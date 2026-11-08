@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import thought_embeddings
-import thought_embeddings.data.zuco1
+import thought_embeddings.data.zuco
 import thought_embeddings.ingest
 import thought_embeddings.store
 from thought_embeddings import _native as extension  # the one place that names the extension module
@@ -49,8 +49,8 @@ def test_every_name_in_every_all_exists() -> None:
 
 def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
     """`from thought_embeddings import ...` reaches every root export of the extension and every store export."""
-    # `zuco1` is read through `thought_embeddings.data.zuco1`, not re-exported at the top.
-    assert set(extension.__all__) - {'zuco1'} <= set(thought_embeddings.__all__)
+    # `zuco` is read through `thought_embeddings.data.zuco`, not re-exported at the top.
+    assert set(extension.__all__) - {'zuco'} <= set(thought_embeddings.__all__)
     assert set(thought_embeddings.store.__all__) <= set(thought_embeddings.__all__)
     assert thought_embeddings.Store is thought_embeddings.store.Store is extension.store.Store
     assert thought_embeddings.StoreError is thought_embeddings.store.StoreError
@@ -72,7 +72,7 @@ def test_classes_name_their_public_module() -> None:
     assert thought_embeddings.ir.IrError.__module__ == 'thought_embeddings.ir'
     assert thought_embeddings.ir.Dataset.__module__ == 'thought_embeddings.ir.dataset'
     assert thought_embeddings.CrateStatus.__module__ == 'thought_embeddings'
-    assert thought_embeddings.data.zuco1.L2File.__module__ == 'thought_embeddings.data.zuco1'
+    assert thought_embeddings.data.zuco.L2File.__module__ == 'thought_embeddings.data.zuco'
     assert thought_embeddings.ingest.SourceIndex.__module__ == 'thought_embeddings.ingest.source'
 
 
@@ -86,14 +86,16 @@ def test_native_errors_pickle_by_their_public_path() -> None:
 
 def test_layout_constants_describe_the_l2_columns() -> None:
     """The column names and kinds the readers index by come from the Rust layout, in code order."""
-    zuco1 = thought_embeddings.data.zuco1
-    assert zuco1.EEG_CHANNELS == 105
-    assert zuco1.ET_CHANNELS == 4
-    assert zuco1.SEGMENT_KINDS == ('absent', 'slice', 'prefix_slice', 'own', 'other')
-    assert zuco1.ET_KINDS == ('absent', 'samples', 'other')
-    assert zuco1.SENTENCE_COLUMNS == ('eeg_start', 'rows', 'has_raw')
-    assert len(zuco1.SEGMENT_COLUMNS) == 16
-    assert zuco1.SEGMENT_COLUMNS[-1] == 'prefix_start'
+    zuco = thought_embeddings.data.zuco
+    assert zuco.DATASETS == ('zuco1', 'zuco2')
+    assert zuco.EEG_CHANNELS == 105
+    assert zuco.ET_CHANNELS == 4
+    assert zuco.SEGMENT_KINDS == ('absent', 'slice', 'prefix_slice', 'own', 'other')
+    assert zuco.ET_KINDS == ('absent', 'samples', 'other')
+    assert zuco.SENTENCE_COLUMNS == ('eeg_start', 'rows', 'has_raw')
+    assert len(zuco.SEGMENT_COLUMNS) == 16
+    assert zuco.SEGMENT_COLUMNS[-1] == 'prefix_start'
+    assert (thought_embeddings.data.zuco1.DATASET, thought_embeddings.data.zuco2.DATASET) == zuco.DATASETS
 
 
 def test_importing_the_package_does_not_import_numpy() -> None:

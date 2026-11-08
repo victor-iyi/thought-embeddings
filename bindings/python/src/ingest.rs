@@ -20,6 +20,30 @@ use crate::store::{PyStore, to_py};
 /// How long the waiting thread blocks on the worker's result before it checks for a pending signal.
 const POLL: Duration = Duration::from_millis(150);
 
+// PyO3 records a signature default for the stubs only when it is a literal (a path renders as `...`), so the four
+// `dataset = "zuco1"` defaults below spell the id out; this fails the build if `the_data::DEFAULT` moves without them.
+const _: () = assert!(
+  same_text(the::data::DEFAULT, "zuco1"),
+  "the `dataset` defaults of build, fetch, verify and source_index must be the_data::DEFAULT"
+);
+
+/// Whether `a` and `b` are the same text, in a constant context.
+const fn same_text(a: &str, b: &str) -> bool {
+  let (a, b) = (a.as_bytes(), b.as_bytes());
+  if a.len() != b.len() {
+    return false;
+  }
+  let mut at = 0;
+  while at < a.len() {
+    if a[at] != b[at] {
+      return false;
+    }
+    at += 1;
+  }
+
+  true
+}
+
 /// An error raised while ingesting a dataset: an unknown dataset id, a missing source folder, an unreadable or
 /// malformed source file, a failed download, or a native artifact that does not hold together. Store failures raise
 /// `StoreError` instead.

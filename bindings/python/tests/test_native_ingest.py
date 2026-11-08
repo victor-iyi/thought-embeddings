@@ -248,8 +248,8 @@ def test_layout_name_tables_follow_the_rust_enumerations() -> None:
     assert ir.TIMINGS[0] == 'unknown' and len(ir.TIMINGS) == 8
     assert ir.ROLES[0] == 'sole'
     assert len(set(ir.CAPABILITIES)) == len(ir.CAPABILITIES) == 14
-    assert _native.zuco1.SEGMENT_KINDS == ['absent', 'slice', 'prefix_slice', 'own', 'other']
-    assert _native.zuco1.ET_KINDS == ['absent', 'samples', 'other']
+    assert _native.zuco.SEGMENT_KINDS == ['absent', 'slice', 'prefix_slice', 'own', 'other']
+    assert _native.zuco.ET_KINDS == ['absent', 'samples', 'other']
 
 
 def test_integers_cross_as_int_and_only_real_valued_fields_as_float(

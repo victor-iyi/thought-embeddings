@@ -1,7 +1,8 @@
-"""Dataset-specific readers, one module per dataset, for what only that dataset has (its native parse).
+"""Dataset-specific readers, for what only a dataset (or a family of datasets) has: its native parse.
 
 Everything dataset-agnostic is in `thought_embeddings.ingest` (building any dataset) and `thought_embeddings.ir`
-(reading any dataset as THE-IR); `zuco1` reads ZuCo 1.0's L2 files as NumPy arrays without copying.
+(reading any dataset as THE-IR). `zuco` reads the L2 files ZuCo 1.0 and ZuCo 2.0 share as NumPy arrays without
+copying; `zuco1` and `zuco2` bind it to one corpus.
 
 Example:
     >>> import thought_embeddings
@@ -10,6 +11,6 @@ Example:
     (11, 105)
 """
 
-from . import zuco1
+from . import zuco, zuco1, zuco2
 
-__all__ = ['zuco1']
+__all__ = ['zuco', 'zuco1', 'zuco2']

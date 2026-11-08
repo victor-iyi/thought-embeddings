@@ -8,10 +8,13 @@
 | `zuco2` | implemented | 1    | same rig and lab as ZuCo 1.0   | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
 
 `zuco1` is the reference adapter and regression baseline. `zuco2` adds 18 new subjects for cross-corpus LOSO, and
-sentences shared with ZuCo 1.0: text ids are hashes of normalised text, so the 155 identical sentence texts (measured on
-the pinned datasets; the paper counts 185 overlapping sentences, not all identical) share ids across corpora. Its results files are MAT
-v7.3 (HDF5), read by `the_adapter::mat73` into the same values as ZuCo 1.0's v5 files, so it shares ZuCo 1.0's L2
-layout, digest and lowering.
+sentences shared with ZuCo 1.0: text ids are hashes of normalised text, so the 155 identical sentence texts share ids
+across corpora (counted on the pinned datasets by the snippet in
+[docs/datasets/zuco.md](../docs/datasets/zuco.md#how-the-totals-were-counted); the paper counts 185 overlapping
+sentences, not all identical). Its results files are MAT v7.3 (HDF5), read by `the_adapter::mat73` into the same values as ZuCo 1.0's v5 files, so both corpora share one L2
+layout, digest, lowering and adapter implementation: the ZuCo results-file family, `the_data::zuco`. Each corpus's
+module (`the_data::zuco1`, `the_data::zuco2`) keeps only its identity, card, montage, OSF project, tasks and format
+reader.
 
 ```sh
 the datasets            # implemented, planned and tier-1, with what this store has built
@@ -28,7 +31,7 @@ tier = 1                           # 1 next · 2 secondary · 3 auxiliary
 subjects = 12                      # subjects with usable neural data
 capabilities = ["text.sentence", "neural.fixation", "subjects.multi", ...]   # expected once lowered
 properties = [1, 2, 4, 5]          # which of the five properties it can test
-adapter = "the_ingest::zuco"       # only when implemented
+adapter = "the_data::zuco1"        # only when implemented: the adapter its card names
 evidence = ["https://..."]         # what every field was checked against
 ```
 

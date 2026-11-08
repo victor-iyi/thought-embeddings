@@ -9,7 +9,7 @@
 //!   `require_verified`) and the ids of the implemented datasets.
 //! - `ir`: THE-IR records (`open_recording`, `open_dataset`, `dataset_index`), content ids and the layout constants
 //!   the NumPy readers index by.
-//! - `zuco1`: the layout constants of ZuCo 1.0's native (L2) artifacts.
+//! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
 //! The root holds `crates`, `init_logging` and `__version__`.
 //!
@@ -126,6 +126,9 @@ macro_rules! names {
   }};
 }
 
+// Declared after `names!`, which its constants use.
+mod zuco;
+
 // Python's executable is the interpreter, which may resolve outside the checkout (a uv or Homebrew Python), so the
 // current directory and the executable alone would miss the checkout's `res/` when Python starts elsewhere. Called at
 // each default-path lookup rather than in a module init, which would hide the module's exports from `the-stub-gen`.
@@ -171,55 +174,8 @@ mod _native {
     const DATASETS: &[&str] = the::data::IMPLEMENTED;
   }
 
-  /// ZuCo 1.0's native parse: the layout of its L2 artifacts, which the NumPy readers map without copying.
-  #[pymodule(gil_used = false)]
-  mod zuco1 {
-    use the::data::zuco1::layout::{self, EtKind, SegmentKind, segment, sentence};
-
-    /// The dataset id.
-    #[pymodule_export]
-    const DATASET: &str = the::data::zuco1::DATASET;
-
-    /// Sentence EEG, `(rows, 105)` float32, time-major, every sentence's `rawData` in order.
-    #[pymodule_export]
-    const EEG_PATH: &str = layout::EEG;
-    /// Own segments' EEG, which no sentence buffer holds, `(rows, 105)` float32.
-    #[pymodule_export]
-    const EEG_OWN_PATH: &str = layout::EEG_OWN;
-    /// Prefix slices, each stored whole (head and tail), `(rows, 105)` float32.
-    #[pymodule_export]
-    const EEG_PREFIX_PATH: &str = layout::EEG_PREFIX;
-    /// Eye tracking, `(rows, 4)` float32: time (ms), gaze x, gaze y, pupil.
-    #[pymodule_export]
-    const ET_PATH: &str = layout::ET;
-    /// One row per sentence, `(sentences, 3)` uint64, columns `SENTENCE_COLUMNS`.
-    #[pymodule_export]
-    const SENTENCES_PATH: &str = layout::SENTENCES;
-    /// One row per fixation slot, `(segments, 16)` int64, columns `SEGMENT_COLUMNS`.
-    #[pymodule_export]
-    const SEGMENTS_PATH: &str = layout::SEGMENTS;
-    /// EEG channels: the second dimension of every EEG array.
-    #[pymodule_export]
-    const EEG_CHANNELS: usize = layout::EEG_CHANNELS;
-    /// Eye-tracking channels: the second dimension of the eye-tracking array.
-    #[pymodule_export]
-    const ET_CHANNELS: usize = layout::ET_CHANNELS;
-    /// The L2 layout version these constants describe.
-    #[pymodule_export]
-    const LAYOUT_VERSION: u32 = layout::LAYOUT_VERSION;
-    /// Column names of the sentence table.
-    #[pymodule_export]
-    const SENTENCE_COLUMNS: [&str; sentence::WIDTH] = sentence::NAMES;
-    /// Column names of the segment table.
-    #[pymodule_export]
-    const SEGMENT_COLUMNS: [&str; segment::WIDTH] = segment::NAMES;
-    /// EEG segment kinds by code: `absent`, `slice`, `prefix_slice`, `own`, `other`.
-    #[pymodule_export]
-    const SEGMENT_KINDS: [&str; SegmentKind::ALL.len()] = names!(SegmentKind);
-    /// Eye-tracking segment kinds by code: `absent`, `samples`, `other`.
-    #[pymodule_export]
-    const ET_KINDS: [&str; EtKind::ALL.len()] = names!(EtKind);
-  }
+  #[pymodule_export]
+  use super::zuco::zuco;
 
   /// THE-IR: every dataset, whatever its format, lowered into the same streams, events, extents, features and texts.
   #[pymodule(gil_used = false)]

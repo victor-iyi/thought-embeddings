@@ -5,14 +5,33 @@ stand in for a laptop and an ephemeral cloud machine, and a third directory is t
 
 Run it from `bindings/python`:
 
-    uv run python examples/remote_tier.py
+    uv run python examples/remote_tier.py                         # a scratch folder, deleted on exit
+    uv run python examples/remote_tier.py --root /tmp/the-remote  # keep laptop/, cloud/ and remote/ to inspect
 
 """
 
+import argparse
 import tempfile
 from pathlib import Path
 
 from the import Store
+
+
+def parse_arguments() -> argparse.Namespace:
+    """Defines and parses the command-line arguments.
+
+    Returns:
+        argparse.Namespace: The parsed arguments: `root`.
+
+    """
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        '--root',
+        type=Path,
+        default=None,
+        help='Empty folder for both stores and the remote (default: a temporary one).',
+    )
+    return parser.parse_args()
 
 
 def run(scratch: Path) -> None:
@@ -45,9 +64,10 @@ def run(scratch: Path) -> None:
 
 
 def main() -> None:
-    """Runs the walkthrough in a scratch directory that is deleted afterwards."""
+    """Runs the walkthrough in `--root`, or in a scratch directory that is deleted afterwards."""
+    args = parse_arguments()
     with tempfile.TemporaryDirectory() as scratch:
-        run(Path(scratch))
+        run(args.root or Path(scratch))
 
 
 if __name__ == '__main__':

@@ -61,7 +61,8 @@ def test_import_the_is_the_package_itself() -> None:
     assert the is thought_embeddings
     assert the.Store is thought_embeddings.Store
     assert the.ingest.build is thought_embeddings.ingest.build
-    assert the.data.zuco1.L2File is thought_embeddings.data.zuco1.L2File
+    assert the.data.zuco.L2File is thought_embeddings.data.zuco.L2File
+    assert the.data.zuco1.parse is thought_embeddings.data.zuco1.parse
 
 
 def test_importing_thought_embeddings_loads_every_submodule() -> None:
@@ -94,11 +95,11 @@ def test_every_the_module_is_the_thought_embeddings_module(name: str) -> None:
 
 def test_from_imports_through_the_give_the_same_objects() -> None:
     """`from the.<module> import <name>` hands back the object `thought_embeddings` defines."""
-    from the.data.zuco1 import Corpus  # noqa: PLC0415
+    from the.data.zuco import Corpus  # noqa: PLC0415
     from the.ingest import IngestError, SourceIndex  # noqa: PLC0415
     from the.ingest.schema import probe  # noqa: PLC0415
 
-    assert Corpus is thought_embeddings.data.zuco1.Corpus
+    assert Corpus is thought_embeddings.data.zuco.Corpus
     assert SourceIndex is thought_embeddings.ingest.SourceIndex
     assert IngestError is thought_embeddings.ingest.IngestError
     assert probe is thought_embeddings.ingest.schema.probe

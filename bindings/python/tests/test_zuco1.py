@@ -1,4 +1,4 @@
-"""Tests for `thought_embeddings.data.zuco1` (and the engine under it) on the committed two-file corpus, whose every sample is a known formula of its position."""
+"""Tests for `thought_embeddings.data.zuco` through `thought_embeddings.data.zuco1` (and the engine under it) on the committed two-file corpus, whose every sample is a known formula of its position."""
 
 import _thread
 import dataclasses
@@ -14,16 +14,15 @@ import pytest
 from conftest import CORPUS
 
 import thought_embeddings
-from thought_embeddings.data.zuco1 import (
+from thought_embeddings.data.zuco import (
     ET_KINDS,
     SEGMENT_COLUMNS,
     SEGMENT_KINDS,
     Corpus,
     L2File,
     SampleCounts,
-    corpus,
-    parse,
 )
+from thought_embeddings.data.zuco1 import corpus, parse
 from thought_embeddings.ingest import IngestError, probe
 
 # File number `f` of the fixture formula, by subject.
@@ -67,7 +66,7 @@ def test_parse_indexes_every_results_file(index: Corpus) -> None:
     """Both fixture files are listed by name with their subject, task and counts."""
     assert [file.name for file in index] == ['resultsZAA_NR.mat', 'resultsZAB_SR.mat']
     assert [(file.subject, file.task) for file in index] == [('ZAA', 'NR'), ('ZAB', 'SR')]
-    assert index.index.native == 'zuco1.l2'
+    assert (index.dataset, index.index.native) == ('zuco1', 'zuco1.l2')
     assert len(index.key) == 64
     for file in index:
         assert (file.sentences, file.sentences_with_raw, file.words) == (3, 2, 4)
@@ -396,7 +395,7 @@ def test_a_unit_that_is_not_a_parsed_results_file_is_refused(index: Corpus) -> N
         dataclasses.replace(unit, task=None),
         dataclasses.replace(unit, sources=unit.sources * 2),
     ):
-        with pytest.raises(ValueError, match='is not a parsed ZuCo 1.0 results file'):
+        with pytest.raises(ValueError, match='is not a parsed ZuCo results file'):
             L2File._from_unit(broken, 0)
 
 
@@ -448,7 +447,7 @@ def test_a_parse_whose_index_cannot_be_read_back_is_an_ingest_error(
     store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If the source pin is gone right after the build, `parse` raises `IngestError` rather than returning None."""
-    monkeypatch.setattr(sys.modules['thought_embeddings.data.zuco1'], 'corpus', lambda _: None)
+    monkeypatch.setattr(sys.modules['thought_embeddings.data.zuco'], 'corpus', lambda *_: None)
 
     with pytest.raises(IngestError, match='source index is not pinned'):
         parse(store, CORPUS, jobs=1)
@@ -456,7 +455,7 @@ def test_a_parse_whose_index_cannot_be_read_back_is_an_ingest_error(
 
 def test_parse_forwards_its_jobs_to_the_build(store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch) -> None:
     """`parse(..., jobs=n)` builds ZuCo 1.0 from the given folder with exactly `n` jobs."""
-    module = sys.modules['thought_embeddings.data.zuco1']
+    module = sys.modules['thought_embeddings.data.zuco']
     real = module.build
     calls: list[tuple[object, ...]] = []
 

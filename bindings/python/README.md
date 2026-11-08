@@ -37,7 +37,7 @@ Arrays come back as read-only memory maps of store files: no copy and no Rust in
 | `thought_embeddings.store`  | `Store`, `StoreError`, `StoreStatus`                                          |
 | `thought_embeddings.ingest` | `fetch`, `build`, `verify`, `source` (`SourceIndex`, `Unit`), `probe`, `DATASETS`, `IngestError` |
 | `thought_embeddings.ir`     | `dataset`, `Dataset`, `Recording`, `content_id`, `IrError`                    |
-| `thought_embeddings.data`   | one module per dataset's native artifacts: `zuco1` (`parse`, `corpus`, `Corpus`, `L2File`) |
+| `thought_embeddings.data`   | native artifacts: `zuco` (`parse`, `corpus`, `Corpus`, `L2File`, shared by both ZuCo corpora); `zuco1`, `zuco2` (`parse`, `corpus` bound to one) |
 
 Later phases add `verdict` and the rest the same way.
 
@@ -54,9 +54,9 @@ print(store.status())
 print(crates())  # where every crate stands
 ```
 
-`Store()` resolves its root like the CLI: `$THE_STORE` -> `res/store` in the enclosing checkout -> the user's data
-directory. A remote tier is always passed explicitly. Also: `path`, `verify`, `pin`, `keys`, `fingerprint(path)`,
-`group_hash(key, prefix)`, `sweep_staging()`.
+`Store()` resolves its root like the CLI: `$THE_STORE`, else `res/store` in this checkout (found even from another
+folder), and nothing outside it. A remote tier is always passed explicitly. Also: `path`, `verify`, `pin`, `keys`,
+`fingerprint(path)`, `group_hash(key, prefix)`, `sweep_staging()`.
 
 ## Datasets in THE-IR
 
@@ -98,7 +98,7 @@ read-only and checked by Rust on open. Codes index `EVENT_KINDS`, `LEVELS`, `TIM
 Each call runs on a Rust worker thread, so **Ctrl-C works**: units in flight leave nothing behind, finished units
 stay, and a rerun does only the rest. The source folder defaults to `$THE_DATA/<id>`, else `res/data/<id>`.
 
-## ZuCo 1.0's native parse
+## The ZuCo corpora's native parse
 
 ```python
 import the
@@ -111,8 +111,8 @@ sentence = file.sentence_eeg(0)  # a view into eeg
 segment = file.segment_eeg(12)  # one fixation's (T, 105) EEG, or None
 ```
 
-`zuco1.corpus(store)` reads without building. NumPy is imported by the first array reader, not by
-`import thought_embeddings`, so store-only scripts start without it.
+`zuco1.corpus(store)` reads without building; `zuco2` is the same for ZuCo 2.0 (float64 arrays). Every `L2File`
+method and constant is in [docs/python.md](../../docs/python.md#the-zuco-readers-datazuco-zuco1-zuco2).
 
 ## Logging
 
@@ -132,15 +132,15 @@ Disk-bound calls release the GIL, and the module is marked safe for free-threade
 
 ## Examples
 
-[`examples/`](examples/README.md): the store, the remote tier, pins and errors, ZuCo's native parse, any dataset as
-THE-IR.
+Every script in [`examples/`](examples/) is listed, with its purpose and command, in
+[docs/examples.md](../../docs/examples.md#python); [`examples/README.md`](examples/README.md) has the real-data commands.
 
 ## Layout
 
 ```text
 src/                         the PyO3 extension `thought_embeddings._native`
-  lib.rs                     module and submodules: store, ingest, ir, zuco1
-  {store,ingest,ir,logging}.rs   what each exports; convert.rs: Rust -> Python values
+  lib.rs                     module and submodules: store, ingest, ir, zuco
+  {store,ingest,ir,zuco,logging}.rs   what each exports; convert.rs: Rust -> Python values
 python/thought_embeddings/   the package: store/, ingest/, ir/, data/
   _native/*.pyi              generated stubs, never edited by hand
 python/the/                  `import the`: alias shim + typing shells

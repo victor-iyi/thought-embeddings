@@ -11,6 +11,9 @@ import pytest
 EXAMPLES: Final[Path] = Path(__file__).resolve().parents[1] / 'examples'
 """The package's runnable examples."""
 
+LISTING: Final[Path] = Path(__file__).resolve().parents[3] / 'docs' / 'examples.md'
+"""The one page that lists every example, Rust and Python."""
+
 
 def run_example(name: str, tmp_path: Path, *args: str) -> str:
     """Runs one example from an unrelated folder, with any default store redirected into `tmp_path`.
@@ -38,7 +41,11 @@ def run_example(name: str, tmp_path: Path, *args: str) -> str:
     return result.stdout
 
 
-@pytest.mark.parametrize('name', sorted(path.name for path in EXAMPLES.glob('*.py')))
+CHECKED: Final[frozenset[str]] = frozenset({'ingest_corpus.py', 'read_ir.py', 'remote_tier.py', 'store_basics.py'})
+"""Examples whose output a test below checks; each runs once, there."""
+
+
+@pytest.mark.parametrize('name', sorted(path.name for path in EXAMPLES.glob('*.py') if path.name not in CHECKED))
 def test_every_example_runs(tmp_path: Path, name: str) -> None:
     """Each example exits cleanly from any folder and never touches the default store."""
     run_example(name, tmp_path)
@@ -51,6 +58,7 @@ def test_store_basics_creates_then_hits(tmp_path: Path) -> None:
     assert 'first put:     created' in out
     assert 'same recipe:   hit' in out
     assert (tmp_path / 'kept').is_dir()
+    assert not (tmp_path / 'default-store').exists()
 
 
 def test_remote_tier_fetches_on_the_second_machine(tmp_path: Path) -> None:
@@ -58,6 +66,7 @@ def test_remote_tier_fetches_on_the_second_machine(tmp_path: Path) -> None:
     out = run_example('remote_tier.py', tmp_path)
     assert 'cloud put:     fetched' in out
     assert 'cloud again:   hit' in out
+    assert not (tmp_path / 'default-store').exists()
 
 
 def test_read_ir_walks_the_fixture_without_naming_its_dataset_format(tmp_path: Path) -> None:
@@ -67,6 +76,7 @@ def test_read_ir_walks_the_fixture_without_naming_its_dataset_format(tmp_path: P
     assert "['neural.trial']" in out
     assert 'fixation  epochs in eeg      4, 12 sample rows, first (3, 105)' in out
     assert "first sentence: 'The cat' (sentence" in out and '= content_id: True' in out
+    assert not (tmp_path / 'default-store').exists()
 
 
 def test_ingest_corpus_reads_every_segment_kind_as_a_view(tmp_path: Path) -> None:
@@ -76,3 +86,13 @@ def test_ingest_corpus_reads_every_segment_kind_as_a_view(tmp_path: Path) -> Non
     assert 'writeable: False' in out
     assert 'segment 0:     slice         (3, 105)' in out
     assert 'segment 1:     other         None' in out
+    assert not (tmp_path / 'default-store').exists()
+
+
+def test_every_example_is_listed_once_in_the_docs() -> None:
+    """Each script has exactly one row in the Python table of `docs/examples.md`, and the table names no other."""
+    rows = [
+        line for line in LISTING.read_text(encoding='utf-8').splitlines() if line.startswith('| `') and '.py`' in line
+    ]
+    listed = sorted(row.split('`')[1] for row in rows)
+    assert listed == sorted(path.name for path in EXAMPLES.glob('*.py'))
