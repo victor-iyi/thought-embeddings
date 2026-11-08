@@ -12,8 +12,7 @@ One Rust core, three faces:
 | CLI    | `the`                                                 |
 
 It is a ground-up redesign of the frozen Python [`zte`](https://github.com/victor-iyi/zte) (ZuCo only), which stays
-the reference behind the dissertation's numbers. Design and plan:
-[thought-embeddings: Design and Implementation Plan](https://claude.ai/artifact/7r3fYwsRMVo2tg4ZF4EJBm).
+the reference behind the published results.
 
 ## What a thought embedding must be
 

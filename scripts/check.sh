@@ -56,6 +56,11 @@ if [[ "${1:-}" == '--rust-only' ]]; then
   exit 0
 fi
 
+# pyright below resolves the parity oracle's imports (scipy, blake3) from its own venv (pyrightconfig.json), so that
+# venv must exist first; on a fresh checkout (CI) it would not until the parity step.
+echo '==> parity oracle venv'
+(cd tools/parity && sync_venv)
+
 echo '==> python package (build, stubs, ruff, pytest)'
 (
   cd bindings/python
@@ -75,7 +80,6 @@ echo '==> python package (build, stubs, ruff, pytest)'
 echo '==> parity oracle (pytest; ruff runs above, over tools/)'
 (
   cd tools/parity
-  sync_venv
   uv run python -m pytest -q
 )
 
