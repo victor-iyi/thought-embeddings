@@ -1,4 +1,4 @@
-//! # the-scribe
+//! # the-telepath
 //!
 //! Decodes thought embeddings to text through a frozen language model steered by a small trained bridge. Rescoring
 //! with PMI and a shared prefix cache is the powered readout; free generation runs against eight controls through
@@ -9,7 +9,7 @@
 //! [`STATUS`], which `the::CRATES` lists and `the bench` prints.
 //!
 //! ```
-//! let status = the_scribe::STATUS;
+//! let status = the_telepath::STATUS;
 //! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
 //! assert!(!status.summary.is_empty());
 //! ```
@@ -18,8 +18,8 @@ use the_store::CrateStatus;
 
 /// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
 pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-scribe",
+  name: "the-telepath",
   phase: 6,
   built: false,
-  summary: "Scribe, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls",
+  summary: "Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls",
 };

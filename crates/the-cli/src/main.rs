@@ -138,7 +138,7 @@ enum Command {
     #[command(subcommand)]
     action: store_cmd::Action,
   },
-  /// Train the thought encoder or Scribe; one run or a fold x seed x arm matrix (phase 4).
+  /// Train the thought encoder or Telepath; one run or a fold x seed x arm matrix (phase 4).
   Train,
   /// Compute thought embeddings for a checkpoint and a view (phase 4).
   Embed,
@@ -146,7 +146,7 @@ enum Command {
   Verdict,
   /// The transfer matrices: across tasks within a dataset, and across datasets (phase 5).
   Transfer,
-  /// Scribe: rescoring, menu capacity and generation against eight controls (phase 6).
+  /// Telepath: rescoring, menu capacity and generation against eight controls (phase 6).
   Decode,
   /// Saliency, attention and latency read-outs for one reading (phase 7).
   Lens,
@@ -294,7 +294,7 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
     Command::Embed => not_built(&the::train::STATUS, "embed"),
     Command::Verdict => not_built(&the::verdict::STATUS, "verdict"),
     Command::Transfer => not_built(&the::train::STATUS, "transfer"),
-    Command::Decode => not_built(&the::scribe::STATUS, "decode"),
+    Command::Decode => not_built(&the::telepath::STATUS, "decode"),
     Command::Lens => not_built(&the::lens::STATUS, "lens"),
     Command::Bench(args) => {
       bench::run(&open_store(cli)?, args, cli.json)?;

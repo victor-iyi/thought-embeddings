@@ -1,6 +1,6 @@
 [package]
 name = "the-nn"
-description = "Model definitions on Burn: the thought encoder, Qwen2.5 and Scribe's bridge"
+description = "Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

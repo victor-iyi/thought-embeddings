@@ -19,7 +19,7 @@ fn every_placeholder_exits_2_naming_its_phase_and_crate_without_opening_a_store(
     ("embed", the::train::STATUS),
     ("verdict", the::verdict::STATUS),
     ("transfer", the::train::STATUS),
-    ("decode", the::scribe::STATUS),
+    ("decode", the::telepath::STATUS),
     ("lens", the::lens::STATUS),
   ];
 

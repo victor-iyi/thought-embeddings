@@ -126,7 +126,7 @@ def test_crates_report_phase_zero_built() -> None:
     """The status table names every crate with its phase; the store is built."""
     status = {crate.name: crate for crate in thought_embeddings.crates()}
     assert status['the-store'].built is True
-    assert status['the-scribe'].phase == 6
+    assert status['the-telepath'].phase == 6
     assert thought_embeddings.__version__ == '0.1.0'
 
 

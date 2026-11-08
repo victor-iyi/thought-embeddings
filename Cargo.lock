@@ -1347,8 +1347,8 @@ dependencies = [
  "the-kernels",
  "the-lens",
  "the-nn",
- "the-scribe",
  "the-store",
+ "the-telepath",
  "the-train",
  "the-verdict",
  "thiserror",
@@ -1486,16 +1486,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "the-scribe"
-version = "0.1.0"
-dependencies = [
- "the-nn",
- "the-store",
- "the-train",
- "the-verdict",
-]
-
-[[package]]
 name = "the-store"
 version = "0.1.0"
 dependencies = [
@@ -1521,6 +1511,16 @@ dependencies = [
  "pyo3-introspection",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "the-telepath"
+version = "0.1.0"
+dependencies = [
+ "the-nn",
+ "the-store",
+ "the-train",
+ "the-verdict",
 ]
 
 [[package]]

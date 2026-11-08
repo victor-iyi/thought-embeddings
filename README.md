@@ -38,7 +38,7 @@ flowchart LR
   ir --> views["views<br/>epochs · splits · batches"]
   views --> train["the-train<br/>the-nn"]
   train --> verdict["the-verdict<br/>metric + basis + floor"]
-  train --> scribe["the-scribe<br/>decoder"]
+  train --> telepath["the-telepath<br/>decoder"]
   store[["the-store: every box above is a cached artifact"]] -.- l2
   store -.- ir
 ```
@@ -55,19 +55,19 @@ datasets, is one id: the cross-subject positive is a join, not a guess.
 
 ## Status
 
-| Crate         | Phase | Built | Purpose                                                            |
-| ------------- | ----- | ----- | ------------------------------------------------------------------ |
-| `the-store`   | 0     | ✅    | Content-addressed artifacts, verified reads, remote tier, pins, GC |
-| `the-adapter` | 1     | ✅    | The contract a dataset implements; shared readers (MAT v5)         |
-| `the-ingest`  | 1     | ✅    | Fetch, read each byte once, parse, lower, index, verify            |
-| `the-ir`      | 1     | ⏳    | THE-IR: writer, checked reader, capabilities                       |
-| `the-data`    | 2     | ⏳    | One adapter per dataset (`zuco1`), the registry, views             |
-| `the-verdict` | 2     | ⏳    | Metrics with their basis, brain-free floors, statistics            |
-| `the-kernels` | 3     | ⏳    | Custom CubeCL kernels, only where a profile demands                |
-| `the-nn`      | 3     | ⏳    | Models on Burn: montage-agnostic encoder, Qwen2.5, Scribe's bridge |
-| `the-train`   | 4     | ⏳    | Runs keyed by recipe; the fold x seed x arm x dataset matrix       |
-| `the-scribe`  | 6     | ⏳    | The decoder, gated by eight controls                               |
-| `the-lens`    | 7     | ⏳    | Saliency, attention and latency read-outs                          |
+| Crate          | Phase | Built | Purpose                                                              |
+|----------------|-------|-------|----------------------------------------------------------------------|
+| `the-store`    | 0     | ✅    | Content-addressed artifacts, verified reads, remote tier, pins, GC   |
+| `the-adapter`  | 1     | ✅    | The contract a dataset implements; shared readers (MAT v5)           |
+| `the-ingest`   | 1     | ✅    | Fetch, read each byte once, parse, lower, index, verify              |
+| `the-ir`       | 1     | ⏳    | THE-IR: writer, checked reader, capabilities                         |
+| `the-data`     | 2     | ⏳    | One adapter per dataset (`zuco1`), the registry, views               |
+| `the-verdict`  | 2     | ⏳    | Metrics with their basis, brain-free floors, statistics              |
+| `the-kernels`  | 3     | ⏳    | Custom CubeCL kernels, only where a profile demands                  |
+| `the-nn`       | 3     | ⏳    | Models on Burn: montage-agnostic encoder, Qwen2.5, Telepath's bridge |
+| `the-train`    | 4     | ⏳    | Runs keyed by recipe; the fold x seed x arm x dataset matrix         |
+| `the-telepath` | 6     | ⏳    | The decoder, gated by eight controls                                 |
+| `the-lens`     | 7     | ⏳    | Saliency, attention and latency read-outs                            |
 
 Also: `the` (Rust facade), `the-cli` (the binary), `the-py` (Python package, `bindings/python`). The TPU engine
 (phase 8) is deferred. `the bench` prints this table from the code.

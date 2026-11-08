@@ -1,6 +1,6 @@
 [package]
-name = "the-scribe"
-description = "Scribe, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls"
+name = "the-telepath"
+description = "Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -10,7 +10,7 @@ default-members = [
   "crates/the-kernels",
   "crates/the-nn",
   "crates/the-train",
-  "crates/the-scribe",
+  "crates/the-telepath",
   "crates/the-verdict",
   "crates/the-lens",
   "crates/the",
@@ -35,7 +35,7 @@ the-data = { path = "crates/the-data" }
 the-kernels = { path = "crates/the-kernels" }
 the-nn = { path = "crates/the-nn" }
 the-train = { path = "crates/the-train" }
-the-scribe = { path = "crates/the-scribe" }
+the-telepath = { path = "crates/the-telepath" }
 the-verdict = { path = "crates/the-verdict" }
 the-lens = { path = "crates/the-lens" }
 the = { path = "crates/the" }

@@ -17,7 +17,7 @@
 //! | [`kernels`] | `the-kernels` | custom compute kernels |
 //! | [`nn`] | `the-nn` | the models |
 //! | [`train`] | `the-train` | training and the run matrix |
-//! | [`scribe`] | `the-scribe` | the decoder |
+//! | [`telepath`] | `the-telepath` | the decoder |
 //! | [`lens`] | `the-lens` | read-outs for one reading |
 //!
 //! # Examples
@@ -41,7 +41,8 @@ pub mod telemetry;
 pub use the_store::CrateStatus;
 pub use {
   the_adapter as adapter, the_data as data, the_ingest as ingest, the_ir as ir, the_kernels as kernels,
-  the_lens as lens, the_nn as nn, the_scribe as scribe, the_store as store, the_train as train, the_verdict as verdict,
+  the_lens as lens, the_nn as nn, the_store as store, the_telepath as telepath, the_train as train,
+  the_verdict as verdict,
 };
 
 /// Every library crate in the workspace, in phase order, each listed once.
@@ -58,7 +59,7 @@ pub const CRATES: [CrateStatus; 11] = [
   the_kernels::STATUS,
   the_nn::STATUS,
   the_train::STATUS,
-  the_scribe::STATUS,
+  the_telepath::STATUS,
   the_lens::STATUS,
 ];
 
