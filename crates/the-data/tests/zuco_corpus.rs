@@ -1,5 +1,5 @@
 //! The L2 writer and digest on a real ZuCo file. Ignored by default; the corpus and reference digests come from the
-//! checkout's `res/data/zuco1` and `res/parity/zuco1`, or `$THE_DATA/zuco1` and `$THE_PARITY/zuco1`:
+//! workspace's `res/data/zuco1` and `res/parity/zuco1`, or `$THE_DATA/zuco1` and `$THE_PARITY/zuco1`:
 //!
 //! `cargo test --release -p the-data --test zuco_corpus -- --ignored`
 

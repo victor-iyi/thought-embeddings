@@ -145,7 +145,7 @@ Each folder also has a command-line flag, which wins over the variable.
 ## Experiments
 
 [`experiments/catalog.toml`](experiments/catalog.toml) holds dataset-agnostic recipes, their scoring protocols and the
-datasets they run on. It is **empty for now**; its header documents the format. Its presence also marks the checkout
+datasets they run on. It is **empty for now**; its header documents the format. Its presence also marks the workspace
 root.
 
 ## The Python baseline
@@ -158,7 +158,7 @@ uv run --project ../zte python tools/baseline/profile_python.py --probe all --ma
 # -> res/baseline/python-all-<system>-<arch>.json unless --out
 ```
 
-The Python checkout is found by `--zte-root`, else `THE_ZTE_ROOT`, else `../zte`.
+The Python `zte` repository is found by `--zte-root`, else `THE_ZTE_ROOT`, else `../zte`.
 
 ## Examples
 

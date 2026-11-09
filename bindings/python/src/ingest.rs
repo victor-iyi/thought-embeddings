@@ -290,7 +290,7 @@ where
 ///     store: The store whose source-fingerprint cache records each download.
 ///     dataset: The dataset id, such as `'zuco1'`.
 ///     source: Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`, else under `res/data` in the
-///         thought-embeddings checkout.
+///         thought-embeddings workspace.
 ///     jobs: Downloads at once (at most 6; default: the available cores, fewer on a small-memory machine); 0 counts
 ///         as 1.
 ///
@@ -320,7 +320,7 @@ pub(crate) fn fetch(
   let root = match source {
     Some(source) => source,
     None => {
-      crate::anchor_checkout();
+      crate::anchor_workspace();
       the::ingest::source_dir(dataset)
     }
     .map_err(to_py_ingest)?,
@@ -356,7 +356,7 @@ pub(crate) fn fetch(
 ///     store: The store holding the built dataset.
 ///     dataset: The dataset id, such as `'zuco1'`.
 ///     references: The reference-digest folder. Defaults to `<id>` under an absolute `$THE_PARITY`, else under
-///         `res/parity` in the thought-embeddings checkout.
+///         `res/parity` in the thought-embeddings workspace.
 ///     jobs: Units digested at once (default: the available cores, fewer on a small-memory machine); 0 counts as 1.
 ///
 /// Returns:
@@ -384,7 +384,7 @@ pub(crate) fn verify(
   let references = match references {
     Some(references) => references,
     None => {
-      crate::anchor_checkout();
+      crate::anchor_workspace();
       the::ingest::default_parity(dataset)
     }
     .map_err(to_py_ingest)?,
@@ -506,7 +506,7 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
 ///     store: The store to build into.
 ///     dataset: The dataset id, such as `'zuco1'`.
 ///     source: The dataset's folder. Defaults to `<id>` under an absolute `$THE_DATA`, else under `res/data` in the
-///         thought-embeddings checkout.
+///         thought-embeddings workspace.
 ///     jobs: Units run at once (default: the available cores, fewer on a small-memory machine); 0 counts as 1.
 ///     fetch: Download whatever the source folder lacks first, as `fetch` does.
 ///
@@ -537,12 +537,12 @@ pub(crate) fn build(
   let source = match source {
     Some(source) => source,
     None if fetch => {
-      crate::anchor_checkout();
+      crate::anchor_workspace();
       the::ingest::source_dir(dataset)
     }
     .map_err(to_py_ingest)?,
     None => {
-      crate::anchor_checkout();
+      crate::anchor_workspace();
       the::ingest::default_source(dataset)
     }
     .map_err(to_py_ingest)?,

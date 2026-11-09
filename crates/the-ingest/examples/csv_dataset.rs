@@ -202,8 +202,8 @@ impl Adapter for Csv {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-  let tmp = the_store::checkout_res()?
-    .ok_or("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+  let tmp = the_store::workspace_res()?
+    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
   std::fs::create_dir_all(&tmp)?;
   let work = tempfile::tempdir_in(&tmp)?;

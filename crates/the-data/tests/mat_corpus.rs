@@ -1,4 +1,4 @@
-//! The reader streams the real ZuCo files: the checkout's `res/data/zuco1`, or the folder `THE_DATA/zuco1` names.
+//! The reader streams the real ZuCo files: the workspace's `res/data/zuco1`, or the folder `THE_DATA/zuco1` names.
 //!
 //! `cargo test --release -p the-data --test mat_corpus -- --ignored`
 

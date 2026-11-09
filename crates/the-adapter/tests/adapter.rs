@@ -102,24 +102,24 @@ fn composite_errors_name_every_part_a_reader_needs() {
   };
   assert!(with_failures.to_string().ends_with("; failed: c, d"), "{with_failures}");
 
-  let no_checkout = IngestError::NoDefault {
+  let no_workspace = IngestError::NoDefault {
     what: "data",
     var: "THE_DATA",
     tried: None,
   };
   assert!(
-    no_checkout
+    no_workspace
       .to_string()
-      .ends_with("res/ in a thought-embeddings checkout"),
-    "{no_checkout}"
+      .ends_with("res/ in a thought-embeddings workspace"),
+    "{no_workspace}"
   );
-  let checkout = IngestError::NoDefault {
+  let workspace = IngestError::NoDefault {
     what: "data",
     var: "THE_DATA",
     tried: Some(PathBuf::from("res").join("data")),
   };
   assert!(
-    checkout
+    workspace
       .to_string()
       .contains(&PathBuf::from("res").join("data").display().to_string())
   );

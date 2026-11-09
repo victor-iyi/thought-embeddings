@@ -60,10 +60,10 @@ def test_real_lengths_count_words_per_sentence_in_first_seen_order(profiler: Mod
         profiler.real_lengths(table)
 
 
-def test_the_zte_root_comes_from_the_environment_else_beside_the_checkout(
+def test_the_zte_root_comes_from_the_environment_else_beside_the_repository(
     profiler: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`$THE_ZTE_ROOT` names the repository (with `~` expanded); without it, it is `zte` beside this checkout."""
+    """`$THE_ZTE_ROOT` names the repository (with `~` expanded); without it, it is `zte` beside this repository."""
     monkeypatch.delenv(profiler.ZTE_ROOT_ENV, raising=False)
     assert profiler.default_zte_root() == SCRIPT.parents[2].parent / 'zte'
 

@@ -4,7 +4,7 @@
 //! the time each stage took.
 //!
 //! With no argument it parses the committed fixture `bindings/python/tests/fixtures/zuco/resultsZAA_NR.mat`, so it
-//! runs in any checkout; `--file` parses a real file instead (`res/data/zuco1/Matlab files/results*.mat`, which
+//! runs in any workspace; `--file` parses a real file instead (`res/data/zuco1/Matlab files/results*.mat`, which
 //! `the ingest fetch --dataset zuco1` downloads). `--pinned` reads the L2 of a unit of the pinned zuco1 build in the
 //! store instead of parsing (after `the ingest build --dataset zuco1`). `--l2` only digests L2 artifact directories
 //! given by path, one after another, printing each one's pattern count and time: the digest stage alone, timed.
@@ -35,7 +35,7 @@ usage: zuco1_l2                   parse the committed fixture resultsZAA_NR.mat 
        zuco1_l2 --pinned <unit>   show the L2 of a unit (resultsZAB_NR.mat) of the pinned zuco1 build in res/store
        zuco1_l2 --l2 <dir>...     digest L2 artifact directories only, timing each";
 
-/// The committed fixture parsed by default, relative to the checkout root.
+/// The committed fixture parsed by default, relative to the workspace root.
 const FIXTURE: &str = "bindings/python/tests/fixtures/zuco/resultsZAA_NR.mat";
 
 /// What the command line asks for.
@@ -50,16 +50,16 @@ enum Mode {
   Help,
 }
 
-/// The checkout root, found from this crate's folder.
-fn checkout() -> Result<&'static Path> {
-  the_store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))).context("this example runs inside the checkout")
+/// The workspace root, found from this crate's folder.
+fn workspace() -> Result<&'static Path> {
+  the_store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))).context("this example runs inside the workspace")
 }
 
 /// The [`Mode`] the command line asks for.
 fn parse_arguments() -> Result<Mode> {
   let mut args = std::env::args_os().skip(1);
   let Some(first) = args.next() else {
-    return Ok(Mode::Parse(checkout()?.join(FIXTURE)));
+    return Ok(Mode::Parse(workspace()?.join(FIXTURE)));
   };
   let mut value = || {
     args
@@ -238,8 +238,8 @@ fn main() -> Result<()> {
   match parse_arguments()? {
     Mode::Help => println!("{USAGE}"),
     Mode::Parse(path) => {
-      let tmp = the_store::checkout_res()?
-        .context("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+      let tmp = the_store::workspace_res()?
+        .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
         .join("tmp");
       std::fs::create_dir_all(&tmp)?;
       let work = tempfile::tempdir_in(&tmp)?;

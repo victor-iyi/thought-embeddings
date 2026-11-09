@@ -7,7 +7,7 @@
 //! byte for byte the reference file, which it must be when every pattern matches. It exits non-zero when parity fails.
 //!
 //! With no argument it checks the committed fixture `bindings/python/tests/fixtures/zuco/resultsZAA_NR.mat` against
-//! the committed `zuco-parity/resultsZAA_NR.json`, so it runs in any checkout. `--file` names a real results file
+//! the committed `zuco-parity/resultsZAA_NR.json`, so it runs in any workspace. `--file` names a real results file
 //! instead, by path or by name under the dataset's source folder (`res/data/<id>/Matlab files/`, from
 //! `the ingest fetch`), and its reference is looked up in `res/parity/<id>` (from `tools/parity`) unless `--reference`
 //! names the folder.
@@ -36,10 +36,10 @@ usage: zuco_parity [--dataset zuco1|zuco2] [--file <path or name>] [--reference 
   no --file: the committed fixture resultsZAA_NR.mat against its committed reference (needs no data)
   --file:    a real results file (res/data/<id>/Matlab files/), reference from res/parity/<id>";
 
-/// The committed fixture checked by default, relative to the checkout root.
+/// The committed fixture checked by default, relative to the workspace root.
 const FIXTURE: &str = "bindings/python/tests/fixtures/zuco/resultsZAA_NR.mat";
 
-/// The committed fixture's reference folder, relative to the checkout root.
+/// The committed fixture's reference folder, relative to the workspace root.
 const FIXTURE_REFERENCE: &str = "bindings/python/tests/fixtures/zuco-parity";
 
 /// What the command line asks for.
@@ -61,9 +61,9 @@ struct SourceRecord {
   source_blake3: String,
 }
 
-/// The checkout root, found from this crate's folder.
-fn checkout() -> Result<&'static Path> {
-  the_store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))).context("this example runs inside the checkout")
+/// The workspace root, found from this crate's folder.
+fn workspace() -> Result<&'static Path> {
+  the_store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))).context("this example runs inside the workspace")
 }
 
 /// The [`Arguments`], or `None` when `--help` asks for the usage.
@@ -92,7 +92,7 @@ fn parse_arguments() -> Result<Option<Arguments>> {
     if dataset != zuco1::DATASET {
       bail!("the committed fixture is ZuCo 1.0; name a ZuCo 2.0 file with --file");
     }
-    let root = checkout()?;
+    let root = workspace()?;
     return Ok(Some(Arguments {
       dataset,
       file: root.join(FIXTURE),
@@ -127,8 +127,8 @@ fn parse_arguments() -> Result<Option<Arguments>> {
 /// Our digest of `file`, parsed into a temporary L2 artifact by `dataset`'s reader.
 fn our_digest(dataset: &str, file: &Path) -> Result<Digest> {
   let source = BufReader::new(File::open(file).with_context(|| format!("opening {}", file.display()))?);
-  let tmp = the_store::checkout_res()?
-    .context("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+  let tmp = the_store::workspace_res()?
+    .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
   std::fs::create_dir_all(&tmp)?;
   let work = tempfile::tempdir_in(&tmp)?;

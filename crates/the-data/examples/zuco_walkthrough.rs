@@ -165,8 +165,8 @@ fn parse_arguments() -> Result<Option<&'static Corpus>> {
 
 /// Writes, builds and reads back one synthetic results file of `corpus`.
 fn walk(corpus: &'static Corpus) -> Result<()> {
-  let tmp = the_store::checkout_res()?
-    .context("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+  let tmp = the_store::workspace_res()?
+    .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
   std::fs::create_dir_all(&tmp)?;
   let work = tempfile::tempdir_in(&tmp)?;

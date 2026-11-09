@@ -48,17 +48,22 @@ const INTERRUPTED: u8 = ingest_cmd::INTERRUPTED;
 /// The exit status of a subcommand whose phase is not built yet.
 const NOT_BUILT: u8 = 2;
 
+/// The variable naming the remote tier when `--remote` is not given; read through [`the::store::env_var`], so the
+/// workspace's `.env` can set it.
+const REMOTE_ENV: &str = "THE_STORE_REMOTE";
+
 /// the: thought embeddings from brain recordings, built natively in Rust.
 #[derive(Debug, Parser)]
 #[command(name = "the", version, about, arg_required_else_help = true)]
 struct Cli {
-  /// Root of the local content-addressed store [default: `$THE_STORE`, else `res/store` in the enclosing thought-embeddings
-  /// checkout; outside a checkout one of the two is required].
+  /// Root of the local content-addressed store [default: `$THE_STORE`, else `res/store` in the enclosing
+  /// thought-embeddings workspace; outside a workspace one of the two is required].
   #[arg(long, global = true)]
   store: Option<PathBuf>,
 
-  /// An existing directory, by absolute path, used as the persistent remote tier (a mounted Google Drive folder, say).
-  #[arg(long, global = true, env = "THE_STORE_REMOTE")]
+  /// An existing directory, by absolute path, used as the persistent remote tier (a mounted Google Drive folder, say)
+  /// [default: `$THE_STORE_REMOTE`, from the shell or the workspace's `.env`].
+  #[arg(long, global = true)]
   remote: Option<PathBuf>,
 
   /// Print machine-readable JSON instead of text.
@@ -307,12 +312,18 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
 ///
 /// # Errors
 ///
-/// A report printed by `color-eyre` (exit status 1) if telemetry cannot be installed (an invalid `THE_LOG`, a log
-/// file that cannot be opened) or the subcommand fails.
+/// A report printed by `color-eyre` (exit status 1) if the workspace's `.env` cannot be read, telemetry cannot be
+/// installed (an invalid `THE_LOG`, a log file that cannot be opened) or the subcommand fails.
 fn main() -> Result<ExitCode> {
-  // A binary run from outside the checkout, by a path that leaves it, still finds the `res/` it was built in.
+  // A binary run from outside the workspace, by a path that leaves it, still finds the `res/` it was built in.
   the::store::anchor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
-  let cli = Cli::parse();
+
+  // Before anything reads a `THE_*` variable; the shell's values win over the file's.
+  the::dotenv::load()?;
+  let mut cli = Cli::parse();
+  if cli.remote.is_none() {
+    cli.remote = the::store::env_var(REMOTE_ENV).map(PathBuf::from);
+  }
   install_error_report(cli.color)?;
   anstream::ColorChoice::from(cli.color).write_global();
 

@@ -92,7 +92,7 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
 fn main() -> Result<()> {
   let Arguments { check, library } = parse_arguments(std::env::args_os().skip(1))?;
 
-  // Read at run time: a compile-time path would keep naming wherever the checkout was when this was built.
+  // Read at run time: a compile-time path would keep naming wherever the workspace was when this was built.
   let manifest_dir =
     std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
   let bindings = manifest_dir

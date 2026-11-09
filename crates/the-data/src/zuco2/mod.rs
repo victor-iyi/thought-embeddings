@@ -136,7 +136,7 @@ pub const REFERENCE: &str = "common average (EEGLAB EEG.ref = 'common' in ZuCo 2
 ///
 /// # Errors
 ///
-/// [`IngestError::Vendored`] if the vendored table does not parse, which is a defect of the checkout.
+/// [`IngestError::Vendored`] if the vendored table does not parse, which is a defect of the code.
 ///
 /// # Examples
 ///

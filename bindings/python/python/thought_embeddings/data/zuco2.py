@@ -27,7 +27,7 @@ def parse(store: Store, source_dir: str | PathLike[str] | None = None, *, jobs: 
     Args:
         store (Store): The store to build into.
         source_dir (str | PathLike[str] | None): The corpus folder (or its `Matlab files` sub-folder). Defaults to
-            `zuco2` under an absolute `$THE_DATA`, else under `res/data` in the thought-embeddings checkout.
+            `zuco2` under an absolute `$THE_DATA`, else under `res/data` in the thought-embeddings workspace.
         jobs (int | None): Files run at once; defaults to the available cores, fewer on a small-memory machine.
 
     Returns:

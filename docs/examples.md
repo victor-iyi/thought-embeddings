@@ -11,7 +11,7 @@ it does, how to run it and what it prints; the purposes below are short forms of
 | none | writes its own synthetic input into a temporary folder under `res/tmp`, removed on exit |
 | fixture | reads the committed fixture `bindings/python/tests/fixtures/zuco` (two synthetic ZuCo 1.0 files, 6,565 and 5,725 B) |
 | optional | runs on synthetic or fixture input by default; a flag or argument points it at real data |
-| real | needs real data in `res/data/<id>` (`the ingest fetch --dataset <id>`) or a built store |
+| real | needs real data in `$THE_DATA/<id>`, else `res/data/<id>` (`the ingest fetch --dataset <id>`), or a built store |
 | scratch dir | a benchmark that needs a directory to write into, given as an argument |
 
 `scripts/check.sh` runs every example marked "check" after `cargo test` (`scripts/check.sh:46-83`), and
@@ -23,7 +23,7 @@ it does, how to run it and what it prints; the purposes below are short forms of
 
 ## Rust
 
-Run from the checkout root. Use `--release` for real data: a results file inflates hundreds of MB.
+Run from the repository root. Use `--release` for real data: a results file inflates hundreds of MB.
 
 | Crate | Example | Purpose | Data | check | Command |
 | --- | --- | --- | --- | --- | --- |

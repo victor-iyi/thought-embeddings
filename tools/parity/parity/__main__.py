@@ -4,7 +4,7 @@ Usage:
     uv run --project tools/parity python -m parity <file.mat>... [--dataset ID] [--out DIR]
 
 `DIR` defaults to the dataset id (`zuco1`, or `zuco2` for ZuCo 2.0's v7.3 files) under an absolute `$THE_PARITY`,
-else `res/parity/<ID>` in the thought-embeddings checkout, where `the ingest verify --dataset <ID>` looks for it. Each
+else `res/parity/<ID>` in the thought-embeddings workspace, where `the ingest verify --dataset <ID>` looks for it. Each
 `<stem>.mat` becomes `DIR/<stem>.json`, with `DIR/<stem>.source.json` naming the source it was computed from (BLAKE3,
 size, library versions). Files are processed sequentially because scipy loads a whole variable into memory (up to
 about 2 GB for the largest ZuCo 1.0 file). A digest is reused only while its recorded source still matches the file (unless `--force`), so an interrupted run resumes where
@@ -39,7 +39,7 @@ DATASETS: Final[tuple[str, ...]] = ('zuco1', 'zuco2')
 """The datasets these digests check, each a folder under the reference root (`zuco1` is the default)."""
 
 WORKSPACE_MARKER: Final[str] = 'experiments/catalog.toml'
-"""A file only the thought-embeddings checkout has; finding it above this tool locates the checkout."""
+"""A file only the thought-embeddings workspace has; finding it above this tool locates the workspace."""
 
 
 def default_out(dataset: str = DATASETS[0]) -> Path | None:
@@ -49,7 +49,7 @@ def default_out(dataset: str = DATASETS[0]) -> Path | None:
         dataset (str): The dataset id the digests are for.
 
     Returns:
-        Path | None: `dataset` under an absolute `$THE_PARITY`, else `res/parity/<dataset>` in the checkout holding
+        Path | None: `dataset` under an absolute `$THE_PARITY`, else `res/parity/<dataset>` in the workspace holding
             this tool, else `None`.
 
     Raises:
@@ -66,9 +66,9 @@ def default_out(dataset: str = DATASETS[0]) -> Path | None:
 
         return Path(named) / dataset
 
-    checkout = next((dir for dir in Path(__file__).resolve().parents if (dir / WORKSPACE_MARKER).is_file()), None)
+    workspace = next((dir for dir in Path(__file__).resolve().parents if (dir / WORKSPACE_MARKER).is_file()), None)
 
-    return None if checkout is None else checkout / 'res' / 'parity' / dataset
+    return None if workspace is None else workspace / 'res' / 'parity' / dataset
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -107,7 +107,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
             parser.error(str(error))
 
         if arguments.out is None:
-            parser.error(f'no --out given, {PARITY_ENV} is unset and no thought-embeddings checkout holds this tool')
+            parser.error(f'no --out given, {PARITY_ENV} is unset and no thought-embeddings workspace holds this tool')
 
     # Two inputs with one stem would write the same `<stem>.json`, the second silently replacing the first.
     duplicates = sorted(stem for stem, n in Counter(path.stem for path in arguments.files).items() if n > 1)

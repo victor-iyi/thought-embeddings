@@ -7,7 +7,7 @@
 //! inflated to. Nested struct arrays and cells show their first element (or first non-empty item), down to `--depth`.
 //!
 //! ```sh
-//! # A small synthetic file, written to a temp dir under the checkout's res/tmp:
+//! # A small synthetic file, written to a temp dir under the workspace's res/tmp:
 //! cargo run -p the-adapter --example mat_tree
 //! # Any MAT v5 file, such as a ZuCo 1.0 results file (release: a real file inflates hundreds of MB):
 //! cargo run --release -p the-adapter --example mat_tree -- "res/data/zuco1/Matlab files/resultsZAB_TSR.mat"
@@ -49,8 +49,8 @@ struct Arguments {
 fn main() -> anyhow::Result<()> {
   let arguments = parse_arguments()?;
   let Some(path) = arguments.path.clone() else {
-    let scratch = the_store::checkout_res()?
-      .context("run inside the thought-embeddings checkout, whose res/tmp holds the synthetic file")?
+    let scratch = the_store::workspace_res()?
+      .context("run inside the thought-embeddings workspace, whose res/tmp holds the synthetic file")?
       .join("tmp");
     std::fs::create_dir_all(&scratch)?;
     let dir = tempfile::tempdir_in(&scratch)?;

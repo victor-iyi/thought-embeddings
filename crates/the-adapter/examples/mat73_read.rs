@@ -118,8 +118,8 @@ impl Summary {
 fn main() -> anyhow::Result<()> {
   let arguments = parse_arguments()?;
   let Some(path) = arguments.path else {
-    let scratch = the_store::checkout_res()?
-      .context("run inside the thought-embeddings checkout, whose res/tmp holds the synthetic file")?
+    let scratch = the_store::workspace_res()?
+      .context("run inside the thought-embeddings workspace, whose res/tmp holds the synthetic file")?
       .join("tmp");
     std::fs::create_dir_all(&scratch)?;
     let dir = tempfile::tempdir_in(&scratch)?;

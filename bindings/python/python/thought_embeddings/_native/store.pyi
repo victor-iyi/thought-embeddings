@@ -28,7 +28,7 @@ class Store:
 
         Args:
             root (str | PathLike[str] | None): The store directory. Without one it opens the store `the` would:
-                `$THE_STORE` (absolute), else `res/store` in the checkout enclosing the working directory or this
+                `$THE_STORE` (absolute), else `res/store` in the workspace enclosing the working directory or this
                 package; elsewhere one is required.
             remote (str | PathLike[str] | None): An existing directory used as the remote tier (a mount, say): artifacts
                 missing locally are fetched from it, never redone.

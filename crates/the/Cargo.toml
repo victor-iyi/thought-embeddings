@@ -19,6 +19,7 @@ the-train.workspace = true
 the-telepath.workspace = true
 the-verdict.workspace = true
 the-lens.workspace = true
+dotenvy.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

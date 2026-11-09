@@ -3,7 +3,7 @@
 //!
 //! `cargo run -p the-ir --example lower_and_read`
 //!
-//! Everything is written into a temporary directory under the checkout's `res/tmp` that is removed on exit.
+//! Everything is written into a temporary directory under the workspace's `res/tmp` that is removed on exit.
 
 use std::path::Path;
 
@@ -137,8 +137,8 @@ fn lower(dir: &Path, subject: &str) -> Result<Vec<FileEntry>, Box<dyn std::error
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let tmp = the_store::checkout_res()?
-    .ok_or("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+  let tmp = the_store::workspace_res()?
+    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
   std::fs::create_dir_all(&tmp)?;
   let root = tempfile::tempdir_in(&tmp)?;

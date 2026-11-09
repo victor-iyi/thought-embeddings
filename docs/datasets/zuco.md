@@ -52,7 +52,7 @@ Every channel's status is `Unknown`: both pipelines interpolated bad channels an
 
 ### How the totals were counted
 
-After both builds. The first, run from the checkout root with any Python, sums the pinned source indexes; the second,
+After both builds. The first, run from the repository root with any Python, sums the pinned source indexes; the second,
 run from `bindings/python` with `uv run python`, intersects the pinned datasets' text ids and prints `sentence 155`
 and `word 2568`:
 

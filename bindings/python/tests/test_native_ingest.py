@@ -302,12 +302,12 @@ def test_zero_jobs_reach_the_engine_as_one(
 def test_build_with_fetch_resolves_a_source_folder_that_does_not_exist_yet(
     store: thought_embeddings.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proxy: RefusingProxy
 ) -> None:
-    """In a checkout without `res/data/<id>`, a build refuses the missing folder; with `fetch` it downloads into it."""
-    # A checkout of its own (found from the working directory first), so the real `res/data` is never consulted.
-    checkout = tmp_path / 'checkout'
-    (checkout / 'experiments').mkdir(parents=True)
-    (checkout / 'experiments' / 'catalog.toml').write_text('')
-    monkeypatch.chdir(checkout)
+    """In a workspace without `res/data/<id>`, a build refuses the missing folder; with `fetch` it downloads into it."""
+    # A workspace of its own (found from the working directory first), so the real `res/data` is never consulted.
+    workspace = tmp_path / 'workspace'
+    (workspace / 'experiments').mkdir(parents=True)
+    (workspace / 'experiments' / 'catalog.toml').write_text('')
+    monkeypatch.chdir(workspace)
     monkeypatch.delenv('THE_DATA')
 
     with pytest.raises(ingest.IngestError, match='THE_DATA'):

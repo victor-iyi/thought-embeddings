@@ -46,7 +46,7 @@ pub fn table_hash() -> String {
 ///
 /// # Errors
 ///
-/// [`IngestError::Vendored`] if the vendored table does not parse, which is a defect of the checkout.
+/// [`IngestError::Vendored`] if the vendored table does not parse, which is a defect of the code.
 pub fn channels() -> Result<Vec<Channel>, IngestError> {
   the_ir::montage::channels_from_csv(CSV, ChannelKind::Eeg, Unit::Microvolt).map_err(|error| IngestError::Vendored {
     what: "ZuCo channel table",

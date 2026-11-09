@@ -1,5 +1,5 @@
 # The experiment catalogue: dataset-agnostic recipes, the protocols they are scored under, and the datasets they are
-# scheduled on. Empty for now; the checkout root is found by this file, so it stays.
+# scheduled on. Empty for now; the workspace root is found by this file, so it stays.
 #
 # - `[[protocol]]`: a way to split and score (`name`, `scope = "within" | "across"`, `requires`, `min_subjects`,
 #   `description`).

@@ -11,8 +11,8 @@ use the_store::{Determinism, GcOptions, NpyWriter, Outcome, Recipe, Store, Store
 
 /// Runs each step in a fresh store under a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let tmp = the_store::checkout_res()?
-    .ok_or("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+  let tmp = the_store::workspace_res()?
+    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
   std::fs::create_dir_all(&tmp)?;
   let scratch = tempfile::tempdir_in(&tmp)?;

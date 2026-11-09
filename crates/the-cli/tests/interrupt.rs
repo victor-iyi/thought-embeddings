@@ -40,7 +40,7 @@ const UNITS: u64 = 100;
 
 /// Starts `the --store <store> --log-json <log> --color never -q <args>` with a cleaned environment, stderr piped.
 fn spawn(store: &Path, log: &Path, args: &[&str]) -> std::io::Result<Child> {
-  Command::new(env!("CARGO_BIN_EXE_the"))
+  common::binary()
     .arg("--store")
     .arg(store)
     .arg("--log-json")

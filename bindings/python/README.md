@@ -54,7 +54,7 @@ print(store.status())
 print(crates())  # where every crate stands
 ```
 
-`Store()` resolves its root like the CLI: `$THE_STORE`, else `res/store` in this checkout (found even from another
+`Store()` resolves its root like the CLI: `$THE_STORE`, else `res/store` in this workspace (found even from another
 folder), and nothing outside it. A remote tier is always passed explicitly. Also: `path`, `verify`, `pin`, `keys`,
 `fingerprint(path)`, `group_hash(key, prefix)`, `sweep_staging()`.
 

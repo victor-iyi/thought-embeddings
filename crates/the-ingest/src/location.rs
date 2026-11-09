@@ -2,7 +2,7 @@
 //!
 //! An environment variable names a root holding one folder per dataset id: [`DATA_ENV`] for sources,
 //! [`PARITY_ENV`] for reference digests. It must be absolute, and when set it wins even if the folder is missing, so
-//! the error that follows names what the user asked for. Unset (or empty), the checkout's `res/data/<id>` and
+//! the error that follows names what the user asked for. Unset (or empty), the workspace's `res/data/<id>` and
 //! `res/parity/<id>` are used, beside the store.
 //!
 //! # Examples
@@ -10,7 +10,7 @@
 //! ```
 //! use the_ingest::{IngestError, source_dir};
 //!
-//! // Inside a checkout (or with THE_DATA set), a dataset's source folder is named by its id; elsewhere the error says
+//! // Inside a workspace (or with THE_DATA set), a dataset's source folder is named by its id; elsewhere the error says
 //! // what to set.
 //! match source_dir("alice-eeg") {
 //!   Ok(dir) => assert!(dir.ends_with("alice-eeg")),
@@ -18,11 +18,10 @@
 //! }
 //! ```
 
-use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use the_store::checkout_res;
+use the_store::workspace_res;
 
 use the_adapter::IngestError;
 
@@ -34,10 +33,10 @@ pub const DATA_ENV: &str = "THE_DATA";
 /// dataset's independent reader); it must be absolute.
 pub const PARITY_ENV: &str = "THE_PARITY";
 
-/// The data root inside the checkout's `res/`.
+/// The data root inside the workspace's `res/`.
 pub(crate) const DATA_DIR: &str = "data";
 
-/// The reference-digest root inside the checkout's `res/`.
+/// The reference-digest root inside the workspace's `res/`.
 pub(crate) const PARITY_DIR: &str = "parity";
 
 /// One kind of per-dataset folder: what it holds, the variable naming its root, and its root under `res/`.
@@ -47,7 +46,7 @@ struct Place {
   what: &'static str,
   /// The environment variable naming the root.
   var: &'static str,
-  /// The root's name inside the checkout's `res/`.
+  /// The root's name inside the workspace's `res/`.
   under_res: &'static str,
 }
 
@@ -66,7 +65,7 @@ const REFERENCES: Place = Place {
 };
 
 /// The source folder of dataset `dataset` when none is given: `$THE_DATA/<dataset>`, else `res/data/<dataset>` in the
-/// checkout, which must exist.
+/// workspace, which must exist.
 ///
 /// # Arguments
 ///
@@ -74,8 +73,8 @@ const REFERENCES: Place = Place {
 ///
 /// # Errors
 ///
-/// [`IngestError::NoDefault`] if the variable is unset and the checkout's folder is missing (or there is no
-/// checkout), [`IngestError::RelativeEnv`] if the variable is relative, or [`IngestError::Store`] if the current
+/// [`IngestError::NoDefault`] if the variable is unset and the folder under the workspace's `res/` is missing (or there
+/// is no workspace), [`IngestError::RelativeEnv`] if the variable is relative, or [`IngestError::Store`] if the current
 /// directory cannot be read.
 ///
 /// # Examples
@@ -85,12 +84,12 @@ const REFERENCES: Place = Place {
 ///
 /// // A dataset nobody has put anywhere: no folder, so a named error, never a made-up path (unless THE_DATA is set).
 /// match default_source("no-such-dataset") {
-///   Ok(dir) => assert!(dir.ends_with("no-such-dataset") && std::env::var_os("THE_DATA").is_some()),
+///   Ok(dir) => assert!(dir.ends_with("no-such-dataset") && the_store::env_var("THE_DATA").is_some()),
 ///   Err(error) => assert!(matches!(error, IngestError::NoDefault { .. } | IngestError::RelativeEnv { .. })),
 /// }
 /// ```
 pub fn default_source(dataset: &str) -> Result<PathBuf, IngestError> {
-  locate(SOURCES, dataset, true, env::var_os(DATA_ENV), checkout_res)
+  locate(SOURCES, dataset, true, the_store::env_var(DATA_ENV), workspace_res)
 }
 
 /// Where dataset `dataset`'s source goes when it is fetched: as [`default_source`], but the folder need not exist yet.
@@ -101,7 +100,7 @@ pub fn default_source(dataset: &str) -> Result<PathBuf, IngestError> {
 ///
 /// # Errors
 ///
-/// [`IngestError::NoDefault`] outside a checkout with the variable unset, [`IngestError::RelativeEnv`] if the
+/// [`IngestError::NoDefault`] outside a workspace with the variable unset, [`IngestError::RelativeEnv`] if the
 /// variable is relative, or [`IngestError::Store`] if the current directory cannot be read.
 ///
 /// # Examples
@@ -114,11 +113,11 @@ pub fn default_source(dataset: &str) -> Result<PathBuf, IngestError> {
 /// }
 /// ```
 pub fn source_dir(dataset: &str) -> Result<PathBuf, IngestError> {
-  locate(SOURCES, dataset, false, env::var_os(DATA_ENV), checkout_res)
+  locate(SOURCES, dataset, false, the_store::env_var(DATA_ENV), workspace_res)
 }
 
 /// The reference-digest folder of dataset `dataset` when none is given: `$THE_PARITY/<dataset>`, else
-/// `res/parity/<dataset>` in the checkout, which must exist.
+/// `res/parity/<dataset>` in the workspace, which must exist.
 ///
 /// # Arguments
 ///
@@ -126,8 +125,8 @@ pub fn source_dir(dataset: &str) -> Result<PathBuf, IngestError> {
 ///
 /// # Errors
 ///
-/// [`IngestError::NoDefault`] if the variable is unset and the checkout's folder is missing (or there is no
-/// checkout), [`IngestError::RelativeEnv`] if the variable is relative, or [`IngestError::Store`] if the current
+/// [`IngestError::NoDefault`] if the variable is unset and the folder under the workspace's `res/` is missing (or there
+/// is no workspace), [`IngestError::RelativeEnv`] if the variable is relative, or [`IngestError::Store`] if the current
 /// directory cannot be read.
 ///
 /// # Examples
@@ -136,30 +135,31 @@ pub fn source_dir(dataset: &str) -> Result<PathBuf, IngestError> {
 /// use the_ingest::{IngestError, default_parity};
 ///
 /// match default_parity("no-such-dataset") {
-///   Ok(dir) => assert!(dir.ends_with("no-such-dataset") && std::env::var_os("THE_PARITY").is_some()),
+///   Ok(dir) => assert!(dir.ends_with("no-such-dataset") && the_store::env_var("THE_PARITY").is_some()),
 ///   Err(error) => assert!(matches!(error, IngestError::NoDefault { .. } | IngestError::RelativeEnv { .. })),
 /// }
 /// ```
 pub fn default_parity(dataset: &str) -> Result<PathBuf, IngestError> {
-  locate(REFERENCES, dataset, true, env::var_os(PARITY_ENV), checkout_res)
+  locate(REFERENCES, dataset, true, the_store::env_var(PARITY_ENV), workspace_res)
 }
 
 // An explicitly set variable wins even if its folder is missing, so the later error names what the user asked for;
-// the checkout is only looked for when the variable is unset, so a set variable works outside any checkout.
-/// Dataset `dataset`'s folder of kind `place`: under the variable's root if set, else under the checkout's `res/`.
+// the workspace is only looked for when the variable is unset, so a set variable works outside any workspace.
+/// Dataset `dataset`'s folder of kind `place`: under the variable's root if set, else under the workspace's `res/`.
 ///
 /// # Arguments
 ///
 /// * `place` - which kind of folder, and the variable and `res/` root that name it.
 /// * `dataset` - the dataset id, the folder's name under either root.
-/// * `exists` - whether the checkout's folder must already be a directory (a fetch target need not be).
-/// * `value` - the variable's value, if set; an empty value counts as unset.
-/// * `res` - finds the checkout's `res/` (`None` outside a checkout); called only when the variable is unset.
+/// * `exists` - whether the folder under the workspace's `res/` must already be a directory (a fetch target need not
+///   be).
+/// * `value` - the variable's value, from [`the_store::env_var`] (which already counts an empty value as unset).
+/// * `res` - finds the workspace's `res/` (`None` outside a workspace); called only when the variable is unset.
 ///
 /// # Errors
 ///
-/// [`IngestError::RelativeEnv`] if `value` is relative, [`IngestError::NoDefault`] if the checkout's folder is
-/// missing (when `exists`) or there is no checkout, or whatever `res` returns.
+/// [`IngestError::RelativeEnv`] if `value` is relative, [`IngestError::NoDefault`] if the folder under the
+/// workspace's `res/` is missing (when `exists`) or there is no workspace, or whatever `res` returns.
 fn locate(
   place: Place,
   dataset: &str,
@@ -167,7 +167,7 @@ fn locate(
   value: Option<OsString>,
   res: impl FnOnce() -> Result<Option<PathBuf>, the_store::StoreError>,
 ) -> Result<PathBuf, IngestError> {
-  if let Some(root) = value.filter(|value| !value.is_empty()).map(PathBuf::from) {
+  if let Some(root) = value.map(PathBuf::from) {
     // A relative value would name a different folder in every directory the variable follows the user into.
     if root.is_relative() {
       return Err(IngestError::RelativeEnv {
@@ -204,7 +204,7 @@ mod tests {
   }
 
   #[test]
-  fn an_absolute_variable_names_the_dataset_folder_even_if_missing_without_looking_for_a_checkout() -> TestResult {
+  fn an_absolute_variable_names_the_dataset_folder_even_if_missing_without_looking_for_a_workspace() -> TestResult {
     let named = locate(SOURCES, "some-set", true, Some("/named/data".into()), unreachable_res)?;
     assert_eq!(named, PathBuf::from("/named/data/some-set"));
 
@@ -231,35 +231,25 @@ mod tests {
   }
 
   #[test]
-  fn an_empty_variable_counts_as_unset() -> TestResult {
+  fn the_workspace_folder_is_used_when_it_exists_or_when_it_need_not() -> TestResult {
     let res = tempfile::tempdir()?;
-    let found = locate(SOURCES, "some-set", false, Some(OsString::new()), || {
-      Ok(Some(res.path().to_owned()))
-    })?;
-    assert_eq!(found, res.path().join("data/some-set"));
-    Ok(())
-  }
-
-  #[test]
-  fn the_checkout_folder_is_used_when_it_exists_or_when_it_need_not() -> TestResult {
-    let res = tempfile::tempdir()?;
-    let checkout = || Ok(Some(res.path().to_owned()));
+    let workspace = || Ok(Some(res.path().to_owned()));
     let folder = res.path().join("parity/some-set");
 
-    let missing = locate(REFERENCES, "some-set", true, None, checkout);
+    let missing = locate(REFERENCES, "some-set", true, None, workspace);
     assert!(
       matches!(&missing, Err(IngestError::NoDefault { what: "reference digest", var: PARITY_ENV, tried: Some(dir) }) if *dir == folder),
       "{missing:?}"
     );
-    assert_eq!(locate(REFERENCES, "some-set", false, None, checkout)?, folder);
+    assert_eq!(locate(REFERENCES, "some-set", false, None, workspace)?, folder);
 
     std::fs::create_dir_all(&folder)?;
-    assert_eq!(locate(REFERENCES, "some-set", true, None, checkout)?, folder);
+    assert_eq!(locate(REFERENCES, "some-set", true, None, workspace)?, folder);
     Ok(())
   }
 
   #[test]
-  fn a_file_where_the_checkout_folder_should_be_is_not_a_source_folder() -> TestResult {
+  fn a_file_where_the_workspace_folder_should_be_is_not_a_source_folder() -> TestResult {
     let res = tempfile::tempdir()?;
     std::fs::create_dir_all(res.path().join("data"))?;
     std::fs::write(res.path().join("data/some-set"), b"not a folder")?;
@@ -270,7 +260,7 @@ mod tests {
   }
 
   #[test]
-  fn outside_a_checkout_with_the_variable_unset_the_error_names_the_variable_and_no_folder() {
+  fn outside_a_workspace_with_the_variable_unset_the_error_names_the_variable_and_no_folder() {
     for exists in [true, false] {
       let outside = locate(SOURCES, "some-set", exists, None, || Ok(None));
       assert!(
@@ -290,7 +280,7 @@ mod tests {
   #[test]
   fn each_public_finder_names_its_own_variable_folder_and_existence_rule() {
     // What the finders return depends on the variables; with either set, `locate`'s own tests above cover the case.
-    if env::var_os(DATA_ENV).is_some_and(|v| !v.is_empty()) || env::var_os(PARITY_ENV).is_some_and(|v| !v.is_empty()) {
+    if the_store::env_var(DATA_ENV).is_some() || the_store::env_var(PARITY_ENV).is_some() {
       return;
     }
     let id = "no-such-dataset-anywhere";
@@ -312,7 +302,7 @@ mod tests {
       }
     }
 
-    // A fetch target need not exist yet: inside a checkout it is named, outside one the error says what to set.
+    // A fetch target need not exist yet: inside a workspace it is named, outside one the error says what to set.
     match source_dir(id) {
       Ok(dir) => assert!(dir.ends_with(Path::new(DATA_DIR).join(id)) && !dir.exists(), "{dir:?}"),
       Err(IngestError::NoDefault {
@@ -325,7 +315,7 @@ mod tests {
   }
 
   #[test]
-  fn a_failure_to_find_the_checkout_is_the_store_error() {
+  fn a_failure_to_find_the_workspace_is_the_store_error() {
     let failed = locate(SOURCES, "some-set", true, None, unreachable_res);
     assert!(matches!(failed, Err(IngestError::Store(_))), "{failed:?}");
   }

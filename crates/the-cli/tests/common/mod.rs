@@ -4,8 +4,11 @@
 #![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use the::dotenv::NO_DOTENV_ENV;
+use the::store::WORKSPACE_MARKER;
 
 /// Every environment variable `the` reads a default from; removed so a developer's shell cannot change a test.
 const ISOLATED_ENV: [&str; 6] = [
@@ -23,7 +26,7 @@ const ISOLATED_ENV: [&str; 6] = [
 ///
 /// An I/O error if the binary cannot be started.
 pub fn the_with(store: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
-  let mut command = Command::new(env!("CARGO_BIN_EXE_the"));
+  let mut command = binary();
   command
     .arg("--store")
     .arg(store)
@@ -46,6 +49,31 @@ pub fn the_with(store: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> std::io:
 /// An I/O error if the binary cannot be started.
 pub fn the(store: &Path, args: &[&str]) -> std::io::Result<Output> {
   the_with(store, args, &[])
+}
+
+/// The `the` binary, with the workspace's `.env` turned off.
+///
+/// The binary is built inside this workspace, so without the switch it would read the developer's `.env`.
+pub fn binary() -> Command {
+  let mut command = Command::new(env!("CARGO_BIN_EXE_the"));
+  command.env(NO_DOTENV_ENV, "1");
+  command
+}
+
+// Assumes the system temporary directory is not inside a thought-embeddings workspace.
+/// A scratch thought-embeddings workspace (just its marker file), and its canonical root.
+///
+/// # Errors
+///
+/// An I/O error if the folder or the marker cannot be written.
+pub fn scratch_workspace() -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+  let dir = tempfile::tempdir()?;
+  let root = dir.path().canonicalize()?;
+  let marker = root.join(WORKSPACE_MARKER);
+  std::fs::create_dir_all(marker.parent().unwrap_or(&root))?;
+  std::fs::write(&marker, "")?;
+
+  Ok((dir, root))
 }
 
 /// A stream's bytes as text, invalid UTF-8 replaced.

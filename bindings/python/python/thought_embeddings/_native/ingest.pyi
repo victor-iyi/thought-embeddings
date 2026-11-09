@@ -64,7 +64,7 @@ def build(
         store (Store): The store to build into.
         dataset (str): The dataset id, such as `'zuco1'`.
         source (str | PathLike[str] | None): The dataset's folder. Defaults to `<id>` under an absolute `$THE_DATA`,
-            else under `res/data` in the thought-embeddings checkout.
+            else under `res/data` in the thought-embeddings workspace.
         jobs (SupportsIndex | None): Units run at once (default: the available cores, fewer on a small-memory machine);
             0 counts as 1.
         fetch (bool): Download whatever the source folder lacks first, as `fetch` does.
@@ -96,7 +96,7 @@ def fetch(
         store (Store): The store whose source-fingerprint cache records each download.
         dataset (str): The dataset id, such as `'zuco1'`.
         source (str | PathLike[str] | None): Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`, else
-            under `res/data` in the thought-embeddings checkout.
+            under `res/data` in the thought-embeddings workspace.
         jobs (SupportsIndex | None): Downloads at once (at most 6; default: the available cores, fewer on a small-memory
             machine); 0 counts as 1.
 
@@ -187,7 +187,7 @@ def verify(
         store (Store): The store holding the built dataset.
         dataset (str): The dataset id, such as `'zuco1'`.
         references (str | PathLike[str] | None): The reference-digest folder. Defaults to `<id>` under an absolute
-            `$THE_PARITY`, else under `res/parity` in the thought-embeddings checkout.
+            `$THE_PARITY`, else under `res/parity` in the thought-embeddings workspace.
         jobs (SupportsIndex | None): Units digested at once (default: the available cores, fewer on a small-memory
             machine); 0 counts as 1.
 

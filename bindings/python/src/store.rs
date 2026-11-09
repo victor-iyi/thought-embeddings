@@ -149,7 +149,7 @@ impl PyStore {
   ///
   /// Args:
   ///     root: The store directory. Without one it opens the store `the` would: `$THE_STORE` (absolute), else
-  ///         `res/store` in the checkout enclosing the working directory or this package; elsewhere one is required.
+  ///         `res/store` in the workspace enclosing the working directory or this package; elsewhere one is required.
   ///     remote: An existing directory used as the remote tier (a mount, say): artifacts missing locally are fetched
   ///         from it, never redone.
   ///
@@ -164,7 +164,7 @@ impl PyStore {
     let root = match root {
       Some(root) => root,
       None => {
-        crate::anchor_checkout();
+        crate::anchor_workspace();
         the::store::default_root()
       }
       .map_err(to_py)?,

@@ -26,7 +26,7 @@ def build(
         store (Store): The store to build into.
         dataset_id (str): The dataset id, such as `'zuco1'`; `the datasets` lists those with an adapter.
         source (str | PathLike[str] | None): The dataset's folder. Defaults to `<id>` in an absolute `$THE_DATA`,
-            else `res/data/<id>` in the thought-embeddings checkout.
+            else `res/data/<id>` in the thought-embeddings workspace.
         jobs (int | None): Units run at once; defaults to the available cores, fewer on a small-memory machine.
         fetch (bool): Download whatever the source folder lacks first (see `fetch`).
 

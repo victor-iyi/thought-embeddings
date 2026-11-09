@@ -11,7 +11,7 @@
 //!   the NumPy readers index by.
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
-//! The root holds `crates`, `init_logging` and `__version__`.
+//! The root holds `crates`, `init_logging`, `__version__` and the private `_dotenv_values`.
 //!
 //! Every function is a thin wrapper over a library crate, so the Python API and the `the` command line never diverge.
 //! Calls that touch the disk release the interpreter (`Python::detach`), so other Python threads keep running, and the
@@ -126,15 +126,37 @@ macro_rules! names {
   }};
 }
 
+/// Reads the workspace's `.env` file without changing the environment; the package applies it at import.
+///
+/// The file sits at the root of the thought-embeddings workspace the package was built from (or the one enclosing the
+/// current directory). A non-empty `THE_NO_DOTENV` turns it off.
+///
+/// Returns:
+///     Each `(name, value)` pair in file order; empty when there is no file or it is turned off.
+///
+/// Raises:
+///     OSError: If the file exists but cannot be read, or a line is not `NAME=value`.
+///
+/// Example:
+///     >>> from thought_embeddings import _native
+///     >>> all(isinstance(name, str) for name, _ in _native._dotenv_values())
+///     True
+#[pyfunction(name = "_dotenv_values")]
+fn dotenv_values() -> PyResult<Vec<(String, String)>> {
+  anchor_workspace();
+
+  the::dotenv::values().map_err(|error| pyo3::exceptions::PyOSError::new_err(error.to_string()))
+}
+
 // Declared after `names!`, which its constants use.
 mod zuco;
 
-// Python's executable is the interpreter, which may resolve outside the checkout (a uv or Homebrew Python), so the
-// current directory and the executable alone would miss the checkout's `res/` when Python starts elsewhere. Called at
+// Python's executable is the interpreter, which may resolve outside the workspace (a uv or Homebrew Python), so the
+// current directory and the executable alone would miss the workspace's `res/` when Python starts elsewhere. Called at
 // each default-path lookup rather than in a module init, which would hide the module's exports from `the-stub-gen`.
-/// Registers this crate's folder, inside the checkout the package was built from, as where the default store, data
-/// and parity folders are searched from; idempotent.
-pub(crate) fn anchor_checkout() {
+/// Registers this crate's folder, inside the workspace the package was built from, as where the default store, data and
+/// parity folders are searched from; idempotent.
+pub(crate) fn anchor_workspace() {
   the::store::anchor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
 }
 
@@ -149,7 +171,7 @@ mod _native {
   #[pymodule_export]
   use super::logging::init_logging;
   #[pymodule_export]
-  use super::{CrateStatus, crates};
+  use super::{CrateStatus, crates, dotenv_values};
 
   /// The package version.
   #[expect(non_upper_case_globals, reason = "Python's name for a module's version")]

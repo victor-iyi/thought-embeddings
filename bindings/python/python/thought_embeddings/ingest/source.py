@@ -300,7 +300,7 @@ def fetch(
         store (Store): The store whose source-fingerprint cache records each download.
         dataset_id (str): The dataset id, such as `'zuco1'`.
         source_dir (str | PathLike[str] | None): Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`,
-            else under `res/data` in the thought-embeddings checkout.
+            else under `res/data` in the thought-embeddings workspace.
         jobs (int | None): Downloads at once (at most 6); defaults to the available cores.
 
     Returns:
@@ -342,7 +342,7 @@ def verify(
         store (Store): The store holding the built dataset.
         dataset_id (str): The dataset id, such as `'zuco1'`.
         references (str | PathLike[str] | None): The reference-digest folder. Defaults to `<id>` under an absolute
-            `$THE_PARITY`, else under `res/parity` in the thought-embeddings checkout.
+            `$THE_PARITY`, else under `res/parity` in the thought-embeddings workspace.
         jobs (int | None): Units digested at once; defaults to the available cores.
         allow_missing (bool): Accept a folder without a reference for some units (the dataset then stays unverified).
 

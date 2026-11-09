@@ -49,8 +49,9 @@ def test_every_name_in_every_all_exists() -> None:
 
 def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
     """`from thought_embeddings import ...` reaches every root export of the extension and every store export."""
-    # `zuco` is read through `thought_embeddings.data.zuco`, not re-exported at the top.
-    assert set(extension.__all__) - {'zuco'} <= set(thought_embeddings.__all__)
+    # `zuco` is read through `thought_embeddings.data.zuco`, not re-exported at the top; `_dotenv_values` is applied at
+    # import, not exported.
+    assert set(extension.__all__) - {'zuco', '_dotenv_values'} <= set(thought_embeddings.__all__)
     assert set(thought_embeddings.store.__all__) <= set(thought_embeddings.__all__)
     assert thought_embeddings.Store is thought_embeddings.store.Store is extension.store.Store
     assert thought_embeddings.StoreError is thought_embeddings.store.StoreError

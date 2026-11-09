@@ -38,9 +38,9 @@ fn main() -> anyhow::Result<()> {
 
   if first == "--synthetic" {
     let sentences: u32 = args.next().as_deref().unwrap_or("50").parse().context("sentences")?;
-    // Scratch under the checkout's `res/`, beside the store's own, so nothing this crate writes leaves `res/`.
-    let scratch = the_store::checkout_res()?
-      .context("run inside the thought-embeddings checkout, whose res/tmp holds the scratch file")?
+    // Scratch under the workspace's `res/`, beside the store's own, so nothing this crate writes leaves `res/`.
+    let scratch = the_store::workspace_res()?
+      .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch file")?
       .join("tmp");
     std::fs::create_dir_all(&scratch)?;
     let dir = tempfile::tempdir_in(&scratch)?;

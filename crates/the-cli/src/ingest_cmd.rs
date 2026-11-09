@@ -11,7 +11,7 @@
 //! - `verify` compares every unit's native digest with an independent reader's and records the result.
 //!
 //! A folder not given on the command line comes from the environment (`THE_DATA`, `THE_PARITY`, both absolute), else
-//! from the checkout's `res/`. A run stopped by an interrupt keeps every finished unit and exits with
+//! from the workspace's `res/`. A run stopped by an interrupt keeps every finished unit and exits with
 //! [`INTERRUPTED`]; a rerun does only the rest.
 //!
 //! ```sh
@@ -224,7 +224,7 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
   }
 }
 
-// A folder given on the command line wins; otherwise the environment variable, then the checkout's `res/`.
+// A folder given on the command line wins; otherwise the environment variable, then the workspace's `res/`.
 /// The folder `given` on the command line, else the one `default` derives for `dataset`.
 ///
 /// # Arguments

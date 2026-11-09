@@ -1,39 +1,49 @@
-//! `the` opens the same store wherever it is run from.
+//! `the` opens the same store wherever it is run from, and reads the workspace's `.env` only for what the shell left unset.
 
-use std::path::Path;
+mod common;
+
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use the::store::{STORE_ENV, WORKSPACE_MARKER};
+use common::{binary, scratch_workspace};
+use the::dotenv::{DOTENV_FILE, NO_DOTENV_ENV};
+use the::store::STORE_ENV;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn store_root(cwd: &Path) -> Result<String, Box<dyn std::error::Error>> {
-  let output = Command::new(env!("CARGO_BIN_EXE_the"))
+/// The store root `the --json store status` reports, run in `cwd` with `env` set on top of a cleaned environment.
+fn store_root(mut command: Command, cwd: &Path, env: &[(&str, &Path)]) -> Result<PathBuf, Box<dyn std::error::Error>> {
+  command
     .args(["--json", "store", "status"])
     .current_dir(cwd)
     .env_remove(STORE_ENV)
-    .env_remove("THE_STORE_REMOTE")
-    .output()?;
+    .env_remove("THE_STORE_REMOTE");
+  for (var, value) in env {
+    command.env(var, value);
+  }
+  let output = command.output()?;
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
   let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
 
-  Ok(status["root"].as_str().ok_or("status has a root")?.to_owned())
+  Ok(PathBuf::from(status["root"].as_str().ok_or("status has a root")?))
 }
 
-// Assumes the system temporary directory is not inside a thought-embeddings checkout.
+/// The binary with the workspace's `.env` left on, as a user runs it.
+fn with_dotenv() -> Command {
+  let mut command = binary();
+  command.env_remove(NO_DOTENV_ENV);
+  command
+}
+
 #[test]
-fn every_subdirectory_of_a_checkout_shares_one_store() -> TestResult {
-  let checkout = tempfile::tempdir()?;
-  let checkout = checkout.path().canonicalize()?;
-  let marker = checkout.join(WORKSPACE_MARKER);
-  std::fs::create_dir_all(marker.parent().ok_or("marker has a parent")?)?;
-  std::fs::write(&marker, "")?;
-  let nested = checkout.join("crates").join("the-cli");
+fn every_subdirectory_of_a_workspace_shares_one_store() -> TestResult {
+  let (_dir, workspace) = scratch_workspace()?;
+  let nested = workspace.join("crates").join("the-cli");
   std::fs::create_dir_all(&nested)?;
 
-  let expected = checkout.join("res").join("store");
-  assert_eq!(Path::new(&store_root(&checkout)?), expected);
-  assert_eq!(Path::new(&store_root(&nested)?), expected);
+  let expected = workspace.join("res").join("store");
+  assert_eq!(store_root(binary(), &workspace, &[])?, expected);
+  assert_eq!(store_root(binary(), &nested, &[])?, expected);
   assert!(
     !nested.join("res").exists(),
     "no stray store beside the working directory"
@@ -42,9 +52,101 @@ fn every_subdirectory_of_a_checkout_shares_one_store() -> TestResult {
 }
 
 #[test]
+fn the_workspace_env_file_fills_an_unset_or_empty_variable_and_a_set_one_wins() -> TestResult {
+  let (_dir, workspace) = scratch_workspace()?;
+  let nested = workspace.join("crates").join("the-cli");
+  std::fs::create_dir_all(&nested)?;
+  let from_file = workspace.join("elsewhere").join("store");
+  std::fs::write(
+    workspace.join(DOTENV_FILE),
+    format!("# the store, outside res/\n{STORE_ENV}=\"{}\"\n", from_file.display()),
+  )?;
+
+  assert_eq!(
+    store_root(with_dotenv(), &nested, &[])?,
+    from_file,
+    "read from any subdirectory"
+  );
+  assert_eq!(
+    store_root(with_dotenv(), &nested, &[(STORE_ENV, Path::new(""))])?,
+    from_file,
+    "an empty variable counts as unset"
+  );
+  let from_shell = workspace.join("shell").join("store");
+  assert_eq!(
+    store_root(with_dotenv(), &nested, &[(STORE_ENV, &from_shell)])?,
+    from_shell,
+    "the shell's value wins"
+  );
+  assert_eq!(
+    store_root(binary(), &nested, &[])?,
+    workspace.join("res").join("store"),
+    "switched off, the default res/store applies"
+  );
+  Ok(())
+}
+
+#[test]
+fn a_malformed_env_file_stops_the_run_and_names_the_file() -> TestResult {
+  let (_dir, workspace) = scratch_workspace()?;
+  std::fs::write(workspace.join(DOTENV_FILE), "not a pair\n")?;
+
+  let output = with_dotenv()
+    .args(["--color", "never", "store", "status"])
+    .current_dir(&workspace)
+    .output()?;
+
+  assert!(!output.status.success());
+  assert!(String::from_utf8_lossy(&output.stderr).contains(DOTENV_FILE));
+  Ok(())
+}
+
+/// The remote tier `the --json store status` reports, run in `workspace` with `args` before the subcommand.
+fn remote_of(command: &mut Command, workspace: &Path, args: &[&Path]) -> Result<String, Box<dyn std::error::Error>> {
+  command
+    .arg("--json")
+    .current_dir(workspace)
+    .env_remove("THE_STORE_REMOTE");
+  for arg in args {
+    command.arg(arg);
+  }
+  let output = command.args(["store", "status"]).output()?;
+  assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+  let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+
+  Ok(status["remote"].as_str().unwrap_or("none").to_owned())
+}
+
+#[test]
+fn the_env_file_names_the_remote_tier_unless_the_flag_does() -> TestResult {
+  let (_dir, workspace) = scratch_workspace()?;
+  let from_file = workspace.join("drive");
+  let from_flag = workspace.join("flag");
+  std::fs::create_dir_all(&from_file)?;
+  std::fs::create_dir_all(&from_flag)?;
+  std::fs::write(
+    workspace.join(DOTENV_FILE),
+    format!("THE_STORE_REMOTE=\"{}\"\n", from_file.display()),
+  )?;
+
+  let reported = remote_of(&mut with_dotenv(), &workspace, &[])?;
+  assert!(reported.ends_with(&*from_file.to_string_lossy()), "{reported}");
+
+  let flag = remote_of(&mut with_dotenv(), &workspace, &[Path::new("--remote"), &from_flag])?;
+  assert!(flag.ends_with(&*from_flag.to_string_lossy()), "--remote wins: {flag}");
+
+  assert_eq!(
+    remote_of(&mut binary(), &workspace, &[])?,
+    "none",
+    "switched off, no tier"
+  );
+  Ok(())
+}
+
+#[test]
 fn a_relative_the_store_is_refused() -> TestResult {
   let cwd = tempfile::tempdir()?;
-  let output = Command::new(env!("CARGO_BIN_EXE_the"))
+  let output = binary()
     .args(["store", "status"])
     .current_dir(cwd.path())
     .env(STORE_ENV, "relative/store")
@@ -61,7 +163,7 @@ fn a_relative_the_store_is_refused() -> TestResult {
 
 #[test]
 fn help_lists_the_global_logging_flags() -> TestResult {
-  let output = Command::new(env!("CARGO_BIN_EXE_the")).arg("--help").output()?;
+  let output = binary().arg("--help").output()?;
   let help = String::from_utf8(output.stdout)?;
 
   assert!(output.status.success());
@@ -85,7 +187,7 @@ fn log_json_writes_events_where_it_is_told_from_any_directory() -> TestResult {
   let cwd = dir.path().join("elsewhere");
   std::fs::create_dir_all(&cwd)?;
   let log = dir.path().join("logs").join("run.jsonl");
-  let output = Command::new(env!("CARGO_BIN_EXE_the"))
+  let output = binary()
     // No `-v`: the file records the workspace's debug events whatever the console's level.
     .args(["--color", "never", "--json", "--store"])
     .arg(dir.path().join("store"))
@@ -124,7 +226,7 @@ fn a_relative_or_missing_remote_is_refused() -> TestResult {
     std::path::PathBuf::from("relative/remote"),
     dir.path().join("not-mounted"),
   ] {
-    let output = Command::new(env!("CARGO_BIN_EXE_the"))
+    let output = binary()
       .args(["--color", "never", "--store"])
       .arg(dir.path().join("store"))
       .arg("--remote")

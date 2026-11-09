@@ -1,6 +1,6 @@
 # Performance
 
-Where the time and memory go when ingesting. Every number on this page was printed by a program in the checkout, run
+Where the time and memory go when ingesting. Every number on this page was printed by a program in the repository, run
 as shown, in a release build (`cargo build --release`, the workspace profile: thin LTO, `codegen-units = 1`) on an
 Apple M5 with 10 cores and 24 GiB (`sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize`), one run each, on the
 real files under `res/data`. Rerun the command to check a number on your machine; times vary by machine and run.

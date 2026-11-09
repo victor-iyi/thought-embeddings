@@ -16,7 +16,7 @@ Run it inside the Python `zte` environment, so the measured code is the code tha
         --mat ../zte/res/data/zuco_extracted/<...>/resultsZAB_SR.mat --out res/baseline/python_m5.json
 
 The Python repository is found from `--zte-root`, else `$THE_ZTE_ROOT`, else a `zte` directory beside this
-checkout, so the command works from any folder on any machine that keeps that layout.
+repository, so the command works from any folder on any machine that keeps that layout.
 
 Example:
     >>> lengths = synthetic_lengths(4, seed=0)
@@ -24,7 +24,7 @@ Example:
     (4, True)
 """
 
-# This script runs inside the Python `zte` environment, not this checkout's: there `zte` is the Python repository
+# This script runs inside the Python `zte` environment, not this repository's: there `zte` is the Python repository
 # (not this repo's Rust-backed package) and `torch` is installed, so neither resolves here.
 # pyright: reportMissingImports=false
 
@@ -51,8 +51,8 @@ type Probe = Literal['ingest', 'frontend', 'all']
 ZTE_ROOT_ENV: Final[str] = 'THE_ZTE_ROOT'
 """The environment variable naming the Python `zte` repository."""
 
-CHECKOUT: Final[Path] = Path(__file__).resolve().parents[2]
-"""The thought-embeddings checkout holding this script."""
+PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
+"""The thought-embeddings workspace holding this script."""
 
 FLAGSHIP_CONFIG: Final[Path] = Path('experiments/flagship/zte_raw_aligned.yaml')
 """The flagship experiment's configuration, relative to the `zte` repository."""
@@ -135,7 +135,7 @@ def default_zte_root() -> Path:
     """Locates the Python `zte` repository without assuming a home-directory layout.
 
     Returns:
-        Path: `$THE_ZTE_ROOT` when set, else `zte` beside this checkout.
+        Path: `$THE_ZTE_ROOT` when set, else `zte` beside this repository.
 
     Example:
         >>> default_zte_root().name  # with $THE_ZTE_ROOT unset  # doctest: +SKIP
@@ -144,23 +144,23 @@ def default_zte_root() -> Path:
     if value := os.environ.get(ZTE_ROOT_ENV):
         return Path(value).expanduser()
 
-    return CHECKOUT.parent / 'zte'
+    return PROJECT_ROOT.parent / 'zte'
 
 
 def default_out(probe: Probe) -> Path:
-    """Names the report file under this checkout's `res/`, where every thought-embeddings artifact lives.
+    """Names the report file under this workspace's `res/`, where every thought-embeddings artifact lives.
 
     Args:
         probe (Probe): The probe that was run.
 
     Returns:
-        Path: `res/baseline/python-<probe>-<system>-<arch>.json` in the checkout holding this script.
+        Path: `res/baseline/python-<probe>-<system>-<arch>.json` in the workspace holding this script.
 
     Example:
-        >>> default_out('ingest').relative_to(CHECKOUT).parts[:2]
+        >>> default_out('ingest').relative_to(PROJECT_ROOT).parts[:2]
         ('res', 'baseline')
     """
-    return CHECKOUT / 'res' / 'baseline' / f'python-{probe}-{platform.system().lower()}-{platform.machine()}.json'
+    return PROJECT_ROOT / 'res' / 'baseline' / f'python-{probe}-{platform.system().lower()}-{platform.machine()}.json'
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -185,7 +185,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         '--zte-root',
         type=Path,
         default=None,
-        help=f'The Python zte repository (default: ${ZTE_ROOT_ENV}, else zte beside this checkout).',
+        help=f'The Python zte repository (default: ${ZTE_ROOT_ENV}, else zte beside this repository).',
     )
     parser.add_argument('--config', type=Path, default=None, help='Experiment YAML (default: the flagship).')
     parser.add_argument('--mat', type=Path, default=None, help='One results*.mat file for the ingest probe.')
@@ -199,7 +199,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         '--out',
         type=Path,
         default=None,
-        help='Write the JSON report here (default: res/baseline/python-<probe>-<system>-<arch>.json in this checkout).',
+        help='Write the JSON report here (default: res/baseline/python-<probe>-<system>-<arch>.json in this workspace).',
     )
     args = parser.parse_args(argv)
     args.zte_root = (args.zte_root or default_zte_root()).expanduser()

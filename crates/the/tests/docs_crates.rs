@@ -46,7 +46,7 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
   Ok(lines[2..].iter().map(|line| (*line).to_owned()).collect())
 }
 
-/// The READMEs that carry the table, relative to the checkout root.
+/// The READMEs that carry the table, relative to the workspace root.
 const READMES: [&str; 2] = ["README.md", "docs/README.md"];
 
 #[test]

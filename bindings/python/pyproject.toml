@@ -92,7 +92,7 @@ features = ['pyo3/extension-module']
 testpaths = ['tests']
 
 # Google-style docstrings whose `Args:` and `Returns:` types match the signature, for every Python file in the
-# checkout (scripts/check.sh runs it over this package and `tools/`). `Raises:` is not checked: most errors come
+# repository (scripts/check.sh runs it over this package and `tools/`). `Raises:` is not checked: most errors come
 # from the native module, which a body-only check cannot see.
 [tool.pydoclint]
 style = 'google'

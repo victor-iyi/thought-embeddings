@@ -4,18 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo '==> portability'
-# The checkout must work from any folder on any machine, so no file it holds may name one user's home directory.
+# The repository must work from any folder on any machine, so no file it holds may name one user's home directory.
 # Covers macOS, Linux, root and Windows homes, and `~/` (one user's layout, even when relative to their home).
 home_paths='((/Users|/home)/[A-Za-z0-9._-]+/|/root/|[A-Za-z]:\\Users\\|~/)'
 if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
   echo 'skipped: not a git checkout'
 # `--no-pager`: in a terminal git would page the (usually empty) result and wait for a key.
 elif git --no-pager grep --untracked -nIE "$home_paths" -- ':!*.lock' ':!scripts/check.sh'; then
-  echo 'home paths above: derive them (checkout root, $HOME, an environment variable) instead' >&2
+  echo 'home paths above: derive them (the workspace root, $HOME, an environment variable) instead' >&2
   exit 1
 fi
 
-# A venv is not relocatable: its console scripts keep the folder it was built in, so after the checkout moves they fail
+# A venv is not relocatable: its console scripts keep the folder it was built in, so after the repository moves they fail
 # to spawn. Sync the venv in the current folder, rebuilding it when its scripts name another one.
 sync_venv() {
   local shebang
@@ -72,7 +72,7 @@ run_example the-data zuco1_l2
 run_example the-data zuco_parity
 run_example the pipeline
 # zuco_fixture regenerates the Python tests' committed fixture, which must come out byte for byte.
-# Scratch stays under res/ (git-ignored), as everything the checkout makes does.
+# Scratch stays under res/ (git-ignored), as everything thought-embeddings makes does.
 mkdir -p res/tmp
 fixture_out="$(mktemp -d res/tmp/fixture.XXXXXX)"
 trap 'rm -rf "$fixture_out"' EXIT
@@ -97,7 +97,7 @@ if [[ "${1:-}" == '--rust-only' ]]; then
 fi
 
 # pyright below resolves the parity oracle's imports (scipy, blake3) from its own venv (pyrightconfig.json), so that
-# venv must exist first; on a fresh checkout (CI) it would not until the parity step.
+# venv must exist first; on a fresh clone (CI) it would not until the parity step.
 echo '==> parity oracle venv'
 (cd tools/parity && sync_venv)
 
@@ -113,7 +113,7 @@ echo '==> python package (build, stubs, ruff, pytest)'
   uv run pydoclint --quiet . ../../tools
   # The editor's view: Pylance and pyright report nothing, for this package and tools/ (pyrightconfig.json).
   uv run pyright -p ../../pyrightconfig.json
-  # `python -m` avoids console-script shebangs: they keep the path a venv was built at, so a moved checkout breaks them.
+  # `python -m` avoids console-script shebangs: they keep the path a venv was built at, so a moved repository breaks them.
   uv run python -m pytest -q
 )
 

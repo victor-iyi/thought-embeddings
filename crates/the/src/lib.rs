@@ -4,7 +4,7 @@
 //! lists where every crate stands against the implementation plan. The `the` binary and the Python package both
 //! read the list from here, so adding a crate means adding it once.
 //!
-//! [`telemetry`] installs the one `tracing` subscriber every host shares.
+//! [`telemetry`] installs the one `tracing` subscriber every host shares; [`dotenv`] reads the workspace's `.env`.
 //!
 //! | Module | Crate | What it holds |
 //! |---|---|---|
@@ -36,6 +36,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod dotenv;
 pub mod telemetry;
 
 pub use the_store::CrateStatus;

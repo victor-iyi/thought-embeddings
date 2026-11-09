@@ -238,7 +238,7 @@ def test_out_defaults_to_an_absolute_the_parity_and_refuses_a_relative_one(
         parse_arguments(['a.mat'])
 
 
-def test_out_defaults_to_res_parity_in_the_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_out_defaults_to_res_parity_in_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     """With nothing named, the default is `res/parity/zuco1` beside `experiments/catalog.toml` above the tool."""
     monkeypatch.delenv('THE_PARITY', raising=False)
     out = parse_arguments(['a.mat']).out
@@ -489,8 +489,8 @@ def test_cli_redigests_when_the_sidecar_is_missing_or_unreadable(fixture: Path, 
         assert json.loads(sidecar.read_text())['source_blake3'] == source_record(fixture)['source_blake3']
 
 
-def test_without_out_the_parity_or_a_checkout_the_cli_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With no `--out`, no `$THE_PARITY` and no checkout above the tool, there is nowhere to write: an error, not a guess."""
+def test_without_out_the_parity_or_a_workspace_the_cli_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no `--out`, no `$THE_PARITY` and no workspace above the tool, there is nowhere to write: an error, not a guess."""
     monkeypatch.delenv('THE_PARITY', raising=False)
     monkeypatch.setattr('parity.__main__.WORKSPACE_MARKER', 'no/such/marker.toml')
 

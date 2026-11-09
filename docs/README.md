@@ -3,7 +3,7 @@
 Each page explains one part of the system as it is built today. A page cites the code it describes (`file:line`) and
 the command behind every number. The plan for what is not built yet lives in the design document ([DESIGN.md](DESIGN.md)
 points to it). Decisions made after that document are in [REVIEW_LEDGER.md](REVIEW_LEDGER.md). Both of those files are
-local to the owner's checkout and not tracked by git, so the two links work only there.
+local to the owner's clone and not tracked by git, so the two links work only there.
 
 ## Where to start
 

@@ -51,6 +51,7 @@
 
 mod blob;
 mod cancel;
+mod environment;
 mod error;
 mod finite;
 mod hashing;
@@ -70,9 +71,10 @@ mod tier;
 
 pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
 pub use cancel::Cancel;
+pub use environment::{env_var, set_env_defaults};
 pub use error::{BoxError, StoreError};
 pub use key::{Key, Recipe};
-pub use location::{STORE_ENV, WORKSPACE_MARKER, anchor, checkout_res, default_root, find_workspace};
+pub use location::{STORE_ENV, WORKSPACE_MARKER, anchor, default_root, find_workspace, workspace_res};
 pub use manifest::{Determinism, FileEntry, Manifest};
 pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyWriter};
 pub use producer::{LOCK_HASH, Producer, closure};

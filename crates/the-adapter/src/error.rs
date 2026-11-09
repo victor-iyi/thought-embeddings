@@ -85,14 +85,14 @@ pub enum IngestError {
     /// Its value.
     path: PathBuf,
   },
-  /// No folder was given, its environment variable is unset, and the checkout's `res/` has none.
-  #[error("no {what} folder: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a thought-embeddings checkout".to_owned(), |path| path.display().to_string()))]
+  /// No folder was given, its environment variable is unset, and the workspace's `res/` has none.
+  #[error("no {what} folder: pass one, set {var}, or put it at {}", tried.as_ref().map_or_else(|| "res/ in a thought-embeddings workspace".to_owned(), |path| path.display().to_string()))]
   NoDefault {
     /// What was looked for.
     what: &'static str,
     /// The environment variable that names it.
     var: &'static str,
-    /// The checkout folder tried, if a checkout was found.
+    /// The folder tried under the workspace's `res/`, if a workspace root was found.
     tried: Option<PathBuf>,
   },
   /// No source index of the dataset is pinned yet.
@@ -156,7 +156,7 @@ pub enum IngestError {
     /// The ids that are implemented.
     implemented: &'static [&'static str],
   },
-  /// A vendored resource (a montage table, say) does not parse: a bug in the checkout, not in the data.
+  /// A vendored resource (a montage table, say) does not parse: a bug in the code, not in the data.
   #[error("vendored {what} is malformed: {reason}")]
   Vendored {
     /// The resource.

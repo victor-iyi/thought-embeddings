@@ -11,7 +11,7 @@ from . import ir as ir
 from . import store as store
 from . import zuco as zuco
 
-__all__ = ['__version__', 'CrateStatus', 'crates', 'init_logging', 'ingest', 'ir', 'store', 'zuco']
+__all__ = ['__version__', 'CrateStatus', '_dotenv_values', 'crates', 'init_logging', 'ingest', 'ir', 'store', 'zuco']
 
 __version__: Final[str]
 """The package version."""
@@ -47,6 +47,24 @@ class CrateStatus:
     @property
     def summary(self, /) -> str:
         """One line on what the crate does."""
+
+def _dotenv_values() -> list[tuple[str, str]]:
+    """Reads the workspace's `.env` file without changing the environment; the package applies it at import.
+
+    The file sits at the root of the thought-embeddings workspace the package was built from (or the one enclosing the
+    current directory). A non-empty `THE_NO_DOTENV` turns it off.
+
+    Returns:
+        list[tuple[str, str]]: Each `(name, value)` pair in file order; empty when there is no file or it is turned off.
+
+    Raises:
+        OSError: If the file exists but cannot be read, or a line is not `NAME=value`.
+
+    Example:
+        >>> from thought_embeddings import _native
+        >>> all(isinstance(name, str) for name, _ in _native._dotenv_values())
+        True
+    """
 
 def crates() -> list[CrateStatus]:
     """Lists where every crate stands against the implementation plan.

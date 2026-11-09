@@ -201,7 +201,7 @@ quarantines an artifact. An I/O error is returned as it is (`store.rs:1067-1069`
 dataset index as the example artifact:
 
 ```text
-res/store/                        the default root: $THE_STORE, else res/store in the enclosing checkout
+res/store/                        the default root: $THE_STORE, else res/store in the enclosing workspace
   objects/
     5d/                           shard: the key's first two hex digits (key.rs:92-97)
       5d32da198dc0...5eb0/        one artifact (here the pin dataset.zuco1, kind ir.dataset)
@@ -217,8 +217,8 @@ res/store/                        the default root: $THE_STORE, else res/store i
   sources/<id>.json               source fingerprints, local only: id = BLAKE3 of the canonical path (sources.rs:37-39)
 ```
 
-The root is chosen by `default_root` (`location.rs:43-91`): an absolute `$THE_STORE`, else `res/store` in the checkout
-enclosing the working directory, the executable or the registered anchor. Outside a checkout there is no fallback.
+The root is chosen by `default_root` (`location.rs:43-91`): an absolute `$THE_STORE`, else `res/store` in the workspace
+enclosing the working directory, the executable or the registered anchor. Outside a workspace there is no fallback.
 Paths inside manifests are relative to the artifact, so a store copies between machines.
 
 **Pins and GC.** `gc` keeps everything reachable from a pin through artifact-key inputs. By default it only reports.
@@ -242,7 +242,7 @@ flowchart LR
   is a directory laid out like a store (`objects/<2 hex>/<key>/`, `tmp/`). Its root must be absolute and must already
   exist, so an unmounted Drive path is never silently created on local disk (`tier.rs:104-146`).
 - Nothing fetched is trusted. A torn or partial remote copy fails verification and counts as a miss (`store.rs:550-568`).
-- The CLI attaches a tier with `--remote DIR` or `$THE_STORE_REMOTE` (`crates/the-cli/src/main.rs:61`). Python passes
+- The CLI attaches a tier with `--remote DIR` or `$THE_STORE_REMOTE`, read from the shell or `.env` (`crates/the-cli/src/main.rs:51-53`, `:64-67`). Python passes
   `remote` explicitly.
 - `sources/`, `stamps/` and `locks/` are machine-local and never published.
 
@@ -264,7 +264,7 @@ flowchart LR
 | `BLOB_LEVEL` | 3 | zstd level of every blob; part of a blob's bytes, so of its hash | `blob.rs:41` |
 | `FILE_BUFFER` | 1 MiB | blob writer buffer | `blob.rs:44` |
 | `STORE_ENV` | `THE_STORE` | the store root override | `location.rs:31` |
-| `WORKSPACE_MARKER` | `experiments/catalog.toml` | the file that marks a checkout root | `location.rs:34` |
+| `WORKSPACE_MARKER` | `experiments/catalog.toml` | the file that marks a workspace root | `location.rs:34` |
 | `GcOptions::default` | report only, staging older than 24 h, artifacts younger than 1 h spared | GC | `store.rs:152-160` |
 
 **Hash while writing.** An NPY file's data starts at byte 4096 (`npy.rs:3`), and its header, which holds the row

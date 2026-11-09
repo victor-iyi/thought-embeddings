@@ -12,7 +12,8 @@ line never diverge:
 - `thought_embeddings.data`: one module per dataset for what only it has (`zuco1`: ZuCo 1.0's L2 files).
 
 `init_logging` forwards the Rust crates' events to the Python logger `thought_embeddings`; `crates` lists where every
-crate stands.
+crate stands. Importing the package fills `os.environ` from the workspace's `.env` for every variable
+the environment lacks or holds empty; a malformed file raises `OSError`.
 
 Example:
     >>> import tempfile
@@ -22,8 +23,17 @@ Example:
     'created'
 """
 
-from . import data, ingest, ir, store
-from ._native import CrateStatus, __version__, crates, init_logging
+import os
+
+from ._native import CrateStatus, __version__, _dotenv_values, crates, init_logging
+
+# Before the subpackages, so any default they read already sees `.env`. Empty counts as unset, as the Rust readers
+# treat it; assigning `os.environ` also calls `putenv`, so the native code sees the same values.
+for _name, _value in _dotenv_values():
+    if not os.environ.get(_name):
+        os.environ[_name] = _value
+
+from . import data, ingest, ir, store  # noqa: E402
 from .store import Store, StoreError, StoreStatus
 
 __all__ = [

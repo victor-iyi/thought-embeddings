@@ -1,14 +1,18 @@
 """Shared fixtures: the tiny ZuCo-shaped corpus, the logging bridge, a network guard."""
 
+import os
 import socket
 import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
-import pytest
+# Before the package is imported, which would otherwise fill the environment from the developer's `.env`.
+os.environ['THE_NO_DOTENV'] = '1'
 
-import thought_embeddings
+import pytest  # noqa: E402
+
+import thought_embeddings  # noqa: E402
 
 # Written by `cargo run -p the-data --example zuco_fixture -- bindings/python/tests/fixtures/zuco`; that example's
 # docstring gives the formula behind every sample, which the tests check value for value.

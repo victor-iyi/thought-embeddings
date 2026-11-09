@@ -516,10 +516,10 @@ fn describe_build(summary: &BuildSummary) -> String {
   )
 }
 
-/// A fresh folder under the checkout's `res/tmp`, removed when dropped.
+/// A fresh folder under the workspace's `res/tmp`, removed when dropped.
 fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {
-  let tmp = the::store::checkout_res()?
-    .ok_or("run inside the thought-embeddings checkout, whose res/tmp holds the scratch")?
+  let tmp = the::store::workspace_res()?
+    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
   fs::create_dir_all(&tmp)?;
 

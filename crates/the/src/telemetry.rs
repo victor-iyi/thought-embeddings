@@ -570,8 +570,8 @@ fn open_for_append(path: &Path) -> Result<File, TelemetryError> {
 ///
 /// [`TelemetryError::Filter`] if the directives used do not parse.
 fn filter(fallback: &str) -> Result<EnvFilter, TelemetryError> {
-  let directives = match std::env::var(LOG_ENV) {
-    Ok(directives) if !directives.trim().is_empty() => directives,
+  let directives = match the_store::env_var(LOG_ENV).and_then(|value| value.into_string().ok()) {
+    Some(directives) if !directives.trim().is_empty() => directives,
     _ => fallback.to_owned(),
   };
 

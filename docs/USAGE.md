@@ -79,9 +79,20 @@ The digest step reads files one at a time. Its `--out` defaults to `res/parity/<
 the ingest probe <file.mat>   # every field path with its classes, storage types, dims and counts
 ```
 
-Where things go: everything lives under the checkout's `res/` (`data/`, `parity/`, `store/`). Set `$THE_DATA`,
+Where things go: everything lives under the workspace's `res/` (`data/`, `parity/`, `store/`). Set `$THE_DATA`,
 `$THE_PARITY` or `$THE_STORE` to an absolute path to move a folder; the matching flag (`--source`, `--parity`,
 `--store`) overrides the variable.
+
+A `.env` file at the repository root (git-ignored) supplies any `THE_*` variable the shell leaves unset or empty, for
+the `the` binary and for `import the` (both stop on a malformed file); the shell's own value always wins, and a
+non-empty `THE_NO_DOTENV` turns the file off. `import the` copies every line into `os.environ`; the binary only reads
+its own `THE_*` variables from the file, so set a dependency's (`NO_COLOR`, `RAYON_NUM_THREADS`) in the shell. Rust examples and library callers read only the process environment, so export
+the variable (`set -a; source .env; set +a`) before `cargo run --example`. To keep a large corpus on another disk:
+
+```sh
+# .env
+THE_DATA="/Volumes/External/thought-embeddings/data"   # holds zuco1/, zuco2/, ...
+```
 
 ## The store
 
@@ -105,7 +116,7 @@ uv sync                       # builds the Rust extension (maturin) and installs
 uv run python                 # a shell with `import the` available
 ```
 
-`uv sync` rebuilds the extension whenever a Rust source changes. If you move or copy the checkout, run
+`uv sync` rebuilds the extension whenever a Rust source changes. If you move or copy the repository, run
 `uv sync --reinstall` there, because a venv is not relocatable.
 
 ```python
