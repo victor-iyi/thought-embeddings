@@ -52,44 +52,44 @@ One L2 artifact per results file. The sizes are those of `resultsZAB_NR.mat` (Zu
 
 All time-major: one row per time step, one column per channel, in the file's precision.
 
-| File | Shape | Holds | Constant |
-| --- | --- | --- | --- |
-| `samples/eeg.npy` | `(rows, 105)` | every sentence's `rawData` (`105 x T`), transposed, in sentence order | `EEG`, `layout.rs:55` |
-| `samples/eeg_own.npy` | `(rows, 105)` | fixation EEG no sentence buffer holds (own segments), in segment order | `EEG_OWN`, `layout.rs:59` |
+| File                     | Shape         | Holds                                                                      | Constant                     |
+| ------------------------ | ------------- | -------------------------------------------------------------------------- | ---------------------------- |
+| `samples/eeg.npy`        | `(rows, 105)` | every sentence's `rawData` (`105 x T`), transposed, in sentence order      | `EEG`, `layout.rs:55`        |
+| `samples/eeg_own.npy`    | `(rows, 105)` | fixation EEG no sentence buffer holds (own segments), in segment order     | `EEG_OWN`, `layout.rs:59`    |
 | `samples/eeg_prefix.npy` | `(rows, 105)` | prefix slices whole: head (repeats the end of a buffer, verified) and tail | `EEG_PREFIX`, `layout.rs:66` |
-| `samples/et.npy` | `(rows, 4)` | every `rawET` segment: time (ms), gaze x, gaze y, pupil | `ET`, `layout.rs:69` |
+| `samples/et.npy`         | `(rows, 4)`   | every `rawET` segment: time (ms), gaze x, gaze y, pupil                    | `ET`, `layout.rs:69`         |
 
 ## The index tables
 
 **`index/sentences.npy`**, `(sentences, 3)` `u64` (`layout.rs:129-141`):
 
-| # | Column | Meaning |
-| --- | --- | --- |
-| 0 | `eeg_start` | first row of the sentence's EEG in `eeg.npy` |
-| 1 | `rows` | rows of that EEG; 0 without one |
-| 2 | `has_raw` | 1 if `rawData` is a `105 x T` matrix of the file's precision held in `eeg.npy`, else 0 (kept as a generic value) |
+| #   | Column      | Meaning                                                                                                          |
+| --- | ----------- | ---------------------------------------------------------------------------------------------------------------- |
+| 0   | `eeg_start` | first row of the sentence's EEG in `eeg.npy`                                                                     |
+| 1   | `rows`      | rows of that EEG; 0 without one                                                                                  |
+| 2   | `has_raw`   | 1 if `rawData` is a `105 x T` matrix of the file's precision held in `eeg.npy`, else 0 (kept as a generic value) |
 
 **`index/segments.npy`**, `(segments, 16)` `i64`, one row per fixation slot (sentence, word, cell index)
 (`layout.rs:144-201`). `-1` (`NONE`) marks an absent reference.
 
-| # | Column | Meaning |
-| --- | --- | --- |
-| 0 | `sentence` | sentence index |
-| 1 | `word` | word index in the sentence's `word` struct array |
-| 2 | `cell` | index in the word's `rawEEG` / `rawET` cell |
-| 3 | `kind` | `SegmentKind` code of the EEG segment |
-| 4 | `buffer` | sentence whose buffer holds the segment's first rows, or `-1` |
-| 5 | `start` | first row in `eeg.npy`, or `-1` |
-| 6 | `rows_in` | rows read from `eeg.npy` |
-| 7 | `own_start` | first row in `eeg_own.npy` of an own segment, or `-1` |
-| 8 | `own_rows` | rows no buffer holds: all of an own segment's, or a prefix slice's tail; else 0 |
-| 9 | `alignment` | `buffer - sentence` (-1, 0 or +1) for a slice or prefix slice, else `i64::MIN` |
-| 10 | `et_kind` | `EtKind` code of the eye-tracking segment |
-| 11 | `et_start` | first row in `et.npy`, or `-1` |
-| 12 | `et_rows` | rows in `et.npy` |
-| 13 | `eeg_node` | row of the EEG cell item in `fields_index.npy`, or `-1` |
-| 14 | `et_node` | row of the eye-tracking cell item in `fields_index.npy`, or `-1` |
-| 15 | `prefix_start` | first row in `eeg_prefix.npy` of a prefix slice (`rows_in + own_rows` rows), or `-1` |
+| #   | Column         | Meaning                                                                              |
+| --- | -------------- | ------------------------------------------------------------------------------------ |
+| 0   | `sentence`     | sentence index                                                                       |
+| 1   | `word`         | word index in the sentence's `word` struct array                                     |
+| 2   | `cell`         | index in the word's `rawEEG` / `rawET` cell                                          |
+| 3   | `kind`         | `SegmentKind` code of the EEG segment                                                |
+| 4   | `buffer`       | sentence whose buffer holds the segment's first rows, or `-1`                        |
+| 5   | `start`        | first row in `eeg.npy`, or `-1`                                                      |
+| 6   | `rows_in`      | rows read from `eeg.npy`                                                             |
+| 7   | `own_start`    | first row in `eeg_own.npy` of an own segment, or `-1`                                |
+| 8   | `own_rows`     | rows no buffer holds: all of an own segment's, or a prefix slice's tail; else 0      |
+| 9   | `alignment`    | `buffer - sentence` (-1, 0 or +1) for a slice or prefix slice, else `i64::MIN`       |
+| 10  | `et_kind`      | `EtKind` code of the eye-tracking segment                                            |
+| 11  | `et_start`     | first row in `et.npy`, or `-1`                                                       |
+| 12  | `et_rows`      | rows in `et.npy`                                                                     |
+| 13  | `eeg_node`     | row of the EEG cell item in `fields_index.npy`, or `-1`                              |
+| 14  | `et_node`      | row of the eye-tracking cell item in `fields_index.npy`, or `-1`                     |
+| 15  | `prefix_start` | first row in `eeg_prefix.npy` of a prefix slice (`rows_in + own_rows` rows), or `-1` |
 
 ## The value tree: fields/
 
@@ -98,26 +98,26 @@ and `fields_kinds.npy` correspond one to one.
 
 **`fields/fields_index.npy`**, `(values, 8)` `u32` (`layout.rs:204-235`); `u32::MAX` (`NO_REF`) marks none:
 
-| # | Column | Meaning |
-| --- | --- | --- |
-| 0 | `path` | path pattern id, into `schema.json` `paths` |
-| 1 | `parent` | row of the enclosing struct or cell value; `NO_REF` for the root |
-| 2 | `sentence` | top-level element index; `NO_REF` for the root |
-| 3 | `element` | struct element index for a field value, cell index for a cell item |
-| 4 | `dims_start` | first entry of the value's dims in `dims.npy` |
-| 5 | `ndims` | number of dims; 0 only for a zero-byte `[]` |
-| 6 | `ref` | what `source` points at: block id, sentence index or segment row |
-| 7 | `aux` | field set id of a struct, imaginary block id of a complex array |
+| #   | Column       | Meaning                                                            |
+| --- | ------------ | ------------------------------------------------------------------ |
+| 0   | `path`       | path pattern id, into `schema.json` `paths`                        |
+| 1   | `parent`     | row of the enclosing struct or cell value; `NO_REF` for the root   |
+| 2   | `sentence`   | top-level element index; `NO_REF` for the root                     |
+| 3   | `element`    | struct element index for a field value, cell index for a cell item |
+| 4   | `dims_start` | first entry of the value's dims in `dims.npy`                      |
+| 5   | `ndims`      | number of dims; 0 only for a zero-byte `[]`                        |
+| 6   | `ref`        | what `source` points at: block id, sentence index or segment row   |
+| 7   | `aux`        | field set id of a struct, imaginary block id of a complex array    |
 
 **`fields/fields_kinds.npy`**, `(values, 5)` `u8` (`layout.rs:238-257`):
 
-| # | Column | Meaning |
-| --- | --- | --- |
-| 0 | `class` | MATLAB class code: 1 cell, 2 struct, 4 char, 6..15 numeric; 0 a zero-byte `[]` |
-| 1 | `flags` | flag values 1 `logical`, 2 `complex` |
-| 2 | `storage` | storage type the data had on disk (`miUINT8` = 2, ...), or 0 |
-| 3 | `imag_storage` | the same for the imaginary part, or 0 |
-| 4 | `source` | `Source` code: where the data lives |
+| #   | Column         | Meaning                                                                        |
+| --- | -------------- | ------------------------------------------------------------------------------ |
+| 0   | `class`        | MATLAB class code: 1 cell, 2 struct, 4 char, 6..15 numeric; 0 a zero-byte `[]` |
+| 1   | `flags`        | flag values 1 `logical`, 2 `complex`                                           |
+| 2   | `storage`      | storage type the data had on disk (`miUINT8` = 2, ...), or 0                   |
+| 3   | `imag_storage` | the same for the imaginary part, or 0                                          |
+| 4   | `source`       | `Source` code: where the data lives                                            |
 
 **`fields/dims.npy`**, `(n,)` `u32`: every value's dims concatenated; a value's are
 `dims[dims_start .. dims_start + ndims]`.
@@ -139,12 +139,12 @@ scalars, such as the lowering, decompresses the small frame alone: 36,287 B agai
 
 ## Codes
 
-| Table | Codes | Source |
-| --- | --- | --- |
-| `Source` (`kinds.source`) | 0 `none`, 1 `block`, 2 `sentence` (rows in `eeg.npy`), 3 `segment` (a `segments.npy` row), 4 `et` | `layout.rs:263-275` |
-| `Frame` (`blocks.frame`) | 0 bulk (`fields.zst`), 1 small (`small.zst`) | `layout.rs:308-314` |
-| `SegmentKind` (`segments.kind`) | 0 `absent`, 1 `slice`, 2 `prefix_slice`, 3 `own`, 4 `other` | `layout.rs:382-393` |
-| `EtKind` (`segments.et_kind`) | 0 `absent`, 1 `samples`, 2 `other` | `layout.rs:443-450` |
+| Table                           | Codes                                                                                             | Source              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------- |
+| `Source` (`kinds.source`)       | 0 `none`, 1 `block`, 2 `sentence` (rows in `eeg.npy`), 3 `segment` (a `segments.npy` row), 4 `et` | `layout.rs:263-275` |
+| `Frame` (`blocks.frame`)        | 0 bulk (`fields.zst`), 1 small (`small.zst`)                                                      | `layout.rs:308-314` |
+| `SegmentKind` (`segments.kind`) | 0 `absent`, 1 `slice`, 2 `prefix_slice`, 3 `own`, 4 `other`                                       | `layout.rs:382-393` |
+| `EtKind` (`segments.et_kind`)   | 0 `absent`, 1 `samples`, 2 `other`                                                                | `layout.rs:443-450` |
 
 Data held in a block: numbers in the class's own type, little-endian; logicals as `u8` 0/1; chars as UTF-16 code
 units (`u16`), decoded by `the_adapter::mat::decode_utf16_le`.
@@ -166,13 +166,13 @@ eeg_prefix.npy                                              [== head ==|== tail 
 eeg_own.npy      own segment: found in no buffer            [====== own ======]
 ```
 
-| Kind | `kind` | Samples are | ZAB_NR slots | YAC_NR slots |
-| --- | --- | --- | --- | --- |
-| slice | 1 | rows `start .. start + rows_in` of `eeg.npy` | 5,802 | 4,108 |
-| prefix slice | 2 | `eeg_prefix.npy[prefix_start ..]`, `rows_in + own_rows` rows; the head repeats the end of a buffer | 237 | 221 |
-| own | 3 | `eeg_own.npy[own_start .. own_start + own_rows]` | 108 | 46 |
-| other | 4 | not a `105 x T` matrix of the file's precision (a `1 x 1` NaN, say): a generic value | 4 | 5 |
-| absent | 0 | the slot has `rawET` but no `rawEEG` | 0 | 0 |
+| Kind         | `kind` | Samples are                                                                                        | ZAB_NR slots | YAC_NR slots |
+| ------------ | ------ | -------------------------------------------------------------------------------------------------- | ------------ | ------------ |
+| slice        | 1      | rows `start .. start + rows_in` of `eeg.npy`                                                       | 5,802        | 4,108        |
+| prefix slice | 2      | `eeg_prefix.npy[prefix_start ..]`, `rows_in + own_rows` rows; the head repeats the end of a buffer | 237          | 221          |
+| own          | 3      | `eeg_own.npy[own_start .. own_start + own_rows]`                                                   | 108          | 46           |
+| other        | 4      | not a `105 x T` matrix of the file's precision (a `1 x 1` NaN, say): a generic value               | 4            | 5            |
+| absent       | 0      | the slot has `rawET` but no `rawEEG`                                                               | 0            | 0            |
 
 Counts from each unit's `summary.segments.eeg` in the pinned source indexes. Every slot is aligned 0 or has no
 alignment in these two files (`alignment` `{"0": 6039, "none": 108}` and `{"0": 4329, "none": 46}`).

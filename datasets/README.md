@@ -2,10 +2,10 @@
 
 [`registry.toml`](registry.toml) lists every dataset thought-embeddings knows. For now it holds two:
 
-| id      | Status      | Tier | Device                         | Paradigm                      | Subjects | Source                            |
-| ------- | ----------- | ---- | ------------------------------ | ----------------------------- | -------- | --------------------------------- |
-| `zuco1` | implemented | 1    | 128-ch EGI HydroCel + EyeLink  | natural reading (SR, NR, TSR) | 12       | [OSF q3zws](https://osf.io/q3zws/) |
-| `zuco2` | implemented | 1    | same rig and lab as ZuCo 1.0   | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
+| id      | Status      | Tier | Device                        | Paradigm                      | Subjects | Source                             |
+| ------- | ----------- | ---- | ----------------------------- | ----------------------------- | -------- | ---------------------------------- |
+| `zuco1` | implemented | 1    | 128-ch EGI HydroCel + EyeLink | natural reading (SR, NR, TSR) | 12       | [OSF q3zws](https://osf.io/q3zws/) |
+| `zuco2` | implemented | 1    | same rig and lab as ZuCo 1.0  | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
 
 `zuco1` is the reference adapter and regression baseline. `zuco2` adds 18 new subjects for cross-corpus LOSO, and
 sentences shared with ZuCo 1.0: text ids are hashes of normalised text, so the 155 identical sentence texts share ids
@@ -50,13 +50,13 @@ flowchart LR
 
 The adapter supplies only what is specific to the dataset:
 
-| It provides                         | The engine (`the-ingest`) does, for every dataset    |
-| ----------------------------------- | ---------------------------------------------------- |
-| where the files are published       | parallel, resumable, checksummed download            |
-| how files split into units          | read every byte once, hashing in the same pass       |
-| a lossless native parse (if bespoke)| run units largest first on every core                |
-| a lowering to THE-IR, every omission stated | cache every stage in the store               |
-| a card: what the source already did | index and pin the result                             |
+| It provides                                 | The engine (`the-ingest`) does, for every dataset |
+| ------------------------------------------- | ------------------------------------------------- |
+| where the files are published               | parallel, resumable, checksummed download         |
+| how files split into units                  | read every byte once, hashing in the same pass    |
+| a lossless native parse (if bespoke)        | run units largest first on every core             |
+| a lowering to THE-IR, every omission stated | cache every stage in the store                    |
+| a card: what the source already did         | index and pin the result                          |
 
 Rules: no dataset code in `the-adapter`, `the-ingest` or `the-ir`; a format reader several datasets share (EDF,
 BrainVision, ...) goes in `the-adapter` beside `mat`. Experiments find the new dataset through its capabilities, so

@@ -39,13 +39,13 @@ The reader accepts exactly that subset, and anything else well formed is a typed
 
 The header is HDF5's user block. Its first 128 bytes mirror a v5 header:
 
-| Bytes | Field | `resultsYAC_NR.mat` |
-| --- | --- | --- |
-| `[0, 116)` | text | `MATLAB 7.3 MAT-file, Platform: PCWIN64, Created on: Thu Nov 21 12:47:29 2019 HDF5 schema 1.00 .` |
-| `[116, 124)` | subsystem offset | `00 x 8` |
-| `[124, 126)` | version | `00 02` (0x0200) |
-| `[126, 128)` | endian | `IM` |
-| `[128, 512)` | zero padding | |
+| Bytes        | Field            | `resultsYAC_NR.mat`                                                                               |
+| ------------ | ---------------- | ------------------------------------------------------------------------------------------------- |
+| `[0, 116)`   | text             | `MATLAB 7.3 MAT-file, Platform: PCWIN64, Created on: Thu Nov 21 12:47:29 2019 HDF5 schema 1.00 .` |
+| `[116, 124)` | subsystem offset | `00 x 8`                                                                                          |
+| `[124, 126)` | version          | `00 02` (0x0200)                                                                                  |
+| `[126, 128)` | endian           | `IM`                                                                                              |
+| `[128, 512)` | zero padding     |                                                                                                   |
 
 `Mat73File::open_with` reads the user block (the bytes before the base address), takes at most 116 bytes, trims NULs
 and spaces, and requires the prefix `MAGIC = "MATLAB 7.3 MAT-file"` (`crates/the-adapter/src/mat73/mod.rs:59`,
@@ -94,18 +94,18 @@ message:           | u16 type | u16 body size | u8 flags | 3 reserved | body ...
 `walk_header` (`hdf5/mod.rs:505-537`) reads messages from blocks. A continuation message adds a block, and the chain is
 bounded by `MAX_DEPTH`. `Parts::message` (`hdf5/mod.rs:285-319`) interprets each message:
 
-| Type | Message | Reader | Parser |
-| --- | --- | --- | --- |
-| `0x0001` | dataspace | shape (slowest first) | `message.rs:261-282` |
-| `0x0003` | datatype | int, IEEE float, string, reference, var-len; little-endian only | `message.rs:69-125` |
-| `0x0006` | link (new-style group) | refused: `Unsupported` | |
-| `0x0008` | data layout v3 | compact, contiguous or chunked | `message.rs:324-355` |
-| `0x000b` | filter pipeline v1/v2 | deflate (1) and shuffle (2); any other filter refused | `message.rs:367-409` |
-| `0x000c` | attribute | name, type, space, inline data | `message.rs:545-581` |
-| `0x0010` | continuation | adds a block to walk | `mod.rs:525-530` |
-| `0x0011` | symbol table | B-tree and local heap: a group | `mod.rs:300-305` |
-| `0x0015` | attribute info (dense) | refused | |
-| any other | (fill value `0x0005`, modification time `0x0012`, ...) | skipped, unless flagged fail-if-unknown (`0x80`) | |
+| Type      | Message                                                | Reader                                                          | Parser               |
+| --------- | ------------------------------------------------------ | --------------------------------------------------------------- | -------------------- |
+| `0x0001`  | dataspace                                              | shape (slowest first)                                           | `message.rs:261-282` |
+| `0x0003`  | datatype                                               | int, IEEE float, string, reference, var-len; little-endian only | `message.rs:69-125`  |
+| `0x0006`  | link (new-style group)                                 | refused: `Unsupported`                                          |                      |
+| `0x0008`  | data layout v3                                         | compact, contiguous or chunked                                  | `message.rs:324-355` |
+| `0x000b`  | filter pipeline v1/v2                                  | deflate (1) and shuffle (2); any other filter refused           | `message.rs:367-409` |
+| `0x000c`  | attribute                                              | name, type, space, inline data                                  | `message.rs:545-581` |
+| `0x0010`  | continuation                                           | adds a block to walk                                            | `mod.rs:525-530`     |
+| `0x0011`  | symbol table                                           | B-tree and local heap: a group                                  | `mod.rs:300-305`     |
+| `0x0015`  | attribute info (dense)                                 | refused                                                         |                      |
+| any other | (fill value `0x0005`, modification time `0x0012`, ...) | skipped, unless flagged fail-if-unknown (`0x80`)                |                      |
 
 A shared message (flag bit 1) on a dataspace, datatype, filter or attribute is refused, and MATLAB's files share none
 (`mod.rs:287-293`).
@@ -113,16 +113,16 @@ A shared message (flag bit 1) on a dataspace, datatype, filter or attribute is r
 The real header of `sentenceData.rawData{1}` (h5py address 0x1b0f0, plus the 512-byte base), decoded by a scratch
 Python script, has 8 messages in 296 bytes:
 
-| # | Type | Body (decoded) |
-| --- | --- | --- |
-| 1 | `0x0001` dataspace | version 1, rank 2, dims 4760 x 105 (MATLAB `105 x 4760`, reversed) |
-| 2 | `0x0003` datatype | class 1 (float), size 8: IEEE double |
-| 3 | `0x0005` fill value | skipped |
-| 4 | `0x000b` filters | version 1, 1 filter: id 1 `deflate`, level 3 |
-| 5 | `0x0008` layout | version 3, class 2 (chunked), rank 3, B-tree 0x389e0, chunk 76 x 105, element 8 |
-| 6 | `0x0012` modification time | skipped |
-| 7 | `0x000c` attribute | `MATLAB_class` = `double` |
-| 8 | `0x000c` attribute | `H5PATH` = `/#refs#/Of` |
+| #   | Type                       | Body (decoded)                                                                  |
+| --- | -------------------------- | ------------------------------------------------------------------------------- |
+| 1   | `0x0001` dataspace         | version 1, rank 2, dims 4760 x 105 (MATLAB `105 x 4760`, reversed)              |
+| 2   | `0x0003` datatype          | class 1 (float), size 8: IEEE double                                            |
+| 3   | `0x0005` fill value        | skipped                                                                         |
+| 4   | `0x000b` filters           | version 1, 1 filter: id 1 `deflate`, level 3                                    |
+| 5   | `0x0008` layout            | version 3, class 2 (chunked), rank 3, B-tree 0x389e0, chunk 76 x 105, element 8 |
+| 6   | `0x0012` modification time | skipped                                                                         |
+| 7   | `0x000c` attribute         | `MATLAB_class` = `double`                                                       |
+| 8   | `0x000c` attribute         | `H5PATH` = `/#refs#/Of`                                                         |
 
 ## Groups: symbol tables
 
@@ -174,13 +174,13 @@ shuffled. 3,571 of the chunked ones have chunks spanning every dimension but the
 Filters are undone in reverse write order, skipping those whose bit is set in the chunk's filter mask
 (`pipeline`, `hdf5/mod.rs:231-248`):
 
-| Pipeline | Undo | Path |
-| --- | --- | --- |
-| `Plain` | none | read straight into place |
-| `Deflate` | zlib inflate (`flate2::Decompress`) | inflate straight into place (whole rows), or into scratch |
-| `Shuffle(n)` | unshuffle `n`-byte elements | scratch, then copy |
-| `DeflateShuffle(n)` | inflate, then unshuffle | scratch, then copy |
-| `Other` | filter by filter (`unfilter`) | general path |
+| Pipeline            | Undo                                | Path                                                      |
+| ------------------- | ----------------------------------- | --------------------------------------------------------- |
+| `Plain`             | none                                | read straight into place                                  |
+| `Deflate`           | zlib inflate (`flate2::Decompress`) | inflate straight into place (whole rows), or into scratch |
+| `Shuffle(n)`        | unshuffle `n`-byte elements         | scratch, then copy                                        |
+| `DeflateShuffle(n)` | inflate, then unshuffle             | scratch, then copy                                        |
+| `Other`             | filter by filter (`unfilter`)       | general path                                              |
 
 A shuffle of 1-byte elements is dropped as a no-op. Shuffle stores every element's byte 0, then every byte 1, and so on.
 Unshuffling an $N$-element chunk of $s$-byte elements is
@@ -246,13 +246,13 @@ flowchart TD
 
 In order vs out of order (`hdf5/io.rs:8-14`, `Reader::read_direct`, `io.rs:281-290`, `catch_up`, `io.rs:242-254`):
 
-| | in order (`true`) | out of order (`false`) |
-| --- | --- | --- |
-| when | the engine's source is hashing (first ingest) | the fingerprint is cached |
-| a read past everything read so far | first reads the gap from the frontier, in up to 8 MiB pieces (each hashed on several cores by the source) | reads only its own bytes |
-| bytes read, `resultsYAC_NR.mat` (1,340,390,157 B) | 2925.2 MB: 2.18 per file byte | 1585.1 MB: 1.18 per file byte |
-| bytes read, `resultsYDR_TSR.mat` (1,085,815,679 B) | 2362.4 MB: 2.18 per file byte | 1277.0 MB: 1.18 per file byte |
-| values decoded | the same | the same |
+|                                                    | in order (`true`)                                                                                         | out of order (`false`)        |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| when                                               | the engine's source is hashing (first ingest)                                                             | the fingerprint is cached     |
+| a read past everything read so far                 | first reads the gap from the frontier, in up to 8 MiB pieces (each hashed on several cores by the source) | reads only its own bytes      |
+| bytes read, `resultsYAC_NR.mat` (1,340,390,157 B)  | 2925.2 MB: 2.18 per file byte                                                                             | 1585.1 MB: 1.18 per file byte |
+| bytes read, `resultsYDR_TSR.mat` (1,085,815,679 B) | 2362.4 MB: 2.18 per file byte                                                                             | 1277.0 MB: 1.18 per file byte |
+| values decoded                                     | the same                                                                                                  | the same                      |
 
 The bytes read are what `crates/the-adapter/examples/mat73_read.rs` prints for each file (`cargo run --release -p
 the-adapter --example mat73_read -- <file>`). MATLAB puts the root's references near the end of the file, so in order
@@ -269,19 +269,19 @@ buffers. A parse allocates its working buffers once. `read_as::<T>` inflates int
 
 ## Bounds and constants
 
-| Constant | Value | Where | Purpose |
-| --- | --- | --- | --- |
-| `MAX_DEPTH` | 64 | `hdf5/mod.rs:85` | deepest B-tree, longest continuation chain |
-| `MAX_DATASET_BYTES` | 4 GiB | `hdf5/mod.rs:89` | largest dataset decoded; also bounded by stored bytes x 1032 |
-| `MAX_HEAPS` | 64 | `hdf5/mod.rs:92` | global heap collections kept decoded |
-| `RAW_BATCH` | 32 MiB | `hdf5/mod.rs:97` | stored chunk bytes held at once for inflating |
-| `PARALLEL_FROM` | 1 MiB | `hdf5/mod.rs:102` | inflated bytes before a batch goes multi-threaded |
-| `MAX_THREADS` | 8 | `hdf5/mod.rs:107` | inflate threads per file (min with available parallelism), so up to 8 x jobs per process |
-| `BLOCK` | 64 KiB | `hdf5/io.rs:22` | metadata cache block; longer reads bypass the cache |
-| `MAX_BLOCKS` | 256 | `hdf5/io.rs:27` | 16 MiB of cached metadata per open file |
-| `GAP_PIECE` | 8 MiB | `hdf5/io.rs:32` | largest in-order gap read |
-| `INLINE_RANK` | 4 | `hdf5/message.rs:130` | `Shape` dims held without allocating |
-| `INLINE_BYTES` | 22 | `hdf5/message.rs:414` | attribute names and values held inline |
+| Constant            | Value  | Where                 | Purpose                                                                                  |
+| ------------------- | ------ | --------------------- | ---------------------------------------------------------------------------------------- |
+| `MAX_DEPTH`         | 64     | `hdf5/mod.rs:85`      | deepest B-tree, longest continuation chain                                               |
+| `MAX_DATASET_BYTES` | 4 GiB  | `hdf5/mod.rs:89`      | largest dataset decoded; also bounded by stored bytes x 1032                             |
+| `MAX_HEAPS`         | 64     | `hdf5/mod.rs:92`      | global heap collections kept decoded                                                     |
+| `RAW_BATCH`         | 32 MiB | `hdf5/mod.rs:97`      | stored chunk bytes held at once for inflating                                            |
+| `PARALLEL_FROM`     | 1 MiB  | `hdf5/mod.rs:102`     | inflated bytes before a batch goes multi-threaded                                        |
+| `MAX_THREADS`       | 8      | `hdf5/mod.rs:107`     | inflate threads per file (min with available parallelism), so up to 8 x jobs per process |
+| `BLOCK`             | 64 KiB | `hdf5/io.rs:22`       | metadata cache block; longer reads bypass the cache                                      |
+| `MAX_BLOCKS`        | 256    | `hdf5/io.rs:27`       | 16 MiB of cached metadata per open file                                                  |
+| `GAP_PIECE`         | 8 MiB  | `hdf5/io.rs:32`       | largest in-order gap read                                                                |
+| `INLINE_RANK`       | 4      | `hdf5/message.rs:130` | `Shape` dims held without allocating                                                     |
+| `INLINE_BYTES`      | 22     | `hdf5/message.rs:414` | attribute names and values held inline                                                   |
 
 ## Code
 

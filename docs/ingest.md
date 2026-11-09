@@ -72,11 +72,11 @@ flowchart TD
 
 The hashing reader is `the_store::SourceReader` (`crates/the-store/src/sources.rs:320-416`):
 
-| What the parse does | What gets hashed |
-| --- | --- |
-| reads front to back | every byte, as it passes (`finish` then reads nothing more) |
-| seeks ahead | nothing past the gap; `finish` reads and hashes the gap later |
-| seeks back | nothing again (bytes before the frontier were hashed once) |
+| What the parse does             | What gets hashed                                                    |
+| ------------------------------- | ------------------------------------------------------------------- |
+| reads front to back             | every byte, as it passes (`finish` then reads nothing more)         |
+| seeks ahead                     | nothing past the gap; `finish` reads and hashes the gap later       |
+| seeks back                      | nothing again (bytes before the frontier were hashed once)          |
 | reads a piece of at least 1 MiB | hashed with `update_rayon`, on several cores (`sources.rs:397-398`) |
 
 So a reader that seeks around is correct but reads some bytes twice. That is why the HDF5 reader has an in-order mode,
@@ -145,6 +145,7 @@ sequenceDiagram
 
   (`default_jobs`, `jobs.rs:69-76`). On a 10-core, 24 GiB machine (`sysctl hw.ncpu hw.memsize`: 10, 25769803776),
   $\lfloor 12\thinspace\text{GiB} / 640\thinspace\text{MiB} \rfloor = 19$, so cores win: 10 jobs.
+
 - The 640 MiB budget is measured (`jobs.rs:31-34`): ZuCo 1.0's 10 largest files (10.9 GB), fingerprints cached, took
   18.1 s / 17.6 s with 4 jobs and 10.7 s with 10, and peak footprint grew from 0.98 GB to 1.70 GB.
 - `publish_dataset` opens and checks every recording with `par_iter`, then adds them to the index in order
@@ -180,32 +181,32 @@ flowchart TD
 
 ## Artifacts and pins
 
-| Kind | Producer | What it holds | Defined at |
-| --- | --- | --- | --- |
-| `<id>.l2` (adapter's) | adapter's native producer | the native parse (ZuCo: L2) | `Native::kind` |
-| `ir.recording` | `adapter.lowering()` | one THE-IR recording | `engine.rs:54` |
-| `ingest.source` | `the-ingest/source` v1 | `source.json`: units, fingerprints, parity | `index.rs:29`, `engine.rs:703` |
-| `ir.dataset` | `the-ingest/dataset` v2 | the THE-IR dataset index | `engine.rs:57`, `engine.rs:771` |
-| `ingest.digest` | parity's producer | `digest.json` | `engine.rs:60`, `engine.rs:66` |
-| `ingest.parity` | parity's producer | `parity.json`: the comparison | `engine.rs:63`, `engine.rs:69` |
+| Kind                  | Producer                  | What it holds                              | Defined at                      |
+| --------------------- | ------------------------- | ------------------------------------------ | ------------------------------- |
+| `<id>.l2` (adapter's) | adapter's native producer | the native parse (ZuCo: L2)                | `Native::kind`                  |
+| `ir.recording`        | `adapter.lowering()`      | one THE-IR recording                       | `engine.rs:54`                  |
+| `ingest.source`       | `the-ingest/source` v1    | `source.json`: units, fingerprints, parity | `index.rs:29`, `engine.rs:703`  |
+| `ir.dataset`          | `the-ingest/dataset` v2   | the THE-IR dataset index                   | `engine.rs:57`, `engine.rs:771` |
+| `ingest.digest`       | parity's producer         | `digest.json`                              | `engine.rs:60`, `engine.rs:66`  |
+| `ingest.parity`       | parity's producer         | `parity.json`: the comparison              | `engine.rs:63`, `engine.rs:69`  |
 
 Pins: `source.<id>` and `dataset.<id>` (`index.rs:42-56`).
 
 ## Constants
 
-| Constant | Value | Where | Why |
-| --- | --- | --- | --- |
-| `DEFAULT_JOBS` | 4 | `jobs.rs:29` | jobs when the core count cannot be read |
-| `JOB_MEMORY` | 640 MiB | `jobs.rs:36` | memory budgeted per job (measured, above) |
-| `MAX_DOWNLOADS` | 6 | `fetch.rs:80` | bandwidth, not cores, bounds a download |
-| `ATTEMPTS` | 4 | `fetch.rs:83` | tries per page or file; pauses 2 s, 4 s, 8 s (`RETRY_BASE` 1 s, `fetch.rs:107`) |
-| `CHUNK` | 1 MiB | `fetch.rs:89` | network read, write and hash step |
-| `JOIN_HASHES` | 256 KiB | `fetch.rs:95` | smallest piece whose BLAKE3 and SHA-256 run side by side |
-| `RESPONSE_TIMEOUT` / `CONNECT_TIMEOUT` | 60 s / 30 s | `fetch.rs:115`, `fetch.rs:118` | a silent host cannot hang a fetch |
-| `MAX_PAGES` | 10,000 | `fetch.rs:103` | bound on a listing, not a measurement |
-| `SOURCE_CHUNK` | 16 MiB | `crates/the-store/src/manifest.rs:502` | buffer `SourceReader::finish` hashes the skipped bytes with |
-| rayon hashing threshold | 1 MiB | `crates/the-store/src/sources.rs:397` | a read at least this long is hashed on several cores |
-| `THE_DATA`, `THE_PARITY` | env vars | `location.rs:31`, `location.rs:35` | where sources and references live (`res/data/<id>`, `res/parity/<id>` by default) |
+| Constant                               | Value       | Where                                  | Why                                                                               |
+| -------------------------------------- | ----------- | -------------------------------------- | --------------------------------------------------------------------------------- |
+| `DEFAULT_JOBS`                         | 4           | `jobs.rs:29`                           | jobs when the core count cannot be read                                           |
+| `JOB_MEMORY`                           | 640 MiB     | `jobs.rs:36`                           | memory budgeted per job (measured, above)                                         |
+| `MAX_DOWNLOADS`                        | 6           | `fetch.rs:80`                          | bandwidth, not cores, bounds a download                                           |
+| `ATTEMPTS`                             | 4           | `fetch.rs:83`                          | tries per page or file; pauses 2 s, 4 s, 8 s (`RETRY_BASE` 1 s, `fetch.rs:107`)   |
+| `CHUNK`                                | 1 MiB       | `fetch.rs:89`                          | network read, write and hash step                                                 |
+| `JOIN_HASHES`                          | 256 KiB     | `fetch.rs:95`                          | smallest piece whose BLAKE3 and SHA-256 run side by side                          |
+| `RESPONSE_TIMEOUT` / `CONNECT_TIMEOUT` | 60 s / 30 s | `fetch.rs:115`, `fetch.rs:118`         | a silent host cannot hang a fetch                                                 |
+| `MAX_PAGES`                            | 10,000      | `fetch.rs:103`                         | bound on a listing, not a measurement                                             |
+| `SOURCE_CHUNK`                         | 16 MiB      | `crates/the-store/src/manifest.rs:502` | buffer `SourceReader::finish` hashes the skipped bytes with                       |
+| rayon hashing threshold                | 1 MiB       | `crates/the-store/src/sources.rs:397`  | a read at least this long is hashed on several cores                              |
+| `THE_DATA`, `THE_PARITY`               | env vars    | `location.rs:31`, `location.rs:35`     | where sources and references live (`res/data/<id>`, `res/parity/<id>` by default) |
 
 The format readers the adapters use are described in [MAT v5](formats/mat-v5.md) and
 [MAT v7.3 / HDF5](formats/mat-v73-hdf5.md). Measured costs are in [performance.md](performance.md).

@@ -33,12 +33,12 @@ its first tag reads dtype 15 (`miCOMPRESSED`), len 666,425,551, and $128 + 8 + 6
 
 ## The 128-byte header
 
-| Bytes | Field | `resultsZAB_NR.mat` | Reader (`Header::parse`, `file.rs:68-99`) |
-| --- | --- | --- | --- |
-| `[0, 116)` | descriptive text, space-padded | `MATLAB 5.0 MAT-file, Platform: PCWIN64, Created on: Wed May 30 15:27:47 2018` | trailing spaces and NULs trimmed; a zero byte in `[0, 4)` is refused as MAT v4 |
-| `[116, 124)` | subsystem data offset | `00 x 8` | kept as stored |
-| `[124, 126)` | version | `00 01` (0x0100, read with the file's byte order) | anything else is `NotMat` (v7.3 says 0x0200) |
-| `[126, 128)` | endian indicator | `IM` | `IM` little-endian, `MI` big-endian, else `NotMat` |
+| Bytes        | Field                          | `resultsZAB_NR.mat`                                                            | Reader (`Header::parse`, `file.rs:68-99`)                                      |
+| ------------ | ------------------------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `[0, 116)`   | descriptive text, space-padded | `MATLAB 5.0 MAT-file, Platform: PCWIN64, Created on: Wed May 30 15:27:47 2018` | trailing spaces and NULs trimmed; a zero byte in `[0, 4)` is refused as MAT v4 |
+| `[116, 124)` | subsystem data offset          | `00 x 8`                                                                       | kept as stored                                                                 |
+| `[124, 126)` | version                        | `00 01` (0x0100, read with the file's byte order)                              | anything else is `NotMat` (v7.3 says 0x0200)                                   |
+| `[126, 128)` | endian indicator               | `IM`                                                                           | `IM` little-endian, `MI` big-endian, else `NotMat`                             |
 
 `HEADER_LEN = 128` (`file.rs:22`). Every number after the header is in the byte order of `[126, 128)`.
 
@@ -65,16 +65,16 @@ because some writers end a parent without its last child's padding (`Stream::fin
 
 Data type codes (`DataType`, `crates/the-adapter/src/mat/types.rs:87-142`):
 
-| Code | Name | Bytes | Code | Name | Bytes |
-| --- | --- | --- | --- | --- | --- |
-| 1 | `miINT8` | 1 | 9 | `miDOUBLE` | 8 |
-| 2 | `miUINT8` | 1 | 12 | `miINT64` | 8 |
-| 3 | `miINT16` | 2 | 13 | `miUINT64` | 8 |
-| 4 | `miUINT16` | 2 | 14 | `miMATRIX` | - |
-| 5 | `miINT32` | 4 | 15 | `miCOMPRESSED` | - |
-| 6 | `miUINT32` | 4 | 16 | `miUTF8` | 1 |
-| 7 | `miSINGLE` | 4 | 17 | `miUTF16` | 2 |
-| | | | 18 | `miUTF32` | 4 |
+| Code | Name       | Bytes | Code | Name           | Bytes |
+| ---- | ---------- | ----- | ---- | -------------- | ----- |
+| 1    | `miINT8`   | 1     | 9    | `miDOUBLE`     | 8     |
+| 2    | `miUINT8`  | 1     | 12   | `miINT64`      | 8     |
+| 3    | `miINT16`  | 2     | 13   | `miUINT64`     | 8     |
+| 4    | `miUINT16` | 2     | 14   | `miMATRIX`     | -     |
+| 5    | `miINT32`  | 4     | 15   | `miCOMPRESSED` | -     |
+| 6    | `miUINT32` | 4     | 16   | `miUTF8`       | 1     |
+| 7    | `miSINGLE` | 4     | 17   | `miUTF16`      | 2     |
+|      |            |       | 18   | `miUTF32`      | 4     |
 
 Codes 8, 10 and 11 are reserved, so `from_code` returns `None` for them.
 
@@ -99,14 +99,14 @@ The array flags are two `u32` words. Byte 0 of word 0 is the class and byte 1 ho
 `0x04` global, `0x02` logical (`ArrayFlags`, `types.rs:445-451`). Class codes (`ArrayClass::from_code`,
 `types.rs:244-257`, `NumericClass::from_code`, `types.rs:351-363`):
 
-| Code | Class | Code | Class |
-| --- | --- | --- | --- |
-| 1 | cell | 6, 7 | double, single |
-| 2 | struct | 8, 9 | int8, uint8 |
-| 3 | object (refused) | 10, 11 | int16, uint16 |
-| 4 | char | 12, 13 | int32, uint32 |
-| 5 | sparse (refused) | 14, 15 | int64, uint64 |
-| 16, 17 | function handle, opaque (refused) | | |
+| Code   | Class                             | Code   | Class          |
+| ------ | --------------------------------- | ------ | -------------- |
+| 1      | cell                              | 6, 7   | double, single |
+| 2      | struct                            | 8, 9   | int8, uint8    |
+| 3      | object (refused)                  | 10, 11 | int16, uint16  |
+| 4      | char                              | 12, 13 | int32, uint32  |
+| 5      | sparse (refused)                  | 14, 15 | int64, uint64  |
+| 16, 17 | function handle, opaque (refused) |        |                |
 
 The start of `resultsZAB_NR.mat`'s element, inflated (Python `zlib` over the first 64 KiB after the outer tag):
 
@@ -196,13 +196,13 @@ The reader is lossless. Each value keeps the storage type it was read from, floa
 
 ## Bounds against forged files
 
-| Bound | Value | Where |
-| --- | --- | --- |
-| nesting depth | 32 (`MAX_DEPTH`) | `parse.rs:22` |
-| elements of a struct array with no fields | $2^{20}$ (`MAX_FIELDLESS_ELEMENTS`) | `parse.rs:32` |
-| children reserved before they are read | 4096 (`RESERVE_CHILDREN`) | `parse.rs:27` |
-| one allocation before the bytes arrive | 64 MiB (`WHOLE_ALLOCATION`) | `stream.rs:15` |
-| a child's length | at most what is left of its parent | `read_tag`, `stream.rs:280-288` |
+| Bound                                     | Value                               | Where                           |
+| ----------------------------------------- | ----------------------------------- | ------------------------------- |
+| nesting depth                             | 32 (`MAX_DEPTH`)                    | `parse.rs:22`                   |
+| elements of a struct array with no fields | $2^{20}$ (`MAX_FIELDLESS_ELEMENTS`) | `parse.rs:32`                   |
+| children reserved before they are read    | 4096 (`RESERVE_CHILDREN`)           | `parse.rs:27`                   |
+| one allocation before the bytes arrive    | 64 MiB (`WHOLE_ALLOCATION`)         | `stream.rs:15`                  |
+| a child's length                          | at most what is left of its parent  | `read_tag`, `stream.rs:280-288` |
 
 ## Code
 

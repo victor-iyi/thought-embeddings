@@ -65,11 +65,11 @@ classDiagram
   Native ..> Parity : parity()
 ```
 
-| Trait | Required | Has a default | Lines |
-| --- | --- | --- | --- |
+| Trait     | Required                                                  | Has a default                                                                                                  | Lines                |
+| --------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------- |
 | `Adapter` | `id`, `card`, `expected`, `discover`, `lowering`, `lower` | `remote` (none), `place` (download nothing), `descend` (list all), `native` (none), `lowering_params` (`null`) | `adapter.rs:339-424` |
-| `Native` | `kind`, `producer`, `parse` | `params` (`null`), `groups` (empty), `summary` (`null`), `parity` (none) | `adapter.rs:221-284` |
-| `Parity` | `producer`, `digest`, `compare` | none | `adapter.rs:288-315` |
+| `Native`  | `kind`, `producer`, `parse`                               | `params` (`null`), `groups` (empty), `summary` (`null`), `parity` (none)                                       | `adapter.rs:221-284` |
+| `Parity`  | `producer`, `digest`, `compare`                           | none                                                                                                           | `adapter.rs:288-315` |
 
 How the engine calls them:
 
@@ -183,15 +183,15 @@ in `lowering_params`, by hash, so a corrected table re-lowers (`zuco/adapter.rs:
 
 `csv_dataset.rs:110-201`: one streaming pass over the unit's file with `the_ir::RecordingWriter`:
 
-| Call | Makes |
-| --- | --- |
+| Call                                                           | Makes                                                  |
+| -------------------------------------------------------------- | ------------------------------------------------------ |
 | `RecordingWriter::create(dir, id, form, provenance, features)` | the recording, with its `RecordingId` and `Provenance` |
-| `add_stream(name, kind, rate_hz, rate_source, montage)` | a stream with its montage |
-| `append_span(stream, samples, ..)` | a span of samples |
-| `text(level, text)` | a text by content id |
-| `add_event(Event { .. })` | an event (sentence, word, fixation) |
-| `add_extent(event, stream, span, start, len)` | the samples an event covers |
-| `finish()` | the files, checked |
+| `add_stream(name, kind, rate_hz, rate_source, montage)`        | a stream with its montage                              |
+| `append_span(stream, samples, ..)`                             | a span of samples                                      |
+| `text(level, text)`                                            | a text by content id                                   |
+| `add_event(Event { .. })`                                      | an event (sentence, word, fixation)                    |
+| `add_extent(event, stream, span, start, len)`                  | the samples an event covers                            |
+| `finish()`                                                     | the files, checked                                     |
 
 Every source content not lowered goes into `provenance.omissions` with a count and a reason. The IR's model and files
 are in [ir.md](ir.md).
@@ -220,15 +220,15 @@ the ingest verify --dataset <id>
 A key hashes kind, producer (name, version, closure), canonical params and inputs ([store.md](store.md#the-key)).
 For an adapter author:
 
-| You change | Re-runs |
-| --- | --- |
-| lowering code, version unchanged | nothing: old recordings are served. Bump `ADAPTER_VERSION` when bytes change |
-| `ADAPTER_VERSION` | every recording of the dataset, then the dataset index |
-| the native producer's version or `Native::params` | every native parse, then every lowering |
-| `lowering_params` (a vendored table) | every recording |
-| the card only | the dataset index alone (cheap) |
-| a source file | that unit's parse; its lowering only if a group it reads changed |
-| a dependency of `the-data` | every artifact of every `the-data` producer |
+| You change                                        | Re-runs                                                                      |
+| ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| lowering code, version unchanged                  | nothing: old recordings are served. Bump `ADAPTER_VERSION` when bytes change |
+| `ADAPTER_VERSION`                                 | every recording of the dataset, then the dataset index                       |
+| the native producer's version or `Native::params` | every native parse, then every lowering                                      |
+| `lowering_params` (a vendored table)              | every recording                                                              |
+| the card only                                     | the dataset index alone (cheap)                                              |
+| a source file                                     | that unit's parse; its lowering only if a group it reads changed             |
+| a dependency of `the-data`                        | every artifact of every `the-data` producer                                  |
 
 The full table, with the code behind each row, is [architecture.md](architecture.md#what-re-keys-the-store).
 

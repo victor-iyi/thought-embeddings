@@ -19,10 +19,10 @@ A first build of every file into a fresh store, which hashes each source byte in
 THE_STORE="$PWD/res/tmp/perf/store" /usr/bin/time -l ./target/release/the ingest build --dataset zuco1
 ```
 
-| Dataset | Files | Source bytes | Wall | User CPU | Peak memory footprint |
-| --- | --- | --- | --- | --- | --- |
-| `zuco1` (MAT v5) | 36 | 29,723,647,188 | 23.33 s | 168.72 s | 699,515,984 B |
-| `zuco2` (MAT v7.3) | 36 | 67,336,279,353 | 89.07 s | 258.78 s | 1,206,372,128 B |
+| Dataset            | Files | Source bytes   | Wall    | User CPU | Peak memory footprint |
+| ------------------ | ----- | -------------- | ------- | -------- | --------------------- |
+| `zuco1` (MAT v5)   | 36    | 29,723,647,188 | 23.33 s | 168.72 s | 699,515,984 B         |
+| `zuco2` (MAT v7.3) | 36    | 67,336,279,353 | 89.07 s | 258.78 s | 1,206,372,128 B       |
 
 A rerun on the same store parses nothing: every unit is a store hit.
 
@@ -35,10 +35,10 @@ any parse of the file could reach):
 ./target/release/examples/mat_stream "res/data/zuco1/Matlab files/resultsZKW_NR.mat" [--inflate-only]
 ```
 
-| File (bytes) | parse | inflate only | parse vs ceiling |
-| --- | --- | --- | --- |
-| `resultsZPH_TSR.mat` (368,773,059) | 1.126 s, 328 MB/s in | 1.030 s, 358 MB/s in | 9% slower |
-| `resultsZKW_NR.mat` (1,421,554,292) | 3.966 s, 358 MB/s in | 3.831 s, 371 MB/s in | 4% slower |
+| File (bytes)                        | parse                | inflate only         | parse vs ceiling |
+| ----------------------------------- | -------------------- | -------------------- | ---------------- |
+| `resultsZPH_TSR.mat` (368,773,059)  | 1.126 s, 328 MB/s in | 1.030 s, 358 MB/s in | 9% slower        |
+| `resultsZKW_NR.mat` (1,421,554,292) | 3.966 s, 358 MB/s in | 3.831 s, 371 MB/s in | 4% slower        |
 
 The MAT v7.3 reader, in order (what a first, hashing ingest does) and out of order (what a parse of a file whose
 fingerprint is known does); both decode the same values:
@@ -47,10 +47,10 @@ fingerprint is known does); both decode the same values:
 ./target/release/examples/mat73_read "res/data/zuco2/Matlab files/resultsYAC_NR.mat"
 ```
 
-| File (bytes) | in order: read, time | out of order: read, time | bytes read per file byte |
-| --- | --- | --- | --- |
-| `resultsYAC_NR.mat` (1,340,390,157) | 2925.2 MB, 1.885 s | 1585.1 MB, 1.697 s | 2.18 / 1.18 |
-| `resultsYDR_TSR.mat` (1,085,815,679) | 2362.4 MB, 1.766 s | 1277.0 MB, 1.641 s | 2.18 / 1.18 |
+| File (bytes)                         | in order: read, time | out of order: read, time | bytes read per file byte |
+| ------------------------------------ | -------------------- | ------------------------ | ------------------------ |
+| `resultsYAC_NR.mat` (1,340,390,157)  | 2925.2 MB, 1.885 s   | 1585.1 MB, 1.697 s       | 2.18 / 1.18              |
+| `resultsYDR_TSR.mat` (1,085,815,679) | 2362.4 MB, 1.766 s   | 1277.0 MB, 1.641 s       | 2.18 / 1.18              |
 
 MATLAB puts the root's references near the end of a v7.3 file, so in order the first gap is most of the file, and the
 parse's later reads behind it are served by the OS cache

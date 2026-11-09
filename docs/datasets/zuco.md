@@ -22,30 +22,30 @@ Code facts cite the adapters; corpus totals come from the pinned source indexes 
 `source.zuco2`), summed over each `source.json` (36 units each, all `parity.state = "pass"`) by the snippet in
 [How the totals were counted](#how-the-totals-were-counted).
 
-| | ZuCo 1.0 (`zuco1`) | ZuCo 2.0 (`zuco2`) | Source |
-| --- | --- | --- | --- |
-| Card name, version | `ZuCo 1.0`, `2018 release` | `ZuCo 2.0`, `2019 release` | `zuco1/mod.rs:157-158`, `zuco2/mod.rs:171-172` |
-| OSF project | `q3zws` | `2urht` | `zuco1/mod.rs:71`, `zuco2/mod.rs:75` |
-| File format | MAT v5 (`miCOMPRESSED`) | MAT v7.3 (HDF5 after a 512-byte user block) | `zuco1/mod.rs:218`, `zuco2/mod.rs:238`, [formats](../formats/) |
-| Reader | `the_adapter::mat` | `the_adapter::mat73` over `the_adapter::hdf5` | same lines |
-| Sample class | `single` -> L2 columns `f32` | `double` -> L2 columns `f64` | `zuco1/mod.rs:95`, `zuco2/mod.rs:104` |
-| Tasks | SR, NR, TSR | NR, TSR | `zuco1/mod.rs:93`, `zuco2/mod.rs:102` |
-| Subjects (pinned) | 12 | 18 | `source.json` units |
-| Results files (pinned) | 36 (12 per task) | 36 (18 per task) | `source.json` units |
-| Source bytes (pinned) | 29,723,647,188 (368.8 MB to 1.42 GB per file) | 67,336,279,353 (1.09 to 3.01 GB per file) | `source.json` `sources[].bytes` |
-| Sentences, with EEG | 13,284, 12,470 | 13,302, 12,503 | `source.json` `summary` |
-| Words | 256,454 | 263,102 | `source.json` `summary` |
-| EEG rows (sentence buffers) | 34,531,980 | 33,152,233 | `summary.samples.eeg_rows` |
-| EEG channels | 105, one shared table | the same 105 | `zuco/montage.rs:28`, `zuco/layout.rs:36` |
-| EEG rate | 500 Hz, declared by the descriptor | 500 Hz, declared by `EEG.srate` | `zuco1/mod.rs:64-68`, `zuco2/mod.rs:68-72` |
-| Gaze rate (measured per recording) | 500.0 Hz in all 36 | 500.003 to 500.009 Hz | `recording.json` streams of the pinned `dataset.<id>` |
-| Pipeline | Automagic 1.4.6, notch 49-51 Hz | Automagic 2.3.8 on EEGLAB 14.1.2, 50 Hz low-pass, no notch | `zuco1/mod.rs:169-179`, `zuco2/mod.rs:183-197` |
-| Reference | common average | common average (recorded against Cz) | `zuco1/mod.rs:114`, `zuco2/mod.rs:128-129` |
-| Citation id | DOI `10.1038/sdata.2018.291` | no DOI; arXiv:1912.00903 | `zuco1/mod.rs:165`, `zuco2/mod.rs:176-179` |
-| Licence | CC BY 4.0 | CC BY 4.0 | `zuco1/mod.rs:166`, `zuco2/mod.rs:180` |
-| Independent reader for parity | scipy | h5py | `tools/parity` |
-| Digest patterns per file (pinned) | 127 to 161 | 127 to 129 | `source.json` `parity.patterns` |
-| Subject ids | `Z..` | `Y..` (YMH has no results file) | `datasets/registry.toml` |
+|                                    | ZuCo 1.0 (`zuco1`)                            | ZuCo 2.0 (`zuco2`)                                         | Source                                                         |
+| ---------------------------------- | --------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
+| Card name, version                 | `ZuCo 1.0`, `2018 release`                    | `ZuCo 2.0`, `2019 release`                                 | `zuco1/mod.rs:157-158`, `zuco2/mod.rs:171-172`                 |
+| OSF project                        | `q3zws`                                       | `2urht`                                                    | `zuco1/mod.rs:71`, `zuco2/mod.rs:75`                           |
+| File format                        | MAT v5 (`miCOMPRESSED`)                       | MAT v7.3 (HDF5 after a 512-byte user block)                | `zuco1/mod.rs:218`, `zuco2/mod.rs:238`, [formats](../formats/) |
+| Reader                             | `the_adapter::mat`                            | `the_adapter::mat73` over `the_adapter::hdf5`              | same lines                                                     |
+| Sample class                       | `single` -> L2 columns `f32`                  | `double` -> L2 columns `f64`                               | `zuco1/mod.rs:95`, `zuco2/mod.rs:104`                          |
+| Tasks                              | SR, NR, TSR                                   | NR, TSR                                                    | `zuco1/mod.rs:93`, `zuco2/mod.rs:102`                          |
+| Subjects (pinned)                  | 12                                            | 18                                                         | `source.json` units                                            |
+| Results files (pinned)             | 36 (12 per task)                              | 36 (18 per task)                                           | `source.json` units                                            |
+| Source bytes (pinned)              | 29,723,647,188 (368.8 MB to 1.42 GB per file) | 67,336,279,353 (1.09 to 3.01 GB per file)                  | `source.json` `sources[].bytes`                                |
+| Sentences, with EEG                | 13,284, 12,470                                | 13,302, 12,503                                             | `source.json` `summary`                                        |
+| Words                              | 256,454                                       | 263,102                                                    | `source.json` `summary`                                        |
+| EEG rows (sentence buffers)        | 34,531,980                                    | 33,152,233                                                 | `summary.samples.eeg_rows`                                     |
+| EEG channels                       | 105, one shared table                         | the same 105                                               | `zuco/montage.rs:28`, `zuco/layout.rs:36`                      |
+| EEG rate                           | 500 Hz, declared by the descriptor            | 500 Hz, declared by `EEG.srate`                            | `zuco1/mod.rs:64-68`, `zuco2/mod.rs:68-72`                     |
+| Gaze rate (measured per recording) | 500.0 Hz in all 36                            | 500.003 to 500.009 Hz                                      | `recording.json` streams of the pinned `dataset.<id>`          |
+| Pipeline                           | Automagic 1.4.6, notch 49-51 Hz               | Automagic 2.3.8 on EEGLAB 14.1.2, 50 Hz low-pass, no notch | `zuco1/mod.rs:169-179`, `zuco2/mod.rs:183-197`                 |
+| Reference                          | common average                                | common average (recorded against Cz)                       | `zuco1/mod.rs:114`, `zuco2/mod.rs:128-129`                     |
+| Citation id                        | DOI `10.1038/sdata.2018.291`                  | no DOI; arXiv:1912.00903                                   | `zuco1/mod.rs:165`, `zuco2/mod.rs:176-179`                     |
+| Licence                            | CC BY 4.0                                     | CC BY 4.0                                                  | `zuco1/mod.rs:166`, `zuco2/mod.rs:180`                         |
+| Independent reader for parity      | scipy                                         | h5py                                                       | `tools/parity`                                                 |
+| Digest patterns per file (pinned)  | 127 to 161                                    | 127 to 129                                                 | `source.json` `parity.patterns`                                |
+| Subject ids                        | `Z..`                                         | `Y..` (YMH has no results file)                            | `datasets/registry.toml`                                       |
 
 Every channel's status is `Unknown`: both pipelines interpolated bad channels and the results files do not say which
 (`zuco1/mod.rs:116-120`).
@@ -132,15 +132,15 @@ crates/the-data/src/
 └── zuco2/mod.rs     identity, card, montage(), write_l2 over Mat73File
 ```
 
-| Field of `Corpus` | ZuCo 1.0 | ZuCo 2.0 |
-| --- | --- | --- |
-| `dataset` | `zuco1` | `zuco2` |
-| `adapter` | `the_data::zuco1` | `the_data::zuco2` |
-| `adapter_version` | 4 | 4 |
-| `tasks` | `Task::ALL` | `[Nr, Tsr]` |
-| `precision` | `Single` | `Double` |
-| `kind` | `zuco1.l2` | `zuco2.l2` |
-| `read` | MAT v5 reader (`zuco1/mod.rs:232-241`) | MAT v7.3 reader (`zuco2/mod.rs:255-265`) |
+| Field of `Corpus` | ZuCo 1.0                               | ZuCo 2.0                                 |
+| ----------------- | -------------------------------------- | ---------------------------------------- |
+| `dataset`         | `zuco1`                                | `zuco2`                                  |
+| `adapter`         | `the_data::zuco1`                      | `the_data::zuco2`                        |
+| `adapter_version` | 4                                      | 4                                        |
+| `tasks`           | `Task::ALL`                            | `[Nr, Tsr]`                              |
+| `precision`       | `Single`                               | `Double`                                 |
+| `kind`            | `zuco1.l2`                             | `zuco2.l2`                               |
+| `read`            | MAT v5 reader (`zuco1/mod.rs:232-241`) | MAT v7.3 reader (`zuco2/mod.rs:255-265`) |
 
 ## One file, end to end
 
@@ -176,11 +176,11 @@ Every row is part of a store key. The test
 `the_producer_names_versions_and_params_of_both_corpora_are_the_ones_their_artifacts_are_keyed_by`
 (`zuco/adapter.rs:411-447`) pins them, so a change is a deliberate edit of that test.
 
-| Stage | Producer name | Version (constant) | Params | Kind |
-| --- | --- | --- | --- | --- |
-| native parse | `the-data/{id}-l2` | 2 (`LAYOUT_VERSION`, `zuco/layout.rs:29`) | zuco1 `{"layout":2}`, zuco2 `{"layout":2,"precision":"double"}` (`zuco/adapter.rs:257-262`) | `{id}.l2` |
-| parity digest | `the-data/{id}-digest` | 2 (`DIGEST_SPEC`, `zuco/digest.rs:39`) | none | `ingest.digest` |
-| lowering | `the-data/{id}-lower` | 4 (`ADAPTER_VERSION`, `zuco1/mod.rs:61`, `zuco2/mod.rs:65`) | `{"montage": table_hash()}` (`zuco/adapter.rs:212-214`) | `ir.recording` |
+| Stage         | Producer name          | Version (constant)                                          | Params                                                                                      | Kind            |
+| ------------- | ---------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------- |
+| native parse  | `the-data/{id}-l2`     | 2 (`LAYOUT_VERSION`, `zuco/layout.rs:29`)                   | zuco1 `{"layout":2}`, zuco2 `{"layout":2,"precision":"double"}` (`zuco/adapter.rs:257-262`) | `{id}.l2`       |
+| parity digest | `the-data/{id}-digest` | 2 (`DIGEST_SPEC`, `zuco/digest.rs:39`)                      | none                                                                                        | `ingest.digest` |
+| lowering      | `the-data/{id}-lower`  | 4 (`ADAPTER_VERSION`, `zuco1/mod.rs:61`, `zuco2/mod.rs:65`) | `{"montage": table_hash()}` (`zuco/adapter.rs:212-214`)                                     | `ir.recording`  |
 
 - ZuCo 1.0's native params omit `precision` on purpose: its recipe predates the field, and naming `single` would
   re-key and re-parse all of its L2 (`zuco/adapter.rs:255`).
@@ -205,13 +205,13 @@ $$
 \mathrm{tag}(c, d) = \mathrm{le}_{64}(|c|) \Vert c \Vert \mathrm{dims}(d)
 $$
 
-| Value | Fed to | Bytes fed |
-| --- | --- | --- |
-| struct or cell with at least one element | `<pattern>#dims` | $\mathrm{dims}(d)$; its children feed their own patterns |
-| zero elements, or a zero-byte `[]` | `<pattern>` | $\mathrm{tag}(\texttt{empty}, d)$, with $d = (1, 0)$ for `[]` (`EMPTY_DIMS`, `digest.rs:45`), as scipy loads it |
-| char | `<pattern>` | $\mathrm{tag}(\texttt{char}, d) \Vert \mathrm{le}_{64}(\lvert u\rvert) \Vert u$, $u$ its UTF-8 text in column-major order, lone surrogates as U+FFFD |
-| logical | `<pattern>` | $\mathrm{tag}(\texttt{logical}, d)$, then one byte 0 or 1 per element |
-| numeric | `<pattern>` | $\mathrm{tag}(\mathit{class}, d)$, the real part in the class's own type (little-endian, column-major), then the imaginary part if complex |
+| Value                                    | Fed to           | Bytes fed                                                                                                                                            |
+| ---------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| struct or cell with at least one element | `<pattern>#dims` | $\mathrm{dims}(d)$; its children feed their own patterns                                                                                             |
+| zero elements, or a zero-byte `[]`       | `<pattern>`      | $\mathrm{tag}(\texttt{empty}, d)$, with $d = (1, 0)$ for `[]` (`EMPTY_DIMS`, `digest.rs:45`), as scipy loads it                                      |
+| char                                     | `<pattern>`      | $\mathrm{tag}(\texttt{char}, d) \Vert \mathrm{le}_{64}(\lvert u\rvert) \Vert u$, $u$ its UTF-8 text in column-major order, lone surrogates as U+FFFD |
+| logical                                  | `<pattern>`      | $\mathrm{tag}(\texttt{logical}, d)$, then one byte 0 or 1 per element                                                                                |
+| numeric                                  | `<pattern>`      | $\mathrm{tag}(\mathit{class}, d)$, the real part in the class's own type (little-endian, column-major), then the imaginary part if complex           |
 
 ```math
 \mathrm{digest}[p] = \big\{\ \texttt{blake3}: \mathrm{hex}\,\mathrm{BLAKE3}(\text{bytes fed to } p),\ \ \texttt{count}: \text{values fed to } p\ \big\}
@@ -241,14 +241,14 @@ by $2^{\lceil \log_2 e_{\max} \rceil}$ (`lower.rs:647`), so recordings at one ma
 **Measured** on the 36 pinned ZuCo 2.0 recordings (sum of `provenance.omissions` over every `recording.json` the
 pinned `dataset.zuco2` lists; the pinned ZuCo 1.0 recordings have none, as their samples are already single):
 
-| Omission | Recordings | Values |
-| --- | --- | --- |
-| IR stream values rounded to nearest single (every lowered EEG value, prefix heads, every gaze value) | 36 | 3,889,299,902 |
-| gaze times, error up to 0.125 ms | 1 | 236,561 |
-| gaze times, error up to 0.25 ms | 11 | 6,997,717 |
-| gaze times, error up to 0.5 ms | 16 | 14,546,736 |
-| gaze times, error up to 1 ms | 4 | 2,172,024 |
-| gaze times, error up to 2 ms | 4 | 2,859,207 |
+| Omission                                                                                             | Recordings | Values        |
+| ---------------------------------------------------------------------------------------------------- | ---------- | ------------- |
+| IR stream values rounded to nearest single (every lowered EEG value, prefix heads, every gaze value) | 36         | 3,889,299,902 |
+| gaze times, error up to 0.125 ms                                                                     | 1          | 236,561       |
+| gaze times, error up to 0.25 ms                                                                      | 11         | 6,997,717     |
+| gaze times, error up to 0.5 ms                                                                       | 16         | 14,546,736    |
+| gaze times, error up to 1 ms                                                                         | 4          | 2,172,024     |
+| gaze times, error up to 2 ms                                                                         | 4          | 2,859,207     |
 
 The EEG rounding is counted, not measured: the omission records how many values were rounded, not the largest error.
 `ir_matches_l2 zuco2` checks every IR sample against its L2 double rounded to single, bit for bit (see

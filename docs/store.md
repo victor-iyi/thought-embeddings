@@ -64,14 +64,14 @@ classDiagram
   Manifest --> Determinism
 ```
 
-| Type | What it is | Source |
-| --- | --- | --- |
-| `Key` | 32 bytes, written as 64 lowercase hex characters. Used both for an artifact's identity and for content hashes. It orders bytewise, which is also its hex order | `crates/the-store/src/key.rs:54-59` |
-| `Recipe` | What determines an artifact: kind, inputs (in order), parameters, producer | `key.rs:149-159` |
-| `Producer` | The code: a name, its own version, and the dependency closure it was built with | `producer.rs:99-107` |
-| `Manifest` | Everything recorded about a published artifact, in `manifest.json`. Its presence marks the artifact complete | `manifest.rs:82-99` |
-| `Determinism` | `Exact`: same recipe, same bytes, so a second, different output is an error. `Recipe`: the first published output wins (GPU training) | `manifest.rs:53-61` |
-| `Outcome` | How `get_or_create` got it: `Hit` (local), `Fetched` (remote, verified), `Created`, or `Raced` (produced now, but another producer published first, so its copy is kept) | `store.rs:44-55` |
+| Type          | What it is                                                                                                                                                               | Source                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
+| `Key`         | 32 bytes, written as 64 lowercase hex characters. Used both for an artifact's identity and for content hashes. It orders bytewise, which is also its hex order           | `crates/the-store/src/key.rs:54-59` |
+| `Recipe`      | What determines an artifact: kind, inputs (in order), parameters, producer                                                                                               | `key.rs:149-159`                    |
+| `Producer`    | The code: a name, its own version, and the dependency closure it was built with                                                                                          | `producer.rs:99-107`                |
+| `Manifest`    | Everything recorded about a published artifact, in `manifest.json`. Its presence marks the artifact complete                                                             | `manifest.rs:82-99`                 |
+| `Determinism` | `Exact`: same recipe, same bytes, so a second, different output is an error. `Recipe`: the first published output wins (GPU training)                                    | `manifest.rs:53-61`                 |
+| `Outcome`     | How `get_or_create` got it: `Hit` (local), `Fetched` (remote, verified), `Created`, or `Raced` (produced now, but another producer published first, so its copy is kept) | `store.rs:44-55`                    |
 
 ## The key
 
@@ -84,14 +84,14 @@ little-endian length, so no two recipes share an encoding, and the inputs' order
 
 **Canonical parameters** (`key.rs:266-318`):
 
-| Value | Written as |
-| --- | --- |
-| object | keys sorted bytewise (upper case before lower), `{"a":...,"b":...}`, no spaces |
-| integer (`i64` or `u64`) | its decimal digits |
-| float equal to an integer of magnitude below $2^{53}$ (`EXACT_F64`, `key.rs:257`) | that integer: `350.0` becomes `350` |
-| any other float | Rust's shortest round-trip form (`0.1`, `1e300`, `9007199254740992.0`) |
-| string | JSON-escaped |
-| NaN or infinity | refused by `Recipe::params` with `StoreError::Params` (`key.rs:223-227`) |
+| Value                                                                             | Written as                                                                     |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| object                                                                            | keys sorted bytewise (upper case before lower), `{"a":...,"b":...}`, no spaces |
+| integer (`i64` or `u64`)                                                          | its decimal digits                                                             |
+| float equal to an integer of magnitude below $2^{53}$ (`EXACT_F64`, `key.rs:257`) | that integer: `350.0` becomes `350`                                            |
+| any other float                                                                   | Rust's shortest round-trip form (`0.1`, `1e300`, `9007199254740992.0`)         |
+| string                                                                            | JSON-escaped                                                                   |
+| NaN or infinity                                                                   | refused by `Recipe::params` with `StoreError::Params` (`key.rs:223-227`)       |
 
 So `{"window": 350, "step": 50}` and `{"step": 50, "window": 350.0}` have one key (`key.rs:11-14`). The encoding is an
 on-disk format, since every artifact is named by it. The test `the_key_encoding_is_stable` pins one recipe's key to
@@ -106,11 +106,11 @@ all 416 artifacts in `res/store/objects/*/*/manifest.json` from their manifests,
 
 Three more derive-key hashes use the same length-prefix framing:
 
-| Hash | Over | Context | Source |
-| --- | --- | --- | --- |
+| Hash             | Over                                                                                                                                                                                                                                                                                         | Context                                                             | Source                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------- |
 | producer closure | each package the crate reaches through normal and build dependencies (itself included), sorted, as $\ell(\mathit{name})\Vert\ell(\mathit{version})\Vert\ell(\mathit{source})\Vert\ell(\mathit{checksum})$; `source` is `path` for a workspace crate, `checksum` empty when the lock has none | `thought-embeddings 2026-11 producer closure v1` (`lockfile.rs:13`) | `lockfile.rs:305-329` |
-| output | each file in path order, $\ell(\mathit{path})\Vert\mathrm{le}_{64}(\mathit{bytes})\Vert\mathit{blake3}$: the identity of the bytes, as opposed to the recipe | `thought-embeddings 2026-11 artifact output v1` (`manifest.rs:45`) | `manifest.rs:367-376` |
-| group | $\ell(\mathit{prefix})$, then the same as output, but only over files whose path starts with the prefix | `thought-embeddings 2026-11 artifact group v1` (`manifest.rs:48`) | `manifest.rs:144-157` |
+| output           | each file in path order, $\ell(\mathit{path})\Vert\mathrm{le}_{64}(\mathit{bytes})\Vert\mathit{blake3}$: the identity of the bytes, as opposed to the recipe                                                                                                                                 | `thought-embeddings 2026-11 artifact output v1` (`manifest.rs:45`)  | `manifest.rs:367-376` |
+| group            | $\ell(\mathit{prefix})$, then the same as output, but only over files whose path starts with the prefix                                                                                                                                                                                      | `thought-embeddings 2026-11 artifact group v1` (`manifest.rs:48`)   | `manifest.rs:144-157` |
 
 - **Closures** are computed from `Cargo.lock` by `crates/the-store/build.rs:33-67` and embedded in the library.
   `producer!("name", v)` takes the closure of the crate the macro is written in (`producer.rs:84-93`), so an upgrade
@@ -248,24 +248,24 @@ flowchart LR
 
 ## Constants
 
-| Constant | Value | What it sets | Source |
-| --- | --- | --- | --- |
-| `KEY_CONTEXT` | `thought-embeddings 2026-11 artifact key v1` | key domain separation | `key.rs:31` |
-| `EXACT_F64` | $2^{53}$ | integral floats below it are written as integers | `key.rs:257` |
-| `CLOSURE_CONTEXT` | `thought-embeddings 2026-11 producer closure v1` | closure domain separation | `lockfile.rs:13` |
-| `OUTPUT_CONTEXT`, `GROUP_CONTEXT` | `... artifact output v1`, `... artifact group v1` | output and group hashes | `manifest.rs:45`, `manifest.rs:48` |
-| `MANIFEST` | `manifest.json` | the manifest's name; no artifact file may use it | `manifest.rs:39` |
-| `FORMAT` | 1 | manifest format version | `manifest.rs:42` |
-| `HEADER_LEN` | 4 x 1024 = 4096 B | an NPY header, written last and hashed by merging BLAKE3 subtrees | `hashing.rs:16` |
-| `STEP` | 1 MiB | bytes per hashing step of a header-last file | `hashing.rs:82` |
-| `PARALLEL_MIN` | 128 KiB | shortest input hashed on every core | `hashing.rs:86` |
-| `SOURCE_CHUNK` | 16 MiB | bytes per step when hashing a source file | `manifest.rs:502` |
-| `OVERLAP_MIN` | 256 KiB | NPY write size from which hashing and writing overlap | `npy.rs:285` |
-| `BLOB_LEVEL` | 3 | zstd level of every blob; part of a blob's bytes, so of its hash | `blob.rs:41` |
-| `FILE_BUFFER` | 1 MiB | blob writer buffer | `blob.rs:44` |
-| `STORE_ENV` | `THE_STORE` | the store root override | `location.rs:31` |
-| `WORKSPACE_MARKER` | `experiments/catalog.toml` | the file that marks a workspace root | `location.rs:34` |
-| `GcOptions::default` | report only, staging older than 24 h, artifacts younger than 1 h spared | GC | `store.rs:152-160` |
+| Constant                          | Value                                                                   | What it sets                                                      | Source                             |
+| --------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------- |
+| `KEY_CONTEXT`                     | `thought-embeddings 2026-11 artifact key v1`                            | key domain separation                                             | `key.rs:31`                        |
+| `EXACT_F64`                       | $2^{53}$                                                                | integral floats below it are written as integers                  | `key.rs:257`                       |
+| `CLOSURE_CONTEXT`                 | `thought-embeddings 2026-11 producer closure v1`                        | closure domain separation                                         | `lockfile.rs:13`                   |
+| `OUTPUT_CONTEXT`, `GROUP_CONTEXT` | `... artifact output v1`, `... artifact group v1`                       | output and group hashes                                           | `manifest.rs:45`, `manifest.rs:48` |
+| `MANIFEST`                        | `manifest.json`                                                         | the manifest's name; no artifact file may use it                  | `manifest.rs:39`                   |
+| `FORMAT`                          | 1                                                                       | manifest format version                                           | `manifest.rs:42`                   |
+| `HEADER_LEN`                      | 4 x 1024 = 4096 B                                                       | an NPY header, written last and hashed by merging BLAKE3 subtrees | `hashing.rs:16`                    |
+| `STEP`                            | 1 MiB                                                                   | bytes per hashing step of a header-last file                      | `hashing.rs:82`                    |
+| `PARALLEL_MIN`                    | 128 KiB                                                                 | shortest input hashed on every core                               | `hashing.rs:86`                    |
+| `SOURCE_CHUNK`                    | 16 MiB                                                                  | bytes per step when hashing a source file                         | `manifest.rs:502`                  |
+| `OVERLAP_MIN`                     | 256 KiB                                                                 | NPY write size from which hashing and writing overlap             | `npy.rs:285`                       |
+| `BLOB_LEVEL`                      | 3                                                                       | zstd level of every blob; part of a blob's bytes, so of its hash  | `blob.rs:41`                       |
+| `FILE_BUFFER`                     | 1 MiB                                                                   | blob writer buffer                                                | `blob.rs:44`                       |
+| `STORE_ENV`                       | `THE_STORE`                                                             | the store root override                                           | `location.rs:31`                   |
+| `WORKSPACE_MARKER`                | `experiments/catalog.toml`                                              | the file that marks a workspace root                              | `location.rs:34`                   |
+| `GcOptions::default`              | report only, staging older than 24 h, artifacts younger than 1 h spared | GC                                                                | `store.rs:152-160`                 |
 
 **Hash while writing.** An NPY file's data starts at byte 4096 (`npy.rs:3`), and its header, which holds the row
 count, is written last. BLAKE3 is a tree over 1 KiB chunks. Because the first four chunks form a complete subtree,

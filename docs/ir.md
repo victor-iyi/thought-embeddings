@@ -116,17 +116,17 @@ classDiagram
   Event ..> Event : parent
 ```
 
-| Type | Source | Note |
-| --- | --- | --- |
-| `DatasetIndex` | `dataset.rs:257-280` | `dataset.json`: the card, every recording's key, and the computed capabilities and counts |
-| `RecordingEntry` | `dataset.rs:244-253` | enough to choose a recording without opening it |
-| `RecordingMeta` | `recording.rs:169-184` | `recording.json` |
-| `RecordingId` | `recording.rs:138-153` | `aggregate` marks a grand average, which counts as no subject |
-| `StreamMeta` | `recording.rs:78-95` | `parts` are the row counts of each `part-<k>.npy` |
-| `Montage`, `Channel` | `montage.rs:174-187`, `montage.rs:155-170` | positions in a stated `Frame` (`head_metres`, `head_unit_sphere`, `mni_metres`) |
-| `Event` | `recording.rs:211-229` | the in-memory form of one row of `events.npy` plus `event_texts.npy` |
-| `Provenance`, `Omission` | `recording.rs:112-134` | every omission is counted and described: nothing is dropped silently |
-| `DatasetCard` | `card.rs:158-187` | what the dataset is, and what the source already did to it (`preprocessing`) |
+| Type                     | Source                                     | Note                                                                                      |
+| ------------------------ | ------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `DatasetIndex`           | `dataset.rs:257-280`                       | `dataset.json`: the card, every recording's key, and the computed capabilities and counts |
+| `RecordingEntry`         | `dataset.rs:244-253`                       | enough to choose a recording without opening it                                           |
+| `RecordingMeta`          | `recording.rs:169-184`                     | `recording.json`                                                                          |
+| `RecordingId`            | `recording.rs:138-153`                     | `aggregate` marks a grand average, which counts as no subject                             |
+| `StreamMeta`             | `recording.rs:78-95`                       | `parts` are the row counts of each `part-<k>.npy`                                         |
+| `Montage`, `Channel`     | `montage.rs:174-187`, `montage.rs:155-170` | positions in a stated `Frame` (`head_metres`, `head_unit_sphere`, `mni_metres`)           |
+| `Event`                  | `recording.rs:211-229`                     | the in-memory form of one row of `events.npy` plus `event_texts.npy`                      |
+| `Provenance`, `Omission` | `recording.rs:112-134`                     | every omission is counted and described: nothing is dropped silently                      |
+| `DatasetCard`            | `card.rs:158-187`                          | what the dataset is, and what the source already did to it (`preprocessing`)              |
 
 `SignalForm` says how the signal was released (`layout.rs:455-465`): `continuous`, `segmented` (stretches cut by the
 source, with unknown gaps; ZuCo is released this way), or `epoched { window_ns }`.
@@ -136,17 +136,17 @@ source, with unknown gaps; ZuCo is released this way), or `epoched { window_ns }
 A recording artifact holds these files (`layout.rs:8-17`, names at `layout.rs:41-63`). Each NPY is little-endian and
 C order:
 
-| File | Shape, dtype | Columns (`layout.rs`) |
-| --- | --- | --- |
-| `recording.json` | JSON | a `RecordingMeta` |
-| `streams/<name>/part-<k>.npy` | `(rows, channels)` f32 | samples, time-major; a stream may span several parts |
-| `streams/<name>/spans.npy` | `(spans, 4)` i64 | `part`, `start`, `rows`, `start_ns` (`layout.rs:122-136`) |
-| `events.npy` | `(events, 6)` i64 | `kind`, `parent`, `word_index`, `ordinal`, `timing`, `role` (`layout.rs:139-156`) |
-| `event_texts.npy` | `(events, 2)` u64 | `text`, `word` (`layout.rs:159-168`) |
-| `extents.npy` | `(extents, 5)` i64 | `event`, `stream`, `span`, `onset`, `duration` (`layout.rs:171-186`) |
-| `features.npy` | `(events, features)` f32 | one column per `FeatureSpec`; absent when none are declared |
-| `text/units.npy` | `(units, 4)` u64 | `id`, `level`, `start`, `len` (`layout.rs:189-202`) |
-| `text/bytes.npy` | `(bytes,)` u8 | the UTF-8 bytes of every unit, concatenated |
+| File                          | Shape, dtype             | Columns (`layout.rs`)                                                             |
+| ----------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| `recording.json`              | JSON                     | a `RecordingMeta`                                                                 |
+| `streams/<name>/part-<k>.npy` | `(rows, channels)` f32   | samples, time-major; a stream may span several parts                              |
+| `streams/<name>/spans.npy`    | `(spans, 4)` i64         | `part`, `start`, `rows`, `start_ns` (`layout.rs:122-136`)                         |
+| `events.npy`                  | `(events, 6)` i64        | `kind`, `parent`, `word_index`, `ordinal`, `timing`, `role` (`layout.rs:139-156`) |
+| `event_texts.npy`             | `(events, 2)` u64        | `text`, `word` (`layout.rs:159-168`)                                              |
+| `extents.npy`                 | `(extents, 5)` i64       | `event`, `stream`, `span`, `onset`, `duration` (`layout.rs:171-186`)              |
+| `features.npy`                | `(events, features)` f32 | one column per `FeatureSpec`; absent when none are declared                       |
+| `text/units.npy`              | `(units, 4)` u64         | `id`, `level`, `start`, `len` (`layout.rs:189-202`)                               |
+| `text/bytes.npy`              | `(bytes,)` u8            | the UTF-8 bytes of every unit, concatenated                                       |
 
 A dataset artifact holds `dataset.json` and the merged `text/units.npy` and `text/bytes.npy`.
 
@@ -183,32 +183,32 @@ Each enum's code is its index in `ALL`, so `ALL[code]` is the variant. `from_cod
 
 **EventKind**, column `kind` (`layout.rs:217-228`):
 
-| Code | Name | What |
-| --- | --- | --- |
-| 0 | `sentence` | a sentence on screen or in the ear, first word to last |
-| 1 | `word` | one word of a presented text, whether or not it was looked at |
-| 2 | `fixation` | one eye fixation on a word during natural reading |
-| 3 | `word_onset` | a word onset in RSVP or speech, time-locked by the source |
-| 4 | `trial` | one cued trial, with its label as the text |
+| Code | Name         | What                                                          |
+| ---- | ------------ | ------------------------------------------------------------- |
+| 0    | `sentence`   | a sentence on screen or in the ear, first word to last        |
+| 1    | `word`       | one word of a presented text, whether or not it was looked at |
+| 2    | `fixation`   | one eye fixation on a word during natural reading             |
+| 3    | `word_onset` | a word onset in RSVP or speech, time-locked by the source     |
+| 4    | `trial`      | one cued trial, with its label as the text                    |
 
 **Timing**, column `timing` (`layout.rs:289-306`): how the source knows when an event happened.
 
-| Code | Name | | Code | Name |
-| --- | --- | --- | --- | --- |
-| 0 | `unknown` | | 4 | `forced_alignment` |
-| 1 | `eye_tracker` | | 5 | `manual` |
-| 2 | `trigger` | | 6 | `derived` |
-| 3 | `photodiode` | | 7 | `interpolated` (the weakest) |
+| Code | Name          |     | Code | Name                         |
+| ---- | ------------- | --- | ---- | ---------------------------- |
+| 0    | `unknown`     |     | 4    | `forced_alignment`           |
+| 1    | `eye_tracker` |     | 5    | `manual`                     |
+| 2    | `trigger`     |     | 6    | `derived`                    |
+| 3    | `photodiode`  |     | 7    | `interpolated` (the weakest) |
 
 **Role**, column `role` (`layout.rs:379-390`): 0 `sole`, 1 `attended`, 2 `unattended`, 3 `mixture`, 4 `distractor`.
 
 **Level**, column `level` of `text/units.npy`, and part of every `ContentId` (`text.rs:46-59`):
 
-| Code | Name | | Code | Name |
-| --- | --- | --- | --- | --- |
-| 0 | `passage` | | 3 | `label` |
-| 1 | `sentence` | | 4 | `character` |
-| 2 | `word` | | 5 | `phoneme` |
+| Code | Name       |     | Code | Name        |
+| ---- | ---------- | --- | ---- | ----------- |
+| 0    | `passage`  |     | 3    | `label`     |
+| 1    | `sentence` |     | 4    | `character` |
+| 2    | `word`     |     | 5    | `phoneme`   |
 
 **StreamKind** (`layout.rs:470-479`) is stored in JSON, not as a code: `neural`, `gaze`, `audio`, `auxiliary`. Only
 `neural` streams count towards neural capabilities and subjects.
@@ -237,11 +237,11 @@ $$
 p \approx \frac{n(n-1)}{2 \cdot 2^{64}} \approx \frac{n^2}{2^{65}}
 $$
 
-| $n$ | $p$ | Where $n$ comes from |
-| --- | --- | --- |
-| $10^6$ | $2.7 \times 10^{-8}$ | the comment at `text.rs:131-132` ("about 3e-8") |
-| 8,203 | $1.8 \times 10^{-12}$ | ZuCo 1.0's pinned index: 1,039 sentences + 7,164 words |
-| 5,457 | $8.1 \times 10^{-13}$ | ZuCo 2.0's pinned index: 663 sentences + 4,794 words |
+| $n$    | $p$                   | Where $n$ comes from                                   |
+| ------ | --------------------- | ------------------------------------------------------ |
+| $10^6$ | $2.7 \times 10^{-8}$  | the comment at `text.rs:131-132` ("about 3e-8")        |
+| 8,203  | $1.8 \times 10^{-12}$ | ZuCo 1.0's pinned index: 1,039 sentences + 7,164 words |
+| 5,457  | $8.1 \times 10^{-13}$ | ZuCo 2.0's pinned index: 663 sentences + 4,794 words   |
 
 (Computed with `python3 -c 'n=8203; print(n*(n-1)/2/2**64)'` and so on.) A collision is never merged silently either:
 `TextTable` refuses an id that already names another text or level, with `IrError::Collision` (`text.rs:338-341`).
@@ -253,15 +253,15 @@ experiment will name the capabilities it needs. The check exists now (`Requireme
 `dataset.rs:161-201`); from phase 4 the experiment runner uses it to refuse a recipe a dataset cannot meet before any
 work starts. There are 14 (`dataset.rs:90-105`):
 
-| Capability | Holds when | | Capability | Holds when |
-| --- | --- | --- | --- | --- |
-| `text.sentence` | sentence texts exist | | `events.word` | word events exist |
-| `text.word` | word texts exist | | `gaze.stream` | a gaze stream exists |
-| `text.label` | trial labels exist | | `gaze.features` | word events carry source features |
-| `neural.sentence` | some sentence has neural samples | | `montage.positions` | every neural channel of every recording has a position |
-| `neural.fixation` | some fixation has neural samples | | `subjects.multi` | two or more subjects have neural data |
-| `neural.word_onset` | some word onset has neural samples | | `stimuli.shared` | some text, with neural samples, was presented to two or more subjects |
-| `neural.trial` | some trial has neural samples | | `tasks.multi` | two or more tasks |
+| Capability          | Holds when                         |     | Capability          | Holds when                                                            |
+| ------------------- | ---------------------------------- | --- | ------------------- | --------------------------------------------------------------------- |
+| `text.sentence`     | sentence texts exist               |     | `events.word`       | word events exist                                                     |
+| `text.word`         | word texts exist                   |     | `gaze.stream`       | a gaze stream exists                                                  |
+| `text.label`        | trial labels exist                 |     | `gaze.features`     | word events carry source features                                     |
+| `neural.sentence`   | some sentence has neural samples   |     | `montage.positions` | every neural channel of every recording has a position                |
+| `neural.fixation`   | some fixation has neural samples   |     | `subjects.multi`    | two or more subjects have neural data                                 |
+| `neural.word_onset` | some word onset has neural samples |     | `stimuli.shared`    | some text, with neural samples, was presented to two or more subjects |
+| `neural.trial`      | some trial has neural samples      |     | `tasks.multi`       | two or more tasks                                                     |
 
 A requirement is one capability or several joined by `|`, met when any one of them holds:
 `Requirement::parse("neural.fixation|neural.word_onset")` (`dataset.rs:178-188`).
@@ -366,15 +366,15 @@ slices as NumPy arrays ([python.md](python.md)).
 Both implemented datasets are built in the local store. Their indexes, read from `dataset.json` under the pins
 `dataset.zuco1` and `dataset.zuco2` with a short Python script over `res/store`:
 
-| | ZuCo 1.0 | ZuCo 2.0 |
-| --- | --- | --- |
-| index key | `5d32da198dc0...` | `0b40683ee352...` |
-| recordings | 36 | 36 |
-| subjects | 12 | 18 |
-| tasks | NR, SR, TSR | NR, TSR |
-| texts | 1,039 sentences, 7,164 words | 663 sentences, 4,794 words |
-| `shared_texts` | 1,039 | 663 |
-| capabilities | 11 of 14: all but `text.label`, `neural.word_onset`, `neural.trial` | the same 11 |
+|                | ZuCo 1.0                                                            | ZuCo 2.0                   |
+| -------------- | ------------------------------------------------------------------- | -------------------------- |
+| index key      | `5d32da198dc0...`                                                   | `0b40683ee352...`          |
+| recordings     | 36                                                                  | 36                         |
+| subjects       | 12                                                                  | 18                         |
+| tasks          | NR, SR, TSR                                                         | NR, TSR                    |
+| texts          | 1,039 sentences, 7,164 words                                        | 663 sentences, 4,794 words |
+| `shared_texts` | 1,039                                                               | 663                        |
+| capabilities   | 11 of 14: all but `text.label`, `neural.word_onset`, `neural.trial` | the same 11                |
 
 One recording, ZuCo 1.0 subject ZAB, task NR (`recording.json` of key `50dda173fd09...`): stream `eeg` (neural,
 500 Hz, 105 channels, 3 parts, 802,139 rows, 640 spans) and stream `gaze` (500 Hz, 4 channels, 610,728 rows, 6,147

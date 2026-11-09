@@ -55,19 +55,21 @@ datasets, is one id: the cross-subject positive is a join, not a guess.
 ## Status
 
 <!-- crates:begin -->
-| Crate | Phase | Built | Summary |
-| --- | --- | --- | --- |
-| `the-store` | 0 | yes | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures |
-| `the-ir` | 1 | yes | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities |
-| `the-adapter` | 1 | yes | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3) |
-| `the-ingest` | 1 | yes | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity |
-| `the-data` | 2 | no | Adapters built (ZuCo 1.0, ZuCo 2.0) with the registry; views over THE-IR (epochs, splits, batches) not built yet |
-| `the-verdict` | 2 | no | Evaluation: metrics that carry their basis, brain-free floors and statistics |
-| `the-kernels` | 3 | no | Custom CubeCL kernels, written only where a profile shows stock operations dominate |
-| `the-nn` | 3 | no | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge |
-| `the-train` | 4 | no | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix |
-| `the-telepath` | 6 | no | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls |
-| `the-lens` | 7 | no | Lens: saliency, attention and latency read-outs for one reading |
+
+| Crate          | Phase | Built | Summary                                                                                                          |
+| -------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------------------- |
+| `the-store`    | 0     | yes   | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                    |
+| `the-ir`       | 1     | yes   | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities                |
+| `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)              |
+| `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity                 |
+| `the-data`     | 2     | no    | Adapters built (ZuCo 1.0, ZuCo 2.0) with the registry; views over THE-IR (epochs, splits, batches) not built yet |
+| `the-verdict`  | 2     | no    | Evaluation: metrics that carry their basis, brain-free floors and statistics                                     |
+| `the-kernels`  | 3     | no    | Custom CubeCL kernels, written only where a profile shows stock operations dominate                              |
+| `the-nn`       | 3     | no    | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                    |
+| `the-train`    | 4     | no    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                          |
+| `the-telepath` | 6     | no    | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls                       |
+| `the-lens`     | 7     | no    | Lens: saliency, attention and latency read-outs for one reading                                                  |
+
 <!-- crates:end -->
 
 Also: `the` (Rust facade), `the-cli` (the binary), `the-py` (Python package, `bindings/python`). The TPU engine

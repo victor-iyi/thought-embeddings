@@ -43,24 +43,24 @@ and `ir`; `data` holds only what a dataset family has of its own, its native par
 One reader serves both corpora because they share one L2 layout ([datasets/zuco-l2.md](datasets/zuco-l2.md)). A
 file's sample arrays keep its precision.
 
-| | `the.data.zuco1` | `the.data.zuco2` |
-| --- | --- | --- |
-| `DATASET` | `'zuco1'` | `'zuco2'` |
-| `parse(store, source_dir=None, *, jobs=None)` | `zuco.parse(store, 'zuco1', ...)`: builds once, returns `zuco.Corpus` | the same for `'zuco2'` |
-| `corpus(store)` | `zuco.corpus(store, 'zuco1')`: reads without building, `None` if never built | the same for `'zuco2'` |
-| sample dtype | `float32` | `float64` |
+|                                               | `the.data.zuco1`                                                             | `the.data.zuco2`       |
+| --------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------- |
+| `DATASET`                                     | `'zuco1'`                                                                    | `'zuco2'`              |
+| `parse(store, source_dir=None, *, jobs=None)` | `zuco.parse(store, 'zuco1', ...)`: builds once, returns `zuco.Corpus`        | the same for `'zuco2'` |
+| `corpus(store)`                               | `zuco.corpus(store, 'zuco1')`: reads without building, `None` if never built | the same for `'zuco2'` |
+| sample dtype                                  | `float32`                                                                    | `float64`              |
 
 `zuco.Corpus` (`dataset`, `key`, `verified`, `files`; `len`, iteration, `file(subject, task)`, `all_pass`,
 `require_verified`) holds one `zuco.L2File` per results file:
 
-| `L2File` method | Returns |
-| --- | --- |
-| `eeg()`, `eeg_own()`, `eeg_prefix()`, `et()` | the sample columns, `(rows, 105)` or `(rows, 4)`, memory-mapped |
-| `sentence_table()`, `segment_table()` | `index/sentences.npy` (`uint64`), `index/segments.npy` (`int64`) |
-| `sentence_eeg(i)` | sentence `i`'s rows of `eeg()`, a view |
-| `segment_kind(i)` | `'absent'`, `'slice'`, `'prefix_slice'`, `'own'` or `'other'` |
-| `segment_eeg(i)`, `segment_et(i)` | one fixation's samples, a view into one column, or `None` |
-| `report()` | `report.json` as a dict |
+| `L2File` method                              | Returns                                                          |
+| -------------------------------------------- | ---------------------------------------------------------------- |
+| `eeg()`, `eeg_own()`, `eeg_prefix()`, `et()` | the sample columns, `(rows, 105)` or `(rows, 4)`, memory-mapped  |
+| `sentence_table()`, `segment_table()`        | `index/sentences.npy` (`uint64`), `index/segments.npy` (`int64`) |
+| `sentence_eeg(i)`                            | sentence `i`'s rows of `eeg()`, a view                           |
+| `segment_kind(i)`                            | `'absent'`, `'slice'`, `'prefix_slice'`, `'own'` or `'other'`    |
+| `segment_eeg(i)`, `segment_et(i)`            | one fixation's samples, a view into one column, or `None`        |
+| `report()`                                   | `report.json` as a dict                                          |
 
 Constants from `_native.zuco`: `DATASETS`, `SEGMENT_KINDS`, `ET_KINDS`, `SENTENCE_COLUMNS`, `SEGMENT_COLUMNS`,
 `EEG_CHANNELS` (105), `ET_CHANNELS` (4). NumPy is imported by the first array reader, not by `import the`.
