@@ -83,11 +83,12 @@ Where things go: everything lives under the workspace's `res/` (`data/`, `parity
 `$THE_PARITY` or `$THE_STORE` to an absolute path to move a folder; the matching flag (`--source`, `--parity`,
 `--store`) overrides the variable.
 
-A `.env` file at the repository root (git-ignored) supplies any `THE_*` variable the shell leaves unset or empty, for
-the `the` binary and for `import the` (both stop on a malformed file); the shell's own value always wins, and a
-non-empty `THE_NO_DOTENV` turns the file off. `import the` copies every line into `os.environ`; the binary only reads
-its own `THE_*` variables from the file, so set a dependency's (`NO_COLOR`, `RAYON_NUM_THREADS`) in the shell. Rust examples and library callers read only the process environment, so export
-the variable (`set -a; source .env; set +a`) before `cargo run --example`. To keep a large corpus on another disk:
+A `.env` file at the repository root (git-ignored) supplies the `THE_*` variables the shell leaves unset or empty, and
+no others, to the `the` binary (which reads them in place) and to `import the` (which copies them into `os.environ`);
+both stop on a malformed file, the shell's own value always wins, and a non-empty `THE_NO_DOTENV` turns the file off.
+Any other line only feeds a later `${NAME}`, so set a dependency's variable (`NO_COLOR`, `RAYON_NUM_THREADS`) in the
+shell. Rust examples and library callers read only the process environment, so export the variable they need
+(`export THE_DATA=...`) before `cargo run --example`. To keep a large corpus on another disk:
 
 ```sh
 # .env
@@ -116,8 +117,9 @@ uv sync                       # builds the Rust extension (maturin) and installs
 uv run python                 # a shell with `import the` available
 ```
 
-`uv sync` rebuilds the extension whenever a Rust source changes. If you move or copy the repository, run
-`uv sync --reinstall` there, because a venv is not relocatable.
+`uv sync` rebuilds the extension whenever a Rust source changes. If you move or copy the repository, recreate the venv
+there (`uv venv --clear && uv sync`), because a venv is not relocatable: its activate script would still set
+`VIRTUAL_ENV` to the old folder, and uv warns that it does not match `.venv`.
 
 ```python
 import the

@@ -55,7 +55,8 @@ def _dotenv_values() -> list[tuple[str, str]]:
     current directory). A non-empty `THE_NO_DOTENV` turns it off.
 
     Returns:
-        list[tuple[str, str]]: Each `(name, value)` pair in file order; empty when there is no file or it is turned off.
+        list[tuple[str, str]]: Each `THE_*` `(name, value)` pair in file order; empty when there is no file or it is
+        turned off.
 
     Raises:
         OSError: If the file exists but cannot be read, or a line is not `NAME=value`.

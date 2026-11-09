@@ -1,6 +1,6 @@
 # Examples
 
-Every runnable example in the workspace: 17 Rust programs under `crates/*/examples` and 8 Python scripts under
+Every runnable example in the workspace: 18 Rust programs under `crates/*/examples` and 9 Python scripts under
 `bindings/python/examples`, listed from those folders. Each file's top comment (Rust) or docstring (Python) says what
 it does, how to run it and what it prints; the purposes below are short forms of those.
 
@@ -43,6 +43,7 @@ Run from the repository root. Use `--release` for real data: a results file infl
 | `the-data`    | `zuco_fixture`     | writes the two committed fixture files byte for byte, with their sizes and BLAKE3                                                     | none                | yes (`cmp`)                         | `cargo run -p the-data --example zuco_fixture -- <out dir>`                                                     |
 | `the-data`    | `ir_matches_l2`    | phase 1's gate: every THE-IR sample of the pinned build equals its L2 value bit for bit (ZuCo 2.0: rounded to single)                 | real (pinned build) | no                                  | `cargo run --release -p the-data --example ir_matches_l2 [zuco1\|zuco2]`                                        |
 | `the`         | `pipeline`         | the whole pipeline through the facade in 8 timed stages: store, source, adapter, build, verify, rebuild, open, read                   | none                | yes                                 | `cargo run -p the --example pipeline`                                                                           |
+| `the`         | `sentence_eeg`     | one sentence of a pinned dataset, logged: its text, its EEG (table, statistics, sparkline), each word's fixation samples              | real (pinned build) | no                                  | `cargo run --release -p the --example sentence_eeg [-- --dataset zuco2 --recording 3 --sentence 7]`             |
 | `the`         | `progress`         | telemetry as a host installs it: console, progress bar, optional JSON log                                                             | none                | no (it only sleeps to show the bar) | `cargo run -p the --example progress [-- -v res/logs/progress.jsonl]`                                           |
 
 `ir_matches_l2` has no `--help`; its only argument is the dataset id.
@@ -61,6 +62,7 @@ Run from `bindings/python` after `uv sync`. Every script takes `--help`, and wor
 | `crate_status.py`    | the version and where every crate stands, as `the bench` prints it                                                            | none               | `uv run python examples/crate_status.py`                            |
 | `ingest_corpus.py`   | build ZuCo 1.0 once (a rerun hits), read its L2 EEG as memory maps                                                            | optional (fixture) | `uv run python examples/ingest_corpus.py [--corpus DIR --root DIR]` |
 | `read_ir.py`         | any dataset as THE-IR: card, capabilities, streams, epochs, texts; never names ZuCo                                           | optional (fixture) | `uv run python examples/read_ir.py [--dataset ID --source DIR]`     |
+| `sentence_eeg.py`    | one sentence, logged: its text, its EEG (table, statistics, sparkline), each word's fixation samples; never names ZuCo        | optional (fixture) | `uv run python examples/sentence_eeg.py [--real --dataset ID ...]`  |
 | `probe_mat.py`       | one MAT v5 file's header, variables, and every path pattern's classes, dims and counts; a v7.3 file is recognised and refused | optional (fixture) | `uv run python examples/probe_mat.py [<file.mat> --paths N]`        |
 | `verify_parity.py`   | `the ingest verify` per unit: each file's agreement with the scipy reader, and the verdict                                    | optional (fixture) | `uv run python examples/verify_parity.py [--real --dataset ID]`     |
 
@@ -74,6 +76,7 @@ flowchart LR
   q -->|"understand ZuCo's parse"| w["the-data: zuco_walkthrough, then zuco1_l2"]
   q -->|"read a file format"| f["the-adapter: mat_tree, hdf5_walk"]
   q -->|"use Python"| py["read_ir.py, then ingest_corpus.py"]
+  q -->|"see a sentence and its EEG"| s["the: sentence_eeg, or sentence_eeg.py"]
 ```
 
 Excerpts of what the self-contained ones print, as run for this page (debug build, `cargo run -q`); `...` marks

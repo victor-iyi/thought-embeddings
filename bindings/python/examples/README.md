@@ -29,6 +29,9 @@ uv run python examples/ingest_corpus.py --corpus "$THE_DATA/zuco1" --root /path/
 # any dataset by id
 uv run python examples/read_ir.py --dataset zuco1 --source "$THE_DATA/zuco1" --root /path/to/store
 
+# one sentence of the pinned build: its text, its EEG, each word's fixation EEG
+uv run python examples/sentence_eeg.py --real --dataset zuco1 --recording 0 --sentence 0
+
 # one source file's schema (MAT v5; a v7.3 file is recognised and refused)
 uv run python examples/probe_mat.py "$THE_DATA/zuco1/Matlab files/resultsZAB_NR.mat" --paths 40
 

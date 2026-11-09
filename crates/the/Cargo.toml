@@ -29,6 +29,8 @@ tracing-appender.workspace = true
 tracing-chrome.workspace = true
 
 [dev-dependencies]
+# The examples parse their arguments as the `the` binary does.
+clap.workspace = true
 # The docs pages compiled as doctests (`src/lib.rs`) write MAT files with the `testing` feature's writers.
 the-adapter = { workspace = true, features = ["testing"] }
 serde_json.workspace = true

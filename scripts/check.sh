@@ -15,14 +15,14 @@ elif git --no-pager grep --untracked -nIE "$home_paths" -- ':!*.lock' ':!scripts
   exit 1
 fi
 
-# A venv is not relocatable: its console scripts keep the folder it was built in, so after the repository moves they fail
-# to spawn. Sync the venv in the current folder, rebuilding it when its scripts name another one.
+# A venv is not relocatable: its console scripts and activate scripts keep the folder it was built in, so after the
+# repository moves the scripts fail to spawn and activating sets a stale `VIRTUAL_ENV`. Sync the venv in the current
+# folder, recreating it (`--reinstall` alone leaves the activate scripts behind) when it names another one.
 sync_venv() {
-  local shebang
-  shebang="$(head -n 1 .venv/bin/pytest 2> /dev/null || true)"
-  if [[ -n "$shebang" && "$shebang" != "#!$PWD/.venv/bin/python"* ]]; then
-    echo "$PWD/.venv was built in another folder; reinstalling it"
-    uv sync --quiet --locked --reinstall
+  if [[ -f .venv/bin/activate ]] && ! grep -qF "VIRTUAL_ENV='$PWD/.venv'" .venv/bin/activate; then
+    echo "$PWD/.venv was built in another folder; recreating it"
+    uv venv --quiet --clear
+    uv sync --quiet --locked
   else
     uv sync --quiet --locked
   fi
@@ -46,9 +46,9 @@ cargo test --workspace --exclude the-py
 echo '==> examples (the self-contained ones: synthetic or committed inputs, no res/data)'
 # `cargo test` above built every example in the dev profile, so these only run. Several assert what they print and
 # zuco_parity exits non-zero when parity fails, so each one is a checked contract; a failure prints its output. The
-# examples that need real data (ir_matches_l2, `--file` and `--pinned` modes) and the benchmarks that take a scratch
-# folder (fingerprint, npy_throughput, publish_latency) are not run here, nor `progress`, which only sleeps to
-# show a bar (telemetry has its own tests).
+# examples that need real data (ir_matches_l2, sentence_eeg, `--file` and `--pinned` modes) and the benchmarks that
+# take a scratch folder (fingerprint, npy_throughput, publish_latency) are not run here, nor `progress`, which only
+# sleeps to show a bar (telemetry has its own tests).
 run_example() {
   local package="$1" example="$2" log
   shift 2

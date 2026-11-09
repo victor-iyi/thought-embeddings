@@ -1,7 +1,7 @@
 //! The crate status tables in `README.md` and `docs/README.md` say exactly what `the::CRATES` says.
 //!
 //! Each table sits between two HTML comment markers, one row per crate in `the::CRATES` order:
-//! `` | `name` | phase | yes/no | summary | ``.
+//! `` | `name` | phase | yes/no | summary | ``, its columns padded to line up or not.
 
 use std::error::Error;
 use std::path::Path;
@@ -26,7 +26,7 @@ fn expected_row(status: &the::CrateStatus) -> String {
   )
 }
 
-/// The body rows of the marked table in `text`: header and separator dropped, each row trimmed.
+/// The body rows of the marked table in `text`: header and separator dropped, each row [`normalized`].
 ///
 /// # Arguments
 ///
@@ -43,7 +43,18 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
     return Err("the crate table needs a header row and a separator row".into());
   }
 
-  Ok(lines[2..].iter().map(|line| (*line).to_owned()).collect())
+  Ok(lines[2..].iter().map(|line| normalized(line)).collect())
+}
+
+/// `row` with each cell trimmed and one space either side of every `|`, so column padding is not compared.
+///
+/// # Arguments
+///
+/// * `row` - one table row, `|` first and last.
+fn normalized(row: &str) -> String {
+  let cells: Vec<&str> = row.trim().trim_matches('|').split('|').map(str::trim).collect();
+
+  format!("| {} |", cells.join(" | "))
 }
 
 /// The READMEs that carry the table, relative to the workspace root.
@@ -73,4 +84,13 @@ fn a_table_without_its_markers_or_separator_is_refused() {
   assert!(table_rows("| a |\n| --- |\n").is_err(), "no markers");
   assert!(table_rows(&format!("{BEGIN}\n| a |\n{END}")).is_err(), "no separator");
   assert!(matches!(table_rows(&format!("{BEGIN}\n| a |\n| --- |\n{END}")), Ok(rows) if rows.is_empty()));
+}
+
+#[test]
+fn column_padding_is_not_compared() {
+  assert_eq!(
+    normalized("| `the-ir`   | 1     | yes   | IR    |"),
+    "| `the-ir` | 1 | yes | IR |"
+  );
+  assert_eq!(normalized("| `the-ir` | 1 | yes | IR |"), "| `the-ir` | 1 | yes | IR |");
 }

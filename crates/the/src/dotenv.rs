@@ -1,10 +1,11 @@
 //! The workspace's `.env` file: defaults for the `THE_*` variables that the shell did not set.
 //!
 //! A variable the process already holds (non-empty) always wins, so `.env` only fills gaps and every existing default
-//! (the workspace's `res/`) still applies to what it leaves unset. The `the` binary never writes the file into its
-//! environment ([`load`]), so only the `THE_*` readers see it; a dependency's own variable (`NO_COLOR`,
-//! `RAYON_NUM_THREADS`) belongs in the shell. The Python package sets `os.environ` from [`values`]. The file is found where the store is: at the root
-//! of the thought-embeddings workspace enclosing the current directory, the executable or the registered
+//! (the workspace's `res/`) still applies to what it leaves unset. Only `THE_*` names leave the file ([`read`]), so a
+//! dependency's own variable (`NO_COLOR`, `RAYON_NUM_THREADS`) belongs in the shell. The `the` binary never writes the
+//! file into its environment ([`load`]); the Python package sets `os.environ` from [`values`]. The file is found where
+//! the store is: at the root of the thought-embeddings workspace enclosing the current directory, the executable or the
+//! registered
 //! [`anchor`](the_store::anchor). A non-empty [`NO_DOTENV_ENV`] turns the file off, so a test sees only the
 //! environment it builds.
 //!
@@ -28,6 +29,10 @@ pub const DOTENV_FILE: &str = ".env";
 
 /// Set to anything but the empty string, turns the `.env` file off.
 pub const NO_DOTENV_ENV: &str = "THE_NO_DOTENV";
+
+// A host's environment reaches every program it starts, so the file must not reach beyond the names `the` reads.
+/// The prefix of every name [`read`] takes from the file.
+const PREFIX: &str = "THE_";
 
 /// Why the `.env` file could not be found or read.
 #[derive(Debug, thiserror::Error)]
@@ -63,9 +68,10 @@ pub fn path() -> Result<Option<PathBuf>, DotenvError> {
   Ok(file)
 }
 
-/// Every `NAME=value` pair in `file`, in order, without touching the process environment.
+/// Every `THE_*` pair in `file` but [`NO_DOTENV_ENV`], in order, without touching the process environment.
 ///
-/// Quotes, comments, `export` prefixes and `${NAME}` substitution follow `dotenvy`.
+/// Quotes, comments, `export` prefixes and `${NAME}` substitution follow `dotenvy`: any earlier line, prefixed or not,
+/// can feed a `${NAME}`, though a `NAME` the process holds (even empty) takes precedence.
 ///
 /// # Errors
 ///
@@ -76,10 +82,15 @@ pub fn read(file: &Path) -> Result<Vec<(String, String)>, DotenvError> {
     source,
   };
 
-  dotenvy::from_path_iter(file)
+  let pairs: Vec<(String, String)> = dotenvy::from_path_iter(file)
     .map_err(failed)?
     .collect::<Result<_, _>>()
-    .map_err(failed)
+    .map_err(failed)?;
+
+  // The switch stays out: copied into a host's environment, it would turn the file off for every program it starts.
+  let ours = |name: &str| name.starts_with(PREFIX) && name != NO_DOTENV_ENV;
+
+  Ok(pairs.into_iter().filter(|(name, _)| ours(name)).collect())
 }
 
 /// The pairs of the workspace's `.env` (none when there is no file) for a host that sets its own environment.
@@ -124,7 +135,7 @@ mod tests {
     let file = dir.path().join(DOTENV_FILE);
     std::fs::write(
       &file,
-      "# a comment\nexport THE_DATA='/a b/data'\n\nTHE_PARITY=\"/p\" # trailing\nEMPTY=\n",
+      "# a comment\nexport THE_DATA='/a b/data'\n\nTHE_PARITY=\"/p\" # trailing\nTHE_EMPTY=\n",
     )?;
 
     assert_eq!(
@@ -132,7 +143,7 @@ mod tests {
       [
         ("THE_DATA".to_owned(), "/a b/data".to_owned()),
         ("THE_PARITY".to_owned(), "/p".to_owned()),
-        ("EMPTY".to_owned(), String::new()),
+        ("THE_EMPTY".to_owned(), String::new()),
       ]
     );
     Ok(())
@@ -154,6 +165,23 @@ mod tests {
         ("THE_DATA".to_owned(), "/drive/My Drive/res/data".to_owned()),
       ]
     );
+    Ok(())
+  }
+
+  #[test]
+  fn only_prefixed_names_but_the_switch_leave_the_file_though_any_name_can_be_built_on() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join(DOTENV_FILE);
+    // The base's name is one no environment sets, since a variable the process holds would win the substitution.
+    std::fs::write(
+      &file,
+      concat!(
+        "DOTENV_TEST_NEVER_SET=/drive\nNO_COLOR=1\nTHE_DATA=\"${DOTENV_TEST_NEVER_SET}/data\"\n",
+        "THEORY=x\nthe_lower=y\nTHE_NO_DOTENV=1\n",
+      ),
+    )?;
+
+    assert_eq!(read(&file)?, [("THE_DATA".to_owned(), "/drive/data".to_owned())]);
     Ok(())
   }
 

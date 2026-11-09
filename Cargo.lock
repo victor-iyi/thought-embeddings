@@ -1344,6 +1344,7 @@ dependencies = [
 name = "the"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "dotenvy",
  "serde_json",
  "tempfile",

@@ -132,7 +132,7 @@ macro_rules! names {
 /// current directory). A non-empty `THE_NO_DOTENV` turns it off.
 ///
 /// Returns:
-///     Each `(name, value)` pair in file order; empty when there is no file or it is turned off.
+///     Each `THE_*` `(name, value)` pair in file order; empty when there is no file or it is turned off.
 ///
 /// Raises:
 ///     OSError: If the file exists but cannot be read, or a line is not `NAME=value`.

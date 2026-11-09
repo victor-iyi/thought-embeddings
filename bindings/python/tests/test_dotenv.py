@@ -12,11 +12,12 @@ PROBE: Final[str] = "import os, thought_embeddings; print(os.environ.get('THE_DA
 """A child program that imports the package and prints what `THE_DATA` became."""
 
 
-def run_probe(workspace: Path, **env: str) -> subprocess.CompletedProcess[str]:
-    """Imports the package in a child run from `workspace`, printing its `THE_DATA`.
+def run_probe(workspace: Path, probe: str = PROBE, **env: str) -> subprocess.CompletedProcess[str]:
+    """Runs `probe` in a child from `workspace`; by default it imports the package and prints its `THE_DATA`.
 
     Args:
         workspace (Path): The working directory, a scratch workspace.
+        probe (str): The program the child runs.
         **env (str): Variables set on top of the cleaned environment.
 
     Returns:
@@ -24,7 +25,7 @@ def run_probe(workspace: Path, **env: str) -> subprocess.CompletedProcess[str]:
     """
     clean = {name: value for name, value in os.environ.items() if name not in {'THE_DATA', 'THE_NO_DOTENV'}}
     return subprocess.run(
-        [sys.executable, '-c', PROBE],
+        [sys.executable, '-c', probe],
         cwd=workspace,
         env=clean | env,
         capture_output=True,
@@ -78,6 +79,18 @@ def test_the_environment_wins_over_the_env_file(workspace: Path) -> None:
 def test_the_no_dotenv_switch_turns_the_file_off(workspace: Path) -> None:
     """A non-empty `THE_NO_DOTENV` leaves the environment untouched."""
     assert imported_data(workspace, THE_NO_DOTENV='1') == 'None'
+
+
+def test_only_the_prefixed_lines_reach_os_environ(workspace: Path) -> None:
+    """A line without the `THE_` prefix, and the `THE_NO_DOTENV` switch, never reach `os.environ`."""
+    (workspace / '.env').write_text('DOTENV_TEST_NEVER_SET=x\nTHE_NO_DOTENV=1\n')
+    probe = (
+        "import os, thought_embeddings; print(os.environ.get('DOTENV_TEST_NEVER_SET'), os.environ.get('THE_NO_DOTENV'))"
+    )
+    result = run_probe(workspace, probe=probe)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ['None', 'None']
 
 
 def test_a_malformed_env_file_fails_the_import_naming_the_file(workspace: Path) -> None:
