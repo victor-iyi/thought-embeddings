@@ -154,16 +154,19 @@ pub fn dev_only_of(manifest: &str) -> Result<(String, BTreeSet<String>), String>
   let table: toml::Table = manifest
     .parse()
     .map_err(|error| format!("a member Cargo.toml is not TOML: {error}"))?;
+
   let name = table
     .get("package")
     .and_then(|package| package.get("name"))
     .and_then(toml::Value::as_str)
     .ok_or("a member Cargo.toml has no package name")?
     .to_owned();
+
   let linked: BTreeSet<String> = dependency_names(&table, "dependencies")
     .into_iter()
     .chain(dependency_names(&table, "build-dependencies"))
     .collect();
+
   let dev = dependency_names(&table, "dev-dependencies")
     .into_iter()
     .filter(|name| !linked.contains(name))
@@ -515,6 +518,45 @@ libc = "0.2"
     for engine_only in ["the-ingest", "ureq", "sha2", "tracing-indicatif", "rustls"] {
       assert!(!reached.contains(engine_only), "the-data reaches {engine_only}");
     }
+    Ok(())
+  }
+
+  // Views and adapter artifacts are keyed on different closures. Kept disjoint beyond the IR and the store they both
+  // read, a view-only dependency (DSP, resampling) never re-parses a dataset, and an adapter or engine upgrade never
+  // recomputes a view. The set check covers dependencies not yet added, without naming them.
+  #[test]
+  fn the_real_view_closure_shares_nothing_with_the_adapters_beyond_the_ir_and_the_store() -> TestResult {
+    let packages = parse(&std::fs::read_to_string(workspace().join("Cargo.lock"))?)?;
+    let (dev_only, _) = workspace_dev_only(&workspace())?;
+    let edges = graph(&packages, &dev_only)?;
+    let reach_of = |name: &str| -> Result<BTreeSet<&str>, String> {
+      let root = packages
+        .iter()
+        .position(|package| package.name == name)
+        .ok_or(format!("no {name} in the lock"))?;
+
+      Ok(
+        reach(&edges, root)
+          .into_iter()
+          .map(|index| packages[index].name.as_str())
+          .collect(),
+      )
+    };
+    let (view, data) = (reach_of("the-view")?, reach_of("the-data")?);
+    let shared: BTreeSet<&str> = reach_of("the-ir")?.union(&reach_of("the-store")?).copied().collect();
+
+    assert!(view.contains("the-ir") && view.contains("the-store"));
+    for upstream in ["the-data", "the-adapter", "the-ingest", "flate2", "ureq", "rustls"] {
+      assert!(!view.contains(upstream), "the-view reaches {upstream}");
+    }
+    assert!(!data.contains("the-view"), "the-data reaches the-view");
+
+    let view_only: BTreeSet<&str> = view.difference(&shared).copied().collect();
+    let overlap: Vec<&&str> = view_only.intersection(&data).collect();
+    assert!(
+      overlap.is_empty(),
+      "the-view and the-data both reach {overlap:?} beyond the IR and the store"
+    );
     Ok(())
   }
 

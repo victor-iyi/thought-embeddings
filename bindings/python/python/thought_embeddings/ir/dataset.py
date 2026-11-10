@@ -432,7 +432,7 @@ class Recording:
         return self.part(stream, located[_SPAN['part']])[onset : onset + values[_EXTENT['duration']]]
 
     def extents_of(self, kind: EventKind, stream: str) -> Int64Array:
-        """The extents in one stream of every event of one kind, in event order.
+        """The extents in one stream of every event of one kind, in event order; an event's several in table order.
 
         Args:
             kind (EventKind): The event kind.
@@ -446,8 +446,8 @@ class Recording:
             ValueError: `kind` is not one of `EVENT_KINDS`.
 
         Example:
-            >>> recording.extents_of('fixation', 'eeg')[:, 0].tolist()  # their event rows
-            [2, 4, 9, 11]
+            >>> recording.extents_of('fixation', 'eeg')[:, 0].tolist()  # their event rows; 9 is stored in two places
+            [2, 4, 9, 9, 11]
         """
         if kind not in EVENT_KINDS:
             raise ValueError(f'unknown event kind {kind!r}; the kinds are {", ".join(EVENT_KINDS)}')
@@ -455,30 +455,39 @@ class Recording:
         extents = self.extents()
         events = self.events()
         code = EVENT_KINDS.index(kind)
-        rows = extents[extents[:, _EXTENT['stream']] == self.stream_index(stream)]
-        keep = events[rows[:, _EXTENT['event']], _EVENT['kind']] == code
+        import numpy as np  # noqa: PLC0415 -- deferred so `import thought_embeddings` does not pay for NumPy
 
-        # Boolean indexing already returns a fresh contiguous array.
-        return cast(Int64Array, rows[keep])
+        rows = extents[extents[:, _EXTENT['stream']] == self.stream_index(stream)]
+        rows = rows[events[rows[:, _EXTENT['event']], _EVENT['kind']] == code]
+
+        # THE-IR orders a table by nothing but writing: a stable sort by event puts an event's extents together and
+        # keeps them in table order, the order they read end to end in. Indexing returns a fresh contiguous array.
+        return cast(Int64Array, rows[np.argsort(rows[:, _EXTENT['event']], kind='stable')])
 
     def epochs(self, kind: EventKind, stream: str) -> Iterator[tuple[int, Float32Array]]:
-        """Yields `(event row, samples)` for every event of `kind` with an extent in `stream`, without a copy.
+        """Yields `(event row, samples)` for every event of `kind` with samples in `stream`, in event order.
+
+        An event's samples are its extent's, a read-only view of the memory map; an event stored in several extents
+        (a segment whose head and tail sit in two places) yields them laid end to end in table order, which is a copy.
+        In ZuCo that is every prefix slice, about one fixation in 23: some 0.8 GB copied over ZuCo 1.0's fixations.
 
         Args:
             kind (EventKind): The event kind.
             stream (str): The stream's name.
 
         Yields:
-            tuple[int, Float32Array]: The event's row and its samples, `(duration, channels)`, a read-only view.
+            tuple[int, Float32Array]: The event's row and its samples, `(rows, channels)`.
 
         Raises:
-            KeyError: The recording has no such stream.
+            KeyError: The recording has no stream of that name.
             ValueError: `kind` is not one of `EVENT_KINDS`.
 
         Example:
             >>> [(event, samples.shape) for event, samples in recording.epochs('fixation', 'eeg')]
             [(2, (3, 105)), (4, (2, 105)), (9, (4, 105)), (11, (3, 105))]
         """
+        import numpy as np  # noqa: PLC0415 -- deferred so `import thought_embeddings` does not pay for NumPy
+
         rows = self.extents_of(kind, stream)
         # Resolved once for the whole kind, not per epoch: the spans these rows use, gathered in one NumPy call, and
         # each part's map. Per epoch this leaves a few list lookups and one slice of a memory map.
@@ -487,14 +496,23 @@ class Recording:
         event_column, onset_column, duration_column = _EXTENT['event'], _EXTENT['onset'], _EXTENT['duration']
         part_column, start_column = _SPAN['part'], _SPAN['start']
 
+        pieces: list[Float32Array] = []
+        current = -1
         for row, span in zip(rows.tolist(), located, strict=True):
             part = span[part_column]
             if (samples := parts.get(part)) is None:
                 samples = parts[part] = self.part(stream, part)
-
             onset = span[start_column] + row[onset_column]
+            piece = samples[onset : onset + row[duration_column]]
 
-            yield row[event_column], samples[onset : onset + row[duration_column]]
+            # `extents_of` puts an event's extents together, in table order.
+            if row[event_column] != current and pieces:
+                yield current, pieces[0] if len(pieces) == 1 else cast(Float32Array, np.concatenate(pieces))
+                pieces = []
+            current = row[event_column]
+            pieces.append(piece)
+        if pieces:
+            yield current, pieces[0] if len(pieces) == 1 else cast(Float32Array, np.concatenate(pieces))
 
 
 @dataclass(frozen=True, slots=True)

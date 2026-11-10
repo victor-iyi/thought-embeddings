@@ -7,6 +7,7 @@ default-members = [
   "crates/the-adapter",
   "crates/the-ingest",
   "crates/the-data",
+  "crates/the-view",
   "crates/the-kernels",
   "crates/the-nn",
   "crates/the-train",
@@ -32,6 +33,7 @@ the-ir = { path = "crates/the-ir" }
 the-adapter = { path = "crates/the-adapter" }
 the-ingest = { path = "crates/the-ingest" }
 the-data = { path = "crates/the-data" }
+the-view = { path = "crates/the-view" }
 the-kernels = { path = "crates/the-kernels" }
 the-nn = { path = "crates/the-nn" }
 the-train = { path = "crates/the-train" }

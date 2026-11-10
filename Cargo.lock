@@ -1346,6 +1346,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "dotenvy",
+ "rayon",
  "serde_json",
  "tempfile",
  "the-adapter",
@@ -1359,6 +1360,7 @@ dependencies = [
  "the-telepath",
  "the-train",
  "the-verdict",
+ "the-view",
  "thiserror",
  "tracing",
  "tracing-appender",
@@ -1536,17 +1538,32 @@ dependencies = [
 name = "the-train"
 version = "0.1.0"
 dependencies = [
- "the-data",
  "the-nn",
  "the-store",
+ "the-view",
 ]
 
 [[package]]
 name = "the-verdict"
 version = "0.1.0"
 dependencies = [
- "the-data",
  "the-store",
+ "the-view",
+]
+
+[[package]]
+name = "the-view"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "the-ir",
+ "the-store",
+ "the-view",
+ "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

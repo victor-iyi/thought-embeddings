@@ -1,0 +1,33 @@
+[package]
+name = "the-view"
+description = "Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms and packed batches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Exposes `testing`: synthetic datasets (trials, reading, nested blocks) built straight into a store.
+testing = []
+
+# Kept apart from `the-data` so a view-only dependency (DSP, resampling) never enters the adapters' closure and
+# re-parses every dataset. Never depend on `the-data` or `the-ingest` here (`the-store`'s lockfile test checks it).
+[dependencies]
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+the-ir.workspace = true
+the-store.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+# The splits test builds on one thread and on several to compare.
+rayon.workspace = true
+tempfile.workspace = true
+# The crate's own tests, doctests and examples build the synthetic datasets behind `testing`.
+the-view = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

@@ -150,18 +150,18 @@ pub struct RemoteFile {
 /// # Examples
 ///
 /// ```
-/// use std::cell::Cell;
+/// use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// use the_adapter::{IngestError, Job};
 /// use the_store::Cancel;
 ///
 /// let cancel = Cancel::new();
-/// let consumed = Cell::new(0);
-/// let progress = |bytes| consumed.set(bytes);
+/// let consumed = AtomicU64::new(0);
+/// let progress = |bytes| consumed.store(bytes, Ordering::Relaxed);
 /// let job = Job::new(&cancel, &progress);
 ///
 /// job.progress(4096);
-/// assert_eq!(consumed.get(), 4096);
+/// assert_eq!(consumed.load(Ordering::Relaxed), 4096);
 /// assert!(job.check().is_ok());
 ///
 /// cancel.cancel();
@@ -170,8 +170,9 @@ pub struct RemoteFile {
 pub struct Job<'a> {
   /// The run's cancellation flag, shared by every unit of the run.
   cancel: &'a Cancel,
-  /// Receives the bytes of the unit's source consumed so far (a running total, not an increment).
-  progress: &'a dyn Fn(u64),
+  /// Receives the bytes of the unit's source consumed so far (a running total, not an increment); shared, since the
+  /// store runs a producer on a thread of its own.
+  progress: &'a (dyn Fn(u64) + Sync),
 }
 
 impl<'a> Job<'a> {
@@ -182,7 +183,7 @@ impl<'a> Job<'a> {
   /// * `cancel` - The run's cancellation flag; [`Job::check`] fails once any clone of it is cancelled.
   /// * `progress` - Called by [`Job::progress`] with the running total of source bytes consumed.
   #[must_use]
-  pub fn new(cancel: &'a Cancel, progress: &'a dyn Fn(u64)) -> Self {
+  pub fn new(cancel: &'a Cancel, progress: &'a (dyn Fn(u64) + Sync)) -> Self {
     Self { cancel, progress }
   }
 

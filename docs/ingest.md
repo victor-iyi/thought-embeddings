@@ -24,14 +24,14 @@ flowchart TD
   src --> sweep["sweep staging (engine.rs:253)"]
   sweep --> discover["adapter.discover, sorted by name, names unique (engine.rs:328-346)"]
   discover --> order["order largest first (engine.rs:267)"]
-  order --> run["run units on rayon's pool, at most jobs at once (jobs.rs:118-148)"]
+  order --> run["run units on rayon's pool, at most jobs at once (jobs.rs:117-147)"]
   subgraph unit["one unit's job: run_unit (engine.rs:379-459)"]
     direction TB
     single{"single-read decision"} --> native["native parse -> L2 artifact"]
     native --> lower["lower -> ir.recording (inputs: L2 group hashes)"]
   end
   run --> unit
-  unit --> settle["settle: every failure named, or Cancelled (jobs.rs:163-195)"]
+  unit --> settle["settle: every failure named, or Cancelled (jobs.rs:162-194)"]
   settle --> pubsrc["publish ingest.source (engine.rs:284)"]
   pubsrc --> pubds["publish ir.dataset: recordings opened in parallel (engine.rs:285, 784)"]
   pubds --> pin["pin source.&lt;id&gt; then dataset.&lt;id&gt; (engine.rs:286-287)"]
@@ -45,7 +45,7 @@ Rules the flow keeps:
 - Both indexes are published before either is pinned, so the two pins never name indexes from two different builds
   (`engine.rs:282-287`).
 - A failed unit fails the build (`IngestError::Files`), but the units that finished stay published, so the next run
-  does only the rest (`jobs.rs:163-195`).
+  does only the rest (`jobs.rs:162-194`).
 - A unit whose native artifact is unchanged keeps the parity an earlier `verify` recorded (`build` doc, `engine.rs:181-184`).
 - Early cutoff: a recording's inputs are the native artifact's column-group hashes (`lowering_inputs`,
   `engine.rs:564-571`; ZuCo's groups are `samples/`, `index/`, `fields/`, `crates/the-data/src/zuco/layout.rs:103`).
@@ -132,12 +132,12 @@ sequenceDiagram
 - Order: `b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name))` (`engine.rs:267`). The longest unit starts first,
   so it does not end the build alone.
 - Cursor: an `AtomicUsize` that every worker takes the next item from, so items start strictly in slice order
-  (`jobs.rs:124-137`).
-- Workers are rayon tasks, not threads of their own (`jobs.rs:104-108`). The store's `update_rayon` hashing inside a
-  job then joins on the same pool: it runs inline while every core has a unit, and spreads onto idle cores at the tail.
-  Threads of their own left rayon's workers spinning (the comment cites a sampled ZuCo build that spent more samples in
-  `swtch_pri` than in inflate).
-- `jobs` is clamped to `1..=units` (`jobs.rs:124`). The default is
+  (`jobs.rs:123-136`).
+- Workers are rayon tasks (`jobs.rs:105-107`). A unit's store build then runs apart, on a pool the store lends it
+  (see the store's page): its parse, lowering and hashing run there while it holds the unit's key lock, so a worker
+  never waits on a lock it holds. Each concurrent unit has a pool of its own, which costs CPU in idle workers'
+  spinning, not wall time.
+- `jobs` is clamped to `1..=units` (`jobs.rs:123`). The default is
 
   ```math
   \text{jobs} = \max\left(1,\ \min\left(\text{cores},\ \left\lfloor \frac{\text{memory}/2}{\texttt{JOB\_MEMORY}} \right\rfloor\right)\right)

@@ -165,7 +165,7 @@ fn the_zuco1_fixture_parses_lowers_and_digests_to_the_pinned_bytes() {
     "L2 (LAYOUT_VERSION)"
   );
   assert_eq!(
-    ir, "72b017465804cff039c9775765d399e36e41893c9fbefb84d6e9051513f88d33",
+    ir, "0c3e19ad1b54b09995abe04ce74e1efeadca5c891ec11a823a3c10102e0a277c",
     "the recording (zuco1::ADAPTER_VERSION)"
   );
   assert_eq!(
@@ -200,7 +200,7 @@ fn the_zuco2_fixture_parses_lowers_and_digests_to_the_pinned_bytes_in_either_rea
     "L2 (LAYOUT_VERSION)"
   );
   assert_eq!(
-    ir, "4d1d18331f3ab8d4af9141592bb972e93e0b2c7c73ab25281d2920fbe553267e",
+    ir, "c5705d1bf50ba7cf5af081bd0e2cb62249655c40c978e475e057e89e69a114c1",
     "the recording (zuco2::ADAPTER_VERSION)"
   );
   assert_eq!(

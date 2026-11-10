@@ -7,7 +7,8 @@
 //! is every dataset the project knows, implemented or planned; [`adapter`] finds an implemented one by id, and
 //! [`DEFAULT`] is the one commands use when none is named.
 //!
-//! Views over THE-IR (epochs, masks, splits, sampler, packed batches) are phase 2 and not built yet.
+//! Views over THE-IR live in `the-view`, apart from the adapters, so a view's dependencies never re-key an adapter's
+//! artifacts.
 //!
 //! # Examples
 //!
@@ -68,10 +69,9 @@ pub fn adapter(id: &str) -> Result<&'static dyn Adapter, IngestError> {
 /// This crate's status.
 pub const STATUS: CrateStatus = CrateStatus {
   name: "the-data",
-  phase: 2,
-  built: false,
-  summary: "Adapters built (ZuCo 1.0, ZuCo 2.0) with the registry; views over THE-IR (epochs, splits, batches) not \
-    built yet",
+  phase: 1,
+  built: true,
+  summary: "Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry",
 };
 
 #[cfg(test)]

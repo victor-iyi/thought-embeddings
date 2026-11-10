@@ -2,8 +2,8 @@
 
 #![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Native, Source, Unit};
 use the_ir::{Access, DatasetCard, Modality, Paradigm};
@@ -12,15 +12,18 @@ use the_store::{Cancel, Determinism, FileEntry, Producer, Recipe, Store, StoreEr
 #[test]
 fn a_job_passes_every_progress_report_through_in_order() {
   let cancel = Cancel::new();
-  let seen = RefCell::new(Vec::new());
-  let progress = |bytes| seen.borrow_mut().push(bytes);
+  let seen = Mutex::new(Vec::new());
+  let progress = |bytes| seen.lock().unwrap_or_else(PoisonError::into_inner).push(bytes);
   let job = Job::new(&cancel, &progress);
 
   for bytes in [0, 10, 10, 4096, u64::MAX] {
     job.progress(bytes);
   }
 
-  assert_eq!(*seen.borrow(), [0, 10, 10, 4096, u64::MAX]);
+  assert_eq!(
+    *seen.lock().unwrap_or_else(PoisonError::into_inner),
+    [0, 10, 10, 4096, u64::MAX]
+  );
 }
 
 #[test]

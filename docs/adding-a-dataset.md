@@ -117,7 +117,7 @@ tools/parity/                   an independent reader, where one exists
 ```
 
 - `the-data` depends on `the-adapter`, never on `the-ingest`; a test in `the-store`'s lockfile module enforces it
-  (`crates/the-store/src/lockfile.rs:486-516`).
+  (`crates/the-store/src/lockfile.rs:480-519`).
 - An adapter's artifacts are keyed on its crate's dependency closure, so `the-adapter` stays narrow: a reader added
   there re-keys every dataset's artifacts.
 
@@ -199,7 +199,7 @@ are in [ir.md](ir.md).
 ### 8. Register it
 
 1. `crates/the-data/src/<id>/mod.rs`, declared in `lib.rs`.
-2. Add the adapter to `ADAPTERS` and its id to `IMPLEMENTED` (`crates/the-data/src/lib.rs:32-35`); a test checks each
+2. Add the adapter to `ADAPTERS` and its id to `IMPLEMENTED` (`crates/the-data/src/lib.rs:33-36`); a test checks each
    adapter is listed once under its own id (`lib.rs:81-88`).
 3. In `datasets/registry.toml`, set `status = "implemented"` and `adapter = "the_data::<id>"`; a test in
    `registry.rs` checks it equals the adapter card's `adapter`.

@@ -13,6 +13,7 @@ the-ir.workspace = true
 the-adapter.workspace = true
 the-ingest.workspace = true
 the-data.workspace = true
+the-view.workspace = true
 the-kernels.workspace = true
 the-nn.workspace = true
 the-train.workspace = true
@@ -33,6 +34,8 @@ tracing-chrome.workspace = true
 clap.workspace = true
 # The docs pages compiled as doctests (`src/lib.rs`) write MAT files with the `testing` feature's writers.
 the-adapter = { workspace = true, features = ["testing"] }
+# The `epochs` example checks recordings on all cores.
+rayon.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

@@ -167,7 +167,8 @@ pub mod event_text {
   pub const NAMES: [&str; WIDTH] = ["text", "word"];
 }
 
-/// Columns of [`EXTENTS`]: the samples an event covers in one stream; an event may have one extent per stream.
+/// Columns of [`EXTENTS`]: the samples an event covers in one stream; an event may have several extents in a stream
+/// (samples stored in two places), which read end to end in table order.
 pub mod extent {
   /// Row in [`EVENTS`](super::EVENTS).
   pub const EVENT: usize = 0;

@@ -71,7 +71,7 @@ classDiagram
 | `Producer`    | The code: a name, its own version, and the dependency closure it was built with                                                                                          | `producer.rs:99-107`                |
 | `Manifest`    | Everything recorded about a published artifact, in `manifest.json`. Its presence marks the artifact complete                                                             | `manifest.rs:82-99`                 |
 | `Determinism` | `Exact`: same recipe, same bytes, so a second, different output is an error. `Recipe`: the first published output wins (GPU training)                                    | `manifest.rs:53-61`                 |
-| `Outcome`     | How `get_or_create` got it: `Hit` (local), `Fetched` (remote, verified), `Created`, or `Raced` (produced now, but another producer published first, so its copy is kept) | `store.rs:44-55`                    |
+| `Outcome`     | How `get_or_create` got it: `Hit` (local), `Fetched` (remote, verified), `Created`, or `Raced` (produced now, but another producer published first, so its copy is kept) | `store.rs:45-56`                    |
 
 ## The key
 
@@ -125,8 +125,8 @@ What re-keys what, change by change, is in [architecture.md](architecture.md#wha
 
 ## get_or_create
 
-`get_or_create` wraps `get_or_create_prehashed` (`store.rs:617-627`, `store.rs:665-690`), and both end in `commit`
-(`store.rs:757-820`):
+`get_or_create` wraps `get_or_create_prehashed` (`store.rs:678-688`, `store.rs:726-754`), and both end in `commit`
+(`store.rs:824-887`):
 
 ```mermaid
 sequenceDiagram
@@ -166,18 +166,23 @@ sequenceDiagram
   end
 ```
 
-- The lock is an OS file lock on `locks/<key>.lock` (`store.rs:899-985`), so it is released even if the producer's
+- The lock is an OS file lock on `locks/<key>.lock` (`store.rs:966-1052`), so it is released even if the producer's
   process dies. At most one producer per key runs at a time on a machine.
+- Everything done under a key's lock (taking it, the producer, the commit's hashing and syncing, a remote fetch) runs
+  through `apart` (`apart.rs:135-154`): on a worker of a rayon pool lent to that call alone, entered from a thread that
+  takes no outside job. A thread waiting on its own parallel jobs could otherwise take another job asking for the same
+  key and wait on itself. Pools are kept and lent again and share a budget of twice the cores in threads (the first
+  lent gets as many as its caller, later ones what remains, at least one), and work already apart runs inline.
 - Nothing is visible until the rename. A crashed producer leaves only `tmp/`, which `sweep_staging` and `gc` clear.
 - A `Raced` outcome comes from `commit` when another store sharing the root, without sharing its locks, installed first
-  (`store.rs:803-812`), or from `create_keyed_after`.
-- `create_keyed_after` (`store.rs:712-735`) serves producers that learn their recipe only by producing. The ingest
+  (`store.rs:870-879`), or from `create_keyed_after`.
+- `create_keyed_after` (`store.rs:776-802`) serves producers that learn their recipe only by producing. The ingest
   engine uses it to hash a source in the same pass that parses it. Such a producer holds a shared lock on the provisional
   key `BLAKE3(hint)` while it runs, and takes the real key's lock at the end. An artifact published meanwhile wins.
 
 ## Verified reads
 
-Every read goes through `verify_inner` (`store.rs:1099-1145`):
+Every read goes through `verify_inner` (`store.rs:1166-1212`):
 
 ```mermaid
 flowchart TD
@@ -191,13 +196,13 @@ flowchart TD
 ```
 
 The change time (ctime) cannot be set by user code, so a same-size rewrite that restores the modification time still
-shows (`store.rs:181-194`). Files a producer hashed while writing them (`NpyWriter`, `BlobWriter`) are checked by size
-at publication and trusted until `verify --force` reads them again (`store.rs:629-631`). Only evidence of corruption
-quarantines an artifact. An I/O error is returned as it is (`store.rs:1067-1069`).
+shows (`store.rs:182-195`). Files a producer hashed while writing them (`NpyWriter`, `BlobWriter`) are checked by size
+at publication and trusted until `verify --force` reads them again (`store.rs:690-692`). Only evidence of corruption
+quarantines an artifact. An I/O error is returned as it is (`store.rs:1134-1136`).
 
 ## On disk
 
-`Store::open` creates seven directories (`store.rs:417-424`). This is the tree, with the real store's pinned ZuCo 1.0
+`Store::open` creates seven directories (`store.rs:418-425`). This is the tree, with the real store's pinned ZuCo 1.0
 dataset index as the example artifact:
 
 ```text
@@ -211,8 +216,8 @@ res/store/                        the default root: $THE_STORE, else res/store i
         text/bytes.npy
   tmp/<key>-<pid>-<ns>-<count>/   staging of a producer or fetch that is running or was interrupted
   locks/<key>.lock                the per-key OS lock file
-  pins/<name>                     a named root: the file holds the key's 64 hex characters (store.rs:1279-1299)
-  stamps/<key>.json               the last full verification: manifest hash and per-file stamps (store.rs:196-204)
+  pins/<name>                     a named root: the file holds the key's 64 hex characters (store.rs:1346-1366)
+  stamps/<key>.json               the last full verification: manifest hash and per-file stamps (store.rs:198-206)
   quarantine/<key>-<suffix>/      artifacts that failed verification, kept for inspection, removed by gc
   sources/<id>.json               source fingerprints, local only: id = BLAKE3 of the canonical path (sources.rs:37-39)
 ```
@@ -223,7 +228,7 @@ Paths inside manifests are relative to the artifact, so a store copies between m
 
 **Pins and GC.** `gc` keeps everything reachable from a pin through artifact-key inputs. By default it only reports.
 It removes staging older than 24 hours and never collects an artifact younger than 1 hour (`GcOptions::default`,
-`store.rs:152-160`). The ingest engine pins `source.<id>` and `dataset.<id>` after every build. The real store holds
+`store.rs:153-161`). The ingest engine pins `source.<id>` and `dataset.<id>` after every build. The real store holds
 five pins: `bench-latest`, `dataset.zuco1`, `dataset.zuco2`, `source.zuco1` and `source.zuco2` (`ls res/store/pins`).
 
 ## Tiers: local and remote
@@ -241,7 +246,7 @@ flowchart LR
 - A `Tier` is anything that can `has`, `manifest`, `fetch` and `publish` whole artifacts (`tier.rs:36-89`). `DirTier`
   is a directory laid out like a store (`objects/<2 hex>/<key>/`, `tmp/`). Its root must be absolute and must already
   exist, so an unmounted Drive path is never silently created on local disk (`tier.rs:104-146`).
-- Nothing fetched is trusted. A torn or partial remote copy fails verification and counts as a miss (`store.rs:550-568`).
+- Nothing fetched is trusted. A torn or partial remote copy fails verification and counts as a miss (`store.rs:611-629`).
 - The CLI attaches a tier with `--remote DIR` or `$THE_STORE_REMOTE`, read from the shell or `.env` (`crates/the-cli/src/main.rs:51-53`, `:64-67`). Python passes
   `remote` explicitly.
 - `sources/`, `stamps/` and `locks/` are machine-local and never published.
@@ -265,7 +270,7 @@ flowchart LR
 | `FILE_BUFFER`                     | 1 MiB                                                                   | blob writer buffer                                                | `blob.rs:44`                       |
 | `STORE_ENV`                       | `THE_STORE`                                                             | the store root override                                           | `location.rs:31`                   |
 | `WORKSPACE_MARKER`                | `experiments/catalog.toml`                                              | the file that marks a workspace root                              | `location.rs:34`                   |
-| `GcOptions::default`              | report only, staging older than 24 h, artifacts younger than 1 h spared | GC                                                                | `store.rs:152-160`                 |
+| `GcOptions::default`              | report only, staging older than 24 h, artifacts younger than 1 h spared | GC                                                                | `store.rs:153-161`                 |
 
 **Hash while writing.** An NPY file's data starts at byte 4096 (`npy.rs:3`), and its header, which holds the row
 count, is written last. BLAKE3 is a tree over 1 KiB chunks. Because the first four chunks form a complete subtree,

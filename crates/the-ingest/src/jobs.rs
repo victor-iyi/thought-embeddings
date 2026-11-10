@@ -102,10 +102,9 @@ fn total_memory() -> Option<u64> {
 /// Each started item's result with its position in the item slice.
 pub(crate) type Results<T> = Vec<(usize, Result<T, IngestError>)>;
 
-// Jobs run as tasks on rayon's pool, not on threads of their own: hashing inside a job (`update_rayon`, the store's
-// parallel file hashing) then joins on the same pool, so it runs inline while every core has a unit and spreads onto
-// idle cores at the tail. Threads of their own doubled the runnable threads and left rayon's workers spinning for
-// work (a sampled ZuCo build spent more samples in `swtch_pri` than in inflate).
+// Jobs run as tasks on rayon's pool. A unit's store build runs apart (`the_store::apart`): its parse, lowering and
+// hashing run on a pool the store lends it while it holds the unit's key lock, so a worker never waits on a lock it
+// holds. Concurrent units then each have a pool; the idle workers' spinning costs CPU, not wall time.
 /// Runs `job` on every item, at most `jobs` at once on rayon's pool, items started strictly in slice order; stops
 /// taking new items once `cancel` fires. Returns each started item's result with its position, in slice order.
 ///

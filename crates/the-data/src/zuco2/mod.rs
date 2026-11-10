@@ -61,8 +61,10 @@ pub const ADAPTER: &str = "the_data::zuco2";
 
 // 2: the rounding omission says what it counts, and the gaze time column's rounding error is an omission of its own.
 // 3: that error is named by its power-of-two bound. 4: its text no longer says every time is tens of millions of ms.
+// 5: a prefix slice is two EEG extents, its head in its buffer sentence's span and its tail in its own, so the
+// extents say where its samples were recorded; every other event, extent, text, feature and sample is unchanged.
 /// The adapter's version; part of every lowering recipe, so a change re-lowers instead of misreading.
-pub const ADAPTER_VERSION: u32 = 4;
+pub const ADAPTER_VERSION: u32 = 5;
 
 /// The EEG sampling rate ZuCo 2.0's preprocessed files record.
 pub const EEG_RATE_HZ: f64 = 500.0;

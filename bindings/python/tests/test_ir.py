@@ -179,17 +179,18 @@ def test_every_extent_lies_inside_its_span(zuco: ir.Dataset) -> None:
 
 @pytest.mark.parametrize('kind', ir.EVENT_KINDS)
 def test_epochs_are_the_extents_of_their_kind_in_event_order(zuco: ir.Dataset, kind: ir.EventKind) -> None:
-    """For every kind and stream, `epochs` yields `extent(row)` of each row of `extents_of`, nothing more or less."""
+    """`epochs` yields each event with extents of the kind once, in event order: one extent as a view, several end to end."""
     for recording in all_recordings(zuco):
         for stream in recording.streams:
             rows = recording.extents_of(kind, stream.name)
             epochs = list(recording.epochs(kind, stream.name))
-            assert [event for event, _ in epochs] == rows[:, 0].tolist()
             assert rows[:, 0].tolist() == sorted(rows[:, 0].tolist())
-            for (_, samples), row in zip(epochs, rows, strict=True):
-                expected = recording.extent(row)
-                assert samples.shape == expected.shape and np.shares_memory(samples, expected)
-                np.testing.assert_array_equal(samples, expected)
+            assert [event for event, _ in epochs] == sorted(set(rows[:, 0].tolist()))
+            for event, samples in epochs:
+                pieces = [recording.extent(row) for row in rows if row[0] == event]
+                np.testing.assert_array_equal(samples, np.concatenate(pieces))
+                if len(pieces) == 1:
+                    assert np.shares_memory(samples, pieces[0]), 'a single extent is a view, not a copy'
 
 
 def test_epochs_reach_every_part_of_a_multi_part_stream(zuco: ir.Dataset) -> None:
@@ -201,8 +202,10 @@ def test_epochs_reach_every_part_of_a_multi_part_stream(zuco: ir.Dataset) -> Non
 
     bases = {}
     for event, samples in recording.epochs('fixation', 'eeg'):
-        (row,) = (r for r in recording.extents_of('fixation', 'eeg') if r[0] == event)
-        part = int(spans[row[2], 0])
+        rows = [r for r in recording.extents_of('fixation', 'eeg') if r[0] == event]
+        if len(rows) > 1:
+            continue  # stored in two places: joined, a copy
+        part = int(spans[rows[0][2], 0])
         assert np.shares_memory(samples, recording.part('eeg', part))
         bases[part] = samples
     assert len(bases) > 1

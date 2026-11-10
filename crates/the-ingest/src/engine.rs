@@ -42,8 +42,7 @@ use tracing::{Span, info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt as _;
 
 use crate::index::{
-  ParityStatus, SOURCE_FILE, SOURCE_KIND, SourceIndex, SourceRecord, UnitRecord, dataset_pin, pinned_key,
-  pinned_source, source_pin,
+  ParityStatus, SOURCE_FILE, SOURCE_KIND, SourceIndex, SourceRecord, UnitRecord, dataset_pin, pinned_source, source_pin,
 };
 use crate::jobs::{Options, box_error, read_json, run, settle};
 use the_adapter::IngestError;
@@ -484,8 +483,8 @@ fn from_sources(
   root: &Path,
   unit: &Unit,
   kind: &str,
-  recipe: impl Fn(&[SourceRecord]) -> Result<Recipe, IngestError>,
-  produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError>,
+  recipe: impl Fn(&[SourceRecord]) -> Result<Recipe, IngestError> + Sync,
+  produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError> + Send,
 ) -> Result<(Artifact, Outcome, Vec<SourceRecord>), IngestError> {
   let mut cached = Vec::with_capacity(unit.files.len());
   for file in &unit.files {
@@ -826,12 +825,11 @@ fn publish_dataset(
 /// # }
 /// ```
 pub fn pinned_dataset(store: &Store, dataset: &str) -> Result<Option<(Key, Dataset)>, IngestError> {
-  let Some(key) = pinned_key(store, &dataset_pin(dataset))? else {
-    return Ok(None);
-  };
-  let artifact = store.get(&key)?.ok_or(IngestError::MissingArtifact(key))?;
-
-  Ok(Some((key, Dataset::open(&artifact.dir)?)))
+  Dataset::pinned(store, dataset).map_err(|error| match error {
+    the_ir::IrError::Lost { key, .. } => IngestError::MissingArtifact(key),
+    the_ir::IrError::Store(error) => IngestError::Store(error),
+    error => error.into(),
+  })
 }
 
 /// One unit's result in [`verify`].

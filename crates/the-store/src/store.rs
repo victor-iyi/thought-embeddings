@@ -33,6 +33,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::apart::apart;
 use crate::error::{BoxError, StoreError, io, json};
 use crate::key::{Key, Recipe};
 use crate::manifest::{self, Determinism, FORMAT, FileEntry, MANIFEST, Manifest, safe_path};
@@ -493,10 +494,70 @@ impl Store {
       return Ok(None);
     }
 
-    // One fetch per key per machine: a concurrent caller waits here, then finds the copy this one installed.
-    let _lock = self.lock(key)?;
+    // One fetch per key per machine: a concurrent caller waits here, then finds the copy this one installed. The
+    // fetch hashes in parallel while it holds the key's lock, so it runs apart.
+    self.apart(|| {
+      let _lock = self.lock(key)?;
 
-    Ok(self.lookup_held(key)?.map(|(artifact, _)| artifact))
+      Ok(self.lookup_held(key)?.map(|(artifact, _)| artifact))
+    })
+  }
+
+  /// [`apart`], its own failure reported against the store's root.
+  ///
+  /// # Arguments
+  ///
+  /// * `work` - what to run apart.
+  ///
+  /// # Errors
+  ///
+  /// `work`'s, and [`StoreError::Io`] if it cannot be run apart.
+  fn apart<T: Send>(&self, work: impl FnOnce() -> Result<T, StoreError> + Send) -> Result<T, StoreError> {
+    apart(work).map_err(|source| StoreError::Io {
+      path: self.root.clone(),
+      source,
+    })?
+  }
+
+  // A key derived from what an artifact holds needs its file hashes, not its bytes: reading them here costs one small
+  // file, where `get` re-hashes every file of an artifact whose stamp is stale (a copied or cloned store).
+  /// The manifest of `key` as published, its files neither verified nor fetched: the local copy's, else the remote
+  /// tier's; `None` when neither has it.
+  ///
+  /// # Arguments
+  ///
+  /// * `key` - the artifact asked about.
+  ///
+  /// # Errors
+  ///
+  /// As [`Manifest::read_for`] for a local copy, as [`Tier::manifest`] for the remote tier.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{Determinism, NpyWriter, Producer, Recipe, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let recipe = Recipe::new("demo.array", Producer::built_in("doc-example", "1"));
+  /// let (artifact, _) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
+  ///   Ok(vec![NpyWriter::write_array(dir, "x.npy", &[1], &[7_u8])?])
+  /// })?;
+  /// let manifest = store.manifest(&artifact.key())?.ok_or("published")?;
+  /// assert_eq!(manifest.files, artifact.manifest.files);
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError> {
+    if self.contains(key) {
+      return Manifest::read_for(&self.object_dir(key), key).map(Some);
+    }
+
+    match &self.remote {
+      Some(remote) => remote.manifest(key),
+      None => Ok(None),
+    }
   }
 
   /// The local copy of `key`, verified; `None` when there is none or it was just quarantined.
@@ -621,7 +682,7 @@ impl Store {
     produce: F,
   ) -> Result<(Artifact, Outcome), StoreError>
   where
-    F: FnOnce(&Path) -> Result<(), BoxError>,
+    F: FnOnce(&Path) -> Result<(), BoxError> + Send,
   {
     self.get_or_create_prehashed(recipe, determinism, |dir| produce(dir).map(|()| Vec::new()))
   }
@@ -669,24 +730,27 @@ impl Store {
     produce: F,
   ) -> Result<(Artifact, Outcome), StoreError>
   where
-    F: FnOnce(&Path) -> Result<Vec<FileEntry>, BoxError>,
+    F: FnOnce(&Path) -> Result<Vec<FileEntry>, BoxError> + Send,
   {
     let key = recipe.key();
     if let Some(artifact) = self.local(&key)? {
       return Ok((artifact, Outcome::Hit));
     }
 
-    // Blocks while another producer (or fetcher) of this key runs; it then finds that one's stamped result.
-    let lock = self.lock(&key)?;
-    if let Some(found) = self.lookup_held(&key)? {
-      return Ok(found);
-    }
+    // Everything under the key's lock (the producer, the hashing and syncing of the commit) runs apart.
+    self.apart(|| {
+      // Blocks while another producer (or fetcher) of this key runs; it then finds that one's stamped result.
+      let lock = self.lock(&key)?;
+      if let Some(found) = self.lookup_held(&key)? {
+        return Ok(found);
+      }
 
-    let staging = self.staging_dir(&key)?;
-    let started = Instant::now();
-    let supplied = produce(&staging).map_err(|source| producer_error(key, source))?;
+      let staging = self.staging_dir(&key)?;
+      let started = Instant::now();
+      let supplied = produce(&staging).map_err(|source| producer_error(key, source))?;
 
-    self.commit(recipe, determinism, &staging, supplied, started, lock)
+      self.commit(recipe, determinism, &staging, supplied, started, lock)
+    })
   }
 
   // The producer runs before its key is known (a source hashed in the same pass that parses it), so it cannot hold the
@@ -716,22 +780,25 @@ impl Store {
     produce: F,
   ) -> Result<(Artifact, Outcome), StoreError>
   where
-    F: FnOnce(&Path) -> Result<(Recipe, Vec<FileEntry>), BoxError>,
+    F: FnOnce(&Path) -> Result<(Recipe, Vec<FileEntry>), BoxError> + Send,
   {
     let provisional = Key::from(blake3::hash(hint.as_bytes()));
-    // Declared before the staging, so it is released only after the staging is installed or removed.
-    let _guard = self.lock_shared(&provisional)?;
-    let staging = self.staging_dir(&provisional)?;
-    let started = Instant::now();
-    let (recipe, supplied) = produce(&staging).map_err(|source| producer_error(provisional, source))?;
+    // The producer and the commit run under locks, so apart.
+    self.apart(|| {
+      // Declared before the staging, so it is released only after the staging is installed or removed.
+      let _guard = self.lock_shared(&provisional)?;
+      let staging = self.staging_dir(&provisional)?;
+      let started = Instant::now();
+      let (recipe, supplied) = produce(&staging).map_err(|source| producer_error(provisional, source))?;
 
-    let key = recipe.key();
-    let lock = self.lock(&key)?;
-    if let Some((artifact, _)) = self.lookup_held(&key)? {
-      return Ok((artifact, Outcome::Raced));
-    }
+      let key = recipe.key();
+      let lock = self.lock(&key)?;
+      if let Some((artifact, _)) = self.lookup_held(&key)? {
+        return Ok((artifact, Outcome::Raced));
+      }
 
-    self.commit(&recipe, determinism, &staging, supplied, started, lock)
+      self.commit(&recipe, determinism, &staging, supplied, started, lock)
+    })
   }
 
   /// Writes the manifest of a produced staging directory, installs it under the recipe's key and stamps it.
@@ -1315,6 +1382,44 @@ impl Store {
       return Err(StoreError::PinNotFound(name.to_owned()));
     }
     fs::remove_file(&path).map_err(io(&path))
+  }
+
+  /// The key pin `name` holds, or `None` if there is no such pin; reads that one pin only.
+  ///
+  /// # Arguments
+  ///
+  /// * `name` - the pin's name.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::InvalidPinName`] if `name` is refused, [`StoreError::Io`] if the pin cannot be read, and
+  /// [`StoreError::InvalidKey`] if it holds no key.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{Producer, Recipe, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let key = Recipe::new("doc.pin", Producer::built_in("doc", "1")).key();
+  /// assert_eq!(store.pinned("latest")?, None);
+  /// store.pin("latest", &key)?;
+  /// assert_eq!(store.pinned("latest")?, Some(key));
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn pinned(&self, name: &str) -> Result<Option<Key>, StoreError> {
+    Self::check_pin_name(name)?;
+    let path = self.root.join("pins").join(name);
+    let text = match fs::read_to_string(&path) {
+      Ok(text) => text,
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+      Err(source) => return Err(StoreError::Io { path, source }),
+    };
+
+    text.trim().parse().map(Some)
   }
 
   /// All pins, sorted by name; an entry that is not a pin, or a pin that holds no key, is skipped with a warning.

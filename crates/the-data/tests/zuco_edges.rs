@@ -100,7 +100,8 @@ fn omits(recording: &Recording, prefix: &str) -> bool {
 /// Each fixation event's EEG and gaze samples (as bits), keyed by (sentence, word, cell).
 type FixationSamples = BTreeMap<(i64, i64, i64), [Option<Vec<u32>>; 2]>;
 
-/// Every fixation of `recording` with the samples its EEG and gaze extents hold.
+/// Every fixation of `recording` with the samples its EEG and gaze extents hold, an event's extents in one stream
+/// laid end to end.
 fn fixations(recording: &Recording) -> FixationSamples {
   let events = recording.events().unwrap();
   let streams = ["eeg", "gaze"].map(|name| recording.stream_index(name).and_then(|i| i64::try_from(i).ok()));
@@ -116,14 +117,10 @@ fn fixations(recording: &Recording) -> FixationSamples {
       if x[extent::EVENT] == i64::try_from(row).unwrap()
         && let Some(slot) = streams.iter().position(|&s| s == Some(x[extent::STREAM]))
       {
-        samples[slot] = Some(
-          recording
-            .extent_samples(x)
-            .unwrap()
-            .iter()
-            .map(|v| v.to_bits())
-            .collect(),
-        );
+        // A prefix slice has two extents, head then tail, in table order: together, its samples.
+        samples[slot]
+          .get_or_insert_with(Vec::new)
+          .extend(recording.extent_samples(x).unwrap().iter().map(|v| v.to_bits()));
       }
     }
     out.insert(

@@ -951,8 +951,9 @@ fn write_sentence<'a>(
   Ok(())
 }
 
-/// Adds to event `fixation` the EEG extent of segment row `r` (a view into its buffer sentence's span, or its own
-/// span) and its gaze extent, if the streams have them.
+/// Adds to event `fixation` the EEG extents of segment row `r` (a slice: one view into its buffer sentence's span; a
+/// prefix slice: its head there and its tail in its own span; an own segment: its own span) and its gaze extent, if
+/// the streams have them.
 fn place_fixation(
   writer: &mut RecordingWriter,
   l2: &L2File,
@@ -964,7 +965,7 @@ fn place_fixation(
 ) -> Result<(), IngestError> {
   if let Some(eeg) = streams.eeg {
     match SegmentKind::from_code(row[segment::KIND]) {
-      Some(SegmentKind::Slice) => {
+      Some(kind @ (SegmentKind::Slice | SegmentKind::PrefixSlice)) => {
         let buffer = usize::try_from(row[segment::BUFFER]).unwrap_or(usize::MAX);
         let (Some(Some(span)), Some(buffer_row)) = (streams.sentence_spans.get(buffer), sentence_rows.get(buffer))
         else {
@@ -973,9 +974,26 @@ fn place_fixation(
         let onset = count(row, segment::START)
           .checked_sub(buffer_row[sentence::EEG_START])
           .ok_or_else(|| l2.layout(format!("segment {r} starts before its buffer")))?;
-        writer.add_extent(fixation, eeg, *span, onset, count(row, segment::ROWS_IN))?;
+        let head = count(row, segment::ROWS_IN);
+        writer.add_extent(fixation, eeg, *span, onset, head)?;
+        // A prefix slice's head is the end of its buffer (verified in L2), so it is placed there, where it was
+        // recorded, and its tail in its own span, whose first rows repeat the head and are left unreferenced.
+        if kind == SegmentKind::PrefixSlice {
+          let own = *streams
+            .segment_spans
+            .get(&r)
+            .ok_or_else(|| l2.layout(format!("segment {r} has no span")))?;
+          let rows = writer
+            .span_rows(eeg, own)
+            .ok_or_else(|| l2.layout(format!("prefix slice {r}'s own span is not in the eeg stream")))?;
+          let tail = rows
+            .checked_sub(head)
+            .filter(|&tail| tail > 0)
+            .ok_or_else(|| l2.layout(format!("prefix slice {r} has no tail past its {head}-row head")))?;
+          writer.add_extent(fixation, eeg, own, head, tail)?;
+        }
       }
-      Some(SegmentKind::PrefixSlice | SegmentKind::Own) => {
+      Some(SegmentKind::Own) => {
         let span = *streams
           .segment_spans
           .get(&r)
@@ -1010,10 +1028,10 @@ fn shifted_note(segments: &[[i64; segment::WIDTH]]) -> Vec<String> {
   let next = shifted.iter().filter(|&&(_, alignment)| alignment == 1).count();
   let list: Vec<String> = sentences.iter().map(i64::to_string).collect();
   vec![format!(
-    "{} fixation EEG extents lie in a neighbouring sentence's buffer as ZuCo stores them ({next} in the next one, {} \
-     in the previous one), in {} sentences (ordinals {}): each fixation's extent points at the span that holds its \
-     samples, while the sentence event keeps its own buffer, so a view pairing these sentences' text with their \
-     own buffer must decide how to treat them",
+    "{} fixation EEG segments lie in a neighbouring sentence's buffer as ZuCo stores them ({next} in the next one, \
+     {} in the previous one), in {} sentences (ordinals {}): each fixation's EEG extent lies in that buffer's span (a \
+     prefix slice's head there and its tail in a span of its own), while the sentence event keeps its own buffer, so \
+     a view pairing these sentences' text with their own buffer must decide how to treat them",
     shifted.len(),
     shifted.len() - next,
     sentences.len(),
@@ -1224,7 +1242,7 @@ mod tests {
     let note = shifted_note(&[row(7, 1), row(7, 1), row(3, -1), row(4, 0)]);
 
     assert_eq!(note.len(), 1);
-    assert!(note[0].starts_with("3 fixation EEG extents"), "{}", note[0]);
+    assert!(note[0].starts_with("3 fixation EEG segments"), "{}", note[0]);
     assert!(
       note[0].contains("(2 in the next one, 1 in the previous one), in 2 sentences (ordinals 3, 7)"),
       "{}",

@@ -57,8 +57,10 @@ pub const ADAPTER: &str = "the_data::zuco1";
 
 // 4: prefix slices are adopted from L2's `eeg_prefix` column instead of being reassembled and written, and the own
 // part no longer carries their tails: the same events, extents, texts, features and span samples, other part files.
+// 5: a prefix slice is two EEG extents, its head in its buffer sentence's span and its tail in its own, so the
+// extents say where its samples were recorded; every other event, extent, text, feature and sample is unchanged.
 /// The adapter's version; part of every lowering recipe, so a change re-lowers instead of misreading.
-pub const ADAPTER_VERSION: u32 = 4;
+pub const ADAPTER_VERSION: u32 = 5;
 
 /// The EEG sampling rate the ZuCo 1.0 descriptor states.
 pub const EEG_RATE_HZ: f64 = 500.0;

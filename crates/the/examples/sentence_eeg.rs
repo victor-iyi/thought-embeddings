@@ -14,6 +14,7 @@
 //! `cargo run --release -p the --example sentence_eeg -- --help` lists every argument and the values each accepts;
 //! for example `-- --dataset zuco2 --recording 3 --sentence 7 --stream gaze`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Write as _;
@@ -87,6 +88,42 @@ struct Arguments {
   /// Warnings and errors only; `THE_LOG` overrides it.
   #[arg(short, long)]
   quiet: bool,
+}
+
+/// Each event's extents in `stream`, in table order.
+fn by_event(extents: &[[i64; extent::WIDTH]], stream: usize) -> HashMap<i64, Vec<&[i64; extent::WIDTH]>> {
+  let mut found: HashMap<i64, Vec<&[i64; extent::WIDTH]>> = HashMap::new();
+  for e in extents
+    .iter()
+    .filter(|e| e[extent::STREAM] == i64::try_from(stream).unwrap_or(-1))
+  {
+    found.entry(e[extent::EVENT]).or_default().push(e);
+  }
+
+  found
+}
+
+/// The sample rows an event's extents cover.
+fn rows_of(recording: &Recording, extents: &[&[i64; extent::WIDTH]], channels: usize) -> Result<usize, Box<dyn Error>> {
+  let mut rows = 0;
+  for e in extents {
+    rows += recording.extent_samples(e)?.len() / channels;
+  }
+
+  Ok(rows)
+}
+
+/// An event's samples over its extents, end to end in table order: in place for one extent, a copy for several.
+fn joined<'a>(recording: &'a Recording, extents: &[&[i64; extent::WIDTH]]) -> Result<Cow<'a, [f32]>, Box<dyn Error>> {
+  if let [one] = extents {
+    return Ok(Cow::Borrowed(recording.extent_samples(one)?));
+  }
+  let pieces = extents
+    .iter()
+    .map(|e| recording.extent_samples(e))
+    .collect::<Result<Vec<_>, _>>()?;
+
+  Ok(Cow::Owned(pieces.concat()))
 }
 
 /// The text a content id names, or a placeholder when the event has none.
@@ -276,13 +313,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     text_of(&dataset, texts[row][event_text::TEXT])
   );
 
-  // One pass over each table instead of a scan per word: every event's extent in the stream, and every event's
-  // children (words are children of a sentence, fixations of a word), in event order.
-  let extent_of: HashMap<i64, &[i64; extent::WIDTH]> = extents
-    .iter()
-    .filter(|e| e[extent::STREAM] == i64::try_from(stream).unwrap_or(-1))
-    .map(|e| (e[extent::EVENT], e))
-    .collect();
+  // One pass over each table instead of a scan per word: every event's extents in the stream (normally one; a segment
+  // stored in two places is several, read end to end in table order), and every event's children (words are children
+  // of a sentence, fixations of a word), in event order.
+  let extent_of = by_event(extents, stream);
   let mut children: HashMap<i64, Vec<usize>> = HashMap::new();
   for (child, e) in events.iter().enumerate() {
     children.entry(e[event::PARENT]).or_default().push(child);
@@ -295,11 +329,11 @@ fn main() -> Result<(), Box<dyn Error>> {
       .copied()
       .filter(move |&r| events[r][event::KIND] == kind.code())
   };
-  let samples_of = |row: usize| extent_of.get(&i64::try_from(row).unwrap_or(-1)).copied();
+  let samples_of = |row: usize| extent_of.get(&i64::try_from(row).unwrap_or(-1));
 
   match samples_of(row) {
     Some(found) => {
-      let report = block_report(&recording, stream, recording.extent_samples(found)?, &args);
+      let report = block_report(&recording, stream, &joined(&recording, found)?, &args);
       tracing::info!(target: TARGET, stream = stream_name, "{report}");
     }
     None => {
@@ -314,7 +348,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut lengths = Vec::new();
     for fixation in children_of(word, EventKind::Fixation) {
       if let Some(found) = samples_of(fixation) {
-        lengths.push(recording.extent_samples(found)?.len() / channels);
+        lengths.push(rows_of(&recording, found, channels)?);
       }
     }
     let text = text_of(&dataset, texts[word][event_text::WORD]);

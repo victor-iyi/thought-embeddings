@@ -192,15 +192,19 @@ fn check_recording(recording: &Recording, value: &Value) {
   let texts = recording.event_texts().unwrap();
   let eeg = recording.stream_index("eeg").unwrap();
   let gaze = recording.stream_index("gaze").unwrap();
-  let mut extents: BTreeMap<(usize, usize), [i64; extent::WIDTH]> = BTreeMap::new();
+  // An event's extents in one stream, in table order (a prefix slice's head, then its tail), read end to end.
+  let mut extents: BTreeMap<(usize, usize), Vec<[i64; extent::WIDTH]>> = BTreeMap::new();
   for row in recording.extents().unwrap() {
     let key = (idx(row[extent::EVENT]), idx(row[extent::STREAM]));
-    assert!(extents.insert(key, *row).is_none(), "one extent per event and stream");
+    extents.entry(key).or_default().push(*row);
   }
   let samples = |event: usize, stream: usize| {
-    extents
-      .get(&(event, stream))
-      .map(|row| bits(recording.extent_samples(row).unwrap()))
+    extents.get(&(event, stream)).map(|rows| {
+      rows
+        .iter()
+        .flat_map(|row| bits(recording.extent_samples(row).unwrap()))
+        .collect::<Vec<_>>()
+    })
   };
   let text_of = |id: u64| (id != NO_TEXT).then(|| recording.texts().get(ContentId(id)).unwrap().1.to_owned());
   let features = recording.features().unwrap().unwrap();

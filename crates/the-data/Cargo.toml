@@ -1,6 +1,6 @@
 [package]
 name = "the-data"
-description = "One adapter per dataset (ZuCo 1.0 and 2.0, which share the ZuCo results-file family) for the `the-ingest` engine, the dataset registry, and views over THE-IR"
+description = "One adapter per dataset (ZuCo 1.0 and 2.0, which share the ZuCo results-file family) for the `the-ingest` engine, and the dataset registry"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

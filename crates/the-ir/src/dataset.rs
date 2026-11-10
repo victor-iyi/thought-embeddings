@@ -681,6 +681,18 @@ impl DatasetBuilder {
   }
 }
 
+/// The pin naming dataset `dataset`'s current THE-IR index: `dataset.<dataset>`.
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(the_ir::dataset_pin("alice-eeg"), "dataset.alice-eeg");
+/// ```
+#[must_use]
+pub fn dataset_pin(dataset: &str) -> String {
+  format!("dataset.{dataset}")
+}
+
 /// A dataset artifact, opened for reading: its index and merged texts; recordings open on demand from the store.
 #[derive(Debug)]
 pub struct Dataset {
@@ -765,6 +777,42 @@ impl Dataset {
   #[must_use]
   pub fn texts(&self) -> &TextTable {
     &self.texts
+  }
+
+  /// Opens the dataset index pinned as [`dataset_pin`]`(dataset)` in `store`, with its key, or `None` if it was never
+  /// built.
+  ///
+  /// # Arguments
+  ///
+  /// * `store` - the store holding the pin.
+  /// * `dataset` - the dataset id.
+  ///
+  /// # Errors
+  ///
+  /// [`IrError::Lost`] if the pin names an artifact the store no longer holds, [`IrError::Store`] if the store fails,
+  /// and as [`Dataset::open`] otherwise.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_ir::Dataset;
+  /// use the_store::Store;
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// assert!(Dataset::pinned(&store, "demo")?.is_none(), "never built");
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn pinned(store: &Store, dataset: &str) -> Result<Option<(Key, Self)>, IrError> {
+    let pin = dataset_pin(dataset);
+    let Some(key) = store.pinned(&pin)? else {
+      return Ok(None);
+    };
+    let artifact = store.get(&key)?.ok_or(IrError::Lost { pin, key })?;
+
+    Ok(Some((key, Self::open(&artifact.dir)?)))
   }
 
   /// Opens recording `entry` of the index from `store`.

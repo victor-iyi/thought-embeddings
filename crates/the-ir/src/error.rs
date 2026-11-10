@@ -68,6 +68,16 @@ pub enum IrError {
     /// The text that collided with it.
     second: String,
   },
+
+  /// A pin names an artifact the store no longer holds (gone, or quarantined after failing verification): built once,
+  /// then lost, which calls for a different answer than never built.
+  #[error("pin {pin} names {key}, which the store no longer holds")]
+  Lost {
+    /// The pin's name.
+    pin: String,
+    /// The artifact it names.
+    key: the_store::Key,
+  },
 }
 
 impl IrError {

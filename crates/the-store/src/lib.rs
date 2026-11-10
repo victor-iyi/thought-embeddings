@@ -49,6 +49,7 @@
 
 #![deny(unsafe_code)]
 
+mod apart;
 mod blob;
 mod cancel;
 mod environment;
@@ -69,6 +70,7 @@ mod sources;
 mod store;
 mod tier;
 
+pub use apart::apart;
 pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
 pub use cancel::Cancel;
 pub use environment::{env_var, set_env_defaults};

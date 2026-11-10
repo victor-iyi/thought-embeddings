@@ -136,7 +136,7 @@ crates/the-data/src/
 | ----------------- | -------------------------------------- | ---------------------------------------- |
 | `dataset`         | `zuco1`                                | `zuco2`                                  |
 | `adapter`         | `the_data::zuco1`                      | `the_data::zuco2`                        |
-| `adapter_version` | 4                                      | 4                                        |
+| `adapter_version` | 5                                      | 5                                        |
 | `tasks`           | `Task::ALL`                            | `[Nr, Tsr]`                              |
 | `precision`       | `Single`                               | `Double`                                 |
 | `kind`            | `zuco1.l2`                             | `zuco2.l2`                               |
@@ -167,7 +167,8 @@ flowchart LR
 4. **Verify.** `digest()` hashes L2 per path pattern; `the_adapter::parity::compare_json` sets it beside
    `tools/parity`'s digest of the same `.mat` (`parity.rs:174`).
 5. **Lower.** `lower_file` (`zuco/lower.rs:477`) writes one recording: sentence EEG whole, fixation EEG as views into
-   it where L2 found it there, gaze as a stream, sentences, words and fixations as events. Single columns are adopted
+   it where L2 found it there (a prefix slice as two extents: its head in its buffer, its tail in its own span), gaze
+   as a stream, sentences, words and fixations as events. Single columns are adopted
    as stream parts; double ones are rounded to `f32` and the rounding counted among the omissions.
 
 ## Producers and what keys them
@@ -180,7 +181,7 @@ Every row is part of a store key. The test
 | ------------- | ---------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------- |
 | native parse  | `the-data/{id}-l2`     | 2 (`LAYOUT_VERSION`, `zuco/layout.rs:29`)                   | zuco1 `{"layout":2}`, zuco2 `{"layout":2,"precision":"double"}` (`zuco/adapter.rs:257-262`) | `{id}.l2`       |
 | parity digest | `the-data/{id}-digest` | 2 (`DIGEST_SPEC`, `zuco/digest.rs:39`)                      | none                                                                                        | `ingest.digest` |
-| lowering      | `the-data/{id}-lower`  | 4 (`ADAPTER_VERSION`, `zuco1/mod.rs:61`, `zuco2/mod.rs:65`) | `{"montage": table_hash()}` (`zuco/adapter.rs:212-214`)                                     | `ir.recording`  |
+| lowering      | `the-data/{id}-lower`  | 5 (`ADAPTER_VERSION`, `zuco1/mod.rs:63`, `zuco2/mod.rs:67`) | `{"montage": table_hash()}` (`zuco/adapter.rs:212-214`)                                     | `ir.recording`  |
 
 - ZuCo 1.0's native params omit `precision` on purpose: its recipe predates the field, and naming `single` would
   re-key and re-parse all of its L2 (`zuco/adapter.rs:255`).

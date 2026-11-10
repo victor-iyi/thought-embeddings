@@ -420,12 +420,12 @@ mod tests {
     let montage = r#"{"montage":"997096790fb67bae1a37f8f65e6d8100513b45cb072e007d83e2da787c740850"}"#;
 
     for (corpus, id, adapter, version, params) in [
-      (&ZUCO1, "zuco1", "the_data::zuco1", "4", r#"{"layout":2}"#),
+      (&ZUCO1, "zuco1", "the_data::zuco1", "5", r#"{"layout":2}"#),
       (
         &ZUCO2,
         "zuco2",
         "the_data::zuco2",
-        "4",
+        "5",
         r#"{"layout":2,"precision":"double"}"#,
       ),
     ] {

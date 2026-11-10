@@ -7,7 +7,8 @@
 //! `sentenceData.word.rawET{}`) through [`L2File::value_bytes`], the same values `the ingest verify` digests against
 //! the independent reader (scipy for v5, h5py for v7.3), so the two checks together tie THE-IR to the source files.
 //! It does not reuse the lowering's placement logic: a fixation is matched to its node by (sentence, word, cell), not
-//! by segment row. Nothing is copied: each IR extent is compared in place with the L2 bytes its node borrows.
+//! by segment row. Nothing is copied: each IR extent is compared in place with the L2 bytes its node borrows, a block
+//! of several extents (a prefix slice's head, then its tail) stretch by stretch.
 //!
 //! `cargo run --release -p the-data --example ir_matches_l2 [zuco1|zuco2]`
 
@@ -149,8 +150,20 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
   let mut tally = Tally::default();
   let (mut expected, class) = l2_blocks(l2)?;
   let (nodes, kinds) = (l2.nodes()?, l2.kinds()?);
+  // An event's extents in one stream, in table order: a block may be several (a prefix slice's head, then its tail),
+  // each compared in place with the next stretch of the block's L2 bytes.
+  let mut grouped: BTreeMap<(usize, usize), Vec<&[i64; extent::WIDTH]>> = BTreeMap::new();
   for row in recording.extents()? {
-    let e = usize::try_from(row[extent::EVENT])?;
+    grouped
+      .entry((
+        usize::try_from(row[extent::EVENT])?,
+        usize::try_from(row[extent::STREAM])?,
+      ))
+      .or_default()
+      .push(row);
+  }
+  let width = if class == NumericClass::Double { 8 } else { 4 };
+  for ((e, stream), rows) in grouped {
     let event_row = events.get(e).context("an extent's event out of range")?;
     let block = match EventKind::from_code(event_row[event::KIND]) {
       Some(EventKind::Sentence) => Block::Sentence(sentence_of(e)?),
@@ -160,34 +173,40 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
         usize::try_from(event_row[event::ORDINAL])?,
       ),
       _ => {
-        tally.uncovered += 1;
+        tally.uncovered += rows.len();
         continue;
       }
     };
-    let stream = usize::try_from(row[extent::STREAM])?;
     let Some(&(_, kind)) = streams.iter().find(|(index, _)| *index == Some(stream)) else {
-      tally.uncovered += 1;
+      tally.uncovered += rows.len();
       continue;
     };
 
-    let ours = recording.extent_samples(row)?;
-    match expected.remove(&(block, kind)) {
-      Some(node) => {
-        let theirs = l2.value_bytes(&nodes[node], kinds[node])?;
-        if same_samples(ours, &theirs, class) {
-          tally.equal += 1;
-          tally.values += ours.len();
-        } else {
-          tally.problems.push(format!(
-            "{block:?} {kind:?}: IR {} values differ from L2's {}",
-            ours.len(),
-            theirs.len() / if class == NumericClass::Double { 8 } else { 4 }
-          ));
-        }
-      }
-      None => tally
+    let Some(node) = expected.remove(&(block, kind)) else {
+      tally
         .problems
-        .push(format!("{block:?} {kind:?}: an IR extent L2 has no samples for")),
+        .push(format!("{block:?} {kind:?}: an IR extent L2 has no samples for"));
+      continue;
+    };
+    let theirs = l2.value_bytes(&nodes[node], kinds[node])?;
+    let (mut offset, mut same, mut values) = (0, true, 0);
+    for row in &rows {
+      let ours = recording.extent_samples(row)?;
+      let end = offset + ours.len() * width;
+      same &= theirs
+        .get(offset..end)
+        .is_some_and(|stretch| same_samples(ours, stretch, class));
+      (offset, values) = (end, values + ours.len());
+    }
+    if same && offset == theirs.len() {
+      tally.equal += 1;
+      tally.values += values;
+    } else {
+      tally.problems.push(format!(
+        "{block:?} {kind:?}: IR {values} values in {} extents differ from L2's {}",
+        rows.len(),
+        theirs.len() / width
+      ));
     }
   }
   tally.problems.extend(

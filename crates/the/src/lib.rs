@@ -13,6 +13,7 @@
 //! | [`adapter`] | `the-adapter` | the adapter contract, the shared format readers (MAT v5, MAT v7.3 over HDF5), parity digests and sample conversion |
 //! | [`ingest`] | `the-ingest` | the engine: fetch, build, verify, and the pinned indexes |
 //! | [`data`] | `the-data` | the dataset adapters and the dataset registry |
+//! | [`view`] | `the-view` | views over THE-IR: epochs, masks, splits, fitted transforms, packed batches |
 //! | [`verdict`] | `the-verdict` | metrics with their basis, floors, statistics |
 //! | [`kernels`] | `the-kernels` | custom compute kernels |
 //! | [`nn`] | `the-nn` | the models |
@@ -43,19 +44,20 @@ pub use the_store::CrateStatus;
 pub use {
   the_adapter as adapter, the_data as data, the_ingest as ingest, the_ir as ir, the_kernels as kernels,
   the_lens as lens, the_nn as nn, the_store as store, the_telepath as telepath, the_train as train,
-  the_verdict as verdict,
+  the_verdict as verdict, the_view as view,
 };
 
 /// Every library crate in the workspace, in phase order, each listed once.
 ///
 /// The `the bench` table and the Python package's `crates()` read this list, so a new crate is added here and nowhere
 /// else.
-pub const CRATES: [CrateStatus; 11] = [
+pub const CRATES: [CrateStatus; 12] = [
   the_store::STATUS,
   the_ir::STATUS,
   the_adapter::STATUS,
   the_ingest::STATUS,
   the_data::STATUS,
+  the_view::STATUS,
   the_verdict::STATUS,
   the_kernels::STATUS,
   the_nn::STATUS,

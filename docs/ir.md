@@ -21,7 +21,8 @@ task and run. A recording holds:
 
 - **streams** of samples: f32 in each channel's physical unit, time-major, split into spans recorded without a gap;
 - **events** arranged as a tree by `parent` (a fixation on a word in a sentence), each naming its text by `ContentId`;
-- **extents** placing an event in a stream's samples (one per stream at most: EEG and gaze);
+- **extents** placing an event in a stream's samples (normally one per stream; samples stored in two places are
+  several, read end to end in table order);
 - **features** the source supplies per event, NaN where absent.
 
 ```mermaid
@@ -376,8 +377,8 @@ Both implemented datasets are built in the local store. Their indexes, read from
 | `shared_texts` | 1,039                                                               | 663                        |
 | capabilities   | 11 of 14: all but `text.label`, `neural.word_onset`, `neural.trial` | the same 11                |
 
-One recording, ZuCo 1.0 subject ZAB, task NR (`recording.json` of key `50dda173fd09...`): stream `eeg` (neural,
+One recording, ZuCo 1.0 subject ZAB, task NR (`recording.json` of key `588cc03a3c56...`): stream `eeg` (neural,
 500 Hz, 105 channels, 3 parts, 802,139 rows, 640 spans) and stream `gaze` (500 Hz, 4 channels, 610,728 rows, 6,147
-spans). It has 300 sentence, 6,588 word and 6,151 fixation events, 12,589 extents and 12 features. Its form is
+spans). It has 300 sentence, 6,588 word and 6,151 fixation events, 12,826 extents and 12 features. Its form is
 `segmented`. How ZuCo is lowered is in [datasets/zuco.md](datasets/zuco.md), and how to lower a new dataset is in
 [adding-a-dataset.md](adding-a-dataset.md).

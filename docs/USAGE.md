@@ -131,7 +131,8 @@ print(sorted(zuco.capabilities))
 zuco = the.ir.dataset(store, 'zuco2')             # read a built dataset back; None if not built
 recording = zuco.recording(0)
 for event, samples in recording.epochs('fixation', 'eeg'):
-    ...                                           # (samples, channels) float32, memory-mapped, no copy
+    ...                                           # (samples, channels) float32, memory-mapped, no copy (one
+                                                  # event stored in two places is joined: a copy)
 ```
 
 The command line's `ingest` commands also exist in Python: `the.ingest.fetch`, `verify`, `source` and `probe`. The

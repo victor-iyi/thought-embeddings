@@ -43,17 +43,9 @@ pub fn source_pin(dataset: &str) -> String {
   format!("source.{dataset}")
 }
 
-/// The pin naming dataset `dataset`'s current THE-IR index: `dataset.<dataset>`.
-///
-/// # Examples
-///
-/// ```
-/// assert_eq!(the_ingest::dataset_pin("alice-eeg"), "dataset.alice-eeg");
-/// ```
-#[must_use]
-pub fn dataset_pin(dataset: &str) -> String {
-  format!("dataset.{dataset}")
-}
+// Defined beside `Dataset::pinned` in the IR, so readers that must not reach the engine find datasets by the same
+// name; re-exported here for the engine's callers.
+pub use the_ir::dataset_pin;
 
 /// How a unit's parity stands, with the evidence: stored in the source index as `{"state": "pass", ...}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,13 +273,7 @@ pub fn require_verified<'a>(
 ///
 /// [`IngestError::Store`] if the pins cannot be read.
 pub(crate) fn pinned_key(store: &Store, pin: &str) -> Result<Option<Key>, IngestError> {
-  Ok(
-    store
-      .pins()?
-      .into_iter()
-      .find(|(name, _)| name == pin)
-      .map(|(_, key)| key),
-  )
+  Ok(store.pinned(pin)?)
 }
 
 /// The pinned source index of `dataset` and its key, if one is pinned, verified or not.

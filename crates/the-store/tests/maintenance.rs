@@ -307,3 +307,79 @@ fn an_artifact_path_is_not_checked_against_the_manifest() -> TestResult {
   );
   Ok(())
 }
+
+#[test]
+fn a_manifest_is_read_from_the_remote_tier_without_fetching_the_artifact() -> TestResult {
+  let remote = tempfile::tempdir()?;
+  let first = tempfile::tempdir()?;
+  let store = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
+  let (artifact, _) = store.get_or_create(&recipe("manifest")?, Determinism::Exact, writes("held"))?;
+  store.push()?;
+
+  let second = tempfile::tempdir()?;
+  let elsewhere = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
+  let manifest = elsewhere.manifest(&artifact.key())?.ok_or("on the remote tier")?;
+  assert_eq!(manifest.files, artifact.manifest.files);
+  assert!(!elsewhere.contains(&artifact.key()), "nothing was fetched");
+  assert!(
+    Store::open(tempfile::tempdir()?.path())?
+      .manifest(&artifact.key())?
+      .is_none()
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_key_built_while_a_pool_asks_for_it_from_every_worker_never_waits_on_itself() -> TestResult {
+  use rayon::prelude::*;
+
+  // The holder of a key's lock hashes and syncs its files in parallel; were it a worker of this pool, it could take
+  // another item asking for the same key while it waits, and wait on itself. The timeout turns a hang into a failure.
+  let (sender, receiver) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    let run = || -> Result<(), String> {
+      let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(8)
+        .build()
+        .map_err(|e| e.to_string())?;
+      for _ in 0..40 {
+        let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let store = Store::open(root.path()).map_err(|e| e.to_string())?;
+        let recipe = recipe("crowded").map_err(|e| e.to_string())?;
+        let built: usize = pool.install(|| {
+          (0..128)
+            .into_par_iter()
+            .map(|i| {
+              if i % 8 != 0 {
+                let started = std::time::Instant::now();
+                while started.elapsed() < Duration::from_micros(200) {
+                  std::hint::spin_loop();
+                }
+                return 0;
+              }
+              store
+                .get_or_create(&recipe, Determinism::Exact, |dir| {
+                  for f in 0..32_u8 {
+                    fs::write(dir.join(format!("f{f}.bin")), vec![f; 1 << 16])?;
+                  }
+                  Ok(())
+                })
+                .map_or(0, |_| 1)
+            })
+            .sum()
+        });
+        if built != 16 {
+          return Err(format!("{built} of 16 callers got the artifact"));
+        }
+      }
+      Ok(())
+    };
+    let _ = sender.send(run());
+  });
+  let outcome = receiver
+    .recv_timeout(Duration::from_secs(120))
+    .map_err(|_| "hung: a key's lock held by a thread that took a job asking for it")?;
+
+  Ok(outcome?)
+}

@@ -23,6 +23,8 @@ blake3.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+# The maintenance tests crowd a pool with callers of one key.
+rayon.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 

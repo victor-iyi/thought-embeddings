@@ -83,7 +83,9 @@ mod recording;
 mod text;
 
 pub use card::{Access, DatasetCard, Modality, Paradigm};
-pub use dataset::{Capability, Dataset, DatasetBuilder, DatasetIndex, RecordingEntry, Requirement, StreamSummary};
+pub use dataset::{
+  Capability, Dataset, DatasetBuilder, DatasetIndex, RecordingEntry, Requirement, StreamSummary, dataset_pin,
+};
 pub use error::IrError;
 pub use layout::{EventKind, IR_VERSION, Role, SignalForm, StreamKind, Timing};
 pub use montage::{Channel, ChannelKind, ChannelStatus, Frame, Montage, PositionsProvenance, Unit};
