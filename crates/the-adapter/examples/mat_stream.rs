@@ -32,32 +32,40 @@ const CHANNELS: u32 = 105;
 
 fn main() -> anyhow::Result<()> {
   let mut args = std::env::args().skip(1);
+
   let Some(first) = args.next() else {
     bail!("usage: mat_stream <file.mat> [--inflate-only] | mat_stream --synthetic <sentences>");
   };
 
   if first == "--synthetic" {
     let sentences: u32 = args.next().as_deref().unwrap_or("50").parse().context("sentences")?;
+
     // Scratch under the workspace's `res/`, beside the store's own, so nothing this crate writes leaves `res/`.
     let scratch = the_store::workspace_res()?
       .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch file")?
       .join("tmp");
+
     std::fs::create_dir_all(&scratch)?;
+
     let dir = tempfile::tempdir_in(&scratch)?;
     let path = dir.path().join("synthetic.mat");
     let started = Instant::now();
     std::fs::write(&path, synthetic(sentences)?)?;
+
     println!(
       "wrote {} sentences in {:.2} s",
       sentences,
       started.elapsed().as_secs_f64()
     );
+
     report(&path, false)?;
     report(&path, true)?;
+
     return Ok(());
   }
 
   let inflate_only = args.next().is_some_and(|a| a == "--inflate-only");
+
   report(Path::new(&first), inflate_only)
 }
 
@@ -66,13 +74,16 @@ fn report(path: &Path, inflate_only: bool) -> anyhow::Result<()> {
   let start = Instant::now();
   let (input, output, count) = if inflate_only { inflate(path)? } else { stream(path)? };
   let seconds = start.elapsed().as_secs_f64();
+
   #[expect(clippy::cast_precision_loss, reason = "a report")]
   let (input_mb, output_mb) = (input as f64 / MB, output as f64 / MB);
+
   let (mode, counted) = if inflate_only {
     ("inflate-only", "compressed elements inflated")
   } else {
     ("parse", "struct elements streamed")
   };
+
   println!(
     "{mode} {}: {count} {counted}, {input_mb:.1} MB in, {output_mb:.1} MB out (ratio {:.2}), {seconds:.3} s, \
      {:.0} MB/s in, {:.0} MB/s out",
@@ -92,13 +103,16 @@ fn stream(path: &Path) -> anyhow::Result<(u64, u64, usize)> {
   let len = file.len();
   let (mut output, mut elements, mut whole) = (0, 0, 0);
   let mut census = Census::default();
+
   while let Some(variable) = file.next_variable()? {
     if variable.header().class == Some(ArrayClass::Struct) {
       let mut reader = variable.into_struct_array()?;
+
       while let Some(element) = reader.next_element()? {
         elements += 1;
         census.add_all(element.values());
       }
+
       output += reader.position().output;
     } else {
       census.add(&variable.read()?);
@@ -136,6 +150,7 @@ impl Census {
   /// Counts `value` and everything inside it.
   fn add(&mut self, value: &Value) {
     self.values += 1;
+
     match value {
       Value::Empty => self.empty += 1,
       Value::Char(c) if c.has_replacement() => self.replacement += 1,
@@ -154,6 +169,7 @@ fn inflate(path: &Path) -> anyhow::Result<(u64, u64, usize)> {
   let mut header = [0; 128];
   source.seek(SeekFrom::Start(0))?;
   source.read_exact(&mut header)?;
+
   let order = if &header[126..] == b"MI" {
     ByteOrder::Big
   } else {
@@ -161,17 +177,22 @@ fn inflate(path: &Path) -> anyhow::Result<(u64, u64, usize)> {
   };
 
   let (mut offset, mut output, mut elements) = (128, 0, 0);
+
   while offset < len {
     source.seek(SeekFrom::Start(offset))?;
+
     let mut tag = [0; 8];
     source.read_exact(&mut tag)?;
+
     let dtype = order.u32([tag[0], tag[1], tag[2], tag[3]]);
     let size = u64::from(order.u32([tag[4], tag[5], tag[6], tag[7]]));
+
     if dtype == DataType::Compressed.code() {
       let mut zlib = BufReader::with_capacity(256 << 10, ZlibDecoder::new((&mut source).take(size)));
       output += io::copy(&mut zlib, &mut io::sink())?;
       elements += 1;
     }
+
     // A plain element is padded to 8 bytes; a compressed one is not.
     offset += 8
       + if dtype == DataType::Compressed.code() {
@@ -189,15 +210,19 @@ fn inflate(path: &Path) -> anyhow::Result<(u64, u64, usize)> {
 fn synthetic(sentences: u32) -> anyhow::Result<Vec<u8>> {
   let word_fields = ["content", "nFixations", "rawEEG"];
   let mut values = Vec::new();
+
   for sentence in 0..sentences {
     let mut words = Vec::new();
+
     for word in 0..15 {
       let fixated = (sentence + word) % 4 != 0;
       words.push(Value::Char(Char::from_text(&format!("word{word}"))));
+
       words.push(Value::Numeric(Numeric::new(
         [1, 1],
         Data::F64(vec![f64::from(u32::from(fixated))]),
       )));
+
       words.push(if fixated {
         Value::Cell(Cell {
           dims: Dims::new(&[1, 1]),
@@ -207,16 +232,20 @@ fn synthetic(sentences: u32) -> anyhow::Result<Vec<u8>> {
         Value::Empty
       });
     }
+
     values.push(Value::Char(Char::from_text(&format!(
       "Sentence {sentence} of the synthetic corpus."
     ))));
+
     values.push(eeg(2000, sentence));
+
     values.push(Value::Struct(Struct {
       dims: Dims::row(15),
       fields: word_fields.iter().map(|&f| f.to_owned()).collect(),
       values: words,
     }));
   }
+
   let corpus = Value::Struct(Struct {
     dims: Dims::row(sentences),
     fields: ["content", "rawData", "word"].iter().map(|&f| f.to_owned()).collect(),
@@ -243,15 +272,19 @@ const QUANTUM: f32 = 0.0035;
 /// recorded EEG.
 fn eeg(samples: u32, seed: u32) -> Value {
   let mut state = u64::from(seed) | 1;
+
   let values = (0..CHANNELS * samples)
     .map(|i| {
       // xorshift64: cheap, deterministic noise.
       state ^= state << 13;
       state ^= state >> 7;
       state ^= state << 17;
+
       let level = f32::from(u16::try_from(state % NOISE_LEVELS).unwrap_or(0));
+
       #[expect(clippy::cast_precision_loss, reason = "a sample index below 2^24 is exact")]
       let wave = (i as f32 / 40.0).sin() * 20.0;
+
       ((wave + level * NOISE_STEP) / QUANTUM).round() * QUANTUM
     })
     .collect();

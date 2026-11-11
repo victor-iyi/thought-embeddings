@@ -180,6 +180,7 @@ fn locate(
   }
 
   let tried = res()?.map(|res| res.join(place.under_res).join(dataset));
+
   match tried {
     Some(dir) if !exists || dir.is_dir() => Ok(dir),
     tried => Err(IngestError::NoDefault {
@@ -215,7 +216,9 @@ mod tests {
       Some("/named/parity".into()),
       unreachable_res,
     )?;
+
     assert_eq!(parity, PathBuf::from("/named/parity/some-set"));
+
     Ok(())
   }
 
@@ -223,6 +226,7 @@ mod tests {
   fn a_relative_variable_is_refused_naming_the_variable_and_its_value() {
     for exists in [true, false] {
       let refused = locate(REFERENCES, "x", exists, Some("res/parity".into()), unreachable_res);
+
       assert!(
         matches!(&refused, Err(IngestError::RelativeEnv { var: PARITY_ENV, path }) if path == Path::new("res/parity")),
         "{refused:?}"
@@ -237,14 +241,17 @@ mod tests {
     let folder = res.path().join("parity/some-set");
 
     let missing = locate(REFERENCES, "some-set", true, None, workspace);
+
     assert!(
       matches!(&missing, Err(IngestError::NoDefault { what: "reference digest", var: PARITY_ENV, tried: Some(dir) }) if *dir == folder),
       "{missing:?}"
     );
+
     assert_eq!(locate(REFERENCES, "some-set", false, None, workspace)?, folder);
 
     std::fs::create_dir_all(&folder)?;
     assert_eq!(locate(REFERENCES, "some-set", true, None, workspace)?, folder);
+
     Ok(())
   }
 
@@ -256,6 +263,7 @@ mod tests {
 
     let found = locate(SOURCES, "some-set", true, None, || Ok(Some(res.path().to_owned())));
     assert!(matches!(found, Err(IngestError::NoDefault { .. })), "{found:?}");
+
     Ok(())
   }
 
@@ -263,6 +271,7 @@ mod tests {
   fn outside_a_workspace_with_the_variable_unset_the_error_names_the_variable_and_no_folder() {
     for exists in [true, false] {
       let outside = locate(SOURCES, "some-set", exists, None, || Ok(None));
+
       assert!(
         matches!(
           outside,
@@ -283,6 +292,7 @@ mod tests {
     if the_store::env_var(DATA_ENV).is_some() || the_store::env_var(PARITY_ENV).is_some() {
       return;
     }
+
     let id = "no-such-dataset-anywhere";
 
     for (found, what, var, under) in [

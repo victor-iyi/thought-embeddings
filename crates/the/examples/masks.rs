@@ -66,10 +66,12 @@ fn featured_units(
   name: &str,
 ) -> Result<usize, Box<dyn Error>> {
   let declared = &ir.meta().features;
+
   let column = declared
     .iter()
     .position(|spec| spec.name == name)
     .ok_or("no such feature")?;
+
   let values = ir.features()?.unwrap_or(&[]);
 
   Ok(
@@ -86,6 +88,7 @@ fn featured_units(
 
 fn main() -> Result<(), Box<dyn Error>> {
   let args = Arguments::parse();
+
   // Held until `main` returns: dropping it flushes the logs.
   let _guard = telemetry::init(Options {
     verbosity: Verbosity::from_flags(args.quiet, args.verbose),
@@ -95,11 +98,13 @@ fn main() -> Result<(), Box<dyn Error>> {
   let store = Store::open(the::store::default_root()?)?;
   let view = View::open(&store, &args.dataset)?;
   let index = view.dataset().index();
+
   let anchor = if index.has(Capability::NeuralFixation) {
     EventKind::Fixation
   } else {
     EventKind::Trial
   };
+
   let unit_kind = if index.has(Capability::EventsWord) {
     EventKind::Word
   } else {
@@ -107,11 +112,13 @@ fn main() -> Result<(), Box<dyn Error>> {
   };
 
   let started = Instant::now();
+
   let containment = if args.keep {
     Containment::Keep
   } else {
     Containment::Exclude
   };
+
   let epochs = view.epochs(&Epoch::new(anchor, args.stream.as_str()).containment(containment))?;
   let epochs_ms = started.elapsed().as_millis();
   let started = Instant::now();
@@ -125,15 +132,19 @@ fn main() -> Result<(), Box<dyn Error>> {
   let (mut total_units, mut fixated, mut with_samples, mut outside, mut featured) = (0, 0, 0, 0, 0);
   let mut unchecked = 0;
   let (mut nan, mut elements, mut with_nan, mut all_nan) = (0, 0, 0, 0);
+
   for ((recording, report), position) in epochs.recordings().iter().zip(masks.reports()).zip(0..) {
     let ir = recording.recording();
     let id = &ir.meta().id;
+
     let feature = args
       .feature
       .as_deref()
       .map(|name| featured_units(ir, &units, position, name))
       .transpose()?;
+
     let epochs_report = recording.report();
+
     tracing::info!(
       target: TARGET,
       recording = %format!("{}/{}", id.subject, id.task),
@@ -148,11 +159,13 @@ fn main() -> Result<(), Box<dyn Error>> {
       nan = report.nan,
       "masks"
     );
+
     if epochs_report.outside > 0 {
       for note in &ir.meta().provenance.notes {
         tracing::info!(target: TARGET, recording = %format!("{}/{}", id.subject, id.task), %note, "provenance");
       }
     }
+
     total_units += report.units;
     fixated += report.fixated.unwrap_or(0);
     with_samples += report.with_samples;
@@ -162,6 +175,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     (nan, elements) = (nan + report.nan, elements + report.elements);
     (with_nan, all_nan) = (with_nan + report.epochs_with_nan, all_nan + report.epochs_all_nan);
   }
+
   tracing::info!(
     target: TARGET,
     anchor = anchor.name(),

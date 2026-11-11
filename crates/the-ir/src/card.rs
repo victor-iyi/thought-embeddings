@@ -193,19 +193,24 @@ mod tests {
   #[test]
   fn names_are_unique_and_equal_to_the_serde_form() -> serde_json::Result<()> {
     let modalities: Vec<_> = Modality::ALL.iter().map(|m| m.name()).collect();
+
     for modality in Modality::ALL {
       assert_eq!(serde_json::to_value(modality)?, modality.name());
       assert_eq!(serde_json::from_value::<Modality>(modality.name().into())?, modality);
     }
+
     let paradigms: Vec<_> = Paradigm::ALL.iter().map(|p| p.name()).collect();
+
     for paradigm in Paradigm::ALL {
       assert_eq!(serde_json::to_value(paradigm)?, paradigm.name());
       assert_eq!(serde_json::from_value::<Paradigm>(paradigm.name().into())?, paradigm);
     }
+
     for names in [modalities, paradigms] {
       let unique: std::collections::BTreeSet<_> = names.iter().collect();
       assert_eq!(unique.len(), names.len(), "{names:?}");
     }
+
     Ok(())
   }
 
@@ -213,6 +218,7 @@ mod tests {
   fn access_serialises_in_snake_case() -> serde_json::Result<()> {
     assert_eq!(serde_json::to_value(Access::Registration)?, "registration");
     assert_eq!(serde_json::from_value::<Access>("agreement".into())?, Access::Agreement);
+
     Ok(())
   }
 }

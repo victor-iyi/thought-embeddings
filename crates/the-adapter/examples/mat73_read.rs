@@ -94,6 +94,7 @@ impl Summary {
       Value::Numeric(n) => {
         self.arrays += 1;
         self.bytes += n.real.as_bytes().len() as u64;
+
         if self.first.is_none() {
           self.first = Some((path.to_owned(), n.clone()));
         }
@@ -117,13 +118,17 @@ impl Summary {
 
 fn main() -> anyhow::Result<()> {
   let arguments = parse_arguments()?;
+
   let Some(path) = arguments.path else {
     let scratch = the_store::workspace_res()?
       .context("run inside the thought-embeddings workspace, whose res/tmp holds the synthetic file")?
       .join("tmp");
+
     std::fs::create_dir_all(&scratch)?;
+
     let dir = tempfile::tempdir_in(&scratch)?;
     let path = dir.path().join("synthetic.mat");
+
     std::fs::write(
       &path,
       write_mat73(&[("sentenceData", &synthetic(8))], WriteOptions::default())?,
@@ -131,6 +136,7 @@ fn main() -> anyhow::Result<()> {
 
     return run(&path, arguments.variable.as_deref());
   };
+
   if !path.is_file() {
     bail!(
       "no file at {}; ZuCo 2.0's results files land in res/data/zuco2 after `the ingest fetch --dataset zuco2`",
@@ -147,7 +153,9 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
     path: None,
     variable: None,
   };
+
   let mut args = std::env::args().skip(1);
+
   while let Some(arg) = args.next() {
     match arg.as_str() {
       "--help" | "-h" => {
@@ -157,6 +165,7 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
            synthetic one under res/tmp. Real files: res/data/zuco2/Matlab files/*.mat (`the ingest fetch --dataset \
            zuco2`)."
         );
+
         std::process::exit(0);
       }
       "--variable" => arguments.variable = Some(args.next().context("--variable needs a name")?),
@@ -175,23 +184,29 @@ fn run(path: &Path, variable: Option<&str>) -> anyhow::Result<()> {
   println!("{}  {} bytes", path.display(), file.len());
   println!("header: {}", file.header());
   println!("variables: {}", names.join(", "));
+
   let Some(name) = variable.or(names.first().map(String::as_str)) else {
     bail!("the file holds no variables");
   };
 
   let mut summaries = Vec::new();
+
   for in_order in [true, false] {
     let read = Arc::new(AtomicU64::new(0));
+
     // No BufReader: the HDF5 layer caches its own metadata blocks, so this counts the bytes taken from the file.
     let source = Counting {
       inner: File::open(path)?,
       read: Arc::clone(&read),
     };
+
     let started = Instant::now();
     let summary = read_variable(Mat73File::open_with(source, in_order)?, name)?;
     let seconds = started.elapsed().as_secs_f64();
+
     #[expect(clippy::cast_precision_loss, reason = "a report")]
     let (read_mb, decoded_mb) = (read.load(Ordering::Relaxed) as f64 / MB, summary.bytes as f64 / MB);
+
     println!(
       "in_order = {in_order:<5}: {:.1} MB read, {decoded_mb:.1} MB of numbers decoded ({} arrays, {} struct \
        elements), {seconds:.3} s, {:.0} MB/s read, {:.0} MB/s decoded",
@@ -201,11 +216,14 @@ fn run(path: &Path, variable: Option<&str>) -> anyhow::Result<()> {
       read_mb / seconds,
       decoded_mb / seconds,
     );
+
     summaries.push(summary);
   }
+
   if summaries[0] != summaries[1] {
     bail!("the two reads decoded different values");
   }
+
   println!("both reads decoded the same values");
 
   if let Some((at, numeric)) = &summaries[0].first {
@@ -223,12 +241,15 @@ fn run(path: &Path, variable: Option<&str>) -> anyhow::Result<()> {
 /// Reads variable `name`: a struct array streamed element by element, anything else whole.
 fn read_variable<R: Read + Seek>(mut file: Mat73File<R>, name: &str) -> anyhow::Result<Summary> {
   let mut summary = Summary::default();
+
   // `struct_array` refuses a variable that is not a struct; that one is read whole below, where a genuinely broken
   // file fails with its own error.
   if let Ok(Some(mut array)) = file.struct_array(name) {
     while let Some(element) = array.next_element()? {
       summary.elements += 1;
+
       let index = element.index() + 1;
+
       for (field, value) in element.iter() {
         summary.add(&format!("{name}({index}).{field}"), value);
       }
@@ -250,6 +271,7 @@ fn preview(data: &Data) -> String {
     Data::F32(v) => v.iter().take(PREVIEW).map(f32::to_string).collect(),
     _ => return format!("({} values)", data.len()),
   };
+
   let more = if data.len() > shown.len() { ", ..." } else { "" };
 
   format!("{}{more}", shown.join(", "))
@@ -259,10 +281,13 @@ fn preview(data: &Data) -> String {
 /// sit in cells (a never-assigned value for a skipped word), laid out as ZuCo 2.0's are.
 fn synthetic(sentences: u32) -> Value {
   let mut values = Vec::new();
+
   for sentence in 0..sentences {
     let mut words = Vec::new();
+
     for word in 0..6 {
       words.push(Value::Char(Char::from_text(&format!("word{word}"))));
+
       words.push(if (sentence + word) % 4 == 3 {
         Value::Empty
       } else {
@@ -272,10 +297,13 @@ fn synthetic(sentences: u32) -> Value {
         })
       });
     }
+
     values.push(Value::Char(Char::from_text(&format!(
       "Sentence {sentence} of the synthetic corpus."
     ))));
+
     values.push(eeg(500, sentence));
+
     values.push(Value::Struct(Struct {
       dims: Dims::row(6),
       fields: vec!["content".into(), "rawEEG".into()],
@@ -296,6 +324,7 @@ fn eeg(samples: u32, seed: u32) -> Value {
     .map(|i| {
       #[expect(clippy::cast_precision_loss, reason = "indices below 2^24 are exact")]
       let (i, seed) = (i as f32, seed as f32);
+
       ((i / 40.0 + seed).sin() * 20.0 * 256.0).round() / 256.0
     })
     .collect();

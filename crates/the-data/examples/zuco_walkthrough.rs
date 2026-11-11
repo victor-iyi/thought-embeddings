@@ -36,6 +36,7 @@ const CORPORA: [&Corpus; 2] = [&zuco1::ZUCO1, &zuco2::ZUCO2];
 /// `data` (time-major, `channels` values per row) as a `channels x T` matrix of `precision`.
 fn numeric(channels: usize, data: Vec<f32>, precision: Precision) -> Value {
   let dims = [channels, data.len() / channels].map(|d| u32::try_from(d).unwrap_or(u32::MAX));
+
   let data = match precision {
     Precision::Single => Data::F32(data),
     Precision::Double => Data::F64(data.into_iter().map(f64::from).collect()),
@@ -83,6 +84,7 @@ fn cell(items: Vec<Value>) -> Value {
 /// A char value, stored as the corpus's format stores it.
 fn text(s: &str, precision: Precision) -> Value {
   let mut char = Char::from_text(s);
+
   if precision == Precision::Double {
     char.storage = DataType::UInt16;
   }
@@ -111,6 +113,7 @@ fn sentence_data(precision: Precision) -> Value {
       cell(vec![gaze(3, 1000.0, precision), gaze(2, 1010.0, precision)]),
     ]],
   );
+
   let s1_words = structure(
     &word,
     vec![vec![
@@ -149,6 +152,7 @@ fn results_file(corpus: &Corpus) -> Result<Vec<u8>> {
 fn parse_arguments() -> Result<Option<&'static Corpus>> {
   let mut dataset = zuco1::DATASET.to_owned();
   let mut args = std::env::args().skip(1);
+
   while let Some(arg) = args.next() {
     match arg.as_str() {
       "-h" | "--help" => return Ok(None),
@@ -168,14 +172,18 @@ fn walk(corpus: &'static Corpus) -> Result<()> {
   let tmp = the_store::workspace_res()?
     .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
+
   std::fs::create_dir_all(&tmp)?;
+
   let work = tempfile::tempdir_in(&tmp)?;
   let source = work.path().join(corpus.dataset);
   fs::create_dir_all(&source)?;
+
   let name = format!(
     "results{}_NR.mat",
     if corpus.dataset == zuco1::DATASET { "ZAB" } else { "YAC" }
   );
+
   let bytes = results_file(corpus)?;
   fs::write(source.join(&name), &bytes)?;
   println!("{}: wrote {name} ({} bytes)", corpus.dataset, bytes.len());
@@ -183,6 +191,7 @@ fn walk(corpus: &'static Corpus) -> Result<()> {
   // Parse into L2, check nothing (no reference digests here), lower into THE-IR, index and pin.
   let store = Store::open(work.path().join("store"))?;
   let summary = the_ingest::build(&store, corpus, &source, &Options::default())?;
+
   println!(
     "built: {} parsed, {} lowered; capabilities {:?}",
     summary.parsed(),
@@ -194,6 +203,7 @@ fn walk(corpus: &'static Corpus) -> Result<()> {
   let native = summary.source.units[0].native.context("ZuCo has a native parse")?;
   let l2 = store.get(&native)?.context("the L2 artifact is in the store")?;
   let report = L2File::report(&l2.dir)?;
+
   println!(
     "L2 ({:?} samples): {} sentences ({} with EEG), {} words, {} values; fixation EEG by kind {:?}",
     corpus.precision, report.sentences, report.sentences_with_raw, report.words, report.values, report.segments.eeg
@@ -209,10 +219,12 @@ fn walk(corpus: &'static Corpus) -> Result<()> {
   // One pass over the extents groups them by event row, instead of a scan of every extent per event.
   let events = recording.events()?;
   let mut by_event: Vec<Vec<&[i64; extent::WIDTH]>> = vec![Vec::new(); events.len()];
+
   for x in recording.extents()? {
     let row = usize::try_from(x[extent::EVENT])
       .ok()
       .and_then(|row| by_event.get_mut(row));
+
     row
       .context("an extent of an event the recording does not have")?
       .push(x);
@@ -220,21 +232,25 @@ fn walk(corpus: &'static Corpus) -> Result<()> {
 
   for (row, (e, extents)) in events.iter().zip(&by_event).enumerate() {
     let kind = EventKind::from_code(e[event::KIND]).context("a known event kind")?;
+
     let described: Vec<String> = extents
       .iter()
       .map(|x| {
         let stream = streams[usize::try_from(x[extent::STREAM]).unwrap_or(0)];
         let width = if stream == "eeg" { EEG_CHANNELS } else { ET_CHANNELS };
         let samples = recording.extent_samples(x).map_or(0, |s| s.len() / width);
+
         format!("{stream} {samples} rows")
       })
       .collect();
+
     println!(
       "  {row:>2} {kind:?} ordinal {}: {}",
       e[event::ORDINAL],
       described.join(", ")
     );
   }
+
   for omission in &recording.meta().provenance.omissions {
     println!("  left out: {} {}", omission.count, omission.what);
   }

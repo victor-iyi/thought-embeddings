@@ -75,6 +75,7 @@ impl Precision {
 /// ```
 pub fn to_f32_le(bytes: &[u8], precision: Precision, out: &mut Vec<f32>) {
   out.clear();
+
   match precision {
     Precision::Single => out.extend(bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b))),
     #[expect(
@@ -111,10 +112,13 @@ pub struct RoundingLoss {
 #[must_use]
 pub fn rounding_loss(bytes: &[u8]) -> RoundingLoss {
   let mut total = RoundingLoss::default();
+
   for &b in bytes.as_chunks::<8>().0 {
     let value = f64::from_le_bytes(b);
+
     #[expect(clippy::cast_possible_truncation, reason = "the rounding the lowering does")]
     let lost = (value - f64::from(value as f32)).abs();
+
     if lost > 0.0 {
       total.changed += 1;
       total.max_abs = total.max_abs.max(lost);
@@ -134,14 +138,17 @@ mod tests {
     let bytes: Vec<u8> = doubles.iter().flat_map(|v| v.to_le_bytes()).collect();
     let mut out = Vec::new();
     to_f32_le(&bytes, Precision::Double, &mut out);
+
     #[expect(clippy::cast_possible_truncation, reason = "the reference rounding")]
     let expected: Vec<u32> = doubles.iter().map(|&v| (v as f32).to_bits()).collect();
+
     assert_eq!(out.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), expected);
 
     let singles = [f32::NAN, -0.0, 7.25, f32::MIN_POSITIVE / 2.0];
     let mut bytes: Vec<u8> = singles.iter().flat_map(|v| v.to_le_bytes()).collect();
     bytes.push(0xff);
     to_f32_le(&bytes, Precision::Single, &mut out);
+
     assert_eq!(
       out.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
       singles.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
@@ -158,6 +165,7 @@ mod tests {
 
     #[expect(clippy::cast_possible_truncation, reason = "the reference rounding")]
     let change = |v: f64| (v - f64::from(v as f32)).abs();
+
     assert_eq!(loss.changed, 2);
     assert_eq!(loss.max_abs, change(0.1).max(change(1_000_000.1)));
     assert_eq!(rounding_loss(&[]), RoundingLoss::default());

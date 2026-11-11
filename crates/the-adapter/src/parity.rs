@@ -119,17 +119,21 @@ pub struct ParityReport {
 #[must_use]
 pub fn compare(ours: &Digest, theirs: &Digest) -> ParityReport {
   let mut patterns = BTreeMap::new();
+
   for name in ours.keys().chain(theirs.keys()) {
     if patterns.contains_key(name) {
       continue;
     }
+
     let (a, b) = (ours.get(name), theirs.get(name));
+
     let agreement = match (a, b) {
       (Some(a), Some(b)) if a == b => Agreement::Match,
       (Some(_), Some(_)) => Agreement::Differs,
       (Some(_), None) => Agreement::OnlyOurs,
       (None, _) => Agreement::OnlyTheirs,
     };
+
     patterns.insert(
       name.clone(),
       PatternParity {
@@ -139,6 +143,7 @@ pub fn compare(ours: &Digest, theirs: &Digest) -> ParityReport {
       },
     );
   }
+
   let matched = patterns.values().filter(|p| p.agreement == Agreement::Match).count() as u64;
   let mismatched = patterns.len() as u64 - matched;
 
@@ -178,11 +183,14 @@ pub fn compare_json(ours: &[u8], theirs: &[u8]) -> Result<Compared, IngestError>
       source,
     })
   };
+
   let parity = compare(&parse(ours, "our digest")?, &parse(theirs, "the reference digest")?);
+
   let mut report = serde_json::to_vec_pretty(&parity).map_err(|source| IngestError::Json {
     path: "parity".into(),
     source,
   })?;
+
   report.push(b'\n');
 
   Ok(Compared {
@@ -221,6 +229,7 @@ mod tests {
       ("count", entry('c', 1)),
       ("mine", entry('d', 1)),
     ]);
+
     let theirs = digest_of(&[
       ("same", entry('a', 1)),
       ("hash", entry('e', 1)),
@@ -231,6 +240,7 @@ mod tests {
     let parity = compare(&ours, &theirs);
 
     let agreements: Vec<(&str, Agreement)> = parity.patterns.iter().map(|(n, p)| (n.as_str(), p.agreement)).collect();
+
     assert_eq!(
       agreements,
       [
@@ -241,6 +251,7 @@ mod tests {
         ("yours", Agreement::OnlyTheirs),
       ]
     );
+
     assert_eq!((parity.pass, parity.matched, parity.mismatched), (false, 1, 4));
     assert_eq!(parity.patterns["mine"].theirs, None);
     assert_eq!(parity.patterns["yours"].ours, None);
@@ -253,6 +264,7 @@ mod tests {
 
     assert!(compare(&one, &one).pass);
     assert_eq!(compare(&one, &one).matched, 2);
+
     let empty = compare(&Digest::new(), &Digest::new());
     assert!(!empty.pass && empty.patterns.is_empty());
     assert_eq!((empty.matched, empty.mismatched), (0, 0));
@@ -266,11 +278,14 @@ mod tests {
     let text = to_json(&digest)?;
 
     assert_eq!(text.last(), Some(&b'\n'));
+
     assert!(
       text.windows(3).position(|w| w == b"\"a\"") < text.windows(3).position(|w| w == b"\"b\""),
       "sorted keys"
     );
+
     assert_eq!(serde_json::from_slice::<Digest>(&text)?, digest);
+
     Ok(())
   }
 
@@ -308,11 +323,14 @@ mod tests {
   }
 }
 "#;
+
     assert_eq!(String::from_utf8_lossy(&compared.report), expected);
     assert_eq!((compared.pass, compared.matched, compared.mismatched), (false, 1, 1));
+
     assert!(
       matches!(compare_json(b"[", theirs), Err(IngestError::Json { path, .. }) if path.as_os_str() == "our digest")
     );
+
     Ok(())
   }
 }

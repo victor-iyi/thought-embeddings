@@ -464,23 +464,27 @@ impl DatasetBuilder {
   /// See the [`DatasetBuilder`] example.
   pub fn add(&mut self, key: Key, recording: &Recording) -> Result<(), IrError> {
     let meta = recording.meta();
+
     if meta.id.dataset != self.card.id {
       return Err(IrError::invalid(
         recording.dir(),
         format!("a {} recording in {}", meta.id.dataset, self.card.id),
       ));
     }
+
     if self.entries.iter().any(|entry| entry.id == meta.id) {
       return Err(IrError::invalid(
         recording.dir(),
         format!("recording {:?} is added twice", meta.id),
       ));
     }
+
     let reader = if meta.id.aggregate {
       None
     } else {
       Some(self.intern(recording.dir(), &meta.id.subject)?)
     };
+
     self.texts.merge(recording.texts())?;
     self.tasks.insert(meta.id.task.clone());
 
@@ -490,12 +494,15 @@ impl DatasetBuilder {
       .iter()
       .map(|stream| stream.kind == StreamKind::Neural)
       .collect();
+
     for stream in meta.streams.iter().filter(|stream| stream.kind == StreamKind::Neural) {
       self.positions &= stream.montage.positions_complete();
     }
+
     if meta.streams.iter().any(|stream| stream.kind == StreamKind::Gaze) {
       self.found.insert(Capability::GazeStream);
     }
+
     if meta.features.iter().any(|feature| feature.event == EventKind::Word) {
       self.found.insert(Capability::GazeFeatures);
     }
@@ -503,6 +510,7 @@ impl DatasetBuilder {
     let events = recording.events()?;
     let texts = recording.event_texts()?;
     let mut has_neural = vec![false; events.len()];
+
     for row in recording.extents()? {
       if usize::try_from(row[extent::STREAM])
         .ok()
@@ -515,16 +523,22 @@ impl DatasetBuilder {
         *flag = true;
       }
     }
+
     let mut any_neural = false;
+
     for ((row, ids), &with_neural) in events.iter().zip(texts).zip(&has_neural) {
       let kind = EventKind::from_code(row[event::KIND]);
+
       if kind == Some(EventKind::Word) {
         self.found.insert(Capability::EventsWord);
       }
+
       if !with_neural {
         continue;
       }
+
       any_neural = true;
+
       let capability = match kind {
         Some(EventKind::Sentence) => Capability::NeuralSentence,
         Some(EventKind::Fixation) => Capability::NeuralFixation,
@@ -532,7 +546,9 @@ impl DatasetBuilder {
         Some(EventKind::Trial) => Capability::NeuralTrial,
         Some(EventKind::Word) | None => continue,
       };
+
       self.found.insert(capability);
+
       if let Some(reader) = reader
         && ids[event_text::TEXT] != NO_TEXT
       {
@@ -546,6 +562,7 @@ impl DatasetBuilder {
           });
       }
     }
+
     if any_neural && !meta.id.aggregate {
       self.subjects.insert(meta.id.subject.clone());
     }
@@ -591,6 +608,7 @@ impl DatasetBuilder {
         format!("subject {subject} is past the {} subjects a dataset holds", 1 << 16),
       )
     })?;
+
     self.interned.insert(subject.to_owned(), index);
 
     Ok(index)
@@ -637,16 +655,21 @@ impl DatasetBuilder {
         self.found.insert(capability);
       }
     }
+
     let shared_texts = self.readers.values().filter(|readers| readers.shared).count() as u64;
+
     if shared_texts > 0 {
       self.found.insert(Capability::StimuliShared);
     }
+
     if self.subjects.len() >= 2 {
       self.found.insert(Capability::SubjectsMulti);
     }
+
     if self.tasks.len() >= 2 {
       self.found.insert(Capability::TasksMulti);
     }
+
     if self.positions && !self.subjects.is_empty() {
       self.found.insert(Capability::MontagePositions);
     }
@@ -654,7 +677,9 @@ impl DatasetBuilder {
     self.entries.sort_by(|a, b| {
       (&a.id.subject, &a.id.session, &a.id.task, &a.id.run).cmp(&(&b.id.subject, &b.id.session, &b.id.task, &b.id.run))
     });
+
     let texts = level_counts(&self.texts);
+
     let index = DatasetIndex {
       ir_version: IR_VERSION,
       card: self.card,
@@ -670,10 +695,12 @@ impl DatasetBuilder {
 
     let entries = self.texts.write(dir)?;
     let path = dir.join(DATASET_JSON);
+
     let mut text = serde_json::to_vec_pretty(&index).map_err(|source| IrError::Json {
       path: path.clone(),
       source,
     })?;
+
     text.push(b'\n');
     fs::write(&path, text).map_err(|source| IrError::io(&path, source))?;
 
@@ -725,6 +752,7 @@ impl Dataset {
     let path = dir.join(DATASET_JSON);
     let text = fs::read(&path).map_err(|source| IrError::io(&path, source))?;
     let index: DatasetIndex = serde_json::from_slice(&text).map_err(|source| IrError::Json { path, source })?;
+
     if index.ir_version != IR_VERSION {
       return Err(IrError::Version {
         at: dir.to_path_buf(),
@@ -735,6 +763,7 @@ impl Dataset {
 
     let texts = TextTable::read(dir)?;
     let counted = level_counts(&texts);
+
     if counted != index.texts {
       return Err(IrError::invalid(
         dir,
@@ -807,9 +836,11 @@ impl Dataset {
   /// ```
   pub fn pinned(store: &Store, dataset: &str) -> Result<Option<(Key, Self)>, IrError> {
     let pin = dataset_pin(dataset);
+
     let Some(key) = store.pinned(&pin)? else {
       return Ok(None);
     };
+
     let artifact = store.get(&key)?.ok_or(IrError::Lost { pin, key })?;
 
     Ok(Some((key, Self::open(&artifact.dir)?)))

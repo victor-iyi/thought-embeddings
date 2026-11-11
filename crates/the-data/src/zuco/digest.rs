@@ -64,6 +64,7 @@ impl Pattern {
   /// Feeds a dims record: the count, then each dim, as u64 little-endian.
   fn dims(&mut self, dims: &[u32]) {
     self.hasher.update(&(dims.len() as u64).to_le_bytes());
+
     for &d in dims {
       self.hasher.update(&u64::from(d).to_le_bytes());
     }
@@ -102,6 +103,7 @@ const CANCEL_EVERY: usize = 1 << 14;
 pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
   let nodes = l2.nodes()?;
   let kinds = l2.kinds()?;
+
   if nodes.len() != kinds.len() {
     return Err(l2.layout(format!("{} index rows but {} kind rows", nodes.len(), kinds.len())));
   }
@@ -109,16 +111,20 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
   // Two hashers per path: its leaves, and `#dims` for its containers.
   let mut patterns: Vec<[Option<Pattern>; 2]> = Vec::new();
   patterns.resize_with(l2.patterns().len(), Default::default);
+
   let mut text = String::new();
 
   for (index, (row, kinds)) in nodes.iter().zip(kinds).enumerate() {
     if index % CANCEL_EVERY == 0 {
       cancel.check()?;
     }
+
     let path = row[node::PATH] as usize;
+
     let slots = patterns
       .get_mut(path)
       .ok_or_else(|| l2.layout(format!("path id {path} out of range")))?;
+
     let dims = l2.dims_of(row)?;
     let class = kinds[kind::CLASS];
 
@@ -126,6 +132,7 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
       let pattern = slots[0].get_or_insert_with(Pattern::default);
       pattern.tag("empty", if class == 0 { &EMPTY_DIMS } else { dims });
       pattern.count += 1;
+
       continue;
     }
 
@@ -133,6 +140,7 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
       let pattern = slots[1].get_or_insert_with(Pattern::default);
       pattern.dims(dims);
       pattern.count += 1;
+
       continue;
     }
 
@@ -140,6 +148,7 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
       .iter()
       .try_fold(1_usize, |n, &d| n.checked_mul(d as usize))
       .ok_or_else(|| l2.layout(format!("dims {dims:?} of path {path} overflow")))?;
+
     let pattern = slots[0].get_or_insert_with(Pattern::default);
     pattern.count += 1;
 
@@ -151,20 +160,25 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
       pattern.tag("char", dims);
       pattern.hasher.update(&(text.len() as u64).to_le_bytes());
       pattern.hasher.update(text.as_bytes());
+
       continue;
     }
 
     let numeric = NumericClass::from_code(class).ok_or_else(|| l2.layout(format!("unknown class code {class}")))?;
     let logical = kinds[kind::FLAGS] & kind::LOGICAL != 0;
+
     let (name, size) = if logical {
       ("logical", 1)
     } else {
       (numeric.name(), numeric.data_type().size().unwrap_or(1))
     };
+
     pattern.tag(name, dims);
+
     let real = l2.value_bytes(row, *kinds)?;
     check_len(l2, real.len(), numel, size, row)?;
     pattern.hasher.update(&real);
+
     if kinds[kind::FLAGS] & kind::COMPLEX != 0 {
       let imag = l2.block(row[node::AUX])?;
       check_len(l2, imag.len(), numel, size, row)?;
@@ -173,12 +187,15 @@ pub fn digest(l2: &L2File, cancel: &Cancel) -> Result<Digest, IngestError> {
   }
 
   let mut digest = Digest::new();
+
   for (path, slots) in patterns.into_iter().enumerate() {
     let [leaf, dims] = slots;
     let name = &l2.patterns()[path];
+
     if let Some(p) = leaf {
       digest.insert(name.clone(), finish(&p));
     }
+
     if let Some(p) = dims {
       digest.insert(format!("{name}#dims"), finish(&p));
     }
@@ -205,6 +222,7 @@ fn check_len(
   row: &[u32; node::WIDTH],
 ) -> Result<(), IngestError> {
   let needed = numel.checked_mul(size);
+
   if needed == Some(bytes) {
     return Ok(());
   }
@@ -226,21 +244,26 @@ mod tests {
     let hash = |name: &str, dims: &[u32]| {
       let mut pattern = Pattern::default();
       pattern.tag(name, dims);
+
       pattern.hasher.finalize()
     };
 
     let mut by_hand = blake3::Hasher::new();
     by_hand.update(&6_u64.to_le_bytes());
     by_hand.update(b"double");
+
     for word in [2_u64, 1, 3] {
       by_hand.update(&word.to_le_bytes());
     }
+
     assert_eq!(
       hash("double", &[1, 3]),
       by_hand.finalize(),
       "u64 length, name, u64 count, u64 dims"
     );
+
     assert_ne!(hash("double", &[1, 3]), hash("double", &[3, 1]));
+
     assert_ne!(
       hash("empty", &EMPTY_DIMS),
       hash("empty", &[]),

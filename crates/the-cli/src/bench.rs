@@ -88,15 +88,18 @@ struct Report {
 fn buffer(len: usize) -> Result<Vec<u8>> {
   let mut state = 0x9E37_79B9_7F4A_7C15_u64;
   let mut out = Vec::new();
+
   out
     .try_reserve_exact(len.saturating_add(8))
     .wrap_err_with(|| format!("cannot reserve a {len}-byte buffer for --mib"))?;
+
   while out.len() < len {
     state ^= state << 13;
     state ^= state >> 7;
     state ^= state << 17;
     out.extend_from_slice(&state.to_le_bytes());
   }
+
   out.truncate(len);
 
   Ok(out)
@@ -160,6 +163,7 @@ fn scratch_dir(store: &Store) -> Result<tempfile::TempDir> {
 pub fn run(store: &Store, args: &Args, json: bool) -> Result<()> {
   let _span = tracing::info_span!("bench", mib = args.mib, artifact_mib = args.artifact_mib).entered();
   ensure!(args.artifact_mib <= args.mib, "--artifact-mib must not exceed --mib");
+
   let data = buffer(bytes(args.mib)?)?;
 
   let start = Instant::now();
@@ -176,19 +180,24 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<()> {
   let payload = &data[..bytes(args.artifact_mib)?];
   let recipe = Recipe::new("bench.payload", the::store::producer!("the-cli/bench", 1));
   let start = Instant::now();
+
   let (artifact, _) = scratch_store.get_or_create(&recipe, Determinism::Exact, |dir| {
     std::fs::write(dir.join("payload.bin"), payload)?;
     Ok(())
   })?;
+
   let publish_ms = ms(start);
   let start = Instant::now();
   scratch_store.verify(&artifact.key(), true)?;
+
   let verify_hashed_ms = ms(start);
   let start = Instant::now();
   scratch_store.verify(&artifact.key(), false)?;
+
   let verify_stamped_ms = ms(start);
 
   let measured_unix_ms = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()).unwrap_or(u64::MAX);
+
   let report = Report {
     machine: Machine {
       os: std::env::consts::OS,
@@ -209,13 +218,16 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<()> {
   };
 
   let text = serde_json::to_string_pretty(&report)?;
+
   let recipe = Recipe::new("bench.report", the::store::producer!("the-cli/bench", 1)).params(
     &serde_json::json!({ "measured_unix_ms": measured_unix_ms, "mib": args.mib, "artifact_mib": args.artifact_mib }),
   )?;
+
   let (saved, _) = store.get_or_create(&recipe, Determinism::Recipe, |dir| {
     std::fs::write(dir.join("report.json"), &text)?;
     Ok(())
   })?;
+
   // The latest report is kept through garbage collection; earlier ones are not.
   store.pin("bench-latest", &saved.key())?;
   tracing::debug!(key = %saved.key(), "bench report saved");
@@ -224,7 +236,9 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<()> {
     println!("{text}");
     return Ok(());
   }
+
   print_report(&report, &saved.path("report.json")?);
+
   Ok(())
 }
 
@@ -249,6 +263,7 @@ const NOT_BUILT: Style = AnsiColor::Yellow.on_default();
 /// * `saved` - the saved `report.json`, printed so the reader can find it.
 fn print_report(report: &Report, saved: &std::path::Path) {
   let m = &report.machine;
+
   anstream::println!(
     "{LABEL}machine{LABEL:#}        {} {} · {} logical cores · thought-embeddings {}",
     m.os,
@@ -256,12 +271,14 @@ fn print_report(report: &Report, saved: &std::path::Path) {
     m.logical_cores,
     m.thought_embeddings
   );
+
   anstream::println!(
     "{LABEL}blake3{LABEL:#}         {:.2} GiB/s one core · {:.2} GiB/s all cores ({} MiB)",
     report.blake3_one_core_gib_s,
     report.blake3_all_cores_gib_s,
     report.buffer_mib
   );
+
   anstream::println!(
     "{LABEL}store{LABEL:#}          publish {:.1} ms · verify (hashed) {:.1} ms · verify (stamped) {:.2} ms ({} MiB \
      artifact)",
@@ -270,23 +287,28 @@ fn print_report(report: &Report, saved: &std::path::Path) {
     report.verify_stamped_ms,
     report.artifact_mib
   );
+
   anstream::println!(
     "{LABEL}report{LABEL:#}         {} (pinned as bench-latest)",
     saved.display()
   );
+
   anstream::println!();
+
   anstream::println!(
     "{HEADER}{:<13}  {:>5}  {:<9}  summary{HEADER:#}",
     "crate",
     "phase",
     "status"
   );
+
   for c in &report.crates {
     let (style, status) = if c.built {
       (BUILT, "built")
     } else {
       (NOT_BUILT, "not built")
     };
+
     anstream::println!(
       "{:<13}  {:>5}  {style}{status:<9}{style:#}  {}",
       c.name,
@@ -307,19 +329,24 @@ mod tests {
     let root = tempfile::tempdir()?;
     let store = Store::open(root.path())?;
     let scratch = scratch_dir(&store)?;
+
     assert_eq!(scratch.path().parent(), Some(root.path().join("tmp").as_path()));
+
     store.sweep_staging()?;
     assert!(scratch.path().is_dir(), "a running bench keeps its scratch store");
 
     let abandoned = scratch.keep();
     let day_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(25);
     std::fs::File::open(&abandoned)?.set_modified(day_ago)?;
+
     assert_eq!(store.status()?.stale_staging, 1);
     assert_eq!(store.sweep_staging()?, 1);
+
     assert!(
       !abandoned.exists(),
       "a bench killed before its drop is collected once old"
     );
+
     Ok(())
   }
 
@@ -328,8 +355,10 @@ mod tests {
     assert_eq!(buffer(1000)?, buffer(1000)?);
     assert_eq!(buffer(1001)?.len(), 1001);
     assert_eq!(buffer(0)?.len(), 0);
+
     let sample = buffer(64)?;
     assert_ne!(sample[..8], sample[8..16]);
+
     Ok(())
   }
 
@@ -345,6 +374,7 @@ mod tests {
     assert_eq!(bytes(1)?, MIB);
     assert_eq!(bytes(MAX_MIB)?, usize::try_from(MAX_MIB)? * MIB);
     assert!(bytes(MAX_MIB + 1).is_err(), "one past the bound would wrap");
+
     Ok(())
   }
 }

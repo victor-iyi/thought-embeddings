@@ -216,12 +216,15 @@ fn fetch_with(
   osf_api: &str,
 ) -> Result<FetchSummary, IngestError> {
   let started = Instant::now();
+
   let Some(remote) = adapter.remote() else {
     return Err(IngestError::NoRemote(adapter.id().to_owned()));
   };
+
   options.cancel.check()?;
 
   let agent = agent();
+
   let mut files = match remote {
     Remote::Osf { project } => list_osf(
       &agent,
@@ -233,16 +236,20 @@ fn fetch_with(
     )?,
     Remote::Files(files) => files,
   };
+
   refuse_shared_paths(&mut files, root)?;
   // Largest first, so the longest download does not start last.
   files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+
   let total: u64 = files.iter().filter_map(|f| f.bytes).sum();
   info!(dataset = adapter.id(), files = files.len(), bytes = total, root = %root.display(), "fetching");
 
   let overall = info_span!("fetch", dataset = adapter.id(), indicatif.pb_show = Empty);
   overall.pb_set_length(total);
+
   let entered = overall.enter();
   let credited = AtomicU64::new(0);
+
   let downloads = Fetcher {
     store,
     agent: &agent,
@@ -252,9 +259,11 @@ fn fetch_with(
     overall: &overall,
     credited: &credited,
   };
+
   let jobs = options.jobs.min(MAX_DOWNLOADS);
   let results = run(&files, jobs, &options.cancel, |file| downloads.fetch_file(file));
   drop(entered);
+
   let mut fetched = settle(&files, results, &options.cancel, |file| file.path.clone())?;
   fetched.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -263,12 +272,14 @@ fn fetch_with(
     .filter(|f| f.outcome != Fetched::Present)
     .map(|f| f.bytes)
     .sum();
+
   let summary = FetchSummary {
     root: root.to_path_buf(),
     files: fetched,
     downloaded,
     elapsed: started.elapsed(),
   };
+
   info!(
     files = summary.files.len(),
     downloaded = summary.downloaded,
@@ -310,6 +321,7 @@ fn fetch_error(url: &str, reason: &dyn std::fmt::Display) -> IngestError {
 /// [`IngestError::Unrecognised`] naming the first path two files share.
 fn refuse_shared_paths(files: &mut [RemoteFile], root: &Path) -> Result<(), IngestError> {
   files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+
   match files.windows(2).find(|pair| pair[0].path == pair[1].path) {
     Some(pair) => Err(IngestError::Unrecognised {
       path: root.join(&pair[0].path),
@@ -358,17 +370,23 @@ fn list_osf(
   let mut files = Vec::new();
   let mut pages = vec![start.to_owned()];
   let mut listed = HashSet::new();
+
   while let Some(url) = pages.pop() {
     cancel.check()?;
+
     if listed.contains(&url) {
       continue;
     }
+
     if listed.len() == max_pages {
       return Err(fetch_error(&url, &format!("the listing runs past {max_pages} pages")));
     }
+
     listed.insert(url.clone());
+
     let text = retry.run(cancel, &url, |_| listing_page(agent, &url))?;
     let page: serde_json::Value = serde_json::from_str(&text).map_err(|error| fetch_error(&url, &error))?;
+
     let Some(entries) = page.get("data").and_then(serde_json::Value::as_array) else {
       return Err(fetch_error(&url, &"the listing has no `data` array"));
     };
@@ -376,9 +394,11 @@ fn list_osf(
     if let Some(next) = page.pointer("/links/next").and_then(serde_json::Value::as_str) {
       pages.push(next.to_owned());
     }
+
     for entry in entries {
       let attributes = &entry["attributes"];
       let path = attributes["materialized_path"].as_str().unwrap_or_default();
+
       match attributes["kind"].as_str() {
         Some("folder") if adapter.descend(path) => {
           let Some(link) = entry
@@ -387,13 +407,16 @@ fn list_osf(
           else {
             return Err(fetch_error(&url, &format!("folder {path} has no listing link")));
           };
+
           pages.push(link.to_owned());
         }
         Some("file") => {
           let Some(local) = adapter.place(path) else { continue };
+
           let Some(download) = entry.pointer("/links/download").and_then(serde_json::Value::as_str) else {
             return Err(fetch_error(&url, &format!("{path} has no download link")));
           };
+
           files.push(RemoteFile {
             path: local,
             url: download.to_owned(),
@@ -467,8 +490,10 @@ impl Retry {
     mut attempt: impl FnMut(u32) -> Result<T, Failure>,
   ) -> Result<T, IngestError> {
     let mut number = 0;
+
     loop {
       number += 1;
+
       match attempt(number) {
         Ok(value) => return Ok(value),
         // A cancellation is never transient: it reaches here only through `From<IngestError>`, which is permanent.
@@ -489,14 +514,18 @@ impl Retry {
 /// [`IngestError::Cancelled`] as soon as `cancel` fires.
 fn pause(cancel: &Cancel, duration: Duration) -> Result<(), IngestError> {
   let until = Instant::now() + duration;
+
   loop {
     if cancel.is_cancelled() {
       return Err(IngestError::Cancelled);
     }
+
     let left = until.saturating_duration_since(Instant::now());
+
     if left.is_zero() {
       return Ok(());
     }
+
     std::thread::sleep(left.min(PAUSE_SLICE));
   }
 }
@@ -580,6 +609,7 @@ impl Hashes {
       self.blake3.update(data);
       self.sha256.update(data);
     }
+
     self.bytes += data.len() as u64;
   }
 }
@@ -667,12 +697,16 @@ impl Partial<'_> {
   fn restart(&mut self) -> Result<(), IngestError> {
     self.hashes = Hashes::new();
     self.restarted = true;
+
     let before = self.fetcher.credited.fetch_sub(self.credited, Ordering::Relaxed);
+
     self
       .fetcher
       .overall
       .pb_set_position(before.saturating_sub(self.credited));
+
     self.credited = 0;
+
     match fs::remove_file(&self.path) {
       Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(IngestError::io(&self.path, error)),
       _ => Ok(()),
@@ -692,6 +726,7 @@ impl Fetcher<'_> {
   /// [`IngestError::Cancelled`]; [`IngestError::Store`] if the fingerprint cannot be recorded.
   fn fetch_file(&self, file: &RemoteFile) -> Result<FetchedFile, IngestError> {
     let target = self.root.join(&file.path);
+
     if let Ok(meta) = fs::metadata(&target) {
       return match file.bytes {
         Some(bytes) if bytes != meta.len() => Err(IngestError::Unrecognised {
@@ -704,6 +739,7 @@ impl Fetcher<'_> {
         _ => {
           self.credited.fetch_add(meta.len(), Ordering::Relaxed);
           self.overall.pb_inc(meta.len());
+
           Ok(FetchedFile {
             path: file.path.clone(),
             bytes: meta.len(),
@@ -712,18 +748,22 @@ impl Fetcher<'_> {
         }
       };
     }
+
     if let Some(parent) = target.parent() {
       fs::create_dir_all(parent).map_err(|source| IngestError::io(parent, source))?;
     }
 
     let span = info_span!(parent: self.overall, "download", file = %file.path, indicatif.pb_show = Empty);
+
     if let Some(bytes) = file.bytes {
       span.pb_set_length(bytes);
     }
+
     let _entered = span.enter();
 
     // Bytes already on disk from an interrupted run are hashed once, then the download resumes after them.
     let path = partial_path(&target);
+
     let mut partial = Partial {
       hashes: hash_partial(&path, file.bytes)?,
       path,
@@ -731,6 +771,7 @@ impl Fetcher<'_> {
       credited: 0,
       fetcher: self,
     };
+
     let kept = partial.hashes.bytes > 0;
     partial.credit(partial.hashes.bytes);
 
@@ -740,6 +781,7 @@ impl Fetcher<'_> {
       if attempt > 1 && fs::metadata(&partial.path).map_or(0, |meta| meta.len()) != partial.hashes.bytes {
         partial.hashes = hash_partial(&partial.path, file.bytes)?;
       }
+
       self.download(file, &mut partial, &span)
     })?;
 
@@ -749,12 +791,15 @@ impl Fetcher<'_> {
       restarted,
       ..
     } = partial;
+
     let blake3 = Key::from(hashes.blake3.finalize());
     let sha256 = hex(&hashes.sha256.finalize());
+
     if let Some(expected) = &file.sha256
       && !expected.eq_ignore_ascii_case(&sha256)
     {
       let _ = fs::remove_file(&partial);
+
       return Err(IngestError::Checksum {
         path: target,
         algorithm: "SHA-256",
@@ -762,17 +807,22 @@ impl Fetcher<'_> {
         actual: sha256,
       });
     }
+
     // The checksums vouch for the bytes received; the fingerprint is recorded only if the file holds exactly those.
     // Defensive, unreachable unless something else writes to the `.part` file meanwhile.
     let meta = fs::metadata(&partial).map_err(|source| IngestError::io(&partial, source))?;
+
     if meta.len() != hashes.bytes {
       let _ = fs::remove_file(&partial);
+
       return Err(fetch_error(
         &file.url,
         &format!("{} bytes on disk after receiving {}", meta.len(), hashes.bytes),
       ));
     }
+
     fs::rename(&partial, &target).map_err(|source| IngestError::io(&target, source))?;
+
     let meta = fs::metadata(&target).map_err(|source| IngestError::io(&target, source))?;
     self.store.remember_fingerprint(&target, &meta, blake3)?;
     info!(file = %file.path, bytes = hashes.bytes, "downloaded");
@@ -809,34 +859,42 @@ impl Fetcher<'_> {
   /// fires (checked before every chunk; what arrived is kept for the next fetch to resume).
   fn download(&self, file: &RemoteFile, partial: &mut Partial<'_>, span: &Span) -> Result<(), Failure> {
     let have = partial.hashes.bytes;
+
     if file.bytes.is_some_and(|bytes| have >= bytes) {
       return Ok(());
     }
 
     let mut request = self.agent.get(&file.url);
+
     if have > 0 {
       request = request.header("Range", format!("bytes={have}-"));
     }
+
     let response = match request.call() {
       Ok(response) => response,
       Err(ureq::Error::StatusCode(416)) if have > 0 => {
         warn!(file = %file.path, "the host cannot satisfy the resumed range; downloading from the start");
         partial.restart()?;
+
         return Err(Failure::transient(fetch_error(&file.url, &"range not satisfiable")));
       }
       Err(error) => return Err(Failure::request(&file.url, &error)),
     };
+
     let status = response.status().as_u16();
     let mut append = status == 206;
+
     if append {
       let start = response
         .headers()
         .get("content-range")
         .and_then(|value| value.to_str().ok())
         .and_then(range_start);
+
       if start.is_some_and(|start| start != have) {
         warn!(file = %file.path, ?start, asked = have, "the host answered another range; downloading from the start");
         partial.restart()?;
+
         return Err(Failure::transient(fetch_error(
           &file.url,
           &"the host answered another range",
@@ -855,15 +913,18 @@ impl Fetcher<'_> {
       .truncate(!append)
       .open(&partial.path)
       .map_err(|source| IngestError::io(&partial.path, source))?;
+
     let mut out = BufWriter::with_capacity(CHUNK, out);
     let mut body = response.into_body().into_reader();
     let mut buffer = vec![0_u8; CHUNK];
+
     loop {
       if self.cancel.is_cancelled() {
         // What arrived is kept, so the next fetch resumes after it.
         flush(out, &partial.path)?;
         return Err(Failure::permanent(IngestError::Cancelled));
       }
+
       let read = match body.read(&mut buffer) {
         Ok(read) => read,
         Err(error) => {
@@ -872,19 +933,24 @@ impl Fetcher<'_> {
           return Err(Failure::transient(fetch_error(&file.url, &error)));
         }
       };
+
       if read == 0 {
         break;
       }
+
       out
         .write_all(&buffer[..read])
         .map_err(|source| IngestError::io(&partial.path, source))?;
+
       partial.hashes.update(&buffer[..read]);
       partial.credit(read as u64);
       span.pb_set_position(partial.hashes.bytes);
     }
+
     flush(out, &partial.path)?;
 
     let received = partial.hashes.bytes;
+
     match file.bytes {
       Some(bytes) if received < bytes => Err(Failure::transient(fetch_error(
         &file.url,
@@ -892,6 +958,7 @@ impl Fetcher<'_> {
       ))),
       Some(bytes) if received > bytes => {
         let _ = fs::remove_file(&partial.path);
+
         Err(Failure::permanent(fetch_error(
           &file.url,
           &format!("received {received} bytes, more than the published {bytes}"),
@@ -929,9 +996,11 @@ fn flush(out: BufWriter<File>, partial: &Path) -> Result<(), IngestError> {
 /// [`IngestError::Io`] if the file cannot be read or removed.
 fn hash_partial(partial: &Path, published: Option<u64>) -> Result<Hashes, IngestError> {
   let mut hashes = Hashes::new();
+
   let Ok(meta) = fs::metadata(partial) else {
     return Ok(hashes);
   };
+
   if published.is_some_and(|bytes| meta.len() > bytes) {
     fs::remove_file(partial).map_err(|source| IngestError::io(partial, source))?;
     return Ok(hashes);
@@ -939,13 +1008,16 @@ fn hash_partial(partial: &Path, published: Option<u64>) -> Result<Hashes, Ingest
 
   let mut reader = File::open(partial).map_err(|source| IngestError::io(partial, source))?;
   let mut buffer = vec![0_u8; CHUNK];
+
   loop {
     let read = reader
       .read(&mut buffer)
       .map_err(|source| IngestError::io(partial, source))?;
+
     if read == 0 {
       break;
     }
+
     hashes.update(&buffer[..read]);
   }
 
@@ -1060,48 +1132,66 @@ mod tests {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
     let handler = Arc::new(make(address.clone()));
+
     std::thread::spawn(move || {
       for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
+
         let (log, handler) = (Arc::clone(&log), Arc::clone(&handler));
+
         std::thread::spawn(move || {
           let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
           let mut line = String::new();
+
           if reader.read_line(&mut line).is_err() {
             return;
           }
+
           let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
           let mut range = None;
+
           loop {
             let mut header = String::new();
+
             if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
               break;
             }
+
             if let Some(start) = header.to_ascii_lowercase().strip_prefix("range: bytes=") {
               range = start.trim().trim_end_matches('-').parse().ok();
             }
           }
+
           let request = Seen { path, range };
+
           let nth = {
             let mut log = log.lock().expect("the log");
             log.push(request.clone());
+
             log.len() - 1
           };
+
           let reply = handler(&request, nth);
           let mut head = format!("HTTP/1.1 {} X\r\nconnection: close\r\n", reply.status);
+
           if reply.declare {
             let length = reply.body.len() + reply.rest.iter().map(|(_, piece)| piece.len()).sum::<usize>();
             let _ = write!(head, "content-length: {length}\r\n");
           }
+
           for (name, value) in &reply.headers {
             let _ = write!(head, "{name}: {value}\r\n");
           }
+
           head.push_str("\r\n");
+
           let _ = stream.write_all(head.as_bytes());
           let _ = stream.write_all(&reply.body);
+
           for (wait, piece) in reply.rest {
             let _ = stream.flush();
             wait();
+
             let _ = stream.write_all(&piece);
           }
         });
@@ -1227,6 +1317,7 @@ mod tests {
     /// Fetches one file with `retry`, stopped by `cancel` rather than the bench's own flag.
     fn fetch_file_until(&self, file: &RemoteFile, retry: &Retry, cancel: &Cancel) -> Result<FetchedFile, IngestError> {
       let (agent, root, overall) = (agent(), self.root(), Span::none());
+
       let fetcher = Fetcher {
         store: &self.store,
         agent: &agent,
@@ -1236,6 +1327,7 @@ mod tests {
         overall: &overall,
         credited: &self.credited,
       };
+
       fetcher.fetch_file(file)
     }
 
@@ -1264,17 +1356,21 @@ mod tests {
             "attributes": { "kind": "file", "materialized_path": path },
             "links": { "download": format!("{base}/download{path}") },
           });
+
           if let (Some(entry), Some(extra)) = (entry["attributes"].as_object_mut(), extra.as_object()) {
             entry.extend(extra.clone());
           }
+
           entry
         };
+
         let folder = |path: &str, href: &str| {
           serde_json::json!({
             "attributes": { "kind": "folder", "materialized_path": path },
             "relationships": { "files": { "links": { "related": { "href": format!("{base}{href}") } } } },
           })
         };
+
         let page = match request.path.as_str() {
           "/nodes/p/files/osfstorage/" => serde_json::json!({
             "data": [
@@ -1289,11 +1385,13 @@ mod tests {
           "/keep" => serde_json::json!({ "data": [file("/keep/c.csv", serde_json::json!({ "size": 5 }))] }),
           _ => return Reply::status(404),
         };
+
         Reply::ok(page.to_string())
       }
     });
 
     let start = osf_listing(&address, "p");
+
     let mut files = list_osf(
       &agent(),
       &Toy { remote: None },
@@ -1302,11 +1400,14 @@ mod tests {
       &Cancel::new(),
       MAX_PAGES,
     )?;
+
     files.sort_by(|a, b| a.path.cmp(&b.path));
+
     let listed: Vec<_> = files
       .iter()
       .map(|f| (f.path.as_str(), f.bytes, f.sha256.as_deref()))
       .collect();
+
     assert_eq!(
       listed,
       [
@@ -1315,13 +1416,18 @@ mod tests {
         ("keep/c.csv", Some(5), None)
       ]
     );
+
     assert_eq!(files[0].url, format!("{address}/download/a.csv"));
+
     let paths: Vec<String> = seen(&log).into_iter().map(|s| s.path).collect();
+
     assert!(
       !paths.iter().any(|p| p == "/skip"),
       "a folder the adapter skips is never listed: {paths:?}"
     );
+
     assert_eq!(paths.len(), 3, "the root, its next page and one folder: {paths:?}");
+
     Ok(())
   }
 
@@ -1336,6 +1442,7 @@ mod tests {
       "/unwanted" => Reply::ok(r#"{"data": [{"attributes": {"kind": "file", "materialized_path": "/x.txt"}}]}"#),
       _ => Reply::status(404),
     });
+
     let list = |path: &str| {
       list_osf(
         &agent(),
@@ -1361,6 +1468,7 @@ mod tests {
         other => panic!("{path}: expected a fetch error, got {other:?}"),
       }
     }
+
     assert!(matches!(list("/unwanted").as_deref(), Ok([])));
   }
 
@@ -1371,6 +1479,7 @@ mod tests {
       ("/flaky", _) => Reply::ok(r#"{"data": []}"#),
       _ => Reply::status(404),
     });
+
     let toy = Toy { remote: None };
 
     assert_eq!(
@@ -1384,6 +1493,7 @@ mod tests {
       )?,
       []
     );
+
     assert_eq!(seen(&log).len(), 2);
 
     let missing = list_osf(
@@ -1394,8 +1504,10 @@ mod tests {
       &Cancel::new(),
       MAX_PAGES,
     );
+
     assert!(matches!(missing, Err(IngestError::Fetch { .. })), "{missing:?}");
     assert_eq!(seen(&log).len(), 3, "a 404 is asked once");
+
     Ok(())
   }
 
@@ -1405,11 +1517,14 @@ mod tests {
     let bench = Bench::new()?;
 
     let error = bench.fetch_file(&published(&address, true), &FAST).unwrap_err();
+
     assert!(
       matches!(&error, IngestError::Fetch { reason, .. } if reason.contains("503")),
       "{error}"
     );
+
     assert_eq!(seen(&log).len(), 3, "exactly `attempts` requests");
+
     Ok(())
   }
 
@@ -1421,6 +1536,7 @@ mod tests {
     let error = bench.fetch_file(&published(&address, true), &FAST).unwrap_err();
     assert!(matches!(error, IngestError::Fetch { .. }), "{error}");
     assert_eq!(seen(&log).len(), 1);
+
     Ok(())
   }
 
@@ -1433,20 +1549,26 @@ mod tests {
         usize::try_from(start).unwrap_or_default(),
       ),
     });
+
     let bench = Bench::new()?;
 
     let fetched = bench.fetch_file(&published(&address, true), &FAST)?;
     assert_eq!((fetched.outcome, fetched.bytes), (Fetched::Downloaded, 20));
     assert_eq!(bench.read()?, BODY);
+
     let ranges: Vec<_> = seen(&log).into_iter().map(|s| s.range).collect();
     assert_eq!(ranges, [None, Some(8)]);
+
     let target = bench.root().join("file.csv");
+
     assert_eq!(
       bench.store.cached_fingerprint(&target)?,
       Some(Key::from(blake3::hash(BODY))),
       "the fingerprint covers both attempts' bytes"
     );
+
     assert!(!bench.partial_left());
+
     Ok(())
   }
 
@@ -1463,13 +1585,16 @@ mod tests {
         Reply::part(start, start)
       }
     });
+
     let bench = Bench::new()?;
 
     let fetched = bench.fetch_file(&published(&address, true), &FAST)?;
     assert_eq!(fetched.outcome, Fetched::Downloaded);
     assert_eq!(bench.read()?, BODY);
+
     let ranges: Vec<_> = seen(&log).into_iter().map(|s| s.range).collect();
     assert_eq!(ranges, [None, Some(8)]);
+
     Ok(())
   }
 
@@ -1479,6 +1604,7 @@ mod tests {
       Some(5) => Reply::part(5, 5),
       _ => Reply::status(500),
     });
+
     let bench = Bench::new()?;
     fs::write(partial_path(&bench.root().join("file.csv")), &BODY[..5])?;
 
@@ -1486,6 +1612,7 @@ mod tests {
     assert_eq!(fetched.outcome, Fetched::Resumed);
     assert_eq!(bench.read()?, BODY);
     assert_eq!(seen(&log).len(), 1);
+
     Ok(())
   }
 
@@ -1497,12 +1624,15 @@ mod tests {
 
     let fetched = bench.fetch_file(&published(&address, true), &FAST)?;
     assert_eq!(fetched.outcome, Fetched::Downloaded);
+
     assert_eq!(
       bench.read()?,
       BODY,
       "the partial bytes are not kept in front of the whole file"
     );
+
     assert_eq!(seen(&log)[0].range, Some(5));
+
     Ok(())
   }
 
@@ -1513,14 +1643,17 @@ mod tests {
       Some(_) => Reply::part(0, 0),
       None => Reply::ok(BODY),
     });
+
     let bench = Bench::new()?;
     fs::write(partial_path(&bench.root().join("file.csv")), &BODY[..5])?;
 
     let fetched = bench.fetch_file(&published(&address, true), &FAST)?;
     assert_eq!(fetched.outcome, Fetched::Downloaded);
     assert_eq!(bench.read()?, BODY);
+
     let ranges: Vec<_> = seen(&log).into_iter().map(|s| s.range).collect();
     assert_eq!(ranges, [Some(5), None]);
+
     Ok(())
   }
 
@@ -1530,14 +1663,17 @@ mod tests {
       Some(_) => Reply::status(416),
       None => Reply::ok(BODY),
     });
+
     let bench = Bench::new()?;
     fs::write(partial_path(&bench.root().join("file.csv")), BODY)?;
 
     let fetched = bench.fetch_file(&published(&address, false), &FAST)?;
     assert_eq!((fetched.outcome, fetched.bytes), (Fetched::Downloaded, 20));
     assert_eq!(bench.read()?, BODY);
+
     let ranges: Vec<_> = seen(&log).into_iter().map(|s| s.range).collect();
     assert_eq!(ranges, [Some(20), None]);
+
     Ok(())
   }
 
@@ -1551,6 +1687,7 @@ mod tests {
     assert_eq!(fetched.outcome, Fetched::Resumed);
     assert_eq!(bench.read()?, BODY);
     assert_eq!(seen(&log), []);
+
     Ok(())
   }
 
@@ -1564,6 +1701,7 @@ mod tests {
     assert_eq!(fetched.outcome, Fetched::Downloaded);
     assert_eq!(bench.read()?, BODY);
     assert_eq!(seen(&log)[0].range, None, "nothing of the dropped partial is resumed");
+
     Ok(())
   }
 
@@ -1573,12 +1711,15 @@ mod tests {
     let bench = Bench::new()?;
 
     let error = bench.fetch_file(&published(&address, true), &FAST).unwrap_err();
+
     assert!(
       matches!(&error, IngestError::Fetch { reason, .. } if reason.contains("received 40 bytes, more than the published 20")),
       "{error}"
     );
+
     assert_eq!(seen(&log).len(), 1);
     assert!(!bench.partial_left() && bench.read().is_err());
+
     Ok(())
   }
 
@@ -1586,17 +1727,21 @@ mod tests {
   fn a_checksum_mismatch_is_refused_and_the_partial_removed() -> TestResult {
     let (address, _) = serve(|_, _| Reply::ok(BODY));
     let bench = Bench::new()?;
+
     let file = RemoteFile {
       sha256: Some(hex(&Sha256::digest(b"other"))),
       ..published(&address, true)
     };
 
     let error = bench.fetch_file(&file, &FAST).unwrap_err();
+
     assert!(
       matches!(&error, IngestError::Checksum { actual, .. } if *actual == hex(&Sha256::digest(BODY))),
       "{error}"
     );
+
     assert!(!bench.partial_left() && bench.read().is_err());
+
     Ok(())
   }
 
@@ -1604,12 +1749,14 @@ mod tests {
   fn an_upper_case_published_checksum_is_accepted() -> TestResult {
     let (address, _) = serve(|_, _| Reply::ok(BODY));
     let bench = Bench::new()?;
+
     let file = RemoteFile {
       sha256: Some(hex(&Sha256::digest(BODY)).to_uppercase()),
       ..published(&address, true)
     };
 
     assert_eq!(bench.fetch_file(&file, &FAST)?.outcome, Fetched::Downloaded);
+
     Ok(())
   }
 
@@ -1620,12 +1767,15 @@ mod tests {
     fs::write(bench.root().join("file.csv"), b"old")?;
 
     let error = bench.fetch_file(&published(&address, true), &FAST).unwrap_err();
+
     assert!(
       matches!(&error, IngestError::Unrecognised { reason, .. } if reason.contains("is 3 bytes, but the published file is 20")),
       "{error}"
     );
+
     assert_eq!(bench.read()?, b"old");
     assert_eq!(seen(&log), []);
+
     Ok(())
   }
 
@@ -1638,6 +1788,7 @@ mod tests {
     let fetched = bench.fetch_file(&published(&address, false), &FAST)?;
     assert_eq!((fetched.outcome, fetched.bytes), (Fetched::Present, 3));
     assert_eq!(seen(&log), []);
+
     Ok(())
   }
 
@@ -1645,11 +1796,14 @@ mod tests {
   fn a_cancellation_during_a_pause_ends_the_download_without_waiting_out_the_pause() -> TestResult {
     let (address, log) = serve(|_, _| Reply::status(503));
     let bench = Bench::new()?;
+
     let slow = Retry {
       attempts: 3,
       base: Duration::from_secs(30),
     };
+
     let cancel = bench.cancel.clone();
+
     let canceller = std::thread::spawn(move || {
       std::thread::sleep(Duration::from_millis(200));
       cancel.cancel();
@@ -1658,9 +1812,11 @@ mod tests {
     let started = Instant::now();
     let error = bench.fetch_file(&published(&address, true), &slow).unwrap_err();
     let _ = canceller.join();
+
     assert!(error.is_cancelled(), "{error}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     assert_eq!(seen(&log).len(), 1);
+
     Ok(())
   }
 
@@ -1682,13 +1838,16 @@ mod tests {
         _ => Reply::status(404),
       }
     });
+
     let bench = Bench::new()?;
+
     let toy = Toy {
       remote: Some(Remote::Osf { project: "p" }),
     };
 
     let summary = fetch_with(&bench.store, &toy, &bench.root(), &Options::default(), &FAST, &address)?;
     assert_eq!(summary.files.len(), 1);
+
     assert_eq!(
       (
         summary.files[0].path.as_str(),
@@ -1697,7 +1856,9 @@ mod tests {
       ),
       ("sub/file.csv", Fetched::Downloaded, 20)
     );
+
     assert_eq!(fs::read(bench.root().join("sub/file.csv"))?, BODY);
+
     Ok(())
   }
 
@@ -1707,18 +1868,22 @@ mod tests {
       "/file.csv" => Reply::ok(BODY),
       _ => Reply::status(404),
     });
+
     let bench = Bench::new()?;
+
     let missing = RemoteFile {
       path: "gone.csv".to_owned(),
       url: format!("{address}/gone.csv"),
       bytes: None,
       sha256: None,
     };
+
     let toy = Toy {
       remote: Some(Remote::Files(vec![published(&address, true), missing])),
     };
 
     let error = fetch_with(&bench.store, &toy, &bench.root(), &Options::default(), &FAST, "unused").unwrap_err();
+
     match error {
       IngestError::Files { total, failures } => {
         assert_eq!(total, 2);
@@ -1727,7 +1892,9 @@ mod tests {
       }
       other => panic!("expected the failed file named, got {other}"),
     }
+
     assert_eq!(bench.read()?, BODY);
+
     Ok(())
   }
 
@@ -1735,6 +1902,7 @@ mod tests {
   fn two_files_placed_at_one_path_are_refused_before_any_download() -> TestResult {
     let (address, log) = serve(|_, _| Reply::ok(BODY));
     let bench = Bench::new()?;
+
     let twice = vec![
       published(&address, true),
       RemoteFile {
@@ -1742,16 +1910,20 @@ mod tests {
         ..published(&address, true)
       },
     ];
+
     let toy = Toy {
       remote: Some(Remote::Files(twice)),
     };
 
     let error = fetch_with(&bench.store, &toy, &bench.root(), &Options::default(), &FAST, "unused").unwrap_err();
+
     assert!(
       matches!(&error, IngestError::Unrecognised { path, reason } if path.ends_with("file.csv") && reason.contains("elsewhere.csv")),
       "{error}"
     );
+
     assert_eq!(seen(&log), []);
+
     Ok(())
   }
 
@@ -1761,6 +1933,7 @@ mod tests {
       attempts: 4,
       base: Duration::from_secs(1),
     };
+
     let pauses: Vec<u64> = (1..=3).map(|attempt| retry.pause(attempt).as_secs()).collect();
     assert_eq!(pauses, [2, 4, 8], "the pauses the fetch has always used");
     assert_eq!(Retry::DEFAULT.pause(1), Duration::from_secs(2));
@@ -1770,14 +1943,18 @@ mod tests {
   #[test]
   fn a_transient_failure_is_one_another_attempt_may_not_see() {
     let transient = |error: ureq::Error| Failure::request("u", &error).transient;
+
     for code in [408, 429, 500, 503, 599] {
       assert!(transient(ureq::Error::StatusCode(code)), "{code}");
     }
+
     for code in [400, 401, 403, 404, 410, 416] {
       assert!(!transient(ureq::Error::StatusCode(code)), "{code}");
     }
+
     assert!(transient(ureq::Error::ConnectionFailed));
     assert!(transient(ureq::Error::HostNotFound));
+
     for timeout in [
       ureq::Timeout::Connect,
       ureq::Timeout::RecvResponse,
@@ -1785,6 +1962,7 @@ mod tests {
     ] {
       assert!(transient(ureq::Error::Timeout(timeout)), "{timeout:?}");
     }
+
     assert!(transient(ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into())));
     assert!(!transient(ureq::Error::BadUri("x".to_owned())));
     assert!(!Failure::from(IngestError::Cancelled).transient);
@@ -1794,10 +1972,12 @@ mod tests {
   fn hex_and_content_range_read_and_write_their_formats() {
     assert_eq!(hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
     assert_eq!(hex(&[]), "");
+
     assert_eq!(
       hex(&Sha256::digest(b"abc")),
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
+
     assert_eq!(range_start("bytes 8-19/20"), Some(8));
     assert_eq!(range_start(" bytes 0-0/*"), Some(0));
     assert_eq!(range_start("bytes */20"), None);
@@ -1809,10 +1989,12 @@ mod tests {
     let data: Vec<u8> = (0..3 * JOIN_HASHES + 17)
       .map(|i| u8::try_from(i % 251).unwrap_or(0))
       .collect();
+
     // One small piece, one exactly at the threshold, one above it, and the small tail.
     let pieces = [10, JOIN_HASHES, 2 * JOIN_HASHES - 3, 10];
     let mut hashes = Hashes::new();
     let mut at = 0;
+
     for piece in pieces {
       hashes.update(&data[at..at + piece]);
       at += piece;
@@ -1834,14 +2016,18 @@ mod tests {
     let bench = Bench::new()?;
     let cancel = Cancel::new();
     let flag = cancel.clone();
+
     let (address, _) = serve(move |_, _| {
       let flag = flag.clone();
+
       let until_cancelled = move || {
         let deadline = Instant::now() + Duration::from_secs(5);
+
         while !flag.is_cancelled() && Instant::now() < deadline {
           std::thread::sleep(Duration::from_millis(1));
         }
       };
+
       Reply {
         // Eight bytes at once, four more once the fetch is cancelled, the rest only long after.
         rest: vec![
@@ -1854,8 +2040,10 @@ mod tests {
         ..Reply::ok(&BODY[..8])
       }
     });
+
     let canceller = {
       let cancel = cancel.clone();
+
       std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
         cancel.cancel();
@@ -1863,16 +2051,20 @@ mod tests {
     };
 
     let started = Instant::now();
+
     let error = bench
       .fetch_file_until(&published(&address, true), &FAST, &cancel)
       .unwrap_err();
+
     let _ = canceller.join();
     assert!(error.is_cancelled(), "{error}");
+
     assert!(
       started.elapsed() < Duration::from_secs(3),
       "the fetch stopped at the next chunk, not at the end of the body: {:?}",
       started.elapsed()
     );
+
     let kept = fs::read(partial_path(&bench.root().join("file.csv")))?;
     assert!((8..20).contains(&kept.len()) && BODY.starts_with(&kept), "{kept:?}");
     assert!(bench.read().is_err(), "nothing is renamed into place");
@@ -1884,10 +2076,12 @@ mod tests {
       }
       None => Reply::status(500),
     });
+
     let fetched = bench.fetch_file(&published(&address, true), &FAST)?;
     assert_eq!(fetched.outcome, Fetched::Resumed);
     assert_eq!(bench.read()?, BODY);
     assert_eq!(seen(&log)[0].range, Some(kept.len() as u64));
+
     Ok(())
   }
 
@@ -1904,10 +2098,13 @@ mod tests {
     ] {
       let toy = Toy { remote: Some(remote) };
       let error = fetch_with(&bench.store, &toy, &bench.root(), &options, &FAST, &address).unwrap_err();
+
       assert!(error.is_cancelled(), "{error}");
     }
+
     assert_eq!(seen(&log), []);
     assert!(bench.read().is_err() && !bench.partial_left());
+
     Ok(())
   }
 
@@ -1915,11 +2112,13 @@ mod tests {
   fn a_cancellation_during_a_listing_stops_before_the_next_page() {
     let cancel = Cancel::new();
     let flag = cancel.clone();
+
     let (address, log) = serve_at(move |base| {
       move |request: &Seen, _| {
         if request.path == "/first" {
           flag.cancel();
         }
+
         Reply::ok(serde_json::json!({ "data": [], "links": { "next": format!("{base}/second") } }).to_string())
       }
     });
@@ -1932,7 +2131,9 @@ mod tests {
       &cancel,
       MAX_PAGES,
     );
+
     assert!(listed.as_ref().is_err_and(IngestError::is_cancelled), "{listed:?}");
+
     let paths: Vec<String> = seen(&log).into_iter().map(|s| s.path).collect();
     assert_eq!(paths, ["/first"]);
   }
@@ -1969,8 +2170,10 @@ mod tests {
       &Cancel::new(),
       MAX_PAGES,
     )?;
+
     assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.csv"]);
     assert_eq!(seen(&log).len(), 1, "the page is read once");
+
     Ok(())
   }
 
@@ -1992,6 +2195,7 @@ mod tests {
       &Cancel::new(),
       3,
     );
+
     match listed {
       Err(IngestError::Fetch { url, reason }) => {
         assert_eq!(url, format!("{address}/p3"));
@@ -1999,22 +2203,27 @@ mod tests {
       }
       other => panic!("expected the listing refused, got {other:?}"),
     }
+
     assert_eq!(seen(&log).len(), 3);
   }
 
   #[test]
   fn no_more_than_max_downloads_run_at_once_whatever_the_jobs_asked() -> TestResult {
     let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+
     let (address, log) = {
       let (running, most) = (Arc::clone(&running), Arc::clone(&most));
+
       serve(move |_, _| {
         let now = running.fetch_add(1, Ordering::SeqCst) + 1;
         most.fetch_max(now, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(300));
         running.fetch_sub(1, Ordering::SeqCst);
+
         Reply::ok(BODY)
       })
     };
+
     let files: Vec<RemoteFile> = (0..2 * MAX_DOWNLOADS)
       .map(|i| RemoteFile {
         path: format!("f{i:02}.csv"),
@@ -2023,10 +2232,13 @@ mod tests {
         sha256: None,
       })
       .collect();
+
     let toy = Toy {
       remote: Some(Remote::Files(files)),
     };
+
     let bench = Bench::new()?;
+
     let options = Options {
       jobs: 64,
       cancel: Cancel::new(),
@@ -2035,26 +2247,32 @@ mod tests {
     // A pool with a thread for every file, so only the cap can hold the downloads back.
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2 * MAX_DOWNLOADS).build()?;
     let summary = pool.install(|| fetch_with(&bench.store, &toy, &bench.root(), &options, &FAST, "unused"))?;
+
     assert_eq!(summary.files.len(), 2 * MAX_DOWNLOADS);
     assert_eq!(seen(&log).len(), 2 * MAX_DOWNLOADS);
+
     assert_eq!(
       most.load(Ordering::SeqCst),
       MAX_DOWNLOADS,
       "the cap is reached and never passed"
     );
+
     Ok(())
   }
 
   #[test]
   fn downloads_start_largest_first() -> TestResult {
     let sizes = [("a.csv", 3), ("b.csv", 20), ("c.csv", 7), ("d.csv", 12)];
+
     let (address, log) = serve(move |request, _| {
       let size = sizes
         .iter()
         .find(|(name, _)| request.path == format!("/{name}"))
         .map_or(0, |(_, size)| *size);
+
       Reply::ok(&BODY[..size])
     });
+
     let files = sizes
       .iter()
       .map(|(name, size)| RemoteFile {
@@ -2064,10 +2282,13 @@ mod tests {
         sha256: None,
       })
       .collect();
+
     let toy = Toy {
       remote: Some(Remote::Files(files)),
     };
+
     let bench = Bench::new()?;
+
     let options = Options {
       jobs: 1,
       cancel: Cancel::new(),
@@ -2075,14 +2296,19 @@ mod tests {
 
     let summary = fetch_with(&bench.store, &toy, &bench.root(), &options, &FAST, "unused")?;
     let paths: Vec<String> = seen(&log).into_iter().map(|s| s.path).collect();
+
     assert_eq!(paths, ["/b.csv", "/d.csv", "/c.csv", "/a.csv"]);
+
     let listed: Vec<&str> = summary.files.iter().map(|f| f.path.as_str()).collect();
+
     assert_eq!(
       listed,
       ["a.csv", "b.csv", "c.csv", "d.csv"],
       "the summary is sorted by path"
     );
+
     assert_eq!(summary.downloaded, 42);
+
     Ok(())
   }
 
@@ -2099,6 +2325,7 @@ mod tests {
     // A file already present counts at its size.
     bench.fetch_file(&published(&address, true), &FAST)?;
     assert_eq!(bench.credited(), 40);
+
     Ok(())
   }
 
@@ -2108,6 +2335,7 @@ mod tests {
       Some(5) => Reply::part(5, 5),
       _ => Reply::status(500),
     });
+
     let bench = Bench::new()?;
     fs::write(partial_path(&bench.root().join("file.csv")), &BODY[..5])?;
 
@@ -2115,7 +2343,9 @@ mod tests {
       bench.fetch_file(&published(&address, true), &FAST)?.outcome,
       Fetched::Resumed
     );
+
     assert_eq!(bench.credited(), 20);
+
     Ok(())
   }
 }

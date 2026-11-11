@@ -58,9 +58,11 @@ fn workspace() -> Result<&'static Path> {
 /// The [`Mode`] the command line asks for.
 fn parse_arguments() -> Result<Mode> {
   let mut args = std::env::args_os().skip(1);
+
   let Some(first) = args.next() else {
     return Ok(Mode::Parse(workspace()?.join(FIXTURE)));
   };
+
   let mut value = || {
     args
       .next()
@@ -73,9 +75,11 @@ fn parse_arguments() -> Result<Mode> {
     Some("--pinned") => Mode::Pinned(value()?.to_string_lossy().into_owned()),
     Some("--l2") => {
       let dirs: Vec<PathBuf> = args.map(PathBuf::from).collect();
+
       if dirs.is_empty() {
         bail!("--l2 needs at least one artifact directory\n{USAGE}");
       }
+
       Mode::DigestOnly(dirs)
     }
     _ => bail!("unknown argument {}\n{USAGE}", first.display()),
@@ -90,9 +94,11 @@ fn parse(path: &Path, dir: &Path) -> Result<FileReport> {
       path.display()
     )
   })?;
+
   let bytes = file.metadata()?.len();
   let started = Instant::now();
   let (_entries, report) = zuco1::write_l2(BufReader::new(file), path, dir, &Cancel::new(), &mut |_| {})?;
+
   println!(
     "parsed {} ({bytes} bytes) into L2 in {:.3} s",
     path.display(),
@@ -110,14 +116,18 @@ fn pinned(store: &Store, name: &str) -> Result<PathBuf> {
       store.root().display()
     )
   };
+
   let (_, source) = the_ingest::pinned_source(store, zuco1::DATASET)?.with_context(missing)?;
+
   let unit = source
     .units
     .iter()
     .find(|u| u.name == name || u.name.strip_suffix(".mat") == Some(name))
     .with_context(|| format!("the pinned zuco1 build has no unit {name}"))?;
+
   let key = unit.native.as_ref().context("a ZuCo unit has a native parse")?;
   let artifact = store.get(key)?.context("the unit's L2 artifact is not in the store")?;
+
   println!(
     "unit {} of the pinned zuco1 build: L2 artifact {}",
     unit.name,
@@ -141,11 +151,14 @@ fn short(text: &str) -> String {
 /// Prints the report's counts, every table's shape and columns, and the value tree of the L2 artifact in `dir`.
 fn show(dir: &Path) -> Result<L2File> {
   let report = L2File::report(dir)?;
+
   println!(
     "report: layout {}, variable {}, {} sentences ({} with EEG), {} words, {} values",
     report.layout, report.variable, report.sentences, report.sentences_with_raw, report.words, report.values
   );
+
   println!("  samples {:?}", report.samples);
+
   println!(
     "  fixation EEG by kind {:?}, eye tracking by kind {:?}",
     report.segments.eeg, report.segments.et
@@ -153,41 +166,52 @@ fn show(dir: &Path) -> Result<L2File> {
 
   let l2 = L2File::open(dir)?;
   println!("tables ({:?} samples):", l2.precision()?);
+
   let tables: [(&str, usize, &[&str]); 4] = [
     (layout::SENTENCES, l2.sentences()?.len(), &sentence::NAMES),
     (layout::SEGMENTS, l2.segments()?.len(), &segment::NAMES),
     (layout::FIELDS_INDEX, l2.nodes()?.len(), &node::NAMES),
     (layout::FIELDS_KINDS, l2.kinds()?.len(), &kind::NAMES),
   ];
+
   for (file, rows, columns) in tables {
     println!("  {file:<26} {rows:>8} x {:<2} {}", columns.len(), columns.join(" "));
   }
+
   println!("  {:<26} {:>8} values", layout::FIELDS_DIMS, l2.dims()?.len());
 
   // One pass over the nodes: how many each pattern has, and the first text under it.
   let (nodes, kinds) = (l2.nodes()?, l2.kinds()?);
   let mut per_pattern: BTreeMap<u32, (u64, Option<String>)> = BTreeMap::new();
+
   for (row, &kinds) in nodes.iter().zip(kinds) {
     let entry = per_pattern.entry(row[node::PATH]).or_default();
     entry.0 += 1;
+
     if entry.1.is_none() {
       entry.1 = l2.text(row, kinds)?;
     }
   }
+
   // Patterns are numbered in the order the parse met them; each one's children are listed under it in that order.
   // A cell's items (`rawEEG{}`) sit under the cell (`rawEEG`), a struct's fields under the struct.
   let patterns = l2.patterns();
+
   let split = |pattern: &str| -> (usize, usize) {
     match pattern.strip_suffix("{}") {
       Some(cell) => (cell.len(), cell.len()),
       None => pattern.rfind('.').map_or((0, 0), |dot| (dot, dot + 1)),
     }
   };
+
   let mut children: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+
   for (id, pattern) in patterns.iter().enumerate() {
     children.entry(&pattern[..split(pattern).0]).or_default().push(id);
   }
+
   println!("value tree (field: nodes, first text):");
+
   let mut stack: Vec<(usize, usize)> = children
     .get("")
     .into_iter()
@@ -195,15 +219,19 @@ fn show(dir: &Path) -> Result<L2File> {
     .rev()
     .map(|&id| (id, 0))
     .collect();
+
   while let Some((id, depth)) = stack.pop() {
     let pattern = patterns[id].as_str();
+
     let (count, text) = u32::try_from(id)
       .ok()
       .and_then(|id| per_pattern.remove(&id))
       .unwrap_or_default();
+
     let leaf = &pattern[split(pattern).1..];
     let text = text.map(|t| format!("  {:?}", short(&t))).unwrap_or_default();
     println!("  {:indent$}{leaf}: {count}{text}", "", indent = 2 * depth);
+
     stack.extend(
       children
         .get(pattern)
@@ -221,12 +249,14 @@ fn show(dir: &Path) -> Result<L2File> {
 fn show_digest(l2: &L2File) -> Result<()> {
   let started = Instant::now();
   let digest = digest(l2, &Cancel::new())?;
+
   println!(
     "digest: {} patterns in {:.3} s (spec {})",
     digest.len(),
     started.elapsed().as_secs_f64(),
     the_data::zuco::DIGEST_SPEC
   );
+
   for (pattern, entry) in &digest {
     println!("  {pattern:<44} {:>8}  {}", entry.count, &entry.blake3[..16]);
   }
@@ -241,7 +271,9 @@ fn main() -> Result<()> {
       let tmp = the_store::workspace_res()?
         .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
         .join("tmp");
+
       std::fs::create_dir_all(&tmp)?;
+
       let work = tempfile::tempdir_in(&tmp)?;
       let dir = work.path().join("l2");
       parse(&path, &dir)?;
@@ -255,6 +287,7 @@ fn main() -> Result<()> {
       for dir in dirs {
         let started = Instant::now();
         let patterns = digest(&L2File::open(&dir)?, &Cancel::new())?.len();
+
         println!(
           "{}: {patterns} patterns in {:.2} s",
           dir.display(),

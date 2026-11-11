@@ -68,6 +68,7 @@ impl Default for Options {
 #[must_use]
 pub fn default_jobs() -> usize {
   let cores = thread::available_parallelism().map_or(DEFAULT_JOBS, std::num::NonZero::get);
+
   let by_memory = total_memory().map_or(usize::MAX, |bytes| {
     usize::try_from(bytes / 2 / JOB_MEMORY).unwrap_or(usize::MAX)
   });
@@ -83,16 +84,20 @@ fn total_memory() -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find(|line| line.starts_with("MemTotal:"))?;
     let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+
     kib.checked_mul(1024)
   }
+
   #[cfg(target_os = "macos")]
   {
     let output = std::process::Command::new("/usr/sbin/sysctl")
       .args(["-n", "hw.memsize"])
       .output()
       .ok()?;
+
     String::from_utf8(output.stdout).ok()?.trim().parse().ok()
   }
+
   #[cfg(not(any(target_os = "linux", target_os = "macos")))]
   {
     None
@@ -124,16 +129,20 @@ pub(crate) fn run<I: Sync, T: Send>(
   // A shared cursor, so items start strictly in the order given (largest first).
   let next = AtomicUsize::new(0);
   let results = Mutex::new(Vec::with_capacity(items.len()));
+
   let worker = || {
     while !cancel.is_cancelled() {
       let index = next.fetch_add(1, Ordering::Relaxed);
       let Some(item) = items.get(index) else { break };
+
       let result = job(item);
+
       if let Ok(mut results) = results.lock() {
         results.push((index, result));
       }
     }
   };
+
   rayon::scope(|scope| {
     for _ in 0..jobs {
       scope.spawn(|_| worker());
@@ -168,6 +177,7 @@ pub(crate) fn settle<I, T>(
   let mut done = Vec::with_capacity(results.len());
   let mut failures = Vec::new();
   let mut cancelled = cancel.is_cancelled();
+
   for (index, result) in results {
     match result {
       Ok(value) => done.push(value),
@@ -175,14 +185,17 @@ pub(crate) fn settle<I, T>(
       Err(error) => failures.push((name(&items[index]), error.to_string())),
     }
   }
+
   if cancelled {
     warn!(
       finished = done.len(),
       units = items.len(),
       "cancelled; finished units are kept, a rerun does only the rest"
     );
+
     return Err(IngestError::Cancelled);
   }
+
   if !failures.is_empty() {
     return Err(IngestError::Files {
       total: items.len(),
@@ -246,28 +259,35 @@ mod tests {
     let items: Vec<u64> = (0..4).collect();
     let finished = Mutex::new(Vec::new());
     let changed = std::sync::Condvar::new();
+
     // Every item runs at once, and each waits for the one after it: they finish last to first. A condition, not
     // sleeps, so a loaded runner that starts threads late cannot reorder them.
     let results = on_threads(4, || {
       run(&items, 4, &Cancel::new(), |&i| {
         let done = finished.lock().map_err(|_| IngestError::Cancelled)?;
+
         let (mut done, wait) = changed
           .wait_timeout_while(done, Duration::from_secs(10), |done| i < 3 && !done.contains(&(i + 1)))
           .map_err(|_| IngestError::Cancelled)?;
+
         if wait.timed_out() {
           return Err(IngestError::Cancelled);
         }
+
         done.push(i);
         changed.notify_all();
+
         Ok(i)
       })
     });
 
     assert_eq!(finished.into_inner().unwrap_or_default(), [3, 2, 1, 0]);
+
     assert!(
       results.iter().all(|(_, result)| result.is_ok()),
       "an item timed out waiting for the next"
     );
+
     let order: Vec<usize> = results.iter().map(|(index, _)| *index).collect();
     assert_eq!(order, [0, 1, 2, 3]);
   }
@@ -276,6 +296,7 @@ mod tests {
   fn results_come_back_in_order_and_failures_are_all_named() {
     let items: Vec<u32> = (0..50).collect();
     let cancel = Cancel::new();
+
     let results = run(&items, 8, &cancel, |&i| {
       if i % 10 == 3 {
         Err(IngestError::Unrecognised {
@@ -286,12 +307,14 @@ mod tests {
         Ok(i * 2)
       }
     });
+
     assert_eq!(results.len(), 50);
     assert!(results.windows(2).all(|pair| pair[0].0 < pair[1].0));
 
     match settle(&items, results, &cancel, u32::to_string) {
       Err(IngestError::Files { total, failures }) => {
         assert_eq!(total, 50);
+
         let names: Vec<&str> = failures.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["3", "13", "23", "33", "43"]);
       }
@@ -309,6 +332,7 @@ mod tests {
       settle(&items, results, &cancel, u32::to_string)?,
       (1..=20).rev().collect::<Vec<_>>()
     );
+
     Ok(())
   }
 
@@ -316,17 +340,22 @@ mod tests {
   fn exactly_the_job_count_run_at_once_on_a_pool_with_more_threads() {
     let items: Vec<u32> = (0..6).collect();
     let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+
     let results = on_threads(8, || {
       run(&items, 3, &Cancel::new(), |_| {
         let now = running.fetch_add(1, Ordering::SeqCst) + 1;
         most.fetch_max(now, Ordering::SeqCst);
+
         // A latch: each job waits (up to a bound) until three run at once, so a run of fewer never reaches three.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
+
         while most.load(Ordering::SeqCst) < 3 && std::time::Instant::now() < deadline {
           thread::sleep(Duration::from_millis(1));
         }
+
         thread::sleep(Duration::from_millis(5));
         running.fetch_sub(1, Ordering::SeqCst);
+
         Ok(())
       })
     });
@@ -338,12 +367,15 @@ mod tests {
   #[test]
   fn one_job_starts_items_strictly_in_slice_order_and_zero_jobs_means_one() {
     let items: Vec<u32> = (0..10).collect();
+
     for jobs in [0, 1] {
       let started = Mutex::new(Vec::new());
+
       let _ = run(&items, jobs, &Cancel::new(), |&i| {
         started.lock().map_err(|_| IngestError::Cancelled)?.push(i);
         Ok(())
       });
+
       assert_eq!(started.into_inner().unwrap_or_default(), items, "jobs = {jobs}");
     }
   }
@@ -355,6 +387,7 @@ mod tests {
     let results = run(&items, 8, &cancel, |_| Ok(()));
 
     assert_eq!(settle(&items, results, &cancel, u32::to_string)?, []);
+
     Ok(())
   }
 
@@ -362,18 +395,22 @@ mod tests {
   fn a_cancellation_stops_new_items_and_settles_to_cancelled_even_beside_failures() {
     let items: Vec<u32> = (0..100).collect();
     let cancel = Cancel::new();
+
     let results = run(&items, 1, &cancel, |&i| {
       if i == 4 {
         cancel.cancel();
       }
+
       if i == 2 {
         return Err(IngestError::Unrecognised {
           path: "x".into(),
           reason: "bad".to_owned(),
         });
       }
+
       Ok(i)
     });
+
     assert_eq!(results.len(), 5, "items after the cancellation are never started");
 
     let settled = settle(&items, results, &cancel, u32::to_string);
@@ -384,6 +421,7 @@ mod tests {
   fn an_item_that_reports_cancellation_settles_the_run_as_cancelled() {
     let items = [1_u32, 2];
     let flag = Cancel::new();
+
     let results = run(&items, 2, &flag, |&i| {
       if i == 2 {
         Err(IngestError::Store(StoreError::Cancelled))
@@ -398,12 +436,14 @@ mod tests {
   #[test]
   fn a_cancelled_engine_error_becomes_the_stores_own_cancellation() {
     let cancelled = box_error(IngestError::Cancelled);
+
     assert!(matches!(
       cancelled.downcast_ref::<StoreError>(),
       Some(StoreError::Cancelled)
     ));
 
     let other = box_error(IngestError::NotBuilt("x".to_owned()));
+
     assert!(matches!(
       other.downcast_ref::<IngestError>(),
       Some(IngestError::NotBuilt(_))
@@ -414,14 +454,17 @@ mod tests {
   fn read_json_names_the_file_on_a_missing_file_and_on_bad_json() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let missing = dir.path().join("missing.json");
+
     assert!(matches!(read_json::<u32>(&missing), Err(IngestError::Io { path, .. }) if path == missing));
 
     let bad = dir.path().join("bad.json");
     fs::write(&bad, b"{not json")?;
+
     assert!(matches!(read_json::<u32>(&bad), Err(IngestError::Json { path, .. }) if path == bad));
 
     fs::write(&bad, b"[1, 2]")?;
     assert_eq!(read_json::<Vec<u32>>(&bad)?, [1, 2]);
+
     Ok(())
   }
 

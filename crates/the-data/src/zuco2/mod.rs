@@ -240,11 +240,14 @@ pub fn write_l2(
   let mut file = Mat73File::open_with(source, in_order)?;
   let bytes = file.len();
   only_sentence_data(path, file.list()?)?;
+
   let Some(array) = file.struct_array(VARIABLE)? else {
     return Err(no_sentence_data(path));
   };
+
   let dims = array.dims().clone();
   let sentences = dims.numel().max(1) as u64;
+
   let mut sentences = Elements {
     array,
     per_sentence: bytes / sentences,
@@ -299,6 +302,7 @@ mod tests {
     let bytes = write_mat(&[(VARIABLE, &the_adapter::mat::Value::Empty)], WriteOptions::default()).unwrap_or_default();
     let work = tempfile::tempdir().ok();
     let dir = work.as_ref().map(|w| w.path().join("l2")).unwrap_or_default();
+
     for in_order in [true, false] {
       let error = write_l2(
         std::io::Cursor::new(&bytes),
@@ -308,6 +312,7 @@ mod tests {
         &Cancel::new(),
         &mut |_| {},
       );
+
       assert!(matches!(error, Err(IngestError::Mat73(_))), "{error:?}");
     }
   }

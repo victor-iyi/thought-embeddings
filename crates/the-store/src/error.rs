@@ -179,6 +179,7 @@ mod tests {
 
     let parse = serde_json::from_str::<u32>("x").map(|_| ()).map_err(json("/m.json"));
     let Err(error) = parse else { panic!("x is not JSON") };
+
     assert!(error.to_string().starts_with("JSON error at /m.json: "), "{error}");
     assert!(error.source().is_some());
   }
@@ -187,6 +188,7 @@ mod tests {
   fn a_store_error_crosses_threads_and_boxes_into_a_producer_error() {
     fn send_sync<T: Send + Sync + 'static>() {}
     send_sync::<StoreError>();
+
     let boxed: BoxError = StoreError::Cancelled.into();
     assert_eq!(boxed.to_string(), "cancelled");
     assert!(boxed.downcast::<StoreError>().is_ok());

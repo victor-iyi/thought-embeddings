@@ -30,14 +30,18 @@ const _: () = assert!(
 /// Whether `a` and `b` are the same text, in a constant context.
 const fn same_text(a: &str, b: &str) -> bool {
   let (a, b) = (a.as_bytes(), b.as_bytes());
+
   if a.len() != b.len() {
     return false;
   }
+
   let mut at = 0;
+
   while at < a.len() {
     if a[at] != b[at] {
       return false;
     }
+
     at += 1;
   }
 
@@ -126,7 +130,9 @@ fn source_record(py: Python<'_>, store: &Store, key: Key, index: &SourceIndex) -
         .collect::<Result<Vec<_>, the::store::StoreError>>()
     })
     .map_err(to_py)?;
+
   let mut roots = Vec::with_capacity(dirs.len());
+
   for (unit, dir) in index.units.iter().zip(dirs) {
     match dir {
       Some(Err(native)) => {
@@ -142,6 +148,7 @@ fn source_record(py: Python<'_>, store: &Store, key: Key, index: &SourceIndex) -
 
   let mut record = serde_json::to_value(index).map_err(to_py)?;
   record["key"] = key.to_hex().into();
+
   if let Some(units) = record["units"].as_array_mut() {
     for (unit, root) in units.iter_mut().zip(roots) {
       unit["root"] = root.into();
@@ -201,6 +208,7 @@ where
   loop {
     let (next, returned) = py.detach(move || (inbox.recv_timeout(POLL), inbox));
     inbox = returned;
+
     match next {
       Ok(Ok(_)) => {
         // Named under `the_py` so the event reaches the Python logger `thought_embeddings.py.ingest`.
@@ -209,6 +217,7 @@ where
           job = what,
           "the job had already finished and pinned its result before the interrupt"
         );
+
         return true;
       }
       Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => return true,
@@ -245,6 +254,7 @@ where
   F: FnOnce() -> Result<T, Error> + Send + 'static,
 {
   let (outbox, mut inbox) = mpsc::sync_channel(1);
+
   let worker = std::thread::Builder::new()
     .name(format!("the-ingest-{what}"))
     .spawn(move || {
@@ -256,15 +266,18 @@ where
   let outcome = loop {
     let (next, returned) = py.detach(move || (inbox.recv_timeout(POLL), inbox));
     inbox = returned;
+
     match next {
       Ok(result) => break Ok(result),
       Err(RecvTimeoutError::Timeout) => {
         if let Err(interrupt) = py.check_signals() {
           cancel.cancel();
+
           if wait_after_cancel(py, what, inbox) {
             // The worker has sent its result, so joining does not wait on work.
             let _ = py.detach(|| worker.join());
           }
+
           return Err(interrupt);
         }
       }
@@ -275,6 +288,7 @@ where
       }
     }
   };
+
   // The thread has sent its result (or died), so joining does not wait on work.
   let _ = py.detach(|| worker.join());
 
@@ -317,6 +331,7 @@ pub(crate) fn fetch(
   jobs: Option<usize>,
 ) -> PyResult<Py<PyAny>> {
   let adapter = adapter(dataset)?;
+
   let root = match source {
     Some(source) => source,
     None => {
@@ -325,9 +340,11 @@ pub(crate) fn fetch(
     }
     .map_err(to_py_ingest)?,
   };
+
   let store = store.get().inner.clone();
   let cancel = Cancel::new();
   let options = options(jobs, &cancel);
+
   let summary = run_cancellable(py, "fetch", &cancel, move || {
     the::ingest::fetch(&store, adapter, &root, &options)
   })?;
@@ -337,6 +354,7 @@ pub(crate) fn fetch(
     Fetched::Downloaded => "downloaded",
     Fetched::Resumed => "resumed",
   };
+
   let record = serde_json::json!({
     "root": summary.root,
     "downloaded": summary.downloaded,
@@ -381,6 +399,7 @@ pub(crate) fn verify(
   jobs: Option<usize>,
 ) -> PyResult<Py<PyAny>> {
   let adapter = adapter(dataset)?;
+
   let references = match references {
     Some(references) => references,
     None => {
@@ -389,9 +408,11 @@ pub(crate) fn verify(
     }
     .map_err(to_py_ingest)?,
   };
+
   let store = store.get().inner.clone();
   let cancel = Cancel::new();
   let options = options(jobs, &cancel);
+
   let summary = run_cancellable(py, "verify", &cancel, move || {
     the::ingest::verify(&store, adapter, &references, &options)
   })?;
@@ -430,11 +451,14 @@ pub(crate) fn verify(
 pub(crate) fn source_index(py: Python<'_>, store: &Bound<'_, PyStore>, dataset: &str) -> PyResult<Option<Py<PyAny>>> {
   // Checked first, so a mistyped id is an error rather than reading as "never built".
   adapter(dataset)?;
+
   let store = &store.get().inner;
+
   // A pin whose artifact is gone or failed verification is `LostIndex`, an `IngestError`, never "not built".
   let pinned = py
     .detach(|| the::ingest::pinned_source(store, dataset))
     .map_err(to_py_ingest)?;
+
   let Some((key, index)) = pinned else {
     return Ok(None);
   };
@@ -534,6 +558,7 @@ pub(crate) fn build(
   fetch: bool,
 ) -> PyResult<Py<PyAny>> {
   let adapter = adapter(dataset)?;
+
   let source = match source {
     Some(source) => source,
     None if fetch => {
@@ -547,15 +572,19 @@ pub(crate) fn build(
     }
     .map_err(to_py_ingest)?,
   };
+
   let store = store.get().inner.clone();
   let cancel = Cancel::new();
   let options = options(jobs, &cancel);
+
   let summary = run_cancellable(py, "build", &cancel, move || {
     if fetch {
       the::ingest::fetch(&store, adapter, &source, &options)?;
     }
+
     the::ingest::build(&store, adapter, &source, &options)
   })?;
+
   let unmet = the::data::registry::unmet(&summary.dataset, summary.capabilities()).map_err(to_py_ingest)?;
 
   let record = serde_json::json!({

@@ -39,12 +39,15 @@ fn main() -> Result<(), telemetry::TelemetryError> {
   // A span draws a bar only if it declares `indicatif.pb_show`; its length is the number of steps.
   let span = tracing::info_span!(target: TARGET, "units", total = UNITS, indicatif.pb_show = tracing::field::Empty);
   span.pb_set_length(UNITS);
+
   let entered = span.enter();
+
   for unit in 0..UNITS {
     std::thread::sleep(UNIT_TIME);
     tracing::debug!(target: TARGET, unit, "unit done");
     span.pb_inc(1);
   }
+
   drop(entered);
   tracing::info!(target: TARGET, units = UNITS, "all units done");
 

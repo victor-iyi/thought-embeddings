@@ -65,17 +65,21 @@ impl Identity {
       .ok()
       .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
       .map_or(0, |d| d.as_nanos());
+
     #[cfg(unix)]
     let (ctime_ns, inode, dev) = {
       use std::os::unix::fs::MetadataExt;
+
       (
         i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
         meta.ino(),
         meta.dev(),
       )
     };
+
     #[cfg(not(unix))]
     let (ctime_ns, inode, dev) = (0, 0, 0);
+
     Self {
       bytes: meta.len(),
       mtime_ns,
@@ -155,12 +159,15 @@ impl Store {
   fn remember(&self, entry: &Entry, identity: Identity, blake3: Key) -> Result<(), StoreError> {
     let cache_dir = self.root().join(SOURCES);
     let cache = cache_dir.join(format!("{}.json", entry.id));
+
     let record = Fingerprint {
       path: entry.shown.clone(),
       identity,
       blake3,
     };
+
     fs::create_dir_all(&cache_dir).map_err(io(&cache_dir))?;
+
     // Written aside and renamed, so a concurrent reader sees the old entry or the new one, never half of one.
     let partial = cache_dir.join(format!("{}.partial", unique_name(&entry.id)));
     let text = serde_json::to_vec(&record).map_err(json(&partial))?;
@@ -185,6 +192,7 @@ impl Store {
   pub fn fingerprint(&self, path: impl AsRef<Path>) -> Result<Key, StoreError> {
     let entry = Self::entry(path.as_ref())?;
     let before = Identity::of(&fs::metadata(&entry.canonical).map_err(io(&entry.canonical))?);
+
     if let Some(blake3) = self.cached(&entry, before) {
       return Ok(blake3);
     }
@@ -192,9 +200,11 @@ impl Store {
     let started = std::time::Instant::now();
     let (_, blake3) = hash_source(&entry.canonical)?;
     let after = Identity::of(&fs::metadata(&entry.canonical).map_err(io(&entry.canonical))?);
+
     if after != before {
       return Err(StoreError::SourceChanged(entry.canonical));
     }
+
     tracing::debug!(path = %entry.shown, bytes = before.bytes, ms = started.elapsed().as_millis(), "fingerprinted a source");
     self.remember(&entry, before, blake3)?;
 
@@ -282,6 +292,7 @@ impl Store {
   pub fn remember_fingerprint(&self, path: impl AsRef<Path>, before: &Metadata, blake3: Key) -> Result<(), StoreError> {
     let entry = Self::entry(path.as_ref())?;
     let identity = Identity::of(before);
+
     if Identity::of(&fs::metadata(&entry.canonical).map_err(io(&entry.canonical))?) != identity {
       return Err(StoreError::SourceChanged(entry.canonical));
     }
@@ -361,9 +372,12 @@ impl SourceReader {
   /// file changed while it was open.
   pub fn finish(mut self) -> Result<Key, StoreError> {
     let path = self.entry.canonical.clone();
+
     if self.hashed < self.before.bytes {
       self.file.seek(SeekFrom::Start(self.hashed)).map_err(io(&path))?;
+
       let mut buffer = vec![0_u8; SOURCE_CHUNK];
+
       loop {
         let read = match self.file.read(&mut buffer) {
           Ok(0) => break,
@@ -371,14 +385,18 @@ impl SourceReader {
           Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
           Err(source) => return Err(StoreError::Io { path, source }),
         };
+
         self.hasher.update_rayon(&buffer[..read]);
         self.hashed += read as u64;
       }
     }
+
     let after = Identity::of(&fs::metadata(&path).map_err(io(&path))?);
+
     if after != self.before || self.hashed != self.before.bytes {
       return Err(StoreError::SourceChanged(path));
     }
+
     let blake3 = Key::from(self.hasher.finalize());
     self.store.remember(&self.entry, self.before, blake3)?;
 
@@ -390,17 +408,21 @@ impl Read for SourceReader {
   fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
     let read = self.file.read(buf)?;
     let end = self.position + read as u64;
+
     if self.position <= self.hashed && self.hashed < end {
       // Bounded by `read`, so the offset fits in usize.
       let from = usize::try_from(self.hashed - self.position).unwrap_or(read);
       let fresh = &buf[from..read];
+
       if fresh.len() >= 1 << 20 {
         self.hasher.update_rayon(fresh);
       } else {
         self.hasher.update(fresh);
       }
+
       self.hashed = end;
     }
+
     self.position = end;
 
     Ok(read)
@@ -433,6 +455,7 @@ mod tests {
     let path = root.path().join("source.bin");
     let bytes: Vec<u8> = (0..100_u8).collect();
     fs::write(&path, &bytes)?;
+
     Ok((root, store, path, bytes))
   }
 
@@ -442,10 +465,12 @@ mod tests {
     let mut reader = store.open_source(&path)?;
     let mut seen = Vec::new();
     reader.read_to_end(&mut seen)?;
+
     assert_eq!(seen, bytes);
     // `finish` re-reads only `[hashed, len)`: nothing left here means the file came off the disk once.
     assert_eq!(reader.hashed, 100);
     assert_eq!(reader.finish()?, Key::from(blake3::hash(&bytes)));
+
     Ok(())
   }
 
@@ -455,27 +480,34 @@ mod tests {
     let mut reader = store.open_source(&path)?;
     let mut ten = [0_u8; 10];
     reader.read_exact(&mut ten)?;
+
     assert_eq!(reader.hashed, 10);
 
     // Bytes past a gap are read for the caller but not hashed: hashing stays in order.
     reader.seek(SeekFrom::Start(50))?;
     reader.read_exact(&mut ten)?;
+
     assert_eq!(&ten, &bytes[50..60]);
     assert_eq!(reader.hashed, 10);
 
     // Back into the gap: a read that starts at the hashed edge extends it; a read wholly behind it adds nothing.
     reader.seek(SeekFrom::Start(10))?;
     reader.read_exact(&mut [0_u8; 30])?;
+
     assert_eq!(reader.hashed, 40);
+
     reader.seek(SeekFrom::Start(0))?;
     reader.read_exact(&mut ten)?;
+
     assert_eq!(reader.hashed, 40);
 
     // A read that straddles the edge hashes only its fresh tail.
     reader.seek(SeekFrom::Start(35))?;
     reader.read_exact(&mut ten)?;
+
     assert_eq!(reader.hashed, 45);
     assert_eq!(reader.finish()?, Key::from(blake3::hash(&bytes)));
+
     Ok(())
   }
 }

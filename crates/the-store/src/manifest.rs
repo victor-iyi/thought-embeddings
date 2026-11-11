@@ -145,6 +145,7 @@ impl Manifest {
     let mut hasher = blake3::Hasher::new_derive_key(GROUP_CONTEXT);
     hasher.update(&(prefix.len() as u64).to_le_bytes());
     hasher.update(prefix.as_bytes());
+
     // `files` is sorted by path, so the matching files are hashed in one canonical order.
     for file in self.files.iter().filter(|file| file.path.starts_with(prefix)) {
       hasher.update(&(file.path.len() as u64).to_le_bytes());
@@ -152,6 +153,7 @@ impl Manifest {
       hasher.update(&file.bytes.to_le_bytes());
       hasher.update(file.blake3.as_bytes());
     }
+
     hasher.finalize().into()
   }
 
@@ -169,6 +171,7 @@ impl Manifest {
   pub fn read(dir: &Path) -> Result<Self, StoreError> {
     let path = dir.join(MANIFEST);
     let text = fs::read(&path).map_err(io(&path))?;
+
     serde_json::from_slice(&text).map_err(json(&path))
   }
 
@@ -205,6 +208,7 @@ impl Manifest {
     let text = fs::read(&path).map_err(io(&path))?;
     let manifest: Self = serde_json::from_slice(&text).map_err(json(&path))?;
     manifest.validate(key)?;
+
     Ok((manifest, blake3::hash(&text).into()))
   }
 
@@ -254,9 +258,11 @@ impl Manifest {
         path: MANIFEST.to_owned(),
       });
     }
+
     for file in &self.files {
       safe_path(&file.path)?;
     }
+
     Ok(())
   }
 
@@ -274,6 +280,7 @@ impl Manifest {
   /// [`StoreError::Json`] if the manifest cannot be serialised, and [`StoreError::Io`] if writing or syncing fails.
   pub fn write(&self, dir: &Path) -> Result<(), StoreError> {
     self.write_hashed(dir)?;
+
     let path = dir.join(MANIFEST);
 
     fs::File::open(&path)
@@ -320,9 +327,11 @@ impl Manifest {
 /// [`StoreError::ReservedPath`] if any component is a name the OS file browser writes.
 pub fn safe_path(relative: &str) -> Result<&Path, StoreError> {
   let path = Path::new(relative);
+
   let normal = path
     .components()
     .all(|part| matches!(part, std::path::Component::Normal(_)));
+
   if relative.is_empty() || !normal || relative == MANIFEST || relative.contains('\\') {
     return Err(StoreError::InvalidPath(relative.to_owned()));
   }
@@ -351,10 +360,12 @@ pub fn safe_path(relative: &str) -> Result<&Path, StoreError> {
 /// As [`safe_path`].
 pub fn normalize(relative: &str) -> Result<String, StoreError> {
   let path = safe_path(relative)?;
+
   let parts: Vec<_> = path
     .components()
     .map(|part| part.as_os_str().to_string_lossy())
     .collect();
+
   Ok(parts.join("/"))
 }
 
@@ -366,12 +377,14 @@ pub fn normalize(relative: &str) -> Result<String, StoreError> {
 #[must_use]
 pub fn output_hash(files: &[FileEntry]) -> Key {
   let mut hasher = blake3::Hasher::new_derive_key(OUTPUT_CONTEXT);
+
   for file in files {
     hasher.update(&(file.path.len() as u64).to_le_bytes());
     hasher.update(file.path.as_bytes());
     hasher.update(&file.bytes.to_le_bytes());
     hasher.update(file.blake3.as_bytes());
   }
+
   hasher.finalize().into()
 }
 
@@ -449,21 +462,26 @@ fn walk_files(dir: &Path, walk: Walk) -> Result<Vec<String>, StoreError> {
       .collect::<Vec<_>>()
       .join("/")
   };
+
   let mut out = Vec::new();
   let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+
   while let Some(current) = stack.pop() {
     for entry in fs::read_dir(&current).map_err(io(&current))? {
       let entry = entry.map_err(io(&current))?;
       let path = entry.path();
       let kind = entry.file_type().map_err(io(&path))?;
+
       if walk == Walk::Published && is_os_metadata(&entry.file_name().to_string_lossy()) {
         tracing::debug!(path = %path.display(), "ignoring a file the OS file browser wrote");
         continue;
       }
+
       if kind.is_dir() {
         stack.push(path);
       } else if kind.is_file() {
         let text = relative(&path);
+
         if text != MANIFEST {
           out.push(text);
         }
@@ -472,6 +490,7 @@ fn walk_files(dir: &Path, walk: Walk) -> Result<Vec<String>, StoreError> {
       }
     }
   }
+
   out.sort();
 
   Ok(out)
@@ -494,6 +513,7 @@ fn walk_files(dir: &Path, walk: Walk) -> Result<Vec<String>, StoreError> {
 pub fn hash_file(path: &Path) -> Result<(u64, Key), StoreError> {
   let mut hasher = blake3::Hasher::new();
   hasher.update_mmap_rayon(path).map_err(io(path))?;
+
   Ok((hasher.count(), hasher.finalize().into()))
 }
 
@@ -521,8 +541,10 @@ pub(crate) fn hash_source(path: &Path) -> Result<(u64, Key), StoreError> {
   let mut file = fs::File::open(path).map_err(io(path))?;
   let mut hasher = blake3::Hasher::new();
   let mut buffer = vec![0_u8; SOURCE_CHUNK];
+
   loop {
     let mut filled = 0;
+
     while filled < buffer.len() {
       match file.read(&mut buffer[filled..]) {
         Ok(0) => break,
@@ -536,7 +558,9 @@ pub(crate) fn hash_source(path: &Path) -> Result<(u64, Key), StoreError> {
         }
       }
     }
+
     hasher.update_rayon(&buffer[..filled]);
+
     if filled < buffer.len() {
       break;
     }
@@ -568,6 +592,7 @@ pub(crate) fn sync_staging(dir: &Path, paths: &[String]) -> Result<(), StoreErro
     .filter(|ancestor| !ancestor.as_os_str().is_empty())
     .map(|ancestor| dir.join(ancestor))
     .collect();
+
   dirs.push(dir.to_owned());
   dirs.sort_unstable();
   dirs.dedup();
@@ -596,6 +621,7 @@ pub(crate) fn sync_staging(dir: &Path, paths: &[String]) -> Result<(), StoreErro
 pub(crate) fn sync_dir(dir: &Path) -> Result<(), StoreError> {
   #[cfg(unix)]
   fs::File::open(dir).and_then(|file| file.sync_all()).map_err(io(dir))?;
+
   #[cfg(not(unix))]
   let _ = dir;
 
@@ -617,6 +643,7 @@ pub fn hash_files(dir: &Path, paths: &[String]) -> Result<Vec<FileEntry>, StoreE
     .par_iter()
     .map(|relative| {
       let (bytes, blake3) = hash_file(&dir.join(relative))?;
+
       Ok(FileEntry {
         path: relative.clone(),
         bytes,
@@ -639,15 +666,19 @@ mod tests {
     sync_staging(dir.path(), &["a/b/deep.bin".to_owned(), "top.bin".to_owned()])?;
 
     let missing = sync_staging(dir.path(), &["top.bin".to_owned(), "gone/missing.bin".to_owned()]);
+
     let Err(StoreError::Io { path, source }) = missing else {
       panic!("expected an I/O error, got {missing:?}");
     };
+
     assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+
     assert!(
       path.ends_with("gone/missing.bin") || path.ends_with("gone"),
       "{}",
       path.display()
     );
+
     Ok(())
   }
 
@@ -655,6 +686,7 @@ mod tests {
   fn write_hashed_returns_the_hash_of_the_bytes_on_disk() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let recipe = Recipe::new("test.kind", crate::Producer::built_in("test", "1"));
+
     let manifest = Manifest {
       format: FORMAT,
       key: recipe.key(),
@@ -665,10 +697,13 @@ mod tests {
       wall_ms: 0,
       created_unix_ms: 0,
     };
+
     let hash = manifest.write_hashed(dir.path())?;
     assert_eq!(hash, Key::from(blake3::hash(&fs::read(dir.path().join(MANIFEST))?)));
+
     manifest.write(dir.path())?;
     assert_eq!(Manifest::read_hashed_for(dir.path(), &manifest.key)?.1, hash);
+
     Ok(())
   }
 
@@ -699,19 +734,24 @@ mod tests {
   fn normalize_joins_components_with_slashes_and_drops_empty_ones() -> TestResult {
     assert_eq!(normalize("a//b/./c.npy")?, "a/b/c.npy");
     assert_eq!(normalize("plain.bin")?, "plain.bin");
+
     assert!(
       matches!(normalize("./a"), Err(StoreError::InvalidPath(_))),
       "a leading . is not a normal component"
     );
+
     assert!(matches!(normalize("a/Thumbs.db"), Err(StoreError::ReservedPath(_))));
+
     assert!(
       matches!(normalize("._resource/x"), Err(StoreError::ReservedPath(_))),
       "any component counts"
     );
+
     assert!(
       normalize("sub/manifest.json").is_ok(),
       "only the top-level manifest name is taken"
     );
+
     Ok(())
   }
 
@@ -720,6 +760,7 @@ mod tests {
     for name in [".DS_Store", "Thumbs.db", "desktop.ini", "._x", "._"] {
       assert!(is_os_metadata(name), "{name}");
     }
+
     for name in ["DS_Store", ".DS_Store2", "thumbs.db", "Desktop.ini", "_.x", "a._b"] {
       assert!(!is_os_metadata(name), "{name}");
     }
@@ -732,21 +773,27 @@ mod tests {
     good.validate(&recipe.key())?;
 
     let other = Key::from_bytes([9; 32]);
+
     assert!(
       matches!(good.validate(&other), Err(StoreError::Corrupt { key, path }) if key == other && path == MANIFEST)
     );
+
     let mut tampered = good.clone();
     tampered.recipe.kind = "test.other".into();
+
     assert!(
       matches!(tampered.validate(&recipe.key()), Err(StoreError::Corrupt { .. })),
       "the recipe must hash to the key"
     );
+
     let mut escaping = good.clone();
     escaping.files.push(entry("../outside", 1));
+
     assert!(matches!(
       escaping.validate(&recipe.key()),
       Err(StoreError::InvalidPath(_))
     ));
+
     Ok(())
   }
 
@@ -754,9 +801,11 @@ mod tests {
   fn a_manifest_round_trips_through_disk_and_bad_ones_are_typed_errors() -> TestResult {
     let dir = tempfile::tempdir()?;
     assert!(matches!(Manifest::read(dir.path()), Err(StoreError::Io { .. })));
+
     let recipe = Recipe::new("test.disk", crate::Producer::built_in("test", "1"));
     let manifest = manifest_for(recipe.clone(), vec![entry("a.bin", 3), entry("b/c.bin", 4)]);
     manifest.write(dir.path())?;
+
     assert_eq!(Manifest::read(dir.path())?, manifest);
     assert_eq!(Manifest::read_for(dir.path(), &recipe.key())?, manifest);
     assert_eq!(manifest.total_bytes(), 7);
@@ -768,10 +817,12 @@ mod tests {
 
     fs::write(dir.path().join(MANIFEST), &text[..text.len() / 2])?;
     assert!(matches!(Manifest::read(dir.path()), Err(StoreError::Json { .. })));
+
     assert!(matches!(
       Manifest::read_for(dir.path(), &recipe.key()),
       Err(StoreError::Json { .. })
     ));
+
     Ok(())
   }
 
@@ -781,11 +832,15 @@ mod tests {
     let reference = output_hash(&base);
     let mut changed_bytes = base.clone();
     changed_bytes[0].bytes = 9;
+
     let mut changed_hash = base.clone();
     changed_hash[1].blake3 = Key::from_bytes([0; 32]);
+
     let mut changed_path = base.clone();
     changed_path[1].path = "c".into();
+
     let reversed: Vec<FileEntry> = base.iter().rev().cloned().collect();
+
     for (name, files) in [
       ("bytes", changed_bytes),
       ("hash", changed_hash),
@@ -794,6 +849,7 @@ mod tests {
     ] {
       assert_ne!(output_hash(&files), reference, "{name}");
     }
+
     assert_ne!(output_hash(&[]), reference);
   }
 
@@ -802,6 +858,7 @@ mod tests {
     let dir = tempfile::tempdir()?;
     fs::create_dir_all(dir.path().join("deep/er"))?;
     fs::create_dir_all(dir.path().join("._hidden"))?;
+
     for file in [
       "z.bin",
       "deep/er/a.bin",
@@ -812,10 +869,12 @@ mod tests {
     ] {
       fs::write(dir.path().join(file), b"x")?;
     }
+
     assert_eq!(
       list_files(dir.path())?,
       ["deep/er/a.bin", "deep/manifest.json", "z.bin"]
     );
+
     assert_eq!(
       list_staging_files(dir.path())?,
       [
@@ -826,10 +885,12 @@ mod tests {
         "z.bin"
       ]
     );
+
     assert!(matches!(
       list_files(&dir.path().join("absent")),
       Err(StoreError::Io { .. })
     ));
+
     Ok(())
   }
 
@@ -842,18 +903,22 @@ mod tests {
     fs::write(dir.path().join("real.bin"), b"r")?;
     std::os::unix::fs::symlink(outside.path(), dir.path().join("linked-dir"))?;
     std::os::unix::fs::symlink(outside.path().join("secret.bin"), dir.path().join("linked.bin"))?;
+
     assert_eq!(list_files(dir.path())?, ["real.bin"]);
+
     // In staging the same links are refused by name, not skipped.
     assert!(matches!(
       list_staging_files(dir.path()),
       Err(StoreError::SpecialFile(path)) if path == "linked-dir" || path == "linked.bin"
     ));
+
     Ok(())
   }
 
   #[test]
   fn hashing_a_source_and_mapping_a_store_file_agree_across_chunk_boundaries() -> TestResult {
     let dir = tempfile::tempdir()?;
+
     for len in [
       0,
       1,
@@ -865,18 +930,22 @@ mod tests {
       let bytes: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).unwrap_or(0)).collect();
       let path = dir.path().join("f.bin");
       fs::write(&path, &bytes)?;
+
       let expected = (len as u64, Key::from(blake3::hash(&bytes)));
       assert_eq!(hash_source(&path)?, expected, "source, {len} bytes");
       assert_eq!(hash_file(&path)?, expected, "mapped, {len} bytes");
     }
+
     assert!(matches!(
       hash_source(&dir.path().join("absent")),
       Err(StoreError::Io { .. })
     ));
+
     assert!(matches!(
       hash_file(&dir.path().join("absent")),
       Err(StoreError::Io { .. })
     ));
+
     Ok(())
   }
 
@@ -885,14 +954,19 @@ mod tests {
     let dir = tempfile::tempdir()?;
     fs::write(dir.path().join("b"), b"bb")?;
     fs::write(dir.path().join("a"), b"a")?;
+
     let entries = hash_files(dir.path(), &["b".to_owned(), "a".to_owned()])?;
+
     assert_eq!(
       entries.iter().map(|e| (e.path.as_str(), e.bytes)).collect::<Vec<_>>(),
       [("b", 2), ("a", 1)]
     );
+
     assert_eq!(entries[0].blake3, Key::from(blake3::hash(b"bb")));
+
     let missing = hash_files(dir.path(), &["a".to_owned(), "gone".to_owned()]);
     assert!(matches!(missing, Err(StoreError::Io { path, .. }) if path.ends_with("gone")));
+
     Ok(())
   }
 

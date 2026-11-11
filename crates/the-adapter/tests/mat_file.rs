@@ -28,10 +28,12 @@ fn text(s: &str) -> Value {
 /// A `1 x n` struct array with fields `id` (its index) and `samples` (`width` doubles).
 fn trials(n: u32, width: usize) -> Value {
   let mut values = Vec::new();
+
   for i in 0..n {
     values.push(double(&[f64::from(i)]));
     values.push(double(&vec![f64::from(i); width]));
   }
+
   Value::Struct(Struct {
     dims: Dims::row(n),
     fields: vec!["id".into(), "samples".into()],
@@ -44,6 +46,7 @@ fn a_file_on_disk_opens_by_path_and_by_buffered_reader_alike() {
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("a.mat");
   let value = trials(3, 4);
+
   std::fs::write(
     &path,
     write_mat(&[("trials", &value)], WriteOptions::default()).unwrap(),
@@ -70,6 +73,7 @@ fn opening_a_missing_file_names_the_path() {
     matches!(&error, MatError::Open { path: p, .. } if *p == path),
     "{error}"
   );
+
   assert!(error.to_string().contains("absent.mat"));
   assert!(error.location().is_none());
 }
@@ -84,6 +88,7 @@ fn a_file_of_only_a_header_is_empty_and_has_no_variables() {
     assert_eq!(file.list().unwrap(), []);
     assert!(file.find("anything").unwrap().is_none());
   }
+
   let mut one = open(write_mat(&[("x", &double(&[1.0]))], WriteOptions::default()).unwrap()).unwrap();
   assert!(!one.is_empty());
   assert!(one.next_variable().unwrap().is_some());
@@ -96,27 +101,34 @@ fn a_header_must_carry_an_endian_indicator_and_text() {
 
   let mut no_indicator = good;
   no_indicator[126..].copy_from_slice(b"XX");
+
   assert!(matches!(Header::parse(&no_indicator), Err(MatError::NotMat(m)) if m.contains("endian")));
 
   // MAT v4 files start with a binary header holding zeros.
   let mut v4 = good;
   v4[..4].copy_from_slice(&[0, 0, 0, 0]);
+
   assert!(matches!(Header::parse(&v4), Err(MatError::NotMat(m)) if m.contains("v4")));
+
   // A zero anywhere in the first word marks a v4 file; one later in the text does not.
   for at in 0..4 {
     let mut zero = good;
     zero[at] = 0;
+
     assert!(
       matches!(Header::parse(&zero), Err(MatError::NotMat(m)) if m.contains("v4")),
       "a zero at byte {at}"
     );
   }
+
   let mut later = good;
   later[4] = 0;
+
   assert!(Header::parse(&later).is_ok(), "a zero at byte 4 is still a v5 header");
 
   let mut big_v73 = good;
   big_v73[124..].copy_from_slice(&[0x02, 0x00, b'M', b'I']);
+
   assert!(matches!(Header::parse(&big_v73), Err(MatError::NotMat(m)) if m.contains("0x0200")));
 }
 
@@ -148,6 +160,7 @@ fn find_returns_the_first_match_and_reading_continues_after_it() {
       options,
     )
     .unwrap();
+
     let mut file = open(bytes).unwrap();
 
     assert_eq!(file.find("a").unwrap().unwrap().read().unwrap(), double(&[1.0]));
@@ -157,6 +170,7 @@ fn find_returns_the_first_match_and_reading_continues_after_it() {
     // `find` searches from the start whatever was read before.
     assert_eq!(file.find("b").unwrap().unwrap().read().unwrap(), text("b"));
     assert!(file.find("missing").unwrap().is_none());
+
     assert!(
       file.next_variable().unwrap().is_none(),
       "a failed search leaves the file at its end"
@@ -172,6 +186,7 @@ fn list_reports_every_header_and_leaves_the_file_rewound() {
       options,
     )
     .unwrap();
+
     let len = bytes.len() as u64;
     let mut file = open(bytes).unwrap();
     file.next_variable().unwrap();
@@ -186,12 +201,15 @@ fn list_reports_every_header_and_leaves_the_file_rewound() {
     assert_eq!(headers[2].dims, Dims::new(&[0, 0]));
     assert!(headers.iter().all(|h| h.compressed == options.compress));
     assert_eq!(headers[0].offset, HEADER_LEN);
+
     assert!(
       headers
         .windows(2)
         .all(|w| w[0].offset + 8 + w[0].stored_len <= w[1].offset)
     );
+
     assert!(headers[2].offset + 8 + headers[2].stored_len <= len);
+
     assert_eq!(
       file.next_variable().unwrap().unwrap().name(),
       "a",
@@ -206,9 +224,11 @@ fn raw_element(order: ByteOrder, dtype: u32, payload: &[u8]) -> Vec<u8> {
     ByteOrder::Little => v.to_le_bytes(),
     ByteOrder::Big => v.to_be_bytes(),
   };
+
   let mut bytes = word(dtype).to_vec();
   bytes.extend_from_slice(&word(u32::try_from(payload.len()).unwrap()));
   bytes.extend_from_slice(payload);
+
   bytes
 }
 
@@ -216,24 +236,29 @@ fn raw_element(order: ByteOrder, dtype: u32, payload: &[u8]) -> Vec<u8> {
 fn list_leaves_the_file_rewound_even_when_a_variable_fails() {
   let matrix = the_adapter::mat::DataType::Matrix.code();
   let double_code = the_adapter::mat::DataType::Double.code();
+
   for order in [ByteOrder::Little, ByteOrder::Big] {
     let options = WriteOptions {
       order,
       ..WriteOptions::default()
     };
+
     // An miMATRIX whose first subelement is a double, not its array flags: the failure comes after the reader has
     // already moved past the element.
     let bad_flags = raw_element(order, matrix, &raw_element(order, double_code, &[0; 8]));
     // A top-level element of a type no variable has: the failure comes before the reader moves past it.
     let bad_type = raw_element(order, double_code, &[0; 8]);
+
     for bad in [bad_flags, bad_type] {
       let mut bytes = write_mat(&[("a", &double(&[1.0]))], options).unwrap();
       bytes.extend_from_slice(&bad);
+
       let mut file = open(bytes).unwrap();
 
       let error = file.list().unwrap_err();
 
       assert!(error.malformed().is_some(), "{error}");
+
       let first = file.next_variable().unwrap().unwrap();
       assert_eq!(first.name(), "a", "the file is rewound after the error");
     }
@@ -252,6 +277,7 @@ fn find_matches_the_whole_name_never_a_prefix() {
       options,
     )
     .unwrap();
+
     let mut file = open(bytes).unwrap();
 
     assert_eq!(file.find("a").unwrap().unwrap().read().unwrap(), double(&[2.0]));
@@ -274,19 +300,23 @@ fn only_a_struct_array_streams_and_a_zero_byte_variable_is_reported_as_empty() {
       .into_struct_array()
       .err()
       .unwrap();
+
     assert!(
       matches!(&error, MatError::WrongClass { expected: "struct", found: f, .. } if *f == found),
       "{error}"
     );
+
     assert!(error.location().is_none());
   }
 }
 
 fn collect(reader: &mut StructArrayReader<'_, impl std::io::BufRead>) -> Vec<Vec<Value>> {
   let mut elements = Vec::new();
+
   while let Some(element) = reader.next_element().unwrap() {
     elements.push(element.into_values());
   }
+
   elements
 }
 
@@ -296,6 +326,7 @@ fn a_struct_array_reader_reports_its_shape_and_counts_down_what_is_left() {
     let bytes = write_mat(&[("t", &trials(4, 2))], options).unwrap();
     let mut file = open(bytes).unwrap();
     let mut reader = file.next_variable().unwrap().unwrap().into_struct_array().unwrap();
+
     assert_eq!(reader.header().name, "t");
     assert_eq!(reader.fields(), ["id", "samples"]);
     assert_eq!((reader.len(), reader.is_empty()), (4, false));
@@ -304,6 +335,7 @@ fn a_struct_array_reader_reports_its_shape_and_counts_down_what_is_left() {
     let first = reader.next().unwrap().unwrap();
     assert_eq!(first.index(), 0);
     assert_eq!(first.fields(), ["id", "samples"]);
+
     let pairs: Vec<(&str, &Value)> = first.iter().collect();
     assert_eq!(pairs, [("id", &double(&[0.0])), ("samples", &double(&[0.0, 0.0]))]);
     assert_eq!(first.get("missing"), None);
@@ -337,8 +369,10 @@ fn a_one_by_one_struct_array_names_its_fields_without_an_index_in_errors() {
     fields: vec!["x".into()],
     values: vec![Value::Numeric(Numeric::new([1, 3], Data::F64(vec![1.0])))],
   });
+
   let bytes = write_mat(&[("s", &bad)], WriteOptions::default()).unwrap();
   let mut file = open(bytes).unwrap();
+
   let error = file
     .next_variable()
     .unwrap()
@@ -363,9 +397,11 @@ fn a_failed_struct_array_reader_reports_nothing_left() {
       double(&[3.0]),
     ],
   });
+
   let bytes = write_mat(&[("s", &bad)], WriteOptions::default()).unwrap();
   let mut file = open(bytes).unwrap();
   let mut reader = file.next_variable().unwrap().unwrap().into_struct_array().unwrap();
+
   assert!(reader.next().unwrap().is_ok());
   assert!(reader.next().unwrap().is_err());
 
@@ -381,28 +417,36 @@ fn positions_only_move_forward_and_end_within_the_element() {
     let len = bytes.len() as u64;
     let mut file = open(bytes).unwrap();
     let mut variable = file.next_variable().unwrap().unwrap();
+
     while variable.name() != "t" {
       drop(variable);
       variable = file.next_variable().unwrap().unwrap();
     }
+
     let header = variable.header().clone();
     let start = variable.position();
+
     // The element's data starts after its tag; the matrix header has been parsed already.
     assert!(start.input >= header.offset + 8 && start.output > 0, "{options:?}");
 
     let mut reader = variable.into_struct_array().unwrap();
     let mut last = reader.position();
+
     while reader.next_element().unwrap().is_some() {
       let now = reader.position();
       assert!(now.input >= last.input && now.output > last.output, "{options:?}");
+
       last = now;
     }
+
     assert!(last.input <= header.offset + 8 + header.stored_len && last.input <= len);
+
     if !options.compress {
       assert_eq!(
         last.output, header.stored_len,
         "a plain element is parsed to its last byte"
       );
+
       assert_eq!(reader.inflate_time(), Duration::ZERO);
     }
   }

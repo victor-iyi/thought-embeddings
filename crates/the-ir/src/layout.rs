@@ -484,18 +484,26 @@ pub enum StreamKind {
 /// Checks at compile time that each code enum's `ALL` lists its variants in code order.
 const _: () = {
   let mut i = 0;
+
   while i < EventKind::ALL.len() {
     assert!(EventKind::ALL[i] as usize == i, "EventKind::ALL is out of code order");
+
     i += 1;
   }
+
   let mut i = 0;
+
   while i < Timing::ALL.len() {
     assert!(Timing::ALL[i] as usize == i, "Timing::ALL is out of code order");
+
     i += 1;
   }
+
   let mut i = 0;
+
   while i < Role::ALL.len() {
     assert!(Role::ALL[i] as usize == i, "Role::ALL is out of code order");
+
     i += 1;
   }
 };
@@ -509,6 +517,7 @@ mod tests {
     for kind in EventKind::ALL {
       assert_eq!(EventKind::from_code(kind.code()), Some(kind));
     }
+
     assert_eq!(EventKind::from_code(-1), None);
     assert_eq!(EventKind::from_code(5), None);
   }
@@ -519,13 +528,16 @@ mod tests {
       assert_eq!(timing.code(), i64::try_from(code).unwrap_or(-1), "ALL is in code order");
       assert_eq!(Timing::from_code(timing.code()), Some(timing));
     }
+
     for (code, role) in Role::ALL.into_iter().enumerate() {
       assert_eq!(role.code(), i64::try_from(code).unwrap_or(-1), "ALL is in code order");
       assert_eq!(Role::from_code(role.code()), Some(role));
     }
+
     for code in [-1, i64::MIN, i64::MAX] {
       assert_eq!((Timing::from_code(code), Role::from_code(code)), (None, None));
     }
+
     assert_eq!((Timing::from_code(8), Role::from_code(5)), (None, None));
   }
 
@@ -534,12 +546,15 @@ mod tests {
     for kind in EventKind::ALL {
       assert_eq!(serde_json::to_value(kind)?, kind.name());
     }
+
     for timing in Timing::ALL {
       assert_eq!(serde_json::to_value(timing)?, timing.name());
     }
+
     for role in Role::ALL {
       assert_eq!(serde_json::to_value(role)?, role.name());
     }
+
     Ok(())
   }
 
@@ -550,6 +565,7 @@ mod tests {
     assert_eq!(event_text::NAMES[event_text::WORD], "word");
     assert_eq!(extent::NAMES[extent::DURATION], "duration");
     assert_eq!(unit::NAMES[unit::LEN], "len");
+
     for (names, width) in [
       (&span::NAMES[..], span::WIDTH),
       (&event::NAMES[..], event::WIDTH),

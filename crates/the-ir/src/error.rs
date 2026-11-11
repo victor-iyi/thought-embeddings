@@ -143,6 +143,7 @@ mod tests {
       found: 2,
       expected: 3,
     };
+
     assert_eq!(
       version.to_string(),
       "art holds IR version 2, but this build reads version 3"
@@ -153,15 +154,18 @@ mod tests {
       first: "x".to_owned(),
       second: "y".to_owned(),
     };
+
     assert_eq!(
       collision.to_string(),
       "content id 00000000000000ab names both \"x\" and \"y\""
     );
+
     let levels = IrError::Collision {
       id: 0xab,
       first: "x".to_owned(),
       second: "x".to_owned(),
     };
+
     assert_eq!(
       levels.to_string(),
       "content id 00000000000000ab names both \"x\" and \"x\" at two levels"
@@ -171,6 +175,7 @@ mod tests {
       path: PathBuf::from("d.json"),
       source,
     });
+
     assert!(json.is_some_and(|error| error.to_string().starts_with("JSON error at d.json: ")));
   }
 }

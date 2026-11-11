@@ -169,7 +169,9 @@ impl PyStore {
       }
       .map_err(to_py)?,
     };
+
     let store = the::store::Store::open(root).map_err(to_py)?;
+
     let inner = match remote {
       Some(remote) => store.with_remote(DirTier::open(remote).map_err(to_py)?),
       None => store,
@@ -261,27 +263,33 @@ impl PyStore {
   ) -> PyResult<(String, String)> {
     let params: serde_json::Value = serde_json::from_str(params_json).map_err(to_py)?;
     let relative = the::store::Manifest::check_path(name).map_err(to_py)?.to_path_buf();
+
     // The key names the file as the manifest records it, so two spellings of one path are one artifact.
     let canonical = relative
       .components()
       .map(|part| part.as_os_str().to_string_lossy())
       .collect::<Vec<_>>()
       .join("/");
+
     // `bytes` objects are immutable and `data` keeps this one alive, so the buffer is read in place off the GIL.
     let bytes: &[u8] = data.as_bytes();
     let content = py.detach(|| blake3::Hasher::new().update_rayon(bytes).finalize());
     let (producer, version, closure) = PUT_BYTES;
+
     let recipe = Recipe::new(kind, Producer::with_closure(producer, version, closure))
       .params(&serde_json::json!({ "name": canonical, "blake3": content.to_hex().as_str(), "params": params }))
       .map_err(to_py)?;
+
     let (artifact, outcome) = py
       .detach(|| {
         // The content was hashed above; handing the entry over spares the store a second pass over the file.
         self.inner.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
           let path = dir.join(&relative);
+
           if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
           }
+
           std::fs::write(path, bytes)?;
 
           Ok(vec![FileEntry {
@@ -292,6 +300,7 @@ impl PyStore {
         })
       })
       .map_err(to_py)?;
+
     let outcome = serde_json::to_value(outcome).map_err(to_py)?;
 
     Ok((artifact.key().to_hex(), outcome.as_str().unwrap_or_default().to_owned()))

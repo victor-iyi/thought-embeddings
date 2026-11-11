@@ -13,9 +13,11 @@ pub(crate) fn human_bytes(bytes: u64) -> String {
   const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
 
   let mut unit = 0;
+
   while unit + 1 < UNITS.len() && bytes >> (10 * (unit + 1)) > 0 {
     unit += 1;
   }
+
   if unit == 0 {
     return format!("{bytes} B");
   }

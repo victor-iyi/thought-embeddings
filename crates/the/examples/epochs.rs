@@ -56,6 +56,7 @@ struct Arguments {
 fn specs(view: &View<'_>, stream: &str) -> Vec<Epoch> {
   let index = view.dataset().index();
   let mut specs = Vec::new();
+
   for (anchor, capability) in [
     (EventKind::Sentence, Capability::NeuralSentence),
     (EventKind::Fixation, Capability::NeuralFixation),
@@ -65,8 +66,10 @@ fn specs(view: &View<'_>, stream: &str) -> Vec<Epoch> {
     if !index.has(capability) {
       continue;
     }
+
     let epoch = Epoch::new(anchor, stream);
     specs.push(epoch.clone());
+
     if anchor == EventKind::Fixation {
       specs.extend([Policy::First, Policy::Largest, Policy::Concat].map(|policy| epoch.clone().policy(policy)));
       specs.push(epoch.onset(-100_000_000, 700_000_000));
@@ -88,30 +91,37 @@ fn specs(view: &View<'_>, stream: &str) -> Vec<Epoch> {
 /// A message naming the first segment that differs, or as the IR fails.
 fn check(epochs: &Epochs) -> Result<usize, Box<dyn Error + Send + Sync>> {
   let recordings = epochs.recordings();
+
   let counts = recordings
     .par_iter()
     .map(|recording| -> Result<usize, Box<dyn Error + Send + Sync>> {
       let ir = recording.recording();
       let stream = i64::try_from(ir.stream_index(&epochs.spec().stream).ok_or("no stream")?)?;
       let mut by_event: HashMap<i64, Vec<&[i64; extent::WIDTH]>> = HashMap::new();
+
       for row in ir.extents()?.iter().filter(|row| row[extent::STREAM] == stream) {
         by_event.entry(row[extent::EVENT]).or_default().push(row);
       }
+
       // Each epoch (one anchor under `all`) holds exactly its event's extents, in table order, each in place.
       (0..recording.len())
         .into_par_iter()
         .try_for_each(|epoch| -> Result<(), Box<dyn Error + Send + Sync>> {
           let segments = recording.segments_of(epoch);
+
           let extents = by_event
             .get(&segments[0][segment::EVENT])
             .ok_or("a segment without an extent")?;
+
           let same = segments.len() == extents.len()
             && segments.iter().zip(extents).all(|(row, extent)| {
               let (got, expected) = (recording.samples(row), ir.extent_samples(extent));
+
               got.ok().zip(expected.ok()).is_some_and(|(got, expected)| {
                 std::ptr::eq(got.as_ptr(), expected.as_ptr()) && got.len() == expected.len()
               })
             });
+
           if same {
             Ok(())
           } else {
@@ -133,6 +143,7 @@ fn check(epochs: &Epochs) -> Result<usize, Box<dyn Error + Send + Sync>> {
 
 fn main() -> Result<(), Box<dyn Error>> {
   let args = Arguments::parse();
+
   // Held until `main` returns: dropping it flushes the logs.
   let _guard = telemetry::init(Options {
     verbosity: Verbosity::from_flags(args.quiet, args.verbose),
@@ -149,9 +160,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cold = started.elapsed();
     let started = Instant::now();
     view.epochs(&spec)?;
+
     let warm = started.elapsed();
 
     let (mut anchors, mut with_samples, mut segments, mut rows, mut refused) = (0, 0, 0, 0, 0);
+
     for recording in epochs.recordings() {
       let report = recording.report();
       anchors += report.anchors;
@@ -160,6 +173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       rows += report.rows;
       refused += report.refused_window;
     }
+
     tracing::info!(
       target: TARGET,
       anchor = spec.anchor.name(),

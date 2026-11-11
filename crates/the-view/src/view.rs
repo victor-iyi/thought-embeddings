@@ -100,11 +100,13 @@ impl<'s> View<'s> {
   /// [`ViewError::Request`] naming any task the dataset does not have.
   pub fn tasks(mut self, tasks: &[&str]) -> Result<Self, ViewError> {
     let known = &self.dataset.index().tasks;
+
     let unknown: Vec<&str> = tasks
       .iter()
       .copied()
       .filter(|task| !known.iter().any(|k| k == task))
       .collect();
+
     if !unknown.is_empty() {
       return Err(ViewError::Request(format!(
         "dataset {} has no task {}; its tasks are {}",
@@ -115,6 +117,7 @@ impl<'s> View<'s> {
     }
 
     let recordings = &self.dataset.index().recordings;
+
     self
       .selected
       .retain(|&index| tasks.contains(&recordings[index].id.task.as_str()));
@@ -154,6 +157,7 @@ impl<'s> View<'s> {
   fn recording(&self, position: usize) -> Result<Arc<Recording>, ViewError> {
     // A panic while opening leaves the slot empty, so a poisoned lock holds nothing wrong.
     let mut slot = self.opened[position].lock().unwrap_or_else(PoisonError::into_inner);
+
     if let Some(recording) = slot.as_ref() {
       return Ok(Arc::clone(recording));
     }
@@ -161,8 +165,10 @@ impl<'s> View<'s> {
     // Opened under the slot's lock, so once (on a store with stale stamps an open re-hashes the recording), and apart:
     // this thread then takes no job that could ask for the slot while the open's parallel checks run.
     let entry = &self.dataset.index().recordings[position];
+
     let opened =
       apart(|| self.dataset.recording(self.store, entry)).map_err(|source| IrError::io(self.dataset.dir(), source))?;
+
     let recording = Arc::new(opened?);
     *slot = Some(Arc::clone(&recording));
 
@@ -178,6 +184,7 @@ impl<'s> View<'s> {
   pub(crate) fn every_recording(&self) -> Result<Vec<Arc<Recording>>, ViewError> {
     let index = self.dataset.index();
     let mut selected = vec![false; index.recordings.len()];
+
     for &position in &self.selected {
       selected[position] = true;
     }
@@ -228,22 +235,26 @@ impl<'s> View<'s> {
   /// See [`View`].
   pub fn epochs(&self, spec: &Epoch) -> Result<Epochs, ViewError> {
     let index = self.dataset.index();
+
     let lacking: Vec<String> = self
       .recordings()
       .filter(|entry| !entry.streams.iter().any(|stream| stream.name == spec.stream))
       .map(|entry| format!("{}/{}", entry.id.subject, entry.id.task))
       .collect();
+
     if !lacking.is_empty() {
       return Err(ViewError::NoStream {
         stream: spec.stream.clone(),
         recordings: lacking,
       });
     }
+
     // Capabilities are the dataset's, not the selected tasks': a narrowed view that lacks one finds no epochs.
     let neural = self
       .recordings()
       .flat_map(|entry| &entry.streams)
       .any(|stream| stream.name == spec.stream && stream.kind == StreamKind::Neural);
+
     if let Some(capability) = neural_capability(spec.anchor).filter(|&capability| neural && !index.has(capability)) {
       return Err(ViewError::Unmet {
         dataset: index.card.id.clone(),
@@ -259,9 +270,11 @@ impl<'s> View<'s> {
         |recipe, entry| recipe.input(entry.key),
       )
       .params(spec)?;
+
     let (artifact, outcome) = self.store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
       write(&self.every_recording()?, spec, dir).map_err(Into::into)
     })?;
+
     let tables = Tables::open(&artifact.dir, index.recordings.len(), &self.selected)?;
 
     let recordings = self
@@ -269,17 +282,21 @@ impl<'s> View<'s> {
       .par_iter()
       .map(|&position| {
         let recording = self.recording(position)?;
+
         let stream = recording
           .stream_index(&spec.stream)
           .ok_or_else(|| ViewError::NoStream {
             stream: spec.stream.clone(),
             recordings: vec![format!("{}/{}", recording.meta().id.subject, recording.meta().id.task)],
           })?;
+
         Ok((position, stream, recording))
       })
       .collect::<Result<Vec<_>, ViewError>>()?;
+
     let mut offsets = Vec::with_capacity(recordings.len() + 1);
     offsets.push(0);
+
     for &(position, _, _) in &recordings {
       let total = offsets.last().copied().unwrap_or(0) + tables.of(position).0.len();
       offsets.push(total);
@@ -390,6 +407,7 @@ impl Epochs {
     if index >= self.len() {
       return None;
     }
+
     let recording = self.offsets.partition_point(|&offset| offset <= index) - 1;
 
     Some((recording, index - self.offsets[recording]))

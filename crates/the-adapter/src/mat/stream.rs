@@ -143,6 +143,7 @@ impl<S: Read> Stream<S> {
   /// The current location, with the path rendered MATLAB-style.
   pub fn location(&self) -> Location {
     let mut path = self.name.clone();
+
     for segment in &self.path {
       // Writing to a String cannot fail.
       let _ = match *segment {
@@ -154,11 +155,13 @@ impl<S: Read> Stream<S> {
             .get(level)
             .and_then(|names| names.get(index))
             .map_or("?", String::as_str);
+
           write!(path, ".{name}")
         }
         Segment::Cell(index) => write!(path, "{{{}}}", index + 1),
       };
     }
+
     Location {
       element: self.element,
       offset: self.pos,
@@ -204,6 +207,7 @@ impl<S: Read> Stream<S> {
     }
 
     self.pos += buf.len() as u64;
+
     Ok(())
   }
 
@@ -215,6 +219,7 @@ impl<S: Read> Stream<S> {
   pub fn read_array<const N: usize>(&mut self) -> Result<[u8; N]> {
     let mut buf = [0; N];
     self.read_exact(&mut buf)?;
+
     Ok(buf)
   }
 
@@ -231,6 +236,7 @@ impl<S: Read> Stream<S> {
   pub fn skip(&mut self, n: u64) -> Result<()> {
     let copied = io::copy(&mut (&mut self.src).take(n), &mut io::sink()).map_err(|e| self.io_error(e))?;
     self.pos += copied;
+
     if copied < n {
       return Err(self.io_error(io::ErrorKind::UnexpectedEof.into()));
     }
@@ -252,6 +258,7 @@ impl<S: Read> Stream<S> {
   /// [`Stream::read_exact`].
   pub fn read_tag(&mut self, end: u64) -> Result<Tag> {
     let remaining = end.saturating_sub(self.pos);
+
     if remaining < 8 {
       return Err(self.malformed(Malformed::ElementBeyondParent { len: 8, remaining }));
     }
@@ -261,12 +268,14 @@ impl<S: Read> Stream<S> {
     let second = [bytes[4], bytes[5], bytes[6], bytes[7]];
     // A small data element packs its length into the upper half of the first word and its payload into the second.
     let small_len = first >> 16;
+
     if small_len != 0 {
       let tag = Tag {
         dtype: first & 0xFFFF,
         len: small_len,
         small: Some(second),
       };
+
       if small_len > 4 {
         return Err(self.malformed(Malformed::BadTag {
           dtype: tag.dtype,
@@ -279,6 +288,7 @@ impl<S: Read> Stream<S> {
 
     let len = self.order.u32(second);
     let remaining = end.saturating_sub(self.pos);
+
     if u64::from(len) > remaining {
       return Err(self.malformed(Malformed::ElementBeyondParent {
         len: u64::from(len),
@@ -313,6 +323,7 @@ impl<S: Read> Stream<S> {
     }
 
     let pad = u64::from(tag.len.wrapping_neg() % 8);
+
     self.skip(pad.min(end.saturating_sub(self.pos)))
   }
 
@@ -335,8 +346,10 @@ impl<S: Read> Stream<S> {
   pub fn read_values<T: Element>(&mut self, tag: &Tag, n: usize, end: u64) -> Result<Vec<T>> {
     let size = size_of::<T>();
     let len = tag.len as usize;
+
     if !len.is_multiple_of(size) || len / size != n {
       let found = if len.is_multiple_of(size) { len / size } else { len };
+
       return Err(self.malformed(Malformed::LengthMismatch {
         expected: n as u64,
         found: found as u64,
@@ -346,26 +359,32 @@ impl<S: Read> Stream<S> {
     let mut values = if let Some(inline) = tag.small {
       let mut values = vec![T::zeroed(); n];
       bytemuck::cast_slice_mut(&mut values).copy_from_slice(&inline[..len]);
+
       values
     } else if len <= WHOLE_ALLOCATION {
       let mut values = vec![T::zeroed(); n];
       self.read_exact(bytemuck::cast_slice_mut(&mut values))?;
+
       values
     } else {
       let chunk = WHOLE_ALLOCATION / size;
       let mut values = Vec::new();
+
       while values.len() < n {
         let start = values.len();
         values.resize(start + chunk.min(n - start), T::zeroed());
         self.read_exact(bytemuck::cast_slice_mut(&mut values[start..]))?;
       }
+
       values
     };
+
     if self.order != ByteOrder::NATIVE && size > 1 {
       for value in &mut values {
         *value = value.swap();
       }
     }
+
     self.finish(tag, end)?;
 
     Ok(values)

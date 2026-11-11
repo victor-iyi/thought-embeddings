@@ -72,23 +72,27 @@ pub(crate) fn dtype(c: &mut Cursor<'_>) -> Result<Dtype> {
   let bits = [c.u8()?, c.u8()?, c.u8()?];
   let size = to_usize(u64::from(c.u32()?));
   let (class, version) = (head & 0x0f, head >> 4);
+
   if !(1..=3).contains(&version) {
     return Err(Hdf5Error::unsupported(
       at,
       format!("datatype message version {version}"),
     ));
   }
+
   let big_endian = bits[0] & 1 != 0;
 
   Ok(match class {
     class::FIXED => {
       let (offset, precision) = (c.u16()?, c.u16()?);
+
       if big_endian || offset != 0 || usize::from(precision) != size * 8 || ![1, 2, 4, 8].contains(&size) {
         return Err(Hdf5Error::unsupported(
           at,
           format!("integer of {size} bytes, precision {precision}, offset {offset}, big-endian {big_endian}"),
         ));
       }
+
       Dtype::Int {
         size,
         signed: bits[0] & 0b1000 != 0,
@@ -98,16 +102,19 @@ pub(crate) fn dtype(c: &mut Cursor<'_>) -> Result<Dtype> {
       let (offset, precision) = (c.u16()?, c.u16()?);
       let (_exp_at, exp_size, _mant_at, mant_size) = (c.u8()?, c.u8()?, c.u8()?, c.u8()?);
       let exponent_bias = c.u32()?;
+
       let ieee = matches!(
         (size, exp_size, mant_size, exponent_bias),
         (4, 8, 23, 127) | (8, 11, 52, 1023)
       );
+
       if big_endian || bits[0] & 0x40 != 0 || offset != 0 || usize::from(precision) != size * 8 || !ieee {
         return Err(Hdf5Error::unsupported(
           at,
           format!("float of {size} bytes that is not little-endian IEEE 754"),
         ));
       }
+
       Dtype::Float { size }
     }
     class::STRING => Dtype::String { size },
@@ -115,6 +122,7 @@ pub(crate) fn dtype(c: &mut Cursor<'_>) -> Result<Dtype> {
       if bits[0] & 0x0f != 0 {
         return Err(Hdf5Error::unsupported(at, "a region reference"));
       }
+
       Dtype::Reference { size }
     }
     class::VARLEN => Dtype::VarLen {
@@ -166,10 +174,11 @@ impl Shape {
     if dims.len() > INLINE_RANK {
       return Self(ShapeRepr::Heap(dims.into()));
     }
+
     let mut inline = [0; INLINE_RANK];
     inline[..dims.len()].copy_from_slice(dims);
-    // At most INLINE_RANK, checked above.
-    #[expect(clippy::cast_possible_truncation)]
+
+    #[expect(clippy::cast_possible_truncation, reason = "at most INLINE_RANK, checked above")]
     let rank = dims.len() as u8;
 
     Self(ShapeRepr::Inline { rank, dims: inline })
@@ -186,12 +195,14 @@ impl Shape {
         .collect::<std::result::Result<Box<[u64]>, E>>()
         .map(|d| Self(ShapeRepr::Heap(d)));
     }
+
     let mut dims = [0; INLINE_RANK];
+
     for d in &mut dims[..rank] {
       *d = next()?;
     }
-    // At most INLINE_RANK, checked above.
-    #[expect(clippy::cast_possible_truncation)]
+
+    #[expect(clippy::cast_possible_truncation, reason = "at most INLINE_RANK, checked above")]
     let rank = rank as u8;
 
     Ok(Self(ShapeRepr::Inline { rank, dims }))
@@ -263,6 +274,7 @@ pub(crate) fn space(c: &mut Cursor<'_>, lengths: u8) -> Result<Space> {
   let version = c.u8()?;
   let ndims = c.u8()?;
   let flags = c.u8()?;
+
   let null = match version {
     1 => {
       c.skip(5)?;
@@ -271,7 +283,9 @@ pub(crate) fn space(c: &mut Cursor<'_>, lengths: u8) -> Result<Space> {
     2 => c.u8()? == 2,
     other => return Err(Hdf5Error::unsupported(at, format!("dataspace message version {other}"))),
   };
+
   let shape = Shape::try_from_fn(usize::from(ndims), || c.uint(lengths))?;
+
   if flags & 1 != 0 {
     for _ in 0..ndims {
       c.uint(lengths)?;
@@ -324,6 +338,7 @@ pub(crate) fn defined(address: u64, offsets: u8) -> Option<u64> {
 pub(crate) fn layout(c: &mut Cursor<'_>, offsets: u8, lengths: u8) -> Result<Layout> {
   let at = c.offset();
   let version = c.u8()?;
+
   if version != 3 {
     return Err(Hdf5Error::unsupported(
       at,
@@ -336,6 +351,7 @@ pub(crate) fn layout(c: &mut Cursor<'_>, offsets: u8, lengths: u8) -> Result<Lay
       let size = usize::from(c.u16()?);
       let at = c.offset();
       c.skip(size)?;
+
       Layout::Compact { at, size: size as u64 }
     }
     1 => Layout::Contiguous {
@@ -348,6 +364,7 @@ pub(crate) fn layout(c: &mut Cursor<'_>, offsets: u8, lengths: u8) -> Result<Lay
       // The last entry is the element size, not a dimension.
       let chunk = Shape::try_from_fn(rank.saturating_sub(1), || c.u32().map(u64::from))?;
       let element = if rank > 0 { u64::from(c.u32()?) } else { 0 };
+
       Layout::Chunked { btree, chunk, element }
     }
     other => return Err(Hdf5Error::unsupported(at, format!("data layout class {other}"))),
@@ -368,6 +385,7 @@ pub(crate) fn filters(c: &mut Cursor<'_>) -> Result<Vec<Filter>> {
   let at = c.offset();
   let version = c.u8()?;
   let count = c.u8()?;
+
   if version == 1 {
     c.skip(6)?;
   } else if version != 2 {
@@ -378,26 +396,34 @@ pub(crate) fn filters(c: &mut Cursor<'_>) -> Result<Vec<Filter>> {
   }
 
   let mut out = Vec::with_capacity(usize::from(count));
+
   for _ in 0..count {
     let id = c.u16()?;
+
     let name_len = if version == 1 || id >= 256 {
       usize::from(c.u16()?)
     } else {
       0
     };
+
     let _flags = c.u16()?;
     let values = usize::from(c.u16()?);
+
     let name_len = if version == 1 {
       name_len.div_ceil(8) * 8
     } else {
       name_len
     };
+
     c.skip(name_len)?;
+
     let first = if values > 0 { Some(c.u32()?) } else { None };
     c.skip(4 * values.saturating_sub(1))?;
+
     if version == 1 && values % 2 == 1 {
       c.skip(4)?;
     }
+
     out.push(match id {
       1 => Filter::Deflate,
       2 => Filter::Shuffle(first.map_or(1, |size| to_usize(u64::from(size)))),
@@ -433,10 +459,11 @@ impl Bytes {
     if bytes.len() > INLINE_BYTES {
       return Self::Heap(bytes.into());
     }
+
     let mut inline = [0; INLINE_BYTES];
     inline[..bytes.len()].copy_from_slice(bytes);
-    // At most INLINE_BYTES, checked above.
-    #[expect(clippy::cast_possible_truncation)]
+
+    #[expect(clippy::cast_possible_truncation, reason = "at most INLINE_BYTES, checked above")]
     let len = bytes.len() as u8;
 
     Self::Inline { len, bytes: inline }
@@ -519,6 +546,7 @@ impl Attribute {
       Dtype::String { .. } => {
         let data = self.data();
         let end = data.iter().rposition(|&b| b != 0 && b != b' ').map_or(0, |i| i + 1);
+
         Some(&data[..end])
       }
       _ => None,
@@ -531,9 +559,11 @@ impl Attribute {
     let Dtype::Int { size, signed } = self.dtype else {
       return None;
     };
+
     let bytes = self.data().get(..size)?;
     let mut wide = [0; 8];
     wide[..size].copy_from_slice(bytes);
+
     let fill = if signed && bytes[size - 1] & 0x80 != 0 { 0xff } else { 0 };
     wide[size..].fill(fill);
 
@@ -546,10 +576,12 @@ pub(crate) fn attribute(c: &mut Cursor<'_>, offsets: u8, lengths: u8) -> Result<
   let at = c.offset();
   let version = c.u8()?;
   c.skip(1)?;
+
   let name_len = usize::from(c.u16()?);
   let dtype_len = usize::from(c.u16()?);
   let space_len = usize::from(c.u16()?);
   let padded = |len: usize| if version == 1 { len.div_ceil(8) * 8 } else { len };
+
   match version {
     1 | 2 => {}
     3 => c.skip(1)?,
@@ -557,18 +589,22 @@ pub(crate) fn attribute(c: &mut Cursor<'_>, offsets: u8, lengths: u8) -> Result<
   }
 
   let name_bytes = c.take(padded(name_len))?;
+
   let name_end = name_bytes
     .iter()
     .position(|&b| b == 0)
     .unwrap_or(name_bytes.len().min(name_len));
+
   let name = Bytes::new(String::from_utf8_lossy(&name_bytes[..name_end]).as_bytes());
   let dtype_at = c.offset();
   let dtype = dtype(&mut Cursor::new(c.take(padded(dtype_len))?, dtype_at))?;
   let space_at = c.offset();
   let space = space(&mut Cursor::new(c.take(padded(space_len))?, space_at), lengths)?;
+
   let numel = space
     .numel()
     .ok_or_else(|| Hdf5Error::malformed(at, "attribute dataspace overflows"))?;
+
   let len = to_usize(numel).saturating_mul(dtype.size(offsets));
   let data = Bytes::new(c.take(len)?);
 
@@ -590,13 +626,16 @@ mod tests {
       shape: Shape::from_slice(shape),
       null: false,
     };
+
     let int = Attribute::new(
       "n",
       Dtype::Int { size: 2, signed: true },
       space(&[1]),
       &(-2_i16).to_le_bytes(),
     );
+
     let text = Attribute::new("s", Dtype::String { size: 8 }, space(&[]), b"double\0\0");
+
     let long = Attribute::new(
       "a_name_longer_than_twenty_two_bytes",
       Dtype::String { size: 40 },
@@ -608,6 +647,7 @@ mod tests {
     assert_eq!(text.text().as_deref(), Some("double"));
     assert_eq!(int.text(), None);
     assert_eq!(text.text_bytes(), Some(&b"double"[..]));
+
     assert_eq!(
       (long.name(), long.data().len()),
       ("a_name_longer_than_twenty_two_bytes", 40)
@@ -631,6 +671,7 @@ mod tests {
       .numel(),
       Some(1)
     );
+
     assert_eq!(
       Space {
         shape: Shape::from_slice(&[3, 0]),
@@ -639,6 +680,7 @@ mod tests {
       .numel(),
       Some(0)
     );
+
     assert_eq!(
       Space {
         shape: Shape::from_slice(&[]),
@@ -647,6 +689,7 @@ mod tests {
       .numel(),
       Some(0)
     );
+
     assert_eq!(
       Space {
         shape: Shape::from_slice(&[u64::MAX, 2]),

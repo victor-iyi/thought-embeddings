@@ -47,6 +47,7 @@ fn floats32() -> impl Strategy<Value = f32> {
 
 fn storage_data(storage: DataType, n: usize) -> BoxedStrategy<Data> {
   use proptest::collection::vec;
+
   match storage {
     DataType::Double => vec(floats64(), n).prop_map(Data::F64).boxed(),
     DataType::Single => vec(floats32(), n).prop_map(Data::F32).boxed(),
@@ -79,17 +80,20 @@ fn numeric() -> impl Strategy<Value = Value> {
   )
     .prop_flat_map(|(dims, (class, storage), (_, imag_storage), complex)| {
       let n = dims.numel();
+
       // The imaginary part may use another storage type, as long as it is exact for the same class.
       let imag_storage = if EXACT_PAIRS.contains(&(class, imag_storage)) {
         imag_storage
       } else {
         storage
       };
+
       let imag = if complex {
         part(class, imag_storage, n).prop_map(Some).boxed()
       } else {
         Just(None).boxed()
       };
+
       (part(class, storage, n), imag).prop_map(move |((storage, real), imag)| {
         Value::Numeric(Numeric {
           dims: dims.clone(),
@@ -124,6 +128,7 @@ fn char_value() -> impl Strategy<Value = Value> {
     DataType::UInt8,
     DataType::Int8,
   ];
+
   (
     prop::sample::select(storages),
     prop::collection::vec(any::<char>(), 0..8),
@@ -142,6 +147,7 @@ fn char_value() -> impl Strategy<Value = Value> {
           .map(|&c| u16::try_from(u32::from(c) & 0xFFFF).unwrap())
           .collect(),
       };
+
       Value::Char(Char {
         dims: Dims::row(u32::try_from(units.len()).unwrap()),
         storage,
@@ -159,6 +165,7 @@ pub fn leaf() -> impl Strategy<Value = Value> {
 pub fn value() -> impl Strategy<Value = Value> {
   leaf().prop_recursive(4, 48, 4, |inner| {
     let names = vec!["a", "bb", "data", "label", "content", "x1"];
+
     prop_oneof![
       (prop::collection::vec(inner.clone(), 0..4), any::<bool>()).prop_map(|(items, column)| {
         let n = u32::try_from(items.len()).unwrap();

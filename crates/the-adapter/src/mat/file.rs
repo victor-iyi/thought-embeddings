@@ -71,12 +71,15 @@ impl Header {
       b"MI" => ByteOrder::Big,
       _ => return Err(MatError::NotMat("no IM/MI endian indicator at byte 126".into())),
     };
+
     let version = order.u16([bytes[124], bytes[125]]);
+
     if version != 0x0100 {
       return Err(MatError::NotMat(format!(
         "version {version:#06x}; only version 0x0100 (MAT v5..v7) is supported, v7.3 files are HDF5"
       )));
     }
+
     // MAT v4 files have no text header; their first bytes include zeros.
     if bytes[..4].contains(&0) {
       return Err(MatError::NotMat(
@@ -87,6 +90,7 @@ impl Header {
     let text = String::from_utf8_lossy(&bytes[..116])
       .trim_end_matches([' ', '\0'])
       .to_owned();
+
     let mut subsystem_offset = [0; 8];
     subsystem_offset.copy_from_slice(&bytes[116..124]);
 
@@ -161,10 +165,12 @@ impl MatFile {
   /// [`MatError::Open`] if the file cannot be opened, else as [`MatFile::from_reader`].
   pub fn open(path: impl AsRef<Path>) -> Result<Self> {
     let path = path.as_ref();
+
     let file = File::open(path).map_err(|source| MatError::Open {
       path: path.to_owned(),
       source,
     })?;
+
     Self::from_reader(BufReader::with_capacity(FILE_BUFFER, file))
   }
 }
@@ -201,11 +207,14 @@ impl<R: BufRead + Seek> MatFile<R> {
     let io = |source: io::Error| MatError::from_io(source, Location::file(0));
     let len = source.seek(SeekFrom::End(0)).map_err(io)?;
     source.seek(SeekFrom::Start(0)).map_err(io)?;
+
     let mut bytes = [0; 128];
+
     source.read_exact(&mut bytes).map_err(|e| match e.kind() {
       io::ErrorKind::UnexpectedEof => MatError::NotMat("shorter than the 128-byte header".into()),
       _ => io(e),
     })?;
+
     let header = Header::parse(&bytes)?;
 
     Ok(Self {
@@ -250,6 +259,7 @@ impl<R: BufRead + Seek> MatFile<R> {
   /// element does not inflate.
   pub fn next_variable(&mut self) -> Result<Option<Variable<'_, R>>> {
     let offset = self.next;
+
     if offset >= self.len {
       return Ok(None);
     }
@@ -257,20 +267,26 @@ impl<R: BufRead + Seek> MatFile<R> {
     let at = Location::file(offset);
     let io = |source: io::Error| MatError::from_io(source, at.clone());
     self.source.seek(SeekFrom::Start(offset)).map_err(io)?;
+
     let mut tag = [0; 8];
     self.source.read_exact(&mut tag).map_err(io)?;
+
     let order = self.header.order;
     let dtype = order.u32([tag[0], tag[1], tag[2], tag[3]]);
     let len = order.u32([tag[4], tag[5], tag[6], tag[7]]);
+
     let malformed = |kind| MatError::Malformed {
       kind,
       at: Box::new(at.clone()),
     };
+
     if dtype >> 16 != 0 {
       return Err(malformed(Malformed::BadTag { dtype, len }));
     }
+
     let data = offset + 8;
     let stored_len = u64::from(len);
+
     if data + stored_len > self.len {
       return Err(MatError::Truncated {
         at: Box::new(at.clone()),
@@ -295,21 +311,26 @@ impl<R: BufRead + Seek> MatFile<R> {
     };
 
     let take = (&mut self.source).take(stored_len);
+
     let body = if compressed {
       Body::Zlib(ZlibDecoder::new(take), Duration::ZERO)
     } else {
       Body::Plain(take)
     };
+
     let mut stream = Stream::new(BufReader::with_capacity(STREAM_BUFFER, body), order, offset, compressed);
+
     // A compressed element holds one complete `miMATRIX` element, tag included.
     let end = if compressed {
       let tag = stream.read_tag(u64::MAX)?;
+
       if tag.dtype != DataType::Matrix.code() || tag.small.is_some() {
         return Err(stream.malformed(Malformed::UnexpectedType {
           expected: "miMATRIX",
           found: tag.dtype,
         }));
       }
+
       8 + u64::from(tag.len)
     } else {
       stored_len
@@ -320,7 +341,9 @@ impl<R: BufRead + Seek> MatFile<R> {
     } else {
       Some(stream.read_matrix_header(end, true)?)
     };
+
     stream.name = matrix.as_ref().map(|m| m.name.clone()).unwrap_or_default();
+
     let header = VariableHeader {
       name: stream.name.clone(),
       class: matrix.as_ref().map(|m| m.class),
@@ -355,6 +378,7 @@ impl<R: BufRead + Seek> MatFile<R> {
   /// As [`MatFile::next_variable`], for this variable or any before it.
   pub fn find(&mut self, name: &str) -> Result<Option<Variable<'_, R>>> {
     self.rewind();
+
     let offset = loop {
       match self.next_variable()? {
         None => return Ok(None),
@@ -362,6 +386,7 @@ impl<R: BufRead + Seek> MatFile<R> {
         Some(_) => {}
       }
     };
+
     self.next = offset;
 
     self.next_variable()
@@ -375,6 +400,7 @@ impl<R: BufRead + Seek> MatFile<R> {
   /// As [`MatFile::next_variable`], for any variable in the file.
   pub fn list(&mut self) -> Result<Vec<VariableHeader>> {
     self.rewind();
+
     let headers = self.headers();
     self.rewind();
 
@@ -388,6 +414,7 @@ impl<R: BufRead + Seek> MatFile<R> {
   /// As [`MatFile::next_variable`], for any variable read.
   fn headers(&mut self) -> Result<Vec<VariableHeader>> {
     let mut headers = Vec::new();
+
     while let Some(variable) = self.next_variable()? {
       headers.push(variable.header.clone());
     }
@@ -413,6 +440,7 @@ impl<R: BufRead> Read for Body<'_, R> {
         let started = Instant::now();
         let read = zlib.read(buf);
         *spent += started.elapsed();
+
         read
       }
     }
@@ -481,6 +509,7 @@ impl<'a, R: BufRead> Variable<'a, R> {
         });
       }
     };
+
     let fields = self.stream.read_field_names(self.end)?;
     self.stream.check_fieldless(matrix.numel, fields.len())?;
     self.stream.names.push(fields.clone());
@@ -539,6 +568,7 @@ impl Progress {
       Body::Zlib(zlib, _) => zlib.total_in(),
       Body::Plain(take) => self.stored_len - take.limit(),
     };
+
     Position {
       input: self.data + input,
       output: stream.pos(),
@@ -717,15 +747,18 @@ impl<R: BufRead> StructArrayReader<'_, R> {
   /// Any [`MatError`] [`Stream::read_child`] raises for a field value.
   fn read_element(&mut self, index: usize) -> Result<StructElement> {
     let mut values = Vec::with_capacity(self.fields.len());
+
     self.stream.path.push(Segment::Element {
       index,
       single: self.len == 1,
     });
+
     for field in 0..self.fields.len() {
       self.stream.path.push(Segment::Field { level: 0, index: field });
       values.push(self.stream.read_child(self.end, 2)?);
       self.stream.path.pop();
     }
+
     self.stream.path.pop();
 
     Ok(StructElement {

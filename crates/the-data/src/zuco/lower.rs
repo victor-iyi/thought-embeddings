@@ -228,6 +228,7 @@ fn role(pattern: &str) -> Role {
       {
         return Role::Measure(index);
       }
+
       Role::Omitted(
         OMITTED
           .iter()
@@ -280,6 +281,7 @@ const CANCEL_EVERY: usize = 1 << 14;
 /// skips; polls `cancel` every [`CANCEL_EVERY`] rows. Values of sentences past `sentences` are ignored.
 fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Result<Fields, IngestError> {
   let roles: Vec<Role> = l2.patterns().iter().map(|p| role(p)).collect();
+
   let mut measures: Vec<usize> = roles
     .iter()
     .filter_map(|role| match role {
@@ -287,6 +289,7 @@ fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Result<Fields,
       _ => None,
     })
     .collect();
+
   measures.sort_unstable();
   measures.dedup();
 
@@ -297,32 +300,41 @@ fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Result<Fields,
     unnamed: BTreeMap::new(),
     non_scalar: 0,
   };
+
   let nodes = l2.nodes()?;
   let kinds = l2.kinds()?;
+
   for (index, (row, kinds)) in nodes.iter().zip(kinds).enumerate() {
     if index % CANCEL_EVERY == 0 {
       cancel.check()?;
     }
+
     let path = row[node::PATH] as usize;
+
     let role = *roles
       .get(path)
       .ok_or_else(|| l2.layout(format!("path id {path} out of range")))?;
+
     if let Role::Omitted(group) = role {
       match fields.omitted.get_mut(group) {
         Some(count) => *count += 1,
         None => *fields.unnamed.entry(l2.patterns()[path].clone()).or_default() += 1,
       }
+
       continue;
     }
+
     let Some(sentence) = fields.sentences.get_mut(row[node::SENTENCE] as usize) else {
       continue;
     };
+
     let element = row[node::ELEMENT] as usize;
 
     match role {
       Role::SentenceText => sentence.text = l2.text(row, *kinds)?,
       Role::Words if kinds[layout::kind::CLASS] == ArrayClass::Struct.code() => {
         let words = l2.dims_of(row)?.iter().map(|&d| d as usize).product();
+
         sentence.words = vec![
           Word {
             text: None,
@@ -330,6 +342,7 @@ fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Result<Fields,
           };
           words
         ];
+
         sentence.word_struct = true;
       }
       Role::WordText => {
@@ -341,6 +354,7 @@ fn read_fields(l2: &L2File, sentences: usize, cancel: &Cancel) -> Result<Fields,
         let Some(word) = sentence.words.get_mut(element) else {
           continue;
         };
+
         match l2.scalar(row, *kinds)? {
           #[expect(clippy::cast_possible_truncation, reason = "features are stored as f32")]
           Some(value) => word.measures[measure] = Some(value as f32),
@@ -384,9 +398,11 @@ fn scan_gaze(l2: &L2File, rows: &[&[i64; segment::WIDTH]], precision: Precision)
   let mut steps = Vec::with_capacity(usize::try_from(samples).unwrap_or(0));
   let mut scan = GazeScan::default();
   let row_bytes = ET_CHANNELS * precision.bytes();
+
   for row in rows {
     let bytes = l2.et_bytes(count(row, segment::ET_START), count(row, segment::ET_ROWS))?;
     let mut previous = None;
+
     for sample in bytes.chunks_exact(row_bytes) {
       // The time column, at full precision: a double's step is not rounded before it is measured.
       let time = match precision {
@@ -396,15 +412,19 @@ fn scan_gaze(l2: &L2File, rows: &[&[i64; segment::WIDTH]], precision: Precision)
           let lost = rounding_loss(time);
           scan.time_loss.changed += lost.changed;
           scan.time_loss.max_abs = scan.time_loss.max_abs.max(lost.max_abs);
+
           f64::from_le_bytes([time[0], time[1], time[2], time[3], time[4], time[5], time[6], time[7]])
         }
       };
+
       if let Some(previous) = previous {
         steps.push(time - previous);
       }
+
       previous = Some(time);
     }
   }
+
   if steps.is_empty() {
     return Ok(scan);
   }
@@ -488,12 +508,14 @@ pub fn lower_file(
 /// The fixation slots of `segments` by (sentence, word): their segment rows, in cell order.
 fn fixation_slots(segments: &[[i64; segment::WIDTH]]) -> BTreeMap<(i64, i64), Vec<usize>> {
   let mut slots: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+
   for (index, row) in segments.iter().enumerate() {
     slots
       .entry((row[segment::SENTENCE], row[segment::WORD]))
       .or_default()
       .push(index);
   }
+
   for rows in slots.values_mut() {
     rows.sort_by_key(|&r| segments[r][segment::CELL]);
   }
@@ -517,14 +539,17 @@ fn lower_polling(
   let sentence_rows = l2.sentences()?;
   let segments = l2.segments()?;
   let fields = read_fields(l2, sentence_rows.len(), scan)?;
+
   let has_raw = |s: usize| {
     sentence_rows
       .get(s)
       .is_some_and(|r| r[sentence::HAS_RAW] == 1 && r[sentence::ROWS] > 0)
   };
+
   let et_kind = |row: &[i64; segment::WIDTH]| EtKind::from_code(row[segment::ET_KIND]);
 
   let slots = fixation_slots(segments);
+
   let orphans: usize = slots
     .iter()
     .filter(|((s, w), _)| {
@@ -539,12 +564,15 @@ fn lower_polling(
   let mut et_rows: Vec<usize> = (0..segments.len())
     .filter(|&r| et_kind(&segments[r]) == Some(EtKind::Samples))
     .collect();
+
   et_rows.sort_by_key(|&r| segments[r][segment::ET_START]);
+
   let gaze = scan_gaze(
     l2,
     &et_rows.iter().map(|&r| &segments[r]).collect::<Vec<_>>(),
     precision,
   )?;
+
   let gaze_rate = gaze.rate;
 
   let mut omissions = omissions(
@@ -556,6 +584,7 @@ fn lower_polling(
     gaze_rate.is_none() && !et_rows.is_empty(),
     precision,
   );
+
   let id = RecordingId {
     dataset: corpus.dataset.to_owned(),
     subject: unit.subject.clone(),
@@ -564,11 +593,13 @@ fn lower_polling(
     run: None,
     aggregate: false,
   };
+
   omissions.extend(rounding_omissions(
     l2,
     precision,
     gaze_rate.is_some().then_some(gaze.time_loss),
   )?);
+
   let provenance = Provenance {
     adapter: corpus.adapter.to_owned(),
     adapter_version: corpus.adapter_version,
@@ -576,6 +607,7 @@ fn lower_polling(
     omissions,
     notes: shifted_note(segments),
   };
+
   let specs = fields
     .measures
     .iter()
@@ -586,11 +618,13 @@ fn lower_polling(
       description: MEASURES[m].description.to_owned(),
     })
     .collect();
+
   let mut writer = RecordingWriter::create(dir, id, the_ir::SignalForm::Segmented, provenance, specs)?;
   let mut streams = Streams::default();
   // One conversion buffer for every double run of the lowering; it grows to the longest span and stays.
   let mut scratch = Vec::new();
   write_eeg(&mut writer, corpus, l2, entries, precision, &mut streams, &mut scratch)?;
+
   if let Some(rate) = gaze_rate {
     write_gaze(
       &mut writer,
@@ -606,12 +640,14 @@ fn lower_polling(
 
   for (s, sentence) in fields.sentences.iter().enumerate() {
     sentences.check()?;
+
     let fixations = |w: usize| {
       slots.get(&(
         i64::try_from(s).unwrap_or(i64::MAX),
         i64::try_from(w).unwrap_or(i64::MAX),
       ))
     };
+
     write_sentence(&mut writer, l2, &fields, &streams, s, sentence, fixations)?;
   }
 
@@ -633,6 +669,7 @@ fn rounding_omissions(
 ) -> Result<Vec<Omission>, IngestError> {
   let mut omissions = Vec::new();
   let (rounded, time_error) = rounded_values(l2, precision, gaze)?;
+
   if rounded > 0 {
     omissions.push(Omission {
       count: rounded,
@@ -641,10 +678,12 @@ fn rounding_omissions(
         .to_owned(),
     });
   }
+
   if let Some((times, error)) = time_error.filter(|&(_, error)| error > 0.0) {
     // Named by its power-of-two bound (half the f32 step at the largest time), so recordings at the same magnitude
     // share one omission text and a summary over recordings stays one line per magnitude.
     let error = 2_f64.powf(error.log2().ceil());
+
     omissions.push(Omission {
       count: times,
       what: format!(
@@ -668,23 +707,28 @@ fn rounded_values(
   if precision == Precision::Single {
     return Ok((0, None));
   }
+
   let sentence_rows: u64 = l2
     .sentences()?
     .iter()
     .filter(|r| r[sentence::HAS_RAW] == 1)
     .map(|r| r[sentence::ROWS])
     .sum();
+
   let (mut segment_rows, mut et_rows) = (0, 0);
+
   for row in l2.segments()? {
     segment_rows += match SegmentKind::from_code(row[segment::KIND]) {
       Some(SegmentKind::Own) => count(row, segment::OWN_ROWS),
       Some(SegmentKind::PrefixSlice) => count(row, segment::ROWS_IN) + count(row, segment::OWN_ROWS),
       _ => 0,
     };
+
     if gaze.is_some() && EtKind::from_code(row[segment::ET_KIND]) == Some(EtKind::Samples) {
       et_rows += count(row, segment::ET_ROWS);
     }
   }
+
   let values = (sentence_rows + segment_rows) * layout::EEG_CHANNELS as u64 + et_rows * ET_CHANNELS as u64;
 
   Ok((values, gaze.map(|loss| (loss.changed, loss.max_abs))))
@@ -704,6 +748,7 @@ fn add_spans(
 ) -> Result<Vec<SpanId>, IngestError> {
   if precision == Precision::Single {
     let part = writer.adopt_part(stream, &l2.dir().join(column), entry(entries, column))?;
+
     return rows
       .iter()
       .map(|&(start, count)| Ok(writer.add_span(stream, part, start, count, None)?))
@@ -719,7 +764,9 @@ fn add_spans(
         layout::EEG_PREFIX => l2.eeg_prefix_bytes(start, count)?,
         _ => l2.et_bytes(start, count)?,
       };
+
       to_f32_le(bytes, precision, scratch);
+
       Ok(writer.append_span(stream, scratch, None)?)
     })
     .collect()
@@ -740,15 +787,20 @@ fn write_eeg(
   let sentence_rows = l2.sentences()?;
   let segments = l2.segments()?;
   let has_raw = |row: &[u64; sentence::WIDTH]| row[sentence::HAS_RAW] == 1 && row[sentence::ROWS] > 0;
+
   let of_kind = |kind: SegmentKind| {
     (0..segments.len()).filter(move |&r| SegmentKind::from_code(segments[r][segment::KIND]) == Some(kind))
   };
+
   let mut own: Vec<usize> = of_kind(SegmentKind::Own).collect();
   own.sort_by_key(|&r| segments[r][segment::OWN_START]);
+
   let mut prefix: Vec<usize> = of_kind(SegmentKind::PrefixSlice).collect();
   prefix.sort_by_key(|&r| segments[r][segment::PREFIX_START]);
+
   let any_raw = sentence_rows.iter().any(has_raw);
   streams.sentence_spans = vec![None; sentence_rows.len()];
+
   if !any_raw && own.is_empty() && prefix.is_empty() {
     return Ok(());
   }
@@ -760,15 +812,18 @@ fn write_eeg(
     corpus.eeg_rate_source,
     (corpus.montage)()?,
   )?;
+
   // Spans of a part come in row order, and parts in order: buffers, own segments, then prefix slices.
   if any_raw {
     let raw: Vec<usize> = (0..sentence_rows.len())
       .filter(|&s| has_raw(&sentence_rows[s]))
       .collect();
+
     let runs: Vec<(u64, u64)> = raw
       .iter()
       .map(|&s| (sentence_rows[s][sentence::EEG_START], sentence_rows[s][sentence::ROWS]))
       .collect();
+
     for (s, span) in raw.into_iter().zip(add_spans(
       writer,
       eeg,
@@ -781,6 +836,7 @@ fn write_eeg(
       streams.sentence_spans[s] = Some(span);
     }
   }
+
   if !own.is_empty() {
     let runs: Vec<(u64, u64)> = own
       .iter()
@@ -791,20 +847,24 @@ fn write_eeg(
         )
       })
       .collect();
+
     let spans = add_spans(writer, eeg, l2, entries, (layout::EEG_OWN, precision), &runs, scratch)?;
     streams.segment_spans.extend(own.iter().copied().zip(spans));
   }
+
   if !prefix.is_empty() {
     let runs: Vec<(u64, u64)> = prefix
       .iter()
       .map(|&r| {
         let row = &segments[r];
+
         (
           count(row, segment::PREFIX_START),
           count(row, segment::ROWS_IN) + count(row, segment::OWN_ROWS),
         )
       })
       .collect();
+
     let spans = add_spans(
       writer,
       eeg,
@@ -814,8 +874,10 @@ fn write_eeg(
       &runs,
       scratch,
     )?;
+
     streams.segment_spans.extend(prefix.iter().copied().zip(spans));
   }
+
   streams.eeg = Some(eeg);
 
   Ok(())
@@ -846,28 +908,36 @@ fn write_gaze(
   let gaze = writer.add_stream("gaze", StreamKind::Gaze, rate, &source, gaze_montage())?;
   let mut end = 0;
   let (mut placed, mut overlapping) = (Vec::new(), Vec::new());
+
   for &r in et_rows {
     let row = &segments[r];
     let (start, rows) = (count(row, segment::ET_START), count(row, segment::ET_ROWS));
+
     if start < end {
       overlapping.push(r);
       continue;
     }
+
     placed.push((r, (start, rows)));
     end = start + rows;
   }
+
   let runs: Vec<(u64, u64)> = placed.iter().map(|&(_, run)| run).collect();
   let spans = add_spans(writer, gaze, l2, entries, (layout::ET, precision), &runs, scratch)?;
   streams.gaze_spans.extend(placed.iter().map(|&(r, _)| r).zip(spans));
+
   for r in overlapping {
     let row = &segments[r];
+
     to_f32_le(
       l2.et_bytes(count(row, segment::ET_START), count(row, segment::ET_ROWS))?,
       precision,
       scratch,
     );
+
     streams.gaze_spans.insert(r, writer.append_span(gaze, scratch, None)?);
   }
+
   streams.gaze = Some(gaze);
 
   Ok(())
@@ -901,14 +971,17 @@ fn write_sentence<'a>(
 ) -> Result<(), IngestError> {
   let segments = l2.segments()?;
   let sentence_rows = l2.sentences()?;
+
   let text = stimulus(sentence.text.as_ref())
     .map(|t| writer.text(Level::Sentence, t))
     .transpose()?;
+
   let event = writer.add_event(Event {
     text,
     ordinal: small(s),
     ..Event::new(EventKind::Sentence)
   })?;
+
   if let (Some(eeg), Some(span)) = (streams.eeg, streams.sentence_spans[s]) {
     let rows = sentence_rows[s][sentence::ROWS];
     writer.add_extent(event, eeg, span, 0, rows)?;
@@ -918,6 +991,7 @@ fn write_sentence<'a>(
     let word_id: Option<ContentId> = stimulus(word.text.as_ref())
       .map(|t| writer.text(Level::Word, t))
       .transpose()?;
+
     let word_event = writer.add_event(Event {
       parent: Some(event),
       text,
@@ -926,6 +1000,7 @@ fn write_sentence<'a>(
       ordinal: small(w),
       ..Event::new(EventKind::Word)
     })?;
+
     for (column, &measure) in fields.measures.iter().enumerate() {
       if let Some(value) = word.measures[measure] {
         writer.set_feature(word_event, column, value)?;
@@ -934,6 +1009,7 @@ fn write_sentence<'a>(
 
     for &r in fixations(w).map_or(&[][..], Vec::as_slice) {
       let row = &segments[r];
+
       let fixation = writer.add_event(Event {
         parent: Some(word_event),
         text,
@@ -944,6 +1020,7 @@ fn write_sentence<'a>(
         timing: the_ir::Timing::EyeTracker,
         ..Event::new(EventKind::Fixation)
       })?;
+
       place_fixation(writer, l2, streams, fixation, r, row, sentence_rows)?;
     }
   }
@@ -967,15 +1044,19 @@ fn place_fixation(
     match SegmentKind::from_code(row[segment::KIND]) {
       Some(kind @ (SegmentKind::Slice | SegmentKind::PrefixSlice)) => {
         let buffer = usize::try_from(row[segment::BUFFER]).unwrap_or(usize::MAX);
+
         let (Some(Some(span)), Some(buffer_row)) = (streams.sentence_spans.get(buffer), sentence_rows.get(buffer))
         else {
           return Err(l2.layout(format!("segment {r} slices sentence {buffer}, which has no EEG")));
         };
+
         let onset = count(row, segment::START)
           .checked_sub(buffer_row[sentence::EEG_START])
           .ok_or_else(|| l2.layout(format!("segment {r} starts before its buffer")))?;
+
         let head = count(row, segment::ROWS_IN);
         writer.add_extent(fixation, eeg, *span, onset, head)?;
+
         // A prefix slice's head is the end of its buffer (verified in L2), so it is placed there, where it was
         // recorded, and its tail in its own span, whose first rows repeat the head and are left unreferenced.
         if kind == SegmentKind::PrefixSlice {
@@ -983,13 +1064,16 @@ fn place_fixation(
             .segment_spans
             .get(&r)
             .ok_or_else(|| l2.layout(format!("segment {r} has no span")))?;
+
           let rows = writer
             .span_rows(eeg, own)
             .ok_or_else(|| l2.layout(format!("prefix slice {r}'s own span is not in the eeg stream")))?;
+
           let tail = rows
             .checked_sub(head)
             .filter(|&tail| tail > 0)
             .ok_or_else(|| l2.layout(format!("prefix slice {r} has no tail past its {head}-row head")))?;
+
           writer.add_extent(fixation, eeg, own, head, tail)?;
         }
       }
@@ -998,12 +1082,14 @@ fn place_fixation(
           .segment_spans
           .get(&r)
           .ok_or_else(|| l2.layout(format!("segment {r} has no span")))?;
+
         let rows = writer.span_rows(eeg, span).unwrap_or(0);
         writer.add_extent(fixation, eeg, span, 0, rows)?;
       }
       Some(SegmentKind::Absent | SegmentKind::Other) | None => {}
     }
   }
+
   if let (Some(gaze), Some(&span)) = (streams.gaze, streams.gaze_spans.get(&r)) {
     let rows = writer.span_rows(gaze, span).unwrap_or(0);
     writer.add_extent(fixation, gaze, span, 0, rows)?;
@@ -1020,6 +1106,7 @@ fn shifted_note(segments: &[[i64; segment::WIDTH]]) -> Vec<String> {
     .filter(|row| matches!(row[segment::ALIGNMENT], -1 | 1))
     .map(|row| (row[segment::SENTENCE], row[segment::ALIGNMENT]))
     .collect();
+
   if shifted.is_empty() {
     return Vec::new();
   }
@@ -1027,6 +1114,7 @@ fn shifted_note(segments: &[[i64; segment::WIDTH]]) -> Vec<String> {
   let sentences: std::collections::BTreeSet<i64> = shifted.iter().map(|&(sentence, _)| sentence).collect();
   let next = shifted.iter().filter(|&&(_, alignment)| alignment == 1).count();
   let list: Vec<String> = sentences.iter().map(i64::to_string).collect();
+
   vec![format!(
     "{} fixation EEG segments lie in a neighbouring sentence's buffer as ZuCo stores them ({next} in the next one, \
      {} in the previous one), in {} sentences (ordinals {}): each fixation's EEG extent lies in that buffer's span (a \
@@ -1047,6 +1135,7 @@ fn slot_kinds(segments: &[[i64; segment::WIDTH]]) -> (usize, usize, usize) {
       .filter(|r| SegmentKind::from_code(r[segment::KIND]) == Some(kind))
       .count()
   };
+
   let et = |kind| {
     segments
       .iter()
@@ -1073,6 +1162,7 @@ fn omissions(
   let class = precision.class_name();
   let kept = "kept in L2";
   let mut out = Vec::new();
+
   for (group, &values) in OMITTED.iter().zip(&fields.omitted) {
     if values > 0 {
       out.push(Omission {
@@ -1081,6 +1171,7 @@ fn omissions(
       });
     }
   }
+
   for (pattern, values) in &fields.unnamed {
     out.push(Omission {
       count: *values,
@@ -1089,19 +1180,24 @@ fn omissions(
   }
 
   let no_raw = (0..sentences).filter(|&s| !has_raw(s)).count();
+
   let no_text = fields
     .sentences
     .iter()
     .filter(|s| stimulus(s.text.as_ref()).is_none())
     .count();
+
   let no_words = fields.sentences.iter().filter(|s| !s.word_struct).count();
+
   let empty_words = fields
     .sentences
     .iter()
     .flat_map(|s| &s.words)
     .filter(|w| stimulus(w.text.as_ref()).is_none())
     .count();
+
   let (eeg_other, et_other, et_samples) = slot_kinds(segments);
+
   for (n, what) in [
     (
       no_raw,
@@ -1175,6 +1271,7 @@ mod tests {
     for name in ["FFD_t1", "TRT_g2", "GD_a1_diff", "SFD_b2_diff", "GPT_t2"] {
       assert!(band_power(name), "{name} is a band power");
     }
+
     for name in [
       "FFD",
       "FFD_pupilsize",
@@ -1198,17 +1295,21 @@ mod tests {
     assert_eq!(role("sentenceData.word"), Role::Words);
     assert_eq!(role("sentenceData.word.content"), Role::WordText);
     assert_eq!(role("sentenceData.word.nFixations"), Role::Measure(0));
+
     assert_eq!(
       role("sentenceData.word.SFD_pupilsize"),
       Role::Measure(MEASURES.len() - 1)
     );
+
     assert_eq!(Some(role("sentenceData.mean_t1")), omitted("sentence band power"));
     assert_eq!(Some(role("sentenceData.word.TRT_g2_diff")), omitted("word band power"));
     assert_eq!(Some(role("sentenceData.word.fixPositions")), omitted("fixation order"));
+
     assert_eq!(
       Some(role("sentenceData.allFixations.x")),
       omitted("sentence fixation sequence")
     );
+
     assert_eq!(Some(role("sentenceData.wordbounds")), omitted("word boxes"));
     assert_eq!(Some(role("sentenceData.omissionRate")), omitted("omission rate"));
     // A measure name outside `word`, and anything unknown, is an unnamed omission.
@@ -1232,8 +1333,10 @@ mod tests {
       let mut row = [layout::NONE; segment::WIDTH];
       row[segment::SENTENCE] = sentence;
       row[segment::ALIGNMENT] = alignment;
+
       row
     };
+
     assert_eq!(
       shifted_note(&[row(0, 0), row(1, layout::ALIGNMENT_NONE)]),
       Vec::<String>::new()
@@ -1243,6 +1346,7 @@ mod tests {
 
     assert_eq!(note.len(), 1);
     assert!(note[0].starts_with("3 fixation EEG segments"), "{}", note[0]);
+
     assert!(
       note[0].contains("(2 in the next one, 1 in the previous one), in 2 sentences (ordinals 3, 7)"),
       "{}",
@@ -1263,6 +1367,7 @@ mod tests {
       let data: Vec<f32> = (0..rows * 105).map(|i| seed + f32::from(i)).collect();
       Value::Numeric(Numeric::new([105, u32::from(rows)], Data::F32(data)))
     };
+
     let structure = |fields: &[&str], values: Vec<Value>| {
       Value::Struct(Struct {
         dims: [1, u32::try_from(values.len() / fields.len()).unwrap_or(0)].into(),
@@ -1270,6 +1375,7 @@ mod tests {
         values,
       })
     };
+
     let sentence = |text: &str, seed: f32| {
       let words = structure(
         &["content", "rawEEG"],
@@ -1281,18 +1387,24 @@ mod tests {
           }),
         ],
       );
+
       vec![Value::Char(Char::from_text(text)), samples(4, seed), words]
     };
+
     let value = structure(
       &["content", "rawData", "word"],
       [sentence("one", 0.0), sentence("two", 1000.0)].concat(),
     );
+
     let source = work.join("resultsZAA_NR.mat");
+
     std::fs::write(
       &source,
       write_mat(&[("sentenceData", &value)], WriteOptions::default())?,
     )?;
+
     let dir = work.join("l2");
+
     crate::zuco1::write_l2(
       std::fs::File::open(&source)?,
       &source,
@@ -1320,6 +1432,7 @@ mod tests {
   fn fired() -> Cancel {
     let cancel = Cancel::new();
     cancel.cancel();
+
     cancel
   }
 
@@ -1329,11 +1442,13 @@ mod tests {
     let l2 = two_sentences(work.path())?;
 
     assert_eq!(read_fields(&l2, 2, &Cancel::new())?.sentences.len(), 2);
+
     let Err(error) = read_fields(&l2, 2, &fired()) else {
       panic!("a fired cancel lets the scan finish");
     };
 
     assert!(error.is_cancelled(), "{error}");
+
     Ok(())
   }
 
@@ -1346,15 +1461,18 @@ mod tests {
     // Unfired, both polls let the lowering finish, so the refusal below is the per-sentence poll's alone.
     lower_polling(&ZUCO1, &l2, &unit(), &[], &finished, &Cancel::new(), &Cancel::new())?;
     assert!(finished.join(the_ir::layout::RECORDING_JSON).is_file());
+
     let Err(error) = lower_polling(&ZUCO1, &l2, &unit(), &[], &cancelled, &Cancel::new(), &fired()) else {
       panic!("a fired per-sentence cancel lets the lowering finish");
     };
 
     assert!(error.is_cancelled(), "{error}");
+
     assert!(
       !cancelled.join(the_ir::layout::RECORDING_JSON).exists(),
       "a cancelled lowering finishes no recording"
     );
+
     Ok(())
   }
 

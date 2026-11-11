@@ -28,8 +28,10 @@ fn an_extent_outside_its_ancestors_is_excluded_by_default_or_kept_and_flagged() 
 
   // Event 23 (a fixation of the last sentence's first word) has its EEG in the previous sentence's buffer.
   let excluded = view.epochs(&fixations)?;
+
   for recording in excluded.recordings() {
     let report = recording.report();
+
     assert_eq!(
       (
         report.anchors_with_samples,
@@ -40,19 +42,23 @@ fn an_extent_outside_its_ancestors_is_excluded_by_default_or_kept_and_flagged() 
       (11, 1, 1, 10),
       "event 23: head outside, tail unchecked, the whole anchor excluded"
     );
+
     assert!(recording.segments().iter().all(|s| s[segment::EVENT] != 23));
   }
 
   let kept = view.epochs(&fixations.clone().containment(Containment::Keep))?;
   let recording = &kept.recordings()[0];
   let report = recording.report();
+
   assert_eq!((report.outside, report.unchecked, report.epochs), (1, 1, 11));
+
   // Recording 0's segments start at row 0 of the dataset's segments table, so its rows index both. Its head is
   // outside and its tail unchecked: the whole anchor is flagged, both segments.
   let flagged: Vec<[i64; 5]> = (0..recording.segments().len())
     .filter(|&row| recording.is_outside(row))
     .map(|row| recording.segments()[row])
     .collect();
+
   assert_eq!(
     flagged,
     [[23, 1, 0, 650 + 10, 40], [23, 3, 0, 2150, 30]],
@@ -62,21 +68,25 @@ fn an_extent_outside_its_ancestors_is_excluded_by_default_or_kept_and_flagged() 
   // Sentences have no gaze extents, so nothing judges where a gaze extent lies: unchecked, not inside.
   let gaze = view.epochs(&Epoch::new(EventKind::Fixation, "gaze"))?;
   let report = gaze.recordings()[0].report();
+
   assert_eq!((report.outside, report.unchecked, report.epochs), (0, 11, 11));
 
   // Trials nested in block trials are judged by their block's extent; the blocks themselves have no ancestor. The
   // planted trial 8 of block 1 lies in block 2's rows: outside, its anchor excluded.
   let blocks = View::open(&store, "blocks")?.epochs(&Epoch::new(EventKind::Trial, "eeg"))?;
   let report = blocks.recordings()[0].report();
+
   assert_eq!(
     (report.outside, report.unchecked, report.epochs),
     (1, 2, 8),
     "two blocks unchecked"
   );
+
   assert!(blocks.recordings()[0].segments().iter().all(|s| s[segment::EVENT] != 8));
 
   // No ancestors at all: nothing is judged and nothing flagged unless planted.
   let trials = View::open(&store, "trials")?.epochs(&Epoch::new(EventKind::Trial, "eeg"))?;
+
   for recording in trials.recordings() {
     assert_eq!((recording.report().outside, recording.report().unchecked), (0, 11));
   }
@@ -90,6 +100,7 @@ fn fixated_and_has_samples_are_kept_apart_per_unit() -> TestResult {
   let view = View::open(&store, "reading")?;
   let epochs = view.epochs(&Epoch::new(EventKind::Fixation, "eeg"))?;
   let masks = view.masks(&epochs, EventKind::Word)?;
+
   assert!(masks.has_fixated());
 
   // Words are event rows 1, 2, 4, 8, 9, 11, 14, 18, 20, 21; word w of a sentence is fixated w % 4 times, and word 20
@@ -100,18 +111,22 @@ fn fixated_and_has_samples_are_kept_apart_per_unit() -> TestResult {
     .copied()
     .filter(|u| u[unit::RECORDING] == 0)
     .collect();
+
   assert_eq!(
     units.iter().map(|u| u[unit::EVENT]).collect::<Vec<_>>(),
     [1, 2, 4, 8, 9, 11, 14, 18, 20, 21]
   );
+
   assert_eq!(
     units.iter().map(|u| u[unit::FIXATIONS]).collect::<Vec<_>>(),
     [0, 1, 2, 0, 1, 2, 3, 0, 1, 1]
   );
+
   assert_eq!(
     units.iter().map(|u| u[unit::EPOCHS]).collect::<Vec<_>>(),
     [0, 1, 2, 0, 1, 2, 3, 0, 0, 1]
   );
+
   for report in masks.reports() {
     assert_eq!((report.units, report.fixated, report.with_samples), (10, Some(7), 6));
   }
@@ -119,6 +134,7 @@ fn fixated_and_has_samples_are_kept_apart_per_unit() -> TestResult {
   // One epoch per word under `First`: the same words have samples.
   let first = view.epochs(&Epoch::new(EventKind::Fixation, "eeg").policy(Policy::First))?;
   let per_word = view.masks(&first, EventKind::Word)?;
+
   assert_eq!(per_word.reports()[0].with_samples, 6);
   assert_ne!(per_word.key(), masks.key(), "one artifact per epochs view");
 
@@ -130,17 +146,21 @@ fn a_dataset_without_eye_tracking_has_no_fixated_mask() -> TestResult {
   let (_root, store) = store()?;
   let view = View::open(&store, "trials")?;
   let masks = view.masks(&view.epochs(&Epoch::new(EventKind::Trial, "eeg"))?, EventKind::Trial)?;
+
   assert!(!masks.has_fixated());
+
   assert!(
     masks.units().iter().all(|u| u[unit::FIXATIONS] == unit::UNKNOWN),
     "absent, not zero"
   );
+
   for report in masks.reports() {
     assert_eq!(
       (report.units, report.fixated, report.with_samples),
       (12, None, 11),
       "the last trial has no samples"
     );
+
     assert_eq!((report.epochs_with_nan, report.nan), (0, 0));
   }
 
@@ -166,13 +186,16 @@ fn nan_is_masked_per_sample_as_runs_never_per_channel() -> TestResult {
     (&[[0, 400]], [400, 400]),
     (&[], [0, 400]),
   ];
+
   for (row, (runs, counts)) in expected.iter().enumerate() {
     let got: Vec<[i64; 2]> = masks
       .nan_runs(row)
       .iter()
       .map(|r| [r[run::FIRST], r[run::LEN]])
       .collect();
+
     assert_eq!((got.as_slice(), masks.nan()[row]), (*runs, *counts), "epoch {row}");
+
     assert!(
       masks
         .nan_runs(row)
@@ -180,6 +203,7 @@ fn nan_is_masked_per_sample_as_runs_never_per_channel() -> TestResult {
         .all(|r| r[run::EPOCH] == i64::try_from(row).unwrap_or(-1))
     );
   }
+
   let report = masks.reports()[0];
   assert_eq!((report.epochs_with_nan, report.epochs_all_nan, report.nan), (5, 1, 882));
   assert_eq!(report.elements, 5600);
@@ -194,29 +218,37 @@ fn masks_are_reused_and_read_for_the_selected_recordings() -> TestResult {
   let spec = Epoch::new(EventKind::Trial, "eeg");
   let view = View::open(&store, "trials")?;
   let built = view.masks(&view.epochs(&spec)?, EventKind::Trial)?;
+
   assert_eq!(built.outcome(), Outcome::Created);
 
   let overt = View::open(&store, "trials")?.tasks(&["overt"])?;
   let narrowed = overt.masks(&overt.epochs(&spec)?, EventKind::Trial)?;
+
   assert_eq!((narrowed.outcome(), narrowed.key()), (Outcome::Hit, built.key()));
   assert_eq!(narrowed.reports().len(), 1);
+
   assert!(
     narrowed.selected_units().iter().all(|u| u[unit::RECORDING] == 2),
     "P03 only"
   );
+
   assert_eq!(narrowed.selected_units().len(), 12);
 
   // NaN runs depend only on the recordings and the stream: another unit kind or epochs view reads no sample.
   let reading = View::open(&store, "reading")?;
+
   let words = reading.masks(
     &reading.epochs(&Epoch::new(EventKind::Fixation, "eeg"))?,
     EventKind::Word,
   )?;
+
   let sentences = reading.masks(
     &reading.epochs(&Epoch::new(EventKind::Sentence, "eeg"))?,
     EventKind::Sentence,
   )?;
+
   assert_ne!(words.key(), sentences.key());
+
   assert_eq!(
     reading.nan("eeg")?.outcome(),
     Outcome::Hit,

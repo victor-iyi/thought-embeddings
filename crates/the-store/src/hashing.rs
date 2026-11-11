@@ -47,6 +47,7 @@ impl<W: Write> Write for HashingWriter<W> {
   fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
     let written = self.inner.write(buf)?;
     self.hasher.update(&buf[..written]);
+
     Ok(written)
   }
 
@@ -105,6 +106,7 @@ impl HeaderLastHasher {
     let region_start = HEADER_LEN as u64;
     let mut current = blake3::Hasher::new();
     current.set_input_offset(region_start);
+
     Self {
       region_start,
       filled: 0,
@@ -126,6 +128,7 @@ impl HeaderLastHasher {
       self.absorb(now);
       self.filled += now.len() as u64;
       data = rest;
+
       if self.filled == self.region_start {
         self.flush_pending();
         self.done.push(self.current.finalize_non_root());
@@ -150,11 +153,14 @@ impl HeaderLastHasher {
       let take = (STEP - self.pending.len()).min(data.len());
       self.pending.extend_from_slice(&data[..take]);
       data = &data[take..];
+
       if self.pending.len() < STEP {
         return;
       }
+
       self.flush_pending();
     }
+
     let whole = data.len() - data.len() % STEP;
     let (aligned, tail) = data.split_at(whole);
     hash_into(&mut self.current, aligned);
@@ -174,6 +180,7 @@ impl HeaderLastHasher {
   /// * `header` - the final header, exactly as it is written over the placeholder at the start of the file.
   pub(crate) fn finish(mut self, header: &[u8; HEADER_LEN]) -> Key {
     self.flush_pending();
+
     let last = if self.filled > 0 {
       self.current.finalize_non_root()
     } else if let Some(last) = self.done.pop() {
@@ -182,10 +189,13 @@ impl HeaderLastHasher {
     } else {
       return blake3::hash(header).into();
     };
+
     let mut left = blake3::Hasher::new().update(header).finalize_non_root();
+
     for region in &self.done {
       left = merge_subtrees_non_root(&left, region, Mode::Hash);
     }
+
     merge_subtrees_root(&left, &last, Mode::Hash).into()
   }
 }
@@ -202,6 +212,7 @@ mod tests {
   fn header_last_hash_equals_the_plain_hash_of_the_whole_file() {
     let mut header = [0_u8; HEADER_LEN];
     header[..6].copy_from_slice(b"\x93NUMPY");
+
     let lengths = [
       0,
       1,
@@ -222,18 +233,24 @@ mod tests {
       // Reaches the [8 MiB, 16 MiB) region, where whole multi-step runs hash in place on every core.
       (9 << 20) + 77,
     ];
+
     for len in lengths {
       let body = bytes(len);
+
       for step in [1, 7, 1000, 4096, 65_536, 65_537, 1_050_000, usize::MAX] {
         if (step == 1 && len > 20_000) || (step < 4096 && len > 1 << 22) {
           continue;
         }
+
         let mut hasher = HeaderLastHasher::new();
+
         for piece in body.chunks(step.min(len.max(1))) {
           hasher.update(piece);
         }
+
         let mut whole = header.to_vec();
         whole.extend_from_slice(&body);
+
         assert_eq!(
           hasher.finish(&header),
           Key::from(blake3::hash(&whole)),
@@ -254,6 +271,7 @@ mod tests {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
       let take = buf.len().min(3);
       self.taken.extend_from_slice(&buf[..take]);
+
       Ok(take)
     }
 
@@ -267,28 +285,35 @@ mod tests {
   fn a_short_write_hashes_only_the_bytes_the_inner_writer_took() -> io::Result<()> {
     let mut writer = HashingWriter::new(Trickle::default());
     assert_eq!(writer.write(b"abcdef")?, 3);
+
     writer.flush()?;
+
     let (inner, count, key) = writer.finish();
     assert_eq!(inner.taken, b"abc");
     assert_eq!(inner.flushes, 1, "flush reaches the inner writer");
     assert_eq!(count, 3);
     assert_eq!(key, Key::from(blake3::hash(b"abc")));
+
     Ok(())
   }
 
   #[test]
   fn an_empty_body_hashes_as_the_header_alone_and_empty_updates_change_nothing() {
     let header = [7_u8; HEADER_LEN];
+
     assert_eq!(
       HeaderLastHasher::new().finish(&header),
       Key::from(blake3::hash(&header))
     );
+
     let mut hasher = HeaderLastHasher::new();
     hasher.update(&[]);
     hasher.update(b"x");
     hasher.update(&[]);
+
     let mut whole = header.to_vec();
     whole.push(b'x');
+
     assert_eq!(hasher.finish(&header), Key::from(blake3::hash(&whole)));
   }
 
@@ -297,10 +322,12 @@ mod tests {
     let mut writer = HashingWriter::new(Vec::new());
     writer.write_all(b"hello ")?;
     writer.write_all(b"world")?;
+
     let (inner, count, key) = writer.finish();
     assert_eq!(inner, b"hello world");
     assert_eq!(count, 11);
     assert_eq!(key, Key::from(blake3::hash(b"hello world")));
+
     Ok(())
   }
 }

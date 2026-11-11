@@ -98,14 +98,17 @@ impl Adapter for Demo {
 
   fn discover(&self, root: &Path) -> Result<Vec<Unit>, IngestError> {
     let mut units = Vec::new();
+
     for entry in fs::read_dir(root).map_err(|source| IngestError::io(root, source))? {
       let entry = entry.map_err(|source| IngestError::io(root, source))?;
       let name = entry.file_name().to_string_lossy().into_owned();
+
       let Some(subject) = name.strip_suffix(".tsv") else {
         continue;
       };
 
       let bytes = entry.metadata().map_err(|source| IngestError::io(root, source))?.len();
+
       units.push(Unit {
         subject: subject.to_owned(),
         session: None,
@@ -140,6 +143,7 @@ impl Adapter for Demo {
       dir: dir.to_path_buf(),
       reason: "the lowering needs the native artifact".to_owned(),
     })?;
+
     let sentences = read_sentences(native)?;
     let table = Npy::open(native.path(SAMPLES_FILE)?)?;
     let samples = table.as_slice::<f32>()?;
@@ -152,6 +156,7 @@ impl Adapter for Demo {
       run: None,
       aggregate: false,
     };
+
     let provenance = Provenance {
       adapter: self.card().adapter,
       adapter_version: ADAPTER_VERSION,
@@ -159,28 +164,34 @@ impl Adapter for Demo {
       omissions: vec![],
       notes: vec![],
     };
+
     let mut writer = RecordingWriter::create(dir, id, SignalForm::Segmented, provenance, vec![])?;
     let eeg = writer.add_stream("eeg", StreamKind::Neural, RATE_HZ, "declared by the example", montage())?;
 
     // One span per sentence (the source releases only the samples recorded while a sentence was read, so a span has
     // no known start time), and a sentence event covering all of it.
     let mut first_row = 0_usize;
+
     for (text, rows) in sentences {
       job.check()?;
+
       let values = samples
         .get(first_row * CHANNELS.len()..(first_row + rows) * CHANNELS.len())
         .ok_or_else(|| IngestError::Layout {
           dir: native.dir.clone(),
           reason: format!("{SENTENCES_FILE} covers more rows than {SAMPLES_FILE} holds"),
         })?;
+
       first_row += rows;
 
       let span = writer.append_span(eeg, values, None)?;
       let content = writer.text(Level::Sentence, &text)?;
+
       let sentence = writer.add_event(Event {
         text: Some(content),
         ..Event::new(EventKind::Sentence)
       })?;
+
       writer.add_extent(sentence, eeg, span, 0, rows as u64)?;
     }
 
@@ -213,6 +224,7 @@ impl Native for TsvParse {
         reason: format!("expected one source file, got {}", sources.len()),
       });
     };
+
     let path = source.path().to_path_buf();
 
     // One streaming pass, which is also the pass that fingerprints the source; the sample table is hashed while it
@@ -221,24 +233,30 @@ impl Native for TsvParse {
     let mut sentences = Vec::new();
     let (mut line, mut values) = (String::new(), Vec::<f32>::new());
     let mut reader = BufReader::new(source);
+
     while {
       job.check()?;
       line.clear();
+
       reader
         .read_line(&mut line)
         .map_err(|error| IngestError::io(&path, error))?
         > 0
     } {
       job.progress(line.len() as u64);
+
       let malformed = |reason: &str| IngestError::Unrecognised {
         path: path.clone(),
         reason: format!("sentence {}: {reason}", sentences.len() + 1),
       };
+
       let (text, samples) = line.trim_end().split_once('\t').ok_or_else(|| malformed("no tab"))?;
       values.clear();
+
       for value in samples.split_whitespace() {
         values.push(value.parse().map_err(|_| malformed("a sample is not a number"))?);
       }
+
       if values.is_empty() || !values.len().is_multiple_of(CHANNELS.len()) {
         return Err(malformed("the samples do not fill whole time steps"));
       }
@@ -246,12 +264,15 @@ impl Native for TsvParse {
       table.write(&values)?;
       sentences.push(json!({ "text": text, "rows": values.len() / CHANNELS.len() }));
     }
+
     let entry = table.finish()?;
     let list = dir.join(SENTENCES_FILE);
+
     let bytes = serde_json::to_vec(&sentences).map_err(|source| IngestError::Json {
       path: list.clone(),
       source,
     })?;
+
     fs::write(&list, bytes).map_err(|source| IngestError::io(&list, source))?;
 
     Ok(vec![entry])
@@ -283,6 +304,7 @@ impl Parity for ValueParity {
 
   fn digest(&self, native: &Artifact, cancel: &Cancel) -> Result<Vec<u8>, IngestError> {
     cancel.check()?;
+
     let texts: Vec<String> = read_sentences(native)?.into_iter().map(|(text, _)| text).collect();
     let table = Npy::open(native.path(SAMPLES_FILE)?)?;
     let digest = json!({ "texts": texts, "samples": table.as_slice::<f32>()? });
@@ -300,15 +322,18 @@ impl Parity for ValueParity {
         source,
       })
     };
+
     let (ours, theirs) = (parse(ours)?, parse(theirs)?);
     let patterns = ["texts", "samples"].map(|pattern| (pattern, ours.get(pattern) == theirs.get(pattern)));
     let matched = patterns.iter().filter(|(_, same)| *same).count() as u64;
     let mismatched = patterns.len() as u64 - matched;
+
     // `verify` reads `pass`, `matched` and `mismatched` back from the report it keeps as the parity artifact.
     let agreement: serde_json::Map<String, Value> = patterns
       .iter()
       .map(|(name, same)| ((*name).to_owned(), json!(same)))
       .collect();
+
     let report = json!({
       "pass": mismatched == 0,
       "matched": matched,
@@ -358,6 +383,7 @@ fn montage() -> Montage {
 fn read_sentences(native: &Artifact) -> Result<Vec<(String, usize)>, IngestError> {
   let path = native.path(SENTENCES_FILE)?;
   let bytes = fs::read(&path).map_err(|source| IngestError::io(&path, source))?;
+
   let list: Vec<Value> = serde_json::from_slice(&bytes).map_err(|source| IngestError::Json {
     path: path.clone(),
     source,
@@ -368,6 +394,7 @@ fn read_sentences(native: &Artifact) -> Result<Vec<(String, usize)>, IngestError
     .map(|entry| {
       let text = entry["text"].as_str();
       let rows = entry["rows"].as_u64().and_then(|rows| usize::try_from(rows).ok());
+
       text
         .zip(rows)
         .map(|(text, rows)| (text.to_owned(), rows))
@@ -392,12 +419,15 @@ fn sample(subject: usize, sentence: usize, row: u16, channel: usize) -> f32 {
 /// `<stem>.json`, the name `verify` looks for.
 fn write_source(root: &Path, references: &Path) -> Result<u64, Box<dyn Error>> {
   let mut bytes = 0;
+
   for (subject, (name, sentences)) in SUBJECTS.iter().enumerate() {
     let (mut text, mut texts, mut samples) = (String::new(), Vec::new(), Vec::new());
+
     for (sentence, (words, rows)) in sentences.iter().enumerate() {
       let values: Vec<f32> = (0..*rows)
         .flat_map(|row| (0..CHANNELS.len()).map(move |channel| sample(subject, sentence, row, channel)))
         .collect();
+
       let line: Vec<String> = values.iter().map(f32::to_string).collect();
       writeln!(text, "{words}\t{}", line.join(" "))?;
       texts.push(*words);
@@ -405,10 +435,12 @@ fn write_source(root: &Path, references: &Path) -> Result<u64, Box<dyn Error>> {
     }
 
     fs::write(root.join(format!("{name}.tsv")), &text)?;
+
     fs::write(
       references.join(format!("{name}.json")),
       serde_json::to_vec(&json!({ "texts": texts, "samples": samples }))?,
     )?;
+
     bytes += text.len() as u64;
   }
 
@@ -427,6 +459,7 @@ fn stage<T, S: Display>(
 ) -> Result<T, Box<dyn Error>> {
   let started = Instant::now();
   let (value, said) = work()?;
+
   println!(
     "[{number}] {name:<8} {:>8.2} ms  {said}",
     started.elapsed().as_secs_f64() * 1e3
@@ -445,11 +478,13 @@ fn stage<T, S: Display>(
 fn read_back(store: &Store, dataset: &Dataset) -> Result<(Vec<String>, String), Box<dyn Error>> {
   let mut lines = Vec::new();
   let (mut spans_read, mut samples_read) = (0, 0);
+
   for entry in &dataset.index().recordings {
     // Opening maps every table and checks its invariants once; the reads below copy nothing.
     let recording = dataset.recording(store, entry)?;
     let eeg = recording.stream_index("eeg").ok_or("an eeg stream")?;
     let stream = &recording.streams()[eeg].meta;
+
     lines.push(format!(
       "{}: stream {} at {} Hz, {} channels, {} rows in {} span(s)",
       entry.id.subject,
@@ -463,20 +498,24 @@ fn read_back(store: &Store, dataset: &Dataset) -> Result<(Vec<String>, String), 
     for (index, row) in recording.spans(eeg)?.iter().enumerate() {
       let samples = recording.span_samples(eeg, index)?;
       let first: Vec<String> = samples.iter().take(CHANNELS.len()).map(f32::to_string).collect();
+
       lines.push(format!(
         "  span {index}: rows {}..{}, first time step [{}]",
         row[span::START],
         row[span::START] + row[span::ROWS],
         first.join(", ")
       ));
+
       spans_read += 1;
       samples_read += samples.len();
     }
 
     // An event names its text by content id; the dataset's text table resolves it.
     let (events, texts) = (recording.events()?, recording.event_texts()?);
+
     for row in recording.extents()? {
       let event = usize::try_from(row[extent::EVENT])?;
+
       if events[event][event::KIND] != EventKind::Sentence.code() {
         continue;
       }
@@ -484,6 +523,7 @@ fn read_back(store: &Store, dataset: &Dataset) -> Result<(Vec<String>, String), 
       let id = ContentId(texts[event][event_text::TEXT]);
       let (_, sentence) = dataset.texts().get(id).ok_or("the sentence's text")?;
       let samples = recording.extent_samples(row)?;
+
       lines.push(format!(
         "  sentence {sentence:?} ({:016x}): {} time steps x {} channels",
         id.0,
@@ -492,6 +532,7 @@ fn read_back(store: &Store, dataset: &Dataset) -> Result<(Vec<String>, String), 
       ));
     }
   }
+
   let said = format!(
     "{} recordings, {spans_read} spans, {samples_read} samples",
     dataset.index().recordings.len()
@@ -521,6 +562,7 @@ fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {
   let tmp = the::store::workspace_res()?
     .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
+
   fs::create_dir_all(&tmp)?;
 
   Ok(tempfile::tempdir_in(&tmp)?)
@@ -542,6 +584,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   stage(2, "source", || {
     fs::create_dir_all(&root)?;
     fs::create_dir_all(&references)?;
+
     let bytes = write_source(&root, &references)?;
 
     Ok((
@@ -556,6 +599,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   stage(3, "adapter", || {
     let mut units = Demo.discover(&root)?;
     units.sort_by(|a, b| a.name.cmp(&b.name));
+
     let listed: Vec<String> = units
       .iter()
       .map(|unit| format!("{} ({} B)", unit.name, unit.bytes))
@@ -570,6 +614,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     Ok((summary, said))
   })?;
+
   for unit in &first.source.units {
     println!(
       "      {}: source {} B, BLAKE3 {:.16}..., native {:.16}..., summary {}",
@@ -580,15 +625,18 @@ fn main() -> Result<(), Box<dyn Error>> {
       unit.summary
     );
   }
+
   let pins: Vec<String> = store
     .pins()?
     .into_iter()
     .map(|(name, key)| format!("{name} -> {:.16}...", key.to_hex()))
     .collect();
+
   println!("      pins: {}", pins.join(", "));
 
   stage(5, "verify", || {
     let summary = verify(&store, &Demo, &references, &options)?;
+
     let units: Vec<String> = summary
       .units
       .iter()
@@ -598,6 +646,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ParityStatus::Unchecked => format!("{} unchecked", unit.name),
       })
       .collect();
+
     let said = format!(
       "{}; {} of {} failed",
       units.join(", "),
@@ -610,6 +659,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
   stage(6, "rebuild", || {
     let again = build(&store, &Demo, &root, &options)?;
+
     let said = format!(
       "nothing done: {}, {} parsed, {} lowered",
       again.nothing_done(),
@@ -624,6 +674,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (key, dataset) = pinned_dataset(&store, DATASET)?.ok_or("the build pinned the dataset index")?;
     let index = dataset.index();
     let capabilities: Vec<&str> = index.capabilities.iter().map(|capability| capability.name()).collect();
+
     let said = format!(
       "{} -> {:.16}...: subjects {:?}, verified: {} ({}), capabilities {}",
       dataset_pin(DATASET),
@@ -638,6 +689,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   })?;
 
   let lines = stage(8, "read", || read_back(&store, &dataset))?;
+
   for line in lines {
     println!("      {line}");
   }

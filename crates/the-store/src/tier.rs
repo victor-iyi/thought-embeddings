@@ -131,6 +131,7 @@ impl DirTier {
   /// ```
   pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
     let root = root.into();
+
     if root.is_relative() {
       return Err(StoreError::RelativeRemote(root));
     }
@@ -143,6 +144,7 @@ impl DirTier {
       let path = root.join(sub);
       fs::create_dir_all(&path).map_err(io(&path))?;
     }
+
     Ok(Self { root })
   }
 
@@ -173,14 +175,18 @@ fn copy_tree(manifest: &Manifest, from: &Path, to: &Path) -> Result<(), StoreErr
     let relative = safe_path(&file.path)?;
     let source = from.join(relative);
     let target = to.join(relative);
+
     if let Some(parent) = target.parent() {
       fs::create_dir_all(parent).map_err(io(parent))?;
     }
+
     fs::copy(&source, &target).map_err(io(&source))?;
   }
+
   // The manifest goes last: its presence is what marks a copy complete.
   let source = from.join(MANIFEST);
   fs::copy(&source, to.join(MANIFEST)).map_err(io(&source))?;
+
   Ok(())
 }
 
@@ -195,6 +201,7 @@ impl Tier for DirTier {
 
   fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError> {
     let dir = self.object_dir(key);
+
     if dir.join(MANIFEST).is_file() {
       Manifest::read_for(&dir, key).map(Some)
     } else {
@@ -204,28 +211,35 @@ impl Tier for DirTier {
 
   fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError> {
     let dir = self.object_dir(key);
+
     if !dir.join(MANIFEST).is_file() {
       return Ok(false);
     }
+
     // The remote is untrusted: a manifest that does not describe `key`, or names paths outside the artifact, is
     // rejected before anything is copied.
     let manifest = Manifest::read_for(&dir, key)?;
     copy_tree(&manifest, &dir, dest)?;
+
     Ok(true)
   }
 
   fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
     let final_dir = self.object_dir(&manifest.key);
     let complete = |dir: &Path| Manifest::read_for(dir, &manifest.key).is_ok();
+
     if complete(&final_dir) {
       return Ok(());
     }
+
     let staging = self.root.join("tmp").join(unique_name(&manifest.key));
     fs::create_dir_all(&staging).map_err(io(&staging))?;
     copy_tree(manifest, dir, &staging)?;
+
     if let Some(parent) = final_dir.parent() {
       fs::create_dir_all(parent).map_err(io(parent))?;
     }
+
     if fs::rename(&staging, &final_dir).is_err() {
       // Another publisher got there first, or something else is in the way: a partial copy (no manifest) or a manifest
       // that does not describe this key. Replace either; a complete, matching copy stays (readers verify).
@@ -236,6 +250,7 @@ impl Tier for DirTier {
         fs::rename(&staging, &final_dir).map_err(io(&final_dir))?;
       }
     }
+
     Ok(())
   }
 }

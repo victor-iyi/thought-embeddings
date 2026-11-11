@@ -61,8 +61,10 @@ mod location;
 #[cfg(test)]
 mod lockfile;
 mod manifest;
-// The one place this crate maps files; its safety contract is at the top of the module.
-#[allow(unsafe_code)]
+#[expect(
+  unsafe_code,
+  reason = "the one place this crate maps files; its safety contract is at the top of the module"
+)]
 mod mmap;
 mod npy;
 mod producer;

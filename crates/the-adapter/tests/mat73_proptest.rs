@@ -122,6 +122,7 @@ fn a_v5_file_is_not_a_v73_file() {
     the_adapter::mat::testing::WriteOptions::default(),
   )
   .unwrap();
+
   assert!(Mat73File::open(Cursor::new(bytes)).is_err());
 }
 
@@ -129,9 +130,11 @@ fn a_v5_file_is_not_a_v73_file() {
 fn a_non_struct_variable_cannot_be_streamed_as_a_struct_array() {
   let bytes = write_mat73(&[("v", &Value::Char(Char::from_text("x")))], WriteOptions::default()).unwrap();
   let mut file = Mat73File::open(Cursor::new(bytes)).unwrap();
+
   let Err(error) = file.struct_array("v") else {
     panic!("a char streamed as a struct")
   };
+
   assert!(error.to_string().contains("at v"), "{error}");
 }
 
@@ -149,10 +152,13 @@ impl std::io::Read for InOrder {
   fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
     let at = self.inner.position();
     let n = self.inner.read(buf)?;
+
     if at <= self.hashed {
       self.hashed = self.hashed.max(at + n as u64);
     }
+
     self.reached = self.reached.max(at + n as u64);
+
     Ok(n)
   }
 }
@@ -174,6 +180,7 @@ fn a_streamed_parse_reads_every_byte_it_reaches_in_order_so_the_fingerprint_need
       Data::F64((0..3150).map(|v| f64::from(v + seed)).collect()),
     ))
   };
+
   let value = Value::Struct(Struct {
     dims: Dims::row(20),
     fields: vec!["content".into(), "rawData".into()],
@@ -181,16 +188,20 @@ fn a_streamed_parse_reads_every_byte_it_reaches_in_order_so_the_fingerprint_need
       .flat_map(|i| [Value::Char(Char::from_text("a sentence")), samples(i)])
       .collect(),
   });
+
   let bytes = write_mat73(&[("sentenceData", &value)], WriteOptions::default()).unwrap();
   let len = bytes.len() as u64;
+
   let mut source = InOrder {
     inner: Cursor::new(bytes),
     hashed: 0,
     reached: 0,
   };
+
   {
     let mut file = Mat73File::open_with(&mut source, true).unwrap();
     let mut array = file.struct_array("sentenceData").unwrap().unwrap();
+
     while array.next_element().unwrap().is_some() {}
   }
 
@@ -199,6 +210,7 @@ fn a_streamed_parse_reads_every_byte_it_reaches_in_order_so_the_fingerprint_need
     "the parse reached {} of {len} bytes",
     source.reached
   );
+
   assert_eq!(
     source.hashed, source.reached,
     "a byte was read before the bytes before it"

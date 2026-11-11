@@ -188,9 +188,11 @@ impl Dtype {
     let mut chars = descr.chars();
     let order = chars.next()?;
     let code = chars.as_str();
+
     if !matches!(order, '<' | '|' | '=') {
       return None;
     }
+
     Self::ALL.into_iter().find(|dtype| &dtype.descr()[1..] == code)
   }
 }
@@ -256,26 +258,32 @@ fn npy_error(path: &Path, reason: impl Into<String>) -> StoreError {
 /// * `shape` - every dimension, leading first; a one-element shape is written as Python's `(n,)`.
 fn header(dtype: Dtype, shape: &[u64]) -> Option<[u8; HEADER_LEN]> {
   let dims: Vec<String> = shape.iter().map(u64::to_string).collect();
+
   let tuple = if dims.len() == 1 {
     format!("({},)", dims[0])
   } else {
     format!("({})", dims.join(", "))
   };
+
   let text = format!(
     "{{'descr': '{}', 'fortran_order': False, 'shape': {tuple}, }}",
     dtype.descr()
   );
+
   if PREAMBLE_V1 + text.len() + 1 > HEADER_LEN {
     return None;
   }
+
   let mut out = [b' '; HEADER_LEN];
   out[..6].copy_from_slice(MAGIC);
   out[6] = 1;
   out[7] = 0;
+
   let text_len = u16::try_from(HEADER_LEN - PREAMBLE_V1).ok()?;
   out[8..10].copy_from_slice(&text_len.to_le_bytes());
   out[PREAMBLE_V1..PREAMBLE_V1 + text.len()].copy_from_slice(text.as_bytes());
   out[HEADER_LEN - 1] = b'\n';
+
   Some(out)
 }
 
@@ -346,24 +354,31 @@ impl<T: NpyDtype> NpyWriter<T> {
   pub fn create(dir: &Path, relative: &str, row_shape: &[u64]) -> Result<Self, StoreError> {
     let relative = normalize(relative)?;
     let path = dir.join(&relative);
+
     if row_shape.contains(&0) {
       return Err(npy_error(
         &path,
         "a zero in the row shape leaves the leading dimension unknowable",
       ));
     }
+
     let mut widest = vec![u64::MAX];
     widest.extend_from_slice(row_shape);
+
     let placeholder = header(T::DTYPE, &widest).ok_or_else(|| npy_error(&path, "too many dimensions"))?;
+
     let row_len = row_shape
       .iter()
       .try_fold(1_u64, |acc, &dim| acc.checked_mul(dim))
       .ok_or_else(|| npy_error(&path, "row shape overflows"))?;
+
     if let Some(parent) = path.parent() {
       fs::create_dir_all(parent).map_err(io(parent))?;
     }
+
     let mut file = BufWriter::with_capacity(1 << 20, File::create(&path).map_err(io(&path))?);
     file.write_all(&placeholder).map_err(io(&path))?;
+
     Ok(Self {
       file,
       path,
@@ -408,14 +423,17 @@ impl<T: NpyDtype> NpyWriter<T> {
         "a zero-dimensional array is not supported",
       ));
     };
+
     let mut writer = Self::create(dir, relative, row_shape)?;
     writer.write(data)?;
+
     if writer.rows() != Some(rows) {
       return Err(npy_error(
         &writer.path,
         format!("shape {shape:?} does not hold {} elements", data.len()),
       ));
     }
+
     writer.finish()
   }
 
@@ -432,6 +450,7 @@ impl<T: NpyDtype> NpyWriter<T> {
   /// [`StoreError::Io`] if the write fails.
   pub fn write(&mut self, data: &[T]) -> Result<(), StoreError> {
     let bytes: &[u8] = bytemuck::cast_slice(data);
+
     if bytes.len() >= OVERLAP_MIN {
       let (hasher, file) = (&mut self.hasher, &mut self.file);
       let ((), written) = rayon::join(|| hasher.update(bytes), || file.write_all(bytes));
@@ -440,7 +459,9 @@ impl<T: NpyDtype> NpyWriter<T> {
       self.hasher.update(bytes);
       self.file.write_all(bytes).map_err(io(&self.path))?;
     }
+
     self.elements += data.len() as u64;
+
     Ok(())
   }
 
@@ -465,13 +486,16 @@ impl<T: NpyDtype> NpyWriter<T> {
     let Some(rows) = self.rows() else {
       return Err(npy_error(&self.path, "the elements written do not make whole rows"));
     };
+
     let mut shape = vec![rows];
     shape.extend_from_slice(&self.row_shape);
+
     let header = header(T::DTYPE, &shape).ok_or_else(|| npy_error(&self.path, "too many dimensions"))?;
     let path = self.path;
     let mut file = self.file.into_inner().map_err(|error| io(&path)(error.into_error()))?;
     file.seek(SeekFrom::Start(0)).map_err(io(&path))?;
     file.write_all(&header).map_err(io(&path))?;
+
     Ok(FileEntry {
       path: self.relative,
       bytes: HEADER_LEN as u64 + self.elements * T::DTYPE.size() as u64,
@@ -513,6 +537,7 @@ impl HeaderParser<'_> {
   /// * `byte` - the punctuation expected: `{`, `}`, `:`, `,`, `(` or `)`.
   fn eat(&mut self, byte: u8) -> bool {
     self.skip_space();
+
     if self.text.get(self.at) == Some(&byte) {
       self.at += 1;
       true
@@ -525,35 +550,44 @@ impl HeaderParser<'_> {
   /// UTF-8.
   fn string(&mut self) -> Option<String> {
     self.skip_space();
+
     let quote = *self.text.get(self.at).filter(|&&q| q == b'\'' || q == b'"')?;
     let start = self.at + 1;
     let length = self.text.get(start..)?.iter().position(|&b| b == quote)?;
     self.at = start + length + 1;
+
     String::from_utf8(self.text[start..start + length].to_vec()).ok()
   }
 
   /// The next value: a string, a tuple of integers or a boolean; `None` for anything else.
   fn literal(&mut self) -> Option<Literal> {
     self.skip_space();
+
     match self.text.get(self.at)? {
       b'\'' | b'"' => self.string().map(Literal::Text),
       b'(' => {
         self.at += 1;
+
         let mut dims = Vec::new();
+
         loop {
           if self.eat(b')') {
             return Some(Literal::Tuple(dims));
           }
+
           self.skip_space();
+
           let digits = self
             .text
             .get(self.at..)?
             .iter()
             .take_while(|b| b.is_ascii_digit())
             .count();
+
           let number = std::str::from_utf8(&self.text[self.at..self.at + digits]).ok()?;
           dims.push(number.parse().ok()?);
           self.at += digits;
+
           if !self.eat(b',') {
             return self.eat(b')').then_some(Literal::Tuple(dims));
           }
@@ -576,22 +610,28 @@ impl HeaderParser<'_> {
   /// A repeated key keeps its last value, as Python's own parser would.
   fn dictionary(mut self) -> Option<(String, bool, Vec<u64>)> {
     let (mut descr, mut fortran, mut shape) = (None, None, None);
+
     if !self.eat(b'{') {
       return None;
     }
+
     while !self.eat(b'}') {
       let key = self.string()?;
+
       if !self.eat(b':') {
         return None;
       }
+
       match (key.as_str(), self.literal()?) {
         ("descr", Literal::Text(text)) => descr = Some(text),
         ("fortran_order", Literal::Flag(flag)) => fortran = Some(flag),
         ("shape", Literal::Tuple(dims)) => shape = Some(dims),
         _ => return None,
       }
+
       self.eat(b',');
     }
+
     Some((descr?, fortran?, shape?))
   }
 }
@@ -642,13 +682,16 @@ impl Npy {
     let path = path.as_ref();
     let map = Mapped::open(path)?;
     let bytes = map.bytes();
+
     if bytes.len() < PREAMBLE_V1 || &bytes[..6] != MAGIC {
       return Err(npy_error(path, "not an NPY file"));
     }
+
     let (text_len, preamble) = match bytes[6] {
       1 => (usize::from(u16::from_le_bytes([bytes[8], bytes[9]])), PREAMBLE_V1),
       2 | 3 if bytes.len() >= 12 => {
         let len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+
         (
           usize::try_from(len).map_err(|_| npy_error(path, "header too long"))?,
           12,
@@ -656,28 +699,37 @@ impl Npy {
       }
       major => return Err(npy_error(path, format!("unsupported NPY version {major}"))),
     };
+
     let data_start = preamble + text_len;
+
     let text = bytes
       .get(preamble..data_start)
       .ok_or_else(|| npy_error(path, "truncated header"))?;
+
     let (descr, fortran, shape) = HeaderParser { text, at: 0 }
       .dictionary()
       .ok_or_else(|| npy_error(path, "unreadable header dictionary"))?;
+
     let dtype = Dtype::from_descr(&descr).ok_or_else(|| npy_error(path, format!("unsupported dtype {descr:?}")))?;
+
     if fortran && shape.len() > 1 {
       return Err(npy_error(path, "Fortran-order arrays are not supported"));
     }
+
     let expected = shape
       .iter()
       .try_fold(dtype.size() as u64, |acc, &dim| acc.checked_mul(dim))
       .ok_or_else(|| npy_error(path, "shape overflows"))?;
+
     let actual = (bytes.len() - data_start) as u64;
+
     if actual != expected {
       return Err(npy_error(
         path,
         format!("{actual} data bytes, but the shape needs {expected}"),
       ));
     }
+
     Ok(Self {
       map,
       path: path.to_path_buf(),
@@ -732,6 +784,7 @@ impl Npy {
         format!("holds {}, not {}", self.dtype.descr(), T::DTYPE.descr()),
       ));
     }
+
     bytemuck::try_cast_slice(self.data()).map_err(|error| npy_error(&self.path, format!("{error:?}")))
   }
 }
@@ -745,12 +798,15 @@ mod tests {
     let bytes = header(Dtype::F32, &[3, 105]).ok_or("no header")?;
     assert_eq!(&bytes[..8], b"\x93NUMPY\x01\x00");
     assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 4086);
+
     let text = b"{'descr': '<f4', 'fortran_order': False, 'shape': (3, 105), }";
     assert_eq!(&bytes[10..10 + text.len()], text);
     assert!(bytes[10 + text.len()..HEADER_LEN - 1].iter().all(|&b| b == b' '));
     assert_eq!(bytes[HEADER_LEN - 1], b'\n');
+
     let one = header(Dtype::Bool, &[7]).ok_or("no header")?;
     assert!(one[10..].starts_with(b"{'descr': '|b1', 'fortran_order': False, 'shape': (7,), }"));
+
     Ok(())
   }
 
@@ -758,16 +814,21 @@ mod tests {
   fn numpy_written_headers_parse() {
     let text = b"{'descr': '<i8', 'fortran_order': False, 'shape': (2, 3), }      \n";
     let parsed = HeaderParser { text, at: 0 }.dictionary();
+
     assert_eq!(parsed, Some(("<i8".to_owned(), false, vec![2, 3])));
+
     let scalar = HeaderParser {
       text: b"{'descr': '<f8', 'fortran_order': True, 'shape': (), }",
       at: 0,
     };
+
     assert_eq!(scalar.dictionary(), Some(("<f8".to_owned(), true, vec![])));
+
     let extra = HeaderParser {
       text: b"{'descr': '<f8', 'fortran_order': True, 'shape': (), 'x': 1}",
       at: 0,
     };
+
     assert!(extra.dictionary().is_none());
   }
 
@@ -782,16 +843,19 @@ mod tests {
       Some(("|u1".to_owned(), false, vec![4])),
       "double quotes, no spaces, a one-tuple"
     );
+
     assert_eq!(
       parse(b"{'shape': (1, 2, 3), 'descr': '<u2', 'fortran_order': False}"),
       Some(("<u2".to_owned(), false, vec![1, 2, 3])),
       "any key order, no trailing comma"
     );
+
     assert_eq!(
       parse(b"{'descr': '<u2', 'descr': '<f4', 'fortran_order': False, 'shape': (2,)}").map(|parsed| parsed.0),
       Some("<f4".to_owned()),
       "a repeated key keeps its last value"
     );
+
     for bad in [
       &b""[..],
       b"[]",
@@ -825,8 +889,10 @@ mod tests {
     assert_eq!(Dtype::from_descr(">f4"), None);
     assert_eq!(Dtype::from_descr("<c8"), None);
     assert_eq!(Dtype::from_descr(""), None);
+
     for dtype in Dtype::ALL {
       assert_eq!(Dtype::from_descr(dtype.descr()), Some(dtype), "{dtype:?}");
+
       let code: usize = dtype.descr()[2..].parse().unwrap_or_default();
       assert_eq!(dtype.size(), code, "{dtype:?}: size matches the type string");
     }

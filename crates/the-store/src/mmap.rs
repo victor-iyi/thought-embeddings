@@ -34,6 +34,7 @@ impl Mapped {
     // SAFETY: the file is an artifact file, immutable once written (module contract), so the mapped bytes cannot
     // change or vanish while the map lives; the map is read-only.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(io(path))?;
+
     Ok(Self(map))
   }
 
@@ -52,16 +53,21 @@ mod tests {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("mapped.bin");
     std::fs::write(&path, b"mapped bytes")?;
+
     assert_eq!(Mapped::open(&path)?.bytes(), b"mapped bytes");
+
     std::fs::write(&path, b"")?;
+
     assert!(
       Mapped::open(&path)?.bytes().is_empty(),
       "an empty file maps to no bytes"
     );
+
     assert!(matches!(
       Mapped::open(&dir.path().join("absent")),
       Err(StoreError::Io { .. })
     ));
+
     Ok(())
   }
 }

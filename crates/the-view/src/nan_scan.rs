@@ -89,19 +89,25 @@ fn is_nan(bits: u32) -> bool {
 /// * `runs` - (first, length) runs, in order.
 fn scan(values: &[u8], offset: i64, open: &mut Option<i64>, runs: &mut Vec<[i64; 2]>) {
   let (words, _) = values.as_chunks::<4>();
+
   for (b, block) in words.chunks(BLOCK).enumerate() {
     let base = offset + code(b * BLOCK);
+
     let any = block
       .iter()
       .fold(false, |any, word| any | is_nan(u32::from_le_bytes(*word)));
+
     if !any {
       if let Some(start) = open.take() {
         runs.push([start, base - start]);
       }
+
       continue;
     }
+
     for (i, word) in block.iter().enumerate() {
       let position = base + code(i);
+
       match (is_nan(u32::from_le_bytes(*word)), *open) {
         (true, None) => *open = Some(position),
         (false, Some(start)) => {
@@ -133,14 +139,18 @@ fn part_runs(path: &Path, buffer: &mut Vec<u8>) -> Result<(Vec<[i64; 2]>, i64), 
   file.seek(SeekFrom::Start(size - bytes as u64)).map_err(io)?;
 
   buffer.resize(BUFFER_BYTES, 0);
+
   let (mut runs, mut open, mut read) = (Vec::new(), None, 0_usize);
+
   while read < bytes {
     let take = (bytes - read).min(BUFFER_BYTES);
     file.read_exact(&mut buffer[..take]).map_err(io)?;
     scan(&buffer[..take], code(read / 4), &mut open, &mut runs);
     read += take;
   }
+
   let elements = code(bytes / 4);
+
   if let Some(start) = open {
     runs.push([start, elements - start]);
   }
@@ -166,10 +176,12 @@ fn write(recordings: &[Arc<Recording>], stream: &str, dir: &Path) -> Result<Vec<
     .filter_map(|(position, recording)| {
       let index = recording.stream_index(stream)?;
       let count = recording.streams()[index].meta.parts.len();
+
       Some((0..count).map(move |part| (position, part, recording.dir().join(layout::part_path(stream, part)))))
     })
     .flatten()
     .collect();
+
   let scanned = parts
     .par_iter()
     .map_init(Vec::new, |buffer, (position, part, path)| {
@@ -184,11 +196,14 @@ fn write(recordings: &[Arc<Recording>], stream: &str, dir: &Path) -> Result<Vec<
       ..NanReport::default()
     })
     .collect();
+
   let mut table: Vec<i64> = Vec::new();
+
   for (position, part, runs, elements) in scanned {
     let report = &mut reports[position];
     report.elements += elements.cast_unsigned();
     report.runs += runs.len() as u64;
+
     for [first, len] in runs {
       report.nan += len.cast_unsigned();
       table.extend([code(position), code(part), first, len]);
@@ -201,11 +216,14 @@ fn write(recordings: &[Arc<Recording>], stream: &str, dir: &Path) -> Result<Vec<
     &[(table.len() / part_run::WIDTH) as u64, part_run::WIDTH as u64],
     &table,
   )?];
+
   let path = dir.join(REPORT);
+
   let json = serde_json::to_vec_pretty(&reports).map_err(|source| IrError::Json {
     path: path.clone(),
     source,
   })?;
+
   std::fs::write(&path, json).map_err(|source| IrError::io(&path, source))?;
 
   Ok(entries)
@@ -270,9 +288,11 @@ impl Nan {
     let runs = self.runs();
     let key = (code(position), code(part));
     let at_part = |row: &[i64; part_run::WIDTH]| (row[part_run::RECORDING], row[part_run::PART]);
+
     let first = runs.partition_point(|row| {
       at_part(row) < key || (at_part(row) == key && row[part_run::FIRST] + row[part_run::LEN] <= start)
     });
+
     let end = runs.partition_point(|row| at_part(row) < key || (at_part(row) == key && row[part_run::FIRST] < end));
 
     runs.get(first..end.max(first)).unwrap_or(&[])
@@ -292,24 +312,30 @@ impl Nan {
   fn check(&self, dir: &Path, recordings: usize) -> Result<(), ViewError> {
     let invalid = |reason: String| ViewError::Ir(IrError::invalid(dir, reason));
     self.runs.as_slice::<i64>()?;
+
     if self.runs.shape().len() != 2 || self.runs.shape()[1] != part_run::WIDTH as u64 {
       return Err(invalid(format!("a runs table of shape {:?}", self.runs.shape())));
     }
+
     if self.reports.len() != recordings {
       return Err(invalid(format!(
         "{} reports for {recordings} recordings",
         self.reports.len()
       )));
     }
+
     let runs = self.runs();
+
     let sorted = runs.par_windows(2).all(|pair| {
       let (a, b) = (pair[0], pair[1]);
+
       (
         a[part_run::RECORDING],
         a[part_run::PART],
         a[part_run::FIRST] + a[part_run::LEN],
       ) <= (b[part_run::RECORDING], b[part_run::PART], b[part_run::FIRST])
     });
+
     let inside = runs.par_iter().all(|row| {
       self.reports.get(at(row[part_run::RECORDING])).is_some_and(|report| {
         row[part_run::PART] >= 0
@@ -318,6 +344,7 @@ impl Nan {
           && (row[part_run::FIRST] + row[part_run::LEN]).cast_unsigned() <= report.elements
       })
     });
+
     if !(sorted && inside) {
       return Err(invalid(format!(
         "runs sorted and disjoint {sorted}, within their parts {inside}"
@@ -359,6 +386,7 @@ impl View<'_> {
     // Keyed on the part files' content, not the recordings': a recording re-lowered with only its events or extents
     // changed has the same parts, so its NaN runs are found, not scanned again.
     let prefix = format!("streams/{stream}/part-");
+
     let parts = index
       .recordings
       .par_iter()
@@ -367,6 +395,7 @@ impl View<'_> {
           let reason = format!("recording {} is not in the store", entry.key);
           ViewError::Ir(IrError::invalid(self.dataset().dir(), reason))
         })?;
+
         let mut hashes: Vec<(usize, String)> = artifact
           .manifest
           .files
@@ -376,11 +405,15 @@ impl View<'_> {
             Some((part, file.blake3.to_hex()))
           })
           .collect();
+
         hashes.sort_unstable();
+
         Ok(hashes.into_iter().map(|(_, hash)| hash).collect::<Vec<String>>())
       })
       .collect::<Result<Vec<_>, ViewError>>()?;
+
     let recipe = Recipe::new("view.nan", producer!("the-view/nan", NAN_VERSION)).params(&(stream, &parts))?;
+
     let (artifact, outcome) = self
       .store()
       .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
@@ -390,6 +423,7 @@ impl View<'_> {
     let path = artifact.dir.join(REPORT);
     let text = std::fs::read(&path).map_err(|source| IrError::io(&path, source))?;
     let reports = serde_json::from_slice(&text).map_err(|source| IrError::Json { path, source })?;
+
     let nan = Nan {
       stream: stream.to_owned(),
       key: artifact.key(),
@@ -397,6 +431,7 @@ impl View<'_> {
       runs: Npy::open(artifact.dir.join(RUNS))?,
       reports,
     };
+
     nan.check(&artifact.dir, index.recordings.len())?;
 
     Ok(nan)
@@ -414,18 +449,22 @@ mod tests {
     values[5] = f32::NAN;
     values[BLOCK - 2..BLOCK + 3].fill(f32::NAN);
     values[3 * BLOCK - 1] = f32::NAN;
+
     let data = bytes(&values);
 
     // In one call, and in two that split a run.
     let (mut runs, mut open) = (Vec::new(), None);
     scan(&data, 0, &mut open, &mut runs);
+
     assert_eq!(
       (runs.as_slice(), open),
       (&[[5, 1], [code(BLOCK) - 2, 5]][..], Some(code(3 * BLOCK) - 1))
     );
+
     let (mut split, mut open) = (Vec::new(), None);
     scan(&data[..4 * BLOCK], 0, &mut open, &mut split);
     scan(&data[4 * BLOCK..], code(BLOCK), &mut open, &mut split);
+
     assert_eq!(split, runs);
 
     assert!(is_nan(f32::NAN.to_bits()) && is_nan((-f32::NAN).to_bits()));

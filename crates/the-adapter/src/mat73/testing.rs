@@ -72,10 +72,13 @@ pub fn write_mat73(variables: &[(&str, &Value)], options: WriteOptions) -> std::
     options,
     canonical_empty: None,
   };
+
   let mut members = Vec::new();
+
   for (name, value) in variables {
     members.push(((*name).to_owned(), writer.value(value)?));
   }
+
   let root = writer.group(&members, &[]);
 
   // The superblock: version 0, 8-byte addresses and lengths, base address 512 (after the user block).
@@ -86,18 +89,23 @@ pub fn write_mat73(variables: &[(&str, &Value)], options: WriteOptions) -> std::
   head.extend_from_slice(&4_u16.to_le_bytes());
   head.extend_from_slice(&16_u16.to_le_bytes());
   head.extend_from_slice(&0_u32.to_le_bytes());
+
   for address in [512, UNDEFINED, eof, UNDEFINED, 0, root] {
     head.extend_from_slice(&address.to_le_bytes());
   }
+
   head.extend_from_slice(&[0; 24]);
   writer.buf[..96].copy_from_slice(&head);
 
   let mut out = Vec::with_capacity(512 + writer.buf.len());
+
   let mut text =
     "MATLAB 7.3 MAT-file, Platform: test, Created on: Thu Jan  1 00:00:00 1970 HDF5 schema 1.00 .".to_owned();
+
   while text.len() < 116 {
     text.push(' ');
   }
+
   out.extend_from_slice(text.as_bytes());
   out.extend_from_slice(&[0; 8]);
   out.extend_from_slice(&0x0200_u16.to_le_bytes());
@@ -136,6 +144,7 @@ impl Writer {
     while !self.buf.len().is_multiple_of(8) {
       self.buf.push(0);
     }
+
     let at = self.buf.len() as u64;
     self.buf.extend_from_slice(bytes);
 
@@ -149,26 +158,31 @@ impl Writer {
         if let Some(at) = self.canonical_empty {
           return Ok(at);
         }
+
         let at = self.empty("canonical empty", &[0, 0])?;
         self.canonical_empty = Some(at);
+
         Ok(at)
       }
       Value::Numeric(n) if n.dims.numel() == 0 => self.empty(n.class().name(), &n.dims),
       Value::Numeric(n) => {
         let (dtype, bytes) = numeric(&n.real);
         let class = string_attr("MATLAB_class", n.class().name());
+
         self.dataset(&n.dims, &dtype, &bytes, &[class])
       }
       Value::Logical(l) if l.dims.numel() == 0 => self.empty("logical", &l.dims),
       Value::Logical(l) => {
         let bytes: Vec<u8> = l.data.iter().map(|&b| u8::from(b)).collect();
         let attrs = [string_attr("MATLAB_class", "logical"), int_attr("MATLAB_int_decode", 1)];
+
         self.dataset(&l.dims, &int_dtype(1, false), &bytes, &attrs)
       }
       Value::Char(c) if c.dims.numel() == 0 => self.empty("char", &c.dims),
       Value::Char(c) => {
         let bytes: Vec<u8> = c.units.iter().flat_map(|u| u.to_le_bytes()).collect();
         let attrs = [string_attr("MATLAB_class", "char"), int_attr("MATLAB_int_decode", 2)];
+
         self.dataset(&c.dims, &int_dtype(2, false), &bytes, &attrs)
       }
       Value::Cell(c) if c.dims.numel() == 0 => self.empty("cell", &c.dims),
@@ -178,7 +192,9 @@ impl Writer {
           .iter()
           .map(|item| self.value(item))
           .collect::<std::io::Result<Vec<_>>>()?;
+
         let bytes: Vec<u8> = refs.iter().flat_map(|r| r.to_le_bytes()).collect();
+
         self.dataset(
           &c.dims,
           &reference_dtype(),
@@ -190,6 +206,7 @@ impl Writer {
       Value::Struct(s) => {
         let fields = s.fields.len();
         let mut members = Vec::with_capacity(fields);
+
         if s.dims.numel() == 1 {
           for (name, value) in s.fields.iter().zip(&s.values) {
             members.push((name.clone(), self.value(value)?));
@@ -197,6 +214,7 @@ impl Writer {
         } else {
           // Element-major values; each field becomes a dataset of one reference per element.
           let mut refs = vec![Vec::new(); fields];
+
           for (index, value) in s
             .values
             .iter()
@@ -206,11 +224,14 @@ impl Writer {
             let address = self.value(value)?;
             refs[index % fields].extend_from_slice(&address.to_le_bytes());
           }
+
           for (name, bytes) in s.fields.iter().zip(refs) {
             members.push((name.clone(), self.dataset(&s.dims, &reference_dtype(), &bytes, &[])?));
           }
         }
+
         let names = self.fields_attr(&s.fields);
+
         Ok(self.group(&members, &[string_attr("MATLAB_class", "struct"), names]))
       }
     }
@@ -233,6 +254,7 @@ impl Writer {
   fn dataset(&mut self, dims: &[u32], dtype: &[u8], bytes: &[u8], attrs: &[Attr]) -> std::io::Result<u64> {
     let shape: Vec<u64> = dims.iter().rev().map(|&d| u64::from(d)).collect();
     let mut messages = vec![(0x0001, dataspace(&shape)), (0x0003, dtype.to_vec())];
+
     if bytes.len() <= self.options.compact_up_to {
       messages.push((0x0008, compact(bytes)?));
     } else if let (Some(chunk), 2) = (self.options.chunk, shape.len()) {
@@ -240,9 +262,11 @@ impl Writer {
       let (btree, chunk) = self.chunked(bytes, &shape, chunk, esize)?;
       let mut layout = vec![3, 2, 3];
       layout.extend_from_slice(&btree.to_le_bytes());
+
       for d in chunk {
         layout.extend_from_slice(&u32::try_from(d).unwrap_or(u32::MAX).to_le_bytes());
       }
+
       layout.extend_from_slice(&u32::try_from(esize).unwrap_or(u32::MAX).to_le_bytes());
       messages.push((0x0008, layout));
       messages.push((0x000b, self.filters(esize)));
@@ -260,11 +284,15 @@ impl Writer {
   /// The filter pipeline message: shuffle (if asked) then deflate.
   fn filters(&self, esize: usize) -> Vec<u8> {
     let mut filters: Vec<(u16, u32)> = Vec::new();
+
     if self.options.shuffle {
       filters.push((2, u32::try_from(esize).unwrap_or(u32::MAX)));
     }
+
     filters.push((1, 3));
+
     let mut out = vec![1, u8::try_from(filters.len()).unwrap_or(u8::MAX), 0, 0, 0, 0, 0, 0];
+
     for (id, value) in filters {
       out.extend_from_slice(&id.to_le_bytes());
       out.extend_from_slice(&0_u16.to_le_bytes());
@@ -289,33 +317,42 @@ impl Writer {
     let chunk = [chunk[0].clamp(1, shape[0].max(1)), chunk[1].clamp(1, shape[1].max(1))];
     let mut entries = Vec::new();
     let mut row = 0;
+
     while row < shape[0] {
       let mut col = 0;
+
       while col < shape[1] {
         let mut data = vec![0_u8; index(chunk[0] * chunk[1]) * esize];
+
         for r in 0..chunk[0].min(shape[0] - row) {
           let n = index(chunk[1].min(shape[1] - col)) * esize;
           let from = index((row + r) * shape[1] + col) * esize;
           let to = index(r * chunk[1]) * esize;
           data[to..to + n].copy_from_slice(&bytes[from..from + n]);
         }
+
         if self.options.shuffle && esize > 1 {
           let n = data.len() / esize;
           let mut shuffled = vec![0; data.len()];
+
           for (element, value) in data.chunks_exact(esize).enumerate() {
             for (byte, &b) in value.iter().enumerate() {
               shuffled[byte * n + element] = b;
             }
           }
+
           data = shuffled;
         }
+
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(3));
         encoder.write_all(&data)?;
+
         let packed = encoder.finish()?;
         let at = self.append(&packed);
         entries.push((u32::try_from(packed.len()).unwrap_or(u32::MAX), [row, col], at));
         col += chunk[1];
       }
+
       row += chunk[0];
     }
 
@@ -324,16 +361,21 @@ impl Writer {
     node.extend_from_slice(&u16::try_from(entries.len()).unwrap_or(u16::MAX).to_le_bytes());
     node.extend_from_slice(&UNDEFINED.to_le_bytes());
     node.extend_from_slice(&UNDEFINED.to_le_bytes());
+
     for (size, [r, c], at) in &entries {
       node.extend_from_slice(&size.to_le_bytes());
       node.extend_from_slice(&0_u32.to_le_bytes());
+
       for offset in [*r, *c, 0] {
         node.extend_from_slice(&offset.to_le_bytes());
       }
+
       node.extend_from_slice(&at.to_le_bytes());
     }
+
     node.extend_from_slice(&0_u32.to_le_bytes());
     node.extend_from_slice(&0_u32.to_le_bytes());
+
     for offset in [shape[0], shape[1], 0] {
       node.extend_from_slice(&offset.to_le_bytes());
     }
@@ -346,27 +388,34 @@ impl Writer {
     let mut heap = b"GCOL".to_vec();
     heap.extend_from_slice(&[1, 0, 0, 0]);
     heap.extend_from_slice(&[0; SIZE]);
+
     for (index, name) in fields.iter().enumerate() {
       heap.extend_from_slice(&u16::try_from(index + 1).unwrap_or(u16::MAX).to_le_bytes());
       heap.extend_from_slice(&1_u16.to_le_bytes());
       heap.extend_from_slice(&[0; 4]);
       heap.extend_from_slice(&(name.len() as u64).to_le_bytes());
       heap.extend_from_slice(name.as_bytes());
+
       while !heap.len().is_multiple_of(8) {
         heap.push(0);
       }
     }
+
     heap.extend_from_slice(&[0; 16]);
+
     let size = heap.len() as u64;
     heap[8..16].copy_from_slice(&size.to_le_bytes());
+
     let collection = self.append(&heap);
 
     let mut data = Vec::new();
+
     for (index, name) in fields.iter().enumerate() {
       data.extend_from_slice(&u32::try_from(name.len()).unwrap_or(u32::MAX).to_le_bytes());
       data.extend_from_slice(&collection.to_le_bytes());
       data.extend_from_slice(&u32::try_from(index + 1).unwrap_or(u32::MAX).to_le_bytes());
     }
+
     let mut dtype = vec![0x19, 0, 0, 0];
     dtype.extend_from_slice(&16_u32.to_le_bytes());
     dtype.extend_from_slice(&string_dtype(1));
@@ -384,32 +433,39 @@ impl Writer {
   fn group(&mut self, members: &[(String, u64)], attrs: &[Attr]) -> u64 {
     let mut members = members.to_vec();
     members.sort_by(|a, b| a.0.cmp(&b.0));
+
     let mut names = vec![0_u8; 8];
     let mut offsets = Vec::new();
+
     for (name, _) in &members {
       offsets.push(names.len() as u64);
       names.extend_from_slice(name.as_bytes());
       names.push(0);
+
       while !names.len().is_multiple_of(8) {
         names.push(0);
       }
     }
+
     let data = self.append(&names);
     let mut heap = b"HEAP".to_vec();
     heap.extend_from_slice(&[0; 4]);
     heap.extend_from_slice(&(names.len() as u64).to_le_bytes());
     heap.extend_from_slice(&UNDEFINED.to_le_bytes());
     heap.extend_from_slice(&data.to_le_bytes());
+
     let heap = self.append(&heap);
 
     let mut snod = b"SNOD".to_vec();
     snod.extend_from_slice(&[1, 0]);
     snod.extend_from_slice(&u16::try_from(members.len()).unwrap_or(u16::MAX).to_le_bytes());
+
     for ((_, address), offset) in members.iter().zip(&offsets) {
       snod.extend_from_slice(&offset.to_le_bytes());
       snod.extend_from_slice(&address.to_le_bytes());
       snod.extend_from_slice(&[0; 24]);
     }
+
     let snod = self.append(&snod);
 
     let mut tree = b"TREE".to_vec();
@@ -419,10 +475,12 @@ impl Writer {
     tree.extend_from_slice(&UNDEFINED.to_le_bytes());
     tree.extend_from_slice(&UNDEFINED.to_le_bytes());
     tree.extend_from_slice(&0_u64.to_le_bytes());
+
     if entries == 1 {
       tree.extend_from_slice(&snod.to_le_bytes());
       tree.extend_from_slice(&offsets.last().copied().unwrap_or(0).to_le_bytes());
     }
+
     let tree = self.append(&tree);
 
     let mut table = tree.to_le_bytes().to_vec();
@@ -435,7 +493,9 @@ impl Writer {
   fn header(&mut self, messages: &[(u16, Vec<u8>)], attrs: &[Attr]) -> u64 {
     let mut all: Vec<(u16, Vec<u8>)> = messages.to_vec();
     all.extend(attrs.iter().map(|a| (0x000c, attribute(a))));
+
     let mut body = Vec::new();
+
     for (kind, data) in &all {
       let padded = data.len().div_ceil(8) * 8;
       body.extend_from_slice(&kind.to_le_bytes());
@@ -444,6 +504,7 @@ impl Writer {
       body.extend_from_slice(data);
       body.resize(body.len() + padded - data.len(), 0);
     }
+
     let mut out = vec![1, 0];
     out.extend_from_slice(&u16::try_from(all.len()).unwrap_or(u16::MAX).to_le_bytes());
     out.extend_from_slice(&1_u32.to_le_bytes());
@@ -463,6 +524,7 @@ fn index(value: u64) -> usize {
 /// A version 1 dataspace message of `dims`.
 fn dataspace(dims: &[u64]) -> Vec<u8> {
   let mut out = vec![1, u8::try_from(dims.len()).unwrap_or(u8::MAX), 0, 0, 0, 0, 0, 0];
+
   for d in dims {
     out.extend_from_slice(&d.to_le_bytes());
   }
@@ -487,17 +549,21 @@ fn attribute(attr: &Attr) -> Vec<u8> {
       v.push(0);
     }
   };
+
   let space = dataspace(&attr.dims);
   let mut name = attr.name.as_bytes().to_vec();
   name.push(0);
+
   let mut out = vec![1, 0];
   out.extend_from_slice(&u16::try_from(name.len()).unwrap_or(u16::MAX).to_le_bytes());
   out.extend_from_slice(&u16::try_from(attr.dtype.len()).unwrap_or(u16::MAX).to_le_bytes());
   out.extend_from_slice(&u16::try_from(space.len()).unwrap_or(u16::MAX).to_le_bytes());
+
   for part in [&name, &attr.dtype, &space] {
     out.extend_from_slice(part);
     pad(&mut out);
   }
+
   out.extend_from_slice(&attr.data);
 
   out
@@ -565,18 +631,21 @@ fn numeric(data: &Data) -> (Vec<u8>, Vec<u8>) {
   fn le<T: Copy, const N: usize>(values: &[T], f: fn(T) -> [u8; N]) -> Vec<u8> {
     values.iter().flat_map(|&v| f(v)).collect()
   }
+
   let float = |size: u32| {
     let (sign, exp_at, exp, mant, bias) = if size == 4 {
       (31, 23, 8, 23, 127_u32)
     } else {
       (63, 52, 11, 52, 1023)
     };
+
     let mut out = vec![0x11, 0x20, sign, 0];
     out.extend_from_slice(&size.to_le_bytes());
     out.extend_from_slice(&0_u16.to_le_bytes());
     out.extend_from_slice(&(u16::try_from(size).unwrap_or(0) * 8).to_le_bytes());
     out.extend_from_slice(&[exp_at, exp, 0, mant]);
     out.extend_from_slice(&bias.to_le_bytes());
+
     out
   };
 

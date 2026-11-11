@@ -17,6 +17,7 @@ fn element(dtype: u32, payload: &[u8]) -> Vec<u8> {
   bytes.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
   bytes.extend_from_slice(payload);
   bytes.resize(bytes.len().next_multiple_of(8), 0);
+
   bytes
 }
 
@@ -54,9 +55,11 @@ fn doubles(values: &[f64]) -> Vec<u8> {
 /// A little-endian file holding `elements`.
 fn file(elements: &[Vec<u8>]) -> Vec<u8> {
   let mut bytes = header(ByteOrder::Little);
+
   for element in elements {
     bytes.extend_from_slice(element);
   }
+
   bytes
 }
 
@@ -72,6 +75,7 @@ fn defect(variable: Vec<u8>) -> Malformed {
     Ok(None) => panic!("no variable"),
     Err(error) => error,
   };
+
   error
     .malformed()
     .cloned()
@@ -85,6 +89,7 @@ fn a_matrix_must_open_with_eight_bytes_of_uint32_array_flags() {
     dims(&[1, 1]),
     name("v"),
   ]);
+
   assert_eq!(
     defect(wrong_type),
     Malformed::UnexpectedType {
@@ -92,11 +97,13 @@ fn a_matrix_must_open_with_eight_bytes_of_uint32_array_flags() {
       found: DataType::Int32.code()
     }
   );
+
   let wrong_length = matrix(&[
     element(DataType::UInt32.code(), &[6, 0, 0, 0]),
     dims(&[1, 1]),
     name("v"),
   ]);
+
   assert!(matches!(defect(wrong_length), Malformed::UnexpectedType { .. }));
 }
 
@@ -107,6 +114,7 @@ fn a_matrix_needs_int32_dimensions_and_at_least_one_of_them() {
     element(DataType::UInt32.code(), &[1, 0, 0, 0, 1, 0, 0, 0]),
     name("v"),
   ]);
+
   assert_eq!(
     defect(wrong_type),
     Malformed::UnexpectedType {
@@ -114,10 +122,12 @@ fn a_matrix_needs_int32_dimensions_and_at_least_one_of_them() {
       found: DataType::UInt32.code()
     }
   );
+
   assert_eq!(
     defect(matrix(&[flags(DOUBLE, 0), dims(&[]), name("v")])),
     Malformed::BadDims("no dimensions")
   );
+
   assert_eq!(
     defect(matrix(&[flags(DOUBLE, 0), dims(&[1, -2]), name("v")])),
     Malformed::BadDims("negative dimension")
@@ -127,6 +137,7 @@ fn a_matrix_needs_int32_dimensions_and_at_least_one_of_them() {
 #[test]
 fn a_matrix_name_must_be_int8_or_uint8_text() {
   let wrong = matrix(&[flags(DOUBLE, 0), dims(&[1, 1]), element(DataType::Int16.code(), b"vv")]);
+
   assert_eq!(
     defect(wrong),
     Malformed::UnexpectedType {
@@ -134,15 +145,19 @@ fn a_matrix_name_must_be_int8_or_uint8_text() {
       found: DataType::Int16.code()
     }
   );
+
   let uint8_name = matrix(&[
     flags(DOUBLE, 0),
     dims(&[1, 1]),
     element(DataType::UInt8.code(), b"u8"),
     doubles(&[2.0]),
   ]);
+
   let mut file = open(file(&[uint8_name])).unwrap();
   let variable = file.next_variable().unwrap().unwrap();
+
   assert_eq!(variable.name(), "u8");
+
   assert_eq!(
     variable.read().unwrap(),
     Value::Numeric(Numeric::new([1, 1], Data::F64(vec![2.0])))
@@ -168,6 +183,7 @@ fn int32(value: i32) -> Vec<u8> {
 #[test]
 fn struct_field_names_must_be_nul_padded_utf8_of_one_positive_width() {
   let names = |bytes: &[u8]| element(DataType::Int8.code(), bytes);
+
   let cases = [
     (
       record(int32(-1), names(b"a\0\0\0")),
@@ -197,10 +213,13 @@ fn struct_field_names_must_be_nul_padded_utf8_of_one_positive_width() {
       },
     ),
   ];
+
   for (variable, expected) in cases {
     assert_eq!(defect(variable.clone()), expected);
+
     // Streaming the struct array reads the same field names and refuses them the same way.
     let mut file = open(file(&[variable])).unwrap();
+
     let error = file
       .next_variable()
       .unwrap()
@@ -208,6 +227,7 @@ fn struct_field_names_must_be_nul_padded_utf8_of_one_positive_width() {
       .into_struct_array()
       .err()
       .unwrap();
+
     assert_eq!(error.malformed(), Some(&expected));
   }
 }
@@ -216,10 +236,12 @@ fn struct_field_names_must_be_nul_padded_utf8_of_one_positive_width() {
 fn a_field_name_is_cut_at_its_first_nul_and_a_full_width_name_needs_none() {
   let names = element(DataType::Int8.code(), b"ab\0x");
   let read = read_first(file(&[record(int32(4), names)])).unwrap();
+
   assert_eq!(read.as_struct().unwrap().fields, ["ab"]);
 
   let full = element(DataType::Int8.code(), b"abcd");
   let read = read_first(file(&[record(int32(4), full)])).unwrap();
+
   assert_eq!(read.as_struct().unwrap().fields, ["abcd"]);
 }
 
@@ -231,6 +253,7 @@ fn a_numeric_payload_must_have_a_numeric_storage_type() {
     name("v"),
     element(DataType::Utf8.code(), b"abcdefgh"),
   ]);
+
   assert_eq!(
     defect(variable),
     Malformed::UnexpectedType {
@@ -248,6 +271,7 @@ fn a_payload_that_is_not_a_whole_number_of_values_reports_its_byte_length() {
     name("v"),
     element(DataType::Double.code(), &[0; 12]),
   ]);
+
   assert_eq!(defect(variable), Malformed::LengthMismatch { expected: 1, found: 12 });
 }
 
@@ -255,6 +279,7 @@ fn a_payload_that_is_not_a_whole_number_of_values_reports_its_byte_length() {
 fn a_char_payload_must_have_a_char_storage_type() {
   for code in [DataType::Double.code(), 8, 99] {
     let variable = matrix(&[flags(CHAR, 0), dims(&[1, 8]), name("c"), element(code, &[0; 8])]);
+
     assert_eq!(
       defect(variable),
       Malformed::UnexpectedType {
@@ -269,18 +294,21 @@ fn a_char_payload_must_have_a_char_storage_type() {
 #[test]
 fn a_utf32_char_payload_holding_a_surrogate_is_bad_text() {
   let points: Vec<u8> = [u32::from('a'), 0xD800].iter().flat_map(|p| p.to_le_bytes()).collect();
+
   let variable = matrix(&[
     flags(CHAR, 0),
     dims(&[1, 2]),
     name("c"),
     element(DataType::Utf32.code(), &points),
   ]);
+
   assert_eq!(defect(variable), Malformed::BadText("UTF-32"));
 }
 
 #[test]
 fn a_cell_item_must_be_a_normal_matrix_element() {
   let not_matrix = matrix(&[flags(CELL, 0), dims(&[1, 1]), name("c"), doubles(&[1.0])]);
+
   assert_eq!(
     defect(not_matrix),
     Malformed::UnexpectedType {
@@ -293,6 +321,7 @@ fn a_cell_item_must_be_a_normal_matrix_element() {
   let small_tag = (4_u32 << 16 | DataType::Matrix.code()).to_le_bytes();
   let mut packed = small_tag.to_vec();
   packed.extend_from_slice(&[0; 4]);
+
   let small = matrix(&[flags(CELL, 0), dims(&[1, 1]), name("c"), packed]);
   assert!(matches!(defect(small), Malformed::BadTag { len: 4, .. }));
 }
@@ -304,16 +333,19 @@ fn bytes_a_writer_left_after_a_payload_are_skipped_with_their_element() {
   let len = u32::from_le_bytes(padded[4..8].try_into().unwrap()) + 8;
   padded[4..8].copy_from_slice(&len.to_le_bytes());
   padded.extend_from_slice(&[0xAB; 8]);
+
   let second = matrix(&[flags(DOUBLE, 0), dims(&[1, 1]), name(""), doubles(&[2.0])]);
   let cell = matrix(&[flags(CELL, 0), dims(&[1, 2]), name("c"), padded, second]);
 
   let read = read_first(file(&[cell])).unwrap();
 
   let items = &read.as_cell().unwrap().items;
+
   let values: Vec<f64> = items
     .iter()
     .map(|v| v.as_numeric().unwrap().real.as_f64().unwrap()[0])
     .collect();
+
   assert_eq!(values, [1.0, 2.0]);
 }
 
@@ -325,6 +357,7 @@ fn the_global_flag_is_reported_in_the_header_and_does_not_change_the_value() {
 
   assert!(variable.header().flags.global);
   assert!(!variable.header().flags.complex && !variable.header().flags.logical);
+
   assert_eq!(
     variable.read().unwrap(),
     Value::Numeric(Numeric::new([1, 1], Data::F64(vec![3.0])))
@@ -335,6 +368,7 @@ fn the_global_flag_is_reported_in_the_header_and_does_not_change_the_value() {
 fn a_top_level_tag_with_its_upper_half_set_is_a_bad_tag() {
   let mut variable = matrix(&[flags(DOUBLE, 0), dims(&[1, 1]), name("v"), doubles(&[1.0])]);
   variable[2] = 1;
+
   let error = open(file(&[variable])).unwrap().next_variable().err().unwrap();
   assert!(matches!(error.malformed(), Some(Malformed::BadTag { .. })), "{error}");
   assert_eq!(error.location().unwrap().element, 128);
@@ -344,6 +378,7 @@ fn a_top_level_tag_with_its_upper_half_set_is_a_bad_tag() {
 fn a_top_level_element_longer_than_the_file_is_truncated_before_any_read() {
   let mut variable = matrix(&[flags(DOUBLE, 0), dims(&[1, 1]), name("v"), doubles(&[1.0])]);
   variable[4..8].copy_from_slice(&1000_u32.to_le_bytes());
+
   let error = open(file(&[variable])).unwrap().next_variable().err().unwrap();
   assert!(matches!(error, MatError::Truncated { .. }), "{error}");
 }
@@ -352,6 +387,7 @@ fn a_top_level_element_longer_than_the_file_is_truncated_before_any_read() {
 fn a_compressed_element_must_hold_a_matrix() {
   let compressed = compressed_element(&doubles(&[1.0]), ByteOrder::Little).unwrap();
   let error = open(file(&[compressed])).unwrap().next_variable().err().unwrap();
+
   assert!(
     matches!(
       error.malformed(),
@@ -362,6 +398,7 @@ fn a_compressed_element_must_hold_a_matrix() {
     ),
     "{error}"
   );
+
   assert!(error.location().unwrap().compressed);
 }
 
@@ -369,6 +406,7 @@ fn a_compressed_element_must_hold_a_matrix() {
 fn a_compressed_element_that_is_not_zlib_is_corrupt() {
   let mut bytes = element(DataType::Compressed.code(), &[0xFF; 32]);
   bytes.truncate(8 + 32);
+
   let error = open(file(&[bytes])).unwrap().next_variable().err().unwrap();
   assert!(matches!(error, MatError::Corrupt { .. }), "{error}");
 }
@@ -382,6 +420,7 @@ fn a_forged_payload_length_in_a_small_compressed_element_reads_as_truncated() {
   let claimed = 8 * u32::try_from(count).unwrap();
   // The payload tag sits after the 8-byte matrix tag, flags (16), dims (16) and name (16).
   inner[56 + 4..56 + 8].copy_from_slice(&claimed.to_le_bytes());
+
   let total = u32::from_le_bytes(inner[4..8].try_into().unwrap()) + claimed;
   inner[4..8].copy_from_slice(&total.to_le_bytes());
 
@@ -396,6 +435,7 @@ fn a_payload_larger_than_one_allocation_chunk_reads_back_exactly() {
   // 9 Mi doubles is 72 MiB, past the 64 MiB the reader allocates in one piece; big-endian also exercises the swap.
   let values: Vec<f64> = (0..9 << 20).map(f64::from).collect();
   let value = Value::Numeric(Numeric::new(Dims::row(9 << 20), Data::F64(values)));
+
   let options = WriteOptions {
     order: ByteOrder::Big,
     compress: false,
@@ -426,6 +466,7 @@ fn a_struct_with_zero_width_field_names_and_no_names_has_no_fields() {
 #[test]
 fn a_matrix_too_short_for_its_first_tag_overruns_its_parent() {
   let variable = element(DataType::Matrix.code(), &[0; 4]);
+
   assert_eq!(
     defect(variable),
     Malformed::ElementBeyondParent { len: 8, remaining: 4 }
@@ -444,9 +485,11 @@ impl std::io::Read for Failing {
     if self.inner.position() >= self.limit {
       return Err(self.kind.into());
     }
+
     let room = usize::try_from(self.limit - self.inner.position())
       .unwrap()
       .min(buf.len());
+
     self.inner.read(&mut buf[..room])
   }
 }
@@ -460,16 +503,20 @@ impl std::io::Seek for Failing {
 #[test]
 fn a_read_failure_inside_an_element_is_an_io_error_with_its_location_not_a_truncation() {
   let value = Value::Numeric(Numeric::new(Dims::row(4096), Data::F64(vec![1.5; 4096])));
+
   let options = WriteOptions {
     compress: false,
     ..WriteOptions::default()
   };
+
   let bytes = write_mat(&[("v", &value)], options).unwrap();
+
   let failing = Failing {
     inner: std::io::Cursor::new(bytes),
     limit: 1024,
     kind: std::io::ErrorKind::PermissionDenied,
   };
+
   let mut file = the_adapter::mat::MatFile::buffered(failing).unwrap();
 
   let error = file.next_variable().unwrap().unwrap().read().unwrap_err();
@@ -477,6 +524,7 @@ fn a_read_failure_inside_an_element_is_an_io_error_with_its_location_not_a_trunc
   let MatError::Io { at, source } = &error else {
     panic!("not an I/O error: {error}");
   };
+
   assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
   assert_eq!((at.element, at.path.as_str(), at.compressed), (128, "v", false));
   assert_eq!(error.location(), Some(&**at));
@@ -486,6 +534,7 @@ fn a_read_failure_inside_an_element_is_an_io_error_with_its_location_not_a_trunc
 #[test]
 fn a_location_names_the_top_level_when_it_has_no_path_and_the_inflated_offset_when_compressed() {
   let top = the_adapter::mat::Location::file(136);
+
   assert_eq!(
     top.to_string(),
     "at <top level> (byte 0 of the element at file byte 136)"
@@ -497,6 +546,7 @@ fn a_location_names_the_top_level_when_it_has_no_path_and_the_inflated_offset_wh
     compressed: true,
     path: "s(2).x".into(),
   };
+
   assert_eq!(
     inner.to_string(),
     "at s(2).x (byte 40 of the inflated element at file byte 128)"
@@ -511,15 +561,19 @@ fn a_compressed_element_whose_data_ends_inside_a_childs_trailing_bytes_is_trunca
     let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) + extra;
     bytes[4..8].copy_from_slice(&len.to_le_bytes());
   };
+
   let mut item = matrix(&[flags(DOUBLE, 0), dims(&[1, 1]), name(""), doubles(&[1.0])]);
   forge(&mut item, 8);
+
   let mut cell = matrix(&[flags(CELL, 0), dims(&[1, 1]), name("c"), item]);
   forge(&mut cell, 8);
+
   let inflated = cell.len() as u64;
 
   let error = read_first(file(&[compressed_element(&cell, ByteOrder::Little).unwrap()])).unwrap_err();
 
   assert!(matches!(error, MatError::Truncated { .. }), "{error}");
+
   let at = error.location().unwrap();
   assert_eq!((at.offset, at.compressed), (inflated, true));
   assert_eq!(at.path, "c{1}");
@@ -533,12 +587,15 @@ fn a_child_whose_padding_its_parent_omits_still_reads_and_the_next_variable_is_f
   let len = u32::from_le_bytes(item[4..8].try_into().unwrap()) + 4;
   item[4..8].copy_from_slice(&len.to_le_bytes());
   item.extend_from_slice(&[0xAB; 4]);
+
   let content = [flags(CELL, 0), dims(&[1, 1]), name("c"), item].concat();
   assert_eq!(content.len() % 8, 4, "the cell's length is not a multiple of 8");
+
   let mut cell = DataType::Matrix.code().to_le_bytes().to_vec();
   cell.extend_from_slice(&u32::try_from(content.len()).unwrap().to_le_bytes());
   cell.extend_from_slice(&content);
   cell.extend_from_slice(&[0; 4]);
+
   let second = matrix(&[flags(DOUBLE, 0), dims(&[1, 1]), name("b"), doubles(&[2.0])]);
   let mut mat = open(file(&[cell, second])).unwrap();
 

@@ -48,11 +48,14 @@ struct Arguments {
 
 fn main() -> anyhow::Result<()> {
   let arguments = parse_arguments()?;
+
   let Some(path) = arguments.path.clone() else {
     let scratch = the_store::workspace_res()?
       .context("run inside the thought-embeddings workspace, whose res/tmp holds the synthetic file")?
       .join("tmp");
+
     std::fs::create_dir_all(&scratch)?;
+
     let dir = tempfile::tempdir_in(&scratch)?;
     let path = dir.path().join("synthetic.mat");
     std::fs::write(&path, synthetic()?)?;
@@ -70,7 +73,9 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
     depth: DEPTH,
     element: 1,
   };
+
   let mut args = std::env::args().skip(1);
+
   while let Some(arg) = args.next() {
     match arg.as_str() {
       "--help" | "-h" => {
@@ -78,6 +83,7 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
           "usage: mat_tree [file.mat] [--depth N] [--element N]\n\nPrints the tree of a MAT v5 file (variables, classes, dims, struct \
            fields, cell sizes).\nWith no file, writes a small synthetic one under res/tmp and prints that."
         );
+
         std::process::exit(0);
       }
       "--depth" => {
@@ -110,6 +116,7 @@ fn print_tree(path: &Path, arguments: &Arguments) -> anyhow::Result<()> {
 
   while let Some(variable) = file.next_variable()? {
     let header = variable.header().clone();
+
     if header.class == Some(ArrayClass::Struct) {
       let reader = variable.into_struct_array()?;
       print_struct_array(&header, reader, arguments)?;
@@ -137,18 +144,22 @@ fn print_struct_array<R: std::io::BufRead>(
   );
 
   let (len, mut elements) = (reader.len(), 0);
+
   while let Some(element) = reader.next_element()? {
     if element.index() + 1 == arguments.element && arguments.depth > 0 {
       println!("  (element {} of {len})", arguments.element);
+
       for (field, value) in element.iter() {
         println!("{}", line(field, value, 1));
         children(value, 2, arguments.depth);
       }
     }
+
     elements += 1;
   }
 
   let position = reader.position();
+
   println!(
     "  {elements} elements streamed, {} stored bytes inflated to {}",
     position.input, position.output
@@ -166,9 +177,11 @@ fn children(value: &Value, level: usize, depth: usize) {
   match value {
     Value::Struct(s) => {
       let Some(first) = s.element(0) else { return };
+
       if s.len() > 1 {
         println!("{}(element 1 of {})", indent(level), s.len());
       }
+
       for (field, value) in s.fields.iter().zip(first) {
         println!("{}", line(field, value, level));
         children(value, level + 1, depth);
@@ -178,6 +191,7 @@ fn children(value: &Value, level: usize, depth: usize) {
       let Some((index, item)) = c.items.iter().enumerate().find(|(_, v)| !matches!(v, Value::Empty)) else {
         return;
       };
+
       println!("{}", line(&format!("{{{}}}", index + 1), item, level));
       children(item, level + 1, depth);
     }
@@ -188,6 +202,7 @@ fn children(value: &Value, level: usize, depth: usize) {
 /// One node's line: its name, class, dims and storage, plus a preview of its contents.
 fn line(name: &str, value: &Value, level: usize) -> String {
   let mut out = format!("{}{name}  ", indent(level));
+
   let _ = match value {
     Value::Empty => write!(out, "[] (zero-byte, no class)"),
     Value::Numeric(n) => write!(
@@ -225,9 +240,11 @@ fn numbers(data: &Data) -> String {
       _ => Vec::new(),
     },
   };
+
   if shown.is_empty() {
     return String::new();
   }
+
   let more = if data.len() > shown.len() { ", ..." } else { "" };
 
   format!("  = {}{more}", shown.join(", "))
@@ -243,11 +260,14 @@ fn indent(level: usize) -> String {
 /// logical mask.
 fn synthetic() -> anyhow::Result<Vec<u8>> {
   let mut sentences = Vec::new();
+
   for sentence in 0..3_u16 {
     let mut words = Vec::new();
+
     for word in 0..4_u16 {
       let fixated = (sentence + word) % 3 != 2;
       words.push(Value::Char(Char::from_text(&format!("word{word}"))));
+
       words.push(if fixated {
         Value::Cell(Cell {
           dims: Dims::new(&[1, 1]),
@@ -257,21 +277,26 @@ fn synthetic() -> anyhow::Result<Vec<u8>> {
         Value::Empty
       });
     }
+
     sentences.push(Value::Char(Char::from_text(&format!(
       "Sentence {sentence} reads well."
     ))));
+
     sentences.push(matrix(4, 20, sentence));
+
     sentences.push(Value::Struct(Struct {
       dims: Dims::row(4),
       fields: vec!["content".into(), "rawEEG".into()],
       values: words,
     }));
   }
+
   let corpus = Value::Struct(Struct {
     dims: Dims::row(3),
     fields: vec!["content".into(), "rawData".into(), "word".into()],
     values: sentences,
   });
+
   let mask = Value::Logical(Logical {
     dims: Dims::row(3),
     storage: DataType::UInt8,

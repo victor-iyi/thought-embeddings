@@ -39,16 +39,20 @@ pub(crate) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'
     Value::String(text) => text.into_pyobject(py)?.into_any(),
     Value::Array(items) => {
       let list = PyList::empty(py);
+
       for item in items {
         list.append(to_python(py, item)?)?;
       }
+
       list.into_any()
     }
     Value::Object(entries) => {
       let dict = PyDict::new(py);
+
       for (name, item) in entries {
         dict.set_item(name, to_python(py, item)?)?;
       }
+
       dict.into_any()
     }
   })

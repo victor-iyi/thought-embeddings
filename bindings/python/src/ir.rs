@@ -159,27 +159,34 @@ pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>>
 #[pyo3(signature = (store, dataset) -> "dict[str, object] | None")]
 pub(crate) fn dataset_index(py: Python<'_>, store: &PyStore, dataset: &str) -> PyResult<Option<Py<PyAny>>> {
   let store: &Store = &store.inner;
+
   let opened = py.detach(|| -> Result<Option<_>, the::ingest::IngestError> {
     the::data::adapter(dataset)?;
+
     let Some((key, dataset)) = the::ingest::pinned_dataset(store, dataset)? else {
       return Ok(None);
     };
+
     let mut roots = Vec::with_capacity(dataset.index().recordings.len());
+
     for entry in &dataset.index().recordings {
       let artifact = store
         .get(&entry.key)?
         .ok_or_else(|| Error::invalid(dataset.dir(), format!("recording {} is not in the store", entry.key)))?;
+
       roots.push(artifact.dir);
     }
 
     Ok(Some((key, dataset, roots)))
   });
+
   let Some((key, dataset, roots)) = opened.map_err(crate::ingest::to_py_ingest)? else {
     return Ok(None);
   };
 
   let mut record = with_root(serde_json::to_value(dataset.index()), dataset.dir())?;
   record["key"] = key.to_hex().into();
+
   if let Some(recordings) = record["recordings"].as_array_mut() {
     for (entry, root) in recordings.iter_mut().zip(roots) {
       entry["root"] = root.to_string_lossy().into_owned().into();

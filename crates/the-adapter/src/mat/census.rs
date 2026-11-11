@@ -125,12 +125,15 @@ impl Census {
     }
 
     let parent_pattern = self.paths.get(parent as usize).map_or("", |p| p.pattern.as_str());
+
     let pattern = if name == CELL {
       format!("{parent_pattern}{CELL}")
     } else {
       format!("{parent_pattern}.{name}")
     };
+
     let id = self.intern(&pattern);
+
     if let Some(children) = self.children.get_mut(parent as usize) {
       children.insert(name.to_owned(), id);
     }
@@ -188,6 +191,7 @@ impl Census {
   /// * `value` - The value seen there; only its own class, storage, dims, NaN count and text flags are read.
   pub fn record(&mut self, path: u32, value: &Value) {
     self.key.clear();
+
     // Writing to a String cannot fail.
     let _ = match value {
       Value::Empty => write!(self.key, "empty"),
@@ -198,6 +202,7 @@ impl Census {
       Value::Cell(_) => write!(self.key, "cell"),
       Value::Struct(_) => write!(self.key, "struct"),
     };
+
     let Some(stats) = self.record_shape(path, value.dims().map(Dims::as_slice), value.numel()) else {
       return;
     };
@@ -233,6 +238,7 @@ impl Census {
     self.key.push_str("struct");
     self.record_shape(path, Some(dims.as_slice()), dims.numel());
     self.record_struct(path, set, dims.numel());
+
     let ids = fields.iter().map(|name| self.child(path, name)).collect();
 
     (set, ids)
@@ -242,6 +248,7 @@ impl Census {
   /// is a zero-byte `[]` (nothing more to record).
   fn record_shape(&mut self, path: u32, dims: Option<&[u32]>, numel: usize) -> Option<&mut PathStats> {
     let stats = self.paths.get_mut(path as usize)?;
+
     if let Some(count) = stats.classes.get_mut(self.key.as_str()) {
       *count += 1;
     } else {
@@ -252,11 +259,13 @@ impl Census {
       stats.empty += 1;
       return None;
     };
+
     if numel == 0 {
       stats.zero += 1;
     } else {
       stats.present += 1;
     }
+
     match stats.dims.get_mut(&dims.len()) {
       Some(range) => {
         for ((low, high), &d) in range.min.iter_mut().zip(&mut range.max).zip(dims.iter()) {
@@ -297,9 +306,11 @@ impl Census {
   /// * `value` - The value to record, recursively.
   pub fn walk(&mut self, path: u32, value: &Value) {
     self.record(path, value);
+
     match value {
       Value::Cell(cell) => {
         let items = self.child(path, CELL);
+
         for item in &cell.items {
           self.walk(items, item);
         }
@@ -307,7 +318,9 @@ impl Census {
       Value::Struct(s) => {
         let set = self.field_set(&s.fields);
         self.record_struct(path, set, s.len());
+
         let ids: Vec<u32> = s.fields.iter().map(|name| self.child(path, name)).collect();
+
         for element in s.elements() {
           for (&id, item) in ids.iter().zip(element) {
             self.walk(id, item);
@@ -323,8 +336,10 @@ impl Census {
   /// Call it once, after everything is recorded; it sets the counts rather than adding to them.
   pub fn finish(&mut self) {
     let mut union: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+
     for &(path, set) in self.struct_elements.keys() {
       let names = union.entry(path).or_default();
+
       for name in self.field_sets.get(set as usize).into_iter().flatten() {
         if !names.contains(name) {
           names.push(name.clone());
@@ -333,6 +348,7 @@ impl Census {
     }
 
     let counts: Vec<((u32, u32), u64)> = self.struct_elements.iter().map(|(&k, &v)| (k, v)).collect();
+
     for (path, names) in union {
       for name in names {
         let missing: u64 = counts
@@ -340,7 +356,9 @@ impl Census {
           .filter(|((p, set), _)| *p == path && !self.field_sets[*set as usize].contains(&name))
           .map(|(_, elements)| elements)
           .sum();
+
         let child = self.child(path, &name);
+
         if let Some(stats) = self.paths.get_mut(child as usize) {
           stats.missing = missing;
         }
@@ -355,10 +373,12 @@ impl Census {
     }
 
     let id = dense_id(self.paths.len());
+
     self.paths.push(PathStats {
       pattern: pattern.to_owned(),
       ..PathStats::default()
     });
+
     self.children.push(HashMap::new());
     self.ids.insert(pattern.to_owned(), id);
 
@@ -400,10 +420,12 @@ mod tests {
   /// A `1x1` struct with the given fields, each holding one NaN.
   fn word(fields: &[&str]) -> Value {
     let fields: Vec<String> = fields.iter().map(|&f| f.to_owned()).collect();
+
     let values = fields
       .iter()
       .map(|_| Value::Numeric(Numeric::new([1, 1], Data::F64(vec![f64::NAN]))))
       .collect();
+
     Value::Struct(Struct {
       dims: [1, 1].into(),
       fields,
@@ -422,6 +444,7 @@ mod tests {
 
     let a = census.child(root, "a");
     let b = census.child(root, "b");
+
     assert_eq!(census.paths()[a as usize].missing, 1);
     assert_eq!(census.paths()[a as usize].present, 2);
     assert_eq!(census.paths()[a as usize].empty, 0);

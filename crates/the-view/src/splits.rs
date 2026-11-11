@@ -418,15 +418,18 @@ impl Seeded {
     let salted = salt.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
       (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
+
     Self(seed ^ salted)
   }
 
   /// The next value.
   fn next(&mut self) -> u64 {
     self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+
     let mut z = self.0;
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+
     z ^ (z >> 31)
   }
 
@@ -440,6 +443,7 @@ impl Seeded {
       let j = usize::try_from(self.next() % (i as u64 + 1)).unwrap_or(0);
       items.swap(i, j);
     }
+
     items
   }
 }
@@ -455,14 +459,17 @@ impl Seeded {
 /// * `salt` - what the choice is for, and whose.
 fn share(stimuli: &[u32], percent: u8, seed: u64, salt: &str) -> Vec<u32> {
   let total = stimuli.len();
+
   let wanted = (total * usize::from(percent))
     .div_ceil(100)
     .clamp(1, total.saturating_sub(1).max(1));
+
   let mut chosen: Vec<u32> = Seeded::new(seed, salt)
     .shuffled(stimuli.to_vec())
     .into_iter()
     .take(wanted)
     .collect();
+
   chosen.sort_unstable();
 
   chosen
@@ -487,8 +494,10 @@ fn words(text: &str) -> Vec<&str> {
     .split(|c: char| !c.is_alphanumeric())
     .filter(|word| !word.is_empty())
     .collect();
+
   set.sort_unstable();
   set.dedup();
+
   set
 }
 
@@ -499,6 +508,7 @@ fn words(text: &str) -> Vec<&str> {
 /// * `x`, `y` - sorted word ids.
 fn near(x: &[u32], y: &[u32]) -> bool {
   let (mut i, mut j, mut shared) = (0, 0, 0);
+
   while i < x.len() && j < y.len() {
     match x[i].cmp(&y[j]) {
       std::cmp::Ordering::Less => i += 1,
@@ -506,6 +516,7 @@ fn near(x: &[u32], y: &[u32]) -> bool {
       std::cmp::Ordering::Equal => (shared, i, j) = (shared + 1, i + 1, j + 1),
     }
   }
+
   let union = x.len() + y.len() - shared;
   let (numerator, denominator) = NEAR_DUPLICATE;
 
@@ -548,34 +559,42 @@ fn prefix(set: &[u32]) -> &[u32] {
 /// * `texts` - canonical texts.
 fn ranked_sets(texts: &[String]) -> (Vec<Vec<u32>>, usize) {
   let words: Vec<Vec<&str>> = texts.par_iter().map(|text| words(text)).collect();
+
   let frequency: HashMap<&str, u32> = words
     .par_iter()
     .fold(HashMap::new, |mut counts: HashMap<&str, u32>, set| {
       for &word in set {
         *counts.entry(word).or_default() += 1;
       }
+
       counts
     })
     .reduce(HashMap::new, |mut a, b| {
       for (word, n) in b {
         *a.entry(word).or_default() += n;
       }
+
       a
     });
+
   let mut ranked: Vec<(&str, u32)> = frequency.into_iter().collect();
   ranked.par_sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(b.0)));
+
   let rank: HashMap<&str, u32> = ranked
     .iter()
     .enumerate()
     .map(|(r, &(word, _))| (word, u32::try_from(r).unwrap_or(u32::MAX)))
     .collect();
+
   let vocabulary = ranked.len();
   drop(ranked);
+
   let sets = words
     .into_par_iter()
     .map(|set| {
       let mut ids: Vec<u32> = set.iter().map(|word| rank[word]).collect();
       ids.sort_unstable();
+
       ids
     })
     .collect();
@@ -600,36 +619,46 @@ fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
   let (sets, vocabulary) = ranked_sets(texts);
   // Postings flat, one run per word (a vector per word costs more than its contents in a large vocabulary).
   let mut starts = vec![0_usize; vocabulary + 1];
+
   for set in &sets {
     for &word in prefix(set) {
       starts[word as usize + 1] += 1;
     }
   }
+
   for i in 1..starts.len() {
     starts[i] += starts[i - 1];
   }
+
   let mut next = starts.clone();
   let mut posted = vec![0_u32; starts[vocabulary]];
+
   for (index, set) in sets.iter().enumerate() {
     let index = u32::try_from(index).unwrap_or(u32::MAX);
+
     for &word in prefix(set) {
       posted[next[word as usize]] = index;
       next[word as usize] += 1;
     }
   }
+
   drop(next);
+
   let postings = |word: u32| &posted[starts[word as usize]..starts[word as usize + 1]];
 
   let (found, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
   let sets = &sets;
+
   let lists = (0..sets.len())
     .into_par_iter()
     .map(|a| {
       let n = sets[a].len();
       let mut candidates: Vec<u32> = Vec::new();
+
       for &word in prefix(&sets[a]) {
         let list = postings(word);
         let after = list.partition_point(|&b| b as usize <= a);
+
         candidates.extend(
           list[after..]
             .iter()
@@ -637,8 +666,10 @@ fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
             .filter(|&b| (least(n)..=most(n)).contains(&sets[b as usize].len())),
         );
       }
+
       candidates.sort_unstable();
       candidates.dedup();
+
       if compared.fetch_add(candidates.len(), Ordering::Relaxed) + candidates.len() > MAX_NEAR_CANDIDATES {
         return Err(format!(
           "more than {MAX_NEAR_CANDIDATES} near-duplicate candidates among {} stimuli: too many texts share their \
@@ -646,9 +677,11 @@ fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
           texts.len()
         ));
       }
+
       candidates.retain(|&b| near(&sets[a], &sets[b as usize]));
       // A list keeps its capacity: without this, the lists hold every candidate rather than every pair.
       candidates.shrink_to_fit();
+
       if found.fetch_add(candidates.len(), Ordering::Relaxed) + candidates.len() > MAX_NEAR_PAIRS {
         return Err(format!(
           "more than {MAX_NEAR_PAIRS} near-duplicate pairs among {} stimuli: texts this alike (templated stimuli) \
@@ -656,6 +689,7 @@ fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
           texts.len()
         ));
       }
+
       Ok(candidates)
     })
     .collect::<Result<Vec<Vec<u32>>, String>>()
@@ -664,19 +698,25 @@ fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
   // Each pair is (a, b) with a < b, found in a's list, b ascending: filling a's slots in order of a puts every
   // stimulus's earlier neighbours (from their lists) before its later ones (its own), so each list comes out sorted.
   let mut offsets = vec![0_i64; texts.len() + 1];
+
   for (a, bs) in lists.iter().enumerate() {
     offsets[a + 1] += code(bs.len());
+
     for &b in bs {
       offsets[b as usize + 1] += 1;
     }
   }
+
   for i in 1..offsets.len() {
     offsets[i] += offsets[i - 1];
   }
+
   let mut next: Vec<usize> = offsets.iter().map(|&o| at(o)).collect();
   let mut neighbours = vec![0_u32; next[texts.len()]];
+
   for (a, bs) in lists.into_iter().enumerate() {
     let from = u32::try_from(a).unwrap_or(NONE);
+
     for b in bs {
       neighbours[next[b as usize]] = from;
       next[b as usize] += 1;
@@ -704,6 +744,7 @@ type Gathered = ([i64; unit_row::WIDTH], u32, u32, u64, bool);
 /// [`ViewError::Ir`] if a table does not read.
 fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gathered>>, Names), ViewError> {
   let sorted = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
+
   let names = Names {
     subjects: sorted(
       recordings
@@ -714,6 +755,7 @@ fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gat
     ),
     tasks: sorted(recordings.iter().map(|r| r.meta().id.task.clone()).collect()),
   };
+
   let index_of = |list: &[String], name: &String| {
     list
       .binary_search(name)
@@ -727,12 +769,15 @@ fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gat
     .enumerate()
     .map(|(position, recording)| -> Result<Vec<Gathered>, ViewError> {
       let id = &recording.meta().id;
+
       let subject = if id.aggregate {
         NONE
       } else {
         index_of(&names.subjects, &id.subject)
       };
+
       let task = index_of(&names.tasks, &id.task);
+
       let neural_streams: Vec<i64> = recording
         .streams()
         .iter()
@@ -740,8 +785,10 @@ fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gat
         .filter(|(_, stream)| stream.meta.kind == StreamKind::Neural)
         .map(|(index, _)| code(index))
         .collect();
+
       let (events, texts) = (recording.events()?, recording.event_texts()?);
       let mut neural = vec![false; events.len()];
+
       for row in recording.extents()? {
         if neural_streams.contains(&row[extent::STREAM]) {
           neural[at(row[extent::EVENT])] = true;
@@ -792,11 +839,13 @@ fn write_units(
   dir: &Path,
 ) -> Result<Vec<FileEntry>, ViewError> {
   let (gathered, names) = gather(recordings, unit)?;
+
   let mut stimuli: Vec<u64> = gathered
     .par_iter()
     .flat_map_iter(|recording| recording.iter().map(|g| g.3))
     .filter(|&text| text != NO_TEXT)
     .collect();
+
   stimuli.par_sort_unstable();
   stimuli.dedup();
 
@@ -814,22 +863,28 @@ fn write_units(
         })
     })
     .collect::<Result<Vec<String>, _>>()?;
+
   let mut by_text: Vec<u32> = (0..u32::try_from(stimuli.len()).unwrap_or(u32::MAX)).collect();
   by_text.par_sort_unstable_by(|&a, &b| canonical[a as usize].cmp(&canonical[b as usize]));
+
   let mut classes = vec![0_u32; stimuli.len()];
   let mut class = 0_u32;
+
   for pair in by_text.windows(2) {
     if canonical[pair[0] as usize] != canonical[pair[1] as usize] {
       class += 1;
     }
+
     classes[pair[1] as usize] = class;
   }
+
   let (near_offsets, near) = near_graph(&canonical)?;
 
   let rows: Vec<[i64; unit_row::WIDTH]> = gathered
     .par_iter()
     .flat_map_iter(|recording| recording.iter().map(|g| g.0))
     .collect();
+
   let columns: Vec<[u32; unit_column::WIDTH]> = gathered
     .par_iter()
     .flat_map_iter(|recording| recording.iter())
@@ -843,11 +898,13 @@ fn write_units(
           .and_then(|s| u32::try_from(s).ok())
           .unwrap_or(NONE)
       };
+
       [subject, task, stimulus, u32::from(neural)]
     })
     .collect();
 
   let shape = |n: usize, width: usize| [n as u64, width as u64];
+
   let entries = vec![
     NpyWriter::write_array(dir, UNIT_ROWS, &shape(rows.len(), unit_row::WIDTH), rows.as_flattened())?,
     NpyWriter::write_array(
@@ -861,6 +918,7 @@ fn write_units(
     NpyWriter::write_array(dir, NEAR_OFFSETS, &[near_offsets.len() as u64], &near_offsets)?,
     NpyWriter::write_array(dir, NEAR, &[near.len() as u64], &near)?,
   ];
+
   write_json(dir, NAMES, &names)?;
 
   Ok(entries)
@@ -879,10 +937,12 @@ fn write_units(
 /// [`ViewError::Ir`] if it cannot be serialised or written.
 fn write_json<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<(), ViewError> {
   let path = dir.join(name);
+
   let json = serde_json::to_vec_pretty(value).map_err(|source| IrError::Json {
     path: path.clone(),
     source,
   })?;
+
   std::fs::write(&path, json).map_err(|source| IrError::io(&path, source))?;
 
   Ok(())
@@ -948,6 +1008,7 @@ impl UnitTable {
   /// [`ViewError::Ir`] naming the broken invariant, [`ViewError::Store`] if a table has the wrong dtype.
   fn open(dir: &Path, output: Key, recordings: usize) -> Result<Self, ViewError> {
     let stimuli_ids = Npy::open(dir.join(STIMULI))?;
+
     let table = Self {
       output,
       rows: Npy::open(dir.join(UNIT_ROWS))?,
@@ -959,15 +1020,19 @@ impl UnitTable {
       names: read_json(dir, NAMES)?,
       qualified: Mutex::new([None, None]),
     };
+
     let invalid = |reason: String| ViewError::Ir(IrError::invalid(dir, reason));
     table.rows.as_slice::<i64>()?;
     table.columns.as_slice::<u32>()?;
+
     let (classes, offsets, near) = (
       table.classes.as_slice::<u32>()?,
       table.near_offsets.as_slice::<i64>()?,
       table.near.as_slice::<u32>()?,
     );
+
     let shaped = |npy: &Npy, width: usize| npy.shape().len() == 2 && npy.shape()[1] == width as u64;
+
     if !(shaped(&table.rows, unit_row::WIDTH)
       && shaped(&table.columns, unit_column::WIDTH)
       && table.rows.shape()[0] == table.columns.shape()[0]
@@ -979,20 +1044,25 @@ impl UnitTable {
 
     let (rows, columns, ids) = (table.rows(), table.columns(), stimuli_ids.as_slice::<u64>()?);
     let (subjects, tasks, stimuli) = (table.names.subjects.len(), table.names.tasks.len(), table.stimuli);
+
     let rows_ok = rows.par_windows(2).all(|pair| pair[0] < pair[1])
       && rows.par_iter().all(|row| at(row[unit_row::RECORDING]) < recordings);
+
     let columns_ok = columns.par_iter().all(|c| {
       (c[unit_column::SUBJECT] == NONE || (c[unit_column::SUBJECT] as usize) < subjects)
         && (c[unit_column::TASK] as usize) < tasks
         && (c[unit_column::STIMULUS] == NONE || (c[unit_column::STIMULUS] as usize) < stimuli)
         && c[unit_column::NEURAL] <= 1
     });
+
     let stimuli_ok =
       ids.par_windows(2).all(|pair| pair[0] < pair[1]) && classes.par_iter().all(|&c| (c as usize) < stimuli.max(1));
+
     let graph_ok = offsets.first() == Some(&0)
       && offsets.last().is_some_and(|&end| at(end) == near.len())
       && offsets.par_windows(2).all(|pair| pair[0] <= pair[1])
       && near.par_iter().all(|&s| (s as usize) < stimuli);
+
     if !(rows_ok && columns_ok && stimuli_ok && graph_ok) {
       return Err(invalid(format!(
         "units sorted and named {rows_ok}, columns in range {columns_ok}, stimuli sorted {stimuli_ok}, near-duplicate \
@@ -1030,7 +1100,9 @@ impl UnitTable {
     let (Ok(offsets), Ok(near)) = (self.near_offsets.as_slice::<i64>(), self.near.as_slice::<u32>()) else {
       return &[];
     };
+
     let s = s as usize;
+
     match (offsets.get(s), offsets.get(s + 1)) {
       (Some(&start), Some(&end)) => near.get(at(start)..at(end)).unwrap_or(&[]),
       _ => &[],
@@ -1045,6 +1117,7 @@ impl UnitTable {
   /// * `protocol` - the protocol.
   fn qualifying(&self, protocol: Protocol) -> Arc<Qualified> {
     let slot = usize::from(protocol.by_stimulus());
+
     if let Some(kept) = &self.qualified.lock().unwrap_or_else(PoisonError::into_inner)[slot] {
       return Arc::clone(kept);
     }
@@ -1073,12 +1146,15 @@ impl UnitTable {
         None
       }
     };
+
     let columns = self.columns();
+
     let units = (0..columns.len())
       .into_par_iter()
       .filter(|&u| reason(&columns[u]).is_none())
       .filter_map(|u| u32::try_from(u).ok())
       .collect();
+
     let excluded = columns
       .par_iter()
       .filter_map(reason)
@@ -1095,6 +1171,7 @@ impl UnitTable {
           for (x, y) in a.iter_mut().zip(b) {
             *x += y;
           }
+
           a
         },
       );
@@ -1144,14 +1221,17 @@ impl Marks {
 
     let classes = table.classes();
     let (mut flags, mut chosen_class) = (vec![false; table.stimuli], vec![false; table.stimuli]);
+
     for &s in chosen {
       flags[s as usize] = true;
       chosen_class[classes[s as usize] as usize] = true;
     }
+
     let mut near: Vec<bool> = (0..table.stimuli)
       .into_par_iter()
       .map(|s| !flags[s] && chosen_class[classes[s] as usize])
       .collect();
+
     for &s in chosen {
       for &n in table.neighbours(s) {
         near[n as usize] |= !flags[n as usize];
@@ -1195,6 +1275,7 @@ fn role(
   protocol: Protocol,
 ) -> Result<Role, Exclusion> {
   let (subject, stimulus) = (columns[unit_column::SUBJECT], columns[unit_column::STIMULUS]);
+
   if subject == plan.held_out {
     return match protocol {
       Protocol::LosoStimulus { .. } if !marks.chosen(stimulus) => Err(Exclusion::HeldOutOtherStimulus),
@@ -1203,13 +1284,16 @@ fn role(
       _ => Ok(Role::Test),
     };
   }
+
   if plan.task != NONE && plan.task != columns[unit_column::TASK] {
     return Err(Exclusion::OtherTask);
   }
+
   if matches!(protocol, Protocol::LosoStimulus { .. }) {
     if marks.chosen(stimulus) {
       return Err(Exclusion::HeldOutStimulus);
     }
+
     if marks.near(stimulus) {
       return Err(Exclusion::NearHeldOut);
     }
@@ -1250,15 +1334,19 @@ fn fold(
   let mut near_left = vec![false; if plan.chosen.is_empty() { 0 } else { table.stimuli }];
   let transfer = split.protocol == Protocol::TransferTask;
   let mut test_by_task = vec![vec![false; table.stimuli]; if transfer { names.tasks.len() } else { 0 }];
+
   for &u in &qualifying.0 {
     let c = &columns[u as usize];
     let (subject, stimulus) = (c[unit_column::SUBJECT] as usize, c[unit_column::STIMULUS]);
+
     match role(c, plan, &marks, split.protocol) {
       Ok(role) => {
         units[role.index()] += 1;
         subject_roles[subject] |= role.bit();
+
         if stimulus != NONE {
           stimulus_roles[stimulus as usize] |= role.bit();
+
           if transfer && role == Role::Test {
             test_by_task[c[unit_column::TASK] as usize][stimulus as usize] = true;
           }
@@ -1266,6 +1354,7 @@ fn fold(
       }
       Err(reason) => {
         excluded[reason as usize] += 1;
+
         if reason.near() {
           near_left[stimulus as usize] = true;
         }
@@ -1275,6 +1364,7 @@ fn fold(
 
   let name = |s: u32| names.subjects[s as usize].clone();
   let task = (plan.task != NONE).then(|| names.tasks[plan.task as usize].clone());
+
   if let Some(reason) = unusable(split.protocol, plan, &units, &subject_roles, names) {
     return Ok(Err(Skipped {
       held_out: name(plan.held_out),
@@ -1289,22 +1379,28 @@ fn fold(
     Role::Test.bit(),
     Role::Calibration.bit(),
   );
+
   let crossed = subject_roles.iter().enumerate().any(|(s, &roles)| {
     let held_out = s == plan.held_out as usize;
+
     (roles & (train | validation | test)).count_ones() > 1
       || (held_out && roles & (train | validation) != 0)
       || (!held_out && roles & (test | calibration) != 0)
   });
+
   let leaked = matches!(split.protocol, Protocol::LosoStimulus { .. })
     && stimulus_roles
       .par_iter()
       .any(|&r| r & test != 0 && r & (train | validation) != 0);
+
   let mixed = stimulus_roles.iter().any(|&r| r & test != 0 && r & calibration != 0);
+
   let near = match split.protocol {
     Protocol::LosoStimulus { .. } => near_across(table, &stimulus_roles, test, train | validation),
     Protocol::Enrollment { .. } => near_across(table, &stimulus_roles, calibration, test),
     Protocol::Loso | Protocol::TransferTask => false,
   };
+
   if crossed || leaked || mixed || near {
     return Err(ViewError::Request(format!(
       "fold of {} breaks its protocol: subjects crossed {crossed}, test stimuli seen in training {leaked}, calibration \
@@ -1351,6 +1447,7 @@ fn fold(
 fn near_across(table: &UnitTable, stimulus_roles: &[u8], side: u8, other: u8) -> bool {
   let classes = table.classes();
   let mut class_roles = vec![0_u8; stimulus_roles.len()];
+
   for (s, &roles) in stimulus_roles.iter().enumerate() {
     class_roles[classes[s] as usize] |= roles;
   }
@@ -1380,6 +1477,7 @@ fn unusable(protocol: Protocol, plan: &Plan, units: &[u64; 4], subject_roles: &[
   } else {
     &[Role::Train, Role::Validation, Role::Test]
   };
+
   let empty: Vec<&str> = needed
     .iter()
     .filter(|role| units[role.index()] == 0)
@@ -1390,9 +1488,11 @@ fn unusable(protocol: Protocol, plan: &Plan, units: &[u64; 4], subject_roles: &[
       Role::Calibration => "calibrate",
     })
     .collect();
+
   if !empty.is_empty() {
     return Some(format!("no units to {}", empty.join(", ")));
   }
+
   let silent: Vec<&str> = plan
     .validation
     .iter()
@@ -1422,6 +1522,7 @@ fn overlaps(
   let seen_bits = Role::Train.bit() | Role::Validation.bit();
   let seen = |s: usize| stimulus_roles[s] & seen_bits != 0;
   let mut seen_class = vec![false; classes.len()];
+
   for s in (0..stimulus_roles.len()).filter(|&s| seen(s)) {
     seen_class[classes[s] as usize] = true;
   }
@@ -1433,13 +1534,16 @@ fn overlaps(
     .map(|(task, tested)| {
       let tested: Vec<usize> = (0..tested.len()).filter(|&s| tested[s]).collect();
       let exact = tested.iter().filter(|&&s| seen(s)).count() as u64;
+
       let mut equal: Vec<u32> = tested
         .iter()
         .map(|&s| classes[s])
         .filter(|&c| seen_class[c as usize])
         .collect();
+
       equal.sort_unstable();
       equal.dedup();
+
       let near = tested
         .iter()
         .filter(|&&s| !seen_class[classes[s] as usize])
@@ -1450,8 +1554,10 @@ fn overlaps(
             .any(|&n| seen(n as usize))
         })
         .count() as u64;
+
       let normalized = equal.len() as u64;
       let novel = training as usize != task && exact == 0 && normalized == 0 && near == 0;
+
       (
         table.names.tasks[task].clone(),
         Overlap {
@@ -1488,27 +1594,34 @@ impl Holdings {
   fn of(table: &UnitTable, qualifying: &[u32]) -> Self {
     let (rows, columns, names) = (table.rows(), table.columns(), &table.names);
     let (subjects, tasks) = (names.subjects.len(), names.tasks.len());
+
     // Units are sorted by recording, and a recording has one subject and one task.
     let per_recording: Vec<(u32, u32, Vec<u32>)> = qualifying
       .par_chunk_by(|&a, &b| rows[a as usize][unit_row::RECORDING] == rows[b as usize][unit_row::RECORDING])
       .map(|chunk| {
         let first = &columns[chunk[0] as usize];
+
         let mut stimuli: Vec<u32> = chunk
           .iter()
           .map(|&u| columns[u as usize][unit_column::STIMULUS])
           .filter(|&s| s != NONE)
           .collect();
+
         stimuli.sort_unstable();
         stimuli.dedup();
+
         (first[unit_column::SUBJECT], first[unit_column::TASK], stimuli)
       })
       .collect();
+
     let mut has_task = vec![false; subjects * tasks];
     let mut stimuli: Vec<Vec<u32>> = vec![Vec::new(); subjects];
+
     for (subject, task, own) in per_recording {
       has_task[subject as usize * tasks + task as usize] = true;
       stimuli[subject as usize].extend(own);
     }
+
     stimuli.par_iter_mut().for_each(|own| {
       own.sort_unstable();
       own.dedup();
@@ -1523,11 +1636,14 @@ impl Holdings {
         own.iter().map(move |&s| (s, subject))
       })
       .collect();
+
     pairs.par_sort_unstable();
+
     let held_by: Vec<usize> = (0..=table.stimuli)
       .into_par_iter()
       .map(|s| pairs.partition_point(|&(x, _)| (x as usize) < s))
       .collect();
+
     let holders = pairs.into_par_iter().map(|(_, subject)| subject).collect();
 
     Self {
@@ -1562,12 +1678,14 @@ impl Holdings {
   /// * `marks` - the fold's marks.
   fn keeping(&self, marks: &Marks) -> Vec<bool> {
     let mut marked = vec![0_usize; self.stimuli.len()];
+
     let flagged = marks
       .chosen
       .iter()
       .zip(&marks.near)
       .enumerate()
       .filter(|(_, (c, n))| **c || **n);
+
     for (s, _) in flagged {
       for &subject in &self.holders[self.held_by[s]..self.held_by[s + 1]] {
         marked[subject as usize] += 1;
@@ -1595,10 +1713,12 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
   let names = &table.names;
   let (subjects, tasks) = (names.subjects.len(), names.tasks.len());
   let holdings = Holdings::of(table, qualifying);
+
   let candidates: Vec<u32> = (0..subjects)
     .filter(|&s| holdings.has(s, NONE, tasks))
     .filter_map(|s| u32::try_from(s).ok())
     .collect();
+
   if candidates.len() < 4 {
     return Err(ViewError::Request(format!(
       "{} subjects have {} units with neural samples: a fold needs one held out, two validating and one training",
@@ -1612,11 +1732,13 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
   } else {
     vec![NONE]
   };
+
   let absent = if split.protocol.by_stimulus() {
     format!("no {} units with neural samples and text", split.unit.name())
   } else {
     format!("no {} units with neural samples", split.unit.name())
   };
+
   let (candidates, holdings, cells, absent) = (&candidates, &holdings, &cells, &absent);
 
   Ok(
@@ -1627,17 +1749,21 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
         let held_out = u32::try_from(s).unwrap_or(NONE);
         let present = holdings.has(s, NONE, tasks);
         let own = &holdings.stimuli[s];
+
         let chosen = match split.protocol {
           _ if !present => Vec::new(),
           Protocol::LosoStimulus { percent } => share(own, percent, split.seed, &format!("stimuli/{name}")),
           Protocol::Enrollment { percent } => share(own, percent, split.seed, &format!("calibration/{name}")),
           Protocol::Loso | Protocol::TransferTask => Vec::new(),
         };
+
         // Under `LosoStimulus` a validator must keep a unit once the chosen stimuli and their twins are left out.
         let keeping = (present && matches!(split.protocol, Protocol::LosoStimulus { .. }))
           .then(|| holdings.keeping(&Marks::new(&chosen, table)));
+
         cells.iter().map(move |&task| {
           let task_name = (task != NONE).then(|| names.tasks[task as usize].clone());
+
           if !present {
             return Err(Skipped {
               held_out: name.clone(),
@@ -1645,6 +1771,7 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
               reason: absent.clone(),
             });
           }
+
           // Validators did the training task; without one, every other subject with qualifying units.
           let others: Vec<u32> = candidates
             .iter()
@@ -1652,6 +1779,7 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
             .filter(|&o| o != held_out && holdings.has(o as usize, task, tasks))
             .filter(|&o| keeping.as_ref().is_none_or(|keeps| keeps[o as usize]))
             .collect();
+
           if others.len() < 3 {
             return Err(Skipped {
               held_out: name.clone(),
@@ -1662,6 +1790,7 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
               ),
             });
           }
+
           let salt = task_name.map_or_else(|| format!("validation/{name}"), |t| format!("validation/{name}/{t}"));
           let picked = Seeded::new(split.seed, &salt).shuffled(others);
 
@@ -1693,6 +1822,7 @@ fn plans(split: &Split, table: &UnitTable, qualifying: &[u32]) -> Result<Vec<Res
 fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileEntry>, ViewError> {
   let qualifying = table.qualifying(split.protocol);
   let cells = plans(split, table, &qualifying.0)?;
+
   let built = cells
     .into_par_iter()
     .map(|cell| match cell {
@@ -1700,7 +1830,9 @@ fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileE
       Err(skipped) => Ok(Err(skipped)),
     })
     .collect::<Result<Vec<_>, ViewError>>()?;
+
   let (mut plans, mut folds, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+
   for cell in built {
     match cell {
       Ok((plan, fold)) => {
@@ -1710,8 +1842,10 @@ fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileE
       Err(why) => skipped.push(why),
     }
   }
+
   if folds.is_empty() {
     let reasons: BTreeSet<&str> = skipped.iter().map(|s| s.reason.as_str()).collect();
+
     return Err(ViewError::Request(format!(
       "no fold could be built: {}",
       reasons.into_iter().collect::<Vec<_>>().join("; ")
@@ -1722,6 +1856,7 @@ fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileE
     .iter()
     .map(|p| {
       let task = if p.task == NONE { -1 } else { i64::from(p.task) };
+
       [
         i64::from(p.held_out),
         task,
@@ -1730,16 +1865,21 @@ fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileE
       ]
     })
     .collect();
+
   let mut offsets = vec![0_i64];
+
   for plan in &plans {
     offsets.push(offsets[offsets.len() - 1] + code(plan.chosen.len()));
   }
+
   let chosen: Vec<u32> = plans.iter().flat_map(|p| p.chosen.iter().copied()).collect();
+
   let entries = vec![
     NpyWriter::write_array(dir, PLANS, &[rows.len() as u64, 4], rows.as_flattened())?,
     NpyWriter::write_array(dir, CHOSEN_OFFSETS, &[offsets.len() as u64], &offsets)?,
     NpyWriter::write_array(dir, CHOSEN, &[chosen.len() as u64], &chosen)?,
   ];
+
   write_json(dir, FOLDS, &folds)?;
   write_json(dir, SKIPPED, &skipped)?;
 
@@ -1759,24 +1899,29 @@ fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileE
 /// [`ViewError::Ir`] naming the broken invariant, [`ViewError::Store`] if a table has the wrong dtype.
 fn read_plans(dir: &Path, table: &UnitTable, folds: usize) -> Result<Vec<Plan>, ViewError> {
   let invalid = |reason: &str| ViewError::Ir(IrError::invalid(dir, reason.to_owned()));
+
   let (rows, offsets, chosen) = (
     Npy::open(dir.join(PLANS))?,
     Npy::open(dir.join(CHOSEN_OFFSETS))?,
     Npy::open(dir.join(CHOSEN))?,
   );
+
   let (rows, offsets, chosen) = (
     rows.as_slice::<i64>()?.as_chunks::<4>().0.to_vec(),
     offsets.as_slice::<i64>()?.to_vec(),
     chosen.as_slice::<u32>()?.to_vec(),
   );
+
   let spans = rows.len() == folds
     && offsets.len() == folds + 1
     && offsets.first() == Some(&0)
     && offsets.last().is_some_and(|&end| at(end) == chosen.len())
     && offsets.windows(2).all(|pair| pair[0] <= pair[1]);
+
   if !spans || chosen.iter().any(|&s| s as usize >= table.stimuli) {
     return Err(invalid("plans, chosen stimuli and folds disagree"));
   }
+
   let (subjects, tasks) = (table.names.subjects.len(), table.names.tasks.len());
   let subject = |v: i64| u32::try_from(v).ok().filter(|&s| (s as usize) < subjects);
 
@@ -1788,6 +1933,7 @@ fn read_plans(dir: &Path, table: &UnitTable, folds: usize) -> Result<Vec<Plan>, 
         -1 => Some(NONE),
         t => u32::try_from(t).ok().filter(|&t| (t as usize) < tasks),
       };
+
       match (subject(row[0]), task, subject(row[2]), subject(row[3])) {
         (Some(held_out), Some(task), Some(a), Some(b)) => Ok(Plan {
           held_out,
@@ -1899,6 +2045,7 @@ impl Splits {
     let Some(plan) = self.plans.get(fold) else {
       return Arc::default();
     };
+
     if let Some((cached, members)) = self.last.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
       && *cached == fold
     {
@@ -1909,11 +2056,13 @@ impl Splits {
     // fold. Two threads may then derive one fold; the first kept is returned to both.
     let members = Arc::new(self.derive(plan));
     let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+
     if let Some((cached, kept)) = last.as_ref()
       && *cached == fold
     {
       return Arc::clone(kept);
     }
+
     *last = Some((fold, Arc::clone(&members)));
 
     members
@@ -1927,19 +2076,24 @@ impl Splits {
   /// * `plan` - the fold.
   fn derive(&self, plan: &Plan) -> Members {
     const CHUNK: usize = 1 << 16;
+
     let (columns, marks) = (self.table.columns(), Marks::new(&plan.chosen, &self.table));
     let qualifying = &self.qualifying.0;
+
     let roles: Vec<u8> = qualifying
       .par_iter()
       .map(|&u| self::role(&columns[u as usize], plan, &marks, self.split.protocol).map_or(u8::MAX, |r| r as u8))
       .collect();
+
     let counts: Vec<[usize; 4]> = roles
       .par_chunks(CHUNK)
       .map(|chunk| {
         let mut counts = [0_usize; 4];
+
         for &r in chunk.iter().filter(|&&r| r != u8::MAX) {
           counts[r as usize] += 1;
         }
+
         counts
       })
       .collect();
@@ -1947,20 +2101,25 @@ impl Splits {
     let mut runs: [Vec<u32>; 4] = Role::ALL.map(|role| vec![0; counts.iter().map(|c| c[role.index()]).sum()]);
     let mut rest: [&mut [u32]; 4] = runs.each_mut().map(Vec::as_mut_slice);
     let mut slices: Vec<[&mut [u32]; 4]> = Vec::with_capacity(counts.len());
+
     for chunk in &counts {
       let mut heads: [&mut [u32]; 4] = Default::default();
+
       for (r, head) in heads.iter_mut().enumerate() {
         let (taken, left) = std::mem::take(&mut rest[r]).split_at_mut(chunk[r]);
         (*head, rest[r]) = (taken, left);
       }
+
       slices.push(heads);
     }
+
     qualifying
       .par_chunks(CHUNK)
       .zip(roles.par_chunks(CHUNK))
       .zip(slices)
       .for_each(|((units, roles), out)| {
         let mut filled = [0_usize; 4];
+
         for (&u, &r) in units.iter().zip(roles).filter(|&(_, &r)| r != u8::MAX) {
           out[r as usize][filled[r as usize]] = u;
           filled[r as usize] += 1;
@@ -1980,6 +2139,7 @@ impl Splits {
   #[must_use]
   pub fn units(&self, fold: usize, role: Role) -> Vec<(usize, i64)> {
     let (rows, members) = (self.unit_rows(), self.members(fold));
+
     members
       .role(role)
       .iter()
@@ -2012,17 +2172,21 @@ impl View<'_> {
   fn split_units(&self, unit: EventKind) -> Result<Arc<UnitTable>, ViewError> {
     let opened = |kind: EventKind| {
       let held = self.split_units.lock().unwrap_or_else(PoisonError::into_inner);
+
       held
         .iter()
         .find(|(k, _)| *k == kind)
         .map(|(_, table)| Arc::clone(table))
     };
+
     if let Some(table) = opened(unit) {
       return Ok(table);
     }
+
     let index = self.dataset().index();
     let invalid = |reason: String| ViewError::Ir(IrError::invalid(self.dataset().dir(), reason));
     let read = [EVENTS, EVENT_TEXTS, EXTENTS];
+
     let described = index
       .recordings
       .par_iter()
@@ -2031,6 +2195,7 @@ impl View<'_> {
           .store()
           .manifest(&entry.key)?
           .ok_or_else(|| invalid(format!("recording {} is not in the store", entry.key)))?;
+
         let hashes = read
           .iter()
           .map(|name| {
@@ -2042,6 +2207,7 @@ impl View<'_> {
               .ok_or_else(|| invalid(format!("recording {} has no {name}", entry.key)))
           })
           .collect::<Result<Vec<String>, ViewError>>()?;
+
         let neural: Vec<usize> = entry
           .streams
           .iter()
@@ -2049,14 +2215,17 @@ impl View<'_> {
           .filter(|(_, stream)| stream.kind == StreamKind::Neural)
           .map(|(i, _)| i)
           .collect();
+
         Ok((&entry.id.subject, &entry.id.task, entry.id.aggregate, neural, hashes))
       })
       .collect::<Result<Vec<_>, ViewError>>()?;
+
     let recipe = Recipe::new(
       "view.split_units",
       producer!("the-view/split-units", SPLIT_UNITS_VERSION),
     )
     .params(&(unit, &described))?;
+
     let (artifact, _) = self
       .store()
       .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
@@ -2071,9 +2240,11 @@ impl View<'_> {
 
     // Opened without the lock (its checks are parallel); if another thread kept one meanwhile, that one stays.
     let mut held = self.split_units.lock().unwrap_or_else(PoisonError::into_inner);
+
     if let Some((_, kept)) = held.iter().find(|(k, _)| *k == unit) {
       return Ok(Arc::clone(kept));
     }
+
     held.push((unit, Arc::clone(&table)));
 
     Ok(table)
@@ -2115,17 +2286,22 @@ impl View<'_> {
   pub fn splits(&self, split: &Split) -> Result<Splits, ViewError> {
     let index = self.dataset().index();
     let mut needed = vec![the_ir::Capability::SubjectsMulti];
+
     if split.protocol == Protocol::TransferTask {
       needed.push(the_ir::Capability::TasksMulti);
     }
+
     let missing = index.missing(&needed);
+
     if !missing.is_empty() {
       return Err(ViewError::Unmet {
         dataset: index.card.id.clone(),
         missing,
       });
     }
+
     let unit = split.unit.name();
+
     if !index
       .recordings
       .iter()
@@ -2136,12 +2312,14 @@ impl View<'_> {
         index.card.id
       )));
     }
+
     if index.subjects.len() < 4 {
       return Err(ViewError::Request(format!(
         "{} subjects: a fold needs one held out, two validating and at least one training",
         index.subjects.len()
       )));
     }
+
     if let Protocol::LosoStimulus { percent } | Protocol::Enrollment { percent } = split.protocol
       && !(1..=99).contains(&percent)
     {
@@ -2149,8 +2327,10 @@ impl View<'_> {
     }
 
     let table = self.split_units(split.unit)?;
+
     let recipe = Recipe::new("view.splits", producer!("the-view/splits", SPLITS_VERSION))
       .params(&(split, table.output.to_hex()))?;
+
     let (artifact, outcome) = self
       .store()
       .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
@@ -2161,6 +2341,7 @@ impl View<'_> {
     let plans = read_plans(&artifact.dir, &table, folds.len())?;
     let qualifying = table.qualifying(split.protocol);
     let mut selected = vec![false; index.recordings.len()];
+
     for &position in self.selected() {
       selected[position] = true;
     }
@@ -2195,11 +2376,13 @@ mod tests {
     assert_eq!(share(&stimuli, 20, 0, "s/a").len(), 2);
     assert_eq!(share(&stimuli, 1, 0, "s/a").len(), 1, "at least one");
     assert_eq!(share(&stimuli, 99, 0, "s/a").len(), 9, "never all");
+
     assert_eq!(
       share(&stimuli, 50, 3, "s/a"),
       share(&stimuli, 50, 3, "s/a"),
       "deterministic"
     );
+
     assert!(share(&stimuli, 50, 3, "s/a").is_sorted());
   }
 
@@ -2216,8 +2399,10 @@ mod tests {
     .iter()
     .map(|text| canonical(text))
     .collect();
+
     let (offsets, near) = near_graph(&texts)?;
     let neighbours = |s: usize| near[at(offsets[s])..at(offsets[s + 1])].to_vec();
+
     // 0, 1 and 4 differ only by punctuation, case and full-width forms: the same six words. 2 shares 5 of 7 with them:
     // 5/7, below 4/5.
     assert_eq!(neighbours(0), vec![1, 4]);
@@ -2233,19 +2418,24 @@ mod tests {
       subjects: ["A", "B", "C", "D"].map(str::to_owned).to_vec(),
       tasks: vec!["t".to_owned()],
     };
+
     let plan = Plan {
       held_out: 0,
       task: NONE,
       validation: [1, 2],
       chosen: Vec::new(),
     };
+
     let (validates, trains, tests) = (Role::Validation.bit(), Role::Train.bit(), Role::Test.bit());
     let roles = [tests, validates, validates, trains];
+
     assert_eq!(unusable(Protocol::Loso, &plan, &[5, 4, 3, 0], &roles, &names), None);
+
     assert_eq!(
       unusable(Protocol::Loso, &plan, &[0, 4, 3, 0], &roles, &names).as_deref(),
       Some("no units to train")
     );
+
     assert_eq!(
       unusable(
         Protocol::Enrollment { percent: 20 },
@@ -2258,7 +2448,9 @@ mod tests {
       Some("no units to calibrate"),
       "enrollment needs a calibration"
     );
+
     let silent = [tests, validates, 0, trains];
+
     assert_eq!(
       unusable(Protocol::Loso, &plan, &[5, 4, 3, 0], &silent, &names).as_deref(),
       Some("validators without validation units: C")
@@ -2270,22 +2462,27 @@ mod tests {
     // Small vocabularies and mutated copies, where prefix filtering has the least to prune.
     let mut seeded = Seeded(11);
     let vocabulary: Vec<String> = (0..40).map(|w| format!("w{w}")).collect();
+
     let texts: Vec<String> = (0..600)
       .map(|_| {
         let n = 3 + usize::try_from(seeded.next() % 9).unwrap_or(0);
+
         (0..n)
           .map(|_| vocabulary[usize::try_from(seeded.next() % 40).unwrap_or(0)].as_str())
           .collect::<Vec<_>>()
           .join(" ")
       })
       .collect();
+
     let (offsets, near_ids) = near_graph(&texts)?;
     let (sets, _) = ranked_sets(&texts);
+
     for a in 0..texts.len() {
       let brute: Vec<u32> = (0..texts.len())
         .filter(|&b| b != a && near(&sets[a], &sets[b]))
         .filter_map(|b| u32::try_from(b).ok())
         .collect();
+
       assert_eq!(near_ids[at(offsets[a])..at(offsets[a + 1])], brute, "text {a}");
     }
 

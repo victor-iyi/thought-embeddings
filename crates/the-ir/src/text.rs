@@ -178,6 +178,7 @@ impl ContentId {
     let mut hasher = CONTENT_HASHER.clone();
     hasher.update(&[level.code()]);
     hasher.update(normalized.as_bytes());
+
     let bytes = hasher.finalize();
     let mut first = [0; 8];
     first.copy_from_slice(&bytes.as_bytes()[..8]);
@@ -223,10 +224,12 @@ fn normalized(text: &str) -> Cow<'_, str> {
 
   // NFC first: two canonically equivalent texts must collapse to the same whitespace (U+2000 decomposes to U+2002).
   let mut out = String::with_capacity(text.len());
+
   for word in text.nfc().collect::<String>().split_whitespace() {
     if !out.is_empty() {
       out.push(' ');
     }
+
     out.push_str(word);
   }
 
@@ -240,11 +243,14 @@ fn normalized(text: &str) -> Cow<'_, str> {
 /// * `text` - any text; the empty text is in identity form.
 fn is_identity_spacing(text: &str) -> bool {
   let mut previous_space = true;
+
   for c in text.chars() {
     let space = c.is_whitespace();
+
     if space && (c != ' ' || previous_space) {
       return false;
     }
+
     previous_space = space;
   }
 
@@ -317,6 +323,7 @@ impl TextTable {
   /// ```
   pub fn insert(&mut self, level: Level, text: &str) -> Result<ContentId, IrError> {
     let normalized = normalized(text);
+
     if normalized.is_empty() {
       return Err(IrError::invalid("text table", format!("an empty {level:?} text")));
     }
@@ -531,6 +538,7 @@ impl TextTable {
   pub fn write(&self, dir: &Path) -> Result<Vec<FileEntry>, IrError> {
     let mut units = Vec::with_capacity(self.units.len());
     let mut bytes = Vec::with_capacity(self.units.values().map(|(_, text)| text.len()).sum());
+
     for (id, level, text) in self.iter() {
       units.push([id.0, u64::from(level.code()), bytes.len() as u64, text.len() as u64]);
       bytes.extend_from_slice(text.as_bytes());
@@ -581,6 +589,7 @@ impl TextTable {
     let data: &[u8] = bytes.as_slice()?;
     let mut table = Self::new();
     let mut previous = None;
+
     for &[id, level, start, len] in rows {
       // Strictly increasing ids refuse repeated and reordered rows alike, so one table has one byte form.
       if previous.is_some_and(|previous| id <= previous) {
@@ -589,25 +598,33 @@ impl TextTable {
           format!("text {id:016x} does not follow the previous unit in id order"),
         ));
       }
+
       previous = Some(id);
+
       let range = usize::try_from(start)
         .ok()
         .zip(start.checked_add(len).and_then(|end| usize::try_from(end).ok()))
         .filter(|&(_, end)| end <= data.len())
         .ok_or_else(|| IrError::invalid(dir, format!("text {id:016x} leaves {TEXT_BYTES}")))?;
+
       let text = std::str::from_utf8(&data[range.0..range.1])
         .map_err(|error| IrError::invalid(dir, format!("text {id:016x} is not UTF-8: {error}")))?;
+
       let level = Level::from_code(level).ok_or_else(|| IrError::invalid(dir, format!("text level {level}")))?;
+
       if normalized(text) != text {
         return Err(IrError::invalid(dir, format!("text {id:016x} is stored unnormalised")));
       }
+
       let expected = ContentId::of_normalized(level, text);
+
       if expected.0 != id {
         return Err(IrError::invalid(
           dir,
           format!("text {id:016x} hashes to {:016x}", expected.0),
         ));
       }
+
       table.insert_normalized(expected, level, Cow::Borrowed(text))?;
     }
 
@@ -650,8 +667,10 @@ where
 /// Checks at compile time that [`Level::ALL`] lists the levels in code order.
 const _: () = {
   let mut i = 0;
+
   while i < Level::ALL.len() {
     assert!(Level::ALL[i] as usize == i, "Level::ALL is out of code order");
+
     i += 1;
   }
 };
@@ -679,11 +698,13 @@ mod tests {
   fn equal_texts_share_an_id_and_levels_keep_them_apart() {
     let a = ContentId::of(Level::Sentence, "The cat sat.");
     assert_eq!(a, ContentId::of(Level::Sentence, " The  cat\tsat. "));
+
     assert_ne!(
       a,
       ContentId::of(Level::Sentence, "the cat sat."),
       "case is what was on screen"
     );
+
     assert_ne!(a, ContentId::of(Level::Word, "The cat sat."));
     assert_ne!(a.0, 0);
   }
@@ -695,12 +716,15 @@ mod tests {
     let mut expected = hasher();
     expected.update(&[Level::Sentence.code()]);
     expected.update(b"The cat sat.");
+
     let mut first = [0; 8];
     first.copy_from_slice(&expected.finalize().as_bytes()[..8]);
+
     assert_eq!(
       ContentId::of(Level::Sentence, "The cat sat.").0,
       u64::from_le_bytes(first)
     );
+
     assert_eq!(ContentId::of(Level::Word, "cat").0, 0x1935_7126_f302_ead3);
   }
 
@@ -709,6 +733,7 @@ mod tests {
     for text in ["", "a", "a b", "a b c", "caf\u{e9} x"] {
       assert!(is_identity_spacing(text), "{text:?}");
     }
+
     for text in [" ", " a", "a ", "a  b", "a\tb", "a\u{a0}b", "a\nb", "\u{3000}"] {
       assert!(!is_identity_spacing(text), "{text:?}");
     }
@@ -718,10 +743,12 @@ mod tests {
   fn normalising_borrows_text_already_in_identity_form() {
     assert!(matches!(normalized("The cat sat."), Cow::Borrowed(_)));
     assert!(matches!(normalized("caf\u{e9} au lait"), Cow::Borrowed(_)));
+
     assert!(
       matches!(normalized("cafe\u{301}"), Cow::Owned(_)),
       "a combining accent is recomposed"
     );
+
     assert!(matches!(normalized("a  b"), Cow::Owned(_)));
   }
 
@@ -738,17 +765,21 @@ mod tests {
     let mut table = TextTable::new();
     let sentence = table.insert(Level::Sentence, "Ünïcode   reads fine.")?;
     let word = table.insert(Level::Word, "fine.")?;
+
     assert_eq!(table.insert(Level::Word, "fine.")?, word, "a second insert is free");
+
     assert!(matches!(
       table.insert(Level::Word, " \n "),
       Err(IrError::Invalid { .. })
     ));
+
     table.write(dir.path())?;
 
     let read = TextTable::read(dir.path())?;
     assert_eq!(read, table);
     assert_eq!(read.get(sentence), Some((Level::Sentence, "Ünïcode reads fine.")));
     assert_eq!((read.count(Level::Sentence), read.count(Level::Word)), (1, 1));
+
     Ok(())
   }
 
@@ -756,8 +787,10 @@ mod tests {
   fn an_empty_table_round_trips() -> TestResult {
     let dir = tempfile::tempdir()?;
     let entries = TextTable::new().write(dir.path())?;
+
     assert_eq!(entries.len(), 2);
     assert!(TextTable::read(dir.path())?.is_empty());
+
     Ok(())
   }
 
@@ -765,12 +798,16 @@ mod tests {
   fn merging_detects_an_id_that_names_two_texts() -> TestResult {
     let mut a = TextTable::new();
     a.insert(Level::Word, "x")?;
+
     let mut forged = TextTable::new();
     forged.insert_normalized(ContentId::of(Level::Word, "x"), Level::Word, Cow::Borrowed("y"))?;
+
     let Err(IrError::Collision { first, second, .. }) = a.merge(&forged) else {
       return Err("a forged id merged".into());
     };
+
     assert_eq!((first.as_str(), second.as_str()), ("x", "y"));
+
     Ok(())
   }
 
@@ -779,11 +816,14 @@ mod tests {
     let mut table = TextTable::new();
     let id = table.insert(Level::Word, "x")?;
     let error = table.insert_normalized(id, Level::Label, Cow::Borrowed("x"));
+
     assert!(matches!(&error, Err(IrError::Collision { .. })), "{error:?}");
+
     assert!(
       error.is_err_and(|error| error.to_string().ends_with("names both \"x\" and \"x\" at two levels")),
       "the message names the level as the difference"
     );
+
     Ok(())
   }
 
@@ -795,7 +835,9 @@ mod tests {
       &[rows.len() as u64, unit::WIDTH as u64],
       rows.as_flattened(),
     )?;
+
     NpyWriter::write_array(dir, TEXT_BYTES, &[bytes.len() as u64], bytes)?;
+
     Ok(())
   }
 
@@ -803,6 +845,7 @@ mod tests {
   fn refusal(rows: &[[u64; unit::WIDTH]], bytes: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     forge(dir.path(), rows, bytes)?;
+
     match TextTable::read(dir.path()) {
       Err(IrError::Invalid { reason, .. }) => Ok(reason),
       other => Err(format!("expected an invalid table, got {other:?}").into()),
@@ -813,6 +856,7 @@ mod tests {
   fn reading_refuses_every_kind_of_tampered_unit() -> TestResult {
     let id = ContentId::of(Level::Word, "cat").0;
     let word = u64::from(Level::Word.code());
+
     assert!(refusal(&[[id, word, 0, 4]], b"cat")?.contains("leaves"));
     assert!(refusal(&[[id, word, u64::MAX, 2]], b"cat")?.contains("leaves"));
     assert!(refusal(&[[id, word, 0, 2]], b"\xff\xfe")?.contains("UTF-8"));
@@ -824,25 +868,31 @@ mod tests {
     // A repeated row and two rows out of id order: each would read back as a valid table if order were not checked.
     let dog = ContentId::of(Level::Word, "dog").0;
     assert!(refusal(&[[id, word, 0, 3], [id, word, 0, 3]], b"cat")?.contains("does not follow"));
+
     // "cat" is bytes 0..3 and "dog" bytes 3..6; sorting the rows puts them in id order.
     let mut in_order = [[id, word, 0, 3], [dog, word, 3, 3]];
     in_order.sort_unstable();
+
     let dir = tempfile::tempdir()?;
     forge(dir.path(), &in_order, b"catdog")?;
+
     assert_eq!(
       TextTable::read(dir.path())?.len(),
       2,
       "the same rows in id order read back"
     );
+
     assert!(refusal(&[in_order[1], in_order[0]], b"catdog")?.contains("does not follow"));
 
     let dir = tempfile::tempdir()?;
     NpyWriter::write_array(dir.path(), TEXT_UNITS, &[1, 3], &[id, word, 0])?;
     NpyWriter::write_array(dir.path(), TEXT_BYTES, &[3], b"cat")?;
+
     assert!(
       matches!(TextTable::read(dir.path()), Err(IrError::Invalid { .. })),
       "three columns"
     );
+
     Ok(())
   }
 
@@ -850,6 +900,7 @@ mod tests {
   fn reading_a_table_that_was_never_written_is_a_store_error() -> TestResult {
     let dir = tempfile::tempdir()?;
     assert!(matches!(TextTable::read(dir.path()), Err(IrError::Store(_))));
+
     Ok(())
   }
 

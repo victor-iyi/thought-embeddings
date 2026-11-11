@@ -1,9 +1,11 @@
 //! Fixtures shared by the integration tests: a small reading recording, montages, a card, and table forgery.
 
-// Each test binary uses a subset of these fixtures.
-#![allow(dead_code)]
-// Sample values here are small counters (below 2^16), exact in f32, and row counts fit any pointer width.
-#![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#![allow(dead_code, reason = "each test binary uses a subset of these fixtures")]
+#![allow(
+  clippy::cast_precision_loss,
+  clippy::cast_possible_truncation,
+  reason = "sample values here are small counters (below 2^16), exact in f32, and row counts fit any pointer width"
+)]
 
 use std::path::Path;
 
@@ -123,6 +125,7 @@ pub fn reading(dir: &Path, subject: &str, sentence: &str, positions: bool) -> Re
     provenance(),
     vec![trt()],
   )?;
+
   let eeg = writer.add_stream("eeg", StreamKind::Neural, 500.0, "declared", eeg(3, positions))?;
   let gaze = writer.add_stream("gaze", StreamKind::Gaze, 500.0, "declared", gaze())?;
   let samples: Vec<f32> = (0..3 * 10).map(|v| v as f32).collect();
@@ -131,13 +134,17 @@ pub fn reading(dir: &Path, subject: &str, sentence: &str, positions: bool) -> Re
 
   let text = writer.text(Level::Sentence, sentence)?;
   let words: Vec<&str> = sentence.split_whitespace().collect();
+
   let root = writer.add_event(Event {
     text: Some(text),
     ..Event::new(EventKind::Sentence)
   })?;
+
   writer.add_extent(root, eeg, eeg_span, 0, 10)?;
+
   for (index, word) in words.iter().enumerate() {
     let word_id = writer.text(Level::Word, word)?;
+
     let word_event = writer.add_event(Event {
       parent: Some(root),
       text: Some(text),
@@ -145,7 +152,9 @@ pub fn reading(dir: &Path, subject: &str, sentence: &str, positions: bool) -> Re
       word: Some(word_id),
       ..Event::new(EventKind::Word)
     })?;
+
     writer.set_feature(word_event, 0, 100.0 * (index as f32 + 1.0))?;
+
     if index == 1 {
       for ordinal in 0..2 {
         let fixation = writer.add_event(Event {
@@ -156,11 +165,13 @@ pub fn reading(dir: &Path, subject: &str, sentence: &str, positions: bool) -> Re
           ordinal,
           ..Event::new(EventKind::Fixation)
         })?;
+
         writer.add_extent(fixation, eeg, eeg_span, 2 + u64::from(ordinal) * 4, 3)?;
         writer.add_extent(fixation, gaze, gaze_span, 2, 3)?;
       }
     }
   }
+
   writer.finish()?;
 
   Ok(())
@@ -169,10 +180,13 @@ pub fn reading(dir: &Path, subject: &str, sentence: &str, positions: bool) -> Re
 /// Replaces table `name` of the artifact in `dir` with `data` of `shape`, as a tampering hand would.
 pub fn forge<T: NpyDtype>(dir: &Path, name: &str, shape: &[u64], data: &[T]) -> TestResult {
   let path = dir.join(name);
+
   if path.exists() {
     std::fs::remove_file(&path)?;
   }
+
   NpyWriter::write_array(dir, name, shape, data)?;
+
   Ok(())
 }
 
@@ -180,9 +194,12 @@ pub fn forge<T: NpyDtype>(dir: &Path, name: &str, shape: &[u64], data: &[T]) -> 
 pub fn edit_json(dir: &Path, name: &str, from: &str, to: &str) -> TestResult {
   let path = dir.join(name);
   let text = std::fs::read_to_string(&path)?;
+
   if !text.contains(from) {
     return Err(format!("{from:?} is not in {name}").into());
   }
+
   std::fs::write(&path, text.replace(from, to))?;
+
   Ok(())
 }

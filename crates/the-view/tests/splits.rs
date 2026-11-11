@@ -42,6 +42,7 @@ struct Seen {
 fn seen(view: &View<'_>, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn std::error::Error>> {
   let index = view.dataset().index();
   let mut seen = Seen::default();
+
   for role in Role::ALL {
     for (position, event) in splits.units(fold, role) {
       let entry = &index.recordings[position];
@@ -49,9 +50,11 @@ fn seen(view: &View<'_>, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn s
       let text = recording.event_texts()?[usize::try_from(event)?][event_text::TEXT];
       seen.subjects.entry(role).or_default().insert(entry.id.subject.clone());
       seen.tasks.entry(role).or_default().insert(entry.id.task.clone());
+
       if text != 0 {
         seen.stimuli.entry(role).or_default().insert(text);
       }
+
       *seen.units.entry(role).or_default() += 1;
     }
   }
@@ -87,19 +90,24 @@ fn loso_holds_each_subject_out_and_two_named_others_validate() -> TestResult {
   let (_root, store) = store()?;
   let view = View::open(&store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
+
   assert_eq!(splits.folds().len(), 6);
 
   for (f, fold) in splits.folds().iter().enumerate() {
     assert_eq!(fold.held_out, format!("S{}", f + 1), "folds in subject order");
     assert_eq!(fold.validation.len(), 2);
     assert!(!fold.validation.contains(&fold.held_out));
+
     let seen = seen(&view, &splits, f)?;
     assert_eq!(subjects(&seen, Role::Test), BTreeSet::from([fold.held_out.clone()]));
+
     assert_eq!(
       subjects(&seen, Role::Validation),
       fold.validation.iter().cloned().collect()
     );
+
     assert_eq!(subjects(&seen, Role::Train), trainers(fold));
+
     // Each subject has 8 sentences with EEG (4 per task), S1 one more; the aggregate recording's 4 and S2's sentence
     // without samples are in no role.
     let extra = usize::from(fold.held_out == "S1");
@@ -113,7 +121,9 @@ fn loso_holds_each_subject_out_and_two_named_others_validate() -> TestResult {
   // The seed alone decides; the same seed decides the same.
   let again = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
   assert_eq!((again.outcome(), again.folds()), (Outcome::Hit, splits.folds()));
+
   let reseeded = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence).seed(1))?;
+
   assert_ne!(
     reseeded.folds().iter().map(|f| &f.validation).collect::<Vec<_>>(),
     splits.folds().iter().map(|f| &f.validation).collect::<Vec<_>>(),
@@ -128,17 +138,22 @@ fn loso_stimulus_never_trains_on_a_held_out_stimulus_and_counts_near_duplicates(
   let (_root, store) = store()?;
   let view = View::open(&store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence))?;
+
   for (f, fold) in splits.folds().iter().enumerate() {
     let seen = seen(&view, &splits, f)?;
     let test = stimuli(&seen, Role::Test);
+
     // Each subject has 6 distinct stimuli with text and samples: half held out.
     assert_eq!(test.len(), 3, "fold {f}");
+
     let training: BTreeSet<u64> = stimuli(&seen, Role::Train)
       .union(&stimuli(&seen, Role::Validation))
       .copied()
       .collect();
+
     assert!(test.is_disjoint(&training), "fold {f}: a test stimulus in training");
     assert_eq!(subjects(&seen, Role::Test), BTreeSet::from([fold.held_out.clone()]));
+
     assert_eq!(
       fold.excluded.get("no text to place by stimulus"),
       Some(&1),
@@ -148,7 +163,9 @@ fn loso_stimulus_never_trains_on_a_held_out_stimulus_and_counts_near_duplicates(
     // Stimuli 0 and 1 are near-duplicates: with one held out, the other is left out of training too, and counted.
     let pair = u64::from(test.contains(&id(0)) != test.contains(&id(1)));
     assert_eq!(fold.near_duplicates, pair, "fold {f}");
+
     let near_test = test.contains(&id(0)) || test.contains(&id(1));
+
     assert!(
       !near_test || !(training.contains(&id(0)) || training.contains(&id(1))),
       "fold {f}: a near-duplicate of a test stimulus in training"
@@ -163,34 +180,42 @@ fn transfer_task_trains_on_one_task_and_scores_every_task_reporting_overlap() ->
   let (_root, store) = store()?;
   let view = View::open(&store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::TransferTask, EventKind::Sentence))?;
+
   assert_eq!(splits.folds().len(), 12, "6 subjects x 2 tasks");
 
   for (f, fold) in splits.folds().iter().enumerate() {
     let task = fold.task.clone().ok_or("a transfer fold names its task")?;
     let seen = seen(&view, &splits, f)?;
+
     assert_eq!(seen.tasks.get(&Role::Train), Some(&BTreeSet::from([task.clone()])));
+
     assert_eq!(
       seen.tasks.get(&Role::Validation),
       Some(&BTreeSet::from([task.clone()])),
       "validators too"
     );
+
     assert_eq!(
       seen.tasks.get(&Role::Test),
       Some(&BTreeSet::from(["listen".to_owned(), "read".to_owned()]))
     );
+
     assert_eq!(
       subjects(&seen, Role::Validation),
       fold.validation.iter().cloned().collect(),
       "both named validators validate"
     );
+
     // read presents stimuli 0..4 and listen 2..6: two shared each way, and a task overlaps itself fully.
     let other = if task == "read" { "listen" } else { "read" };
     let (cross, own) = (&fold.overlap[other], &fold.overlap[&task]);
+
     assert_eq!(
       (cross.exact, cross.normalized, cross.near, cross.novel),
       (2, 2, 0, false),
       "fold {f}"
     );
+
     assert_eq!((own.exact, own.normalized, own.novel), (4, 4, false), "fold {f}");
   }
 
@@ -201,24 +226,29 @@ fn transfer_task_trains_on_one_task_and_scores_every_task_reporting_overlap() ->
 fn transfer_validators_did_the_training_task_when_a_subject_skipped_one() -> TestResult {
   let (_root, store) = store()?;
   testing::partial_readers(&store, "partial")?;
+
   let view = View::open(&store, "partial")?;
   let splits = view.splits(&Split::new(Protocol::TransferTask, EventKind::Sentence))?;
+
   assert_eq!(splits.folds().len(), 12, "6 subjects x 2 tasks, none skipped");
   assert_eq!(splits.skipped(), []);
 
   for (f, fold) in splits.folds().iter().enumerate() {
     let seen = seen(&view, &splits, f)?;
+
     assert_eq!(
       subjects(&seen, Role::Validation),
       fold.validation.iter().cloned().collect(),
       "fold {f}"
     );
+
     if fold.task.as_deref() == Some("listen") {
       assert!(
         !fold.validation.contains(&"S6".to_owned()),
         "fold {f}: S6 never listened"
       );
     }
+
     if fold.held_out == "S6" {
       assert_eq!(seen.tasks.get(&Role::Test), Some(&BTreeSet::from(["read".to_owned()])));
     }
@@ -231,15 +261,18 @@ fn transfer_validators_did_the_training_task_when_a_subject_skipped_one() -> Tes
 fn a_relowering_that_changes_no_unit_leaves_the_split_a_hit() -> TestResult {
   let (_root, store) = store()?;
   testing::shifted_readers(&store, "shifted")?;
+
   let spec = Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence);
   let plain = View::open(&store, "readers")?.splits(&spec)?;
   let before = store.keys()?.len();
   let shifted = View::open(&store, "shifted")?.splits(&spec)?;
+
   assert_eq!(
     store.keys()?.len(),
     before + 1,
     "the units were built again, the split was not"
   );
+
   assert_eq!(
     (shifted.outcome(), shifted.key()),
     (Outcome::Hit, plain.key()),
@@ -254,21 +287,28 @@ fn enrollment_calibrates_on_stimuli_it_never_scores() -> TestResult {
   let (_root, store) = store()?;
   let view = View::open(&store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::Enrollment { percent: 50 }, EventKind::Sentence))?;
+
   for (f, fold) in splits.folds().iter().enumerate() {
     let seen = seen(&view, &splits, f)?;
     let (calibration, test) = (stimuli(&seen, Role::Calibration), stimuli(&seen, Role::Test));
+
     assert_eq!(calibration.len(), 3, "fold {f}");
     assert!(calibration.is_disjoint(&test));
+
     assert_eq!(
       subjects(&seen, Role::Calibration),
       BTreeSet::from([fold.held_out.clone()])
     );
+
     assert_eq!(subjects(&seen, Role::Train), trainers(fold));
+
     // Stimuli 0 and 1 are near-duplicates: with one calibrating, the other is not scored, and counted.
     let pair = u64::from(calibration.contains(&id(0)) != calibration.contains(&id(1)));
     assert_eq!(fold.near_duplicates, pair, "fold {f}");
     assert_eq!(test.len() as u64, 3 - pair, "fold {f}");
+
     let near_calibration = calibration.contains(&id(0)) || calibration.contains(&id(1));
+
     assert!(
       !near_calibration || !(test.contains(&id(0)) || test.contains(&id(1))),
       "fold {f}"
@@ -283,9 +323,11 @@ fn a_split_is_the_same_on_one_thread_as_on_every_core() -> TestResult {
   let build = |threads: usize| -> Result<(Vec<Fold>, Vec<u32>), Box<dyn std::error::Error>> {
     let (_root, store) = store()?;
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+
     let built: Result<(Vec<Fold>, Vec<u32>), ViewError> = pool.install(|| {
       let view = View::open(&store, "readers")?;
       let splits = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence).seed(3))?;
+
       let members = (0..splits.folds().len())
         .flat_map(|f| {
           let members = splits.members(f);
@@ -293,10 +335,13 @@ fn a_split_is_the_same_on_one_thread_as_on_every_core() -> TestResult {
         })
         .flatten()
         .collect();
+
       Ok((splits.folds().to_vec(), members))
     });
+
     Ok(built?)
   };
+
   assert_eq!(build(1)?, build(8)?);
 
   Ok(())
@@ -307,24 +352,31 @@ fn too_few_subjects_a_missing_capability_or_unit_or_a_bad_share_are_refused_befo
   let (_root, store) = store()?;
   let before = store.keys()?.len();
   let trials = View::open(&store, "trials")?;
+
   assert!(matches!(
     trials.splits(&Split::new(Protocol::Loso, EventKind::Trial)),
     Err(ViewError::Request(_))
   ));
+
   let reading = View::open(&store, "reading")?;
+
   assert!(matches!(
     reading.splits(&Split::new(Protocol::TransferTask, EventKind::Sentence)),
     Err(ViewError::Unmet { .. })
   ));
+
   let readers = View::open(&store, "readers")?;
+
   assert!(matches!(
     readers.splits(&Split::new(Protocol::Loso, EventKind::Trial)),
     Err(ViewError::Request(_))
   ));
+
   for percent in [0, 100] {
     let refused = readers.splits(&Split::new(Protocol::LosoStimulus { percent }, EventKind::Sentence));
     assert!(matches!(refused, Err(ViewError::Request(_))), "{percent}%");
   }
+
   assert_eq!(store.keys()?.len(), before, "nothing was published");
 
   Ok(())
@@ -336,15 +388,19 @@ fn the_last_fold_asked_for_is_kept_and_only_it() -> TestResult {
   let view = View::open(&store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
   let first = splits.members(0);
+
   assert!(
     std::sync::Arc::ptr_eq(&first, &splits.members(0)),
     "asked again: the same members"
   );
+
   let second = splits.members(1);
+
   assert!(
     !std::sync::Arc::ptr_eq(&first, &splits.members(0)),
     "another fold replaced it"
   );
+
   assert_eq!(*first, *splits.members(0), "derived again, the same");
   assert_ne!(first.role(Role::Test), second.role(Role::Test));
   assert!(splits.members(99).role(Role::Train).is_empty(), "no such fold");
@@ -356,9 +412,12 @@ fn the_last_fold_asked_for_is_kept_and_only_it() -> TestResult {
 fn a_subject_without_samples_is_skipped_per_cell_and_text_twins_are_held_out_together() -> TestResult {
   let (_root, store) = store()?;
   testing::odd_readers(&store, "odd")?;
+
   let view = View::open(&store, "odd")?;
   let loso = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
+
   assert_eq!(loso.folds().len(), 6);
+
   assert_eq!(
     loso.skipped(),
     [Skipped {
@@ -367,34 +426,44 @@ fn a_subject_without_samples_is_skipped_per_cell_and_text_twins_are_held_out_tog
       reason: "no sentence units with neural samples".into(),
     }]
   );
+
   let transfer = view.splits(&Split::new(Protocol::TransferTask, EventKind::Sentence))?;
+
   let cells: Vec<(&str, Option<&str>)> = transfer
     .skipped()
     .iter()
     .map(|s| (s.held_out.as_str(), s.task.as_deref()))
     .collect();
+
   assert_eq!(cells, [("S7", Some("listen")), ("S7", Some("read"))], "one per cell");
 
   let twin = |i: usize| ContentId::of(Level::Sentence, testing::TWINS[i]).0;
   let mut exercised = 0;
+
   for seed in 0..4 {
     let splits = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence).seed(seed))?;
+
     for (f, fold) in splits.folds().iter().enumerate() {
       let seen = seen(&view, &splits, f)?;
       let test = stimuli(&seen, Role::Test);
+
       let training: BTreeSet<u64> = stimuli(&seen, Role::Train)
         .union(&stimuli(&seen, Role::Validation))
         .copied()
         .collect();
+
       for (held, other) in [(0, 1), (1, 0)] {
         if test.contains(&twin(held)) {
           exercised += 1;
+
           assert!(
             !training.contains(&twin(other)),
             "seed {seed} fold {f}: a text twin trains"
           );
+
           // Stimuli 0 and 1 count once when one of them is held out; the text twin counts once more.
           let pair = u64::from(test.contains(&id(0)) != test.contains(&id(1)));
+
           assert_eq!(
             fold.near_duplicates,
             pair + 1,
@@ -404,6 +473,7 @@ fn a_subject_without_samples_is_skipped_per_cell_and_text_twins_are_held_out_tog
       }
     }
   }
+
   assert!(exercised > 0, "some fold held a twin out");
 
   Ok(())
@@ -416,22 +486,27 @@ fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
   // Each round builds into a fresh store, so the builds themselves run inside the loop; a lock held across parallel
   // work would hang a round, and the timeout turns that into a failure.
   let (sender, receiver) = std::sync::mpsc::channel();
+
   std::thread::spawn(move || {
     let run = || -> Result<(), String> {
       let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .build()
         .map_err(|e| e.to_string())?;
+
       for _ in 0..6 {
         let (_root, store) = store().map_err(|e| e.to_string())?;
+
         pool.install(|| -> Result<(), String> {
           let view = View::open(&store, "readers").map_err(|e| e.to_string())?;
+
           let protocols = [
             Protocol::Loso,
             Protocol::LosoStimulus { percent: 50 },
             Protocol::TransferTask,
             Protocol::Enrollment { percent: 50 },
           ];
+
           let all: Vec<Splits> = protocols
             .par_iter()
             .map(|&p| {
@@ -440,23 +515,30 @@ fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
                 .map_err(|e| e.to_string())
             })
             .collect::<Result<_, _>>()?;
+
           for splits in &all {
             let counted: Vec<u64> = (0..splits.folds().len())
               .into_par_iter()
               .map(|f| splits.members(f).role(Role::Test).len() as u64)
               .collect();
+
             let expected: Vec<u64> = splits.folds().iter().map(|f| f.units[Role::Test.index()]).collect();
+
             if counted != expected {
               return Err(format!("members {counted:?}, counts {expected:?}"));
             }
           }
+
           Ok(())
         })?;
       }
+
       Ok(())
     };
+
     let _ = sender.send(run());
   });
+
   let outcome = receiver
     .recv_timeout(std::time::Duration::from_secs(120))
     .map_err(|_| "hung: a lock held across parallel work")?;

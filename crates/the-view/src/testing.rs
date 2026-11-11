@@ -51,7 +51,10 @@ pub const STIMULI: [&str; 6] = [
 /// * `row` - the row within the stream.
 /// * `channel` - the channel.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[expect(
+  clippy::cast_precision_loss,
+  reason = "every value is below 2^24, so it is an exact f32"
+)]
 pub fn sample(recording: usize, row: usize, channel: usize) -> f32 {
   // At most (11 * 20,000 + 19,999) * 64 + 63 < 2^24, so every value is an exact, distinct f32.
   ((recording * 20_000 + row) * 64 + channel) as f32
@@ -177,6 +180,7 @@ fn publish(
   write: impl Fn(usize, &mut RecordingWriter) -> Result<(), IrError> + Sync,
 ) -> Result<Key, IrError> {
   let dataset = card.id.clone();
+
   let published = ids
     .into_par_iter()
     .enumerate()
@@ -187,25 +191,32 @@ fn publish(
         &id.task,
         ordinal,
       ))?;
+
       let (artifact, _) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir: &Path| {
         let mut writer = RecordingWriter::create(dir, id, form, provenance(), features.to_vec())?;
         write(ordinal, &mut writer)?;
         writer.finish()?;
+
         Ok::<_, BoxError>(Vec::new())
       })?;
+
       Ok((recipe.key(), Recording::open(&artifact.dir)?))
     })
     .collect::<Result<Vec<_>, IrError>>()?;
+
   let mut builder = DatasetBuilder::new(card);
+
   for (key, recording) in &published {
     builder.add(*key, recording)?;
   }
 
   let recipe = Recipe::new("testing.dataset", Producer::built_in("the-view/testing", "1")).params(&dataset)?;
+
   let (artifact, _) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
     let (_, entries) = builder.finish(dir, false, "synthetic")?;
     Ok::<_, BoxError>(entries)
   })?;
+
   store.pin(&dataset_pin(&dataset), &artifact.key())?;
 
   Ok(artifact.key())
@@ -226,6 +237,7 @@ fn publish(
 pub fn trials(store: &Store, id: &str) -> Result<Key, IrError> {
   const CHANNELS: usize = 64;
   const TRIALS: usize = 12;
+
   let ids = [("P01", "cued"), ("P02", "cued"), ("P03", "overt")]
     .iter()
     .map(|(subject, task)| self::id(id, subject, task))
@@ -245,14 +257,18 @@ pub fn trials(store: &Store, id: &str) -> Result<Key, IrError> {
         "synthetic",
         montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
       )?;
+
       let rows = TRIALS * 1000;
       let span = writer.append_span(eeg, &samples(ordinal, 0, rows, CHANNELS), Some(0))?;
+
       for trial in 0..TRIALS {
         let label = writer.text(Level::Label, LABELS[trial % LABELS.len()])?;
+
         let event = writer.add_event(Event {
           text: Some(label),
           ..Event::new(EventKind::Trial)
         })?;
+
         if trial + 1 < TRIALS {
           writer.add_extent(
             event,
@@ -288,10 +304,12 @@ pub fn trials(store: &Store, id: &str) -> Result<Key, IrError> {
 pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
   const EEG: usize = 8;
   const GAZE: usize = 4;
+
   let ids = ["R01", "R02"]
     .iter()
     .map(|subject| self::id(id, subject, "read"))
     .collect();
+
   let feature = FeatureSpec {
     name: "fixations".into(),
     event: EventKind::Word,
@@ -313,6 +331,7 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
         "synthetic",
         montage("E", EEG, ChannelKind::Eeg, Unit::Microvolt),
       )?;
+
       let gaze = writer.add_stream(
         "gaze",
         StreamKind::Gaze,
@@ -320,8 +339,10 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
         "synthetic",
         montage("G", GAZE, ChannelKind::GazeX, Unit::Pixel),
       )?;
+
       let mut first = 0;
       let (mut eeg_spans, mut gaze_spans, mut first_words) = (Vec::new(), Vec::new(), Vec::new());
+
       for sentence in SENTENCES {
         let words: Vec<&str> = sentence.split(' ').collect();
         let rows = 50 + 200 * words.len();
@@ -332,13 +353,17 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
         gaze_spans.push(gaze_span);
 
         let text = writer.text(Level::Sentence, sentence)?;
+
         let parent = writer.add_event(Event {
           text: Some(text),
           ..Event::new(EventKind::Sentence)
         })?;
+
         writer.add_extent(parent, eeg, eeg_span, 0, rows as u64)?;
+
         for (w, word) in words.iter().enumerate() {
           let text = writer.text(Level::Word, word)?;
+
           let word_event = writer.add_event(Event {
             parent: Some(parent),
             text: Some(text),
@@ -346,11 +371,14 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
             word: Some(text),
             ..Event::new(EventKind::Word)
           })?;
+
           if w == 0 {
             first_words.push((word_event, text));
           }
+
           let fixations = w % 4;
           writer.set_feature(word_event, 0, f32::from(u8::try_from(fixations).unwrap_or(u8::MAX)))?;
+
           for f in (0..fixations).rev() {
             let fixation = writer.add_event(Event {
               parent: Some(word_event),
@@ -358,6 +386,7 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
               ordinal: u32::try_from(f).unwrap_or(u32::MAX),
               ..Event::new(EventKind::Fixation)
             })?;
+
             let onset = (50 + 200 * w + 60 * f) as u64;
             let duration = if f == 0 { 40 } else { 50 };
             writer.add_extent(fixation, eeg, eeg_span, onset, duration)?;
@@ -369,14 +398,17 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
       // As a source may store a fixation's EEG in a neighbouring sentence's buffer: one more fixation, of the last
       // sentence's first word, written last, its gaze in its own buffer and its EEG in the previous sentence's.
       let (word, text) = first_words[2];
+
       let fixation = writer.add_event(Event {
         parent: Some(word),
         word: Some(text),
         ..Event::new(EventKind::Fixation)
       })?;
+
       writer.add_extent(fixation, eeg, eeg_spans[1], 10, 40)?;
       writer.add_extent(fixation, gaze, gaze_spans[2], 50, 40)?;
       writer.set_feature(word, 0, 1.0)?;
+
       // Its EEG goes on in a span of its own (rows 2,150..2,180 of the part), which nothing judges: an anchor whose
       // head lies in another event's samples and whose tail cannot be checked.
       let tail = writer.append_span(eeg, &samples(ordinal, first, 30, EEG), None)?;
@@ -403,12 +435,14 @@ pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
 /// [`IrError`] if anything cannot be written or published.
 pub fn blocks(store: &Store, id: &str) -> Result<Key, IrError> {
   const CHANNELS: usize = 4;
+
   let feature = FeatureSpec {
     name: "rt".into(),
     event: EventKind::Trial,
     unit: "ms".into(),
     description: "response time".into(),
   };
+
   let ids = vec![self::id(id, "B01", "cued")];
 
   publish(
@@ -425,28 +459,38 @@ pub fn blocks(store: &Store, id: &str) -> Result<Key, IrError> {
         "synthetic",
         montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
       )?;
+
       let mut values = samples(ordinal, 0, 800, CHANNELS);
+
       // NaN as a source records it: rows 150..160 on every channel, one element (row 520, channel 2), and rows
       // 600..700 (trial 6) entirely.
       for row in (150..160).chain(600..700) {
         values[row * CHANNELS..(row + 1) * CHANNELS].fill(f32::NAN);
       }
+
       values[520 * CHANNELS + 2] = f32::NAN;
+
       let span = writer.append_span(eeg, &values, Some(0))?;
+
       for block in 1..=2_u8 {
         let parent = writer.add_event(Event::new(EventKind::Trial))?;
         writer.set_feature(parent, 0, f32::from(10 * block))?;
         writer.add_extent(parent, eeg, span, u64::from(block - 1) * 400, 400)?;
+
         for trial in 1..=3_u8 {
           let label = writer.text(Level::Label, LABELS[usize::from(trial)])?;
+
           let event = writer.add_event(Event {
             parent: Some(parent),
             text: Some(label),
             ordinal: u32::from(trial - 1),
             ..Event::new(EventKind::Trial)
           })?;
+
           writer.set_feature(event, 0, f32::from(10 * block + trial))?;
+
           let onset = u64::from(block - 1) * 400 + u64::from(trial) * 100;
+
           if (block, trial) == (2, 3) {
             writer.add_extent(event, eeg, span, onset + 50, 50)?;
             writer.add_extent(event, eeg, span, onset, 50)?;
@@ -458,12 +502,14 @@ pub fn blocks(store: &Store, id: &str) -> Result<Key, IrError> {
 
       // Written last (event 8): a trial of block 1 whose samples lie in block 2's rows, outside its own block.
       let label = writer.text(Level::Label, LABELS[0])?;
+
       let stray = writer.add_event(Event {
         parent: Some(EventId(0)),
         text: Some(label),
         ordinal: 3,
         ..Event::new(EventKind::Trial)
       })?;
+
       writer.set_feature(stray, 0, 14.0)?;
       writer.add_extent(stray, eeg, span, 450, 20)?;
 
@@ -581,19 +627,23 @@ struct Shape {
 /// [`IrError`] if anything cannot be written or published.
 fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError> {
   const CHANNELS: usize = 4;
+
   let mut ids: Vec<RecordingId> = (1..=6)
     .flat_map(|n| ["read", "listen"].map(|task| self::id(id, &format!("S{n}"), task)))
     .filter(|r| !(shape.partial && r.subject == "S6" && r.task == "listen"))
     .collect();
+
   if shape.odd {
     ids.push(self::id(id, "S7", "read"));
   }
+
   ids.push(RecordingId {
     aggregate: true,
     ..self::id(id, "grand", "read")
   });
 
   let tasks: Vec<(String, String)> = ids.iter().map(|r| (r.task.clone(), r.subject.clone())).collect();
+
   publish(
     store,
     card(id, Paradigm::NaturalReading),
@@ -608,38 +658,49 @@ fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError>
         "synthetic",
         montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
       )?;
+
       let (task, subject) = &tasks[ordinal];
+
       let mut stimuli: Vec<&str> = if task == "read" {
         STIMULI[..4].to_vec()
       } else {
         STIMULI[2..].to_vec()
       };
+
       if shape.odd && task == "read" && subject != "S7" {
         stimuli.push(TWINS[usize::from(subject.as_str() > "S3")]);
       }
+
       let extra = usize::from(task == "read" && subject == "S1");
+
       let span = writer.append_span(
         eeg,
         &samples(ordinal % 12, 0, 100 * (stimuli.len() + extra) + shape.shift, CHANNELS),
         Some(0),
       )?;
+
       for (s, stimulus) in stimuli.iter().enumerate() {
         let text = writer.text(Level::Sentence, stimulus)?;
+
         let sentence = writer.add_event(Event {
           text: Some(text),
           ..Event::new(EventKind::Sentence)
         })?;
+
         if subject != "S7" {
           writer.add_extent(sentence, eeg, span, (s * 100 + shape.shift) as u64, 100)?;
         }
       }
+
       if extra == 1 {
         let sentence = writer.add_event(Event::new(EventKind::Sentence))?;
         writer.add_extent(sentence, eeg, span, (stimuli.len() * 100 + shape.shift) as u64, 100)?;
       }
+
       if task == "listen" && subject == "S2" {
         // Presented again, but recorded without samples: a unit no fold can use.
         let text = writer.text(Level::Sentence, STIMULI[5])?;
+
         writer.add_event(Event {
           text: Some(text),
           ..Event::new(EventKind::Sentence)

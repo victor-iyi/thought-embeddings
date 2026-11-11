@@ -362,6 +362,7 @@ pub struct Record<'a> {
 impl fmt::Display for Record<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str(&self.message)?;
+
     for (name, value) in &self.fields {
       write!(f, " {name}={value}")?;
     }
@@ -436,6 +437,7 @@ where
 {
   fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
     let metadata = event.metadata();
+
     // `tracing` orders levels by verbosity: TRACE is the greatest.
     if *metadata.level() > self.level {
       return;
@@ -477,6 +479,7 @@ impl Visit for FieldCollector {
   fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
     if field.name() == "message" {
       self.message.clear();
+
       // Writing into a `String` cannot fail.
       let _ = write!(self.message, "{value:?}");
     } else {
@@ -555,6 +558,7 @@ fn open_for_append(path: &Path) -> Result<File, TelemetryError> {
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
       std::fs::create_dir_all(parent)?;
     }
+
     OpenOptions::new().create(true).append(true).open(path)
   };
 
@@ -605,6 +609,7 @@ where
     json_log,
     chrome,
   } = options;
+
   // Per-layer filters: the files keep their own level instead of inheriting the console's.
   let console_filter = || filter(verbosity.directives());
   let file_filter = || filter(verbosity.files());
@@ -619,12 +624,14 @@ where
       )
     })
     .transpose()?;
+
   // Log lines go through the bars' writer, so they print above live bars instead of tearing them.
   let console_layer = if console {
     let writer = match &bars {
       Some(bars) => BoxMakeWriter::new(bars.get_stderr_writer()),
       None => BoxMakeWriter::new(io::stderr),
     };
+
     Some(
       tracing_subscriber::fmt::layer()
         .compact()
@@ -636,23 +643,28 @@ where
   } else {
     None
   };
+
   let bars = match bars {
     Some(bars) => Some(bars.with_filter(IndicatifFilter::new(false).and(console_filter()?))),
     None => None,
   };
+
   let forward = match forward {
     Some(forward) => Some(forward.with_filter(console_filter()?)),
     None => None,
   };
 
   let mut guard = Guard::default();
+
   let json_layer = match json_log {
     Some(path) => {
       // Not lossy: a full buffer (bounded at the builder's default line count) blocks the emitter, never drops.
       let (writer, worker) = NonBlockingBuilder::default()
         .lossy(false)
         .finish(open_for_append(&path)?);
+
       guard.json = Some(worker);
+
       Some(
         tracing_subscriber::fmt::layer()
           .json()
@@ -664,11 +676,13 @@ where
     }
     None => None,
   };
+
   let chrome_layer = match chrome {
     Some(path) => {
       let file = File::create(&path).map_err(|source| TelemetryError::Open { path, source })?;
       let (layer, flush) = ChromeLayerBuilder::new().writer(file).include_args(true).build();
       guard.chrome = Some(flush);
+
       Some(layer.with_filter(file_filter()?))
     }
     None => None,
@@ -700,6 +714,7 @@ mod tests {
       logger_name("the_ingest::pipeline"),
       "thought_embeddings.ingest.pipeline"
     );
+
     assert_eq!(logger_name("the_store"), "thought_embeddings.store");
     assert_eq!(logger_name("the::telemetry"), "thought_embeddings.telemetry");
     assert_eq!(logger_name("the::bench"), "thought_embeddings.bench");
@@ -718,6 +733,7 @@ mod tests {
   fn forwarded(emit: impl FnOnce()) -> Seen {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
+
     let layer = ForwardLayer::new(move |record: &Record<'_>| {
       sink.lock().unwrap_or_else(PoisonError::into_inner).push((
         record.level,
@@ -725,6 +741,7 @@ mod tests {
         record.fields.clone(),
       ));
     });
+
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), emit);
 
     seen.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -791,6 +808,7 @@ mod tests {
   fn passing(directives: &str, emit: impl FnOnce()) -> Vec<(String, Level)> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
+
     let layer = ForwardLayer::new(move |record: &Record<'_>| {
       sink
         .lock()
@@ -798,6 +816,7 @@ mod tests {
         .push((record.target.to_owned(), record.level));
     })
     .with_level(Level::TRACE);
+
     let filter = EnvFilter::builder().parse(directives).unwrap_or_default();
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer.with_filter(filter)), emit);
 
@@ -817,6 +836,7 @@ mod tests {
     });
 
     let targets: Vec<&str> = seen.iter().map(|(target, _)| target.as_str()).collect();
+
     assert_eq!(
       targets,
       ["the_ingest::engine", "the::bench", "the::telemetry", "thiserror"],
@@ -843,6 +863,7 @@ mod tests {
     for verbosity in [Verbosity::Quiet, Verbosity::Normal, Verbosity::Debug] {
       assert_eq!(verbosity.files(), Verbosity::Debug.directives(), "{verbosity:?}");
     }
+
     assert_eq!(Verbosity::Trace.files(), Verbosity::Trace.directives());
   }
 
@@ -870,6 +891,7 @@ mod tests {
   fn a_forward_layer_with_a_lower_level_forwards_debug_but_not_trace() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
+
     let layer = ForwardLayer::new(move |record: &Record<'_>| {
       sink
         .lock()
@@ -877,6 +899,7 @@ mod tests {
         .push(record.message.clone());
     })
     .with_level(Level::DEBUG);
+
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
       tracing::trace!("too fine");
       tracing::debug!("debug");
@@ -890,12 +913,17 @@ mod tests {
   fn a_forwarded_record_names_its_target_file_and_line() {
     let seen = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&seen);
+
     let layer = ForwardLayer::new(move |record: &Record<'_>| {
       *sink.lock().unwrap_or_else(PoisonError::into_inner) =
         Some((record.target.to_owned(), record.file.map(str::to_owned), record.line));
     });
-    let line = line!() + 2;
+
+    let mut line = 0;
+
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+      // Taken beside the event, so a blank line added above never moves the expectation.
+      line = line!() + 1;
       tracing::info!(target: "the_test::forward", "located");
     });
 
@@ -904,6 +932,7 @@ mod tests {
       .unwrap_or_else(PoisonError::into_inner)
       .clone()
       .unwrap_or_default();
+
     assert_eq!(target, "the_test::forward");
     assert!(file.is_some_and(|file| file.ends_with("telemetry.rs")));
     assert_eq!(at, Some(line));
@@ -929,6 +958,7 @@ mod tests {
     writeln!(open_for_append(&path)?, "second")?;
 
     assert_eq!(std::fs::read_to_string(&path)?, "first\nsecond\n");
+
     Ok(())
   }
 
@@ -937,12 +967,14 @@ mod tests {
     let dir = tempfile::tempdir()?;
     let blocker = dir.path().join("file");
     std::fs::write(&blocker, "")?;
+
     let path = blocker.join("run.jsonl");
 
     match open_for_append(&path) {
       Err(TelemetryError::Open { path: named, .. }) => assert_eq!(named, path),
       other => return Err(format!("expected Open, got {other:?}").into()),
     }
+
     Ok(())
   }
 

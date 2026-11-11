@@ -70,7 +70,9 @@ impl fmt::Display for Location {
     } else {
       &self.path
     };
+
     let kind = if self.compressed { "inflated " } else { "" };
+
     write!(
       f,
       "at {path} (byte {} of the {kind}element at file byte {})",
@@ -264,6 +266,7 @@ impl MatError {
   /// corrupt stream) is [`MatError::Corrupt`]; anything else is [`MatError::Io`].
   pub(crate) fn from_io(source: io::Error, at: Location) -> Self {
     let at = Box::new(at);
+
     match source.kind() {
       io::ErrorKind::UnexpectedEof => Self::Truncated { at },
       io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData => Self::Corrupt { at, source },

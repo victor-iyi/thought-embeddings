@@ -17,31 +17,41 @@ const SHAPES: [(usize, usize); 4] = [(1, 17_600), (12, 1 << 20), (64, 64 << 10),
 /// Publishes every shape `repetitions` times into a scratch store and prints the median latency of each.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut args = std::env::args().skip(1);
+
   let dir = args
     .next()
     .ok_or("usage: publish_latency <scratch directory> [repetitions]")?;
+
   let repetitions = args.next().map_or(Ok(15), |text| text.parse::<usize>())?.max(1);
   let root = std::path::Path::new(&dir).join("publish-latency-store");
   let store = Store::open(&root)?;
 
   for (files, bytes) in SHAPES {
     let mut times = Vec::with_capacity(repetitions);
+
     for repetition in 0..repetitions {
       // Distinct bytes per repetition, so no file is a page-cache twin of the one before.
       let seed = u8::try_from(repetition % 251).unwrap_or(0);
       let data: Vec<u8> = (0..bytes).map(|i| u8::try_from(i % 241).unwrap_or(0) ^ seed).collect();
+
       let recipe = Recipe::new("bench.publish", Producer::built_in("publish-latency", "1"))
         .params(&serde_json::json!({ "files": files, "bytes": bytes, "repetition": repetition }))?;
+
       let started = Instant::now();
+
       store.get_or_create(&recipe, Determinism::Exact, |dir| {
         for file in 0..files {
           std::fs::write(dir.join(format!("part-{file:03}.bin")), &data)?;
         }
+
         Ok(())
       })?;
+
       times.push(started.elapsed().as_secs_f64() * 1e3);
     }
+
     times.sort_by(f64::total_cmp);
+
     println!(
       "{files:>3} x {bytes:>9} B  publish median {:8.2} ms  [{:.2} .. {:.2}]  over {repetitions}",
       times[repetitions / 2],
@@ -49,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       times[repetitions - 1]
     );
   }
+
   std::fs::remove_dir_all(&root)?;
 
   Ok(())

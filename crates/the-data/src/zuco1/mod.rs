@@ -219,9 +219,11 @@ pub fn write_l2(
 ) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
   let mut file = MatFile::buffered(source)?;
   only_sentence_data(path, file.list()?.into_iter().map(|header| header.name))?;
+
   let Some(variable) = file.find(VARIABLE)? else {
     return Err(no_sentence_data(path));
   };
+
   let dims = variable.header().dims.clone();
   let mut reader = variable.into_struct_array()?;
   let written = write_sentences(&mut reader, &dims, Precision::Single, dir, cancel, progress)?;

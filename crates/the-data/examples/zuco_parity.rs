@@ -70,12 +70,14 @@ fn workspace() -> Result<&'static Path> {
 fn parse_arguments() -> Result<Option<Arguments>> {
   let (mut dataset, mut file, mut reference) = (zuco1::DATASET.to_owned(), None::<PathBuf>, None::<PathBuf>);
   let mut args = std::env::args_os().skip(1);
+
   while let Some(arg) = args.next() {
     let mut value = || {
       args
         .next()
         .with_context(|| format!("{} needs a value\n{USAGE}", arg.display()))
     };
+
     match arg.to_str() {
       Some("-h" | "--help") => return Ok(None),
       Some("--dataset") => dataset = value()?.to_string_lossy().into_owned(),
@@ -84,6 +86,7 @@ fn parse_arguments() -> Result<Option<Arguments>> {
       _ => bail!("unknown argument {}\n{USAGE}", arg.display()),
     }
   }
+
   if ![zuco1::DATASET, zuco2::DATASET].contains(&dataset.as_str()) {
     bail!("--dataset must be zuco1 or zuco2, not {dataset:?}");
   }
@@ -92,7 +95,9 @@ fn parse_arguments() -> Result<Option<Arguments>> {
     if dataset != zuco1::DATASET {
       bail!("the committed fixture is ZuCo 1.0; name a ZuCo 2.0 file with --file");
     }
+
     let root = workspace()?;
+
     return Ok(Some(Arguments {
       dataset,
       file: root.join(FIXTURE),
@@ -104,6 +109,7 @@ fn parse_arguments() -> Result<Option<Arguments>> {
   let missing = |what: &str| {
     format!("no {what} for {dataset}: run `the ingest fetch --dataset {dataset}` (data) or tools/parity (references)")
   };
+
   let file = if file.components().count() == 1 {
     the_ingest::default_source(&dataset)
       .with_context(|| missing("source folder"))?
@@ -112,6 +118,7 @@ fn parse_arguments() -> Result<Option<Arguments>> {
   } else {
     file
   };
+
   let reference = match reference {
     Some(reference) => reference,
     None => the_ingest::default_parity(&dataset).with_context(|| missing("reference folder"))?,
@@ -127,21 +134,27 @@ fn parse_arguments() -> Result<Option<Arguments>> {
 /// Our digest of `file`, parsed into a temporary L2 artifact by `dataset`'s reader.
 fn our_digest(dataset: &str, file: &Path) -> Result<Digest> {
   let source = BufReader::new(File::open(file).with_context(|| format!("opening {}", file.display()))?);
+
   let tmp = the_store::workspace_res()?
     .context("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
+
   std::fs::create_dir_all(&tmp)?;
+
   let work = tempfile::tempdir_in(&tmp)?;
   let dir = work.path().join("l2");
   let (cancel, mut progress) = (Cancel::new(), |_| {});
   let started = Instant::now();
+
   if dataset == zuco1::DATASET {
     zuco1::write_l2(source, file, &dir, &cancel, &mut progress)?;
   } else {
     zuco2::write_l2(source, true, file, &dir, &cancel, &mut progress)?;
   }
+
   let parsed = started.elapsed().as_secs_f64();
   let digest = digest(&L2File::open(&dir)?, &cancel)?;
+
   println!(
     "ours: parsed into L2 in {parsed:.3} s, digested in {:.3} s",
     started.elapsed().as_secs_f64() - parsed
@@ -156,6 +169,7 @@ fn check_source(file: &Path, record: &SourceRecord) -> Result<()> {
   let bytes = io::copy(&mut File::open(file)?, &mut hasher)?;
   let hash = hasher.finalize().to_hex();
   println!("source: {bytes} bytes, blake3 {}", &hash[..16]);
+
   if bytes != record.source_bytes || hash.as_str() != record.source_blake3 {
     bail!(
       "the reference was computed from another file ({} bytes, blake3 {})",
@@ -172,20 +186,24 @@ fn main() -> Result<ExitCode> {
     println!("{USAGE}");
     return Ok(ExitCode::SUCCESS);
   };
+
   let stem = args
     .file
     .file_stem()
     .context("a results file has a name")?
     .to_string_lossy()
     .into_owned();
+
   let reference = args.reference.join(format!("{stem}.json"));
   let record = args.reference.join(format!("{stem}.source.json"));
+
   println!(
     "{} {} against {}",
     args.dataset,
     args.file.display(),
     reference.display()
   );
+
   if !args.file.is_file() {
     bail!(
       "{} is missing: run `the ingest fetch --dataset {}`",
@@ -196,29 +214,37 @@ fn main() -> Result<ExitCode> {
 
   let theirs_json =
     fs::read(&reference).with_context(|| format!("reading {}: run tools/parity", reference.display()))?;
+
   let theirs: Digest = serde_json::from_slice(&theirs_json)?;
+
   let record: SourceRecord =
     serde_json::from_slice(&fs::read(&record).with_context(|| format!("reading {}", record.display()))?)?;
+
   check_source(&args.file, &record)?;
 
   let ours = our_digest(&args.dataset, &args.file)?;
   let report = parity::compare(&ours, &theirs);
+
   for (pattern, entry) in &report.patterns {
     let count =
       |side: &Option<parity::PatternDigest>| side.as_ref().map_or_else(|| "-".to_owned(), |d| d.count.to_string());
+
     let agreement = match entry.agreement {
       Agreement::Match => "match",
       Agreement::Differs => "DIFFERS",
       Agreement::OnlyOurs => "ONLY OURS",
       Agreement::OnlyTheirs => "ONLY THEIRS",
     };
+
     println!(
       "  {agreement:<11} {pattern:<44} ours {:>8}  theirs {:>8}",
       count(&entry.ours),
       count(&entry.theirs)
     );
   }
+
   let same_bytes = parity::to_json(&ours)? == theirs_json;
+
   println!(
     "{}: {} of {} patterns match; our digest JSON {} the reference byte for byte",
     if report.pass { "pass" } else { "FAIL" },

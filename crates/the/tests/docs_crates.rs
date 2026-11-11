@@ -39,6 +39,7 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
   let (_, after) = text.split_once(BEGIN).ok_or("no crates:begin marker")?;
   let (table, _) = after.split_once(END).ok_or("no crates:end marker")?;
   let lines: Vec<&str> = table.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+
   if lines.len() < 2 || !lines[1].starts_with("| ---") {
     return Err("the crate table needs a header row and a separator row".into());
   }
@@ -64,6 +65,7 @@ const READMES: [&str; 2] = ["README.md", "docs/README.md"];
 fn every_readme_crate_table_matches_the_crates_list() -> Result<(), Box<dyn Error>> {
   let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
   let expected: Vec<String> = the::CRATES.iter().map(expected_row).collect();
+
   for readme in READMES {
     let text = std::fs::read_to_string(root.join(readme))?;
     let rows = table_rows(&text).map_err(|error| format!("{readme}: {error}"))?;
@@ -92,5 +94,6 @@ fn column_padding_is_not_compared() {
     normalized("| `the-ir`   | 1     | yes   | IR    |"),
     "| `the-ir` | 1 | yes | IR |"
   );
+
   assert_eq!(normalized("| `the-ir` | 1 | yes | IR |"), "| `the-ir` | 1 | yes | IR |");
 }

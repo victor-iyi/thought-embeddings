@@ -153,6 +153,7 @@ impl L2File {
     let open = |relative: &str| Npy::open(dir.join(relative)).map_err(IngestError::from);
     let schema_path = dir.join(layout::SCHEMA);
     let text = fs::read(&schema_path).map_err(|source| IngestError::io(&schema_path, source))?;
+
     let schema: SchemaPatterns = serde_json::from_slice(&text).map_err(|source| IngestError::Json {
       path: schema_path,
       source,
@@ -187,6 +188,7 @@ impl L2File {
   pub fn report(dir: impl AsRef<Path>) -> Result<FileReport, IngestError> {
     let path = dir.as_ref().join(layout::REPORT);
     let text = fs::read(&path).map_err(|source| IngestError::io(&path, source))?;
+
     serde_json::from_slice(&text).map_err(|source| IngestError::Json { path, source })
   }
 
@@ -258,6 +260,7 @@ impl L2File {
   /// As [`L2File::dims`]; [`IngestError::Layout`] if the row's range lies outside the dims column.
   pub fn dims_of(&self, row: &[u32; node::WIDTH]) -> Result<&[u32], IngestError> {
     let start = row[node::DIMS_START] as usize;
+
     self
       .dims()?
       .get(start..start.saturating_add(row[node::NDIMS] as usize))
@@ -278,12 +281,16 @@ impl L2File {
   /// if the frame cannot be read.
   pub fn block(&self, id: u32) -> Result<&[u8], IngestError> {
     let blocks: &[[u64; block::WIDTH]] = self.table(&self.blocks, layout::FIELDS_BLOCKS)?;
+
     let row = blocks
       .get(id as usize)
       .ok_or_else(|| self.layout(format!("block {id} out of range")))?;
+
     let frame = Frame::from_code(row[block::FRAME])
       .ok_or_else(|| self.layout(format!("block {id} names frame {}", row[block::FRAME])))?;
+
     let (offset, len) = (to_usize(row[block::OFFSET]), to_usize(row[block::BYTES]));
+
     self
       .frame(frame, blocks)?
       .get(offset..offset.saturating_add(len))
@@ -303,6 +310,7 @@ impl L2File {
   /// `frame`'s decompressed bytes, read on first use and kept; `blocks` is the blocks table, which gives its size.
   fn frame(&self, frame: Frame, blocks: &[[u64; block::WIDTH]]) -> Result<&[u8], IngestError> {
     let cell = &self.frames[frame as usize];
+
     if let Some(bytes) = cell.get() {
       return Ok(bytes);
     }
@@ -325,7 +333,9 @@ impl L2File {
       Dtype::F64 => Ok(Precision::Double),
       other => Err(self.layout(format!("{name} has dtype {other:?}, not f32 or f64"))),
     };
+
     let precision = of(&self.eeg, layout::EEG)?;
+
     for (npy, name) in [
       (&self.eeg_own, layout::EEG_OWN),
       (&self.eeg_prefix, layout::EEG_PREFIX),
@@ -414,6 +424,7 @@ impl L2File {
   pub fn value_bytes(&self, row: &[u32; node::WIDTH], kinds: [u8; kind::WIDTH]) -> Result<Cow<'_, [u8]>, IngestError> {
     let reference = row[node::REF];
     let source = Source::from_code(kinds[kind::SOURCE]).ok_or_else(|| self.layout("unknown source code".into()))?;
+
     let segment_row = || {
       self
         .segments()?
@@ -429,11 +440,13 @@ impl L2File {
           .sentences()?
           .get(reference as usize)
           .ok_or_else(|| self.layout(format!("sentence {reference} out of range")))?;
+
         Cow::Borrowed(self.eeg_bytes(s[sentence::EEG_START], s[sentence::ROWS])?)
       }
       Source::Segment => {
         let s = segment_row()?;
         let count = |column: usize| self.segment_count(reference, s, column);
+
         match SegmentKind::from_code(s[segment::KIND]) {
           Some(SegmentKind::Slice) => Cow::Borrowed(self.eeg_bytes(count(segment::START)?, count(segment::ROWS_IN)?)?),
           Some(SegmentKind::Own) => {
@@ -448,10 +461,13 @@ impl L2File {
       }
       Source::Et => {
         let s = segment_row()?;
+
         if EtKind::from_code(s[segment::ET_KIND]) != Some(EtKind::Samples) {
           return Err(self.layout(format!("segment {reference} holds no eye tracking")));
         }
+
         let count = |column: usize| self.segment_count(reference, s, column);
+
         Cow::Borrowed(self.et_bytes(count(segment::ET_START)?, count(segment::ET_ROWS)?)?)
       }
     })
@@ -492,14 +508,17 @@ impl L2File {
   pub fn scalar(&self, row: &[u32; node::WIDTH], kinds: [u8; kind::WIDTH]) -> Result<Option<f64>, IngestError> {
     let dims = self.dims_of(row)?;
     let single = row[node::NDIMS] > 0 && dims.iter().all(|&d| d == 1);
+
     let Some(class) = NumericClass::from_code(kinds[kind::CLASS]) else {
       return Ok(None);
     };
+
     if !single || kinds[kind::FLAGS] & kind::COMPLEX != 0 {
       return Ok(None);
     }
 
     let bytes = self.value_bytes(row, kinds)?;
+
     let wrong = || {
       self.layout(format!(
         "a scalar of path {} holds {} bytes",
@@ -507,9 +526,11 @@ impl L2File {
         bytes.len()
       ))
     };
+
     if kinds[kind::FLAGS] & kind::LOGICAL != 0 {
       return bytes.first().map(|&b| Some(f64::from(b))).ok_or_else(wrong);
     }
+
     let value = match class {
       NumericClass::Double => bytes.as_ref().try_into().map(f64::from_le_bytes).ok(),
       NumericClass::Single => bytes.as_ref().try_into().map(|b| f64::from(f32::from_le_bytes(b))).ok(),
@@ -557,6 +578,7 @@ impl L2File {
     let out_of_range = || self.layout(format!("{name} rows {start}+{rows} out of range"));
     let row_bytes = (width * if npy.dtype() == Dtype::F64 { 8 } else { 4 }) as u64;
     let from = start.checked_mul(row_bytes).ok_or_else(out_of_range)?;
+
     let to = start
       .checked_add(rows)
       .and_then(|end| end.checked_mul(row_bytes))
@@ -587,18 +609,22 @@ fn read_frame(dir: &Path, frame: Frame, blocks: &[[u64; block::WIDTH]]) -> Resul
     dir: dir.to_path_buf(),
     reason,
   };
+
   let size = blocks
     .iter()
     .filter(|row| row[block::FRAME] == frame as u64)
     .map(|row| row[block::OFFSET].saturating_add(row[block::BYTES]))
     .max()
     .unwrap_or(0);
+
   let path = dir.join(frame.path());
   let mut blob = vec![0; to_usize(size)];
   let mut reader = Blob::open(&path)?;
+
   reader
     .read_exact(&mut blob)
     .map_err(|source| IngestError::io(&path, source))?;
+
   if reader.read(&mut [0]).map_err(|source| IngestError::io(&path, source))? != 0 {
     return Err(layout_error(format!(
       "{} holds more than its blocks' {size} bytes",

@@ -35,11 +35,17 @@
 //! Python docstrings, in Google style; `tools/stub-gen` copies them into the `.pyi` stubs and adds each argument's
 //! type. Private helpers use rustdoc.
 
-// PyO3's attribute macros expand to `unsafe` FFI glue inside this crate.
-#![allow(unsafe_code)]
+#![allow(
+  unsafe_code,
+  reason = "PyO3's attribute macros expand to unsafe FFI glue inside this crate"
+)]
 // Doc comments here are Python docstrings in Google style (`Raises:` / `StoreError: ...`), read by Python tools, not
 // rustdoc; backticking every Python name, or every `record['files']` in an example, would break that format.
-#![allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
+#![allow(
+  clippy::doc_markdown,
+  clippy::doc_link_with_quotes,
+  reason = "the doc comments here are Python docstrings in Google style, read by Python tools"
+)]
 
 mod convert;
 mod ingest;

@@ -166,6 +166,7 @@ impl<R: Read + Seek> Mat73File<R> {
     let block = h5.user_block()?;
     let text = &block[..block.len().min(116)];
     let header = String::from_utf8_lossy(text).trim_end_matches(['\0', ' ']).to_owned();
+
     if !header.starts_with(MAGIC) {
       return Err(Mat73Error::NotMat73 {
         header: header.chars().take(40).collect(),
@@ -214,6 +215,7 @@ impl<R: Read + Seek> Mat73File<R> {
   /// The root group's members.
   fn root_members(&mut self) -> Result<Vec<(String, u64)>> {
     let root = self.h5.object(self.h5.root())?;
+
     let ObjectKind::Group(group) = root.kind else {
       return Err(malformed("the root is not a group"));
     };
@@ -255,10 +257,13 @@ impl<R: Read + Seek> Mat73File<R> {
     let Some(address) = self.variable(name)? else {
       return Ok(None);
     };
+
     let object = self.h5.object(address)?;
+
     if class(&object) != Some(Class::Struct) || !matches!(object.kind, ObjectKind::Group(_)) {
       return Err(malformed("not a struct").within(name));
     }
+
     let layout = self.struct_layout(&object).map_err(|e| e.within(name))?;
 
     Ok(Some(StructArray {
@@ -274,12 +279,15 @@ impl<R: Read + Seek> Mat73File<R> {
     if depth > MAX_DEPTH {
       return Err(malformed(format!("nested deeper than {MAX_DEPTH} levels")));
     }
+
     self.budget = self
       .budget
       .checked_sub(1)
       .ok_or_else(|| malformed("more values than a file of this size could hold (shared references?)"))?;
+
     let object = self.h5.object(address)?;
     let class = class(&object).ok_or_else(|| malformed("no MATLAB_class attribute"))?;
+
     for refused in ["MATLAB_sparse", "MATLAB_object_decode"] {
       if object.attribute(refused).is_some() {
         return Err(unsupported(format!("a {} value marked {refused}", class_name(&object))));
@@ -290,9 +298,11 @@ impl<R: Read + Seek> Mat73File<R> {
       ObjectKind::Group(_) if class == Class::Struct => {
         let layout = self.struct_layout(&object)?;
         let mut values = Vec::with_capacity(layout.len() * layout.fields.len());
+
         for element in 0..layout.len() {
           values.extend(self.element(&layout, element, depth)?);
         }
+
         Ok(Value::Struct(Struct {
           dims: layout.dims,
           fields: layout.fields.to_vec(),
@@ -310,6 +320,7 @@ impl<R: Read + Seek> Mat73File<R> {
       .attribute("MATLAB_empty")
       .and_then(Attribute::integer)
       .is_some_and(|e| e != 0);
+
     if class == Class::CanonicalEmpty {
       return if empty {
         Ok(Value::Empty)
@@ -317,10 +328,12 @@ impl<R: Read + Seek> Mat73File<R> {
         Err(malformed("a canonical empty not marked MATLAB_empty"))
       };
     }
+
     if empty {
       let data = self.h5.read(dataset)?;
       return empty_value(class, object, &data);
     }
+
     let dims = matlab_dims(&dataset.space.shape)?;
 
     match class {
@@ -330,6 +343,7 @@ impl<R: Read + Seek> Mat73File<R> {
           Dtype::Int { size: 1, .. } => self.h5.read(dataset)?.into_iter().map(u16::from).collect(),
           ref other => return Err(malformed(format!("a char of HDF5 type {other:?}"))),
         };
+
         Ok(Value::Char(Char {
           dims,
           storage: DataType::UInt16,
@@ -340,6 +354,7 @@ impl<R: Read + Seek> Mat73File<R> {
         if !matches!(dataset.dtype, Dtype::Int { size: 1, .. }) {
           return Err(malformed(format!("a logical of HDF5 type {:?}", dataset.dtype)));
         }
+
         Ok(Value::Logical(Logical {
           dims,
           storage: DataType::UInt8,
@@ -350,8 +365,10 @@ impl<R: Read + Seek> Mat73File<R> {
         if !matches!(dataset.dtype, Dtype::Reference { .. }) {
           return Err(malformed(format!("a cell of HDF5 type {:?}", dataset.dtype)));
         }
+
         let refs = self.references(dataset, object.address)?;
         let mut items = Vec::with_capacity(refs.len());
+
         for (index, address) in refs.into_iter().enumerate() {
           items.push(
             self
@@ -359,6 +376,7 @@ impl<R: Read + Seek> Mat73File<R> {
               .map_err(|e| e.within(&format!("{{{}}}", index + 1)))?,
           );
         }
+
         Ok(Value::Cell(Cell { dims, items }))
       }
       Class::Numeric(class) => {
@@ -372,7 +390,9 @@ impl<R: Read + Seek> Mat73File<R> {
             dataset.dtype
           )));
         }
+
         let real = self.numeric(class, dataset)?;
+
         Ok(Value::Numeric(Numeric::new(dims, real)))
       }
       Class::Struct | Class::Other | Class::CanonicalEmpty => Err(unsupported(format!("class {}", class_name(object)))),
@@ -384,6 +404,7 @@ impl<R: Read + Seek> Mat73File<R> {
     if self.h5.address_size() == 8 && dataset.dtype.size(8) == 8 {
       return Ok(self.h5.read_as::<u64>(dataset)?);
     }
+
     let data = self.h5.read(dataset)?;
 
     Ok(self.h5.references(&data, at)?)
@@ -403,6 +424,7 @@ impl<R: Read + Seek> Mat73File<R> {
       NumericClass::Int64 => Dtype::Int { size: 8, signed: true },
       NumericClass::UInt64 => Dtype::Int { size: 8, signed: false },
     };
+
     if dataset.dtype != expected {
       return Err(malformed(format!(
         "a {} stored as HDF5 {:?}",
@@ -410,6 +432,7 @@ impl<R: Read + Seek> Mat73File<R> {
         dataset.dtype
       )));
     }
+
     let h5 = &mut self.h5;
 
     Ok(match class {
@@ -431,6 +454,7 @@ impl<R: Read + Seek> Mat73File<R> {
     let ObjectKind::Group(group) = &object.kind else {
       return Err(malformed("a struct that is not a group"));
     };
+
     let fields: Vec<String> = match object.attribute("MATLAB_fields") {
       Some(attribute) => self
         .h5
@@ -440,7 +464,9 @@ impl<R: Read + Seek> Mat73File<R> {
         .collect(),
       None => Vec::new(),
     };
+
     let members = self.h5.members(group)?;
+
     if members.len() != fields.len() {
       return Err(malformed(format!(
         "{} members for the {} fields of MATLAB_fields",
@@ -452,19 +478,23 @@ impl<R: Read + Seek> Mat73File<R> {
     // A struct array stores every field as a dataset of references (no MATLAB_class); a 1 x 1 struct its values.
     let mut addresses = Vec::with_capacity(fields.len());
     let mut arrays = Vec::new();
+
     for field in &fields {
       let address = members
         .iter()
         .find(|(name, _)| name == field)
         .map(|&(_, a)| a)
         .ok_or_else(|| malformed(format!("field {field} has no member")))?;
+
       let member = self.h5.object(address)?;
+
       if let (None, ObjectKind::Dataset(dataset)) = (class_bytes(&member), &member.kind)
         && matches!(dataset.dtype, Dtype::Reference { .. })
       {
         let refs = self.references(dataset, address)?;
         arrays.push((matlab_dims(&dataset.space.shape)?, refs));
       }
+
       addresses.push(address);
     }
 
@@ -475,12 +505,15 @@ impl<R: Read + Seek> Mat73File<R> {
         refs: addresses.into_iter().map(|a| vec![a]).collect(),
       });
     }
+
     if arrays.len() != fields.len() {
       return Err(malformed(
         "a struct mixing reference fields (an array) and value fields (1 x 1)",
       ));
     }
+
     let dims = arrays[0].0.clone();
+
     if arrays.iter().any(|(d, r)| *d != dims || r.len() != dims.numel()) {
       return Err(malformed("struct array fields of different shapes"));
     }
@@ -495,11 +528,14 @@ impl<R: Read + Seek> Mat73File<R> {
   /// The values of element `element` of a struct, in field order.
   fn element(&mut self, layout: &StructLayout, element: usize, depth: usize) -> Result<Vec<Value>> {
     let mut values = Vec::with_capacity(layout.fields.len());
+
     for (field, refs) in layout.fields.iter().zip(&layout.refs) {
       let address = refs[element];
+
       let value = self
         .value(address, depth + 1)
         .map_err(|e| e.within(&format!(".{field}")))?;
+
       values.push(value);
     }
 
@@ -558,8 +594,10 @@ impl<R: Read + Seek> StructArray<'_, R> {
     if self.next >= self.layout.len() {
       return Ok(None);
     }
+
     let index = self.next;
     self.next += 1;
+
     let values = self
       .file
       .element(&self.layout, index, 0)
@@ -633,15 +671,18 @@ fn class_name(object: &Object) -> String {
 /// MATLAB dims from an HDF5 shape: reversed, at least two (a scalar dataspace is `1 x 1`).
 fn matlab_dims(shape: &[u64]) -> Result<Dims> {
   let convert = |d: u64| u32::try_from(d).map_err(|_| malformed(format!("dimension {d} exceeds MATLAB's")));
+
   // Almost every array has two or three dims: decoded on the stack, as `Dims` keeps up to four inline.
   if shape.len() <= 4 {
     let mut dims = [1_u32; 4];
+
     for (slot, &d) in dims.iter_mut().zip(shape.iter().rev()) {
       *slot = convert(d)?;
     }
 
     return Ok(Dims::new(&dims[..shape.len().max(2)]));
   }
+
   let dims: Vec<u32> = shape.iter().rev().map(|&d| convert(d)).collect::<Result<_>>()?;
 
   Ok(Dims::new(&dims))
@@ -657,9 +698,11 @@ fn empty_value(class: Class, object: &Object, data: &[u8]) -> Result<Value> {
     .map(|&b| u32::try_from(u64::from_le_bytes(b)))
     .collect::<std::result::Result<_, _>>()
     .map_err(|_| malformed("an empty array's dims exceed MATLAB's"))?;
+
   if dims.len() < 2 || !data.len().is_multiple_of(8) || dims.iter().all(|&d| d > 0) {
     return Err(malformed(format!("an empty array with dims {dims:?}")));
   }
+
   let dims = Dims::new(&dims);
 
   Ok(match class {

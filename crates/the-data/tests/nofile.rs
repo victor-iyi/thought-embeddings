@@ -20,11 +20,13 @@ const NAME: &str = "a_corpus_parses_with_at_most_256_open_files";
 fn sentences(seed: u32) -> Value {
   let fields: Vec<String> = ["content", "rawData", "word"].map(String::from).to_vec();
   let mut values = Vec::new();
+
   for s in 0..3_u32 {
     let offset = f32::from(u16::try_from(seed + s).unwrap());
     let raw: Vec<f32> = (0..105 * 6_u16).map(|i| f32::from(i) + offset / 2.0).collect();
     values.push(Value::Char(Char::from_text("a sentence")));
     values.push(Value::Numeric(Numeric::new([105, 6], Data::F32(raw.clone()))));
+
     values.push(Value::Struct(Struct {
       dims: Dims::row(1),
       fields: vec!["rawEEG".into()],
@@ -54,25 +56,32 @@ fn a_corpus_parses_with_at_most_256_open_files() {
       .env(CHILD, "1")
       .status()
       .unwrap();
+
     assert!(status.success(), "the child failed under the {LIMIT}-file limit");
+
     return;
   }
 
   // The limit is really in force: opening more files than it allows fails.
   let probe: Vec<std::io::Result<File>> = (0..=LIMIT).map(|_| File::open("/dev/null")).collect();
   assert!(probe.iter().any(Result::is_err), "the descriptor limit is not in force");
+
   drop(probe);
 
   let work = tempfile::tempdir().unwrap();
+
   for i in 0..FILES {
     let bytes = write_mat(
       &[("sentenceData", &sentences(u32::try_from(i).unwrap()))],
       WriteOptions::default(),
     )
     .unwrap();
+
     fs::write(work.path().join(format!("resultsZ{i:02}_NR.mat")), bytes).unwrap();
   }
+
   let store = Store::open(work.path().join("store")).unwrap();
+
   let options = Options {
     jobs: FILES,
     cancel: Cancel::new(),

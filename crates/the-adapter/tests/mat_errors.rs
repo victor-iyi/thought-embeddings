@@ -24,6 +24,7 @@ fn double(dims: impl Into<Dims>, values: &[f64]) -> Value {
 fn file_with(element: &[u8], order: ByteOrder) -> Vec<u8> {
   let mut bytes = header(order);
   bytes.extend_from_slice(element);
+
   bytes
 }
 
@@ -45,10 +46,13 @@ fn every_truncation_is_a_typed_error_never_a_panic() {
       }),
     ],
   });
+
   for options in layouts() {
     let bytes = write_mat(&[("v", &value)], options).unwrap();
+
     for cut in 0..bytes.len() {
       let error = read_first_or_none(bytes[..cut].to_vec());
+
       match error {
         Some(MatError::NotMat(_)) => assert!(cut < 128),
         Some(MatError::Truncated { .. } | MatError::Corrupt { .. } | MatError::Malformed { .. }) => {}
@@ -64,6 +68,7 @@ fn read_first_or_none(bytes: Vec<u8>) -> Option<MatError> {
     Ok(file) => file,
     Err(error) => return Some(error),
   };
+
   match file.next_variable() {
     Ok(Some(variable)) => variable.read().err(),
     Ok(None) => None,
@@ -78,10 +83,12 @@ fn truncation_inside_a_compressed_stream_is_reported_as_truncated_or_corrupt() {
   // Compress only the first half of the element, so the stream ends cleanly but the matrix does not.
   let element = compressed_element(&inner[..inner.len() / 2], ByteOrder::Little).unwrap();
   let error = read_first(file_with(&element, ByteOrder::Little)).unwrap_err();
+
   assert!(
     matches!(error, MatError::Truncated { .. } | MatError::Corrupt { .. }),
     "{error}"
   );
+
   assert_eq!(error.location().unwrap().path, "v");
   assert!(error.location().unwrap().compressed);
 }
@@ -90,13 +97,16 @@ fn truncation_inside_a_compressed_stream_is_reported_as_truncated_or_corrupt() {
 fn a_depth_bomb_stops_at_the_depth_limit_without_overflowing_the_stack() {
   for order in [ByteOrder::Little, ByteOrder::Big] {
     let bomb = nested_cells(100_000, order);
+
     for element in [bomb.clone(), compressed_element(&bomb, order).unwrap()] {
       let error = read_first(file_with(&element, order)).unwrap_err();
+
       assert_eq!(
         error.malformed(),
         Some(&Malformed::DepthExceeded { limit: MAX_DEPTH }),
         "{error}"
       );
+
       assert_eq!(error.location().unwrap().path, "{1}".repeat(MAX_DEPTH));
     }
   }
@@ -106,6 +116,7 @@ fn a_depth_bomb_stops_at_the_depth_limit_without_overflowing_the_stack() {
 fn nesting_up_to_the_limit_is_accepted() {
   let depth = u32::try_from(MAX_DEPTH).unwrap();
   assert!(read_first(file_with(&nested_cells(depth, ByteOrder::Little), ByteOrder::Little)).is_ok());
+
   assert!(
     read_first(file_with(
       &nested_cells(depth + 1, ByteOrder::Little),
@@ -121,6 +132,7 @@ fn dimensions_whose_product_overflows_are_rejected() {
     dims: Dims::new(&[i32::MAX as u32; 3]),
     items: vec![],
   });
+
   for options in layouts() {
     let error = read_first(write_mat(&[("v", &value)], options).unwrap()).unwrap_err();
     assert_eq!(error.malformed(), Some(&Malformed::DimsOverflow), "{error}");
@@ -133,6 +145,7 @@ fn negative_dimensions_are_rejected() {
     dims: Dims::new(&[1, u32::MAX]),
     items: vec![],
   });
+
   let error = read_first(write_mat(&[("v", &value)], PLAIN).unwrap()).unwrap_err();
   assert!(matches!(error.malformed(), Some(Malformed::BadDims(_))), "{error}");
 }
@@ -143,7 +156,9 @@ fn a_cell_claiming_more_children_than_its_bytes_hold_is_rejected_by_its_count_be
     dims: Dims::new(&[100_000, 100_000]),
     items: vec![],
   });
+
   let error = read_first(write_mat(&[("v", &value)], PLAIN).unwrap()).unwrap_err();
+
   // The whole claim (10^10 children of at least an 8-byte tag each) is refused against the 0 bytes left after the
   // header: flags (16), dims (16) and the small-element name (8). Reading a first child would report an 8-byte tag.
   assert_eq!(
@@ -154,6 +169,7 @@ fn a_cell_claiming_more_children_than_its_bytes_hold_is_rejected_by_its_count_be
     }),
     "{error}"
   );
+
   assert_eq!(error.location().unwrap().offset, 40);
 }
 
@@ -161,6 +177,7 @@ fn a_cell_claiming_more_children_than_its_bytes_hold_is_rejected_by_its_count_be
 fn a_payload_whose_count_disagrees_with_the_dimensions_is_rejected() {
   for options in layouts() {
     let error = read_first(write_mat(&[("v", &double([1, 3], &[1.0, 2.0]))], options).unwrap()).unwrap_err();
+
     assert_eq!(
       error.malformed(),
       Some(&Malformed::LengthMismatch { expected: 3, found: 2 }),
@@ -175,16 +192,20 @@ fn an_element_longer_than_its_parent_is_rejected() {
     dims: Dims::row(2),
     items: vec![double([1, 1], &[1.0]), double([1, 2], &[1.0, 2.0])],
   });
+
   let mut element = matrix_element("v", &value, PLAIN).unwrap();
   // Shrink the outer matrix so its last child overruns it.
   let len = u32::from_le_bytes(element[4..8].try_into().unwrap()) - 16;
   element[4..8].copy_from_slice(&len.to_le_bytes());
   element.truncate(8 + len as usize);
+
   let error = read_first(file_with(&element, ByteOrder::Little)).unwrap_err();
+
   assert!(
     matches!(error.malformed(), Some(Malformed::ElementBeyondParent { .. })),
     "{error}"
   );
+
   assert_eq!(error.location().unwrap().path, "v{2}");
 }
 
@@ -194,10 +215,12 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
     dims: Dims::row(1),
     items: vec![double([1, 1], &[1.0])],
   });
+
   let bad = Value::Cell(Cell {
     dims: Dims::row(2),
     items: vec![double([1, 1], &[1.0]), double([2, 2], &[1.0])],
   });
+
   let words = |second: Value| {
     Value::Struct(Struct {
       dims: Dims::row(2),
@@ -205,6 +228,7 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
       values: vec![good.clone(), second],
     })
   };
+
   let sentences = Value::Struct(Struct {
     dims: Dims::row(3),
     fields: vec!["content".into(), "channel".into()],
@@ -217,14 +241,17 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
       words(bad),
     ],
   });
+
   for options in layouts() {
     let bytes = write_mat(&[("trials", &sentences)], options).unwrap();
     let error = read_first(bytes.clone()).unwrap_err();
+
     assert_eq!(error.location().unwrap().path, "trials(3).channel(2).samples{2}");
     assert!(error.to_string().contains("trials(3).channel(2).samples{2}"), "{error}");
 
     // The streaming reader yields the good elements, then the error, then nothing.
     let mut file = open(bytes).unwrap();
+
     let results: Vec<_> = file
       .next_variable()
       .unwrap()
@@ -232,8 +259,10 @@ fn errors_name_the_matlab_path_of_the_bad_value() {
       .into_struct_array()
       .unwrap()
       .collect();
+
     assert_eq!(results.len(), 3);
     assert!(results[0].is_ok() && results[1].is_ok());
+
     let error = results[2].as_ref().unwrap_err();
     assert_eq!(error.location().unwrap().path, "trials(3).channel(2).samples{2}");
   }
@@ -249,14 +278,19 @@ fn unsupported_classes_are_typed_errors_but_their_headers_still_read() {
   ] {
     let mut bytes = write_mat(&[("v", &double([1, 1], &[1.0])), ("w", &double([1, 1], &[2.0]))], PLAIN).unwrap();
     bytes[CLASS_BYTE] = class.code();
+
     let mut file = open(bytes).unwrap();
     let variable = file.next_variable().unwrap().unwrap();
+
     assert_eq!(variable.header().class, Some(class));
+
     let error = variable.read().unwrap_err();
+
     assert!(
       matches!(&error, MatError::Unsupported { class: c, .. } if *c == class),
       "{error}"
     );
+
     // The next variable is unaffected.
     assert_eq!(
       file.next_variable().unwrap().unwrap().read().unwrap(),
@@ -269,6 +303,7 @@ fn unsupported_classes_are_typed_errors_but_their_headers_still_read() {
 fn an_unknown_class_code_is_rejected() {
   let mut bytes = write_mat(&[("v", &double([1, 1], &[1.0]))], PLAIN).unwrap();
   bytes[CLASS_BYTE] = 99;
+
   let error = open(bytes).unwrap().next_variable().err().unwrap();
   assert_eq!(error.malformed(), Some(&Malformed::UnknownClass(99)));
 }
@@ -279,7 +314,9 @@ fn a_narrow_storage_value_its_class_cannot_hold_is_rejected() {
   let mut bytes = write_mat(&[("v", &value)], PLAIN).unwrap();
   // Relabel the uint8 array as int8: 200 does not fit.
   bytes[CLASS_BYTE] = 8;
+
   let error = read_first(bytes).unwrap_err();
+
   assert!(
     matches!(error.malformed(), Some(Malformed::LossyStorage { .. })),
     "{error}"
@@ -291,6 +328,7 @@ fn a_logical_holding_a_value_other_than_zero_or_one_is_rejected() {
   let value = Value::Numeric(Numeric::new(Dims::row(2), Data::U8(vec![1, 2])));
   let mut bytes = write_mat(&[("v", &value)], PLAIN).unwrap();
   bytes[CLASS_BYTE + 1] = 0x02;
+
   assert_eq!(read_first(bytes).unwrap_err().malformed(), Some(&Malformed::BadLogical));
 }
 
@@ -298,7 +336,9 @@ fn a_logical_holding_a_value_other_than_zero_or_one_is_rejected() {
 fn a_top_level_element_of_the_wrong_type_is_rejected() {
   let mut bytes = header(ByteOrder::Little);
   bytes.extend_from_slice(&[3, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
   let error = open(bytes).unwrap().next_variable().err().unwrap();
+
   assert!(
     matches!(error.malformed(), Some(Malformed::UnexpectedType { found: 3, .. })),
     "{error}"
@@ -310,7 +350,9 @@ fn a_small_element_claiming_more_than_four_bytes_is_a_bad_tag() {
   let mut bytes = write_mat(&[("v", &double([1, 1], &[1.0]))], PLAIN).unwrap();
   // The dims element follows the 16-byte flags element: make its tag a small element of 7 bytes.
   bytes[152..156].copy_from_slice(&(7_u32 << 16 | 5).to_le_bytes());
+
   let error = read_first(bytes).unwrap_err();
+
   assert!(
     matches!(error.malformed(), Some(Malformed::BadTag { len: 7, .. })),
     "{error}"
@@ -321,8 +363,10 @@ fn a_small_element_claiming_more_than_four_bytes_is_a_bad_tag() {
 fn inputs_that_are_not_mat_v5_files_are_rejected() {
   assert!(matches!(open(vec![0; 10]), Err(MatError::NotMat(_))));
   assert!(matches!(open(vec![b'x'; 200]), Err(MatError::NotMat(_))));
+
   let mut v73 = header(ByteOrder::Little);
   v73[124..126].copy_from_slice(&0x0200_u16.to_le_bytes());
+
   assert!(matches!(open(v73), Err(MatError::NotMat(message)) if message.contains("0x0200")));
 }
 
@@ -341,9 +385,11 @@ fn a_struct_array_with_no_fields_and_huge_dims_is_refused_at_once() {
     dims: Dims::row(1),
     items: vec![fieldless_bomb()],
   });
+
   for options in layouts() {
     let bytes = write_mat(&[("v", &nested)], options).unwrap();
     let error = read_first(bytes).unwrap_err();
+
     assert!(
       matches!(error.malformed(), Some(Malformed::FieldlessStruct { .. })),
       "{error}"
@@ -352,6 +398,7 @@ fn a_struct_array_with_no_fields_and_huge_dims_is_refused_at_once() {
     // Streaming the top-level struct array is refused the same way, before any element is read.
     let bytes = write_mat(&[("v", &fieldless_bomb())], options).unwrap();
     let mut file = open(bytes).unwrap();
+
     let error = file
       .next_variable()
       .unwrap()
@@ -359,6 +406,7 @@ fn a_struct_array_with_no_fields_and_huge_dims_is_refused_at_once() {
       .into_struct_array()
       .err()
       .unwrap();
+
     assert!(
       matches!(error.malformed(), Some(Malformed::FieldlessStruct { .. })),
       "{error}"
@@ -378,12 +426,16 @@ fn fieldless(n: u32) -> Value {
 #[test]
 fn a_struct_array_with_no_fields_may_have_exactly_the_limit_of_elements_and_no_more() {
   let limit = u32::try_from(MAX_FIELDLESS_ELEMENTS).unwrap();
+
   for options in layouts() {
     let at_limit = fieldless(limit);
     let bytes = write_mat(&[("v", &at_limit)], options).unwrap();
+
     assert_eq!(read_first(bytes.clone()).unwrap(), at_limit, "{options:?}");
+
     let mut file = open(bytes).unwrap();
     let mut reader = file.next_variable().unwrap().unwrap().into_struct_array().unwrap();
+
     assert_eq!(reader.len(), MAX_FIELDLESS_ELEMENTS);
     assert_eq!(reader.next_element().unwrap().unwrap().values(), []);
 
@@ -391,10 +443,14 @@ fn a_struct_array_with_no_fields_may_have_exactly_the_limit_of_elements_and_no_m
       numel: u64::from(limit) + 1,
       limit: u64::from(limit),
     };
+
     let bytes = write_mat(&[("v", &fieldless(limit + 1))], options).unwrap();
     let error = read_first(bytes.clone()).unwrap_err();
+
     assert_eq!(error.malformed(), Some(&over), "{error}");
+
     let mut file = open(bytes).unwrap();
+
     let error = file
       .next_variable()
       .unwrap()
@@ -402,6 +458,7 @@ fn a_struct_array_with_no_fields_may_have_exactly_the_limit_of_elements_and_no_m
       .into_struct_array()
       .err()
       .unwrap();
+
     assert_eq!(error.malformed(), Some(&over), "{error}");
   }
 }
@@ -409,12 +466,14 @@ fn a_struct_array_with_no_fields_may_have_exactly_the_limit_of_elements_and_no_m
 /// `levels` nested `1x1` cells around a scalar double: the scalar sits `levels` levels below the outermost cell.
 fn chain(levels: usize) -> Value {
   let mut value = double([1, 1], &[1.0]);
+
   for _ in 0..levels {
     value = Value::Cell(Cell {
       dims: Dims::row(1),
       items: vec![value],
     });
   }
+
   value
 }
 
@@ -427,6 +486,7 @@ fn a_streamed_struct_array_enforces_the_same_depth_limit_as_reading_it_whole() {
       fields: vec!["deep".into()],
       values: vec![chain(levels)],
     });
+
     for options in layouts() {
       let bytes = write_mat(&[("s", &value)], options).unwrap();
 
@@ -458,6 +518,7 @@ fn a_small_struct_array_with_no_fields_still_reads() {
     fields: vec![],
     values: vec![],
   });
+
   for options in layouts() {
     assert_eq!(
       read_first(write_mat(&[("v", &value)], options).unwrap()).unwrap(),
@@ -485,8 +546,10 @@ fn a_char_payload_must_fill_its_dims_exactly() {
     storage: the_adapter::mat::DataType::Utf8,
     units: "abcd".encode_utf16().collect(),
   });
+
   for options in layouts() {
     let error = read_first(write_mat(&[("v", &value)], options).unwrap()).unwrap_err();
+
     assert_eq!(
       error.malformed(),
       Some(&Malformed::LengthMismatch { expected: 5, found: 4 }),

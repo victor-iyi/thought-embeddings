@@ -167,14 +167,17 @@ mod tests {
     for task in Task::ALL {
       let name = format!("resultsZAB_{}.mat", task.name());
       assert_eq!(parse_name(&name), Some(("ZAB".to_owned(), task)));
+
       let json = serde_json::to_string(&task).unwrap_or_default();
       assert_eq!(json, format!("\"{}\"", task.name()), "serde uses the file-name form");
     }
+
     assert_eq!(
       parse_name("resultsZ-B_NR.mat"),
       None,
       "the subject is ASCII letters and digits only"
     );
+
     assert_eq!(parse_name("resultsZAB_.mat"), None);
   }
 }

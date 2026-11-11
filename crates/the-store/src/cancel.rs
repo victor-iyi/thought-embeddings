@@ -105,7 +105,9 @@ mod tests {
   fn every_clone_sees_a_cancel() {
     let cancel = Cancel::new();
     let clone = cancel.clone();
+
     assert!(clone.check().is_ok());
+
     cancel.cancel();
     assert!(clone.is_cancelled());
     assert!(matches!(clone.check(), Err(StoreError::Cancelled)));
@@ -115,10 +117,13 @@ mod tests {
   fn a_cancel_from_another_thread_is_seen_and_stays_set() {
     let cancel = Cancel::new();
     let remote = cancel.clone();
+
     std::thread::scope(|scope| {
       scope.spawn(|| remote.cancel());
     });
+
     assert!(cancel.is_cancelled());
+
     cancel.cancel();
     assert!(cancel.is_cancelled(), "a second cancel does not toggle it back");
   }
@@ -128,6 +133,7 @@ mod tests {
     let one = Cancel::new();
     let other = Cancel::default();
     one.cancel();
+
     assert!(!other.is_cancelled());
   }
 }

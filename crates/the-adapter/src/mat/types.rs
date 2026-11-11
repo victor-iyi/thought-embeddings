@@ -519,9 +519,10 @@ impl Dims {
     if dims.len() <= INLINE_DIMS {
       let mut inline = [0; INLINE_DIMS];
       inline[..dims.len()].copy_from_slice(dims);
-      // Bounded by INLINE_DIMS above.
-      #[expect(clippy::cast_possible_truncation)]
+
+      #[expect(clippy::cast_possible_truncation, reason = "bounded by INLINE_DIMS above")]
       let len = dims.len() as u8;
+
       Self(DimsRepr::Inline { len, dims: inline })
     } else {
       Self(DimsRepr::Heap(dims.into()))
@@ -579,8 +580,10 @@ impl fmt::Display for Dims {
       if i > 0 {
         f.write_str("x")?;
       }
+
       write!(f, "{d}")?;
     }
+
     Ok(())
   }
 }

@@ -44,7 +44,9 @@ fn doubles_lower_to_the_same_f32_bits_and_singles_keep_theirs() {
   let mut out = Vec::new();
 
   to_f32_le(&le_bytes(&DOUBLES), Precision::Double, &mut out);
+
   let bits: Vec<u32> = out.iter().map(|v| v.to_bits()).collect();
+
   assert_eq!(
     bits,
     [
@@ -63,6 +65,7 @@ fn doubles_lower_to_the_same_f32_bits_and_singles_keep_theirs() {
 
   let singles: Vec<u8> = bits.iter().flat_map(|b| b.to_le_bytes()).collect();
   to_f32_le(&singles, Precision::Single, &mut out);
+
   assert_eq!(out.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), bits, "bit for bit");
 }
 
@@ -74,7 +77,9 @@ fn the_rounding_loss_of_the_doubles_is_the_pinned_count_and_largest_change() {
     loss.changed, 6,
     "0.1, 1000000.1, 1e-50, 1e300, -3.4028235e38 and 12345678.12..."
   );
+
   assert!(loss.max_abs.is_infinite(), "1e300 overflows f32: {}", loss.max_abs);
+
   let finite = rounding_loss(&le_bytes(&[0.1, 1_000_000.1, 12_345_678.123_456_79]));
   assert_eq!((finite.changed, finite.max_abs.to_bits()), (3, 0x3fbf_9add_3800_0000));
 }
@@ -85,6 +90,7 @@ fn utf16_decodes_to_the_pinned_text_with_lone_surrogates_replaced() {
     .iter()
     .flat_map(|u| u.to_le_bytes())
     .collect();
+
   let mut text = String::from(">");
 
   decode_utf16_le(&units, &mut text);
@@ -97,6 +103,7 @@ fn tree_digest(dir: &Path) -> String {
   fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, Vec<u8>)>) {
     for entry in fs::read_dir(dir).unwrap() {
       let path = entry.unwrap().path();
+
       if path.is_dir() {
         walk(root, &path, files);
       } else {
@@ -109,7 +116,9 @@ fn tree_digest(dir: &Path) -> String {
   let mut files = Vec::new();
   walk(dir, dir, &mut files);
   files.sort();
+
   let mut hasher = blake3::Hasher::new();
+
   for (path, bytes) in &files {
     hasher.update(path.as_bytes());
     hasher.update(&[0]);
@@ -136,6 +145,7 @@ fn unit(name: &str, subject: &str) -> Unit {
 fn lowered(corpus: &Corpus, work: &Path, unit: &Unit) -> (String, String, String) {
   let l2 = L2File::open(work.join("l2")).unwrap();
   lower_file(corpus, &l2, unit, &[], &work.join("ir"), &Cancel::new()).unwrap();
+
   let digest = the_adapter::parity::to_json(&digest(&l2, &Cancel::new()).unwrap()).unwrap();
 
   (
@@ -149,6 +159,7 @@ fn lowered(corpus: &Corpus, work: &Path, unit: &Unit) -> (String, String, String
 fn the_zuco1_fixture_parses_lowers_and_digests_to_the_pinned_bytes() {
   let work = tempfile::tempdir().unwrap();
   let source = write_corpus_file(work.path(), "resultsZAA_NR.mat", &corpus_value());
+
   zuco1::write_l2(
     fs::File::open(&source).unwrap(),
     &source,
@@ -164,10 +175,12 @@ fn the_zuco1_fixture_parses_lowers_and_digests_to_the_pinned_bytes() {
     l2, "ebb09fed060807c729888c0d2121c0d34afaadbce900cafe2a7e5e104fd7fed4",
     "L2 (LAYOUT_VERSION)"
   );
+
   assert_eq!(
     ir, "0c3e19ad1b54b09995abe04ce74e1efeadca5c891ec11a823a3c10102e0a277c",
     "the recording (zuco1::ADAPTER_VERSION)"
   );
+
   assert_eq!(
     digest, "4232919da1ca0d68f32d40f500b91de82cc47362fe0dafcf9707c3fc82a0496e",
     "the digest (DIGEST_SPEC)"
@@ -179,8 +192,10 @@ fn the_zuco2_fixture_parses_lowers_and_digests_to_the_pinned_bytes_in_either_rea
   let work = tempfile::tempdir().unwrap();
   let source = write_corpus_file_v73(work.path(), "resultsYAA_NR.mat", &as_zuco2(&corpus_value()), true);
   let mut golden = Vec::new();
+
   for in_order in [true, false] {
     let dir = work.path().join(format!("in_order_{in_order}"));
+
     zuco2::write_l2(
       fs::File::open(&source).unwrap(),
       in_order,
@@ -190,19 +205,24 @@ fn the_zuco2_fixture_parses_lowers_and_digests_to_the_pinned_bytes_in_either_rea
       &mut |_| {},
     )
     .unwrap();
+
     golden.push(lowered(&zuco2::ZUCO2, &dir, &unit("resultsYAA_NR.mat", "YAA")));
   }
 
   assert_eq!(golden[0], golden[1], "the read order changes nothing written");
+
   let (l2, ir, digest) = &golden[0];
+
   assert_eq!(
     l2, "540295c0fbda1d23cde8b36f96d4eb131c8ab3855d6001fc51686e7482b63f02",
     "L2 (LAYOUT_VERSION)"
   );
+
   assert_eq!(
     ir, "c5705d1bf50ba7cf5af081bd0e2cb62249655c40c978e475e057e89e69a114c1",
     "the recording (zuco2::ADAPTER_VERSION)"
   );
+
   assert_eq!(
     digest, "34b04b0bc0df26790b3033644b541240e6d5196987bef8a6dce97b2bf8c55767",
     "the digest (DIGEST_SPEC)"

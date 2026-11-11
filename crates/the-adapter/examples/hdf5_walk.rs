@@ -45,17 +45,21 @@ struct Arguments {
 
 fn main() -> anyhow::Result<()> {
   let arguments = parse_arguments()?;
+
   let Some(path) = arguments.path.clone() else {
     let scratch = the_store::workspace_res()?
       .context("run inside the thought-embeddings workspace, whose res/tmp holds the synthetic file")?
       .join("tmp");
+
     std::fs::create_dir_all(&scratch)?;
+
     let dir = tempfile::tempdir_in(&scratch)?;
     let path = dir.path().join("synthetic.mat");
     std::fs::write(&path, synthetic()?)?;
 
     return walk(&path, &arguments);
   };
+
   if !path.is_file() {
     bail!(
       "no file at {}; ZuCo 2.0's results files land in res/data/zuco2 after `the ingest fetch --dataset zuco2`",
@@ -73,7 +77,9 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
     members: 6,
     depth: 4,
   };
+
   let mut args = std::env::args().skip(1);
+
   while let Some(arg) = args.next() {
     let mut number = |name: &str| -> anyhow::Result<usize> {
       args
@@ -82,6 +88,7 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
         .parse()
         .context(name.to_owned())
     };
+
     match arg.as_str() {
       "--help" | "-h" => {
         println!(
@@ -89,6 +96,7 @@ fn parse_arguments() -> anyhow::Result<Arguments> {
            (shape, type, layout, filters) and attributes.\nWith no file, writes a small synthetic MAT v7.3 file under \
            res/tmp. Real files: res/data/zuco2/Matlab files/*.mat (`the ingest fetch --dataset zuco2`)."
         );
+
         std::process::exit(0);
       }
       "--members" => arguments.members = number("--members")?,
@@ -126,34 +134,43 @@ fn superblock(file: &mut File) -> anyhow::Result<Superblock> {
   let len = file.seek(SeekFrom::End(0))?;
   let mut at = 0;
   let mut head = [0; 24];
+
   loop {
     if at + 24 > len {
       bail!("no HDF5 signature at 0, 512, 1024, ...: not an HDF5 file");
     }
+
     file.seek(SeekFrom::Start(at))?;
     file.read_exact(&mut head)?;
+
     if head[..8] == SIGNATURE {
       break;
     }
+
     at = if at == 0 { 512 } else { at * 2 };
   }
 
   // Signature, then one version byte each for the superblock, free space, root symbol table and shared headers.
   let version = head[8];
+
   if version > 1 {
     bail!("superblock version {version}: only 0 and 1 are decoded here");
   }
+
   let (offsets, lengths) = (head[13], head[14]);
+
   let group_k = (
     u16::from_le_bytes([head[16], head[17]]),
     u16::from_le_bytes([head[18], head[19]]),
   );
+
   // Consistency flags (4 bytes), then for version 1 the indexed-storage K and 2 reserved bytes.
   let fixed = 24 + if version == 1 { 4 } else { 0 };
   // Base, free space, end of file and driver addresses, then the root's symbol table entry (name offset, header).
   let mut body = vec![0; 6 * usize::from(offsets)];
   file.seek(SeekFrom::Start(at + fixed))?;
   file.read_exact(&mut body)?;
+
   let address = |i: usize| uint(&body[i * usize::from(offsets)..(i + 1) * usize::from(offsets)]);
 
   Ok(Superblock {
@@ -179,6 +196,7 @@ fn header_prefix(file: &mut File, at: u64) -> anyhow::Result<Option<(u16, u32)>>
   let mut prefix = [0; 12];
   file.seek(SeekFrom::Start(at))?;
   file.read_exact(&mut prefix)?;
+
   // Version, a reserved byte, the message count, the reference count, then the size of the first header block.
   if prefix[0] != 1 {
     return Ok(None);
@@ -212,11 +230,15 @@ fn walk(path: &Path, arguments: &Arguments) -> anyhow::Result<()> {
   let sb = superblock(&mut raw)?;
   let mut h5 = Hdf5File::open_with(File::open(path)?, false)?;
   println!("{}  {} bytes", path.display(), h5.len());
+
   let user_block = h5.user_block()?;
+
   let text: String = String::from_utf8_lossy(&user_block[..user_block.len().min(116)])
     .trim_end_matches(['\0', ' '])
     .into();
+
   println!("user block: {} bytes  {text:?}", user_block.len());
+
   println!(
     "superblock v{} at {}: {}-byte addresses, {}-byte lengths, group K {}/{}, base {}, end of file {}, root header \
      at {}",
@@ -224,6 +246,7 @@ fn walk(path: &Path, arguments: &Arguments) -> anyhow::Result<()> {
   );
 
   let root = h5.root();
+
   let mut walker = Walker {
     h5,
     raw,
@@ -240,20 +263,24 @@ impl Walker {
   /// Prints the object at `address` under `name`, its attributes, and (for a group) its members.
   fn object(&mut self, name: &str, address: u64, level: usize) -> anyhow::Result<()> {
     let pad = "  ".repeat(level);
+
     let header = match header_prefix(&mut self.raw, self.base + address)? {
       Some((messages, bytes)) => format!("header v1: {messages} messages, first block {bytes} bytes"),
       None => "header: not version 1".to_owned(),
     };
+
     if !self.seen.insert(address) {
       println!("{pad}{name}  @{address}  (printed above)");
       return Ok(());
     }
 
     let object = self.h5.object(address)?;
+
     match &object.kind {
       ObjectKind::Group(_) => println!("{pad}{name}  group @{address}  {header}"),
       ObjectKind::Dataset(dataset) => println!("{pad}{name}  dataset @{address}  {header}  {}", describe(dataset)),
     }
+
     for attribute in &object.attributes {
       println!("{pad}  @{} = {}", attribute.name(), self.attribute(attribute)?);
     }
@@ -264,12 +291,15 @@ impl Walker {
         if level >= self.depth {
           return Ok(());
         }
+
         let mut members = self.h5.members(&group)?;
         // MATLAB's hidden groups (`#refs#`, `#subsystem#`) last, after the variables that reference into them.
         members.sort_by_key(|(name, _)| name.starts_with('#'));
+
         for (member, at) in members.iter().take(self.members) {
           self.object(member, *at, level + 1)?;
         }
+
         if members.len() > self.members {
           println!("{pad}  ... and {} more members", members.len() - self.members);
         }
@@ -284,8 +314,10 @@ impl Walker {
     if !matches!(dataset.dtype, Dtype::Reference { .. }) || dataset.space.numel() == Some(0) || level >= self.depth {
       return Ok(());
     }
+
     let data = self.h5.read(dataset)?;
     let references = self.h5.references(&data, 0)?;
+
     let Some(&target) = references.first() else {
       return Ok(());
     };
@@ -298,9 +330,11 @@ impl Walker {
     if let Some(text) = attribute.text() {
       return Ok(format!("{text:?}"));
     }
+
     if let Some(n) = attribute.integer() {
       return Ok(format!("{n} ({})", dtype(&attribute.dtype)));
     }
+
     if matches!(attribute.dtype, Dtype::VarLen { .. }) {
       let strings: Vec<String> = self
         .h5
@@ -308,6 +342,7 @@ impl Walker {
         .iter()
         .map(|s| String::from_utf8_lossy(s).into_owned())
         .collect();
+
       return Ok(format!(
         "[{}] (variable-length, in the global heap)",
         strings.join(", ")
@@ -325,11 +360,13 @@ impl Walker {
 /// A dataset's shape, element type, layout and filters.
 fn describe(dataset: &Dataset) -> String {
   let shape: Vec<String> = dataset.space.shape.iter().map(u64::to_string).collect();
+
   let shape = if dataset.space.null {
     "null".to_owned()
   } else {
     format!("[{}]", shape.join(", "))
   };
+
   let layout = match &dataset.layout {
     Layout::Compact { size, .. } => format!("compact ({size} bytes in the header)"),
     Layout::Contiguous {
@@ -342,6 +379,7 @@ fn describe(dataset: &Dataset) -> String {
       format!("chunked [{}]", chunk.join(", "))
     }
   };
+
   let filters: Vec<String> = dataset
     .filters
     .iter()
@@ -350,6 +388,7 @@ fn describe(dataset: &Dataset) -> String {
       Filter::Shuffle(size) => format!("shuffle({size})"),
     })
     .collect();
+
   let filters = if filters.is_empty() {
     String::new()
   } else {
@@ -379,6 +418,7 @@ fn synthetic() -> anyhow::Result<Vec<u8>> {
     let values = (0..105 * 40).map(|i| f64::from(i % 97 + seed)).collect();
     Value::Numeric(Numeric::new([105, 40], Data::F64(values)))
   };
+
   let trials = Value::Struct(Struct {
     dims: Dims::row(2),
     fields: vec!["content".into(), "rawEEG".into()],
@@ -392,6 +432,7 @@ fn synthetic() -> anyhow::Result<Vec<u8>> {
       Value::Empty,
     ],
   });
+
   let info = Value::Struct(Struct {
     dims: Dims::row(1),
     fields: vec!["subject".into(), "rate".into()],
@@ -400,6 +441,7 @@ fn synthetic() -> anyhow::Result<Vec<u8>> {
       Value::Numeric(Numeric::new([1, 1], Data::F64(vec![500.0]))),
     ],
   });
+
   let options = WriteOptions {
     shuffle: true,
     ..WriteOptions::default()

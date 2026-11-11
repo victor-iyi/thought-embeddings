@@ -73,12 +73,14 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<ExitCode, IngestErr
     .collect();
 
   let mut rows = Vec::with_capacity(shown.len());
+
   for entry in shown {
     let built = if the::data::IMPLEMENTED.contains(&entry.id.as_str()) {
       pinned_dataset(store, &entry.id)?.map(|(key, dataset)| (key, dataset.index().clone()))
     } else {
       None
     };
+
     rows.push((entry, built));
   }
 
@@ -95,7 +97,9 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<ExitCode, IngestErr
         })
       })
       .collect();
+
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+
     return Ok(ExitCode::SUCCESS);
   }
 
@@ -103,6 +107,7 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<ExitCode, IngestErr
     "{BOLD}{:<24} {:<12} {:>4} {:<MODALITY_WIDTH$} {:<LANGUAGE_WIDTH$} {:>8}{BOLD:#}",
     "id", "status", "tier", "modality", "language", "subjects"
   );
+
   for (entry, built) in &rows {
     println!(
       "{:<24} {:<12} {:>4} {:<MODALITY_WIDTH$} {:<LANGUAGE_WIDTH$} {:>8}",
@@ -113,8 +118,10 @@ pub fn run(store: &Store, args: &Args, json: bool) -> Result<ExitCode, IngestErr
       clip(&entry.language, LANGUAGE_WIDTH),
       entry.subjects
     );
+
     if let Some((key, index)) = built {
       let capabilities: Vec<_> = index.capabilities.iter().map(|c| c.name()).collect();
+
       println!(
         "  {BUILT}built{BUILT:#} {} ({}): {} recordings, {} subjects; {}",
         &key.to_hex()[..12],
@@ -145,6 +152,7 @@ mod tests {
         entry.tier
       );
     }
+
     Ok(())
   }
 }

@@ -115,6 +115,7 @@ impl<R: Read + Seek> Reader<R> {
   pub(crate) fn bytes_ref(&mut self, offset: u64, len: u64) -> Result<&[u8]> {
     let end = self.end(offset, len)?;
     let start = offset - offset % BLOCK;
+
     if len == 0 {
       return Ok(&[]);
     }
@@ -123,6 +124,7 @@ impl<R: Read + Seek> Reader<R> {
       let mut joined = std::mem::take(&mut self.joined);
       joined.clear();
       joined.resize(to_usize(len), 0);
+
       let read = self.read_direct(offset, &mut joined);
       self.joined = joined;
       read?;
@@ -133,6 +135,7 @@ impl<R: Read + Seek> Reader<R> {
     // Almost every metadata read lies inside one block: served from it, uncopied.
     if end <= start + BLOCK {
       self.load(start)?;
+
       let from = to_usize(offset - start);
 
       return Ok(
@@ -144,10 +147,13 @@ impl<R: Read + Seek> Reader<R> {
     }
 
     self.joined.clear();
+
     let mut at = offset;
+
     while at < end {
       let start = at - at % BLOCK;
       self.load(start)?;
+
       let block = self.blocks.get(&start).map_or(&[][..], |b| &b.data[..]);
       let from = to_usize(at - start);
       let take = (block.len() - from).min(to_usize(end - at));
@@ -163,6 +169,7 @@ impl<R: Read + Seek> Reader<R> {
   /// past the end of the source.
   pub(crate) fn read_into(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
     let end = self.end(offset, buf.len() as u64)?;
+
     if self.copy_cached(offset, end, buf) {
       return Ok(());
     }
@@ -176,14 +183,18 @@ impl<R: Read + Seek> Reader<R> {
     if buf.is_empty() || end - offset > BLOCK {
       return false;
     }
+
     let first = offset - offset % BLOCK;
     let last = (end - 1) - (end - 1) % BLOCK;
+
     let (Some(a), Some(b)) = (self.blocks.get(&first), self.blocks.get(&last)) else {
       return false;
     };
+
     let from = to_usize(offset - first);
     let split = (a.data.len() - from).min(buf.len());
     buf[..split].copy_from_slice(&a.data[from..from + split]);
+
     let rest = buf.len() - split;
     buf[split..].copy_from_slice(&b.data[..rest]);
 
@@ -193,6 +204,7 @@ impl<R: Read + Seek> Reader<R> {
   /// Makes the block starting at `start` cached and most recently used, reading it on first use.
   fn load(&mut self, start: u64) -> Result<()> {
     self.tick += 1;
+
     if let Some(block) = self.blocks.get_mut(&start) {
       block.used = self.tick;
 
@@ -226,9 +238,11 @@ impl<R: Read + Seek> Reader<R> {
     if self.blocks.contains_key(&start) {
       return;
     }
+
     let mut block = self.recycle(data.len());
     block.copy_from_slice(data);
     self.tick += 1;
+
     self.blocks.insert(
       start,
       Cached {
@@ -244,6 +258,7 @@ impl<R: Read + Seek> Reader<R> {
     if self.frontier >= to {
       return Ok(());
     }
+
     let end = to.next_multiple_of(BLOCK).min(self.len);
     let keep_from = end.saturating_sub(MAX_BLOCKS as u64 * BLOCK);
 
@@ -261,13 +276,16 @@ impl<R: Read + Seek> Reader<R> {
       let at = self.frontier;
       let piece_end = ((at + GAP_PIECE) - (at + GAP_PIECE) % BLOCK).min(end);
       let n = to_usize(piece_end - at);
+
       if gap.len() < n {
         gap.resize(n, 0);
       }
+
       self.read_raw(at, &mut gap[..n])?;
       self.frontier = piece_end;
 
       let mut start = at.next_multiple_of(BLOCK).max(keep_from.next_multiple_of(BLOCK));
+
       while start < piece_end {
         let block_end = (start + BLOCK).min(self.len);
         self.insert(start, &gap[to_usize(start - at)..to_usize(block_end - at)]);
@@ -283,6 +301,7 @@ impl<R: Read + Seek> Reader<R> {
     if !self.in_order {
       return self.read_raw(offset, buf);
     }
+
     self.catch_up(offset)?;
     self.read_raw(offset, buf)?;
     self.frontier = self.frontier.max(offset + buf.len() as u64);
@@ -293,9 +312,11 @@ impl<R: Read + Seek> Reader<R> {
   /// Fills `buf` from absolute offset `offset`, seeking only when the source is elsewhere.
   fn read_raw(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
     let io = |source| Hdf5Error::Io { offset, source };
+
     if self.pos != offset {
       self.inner.seek(SeekFrom::Start(offset)).map_err(io)?;
     }
+
     self.inner.read_exact(buf).map_err(io)?;
     self.pos = offset + buf.len() as u64;
 
@@ -336,6 +357,7 @@ impl<'a> Cursor<'a> {
       .checked_add(n)
       .filter(|&end| end <= self.buf.len())
       .ok_or_else(|| Hdf5Error::malformed(self.offset(), format!("{n} bytes wanted, {} left", self.remaining())))?;
+
     let out = &self.buf[self.pos..end];
     self.pos = end;
 
@@ -374,9 +396,11 @@ impl<'a> Cursor<'a> {
   /// A little-endian unsigned integer of `size` bytes (1 to 8): an address or a length.
   pub(crate) fn uint(&mut self, size: u8) -> Result<u64> {
     let at = self.offset();
+
     if !(1..=8).contains(&size) {
       return Err(Hdf5Error::unsupported(at, format!("{size}-byte addresses or lengths")));
     }
+
     let mut bytes = [0; 8];
     bytes[..usize::from(size)].copy_from_slice(self.take(usize::from(size))?);
 
@@ -386,6 +410,7 @@ impl<'a> Cursor<'a> {
   /// Checks that the next bytes are `signature`.
   pub(crate) fn expect(&mut self, signature: [u8; 4], what: &str) -> Result<()> {
     let at = self.offset();
+
     if *self.take(4)? != signature {
       return Err(Hdf5Error::malformed(at, format!("{what} signature missing")));
     }
@@ -416,6 +441,7 @@ mod tests {
       let at = self.inner.position();
       let n = self.inner.read(buf)?;
       self.reads.push((at, n));
+
       Ok(n)
     }
   }
@@ -429,6 +455,7 @@ mod tests {
   fn logged(len: usize) -> Logged {
     #[expect(clippy::cast_possible_truncation, reason = "modulo 251")]
     let bytes = (0..len).map(|i| (i % 251) as u8).collect();
+
     Logged {
       inner: Bytes::new(bytes),
       reads: Vec::new(),
@@ -447,28 +474,36 @@ mod tests {
     let far = 2 * GAP_PIECE + 77;
     let mut raw = vec![0; 100_000];
     reader.read_into(far, &mut raw).unwrap_or_else(|e| panic!("{e}"));
+
     assert_eq!(raw, expected(far, raw.len()));
+
     // The block just before the far read was cached by the gap; a metadata read there needs no source read.
     let reads = reader.inner.reads.len();
     let near = far - 1000;
+
     assert_eq!(reader.bytes_ref(near, 64).ok(), Some(&expected(near, 64)[..]));
     assert_eq!(reader.inner.reads.len(), reads, "served from the cache the gap filled");
+
     // Spanning two blocks, and long enough to bypass the cache.
     let span = 5 * BLOCK - 10;
     assert_eq!(reader.bytes(span, 20).ok(), Some(expected(span, 20)));
     assert_eq!(reader.bytes(7, BLOCK + 3).ok(), Some(expected(7, to_usize(BLOCK) + 3)));
 
     let mut prefix = 0;
+
     for &(at, n) in &reader.inner.reads {
       if at <= prefix {
         prefix = prefix.max(at + n as u64);
       }
     }
+
     assert_eq!(
       prefix, reader.frontier,
       "every byte before the frontier was read in order"
     );
+
     assert!(reader.frontier >= far + raw.len() as u64);
+
     assert!(
       reader
         .inner
@@ -484,6 +519,7 @@ mod tests {
     let mut reader = Reader::new(logged(1 << 20), false).unwrap_or_else(|e| panic!("{e}"));
     let mut raw = vec![0; 10];
     reader.read_into(900_000, &mut raw).unwrap_or_else(|e| panic!("{e}"));
+
     assert_eq!(raw, expected(900_000, 10));
     assert_eq!(reader.inner.reads, [(900_000, 10)]);
     assert_eq!(reader.bytes(10, 4).ok(), Some(expected(10, 4)));
@@ -494,11 +530,13 @@ mod tests {
   fn the_cache_stays_bounded_and_evicts_the_least_recently_used_block() {
     let blocks = MAX_BLOCKS + 8;
     let mut reader = Reader::new(logged(blocks * to_usize(BLOCK)), false).unwrap_or_else(|e| panic!("{e}"));
+
     for b in 0..blocks as u64 {
       reader.bytes_ref(b * BLOCK, 8).unwrap_or_else(|e| panic!("{e}"));
       // Block 0 is used again after every other, so it is never the least recently used.
       reader.bytes_ref(0, 8).unwrap_or_else(|e| panic!("{e}"));
     }
+
     assert_eq!(reader.blocks.len(), MAX_BLOCKS);
     assert!(reader.blocks.contains_key(&0));
     assert!(!reader.blocks.contains_key(&BLOCK), "the oldest other block went first");

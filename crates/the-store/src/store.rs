@@ -211,6 +211,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 fn unique_suffix() -> String {
   let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
   let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+
   format!("{}-{nanos}-{count}", std::process::id())
 }
 
@@ -243,6 +244,7 @@ fn now_unix_ms() -> u64 {
   let millis = SystemTime::now()
     .duration_since(UNIX_EPOCH)
     .map_or(0, |d| d.as_millis());
+
   u64::try_from(millis).unwrap_or(u64::MAX)
 }
 
@@ -281,6 +283,7 @@ fn is_older(path: &Path, age: Duration) -> bool {
 /// [`StoreError::Io`] if its metadata cannot be read.
 fn file_stamp(relative: &str, path: &Path) -> Result<FileStamp, StoreError> {
   let identity = Identity::of(&fs::metadata(path).map_err(io(path))?);
+
   Ok(FileStamp {
     path: relative.to_owned(),
     bytes: identity.bytes,
@@ -313,38 +316,50 @@ fn collect_files(key: Key, staging: &Path, supplied: Vec<FileEntry>) -> Result<V
     path: path.to_owned(),
     reason,
   };
+
   let mut known = std::collections::BTreeMap::new();
+
   for entry in supplied {
     let path = entry.path.clone();
+
     if known.insert(path.clone(), entry).is_some() {
       return Err(wrong(&path, "supplied twice"));
     }
   }
+
   let listed = manifest::list_staging_files(staging)?;
+
   for path in &listed {
     safe_path(path)?;
   }
+
   let mut files = Vec::with_capacity(listed.len());
   let mut unhashed = Vec::new();
+
   for path in listed {
     match known.remove(&path) {
       Some(entry) => {
         // A stat, not a hash: the producer hashed these bytes as it wrote them.
         let on_disk = staging.join(safe_path(&path)?);
         let bytes = fs::metadata(&on_disk).map_err(io(&on_disk))?.len();
+
         if bytes != entry.bytes {
           return Err(wrong(&path, "its size differs from the file in staging"));
         }
+
         files.push(entry);
       }
       None => unhashed.push(path),
     }
   }
+
   if let Some(path) = known.keys().next() {
     return Err(wrong(path, "no such file in staging"));
   }
+
   files.extend(manifest::hash_files(staging, &unhashed)?);
   files.sort_by(|a, b| a.path.cmp(&b.path));
+
   Ok(files)
 }
 
@@ -417,10 +432,12 @@ impl Store {
   /// [`StoreError::Io`] if the store's directories cannot be created.
   pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
     let root = root.into();
+
     for sub in ["objects", "tmp", "locks", "pins", "stamps", "quarantine", SOURCES] {
       let path = root.join(sub);
       fs::create_dir_all(&path).map_err(io(&path))?;
     }
+
     Ok(Self { root, remote: None })
   }
 
@@ -490,6 +507,7 @@ impl Store {
     }
 
     let Some(remote) = &self.remote else { return Ok(None) };
+
     if !remote.has(key)? {
       return Ok(None);
     }
@@ -605,11 +623,13 @@ impl Store {
     }
 
     let Some(remote) = &self.remote else { return Ok(None) };
+
     if !remote.has(key)? {
       return Ok(None);
     }
 
     let staging = self.staging_dir(key)?;
+
     match remote.fetch(key, &staging) {
       Ok(true) => {}
       Ok(false) => return Ok(None),
@@ -621,6 +641,7 @@ impl Store {
 
     let checked = Manifest::read_hashed_for(&staging, key)
       .and_then(|(manifest, hash)| Self::check_files(&manifest, &staging).map(|()| (manifest, hash)));
+
     let (manifest, manifest_hash) = match checked {
       Ok(checked) => checked,
       Err(error) => {
@@ -632,7 +653,9 @@ impl Store {
     let mut durable = manifest::list_files(&staging)?;
     durable.push(MANIFEST.to_owned());
     manifest::sync_staging(&staging, &durable)?;
+
     let dir = self.object_dir(key);
+
     if self.install(&staging, key)? {
       // These are the bytes just hashed in staging, renamed into place: stamp them rather than hash them again.
       self.write_stamp(key, manifest_hash, self.file_stamps(&manifest)?)?;
@@ -733,6 +756,7 @@ impl Store {
     F: FnOnce(&Path) -> Result<Vec<FileEntry>, BoxError> + Send,
   {
     let key = recipe.key();
+
     if let Some(artifact) = self.local(&key)? {
       return Ok((artifact, Outcome::Hit));
     }
@@ -741,6 +765,7 @@ impl Store {
     self.apart(|| {
       // Blocks while another producer (or fetcher) of this key runs; it then finds that one's stamped result.
       let lock = self.lock(&key)?;
+
       if let Some(found) = self.lookup_held(&key)? {
         return Ok(found);
       }
@@ -783,6 +808,7 @@ impl Store {
     F: FnOnce(&Path) -> Result<(Recipe, Vec<FileEntry>), BoxError> + Send,
   {
     let provisional = Key::from(blake3::hash(hint.as_bytes()));
+
     // The producer and the commit run under locks, so apart.
     self.apart(|| {
       // Declared before the staging, so it is released only after the staging is installed or removed.
@@ -793,6 +819,7 @@ impl Store {
 
       let key = recipe.key();
       let lock = self.lock(&key)?;
+
       if let Some((artifact, _)) = self.lookup_held(&key)? {
         return Ok((artifact, Outcome::Raced));
       }
@@ -833,6 +860,7 @@ impl Store {
     let key = recipe.key();
     let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let files = collect_files(key, staging, supplied)?;
+
     let manifest = Manifest {
       format: FORMAT,
       key,
@@ -843,7 +871,9 @@ impl Store {
       wall_ms,
       created_unix_ms: now_unix_ms(),
     };
+
     let manifest_hash = manifest.write_hashed(staging)?;
+
     // A deterministic producer that disagrees with the remote copy is reported before anything is installed, so the
     // disagreement is never served as a later hit.
     if determinism == Determinism::Exact
@@ -858,17 +888,21 @@ impl Store {
         remote: theirs.output,
       });
     }
+
     // Durable before the rename makes them visible, so a stamp (written after it) never vouches for lost blocks.
     let mut durable: Vec<String> = manifest.files.iter().map(|file| file.path.clone()).collect();
     durable.push(MANIFEST.to_owned());
     manifest::sync_staging(staging, &durable)?;
+
     let dir = self.object_dir(&key);
+
     let (artifact, outcome) = if self.install(staging, &key)? {
       self.write_stamp(&key, manifest_hash, self.file_stamps(&manifest)?)?;
       (Artifact { manifest, dir }, Outcome::Created)
     } else {
       // Another store sharing this root without sharing its locks published first; check its copy and keep it.
       let (theirs, _) = self.verify_inner(&key, false)?;
+
       if determinism == Determinism::Exact && theirs.output != manifest.output {
         return Err(StoreError::Nondeterministic {
           key,
@@ -876,6 +910,7 @@ impl Store {
           remote: theirs.output,
         });
       }
+
       (Artifact { manifest: theirs, dir }, Outcome::Raced)
     };
 
@@ -893,6 +928,7 @@ impl Store {
   /// * `artifact` - a complete, installed local artifact.
   fn publish_remote(&self, artifact: &Artifact) {
     let Some(remote) = &self.remote else { return };
+
     if let Err(error) = remote.publish(&artifact.manifest, &artifact.dir) {
       // The local copy is complete and verified; a failed upload is retried by `the store push`.
       tracing::warn!(key = %artifact.manifest.key, %error, "publishing to the remote tier failed");
@@ -911,6 +947,7 @@ impl Store {
   fn staging_dir(&self, key: &Key) -> Result<Staging, StoreError> {
     let path = self.root.join("tmp").join(unique_name(key));
     fs::create_dir_all(&path).map_err(io(&path))?;
+
     Ok(Staging(path))
   }
 
@@ -929,9 +966,11 @@ impl Store {
   /// [`StoreError::Io`] if the rename fails for another reason, or the parent directory cannot be created or synced.
   fn install(&self, staging: &Path, key: &Key) -> Result<bool, StoreError> {
     let target = self.object_dir(key);
+
     if let Some(parent) = target.parent() {
       fs::create_dir_all(parent).map_err(io(parent))?;
     }
+
     for attempt in 0..2 {
       match fs::rename(staging, &target) {
         Ok(()) => {
@@ -955,6 +994,7 @@ impl Store {
         Err(source) => return Err(StoreError::Io { path: target, source }),
       }
     }
+
     unreachable!("the second attempt returns")
   }
 
@@ -978,6 +1018,7 @@ impl Store {
   /// [`StoreError::Io`] if the file cannot be opened.
   fn open_lock(&self, key: &Key) -> Result<(fs::File, PathBuf), StoreError> {
     let path = self.lock_path(key);
+
     let file = fs::OpenOptions::new()
       .write(true)
       .create(true)
@@ -999,6 +1040,7 @@ impl Store {
   /// [`StoreError::Io`] if the lock file cannot be opened or locking fails for a reason other than contention.
   fn try_lock(&self, key: &Key) -> Result<Option<KeyLock>, StoreError> {
     let (file, path) = self.open_lock(key)?;
+
     match file.try_lock() {
       Ok(()) => Ok(Some(KeyLock { _file: file })),
       Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -1037,6 +1079,7 @@ impl Store {
   /// [`StoreError::Io`] if the lock file cannot be opened or locked.
   fn lock(&self, key: &Key) -> Result<KeyLock, StoreError> {
     let (file, path) = self.open_lock(key)?;
+
     match file.try_lock() {
       Ok(()) => return Ok(KeyLock { _file: file }),
       Err(fs::TryLockError::WouldBlock) => {}
@@ -1044,6 +1087,7 @@ impl Store {
     }
 
     tracing::info!(%key, "waiting for another producer of this key");
+
     let started = Instant::now();
     file.lock().map_err(io(&path))?;
     tracing::debug!(%key, waited_ms = started.elapsed().as_millis(), "took the key's lock");
@@ -1065,17 +1109,21 @@ impl Store {
   fn check_files(manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
     let present = manifest::list_files(dir)?;
     let expected: Vec<&str> = manifest.files.iter().map(|file| file.path.as_str()).collect();
+
     if present.iter().map(String::as_str).ne(expected.iter().copied()) {
       let path = present
         .into_iter()
         .find(|p| !expected.contains(&p.as_str()))
         .unwrap_or_else(|| "(missing file)".into());
+
       return Err(StoreError::Corrupt {
         key: manifest.key,
         path,
       });
     }
+
     let hashed = manifest::hash_files(dir, &present)?;
+
     for (got, want) in hashed.iter().zip(&manifest.files) {
       if got != want {
         return Err(StoreError::Corrupt {
@@ -1084,12 +1132,14 @@ impl Store {
         });
       }
     }
+
     if manifest::output_hash(&manifest.files) != manifest.output {
       return Err(StoreError::Corrupt {
         key: manifest.key,
         path: MANIFEST.to_owned(),
       });
     }
+
     Ok(())
   }
 
@@ -1104,6 +1154,7 @@ impl Store {
   /// [`StoreError::Io`] if a file's metadata cannot be read.
   fn file_stamps(&self, manifest: &Manifest) -> Result<Vec<FileStamp>, StoreError> {
     let dir = self.object_dir(&manifest.key);
+
     manifest
       .files
       .iter()
@@ -1165,11 +1216,13 @@ impl Store {
   /// As [`Store::verify`].
   fn verify_inner(&self, key: &Key, force: bool) -> Result<(Manifest, Verification), StoreError> {
     let dir = self.object_dir(key);
+
     let (manifest, manifest_hash) = match Manifest::read_hashed_for(&dir, key) {
       Ok(read) => read,
       Err(error @ (StoreError::Json { .. } | StoreError::Corrupt { .. } | StoreError::InvalidPath(_))) => {
         tracing::warn!(%key, %error, "unreadable manifest");
         self.quarantine(key)?;
+
         return Err(StoreError::Corrupt {
           key: *key,
           path: MANIFEST.to_owned(),
@@ -1180,6 +1233,7 @@ impl Store {
 
     // Taken before hashing, so a file that changes while it is hashed no longer matches the stamp written below.
     let current = self.file_stamps(&manifest).ok();
+
     if !force
       && let Some(current) = &current
       && let Ok(text) = fs::read(self.stamp_path(key))
@@ -1205,6 +1259,7 @@ impl Store {
       Some(files) => files,
       None => self.file_stamps(&manifest)?,
     };
+
     self.write_stamp(key, manifest_hash, files)?;
 
     Ok((manifest, Verification::Hashed))
@@ -1222,14 +1277,17 @@ impl Store {
   fn quarantine(&self, key: &Key) -> Result<(), StoreError> {
     let from = self.object_dir(key);
     let to = self.root.join("quarantine").join(unique_name(key));
+
     match fs::rename(&from, &to) {
       Ok(()) => {}
       // Another reader quarantined it first.
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
       Err(source) => return Err(StoreError::Io { path: from, source }),
     }
+
     let _ = fs::remove_file(self.stamp_path(key));
     tracing::warn!(%key, quarantined = %to.display(), "artifact failed verification");
+
     Ok(())
   }
 
@@ -1241,8 +1299,10 @@ impl Store {
   pub fn keys(&self) -> Result<Vec<Key>, StoreError> {
     let objects = self.root.join("objects");
     let mut out = Vec::new();
+
     for shard in fs::read_dir(&objects).map_err(io(&objects))? {
       let shard = shard.map_err(io(&objects))?.path();
+
       if !shard.is_dir() {
         continue;
       }
@@ -1250,6 +1310,7 @@ impl Store {
       for entry in fs::read_dir(&shard).map_err(io(&shard))? {
         let entry = entry.map_err(io(&shard))?;
         let dir = entry.path();
+
         if !dir.join(MANIFEST).is_file() {
           continue;
         }
@@ -1261,6 +1322,7 @@ impl Store {
         }
       }
     }
+
     out.sort();
 
     Ok(out)
@@ -1275,6 +1337,7 @@ impl Store {
   pub fn scan(&self) -> Result<(Vec<Manifest>, Vec<Key>), StoreError> {
     let mut manifests = Vec::new();
     let mut unreadable = Vec::new();
+
     for key in self.keys()? {
       match Manifest::read_for(&self.object_dir(&key), &key) {
         Ok(manifest) => manifests.push(manifest),
@@ -1285,6 +1348,7 @@ impl Store {
         Err(error) => return Err(error),
       }
     }
+
     manifests.sort_by_key(|manifest| manifest.created_unix_ms);
 
     Ok((manifests, unreadable))
@@ -1297,6 +1361,7 @@ impl Store {
   /// As [`Store::scan`], plus [`StoreError::Corrupt`] for the first unreadable manifest.
   pub fn list(&self) -> Result<Vec<Manifest>, StoreError> {
     let (manifests, unreadable) = self.scan()?;
+
     if let Some(key) = unreadable.first() {
       return Err(StoreError::Corrupt {
         key: *key,
@@ -1321,6 +1386,7 @@ impl Store {
       && name
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+
     if ok {
       Ok(())
     } else {
@@ -1345,18 +1411,22 @@ impl Store {
   /// [`StoreError::InvalidPinName`] if `name` is refused, and [`StoreError::Io`] if the pin cannot be written.
   pub fn pin(&self, name: &str, key: &Key) -> Result<(), StoreError> {
     Self::check_pin_name(name)?;
+
     let pins = self.root.join("pins");
     let temp = self.root.join("tmp").join(format!("pin-{name}-{}", unique_suffix()));
+
     let written = fs::File::create(&temp).and_then(|mut file| {
       std::io::Write::write_all(&mut file, key.to_hex().as_bytes())?;
       file.sync_all()
     });
+
     if let Err(source) = written {
       let _ = fs::remove_file(&temp);
       return Err(StoreError::Io { path: temp, source });
     }
 
     let path = pins.join(name);
+
     if let Err(source) = fs::rename(&temp, &path) {
       let _ = fs::remove_file(&temp);
       return Err(StoreError::Io { path, source });
@@ -1377,10 +1447,13 @@ impl Store {
   /// [`StoreError::Io`] if it cannot be removed.
   pub fn unpin(&self, name: &str) -> Result<(), StoreError> {
     Self::check_pin_name(name)?;
+
     let path = self.root.join("pins").join(name);
+
     if !path.is_file() {
       return Err(StoreError::PinNotFound(name.to_owned()));
     }
+
     fs::remove_file(&path).map_err(io(&path))
   }
 
@@ -1412,7 +1485,9 @@ impl Store {
   /// ```
   pub fn pinned(&self, name: &str) -> Result<Option<Key>, StoreError> {
     Self::check_pin_name(name)?;
+
     let path = self.root.join("pins").join(name);
+
     let text = match fs::read_to_string(&path) {
       Ok(text) => text,
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1445,24 +1520,30 @@ impl Store {
   fn read_pins(&self, strict: bool) -> Result<Vec<(String, Key)>, StoreError> {
     let dir = self.root.join("pins");
     let mut out = Vec::new();
+
     for entry in fs::read_dir(&dir).map_err(io(&dir))? {
       let entry = entry.map_err(io(&dir))?;
       let path = entry.path();
       let name = entry.file_name().to_string_lossy().into_owned();
+
       if manifest::is_os_metadata(&name) {
         continue;
       }
 
       let is_file = entry.file_type().map_err(io(&path))?.is_file();
+
       if !is_file || Self::check_pin_name(&name).is_err() {
         if strict {
           return Err(StoreError::GcRefused(format!("{} is not a pin", path.display())));
         }
+
         tracing::warn!(path = %path.display(), "skipping an entry in pins/ that is not a pin");
+
         continue;
       }
 
       let text = fs::read_to_string(&path).map_err(io(&path))?;
+
       match text.trim().parse() {
         Ok(key) => out.push((name, key)),
         Err(error) if strict => {
@@ -1474,6 +1555,7 @@ impl Store {
         Err(error) => tracing::warn!(path = %path.display(), %error, "skipping a pin that holds no key"),
       }
     }
+
     out.sort();
 
     Ok(out)
@@ -1493,14 +1575,17 @@ impl Store {
   fn old_entries(&self, sub: &str, older_than: Duration) -> Result<Vec<(PathBuf, Option<Key>)>, StoreError> {
     let dir = self.root.join(sub);
     let mut out = Vec::new();
+
     for entry in fs::read_dir(&dir).map_err(io(&dir))? {
       let entry = entry.map_err(io(&dir))?;
       let path = entry.path();
+
       if !is_older(&path, older_than) {
         continue;
       }
 
       let key = entry_key(&entry.file_name().to_string_lossy());
+
       if let Some(key) = &key
         && self.try_lock(key)?.is_none()
       {
@@ -1537,6 +1622,7 @@ impl Store {
     } else {
       fs::remove_file(path)
     };
+
     match result {
       Ok(()) => Ok(true),
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -1560,10 +1646,12 @@ impl Store {
     let dir = self.root.join("tmp");
     let unnamed_age = GcOptions::default().staging_older_than;
     let mut removed = 0;
+
     for entry in fs::read_dir(&dir).map_err(io(&dir))? {
       let entry = entry.map_err(io(&dir))?;
       let path = entry.path();
       let key = entry_key(&entry.file_name().to_string_lossy());
+
       if key.is_none() && !is_older(&path, unnamed_age) {
         continue;
       }
@@ -1572,6 +1660,7 @@ impl Store {
         removed += 1;
       }
     }
+
     if removed > 0 {
       tracing::info!(removed, "swept staging left by interrupted producers");
     }
@@ -1593,8 +1682,10 @@ impl Store {
   pub fn gc(&self, options: GcOptions) -> Result<GcReport, StoreError> {
     // An unreadable manifest hides the inputs it would keep alive, so nothing can be called unreachable past one.
     let (manifests, unreadable) = self.scan()?;
+
     if !unreadable.is_empty() {
       let keys: Vec<String> = unreadable.iter().map(Key::to_hex).collect();
+
       return Err(StoreError::GcRefused(format!(
         "unreadable manifest for {}",
         keys.join(", ")
@@ -1604,6 +1695,7 @@ impl Store {
     let by_key: std::collections::HashMap<Key, &Manifest> = manifests.iter().map(|m| (m.key, m)).collect();
     let mut reachable = std::collections::HashSet::new();
     let mut stack: Vec<Key> = self.read_pins(true)?.into_iter().map(|(_, key)| key).collect();
+
     while let Some(key) = stack.pop() {
       if reachable.insert(key)
         && let Some(manifest) = by_key.get(&key)
@@ -1611,12 +1703,15 @@ impl Store {
         stack.extend(manifest.recipe.inputs.iter().copied());
       }
     }
+
     let mut report = GcReport {
       applied: options.apply,
       ..GcReport::default()
     };
+
     let now = now_unix_ms();
     let min_age_ms = u64::try_from(options.min_age.as_millis()).unwrap_or(u64::MAX);
+
     for manifest in &manifests {
       if reachable.contains(&manifest.key) {
         report.kept += 1;
@@ -1627,28 +1722,36 @@ impl Store {
         report.unreachable_bytes += manifest.total_bytes();
       }
     }
+
     let staging = self.old_entries("tmp", options.staging_older_than)?;
     let quarantine = self.old_entries("quarantine", options.staging_older_than)?;
     report.stale_staging = staging.len();
     report.old_quarantine = quarantine.len();
+
     if options.apply {
       let mut removed = Vec::with_capacity(report.unreachable.len());
+
       for key in &report.unreachable {
         // Holding the key's lock keeps a producer from re-creating this key while it is being removed.
         let Some(_lock) = self.try_lock(key)? else {
           report.spared += 1;
           continue;
         };
+
         let dir = self.object_dir(key);
         fs::remove_dir_all(&dir).map_err(io(&dir))?;
+
         let _ = fs::remove_file(self.stamp_path(key));
         removed.push(*key);
       }
+
       report.unreachable = removed;
+
       for (path, key) in staging.into_iter().chain(quarantine) {
         self.remove_entry(&path, key.as_ref())?;
       }
     }
+
     Ok(report)
   }
 
@@ -1660,13 +1763,16 @@ impl Store {
   /// [`StoreError::Corrupt`] if a local manifest is unreadable (see [`Store::list`]).
   pub fn push(&self) -> Result<usize, StoreError> {
     let Some(remote) = &self.remote else { return Ok(0) };
+
     let mut pushed = 0;
+
     for manifest in self.list()? {
       if !remote.has(&manifest.key)? {
         remote.publish(&manifest, &self.object_dir(&manifest.key))?;
         pushed += 1;
       }
     }
+
     Ok(pushed)
   }
 
@@ -1678,6 +1784,7 @@ impl Store {
   pub fn status(&self) -> Result<StoreStatus, StoreError> {
     let (manifests, unreadable) = self.scan()?;
     let quarantine = self.root.join("quarantine");
+
     Ok(StoreStatus {
       root: self.root.clone(),
       artifacts: manifests.len(),

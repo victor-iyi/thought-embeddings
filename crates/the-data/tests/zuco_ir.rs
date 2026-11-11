@@ -32,8 +32,10 @@ fn with_extra_sentence(seed: u64) -> Value {
   let Value::Struct(mut sentences) = corpus_value_seeded(seed) else {
     unreachable!("the corpus is a struct array")
   };
+
   let mut noise = Noise(seed + 1000);
   let buffer = noise.rows(6, EEG_CHANNELS);
+
   let words = structure(
     &WORD,
     vec![
@@ -53,12 +55,14 @@ fn with_extra_sentence(seed: u64) -> Value {
       ],
     ],
   );
+
   sentences.values.extend([
     text("Extra words here"),
     single(105, buffer),
     words,
     double([1, 1], vec![0.0]),
   ]);
+
   sentences.dims = [1, 6].into();
 
   Value::Struct(sentences)
@@ -144,32 +148,41 @@ impl Corpus {
 /// Writes the two-subject corpus into `dir`; returns each file's `sentenceData` as the native reader reads it back.
 fn corpus_of(dir: &Path, corpus: Corpus) -> BTreeMap<String, Value> {
   std::fs::create_dir_all(dir).unwrap();
+
   let mut files = BTreeMap::new();
+
   for (subject, seed) in [("AA", 7), ("AB", 11)] {
     let value = with_extra_sentence(seed);
+
     let read = match corpus {
       Corpus::Zuco1 => {
         let name = format!("resultsZ{subject}_NR.mat");
         write_corpus_file(dir, &name, &value);
+
         (name, value)
       }
       Corpus::Zuco2 => {
         let name = format!("resultsY{subject}_NR.mat");
         let path = write_corpus_file_v73(dir, &name, &as_zuco2(&value), seed == 11);
+
         let back = Mat73File::open(std::fs::File::open(path).unwrap())
           .unwrap()
           .read("sentenceData")
           .unwrap();
+
         assert_eq!(
           back.as_ref(),
           Some(&as_zuco2(&value)),
           "the v7.3 file reads back as written"
         );
+
         (name, back.unwrap())
       }
     };
+
     files.insert(read.0, read.1);
   }
+
   files
 }
 
@@ -194,10 +207,12 @@ fn check_recording(recording: &Recording, value: &Value) {
   let gaze = recording.stream_index("gaze").unwrap();
   // An event's extents in one stream, in table order (a prefix slice's head, then its tail), read end to end.
   let mut extents: BTreeMap<(usize, usize), Vec<[i64; extent::WIDTH]>> = BTreeMap::new();
+
   for row in recording.extents().unwrap() {
     let key = (idx(row[extent::EVENT]), idx(row[extent::STREAM]));
     extents.entry(key).or_default().push(*row);
   }
+
   let samples = |event: usize, stream: usize| {
     extents.get(&(event, stream)).map(|rows| {
       rows
@@ -206,9 +221,11 @@ fn check_recording(recording: &Recording, value: &Value) {
         .collect::<Vec<_>>()
     })
   };
+
   let text_of = |id: u64| (id != NO_TEXT).then(|| recording.texts().get(ContentId(id)).unwrap().1.to_owned());
   let features = recording.features().unwrap().unwrap();
   let names: Vec<&str> = recording.meta().features.iter().map(|f| f.name.as_str()).collect();
+
   assert_eq!(
     names,
     ["nFixations", "FFD"],
@@ -216,46 +233,60 @@ fn check_recording(recording: &Recording, value: &Value) {
   );
 
   let (mut seen_sentences, mut seen_fixations) = (0, 0);
+
   for (row, (event_row, ids)) in events.iter().zip(texts).enumerate() {
     let kind = EventKind::from_code(event_row[event::KIND]).unwrap();
     let parent = usize::try_from(event_row[event::PARENT]).ok();
+
     // The sentence index: the event's own ordinal, or its ancestors'.
     let sentence_of = |mut row: usize| loop {
       if events[row][event::KIND] == EventKind::Sentence.code() {
         break idx(events[row][event::ORDINAL]);
       }
+
       row = idx(events[row][event::PARENT]);
     };
+
     let s = sentence_of(row);
     assert_eq!(text_of(ids[event_text::TEXT]), content(field(sentences, s, "content")));
+
     match kind {
       EventKind::Sentence => {
         seen_sentences += 1;
+
         let raw = singles(field(sentences, s, "rawData"), 105);
         assert_eq!(samples(row, eeg), raw, "sentence {s}");
       }
       EventKind::Word => {
         let w = idx(event_row[event::WORD_INDEX]);
         let words = as_struct(field(sentences, s, "word").unwrap()).unwrap();
+
         assert_eq!(text_of(ids[event_text::WORD]), content(field(words, w, "content")));
+
         let values = &features[row * 2..row * 2 + 2];
         let expected = [scalar(field(words, w, "nFixations")), scalar(field(words, w, "FFD"))];
+
         assert_eq!(bits(values), bits(&expected), "measures of sentence {s} word {w}");
       }
       EventKind::Fixation => {
         seen_fixations += 1;
+
         let (w, c) = (idx(event_row[event::WORD_INDEX]), idx(event_row[event::ORDINAL]));
         assert_eq!(events[parent.unwrap()][event::KIND], EventKind::Word.code());
+
         let words = as_struct(field(sentences, s, "word").unwrap()).unwrap();
         assert_eq!(text_of(ids[event_text::WORD]), content(field(words, w, "content")));
+
         let eeg_cell = singles(cell_item(field(words, w, "rawEEG"), c), 105);
         assert_eq!(samples(row, eeg), eeg_cell, "EEG of sentence {s} word {w} cell {c}");
+
         let et_cell = singles(cell_item(field(words, w, "rawET"), c), 4);
         assert_eq!(samples(row, gaze), et_cell, "gaze of sentence {s} word {w} cell {c}");
       }
       EventKind::WordOnset | EventKind::Trial => panic!("ZuCo has no {kind:?} events"),
     }
   }
+
   assert_eq!(seen_sentences, 6);
   assert_eq!(seen_fixations, 11, "every fixation slot of every word, EEG or not");
 }
@@ -285,6 +316,7 @@ fn reads_back(corpus: Corpus, subjects: [&str; 2]) {
   assert_eq!(index.tasks, ["NR"]);
   assert!(!index.verified, "the corpus has no parity check");
   assert!(index.verification.contains("not verified"), "{}", index.verification);
+
   for capability in [
     Capability::TextSentence,
     Capability::TextWord,
@@ -303,16 +335,19 @@ fn reads_back(corpus: Corpus, subjects: [&str; 2]) {
       index.capabilities
     );
   }
+
   assert!(!index.has(Capability::TasksMulti));
   assert_eq!(index.texts["sentence"], 6);
   assert_eq!(index.shared_texts, 5, "the five sentences both subjects read with EEG");
 
   let (key, dataset) = the_ingest::pinned_dataset(&store, id).unwrap().unwrap();
   assert_eq!(key, summary.key);
+
   for entry in &dataset.index().recordings {
     let recording = dataset.recording(&store, entry).unwrap();
     let name = &recording.meta().provenance.source;
     check_recording(&recording, &files[name]);
+
     let gaze = &recording.meta().streams[recording.stream_index("gaze").unwrap()];
     assert_eq!(gaze.rate_hz, 500.0, "measured from 2 ms steps: {}", gaze.rate_source);
   }
@@ -322,6 +357,7 @@ fn reads_back(corpus: Corpus, subjects: [&str; 2]) {
 fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
   let work = tempfile::tempdir().unwrap();
   corpus(work.path());
+
   let store = Store::open(work.path().join("store")).unwrap();
   let summary = build(&store, work.path());
 
@@ -330,10 +366,12 @@ fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
   let recording_key = summary.units[0].recording;
   let recording = store.get(&recording_key).unwrap().unwrap();
   let hash = |files: &[the_store::FileEntry], path: &str| files.iter().find(|f| f.path == path).unwrap().blake3;
+
   assert_eq!(
     hash(&recording.manifest.files, "streams/eeg/part-0.npy"),
     hash(&l2.manifest.files, "samples/eeg.npy")
   );
+
   assert_eq!(
     hash(&recording.manifest.files, "streams/gaze/part-0.npy"),
     hash(&l2.manifest.files, "samples/et.npy")
@@ -341,11 +379,13 @@ fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
 
   let opened = Recording::open(&recording.dir).unwrap();
   let omissions = &opened.meta().provenance.omissions;
+
   let has = |prefix: &str| {
     omissions
       .iter()
       .any(|o| format!("{} {}", o.count, o.what).starts_with(prefix))
   };
+
   for prefix in [
     "1 sentences whose rawData is not",
     "1 sentences whose word field is not a struct",
@@ -356,14 +396,17 @@ fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
   ] {
     assert!(has(prefix), "no {prefix:?} in {omissions:#?}");
   }
+
   // The EEG stream: the sentence buffers, the own segment and the prefix slice, each an adopted L2 column.
   let eeg = &opened.meta().streams[0];
   assert_eq!(eeg.parts.len(), 3);
   assert_eq!(eeg.spans, 5 + 1 + 1);
+
   assert_eq!(
     hash(&recording.manifest.files, "streams/eeg/part-1.npy"),
     hash(&l2.manifest.files, "samples/eeg_own.npy")
   );
+
   assert_eq!(
     hash(&recording.manifest.files, "streams/eeg/part-2.npy"),
     hash(&l2.manifest.files, "samples/eeg_prefix.npy")
@@ -371,6 +414,7 @@ fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
 
   // The gaze stream: et.npy adopted whole, one span per eye-tracking segment, and no segment copied beside it.
   let gaze = opened.meta().streams.iter().find(|s| s.name == "gaze").unwrap();
+
   let et_segments = L2File::open(&l2.dir)
     .unwrap()
     .segments()
@@ -378,9 +422,11 @@ fn every_omission_is_counted_and_the_adopted_part_reuses_the_l2_hash() {
     .iter()
     .filter(|r| r[segment::ET_KIND] == EtKind::Samples as i64)
     .count();
+
   assert!(et_segments > 1, "the corpus has several eye-tracking segments");
   assert_eq!(gaze.parts.len(), 1, "every gaze span points into the adopted et.npy");
   assert_eq!(gaze.spans, et_segments as u64);
+
   assert!(
     !recording
       .manifest
@@ -400,9 +446,12 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
 
   let unit = &summary.source.units[0];
   let l2 = L2File::open(store.get(&unit.native.unwrap()).unwrap().unwrap().dir).unwrap();
+
   assert_eq!(l2.precision().unwrap(), the_adapter::samples::Precision::Double);
+
   let recording = Recording::open(store.get(&summary.units[0].recording).unwrap().unwrap().dir).unwrap();
   let meta = recording.meta();
+
   assert_eq!(meta.id.dataset, "zuco2");
   assert_eq!(meta.provenance.adapter, "the_data::zuco2");
   assert_eq!(meta.streams[0].montage.name, the_data::zuco2::MONTAGE_NAME);
@@ -410,13 +459,16 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
   // Every EEG value lowered (sentence buffers, the own segment, the prefix slice whole) and every gaze value.
   let report = L2File::report(l2.dir()).unwrap();
   let eeg_values = (report.samples.eeg_rows + report.samples.eeg_own_rows + report.samples.eeg_prefix_rows) * 105;
+
   let rounded = meta
     .provenance
     .omissions
     .iter()
     .find(|o| o.what.contains("rounded to nearest single"))
     .unwrap();
+
   assert_eq!(rounded.count, eeg_values + report.samples.et_rows * 4);
+
   // The corpus's times (1000 + 2t ms, moved off the f32 grid) all change, each by under one f32 step at 1000 ms.
   let times = meta
     .provenance
@@ -424,13 +476,16 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
     .iter()
     .find(|o| o.what.starts_with("gaze time values"))
     .unwrap();
+
   assert_eq!(times.count, report.samples.et_rows);
 
   // Written, not adopted: each stream is one written part holding every span, in the order zuco1 adopts them.
   let eeg = &meta.streams[0];
   assert_eq!((eeg.parts.len(), eeg.spans), (1, 5 + 1 + 1));
+
   let gaze = meta.streams.iter().find(|s| s.name == "gaze").unwrap();
   assert_eq!(gaze.parts.len(), 1);
+
   assert_eq!(
     gaze.rate_hz, 500.0,
     "measured from the doubles' 2 ms steps: {}",
@@ -440,9 +495,11 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
   // The same corpus as ZuCo 1.0 has the same omissions, but for the rounding and the sample class named.
   let work1 = tempfile::tempdir().unwrap();
   corpus(work1.path());
+
   let store1 = Store::open(work1.path().join("store")).unwrap();
   let summary1 = build(&store1, work1.path());
   let recording1 = Recording::open(store1.get(&summary1.units[0].recording).unwrap().unwrap().dir).unwrap();
+
   let theirs: Vec<String> = recording1
     .meta()
     .provenance
@@ -450,6 +507,7 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
     .iter()
     .map(|o| format!("{} {}", o.count, o.what.replace("single matrix", "double matrix")))
     .collect();
+
   let ours: Vec<String> = meta
     .provenance
     .omissions
@@ -457,6 +515,7 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
     .filter(|o| o != &rounded && o != &times)
     .map(|o| format!("{} {}", o.count, o.what))
     .collect();
+
   assert_eq!(ours, theirs);
   assert_eq!(files.len(), 2);
 }
@@ -465,6 +524,7 @@ fn zuco2_doubles_are_written_rounded_and_counted_and_its_omissions_match_zuco1s(
 fn a_second_build_is_all_hits_with_the_same_key() {
   let work = tempfile::tempdir().unwrap();
   corpus(work.path());
+
   let store = Store::open(work.path().join("store")).unwrap();
 
   let first = build(&store, work.path());
@@ -474,12 +534,14 @@ fn a_second_build_is_all_hits_with_the_same_key() {
   assert_eq!(first.outcome, Outcome::Created);
   assert!(!first.nothing_done());
   assert!(second.nothing_done(), "{second:?}");
+
   assert!(
     second
       .units
       .iter()
       .all(|u| u.lowered == Outcome::Hit && u.native == Some(Outcome::Hit))
   );
+
   assert_eq!(second.key, first.key);
 }
 

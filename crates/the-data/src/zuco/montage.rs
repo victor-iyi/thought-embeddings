@@ -86,12 +86,15 @@ mod tests {
   fn the_table_is_zucos_own_105_channels_in_its_order() -> Result<(), IngestError> {
     let channels = channels()?;
     assert_eq!(channels.len(), EEG_CHANNELS);
+
     let names: Vec<&str> = channels.iter().map(|c| c.name.as_str()).collect();
+
     assert_eq!(
       names.iter().collect::<BTreeSet<_>>().len(),
       EEG_CHANNELS,
       "names are unique"
     );
+
     assert_eq!((names[0], names[EEG_CHANNELS - 1]), ("E2", "Cz"));
 
     // ZuCo keeps these (the lowest-elevation rule the Python project used dropped them) and drops the eye and face
@@ -99,6 +102,7 @@ mod tests {
     for kept in ["E38", "E43", "E44", "E114", "E120", "E121", "Cz"] {
       assert!(names.contains(&kept), "{kept} is a ZuCo channel");
     }
+
     for dropped in ["E1", "E8", "E14", "E17", "E21", "E25", "E32", "E125", "E128"] {
       assert!(!names.contains(&dropped), "{dropped} is not a ZuCo channel");
     }
@@ -106,26 +110,33 @@ mod tests {
     for channel in &channels {
       let position = channel.position.unwrap_or([f64::NAN; 3]);
       let radius = position.iter().map(|v| v * v).sum::<f64>().sqrt();
+
       assert!(
         (0.06..0.11).contains(&radius),
         "{} lies {radius} m from the origin",
         channel.name
       );
+
       assert_eq!(
         (channel.kind, channel.unit, channel.status),
         (ChannelKind::Eeg, Unit::Microvolt, ChannelStatus::Unknown)
       );
     }
+
     let cz = channels[EEG_CHANNELS - 1].position.unwrap_or_default();
+
     assert!(
       cz[2] > 0.08 && cz[0].abs() < 1e-3 && cz[1].abs() < 1e-3,
       "Cz is the vertex: {cz:?}"
     );
+
     let e2 = channels[0].position.unwrap_or_default();
+
     assert!(
       e2[0] > 0.0 && e2[1] > 0.0,
       "E2 is right frontal in the head frame: {e2:?}"
     );
+
     Ok(())
   }
 

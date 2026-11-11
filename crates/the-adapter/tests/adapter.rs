@@ -32,6 +32,7 @@ fn a_job_fails_its_check_once_any_clone_of_its_flag_is_cancelled() {
   let elsewhere = cancel.clone();
   let progress = |_| {};
   let job = Job::new(&cancel, &progress);
+
   assert!(job.check().is_ok());
   assert!(!job.cancel().is_cancelled());
 
@@ -40,10 +41,12 @@ fn a_job_fails_its_check_once_any_clone_of_its_flag_is_cancelled() {
   let error = job.check().unwrap_err();
   assert!(matches!(error, IngestError::Cancelled), "{error}");
   assert!(error.is_cancelled());
+
   assert!(
     job.cancel().is_cancelled(),
     "the accessor hands back the run's own flag"
   );
+
   // The flag stays set: every later check fails too.
   assert!(job.check().is_err());
 }
@@ -52,10 +55,12 @@ fn a_job_fails_its_check_once_any_clone_of_its_flag_is_cancelled() {
 fn a_store_cancellation_wrapped_in_an_ingest_error_still_counts_as_cancelled() {
   let cancel = Cancel::new();
   cancel.cancel();
+
   let wrapped: IngestError = cancel.check().unwrap_err().into();
 
   assert!(matches!(wrapped, IngestError::Store(StoreError::Cancelled)));
   assert!(wrapped.is_cancelled());
+
   for other in [
     IngestError::NotBuilt("x".into()),
     IngestError::io("p", std::io::ErrorKind::Interrupted.into()),
@@ -75,6 +80,7 @@ fn an_io_error_keeps_its_path_and_its_cause() {
   let IngestError::Io { path, source } = &error else {
     panic!("not an Io error: {error}");
   };
+
   assert_eq!(path, &PathBuf::from("dir").join("file.mat"));
   assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
   assert!(error.to_string().contains("file.mat"), "{error}");
@@ -86,6 +92,7 @@ fn composite_errors_name_every_part_a_reader_needs() {
     total: 3,
     failures: vec![("a.mat".into(), "truncated".into()), ("b.mat".into(), "corrupt".into())],
   };
+
   assert_eq!(
     files.to_string(),
     "2 of 3 units failed: a.mat: truncated; b.mat: corrupt"
@@ -95,14 +102,17 @@ fn composite_errors_name_every_part_a_reader_needs() {
     unchecked: vec!["a".into(), "b".into()],
     failed: vec![],
   };
+
   assert_eq!(
     unchecked_only.to_string(),
     "the source is not verified: 2 unchecked, 0 failed parity (run `the ingest verify`)"
   );
+
   let with_failures = IngestError::Unverified {
     unchecked: vec![],
     failed: vec!["c".into(), "d".into()],
   };
+
   assert!(with_failures.to_string().ends_with("; failed: c, d"), "{with_failures}");
 
   let no_workspace = IngestError::NoDefault {
@@ -110,17 +120,20 @@ fn composite_errors_name_every_part_a_reader_needs() {
     var: "THE_DATA",
     tried: None,
   };
+
   assert!(
     no_workspace
       .to_string()
       .ends_with("res/ in a thought-embeddings workspace"),
     "{no_workspace}"
   );
+
   let workspace = IngestError::NoDefault {
     what: "data",
     var: "THE_DATA",
     tried: Some(PathBuf::from("res").join("data")),
   };
+
   assert!(
     workspace
       .to_string()
@@ -131,6 +144,7 @@ fn composite_errors_name_every_part_a_reader_needs() {
     dataset: "nope".into(),
     implemented: &["zuco1", "alice-eeg"],
   };
+
   assert_eq!(
     unknown.to_string(),
     "no adapter lowers dataset \"nope\"; implemented: zuco1, alice-eeg"
@@ -209,11 +223,13 @@ fn an_adapter_that_implements_only_the_required_methods_downloads_nothing_and_pa
   let adapter = Minimal;
 
   assert_eq!(adapter.remote(), None);
+
   assert_eq!(
     adapter.place("/task1/results.mat"),
     None,
     "no remote file is wanted by default"
   );
+
   assert!(adapter.descend("/any folder/"), "every folder is listed by default");
   assert!(adapter.native().is_none());
   assert_eq!(adapter.lowering_params(), serde_json::Value::Null);
@@ -247,21 +263,27 @@ fn an_adapter_runs_through_trait_objects_and_a_cancelled_job_stops_its_parse_and
   let native: &dyn Native = &MinimalNative;
   let dir = tempfile::tempdir().unwrap();
   let unit = unit();
+
   let lowering = Lowering {
     unit: &unit,
     native: None,
   };
+
   let live = Cancel::new();
   let cancelled = Cancel::new();
   cancelled.cancel();
+
   let progress = |_| {};
 
   assert_eq!(adapter.discover(dir.path()).unwrap(), Vec::<Unit>::new());
+
   let job = Job::new(&live, &progress);
+
   assert_eq!(
     native.parse(&unit, &mut [], dir.path(), &job).unwrap(),
     Vec::<FileEntry>::new()
   );
+
   assert_eq!(
     adapter.lower(&lowering, &mut [], dir.path(), &job).unwrap(),
     Vec::<FileEntry>::new()
@@ -270,6 +292,7 @@ fn an_adapter_runs_through_trait_objects_and_a_cancelled_job_stops_its_parse_and
   let job = Job::new(&cancelled, &progress);
   let parse = native.parse(&unit, &mut [], dir.path(), &job).unwrap_err();
   let lower = adapter.lower(&lowering, &mut [], dir.path(), &job).unwrap_err();
+
   for error in [parse, lower] {
     assert!(matches!(error, IngestError::Cancelled), "{error}");
     assert!(error.is_cancelled());
@@ -281,6 +304,7 @@ fn a_native_parse_summarises_any_artifact_as_null_by_default() {
   let root = tempfile::tempdir().unwrap();
   let store = Store::open(root.path()).unwrap();
   let recipe = Recipe::new("minimal.raw", MinimalNative.producer());
+
   let (artifact, _) = store
     .get_or_create(&recipe, Determinism::Exact, |dir| {
       std::fs::write(dir.join("unit.raw"), b"bytes")?;

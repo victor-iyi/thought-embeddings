@@ -64,28 +64,35 @@ fn datasets(registry: &Table) -> Result<Vec<&Table>, &'static str> {
 fn every_record_is_complete_and_its_id_is_unique() -> TestResult {
   let registry = registry()?;
   assert_eq!(registry["schema"].as_integer(), Some(1));
+
   let datasets = datasets(&registry)?;
+
   assert!(
     datasets.iter().any(|d| text(d, "id") == Some("zuco1")),
     "the primary dataset is listed"
   );
 
   let mut ids = HashSet::new();
+
   for dataset in &datasets {
     let id = text(dataset, "id").ok_or("every dataset has an id")?;
     assert!(ids.insert(id), "{id} is listed twice");
+
     assert!(
       id.chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
       "{id}: ids are lowercase letters, digits and hyphens, so they name folders and pins"
     );
+
     for field in REQUIRED_TEXT {
       assert!(text(dataset, field).is_some(), "{id}: `{field}` must be non-empty");
     }
+
     assert!(
       STATUSES.contains(&text(dataset, "status").unwrap_or_default()),
       "{id}: status"
     );
+
     assert!(
       dataset
         .get("tier")
@@ -93,6 +100,7 @@ fn every_record_is_complete_and_its_id_is_unique() -> TestResult {
         .is_some_and(|tier| (1..=3).contains(&tier)),
       "{id}: tier is 1, 2 or 3"
     );
+
     assert!(
       dataset
         .get("subjects")
@@ -100,6 +108,7 @@ fn every_record_is_complete_and_its_id_is_unique() -> TestResult {
         .is_some_and(|n| n >= 0),
       "{id}: subjects"
     );
+
     for property in dataset
       .get("properties")
       .and_then(Value::as_array)
@@ -111,17 +120,21 @@ fn every_record_is_complete_and_its_id_is_unique() -> TestResult {
         "{id}: properties are 1 to 5"
       );
     }
+
     for capability in strings(dataset, "capabilities") {
       assert!(
         Capability::from_name(capability).is_some(),
         "{id}: unknown capability {capability}"
       );
     }
+
     let evidence = strings(dataset, "evidence");
+
     assert!(
       !evidence.is_empty(),
       "{id}: every record cites what it was checked against"
     );
+
     for url in evidence
       .iter()
       .chain([&text(dataset, "access_url").unwrap_or_default()])
@@ -132,6 +145,7 @@ fn every_record_is_complete_and_its_id_is_unique() -> TestResult {
       );
     }
   }
+
   Ok(())
 }
 
@@ -145,7 +159,9 @@ fn implemented_means_an_adapter_exists_and_planned_datasets_are_tier_one() -> Te
     .filter(|d| text(d, "status") == Some("implemented"))
     .filter_map(|d| text(d, "id"))
     .collect();
+
   let built: HashSet<&str> = IMPLEMENTED.iter().copied().collect();
+
   assert_eq!(
     implemented, built,
     "the registry's `implemented` datasets are exactly the-ingest's adapters"
@@ -154,22 +170,26 @@ fn implemented_means_an_adapter_exists_and_planned_datasets_are_tier_one() -> Te
   for dataset in &datasets {
     let id = text(dataset, "id").unwrap_or("?");
     let status = text(dataset, "status").unwrap_or_default();
+
     assert_eq!(
       text(dataset, "adapter").is_some(),
       status == "implemented",
       "{id}: only an implemented dataset names its adapter"
     );
+
     if status != "candidate" {
       assert_eq!(
         dataset.get("tier").and_then(Value::as_integer),
         Some(1),
         "{id}: planned work is tier 1"
       );
+
       assert!(
         !strings(dataset, "capabilities").is_empty(),
         "{id}: planned datasets state expected capabilities"
       );
     }
   }
+
   Ok(())
 }

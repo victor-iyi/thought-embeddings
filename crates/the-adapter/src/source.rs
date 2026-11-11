@@ -74,13 +74,16 @@ impl Source {
   /// opened or its size read.
   pub fn open(store: &Store, root: &Path, relative: &str, known: bool) -> Result<Self, IngestError> {
     let path = root.join(relative);
+
     let (reader, bytes) = if known {
       let file = File::open(&path).map_err(|source| IngestError::io(&path, source))?;
       let bytes = file.metadata().map_err(|source| IngestError::io(&path, source))?.len();
+
       (Reader::Plain(file), bytes)
     } else {
       let reader = store.open_source(&path)?;
       let bytes = reader.len();
+
       (Reader::Hashing(Box::new(reader)), bytes)
     };
 

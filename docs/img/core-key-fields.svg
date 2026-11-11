@@ -1,43 +1,160 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 250" width="960" height="250" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
-  <title>The bytes Recipe::key hashes, in order (crates/the-store/src/key.rs:234-252)</title>
-  <rect x="0" y="0" width="960" height="250" fill="#ffffff"/>
-  <text x="20" y="28" font-size="15" fill="#111111">BLAKE3 derive-key, context "thought-embeddings 2026-11 artifact key v1", over:</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="key-title key-desc">
+  <title id="key-title">How a recipe becomes a key</title>
+  <desc id="key-desc">The parts of a recipe are written as length-prefixed fields, in order: kind, producer name, producer version, producer closure, the parameters as canonical JSON, then the input count and each 32-byte input. BLAKE3 in derive-key mode hashes those bytes into the 32-byte key, and the key's first two hex digits name its folder under objects.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .muted { fill: #59636e; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
+    .value { fill: #59636e; font-size: 11px; }
+    .cell { fill: #1f2328; font-size: 11px; }
+    .note { fill: #59636e; font-size: 11px; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .len { fill: #eaeef2; stroke: #d1d9e0; }
+    .bytes { fill: #ffffff; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .accent { fill: #0969da; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
 
-  <!-- One field: an 8-byte little-endian length, then the bytes. -->
-  <g fill="#eef3fb" stroke="#3b5b92">
-    <rect x="20" y="50" width="40" height="40"/>
-    <rect x="60" y="50" width="70" height="40"/>
-    <rect x="140" y="50" width="40" height="40"/>
-    <rect x="180" y="50" width="70" height="40"/>
-    <rect x="260" y="50" width="40" height="40"/>
-    <rect x="300" y="50" width="70" height="40"/>
-    <rect x="380" y="50" width="40" height="40"/>
-    <rect x="420" y="50" width="70" height="40"/>
-    <rect x="500" y="50" width="40" height="40"/>
-    <rect x="540" y="50" width="90" height="40"/>
-    <rect x="640" y="50" width="40" height="40"/>
-    <rect x="680" y="50" width="40" height="40"/>
-    <rect x="730" y="50" width="40" height="40"/>
-    <rect x="770" y="50" width="70" height="40"/>
-    <rect x="850" y="50" width="20" height="40" fill="#ffffff" stroke="none"/>
-  </g>
-  <g fill="#111111" text-anchor="middle">
-    <text x="40" y="75">len</text><text x="95" y="75">kind</text>
-    <text x="160" y="75">len</text><text x="215" y="75">name</text>
-    <text x="280" y="75">len</text><text x="335" y="75">version</text>
-    <text x="400" y="75">len</text><text x="455" y="75">closure</text>
-    <text x="520" y="75">len</text><text x="585" y="75">canon(params)</text>
-    <text x="660" y="75">8</text><text x="700" y="75">n</text>
-    <text x="750" y="75">32</text><text x="805" y="75">input 1</text>
-    <text x="880" y="75">... n</text>
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted, .value, .note { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .len { fill: #262c36; stroke: #3d444d; }
+      .bytes { fill: #0d1117; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .accent { fill: #4493f8; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="key-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="443" rx="14"/>
+
+  <!-- Row names, in the left gutter. -->
+  <g class="sans row" text-anchor="middle">
+    <text x="22" y="80" transform="rotate(-90 22 80)">RECIPE</text>
+    <text x="22" y="200" transform="rotate(-90 22 200)">BYTES</text>
+    <text x="22" y="334" transform="rotate(-90 22 334)">KEY</text>
   </g>
 
-  <g fill="#444444" font-size="12">
-    <text x="20" y="115">each box pair is one field: an 8-byte little-endian length, then that many bytes</text>
-    <text x="20" y="137">kind, name, version, closure: UTF-8 text of Recipe::kind and Producer::{name, version, closure}</text>
-    <text x="20" y="159">canon(params): canonical JSON, keys sorted bytewise, integral floats below 2^53 written as integers</text>
-    <text x="20" y="181">n: the input count, itself a field (length 8, then n as u64 LE)</text>
-    <text x="20" y="203">input i: the 32 raw bytes of an input key or group hash, in the order added (order is part of the key)</text>
-    <text x="20" y="232" fill="#3b5b92">the 32-byte digest is the Key; its first two hex digits are the objects/ shard</text>
+  <!-- Row 1: the recipe, one chip per part. Each chip sits over the bytes it becomes. -->
+  <text class="sans note" x="290" y="27" text-anchor="middle">producer</text>
+  <path class="wire" d="M148 42 V35 H432 V42"/>
+
+  <g>
+    <rect class="chip" x="40" y="52" width="100" height="56" rx="8"/>
+    <rect class="chip" x="148" y="52" width="96" height="56" rx="8"/>
+    <rect class="chip" x="252" y="52" width="76" height="56" rx="8"/>
+    <rect class="chip" x="336" y="52" width="96" height="56" rx="8"/>
+    <rect class="chip" x="440" y="52" width="304" height="56" rx="8"/>
+    <rect class="chip" x="752" y="52" width="180" height="56" rx="8"/>
+  </g>
+  <g class="sans name" text-anchor="middle">
+    <text x="90" y="75">kind</text>
+    <text x="196" y="75">name</text>
+    <text x="290" y="75">version</text>
+    <text x="384" y="75">closure</text>
+    <text x="592" y="75">params</text>
+    <text x="842" y="75">inputs</text>
+  </g>
+  <g class="mono value" text-anchor="middle">
+    <text x="90" y="95">"test.kind"</text>
+    <text x="196" y="95">"test/key"</text>
+    <text x="290" y="95">"1"</text>
+    <text x="384" y="95">"closure"</text>
+    <text x="592" y="95">{"window":350.0,"tasks":[…],"lr":0.001}</text>
+    <text x="842" y="95">[ 0101…01 ]</text>
+  </g>
+
+  <!-- Each part drops straight down into its field. -->
+  <g class="wire" marker-end="url(#key-arrow)">
+    <path d="M90 108 V175"/>
+    <path d="M196 108 V175"/>
+    <path d="M290 108 V175"/>
+    <path d="M384 108 V175"/>
+    <path d="M592 108 V175"/>
+    <path d="M842 108 V175"/>
+  </g>
+  <text class="sans note" x="602" y="132">canonical JSON: sorted keys, 350.0 → 350</text>
+  <text class="sans note" x="832" y="156" text-anchor="end">the count, then each key in order</text>
+
+  <!-- Row 2: the bytes, in the order they are hashed. A field is a length cell and a bytes cell. -->
+  <g>
+    <rect class="len" x="40" y="178" width="30" height="44"/>
+    <rect class="bytes" x="70" y="178" width="70" height="44"/>
+    <rect class="len" x="148" y="178" width="30" height="44"/>
+    <rect class="bytes" x="178" y="178" width="66" height="44"/>
+    <rect class="len" x="252" y="178" width="30" height="44"/>
+    <rect class="bytes" x="282" y="178" width="46" height="44"/>
+    <rect class="len" x="336" y="178" width="30" height="44"/>
+    <rect class="bytes" x="366" y="178" width="66" height="44"/>
+    <rect class="len" x="440" y="178" width="30" height="44"/>
+    <rect class="bytes" x="470" y="178" width="274" height="44"/>
+    <rect class="len" x="752" y="178" width="30" height="44"/>
+    <rect class="bytes" x="782" y="178" width="30" height="44"/>
+    <rect class="len" x="818" y="178" width="30" height="44"/>
+    <rect class="keybox" x="848" y="178" width="84" height="44"/>
+  </g>
+  <g class="mono cell" text-anchor="middle">
+    <text class="muted" x="55" y="204">9</text>
+    <text x="105" y="204">test.kind</text>
+    <text class="muted" x="163" y="204">8</text>
+    <text x="211" y="204">test/key</text>
+    <text class="muted" x="267" y="204">1</text>
+    <text x="305" y="204">1</text>
+    <text class="muted" x="351" y="204">7</text>
+    <text x="399" y="204">closure</text>
+    <text class="muted" x="455" y="204">45</text>
+    <text x="607" y="204">{"lr":0.001,"tasks":[…],"window":350}</text>
+    <text class="muted" x="767" y="204">8</text>
+    <text x="797" y="204">1</text>
+    <text class="muted" x="833" y="204">32</text>
+    <text class="accent" x="890" y="204">0101…01</text>
+  </g>
+
+  <!-- The whole strip is one hash input. -->
+  <path class="wire" d="M40 230 V236 H932 V230"/>
+  <path class="wire" d="M198 236 V301" marker-end="url(#key-arrow)"/>
+
+  <g>
+    <rect class="len" x="396" y="256" width="16" height="16" rx="3"/>
+    <text class="sans note" x="420" y="268">the field's length: 8 bytes, little-endian</text>
+    <rect class="bytes" x="672" y="256" width="16" height="16" rx="3"/>
+    <text class="sans note" x="696" y="268">the field's bytes</text>
+  </g>
+
+  <!-- Row 3: hash, key, folder. -->
+  <g>
+    <rect class="chip" x="40" y="304" width="316" height="60" rx="8"/>
+    <rect class="keybox" x="396" y="304" width="236" height="60" rx="8"/>
+    <rect class="chip" x="672" y="304" width="260" height="60" rx="8"/>
+  </g>
+  <g class="wire" marker-end="url(#key-arrow)">
+    <path d="M356 334 H393"/>
+    <path d="M632 334 H669"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="sans name" x="198" y="329">BLAKE3, derive-key mode</text>
+    <text class="mono value" x="198" y="349" font-size="10">"thought-embeddings 2026-11 artifact key v1"</text>
+    <text class="sans name" x="514" y="329">Key: 32 bytes, 64 hex digits</text>
+    <text class="mono accent" x="514" y="349" font-size="12">ee2b9448…7f4e6c28</text>
+    <text class="sans name" x="802" y="329">where the artifact lives</text>
+    <text class="mono value" x="802" y="349" font-size="12">objects/<tspan class="accent" font-weight="700">ee</tspan>/ee2b9448…7f4e6c28/</text>
+  </g>
+
+  <g class="sans note" font-size="12">
+    <text x="40" y="396">Same recipe, same bytes, same key: the store runs each computation once.</text>
+    <text x="40" y="416">The order of the parameters does not change the key. The order of the inputs does.</text>
   </g>
 </svg>

@@ -338,7 +338,11 @@ type Group = (Vec<[i64; epoch::WIDTH]>, Vec<[i64; segment::WIDTH]>, Vec<i64>, u6
 ///
 /// * `ns` - a time offset in nanoseconds.
 /// * `rate_hz` - the stream's sampling rate.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#[expect(
+  clippy::cast_precision_loss,
+  clippy::cast_possible_truncation,
+  reason = "a time offset in rows: far below 2^53, and rounded before the cast"
+)]
 fn rows_at(ns: i64, rate_hz: f64) -> i64 {
   (ns as f64 * rate_hz / 1e9).round() as i64
 }
@@ -380,6 +384,7 @@ fn onset_window(spec: &Epoch, form: SignalForm, rate_hz: f64) -> Result<Option<(
   let Window::Onset { start_ns, end_ns } = spec.window else {
     return Ok(None);
   };
+
   if let SignalForm::Epoched { window_ns } = form
     && (start_ns < window_ns[0] || end_ns > window_ns[1])
   {
@@ -388,7 +393,9 @@ fn onset_window(spec: &Epoch, form: SignalForm, rate_hz: f64) -> Result<Option<(
       window_ns[0], window_ns[1]
     )));
   }
+
   let (start, end) = (rows_at(start_ns, rate_hz), rows_at(end_ns, rate_hz));
+
   if end <= start {
     return Err(ViewError::Request(format!(
       "window {start_ns}..{end_ns} ns holds no row at {rate_hz} Hz"
@@ -443,6 +450,7 @@ impl<'a> Placer<'a> {
     let mut by_event = in_stream.to_vec();
     // Stable: an event's extents keep their table order.
     by_event.par_sort_by_key(|row| row[extent::EVENT]);
+
     let mut placer = Self {
       events,
       by_event,
@@ -455,12 +463,15 @@ impl<'a> Placer<'a> {
       .filter(|row| events[at(row[extent::EVENT])][event::KIND] == anchor)
       .flat_map_iter(|row| placer.lineage(row[extent::EVENT]).map(|(_, kind)| kind))
       .collect();
+
     kinds.par_sort_unstable();
     kinds.dedup();
+
     let mut holders: Vec<Holder> = in_stream
       .par_iter()
       .filter_map(|row| {
         let kind = events[at(row[extent::EVENT])][event::KIND];
+
         kinds.binary_search(&kind).is_ok().then(|| Holder {
           span: row[extent::SPAN],
           kind,
@@ -470,12 +481,15 @@ impl<'a> Placer<'a> {
         })
       })
       .collect();
+
     holders.par_sort_unstable_by_key(|h| (h.span, h.kind, h.onset, h.end, h.event));
+
     let reach: Vec<Reach> = holders
       .par_chunk_by(|a, b| (a.span, a.kind) == (b.span, b.kind))
       .flat_map_iter(|group| {
         group.iter().scan([(i64::MIN, NONE); 2], |best, h| {
           let [first, second] = *best;
+
           *best = if h.end > first.0 {
             [(h.end, h.event), if h.event == first.1 { second } else { first }]
           } else if h.event != first.1 && h.end > second.0 {
@@ -483,10 +497,12 @@ impl<'a> Placer<'a> {
           } else {
             *best
           };
+
           Some(*best)
         })
       })
       .collect();
+
     placer.holders = holders;
     placer.reach = reach;
 
@@ -538,6 +554,7 @@ impl<'a> Placer<'a> {
     // Holders starting before `end`; one of them overlaps iff the furthest-reaching one (not the anchor) ends past
     // `onset`.
     let before = self.holders[first..first + group].partition_point(|h| h.onset < end);
+
     let Some(&[best, second]) = before.checked_sub(1).map(|last| &self.reach[first + last]) else {
       return false;
     };
@@ -560,8 +577,10 @@ impl<'a> Placer<'a> {
       row[extent::ONSET],
       row[extent::ONSET] + row[extent::DURATION],
     );
+
     // An ancestor's own extent in this span: inside if one contains it, outside (a gap, or across an edge) if not.
     let mut shares = false;
+
     for (ancestor, _) in self.lineage(row[extent::EVENT]) {
       for holder in self
         .extents_of(ancestor)
@@ -571,15 +590,18 @@ impl<'a> Placer<'a> {
         if holder[extent::ONSET] <= rows.1 && rows.2 <= holder[extent::ONSET] + holder[extent::DURATION] {
           return Placement::Inside;
         }
+
         shares = true;
       }
     }
+
     if shares {
       return Placement::Outside;
     }
 
     // No ancestor's extent here: outside if another event of an ancestor's kind holds these rows, else unchecked.
     let event = row[extent::EVENT];
+
     if self.lineage(event).any(|(_, kind)| self.held(rows, kind, event)) {
       Placement::Outside
     } else {
@@ -603,20 +625,24 @@ impl<'a> Placer<'a> {
 fn candidates(recording: &Recording, stream: usize, anchor: EventKind) -> Result<Vec<Candidate>, ViewError> {
   let events = recording.events()?;
   let (anchor, stream) = (anchor.code(), code(stream));
+
   let in_stream: Vec<(usize, &[i64; extent::WIDTH])> = recording
     .extents()?
     .par_iter()
     .enumerate()
     .filter(|(_, row)| row[extent::STREAM] == stream)
     .collect();
+
   let rows: Vec<&[i64; extent::WIDTH]> = in_stream.iter().map(|&(_, row)| row).collect();
   let placer = Placer::new(events, &rows, anchor);
+
   let mut found: Vec<Candidate> = in_stream
     .par_iter()
     .filter_map(|&(table, row)| {
       // `Recording::open` checked every extent's event, so this indexes without a check.
       let anchor_row = &events[at(row[extent::EVENT])];
       let parent = anchor_row[event::PARENT];
+
       (anchor_row[event::KIND] == anchor).then(|| Candidate {
         group: if parent == NONE { row[extent::EVENT] } else { parent },
         nested: parent != NONE,
@@ -630,6 +656,7 @@ fn candidates(recording: &Recording, stream: usize, anchor: EventKind) -> Result
       })
     })
     .collect();
+
   // Unique per extent (its table row), so an unstable sort gives one order; an anchor's extents in table order.
   found.par_sort_unstable_by_key(|c| (c.group, c.nested, c.ordinal, c.event, c.table));
 
@@ -655,6 +682,7 @@ fn choose(
 ) -> Group {
   let anchors: Vec<&[Candidate]> = group.chunk_by(|a, b| a.event == b.event).collect();
   let rows_of = |anchor: &[Candidate]| anchor.iter().map(|c| c.duration).sum::<i64>();
+
   let members: Vec<&[Candidate]> = match policy {
     Policy::All => anchors,
     Policy::First => vec![anchors[0]],
@@ -664,6 +692,7 @@ fn choose(
         .rev()
         .max_by_key(|&i| rows_of(anchors[i]))
         .unwrap_or(0);
+
       vec![anchors[index]]
     }
     Policy::Concat => vec![group],
@@ -671,8 +700,10 @@ fn choose(
 
   let (mut epochs, mut segments, mut outside, mut refused) =
     (Vec::with_capacity(members.len()), Vec::new(), Vec::new(), 0);
+
   'epochs: for member in members {
     let first = segments.len();
+
     // A window is locked to an anchor's onset: its first extent's, the only one a window is cut around.
     let windowed: Vec<&Candidate> = if window.is_some() {
       member
@@ -682,23 +713,30 @@ fn choose(
     } else {
       member.iter().collect()
     };
+
     for c in windowed {
       let located = spans[at(c.span)];
       let (onset, rows) = window.map_or((c.onset, c.duration), |(start, rows)| (c.onset + start, rows));
+
       if onset < 0 || onset + rows > located[span::ROWS] {
         refused += 1;
         segments.truncate(first);
+
         while outside.last().is_some_and(|&row| row >= code(first)) {
           outside.pop();
         }
+
         continue 'epochs;
       }
+
       // Every segment of an anchor with an extent outside is listed, not only that extent's.
       if flagged.binary_search(&c.event).is_ok() {
         outside.push(code(segments.len()));
       }
+
       segments.push([c.event, c.span, located[span::PART], located[span::START] + onset, rows]);
     }
+
     let total: i64 = segments[first..].iter().map(|row| row[segment::ROWS]).sum();
     epochs.push([0, group[0].group, code(first), code(segments.len() - first), total]);
   }
@@ -719,6 +757,7 @@ fn choose(
 /// does not read.
 fn local(recording: &Recording, spec: &Epoch) -> Result<Local, ViewError> {
   let anchor = spec.anchor.code();
+
   let mut report = EpochReport {
     anchors: recording
       .events()?
@@ -727,10 +766,13 @@ fn local(recording: &Recording, spec: &Epoch) -> Result<Local, ViewError> {
       .count() as u64,
     ..EpochReport::default()
   };
+
   let Some(stream) = recording.stream_index(&spec.stream) else {
     return Ok((Vec::new(), Vec::new(), Vec::new(), report));
   };
+
   report.has_stream = true;
+
   let window = onset_window(spec, recording.meta().form, recording.streams()[stream].meta.rate_hz)?;
   let spans = recording.spans(stream)?;
   let mut candidates = candidates(recording, stream, spec.anchor)?;
@@ -743,18 +785,22 @@ fn local(recording: &Recording, spec: &Epoch) -> Result<Local, ViewError> {
     .par_iter()
     .filter(|c| c.placement == Placement::Outside)
     .count() as u64;
+
   report.unchecked = candidates
     .par_iter()
     .filter(|c| c.placement == Placement::Unchecked)
     .count() as u64;
+
   // An anchor goes whole: one extent outside excludes all of its extents, or, kept, lists all of its segments.
   let mut flagged: Vec<i64> = candidates
     .par_iter()
     .filter(|c| c.placement == Placement::Outside)
     .map(|c| c.event)
     .collect();
+
   flagged.par_sort_unstable();
   flagged.dedup();
+
   if spec.containment == Containment::Exclude && !flagged.is_empty() {
     candidates.retain(|c| flagged.binary_search(&c.event).is_err());
   }
@@ -763,22 +809,29 @@ fn local(recording: &Recording, spec: &Epoch) -> Result<Local, ViewError> {
     .par_chunk_by(|a, b| a.key() == b.key())
     .map(|group| choose(group, spec.policy, window, spans, &flagged))
     .collect();
+
   report.groups = groups.len() as u64;
+
   let (epoch_count, segment_count) = groups.iter().fold((0, 0), |(e, s), (epochs, segments, _, _)| {
     (e + epochs.len(), s + segments.len())
   });
+
   let (mut epochs, mut segments) = (Vec::with_capacity(epoch_count), Vec::with_capacity(segment_count));
   let mut outside = Vec::new();
+
   for (group_epochs, group_segments, group_outside, refused) in groups {
     let offset = code(segments.len());
+
     epochs.extend(group_epochs.into_iter().map(|mut row| {
       row[epoch::FIRST] += offset;
       row
     }));
+
     outside.extend(group_outside.into_iter().map(|row| row + offset));
     segments.extend(group_segments);
     report.refused_window += refused;
   }
+
   report.epochs = epochs.len() as u64;
   report.segments = segments.len() as u64;
   report.rows = epochs.iter().map(|row| row[epoch::ROWS]).sum::<i64>().cast_unsigned();
@@ -808,18 +861,22 @@ pub(crate) fn write(recordings: &[Arc<Recording>], spec: &Epoch, dir: &Path) -> 
   let mut outside: Vec<i64> = Vec::new();
   let (mut epoch_rows, mut segment_rows) = (0_usize, 0_usize);
   let batch = rayon::current_num_threads().max(1) * 2;
+
   for (index, chunk) in recordings.chunks(batch).enumerate() {
     let locals = chunk
       .par_iter()
       .map(|recording| local(recording, spec))
       .collect::<Result<Vec<Local>, _>>()?;
+
     for (offset, (mut epochs, segments, flagged, report)) in locals.into_iter().enumerate() {
       let (position, first) = (code(index * batch + offset), code(segment_rows));
       outside.extend(flagged.into_iter().map(|row| row + first));
+
       epochs.par_iter_mut().for_each(|row| {
         row[epoch::RECORDING] = position;
         row[epoch::FIRST] += first;
       });
+
       ranges.extend([code(epoch_rows), code(epochs.len())]);
       epochs_out.write(epochs.as_flattened())?;
       segments_out.write(segments.as_flattened())?;
@@ -839,11 +896,14 @@ pub(crate) fn write(recordings: &[Arc<Recording>], spec: &Epoch, dir: &Path) -> 
     )?,
     NpyWriter::write_array(dir, OUTSIDE, &[outside.len() as u64], &outside)?,
   ];
+
   let path = dir.join(REPORT);
+
   let json = serde_json::to_vec_pretty(&reports).map_err(|source| IrError::Json {
     path: path.clone(),
     source,
   })?;
+
   std::fs::write(&path, json).map_err(|source| IrError::io(&path, source))?;
 
   Ok(entries)
@@ -882,6 +942,7 @@ impl Tables {
     let path = dir.join(REPORT);
     let text = std::fs::read(&path).map_err(|source| IrError::io(&path, source))?;
     let reports: Vec<EpochReport> = serde_json::from_slice(&text).map_err(|source| IrError::Json { path, source })?;
+
     let tables = Self {
       epochs: Npy::open(dir.join(EPOCHS))?,
       segments: Npy::open(dir.join(SEGMENTS))?,
@@ -889,7 +950,9 @@ impl Tables {
       outside: Npy::open(dir.join(OUTSIDE))?,
       reports,
     };
+
     tables.check(dir, recordings)?;
+
     selected
       .par_iter()
       .try_for_each(|&position| tables.check_recording(dir, position))?;
@@ -910,13 +973,16 @@ impl Tables {
   /// [`ViewError::Ir`] naming the first broken invariant, [`ViewError::Store`] if a table has the wrong dtype.
   pub(crate) fn check(&self, dir: &Path, recordings: usize) -> Result<(), ViewError> {
     let invalid = |reason: String| ViewError::Ir(IrError::invalid(dir, reason));
+
     let shapes = [
       (&self.epochs, epoch::WIDTH),
       (&self.segments, segment::WIDTH),
       (&self.ranges, recording::WIDTH),
     ];
+
     for (table, width) in shapes {
       table.as_slice::<i64>()?;
+
       if table.shape().len() != 2 || table.shape()[1] != width as u64 {
         return Err(invalid(format!(
           "a table of shape {:?}, expected width {width}",
@@ -924,13 +990,16 @@ impl Tables {
         )));
       }
     }
+
     let (outside, segments) = (self.outside()?, self.segments().len());
     let sorted = outside.par_windows(2).all(|pair| pair[0] < pair[1]);
+
     if self.outside.shape().len() != 1 || !sorted || outside.last().is_some_and(|&row| at(row) >= segments) {
       return Err(invalid(format!(
         "{OUTSIDE} is not sorted segment rows below {segments}"
       )));
     }
+
     if self.ranges().len() != recordings || self.reports.len() != recordings {
       return Err(invalid(format!(
         "{} ranges and {} reports for {recordings} recordings",
@@ -941,15 +1010,19 @@ impl Tables {
 
     // One row per recording, each following the last: sequential, and small.
     let mut next = 0_usize;
+
     for (position, range) in self.ranges().iter().enumerate() {
       let (first, count) = (at(range[recording::FIRST]), at(range[recording::COUNT]));
+
       if first != next || first.checked_add(count).is_none_or(|end| end > self.epochs().len()) {
         return Err(invalid(format!(
           "recording {position}'s range {range:?} does not follow epoch {next}"
         )));
       }
+
       next = first + count;
     }
+
     if next != self.epochs().len() {
       return Err(invalid(format!(
         "ranges cover {next} of {} epochs",
@@ -979,15 +1052,19 @@ impl Tables {
       let (first, count) = (at(row[epoch::FIRST]), at(row[epoch::COUNT]));
       let follows = i == 0 || at(rows[i - 1][epoch::FIRST]).checked_add(at(rows[i - 1][epoch::COUNT])) == Some(first);
       let members = first.checked_add(count).and_then(|end| segments.get(first..end));
+
       let Some(members) = members.filter(|m| follows && !m.is_empty() && at(row[epoch::RECORDING]) == position) else {
         return Err(invalid(format!(
           "epoch {row:?} of recording {position} is out of place"
         )));
       };
+
       let positive = members.iter().all(|s| s[segment::ROWS] > 0 && s[segment::START] >= 0);
+
       let total = members
         .iter()
         .try_fold(0_i64, |sum, s| sum.checked_add(s[segment::ROWS]));
+
       if !positive || total != Some(row[epoch::ROWS]) {
         return Err(invalid(format!("epoch {row:?}'s rows are not its segments'")));
       }
@@ -1164,13 +1241,17 @@ impl<'a> RecordingEpochs<'a> {
   pub fn samples(&self, segment: &[i64; segment::WIDTH]) -> Result<&'a [f32], ViewError> {
     let invalid = || ViewError::Ir(IrError::invalid(self.recording.dir(), format!("segment {segment:?}")));
     let part = usize::try_from(segment[segment::PART]).map_err(|_| invalid())?;
+
     let start = usize::try_from(segment[segment::START])
       .ok()
       .and_then(|s| s.checked_mul(self.channels));
+
     let len = usize::try_from(segment[segment::ROWS])
       .ok()
       .and_then(|r| r.checked_mul(self.channels));
+
     let end = start.zip(len).and_then(|(start, len)| start.checked_add(len));
+
     let (Some(start), Some(end)) = (start, end) else {
       return Err(invalid());
     };
@@ -1196,10 +1277,12 @@ impl<'a> RecordingEpochs<'a> {
   /// [`ViewError::Request`] if the recording declares no such feature, [`ViewError::Ir`] if its table does not read.
   pub fn feature(&self, name: &str) -> Result<Vec<f32>, ViewError> {
     let declared = &self.recording.meta().features;
+
     let column = declared.iter().position(|spec| spec.name == name).ok_or_else(|| {
       let names: Vec<&str> = declared.iter().map(|spec| spec.name.as_str()).collect();
       ViewError::Request(format!("no feature {name}; the recording has {}", names.join(", ")))
     })?;
+
     let kind = declared[column].event.code();
     let (values, events) = (self.recording.features()?.unwrap_or(&[]), self.recording.events()?);
     let width = declared.len();
@@ -1209,21 +1292,27 @@ impl<'a> RecordingEpochs<'a> {
       let anchor = members[0][segment::EVENT];
       let several = members.iter().any(|s| s[segment::EVENT] != anchor);
       let mut current = anchor;
+
       // Parents precede children in THE-IR, so the walk ends within as many steps as there are events.
       for _ in 0..events.len() {
         let Some(found) = events.get(at(current)) else {
           return f32::NAN;
         };
+
         if found[event::KIND] == kind {
           if current == anchor && several {
             return f32::NAN;
           }
+
           let cell = at(current).checked_mul(width).and_then(|base| base.checked_add(column));
+
           return cell.and_then(|i| values.get(i)).copied().unwrap_or(f32::NAN);
         }
+
         if found[event::PARENT] == NONE {
           return f32::NAN;
         }
+
         current = found[event::PARENT];
       }
 
@@ -1246,9 +1335,11 @@ mod tests {
     NpyWriter::write_array(dir.path(), SEGMENTS, &rows(segments.len(), 5), segments.as_flattened())?;
     NpyWriter::write_array(dir.path(), RECORDINGS, &rows(ranges.len(), 2), ranges.as_flattened())?;
     NpyWriter::write_array(dir.path(), OUTSIDE, &[0], &[] as &[i64])?;
+
     let reports = vec![EpochReport::default(); ranges.len()];
     let json = serde_json::to_vec(&reports).map_err(|e| ViewError::Request(e.to_string()))?;
     std::fs::write(dir.path().join(REPORT), json).map_err(|e| ViewError::Request(e.to_string()))?;
+
     let selected: Vec<usize> = (0..ranges.len()).collect();
 
     Tables::open(dir.path(), ranges.len(), &selected)
@@ -1260,46 +1351,55 @@ mod tests {
     let segments = [[0, 0, 0, 0, 10], [1, 0, 0, 10, 5], [0, 0, 0, 0, 7]];
     let epochs = [[0, 0, 0, 2, 15], [1, 0, 2, 1, 7]];
     let ranges = [[0, 1], [1, 1]];
+
     assert!(open(&epochs, &segments, &ranges).is_ok(), "the well-formed tables open");
 
     let refused = |epochs: &[[i64; 5]], segments: &[[i64; 5]], ranges: &[[i64; 2]], why: &str| {
       assert!(matches!(open(epochs, segments, ranges), Err(ViewError::Ir(_))), "{why}");
     };
+
     refused(&epochs, &segments, &[[0, 1]], "one range for two recordings' epochs");
     refused(&epochs, &segments, &[[0, 2], [1, 1]], "ranges overlap");
     refused(&epochs, &segments, &[[0, 1], [1, 5]], "a range past the table");
+
     refused(
       &[[0, 0, 0, 2, 16], epochs[1]],
       &segments,
       &ranges,
       "rows differ from the segments' sum",
     );
+
     refused(
       &[[1, 0, 0, 2, 15], epochs[1]],
       &segments,
       &ranges,
       "an epoch names another recording",
     );
+
     refused(
       &[epochs[0], [1, 0, 3, 1, 7]],
       &segments,
       &ranges,
       "segments past the table",
     );
+
     refused(
       &[[0, 0, 0, 1, 10], [0, 0, 2, 1, 7]],
       &segments,
       &[[0, 2], [2, 0]],
       "a gap between epochs' segments",
     );
+
     refused(
       &[[0, 0, 0, 0, 0], epochs[1]],
       &segments,
       &ranges,
       "an epoch without segments",
     );
+
     let negative = [[0, 0, 0, 0, 10], [1, 0, 0, -1, 5], [0, 0, 0, 0, 7]];
     refused(&epochs, &negative, &ranges, "a segment before its part");
+
     let empty = [[0, 0, 0, 0, 10], [1, 0, 0, 10, 0], [0, 0, 0, 0, 7]];
     refused(&[[0, 0, 0, 2, 10], epochs[1]], &empty, &ranges, "an empty segment");
   }
@@ -1307,27 +1407,34 @@ mod tests {
   #[test]
   fn onset_windows_round_to_rows_and_refuse_empty_or_unreleased_ones() {
     let spec = Epoch::new(EventKind::Fixation, "eeg").onset(-100_000_000, 700_000_000);
+
     assert_eq!(
       onset_window(&spec, SignalForm::Continuous, 500.0).ok(),
       Some(Some((-50, 400)))
     );
+
     assert_eq!(
       onset_window(&spec, SignalForm::Segmented, 256.0).ok(),
       Some(Some((-26, 205)))
     );
+
     let extent = Epoch::new(EventKind::Trial, "eeg");
     assert_eq!(onset_window(&extent, SignalForm::Continuous, 1.0).ok(), Some(None));
 
     let released = SignalForm::Epoched {
       window_ns: [-50_000_000, 550_000_000],
     };
+
     assert!(
       matches!(onset_window(&spec, released, 500.0), Err(ViewError::Request(_))),
       "outside the release"
     );
+
     let inside = Epoch::new(EventKind::Fixation, "eeg").onset(0, 500_000_000);
     assert_eq!(onset_window(&inside, released, 500.0).ok(), Some(Some((0, 250))));
+
     let empty = Epoch::new(EventKind::Fixation, "eeg").onset(0, 1_000_000);
+
     assert!(
       matches!(
         onset_window(&empty, SignalForm::Continuous, 100.0),

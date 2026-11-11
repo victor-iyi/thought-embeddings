@@ -10,6 +10,7 @@ use the_adapter::mat::{ByteOrder, MatError, MatFile, Value};
 /// Every layout the writer supports: both byte orders, compressed or not, small elements or not.
 pub fn layouts() -> Vec<WriteOptions> {
   let mut all = Vec::new();
+
   for order in [ByteOrder::Little, ByteOrder::Big] {
     for compress in [false, true] {
       for small_elements in [false, true] {
@@ -21,6 +22,7 @@ pub fn layouts() -> Vec<WriteOptions> {
       }
     }
   }
+
   all
 }
 
@@ -33,6 +35,7 @@ pub fn open(bytes: Vec<u8>) -> Result<MatFile<Cursor<Vec<u8>>>, MatError> {
 pub fn read_first(bytes: Vec<u8>) -> Result<Value, MatError> {
   let mut file = open(bytes)?;
   let variable = file.next_variable()?.expect("the file holds a variable");
+
   variable.read()
 }
 

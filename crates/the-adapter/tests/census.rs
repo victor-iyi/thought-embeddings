@@ -23,17 +23,21 @@ fn patterns_get_dense_ids_in_first_seen_order_and_keep_them() {
   let nested = census.child(items, "b");
 
   assert_eq!([root, field, items, nested], [0, 1, 2, 3]);
+
   let patterns: Vec<&str> = [root, field, items, nested]
     .iter()
     .map(|&id| census.pattern(id))
     .collect();
+
   assert_eq!(patterns, ["v", "v.a", "v.a{}", "v.a{}.b"]);
   assert_eq!(census.child(root, "a"), field, "a child is interned once");
+
   assert_eq!(
     census.root("v.a"),
     field,
     "the same pattern reached another way has the same id"
   );
+
   assert_eq!(census.paths().len(), 4);
 }
 
@@ -51,12 +55,14 @@ fn an_unknown_id_has_no_pattern_and_records_nothing() {
 fn every_kind_of_value_is_counted_under_its_class_and_storage() {
   let mut census = Census::new();
   let root = census.root("v");
+
   let complex = Value::Numeric(Numeric {
     dims: Dims::row(2),
     storage: DataType::Double,
     real: Data::F64(vec![f64::NAN, 1.0]),
     imag: Some((DataType::Single, Data::F64(vec![f64::NAN, f64::NAN]))),
   });
+
   let values = [
     complex,
     Value::Logical(Logical {
@@ -77,12 +83,14 @@ fn every_kind_of_value_is_counted_under_its_class_and_storage() {
     Value::Numeric(Numeric::new([1, 1], Data::I8(vec![3]))),
     Value::Empty,
   ];
+
   for value in &values {
     census.record(root, value);
   }
 
   let stats = stats(&census, root);
   let classes: Vec<(&str, u64)> = stats.classes.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+
   assert_eq!(
     classes,
     [
@@ -95,7 +103,9 @@ fn every_kind_of_value_is_counted_under_its_class_and_storage() {
       ("struct", 1),
     ]
   );
+
   assert_eq!((stats.present, stats.zero, stats.empty), (5, 1, 1));
+
   assert_eq!(
     (stats.nan, stats.with_nan),
     (3, 1),
@@ -107,12 +117,15 @@ fn every_kind_of_value_is_counted_under_its_class_and_storage() {
 fn dims_ranges_are_kept_per_number_of_dimensions_and_per_dimension() {
   let mut census = Census::new();
   let root = census.root("v");
+
   for dims in [[3, 1], [1, 5], [2, 2]] {
     census.record(root, &double(&dims, &vec![0.0; (dims[0] * dims[1]) as usize]));
   }
+
   census.record(root, &double(&[1, 1, 4], &[0.0; 4]));
 
   let ranges = &stats(&census, root).dims;
+
   assert_eq!(
     ranges[&2],
     DimsRange {
@@ -120,6 +133,7 @@ fn dims_ranges_are_kept_per_number_of_dimensions_and_per_dimension() {
       max: vec![3, 5]
     }
   );
+
   assert_eq!(
     ranges[&3],
     DimsRange {
@@ -136,10 +150,12 @@ fn walking_a_value_records_every_nested_value_once() {
     fields: vec!["x".into()],
     values: vec![double(&[1, 1], &[1.0]), double(&[1, 1], &[f64::NAN])],
   });
+
   let value = Value::Cell(Cell {
     dims: Dims::row(2),
     items: vec![inner, Value::Empty],
   });
+
   let mut census = Census::new();
   let root = census.root("c");
 
@@ -147,6 +163,7 @@ fn walking_a_value_records_every_nested_value_once() {
 
   let items = census.child(root, CELL);
   let x = census.child(items, "x");
+
   assert_eq!(stats(&census, root).present, 1);
   assert_eq!((stats(&census, items).present, stats(&census, items).empty), (1, 1));
   assert_eq!((stats(&census, x).present, stats(&census, x).nan), (2, 1));
@@ -157,10 +174,12 @@ fn walking_a_value_records_every_nested_value_once() {
 #[test]
 fn a_streamed_root_struct_is_recorded_like_a_walked_one() {
   let fields = vec!["a".to_owned(), "b".to_owned()];
+
   let elements = [
     [double(&[1, 1], &[1.0]), Value::Empty],
     [double(&[1, 1], &[2.0]), double(&[0, 0], &[])],
   ];
+
   let whole = Value::Struct(Struct {
     dims: Dims::row(2),
     fields: fields.clone(),
@@ -175,11 +194,13 @@ fn a_streamed_root_struct_is_recorded_like_a_walked_one() {
   let mut streamed = Census::new();
   let root = streamed.root("s");
   let (set, ids) = streamed.record_root(root, &Dims::row(2), &fields);
+
   for element in &elements {
     for (&id, value) in ids.iter().zip(element) {
       streamed.walk(id, value);
     }
   }
+
   streamed.finish();
 
   assert_eq!(set, 0);
@@ -209,6 +230,7 @@ fn finishing_twice_sets_the_same_missing_counts() {
       values: fields.iter().map(|_| Value::Empty).collect(),
     })
   };
+
   let mut census = Census::new();
   let root = census.root("s");
   census.walk(root, &one(&["a"]));
@@ -216,11 +238,14 @@ fn finishing_twice_sets_the_same_missing_counts() {
   census.walk(root, &one(&["a", "b"]));
 
   census.finish();
+
   let first = census.paths().to_vec();
   census.finish();
 
   assert_eq!(census.paths(), first);
+
   let a = census.child(root, "a");
   let b = census.child(root, "b");
+
   assert_eq!((stats(&census, a).missing, stats(&census, b).missing), (1, 1));
 }

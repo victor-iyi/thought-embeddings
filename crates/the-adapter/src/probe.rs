@@ -102,9 +102,11 @@ pub fn probe_with(path: impl AsRef<Path>, cancel: &Cancel) -> Result<Probe, Inge
 
   loop {
     cancel.check()?;
+
     let Some(variable) = file.next_variable()? else {
       break;
     };
+
     let head = variable.header().clone();
     let mut census = Census::new();
     let root = census.root(&head.name);
@@ -112,11 +114,14 @@ pub fn probe_with(path: impl AsRef<Path>, cancel: &Cancel) -> Result<Probe, Inge
     if head.class == Some(ArrayClass::Struct) {
       let mut reader = variable.into_struct_array()?;
       let (_, ids) = census.record_root(root, &head.dims, reader.fields());
+
       loop {
         cancel.check()?;
+
         let Some(element) = reader.next_element()? else {
           break;
         };
+
         for (&id, value) in ids.iter().zip(element.values()) {
           census.walk(id, value);
         }
@@ -124,6 +129,7 @@ pub fn probe_with(path: impl AsRef<Path>, cancel: &Cancel) -> Result<Probe, Inge
     } else {
       census.walk(root, &variable.read()?);
     }
+
     census.finish();
 
     variables.push(VariableProbe {

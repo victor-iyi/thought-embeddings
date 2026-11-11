@@ -125,15 +125,19 @@ type Local = (
 /// * `kind` - the kind sought.
 fn ancestor(events: &[[i64; event::WIDTH]], event: i64, kind: i64) -> Option<usize> {
   let mut current = event;
+
   // Parents precede children in THE-IR, so the walk ends within as many steps as there are events.
   for _ in 0..=events.len() {
     let row = events.get(at(current))?;
+
     if row[event::KIND] == kind {
       return Some(at(current));
     }
+
     if row[event::PARENT] == NONE {
       return None;
     }
+
     current = row[event::PARENT];
   }
 
@@ -152,26 +156,33 @@ fn ancestor(events: &[[i64; event::WIDTH]], event: i64, kind: i64) -> Option<usi
 fn epoch_runs(epochs: &RecordingEpochs<'_>, index: usize, nan: &Nan, position: usize) -> (Vec<(i64, i64)>, i64) {
   let channels = code(epochs.channels());
   let (mut runs, mut offset): (Vec<(i64, i64)>, i64) = (Vec::new(), 0);
+
   for row in epochs.segments_of(index) {
     let (start, end) = (
       row[segment::START] * channels,
       (row[segment::START] + row[segment::ROWS]) * channels,
     );
+
     for run in nan.overlapping(position, at(row[segment::PART]), start, end) {
       let (first, last) = (
         run[part_run::FIRST].max(start),
         (run[part_run::FIRST] + run[part_run::LEN]).min(end),
       );
+
       runs.push((offset + first - start, last - first));
     }
+
     offset += end - start;
   }
+
   // A run that ends where the next segment's begins is one run of the epoch.
   runs.dedup_by(|next, previous| {
     let joins = previous.0 + previous.1 == next.0;
+
     if joins {
       previous.1 += next.1;
     }
+
     joins
   });
 
@@ -201,30 +212,37 @@ fn local(
 ) -> Result<Local, ViewError> {
   let events = recording.events()?;
   let kind = unit.code();
+
   let units: Vec<usize> = (0..events.len())
     .into_par_iter()
     .filter(|&row| events[row][event::KIND] == kind)
     .collect();
+
   let mut fixations = if eyes { vec![0_i64; events.len()] } else { Vec::new() };
   let mut owned = vec![0_i64; events.len()];
+
   if eyes {
     let fixation = EventKind::Fixation.code();
+
     let owners: Vec<usize> = (0..events.len())
       .into_par_iter()
       .filter(|&row| events[row][event::KIND] == fixation)
       .filter_map(|row| ancestor(events, code(row), kind))
       .collect();
+
     for owner in owners {
       fixations[owner] += 1;
     }
   }
 
   let (mut nan_rows, mut runs) = (Vec::new(), Vec::new());
+
   if let Some(epochs) = epochs {
     let owners: Vec<Option<usize>> = (0..epochs.len())
       .into_par_iter()
       .map(|index| ancestor(events, epochs.segments_of(index)[0][segment::EVENT], kind))
       .collect();
+
     for owner in owners.into_iter().flatten() {
       owned[owner] += 1;
     }
@@ -233,6 +251,7 @@ fn local(
       .into_par_iter()
       .map(|index| epoch_runs(epochs, index, nan, position))
       .collect();
+
     for (index, (epoch_runs, elements)) in per_epoch.into_iter().enumerate() {
       let nan: i64 = epoch_runs.iter().map(|&(_, len)| len).sum();
       nan_rows.push([nan, elements]);
@@ -251,6 +270,7 @@ fn local(
       ]
     })
     .collect();
+
   let report = MaskReport {
     units: rows.len() as u64,
     fixated: eyes.then(|| rows.iter().filter(|row| row[unit::FIXATIONS] > 0).count() as u64),
@@ -298,28 +318,35 @@ fn write(
   let mut runs_out = NpyWriter::<i64>::create(dir, NAN_RUNS, &[run::WIDTH as u64])?;
   let mut reports = Vec::with_capacity(recordings.len());
   let batch = rayon::current_num_threads().max(1) * 2;
+
   for (index, chunk) in recordings.chunks(batch).enumerate() {
     let locals = chunk
       .par_iter()
       .enumerate()
       .map(|(offset, recording)| {
         let position = index * batch + offset;
+
         let epochs = recording
           .stream_index(nan.stream())
           .map(|stream| RecordingEpochs::new(recording, stream, tables, position));
+
         local(recording, epochs.as_ref(), (nan, position), unit, eyes)
       })
       .collect::<Result<Vec<Local>, _>>()?;
+
     for (offset, (mut units, nan_rows, mut runs, report)) in locals.into_iter().enumerate() {
       let position = index * batch + offset;
       let first = at(tables.ranges()[position][crate::epochs::recording::FIRST]);
+
       // Small, per recording: plain loops beat rayon's overhead here.
       for row in &mut units {
         row[unit::RECORDING] = code(position);
       }
+
       for row in &mut runs {
         row[run::EPOCH] += code(first);
       }
+
       units_out.write(units.as_flattened())?;
       nan_out.write(nan_rows.as_flattened())?;
       runs_out.write(runs.as_flattened())?;
@@ -329,10 +356,12 @@ fn write(
 
   let entries = vec![units_out.finish()?, nan_out.finish()?, runs_out.finish()?];
   let path = dir.join(REPORT);
+
   let json = serde_json::to_vec_pretty(&reports).map_err(|source| IrError::Json {
     path: path.clone(),
     source,
   })?;
+
   std::fs::write(&path, json).map_err(|source| IrError::io(&path, source))?;
 
   Ok(entries)
@@ -396,6 +425,7 @@ impl Masks {
   #[must_use]
   pub fn selected_units(&self) -> Vec<&[i64; unit::WIDTH]> {
     let units = self.units();
+
     self
       .selected
       .iter()
@@ -403,6 +433,7 @@ impl Masks {
         let position = code(position);
         let first = units.partition_point(|row| row[unit::RECORDING] < position);
         let end = units.partition_point(|row| row[unit::RECORDING] <= position);
+
         &units[first..end]
       })
       .collect()
@@ -449,12 +480,14 @@ impl Masks {
   /// [`ViewError::Ir`] naming the first broken invariant, [`ViewError::Store`] if a table has the wrong dtype.
   fn check(&self, dir: &Path, tables: &Tables) -> Result<(), ViewError> {
     let invalid = |reason: String| ViewError::Ir(IrError::invalid(dir, reason));
+
     for (table, width) in [
       (&self.units, unit::WIDTH),
       (&self.nan, nan::WIDTH),
       (&self.runs, run::WIDTH),
     ] {
       table.as_slice::<i64>()?;
+
       if table.shape().len() != 2 || table.shape()[1] != width as u64 {
         return Err(invalid(format!(
           "a table of shape {:?}, expected width {width}",
@@ -462,7 +495,9 @@ impl Masks {
         )));
       }
     }
+
     let recordings = tables.ranges().len();
+
     if self.reports.len() != recordings || self.nan().len() != tables.epochs().len() {
       return Err(invalid(format!(
         "{} reports and {} NaN rows for {recordings} recordings and {} epochs",
@@ -471,30 +506,40 @@ impl Masks {
         tables.epochs().len()
       )));
     }
+
     let units = self.units();
+
     let ordered = units
       .par_windows(2)
       .all(|pair| (pair[0][unit::RECORDING], pair[0][unit::EVENT]) < (pair[1][unit::RECORDING], pair[1][unit::EVENT]));
+
     let named = units.par_iter().all(|row| at(row[unit::RECORDING]) < recordings);
+
     let counts = self
       .nan()
       .par_iter()
       .all(|row| (0..=row[nan::ELEMENTS]).contains(&row[nan::NAN]));
+
     let runs: &[[i64; run::WIDTH]] = self.runs.as_slice::<i64>().map_or(&[], |values| values.as_chunks().0);
+
     let sorted = runs.par_windows(2).all(|pair| {
       (pair[0][run::EPOCH], pair[0][run::FIRST] + pair[0][run::LEN]) <= (pair[1][run::EPOCH], pair[1][run::FIRST])
     });
+
     let inside = runs.par_iter().all(|row| {
       self.nan().get(at(row[run::EPOCH])).is_some_and(|counts| {
         row[run::FIRST] >= 0 && row[run::LEN] > 0 && row[run::FIRST] + row[run::LEN] <= counts[nan::ELEMENTS]
       })
     });
+
     // Each epoch's runs sum to its NaN count, and each recording's units to its report's.
     let summed = runs
       .par_chunk_by(|a, b| a[run::EPOCH] == b[run::EPOCH])
       .all(|epoch| self.nan()[at(epoch[0][run::EPOCH])][nan::NAN] == epoch.iter().map(|r| r[run::LEN]).sum::<i64>());
+
     let flagged = runs.chunk_by(|a, b| a[run::EPOCH] == b[run::EPOCH]).count();
     let summed = summed && flagged == self.nan().par_iter().filter(|row| row[nan::NAN] > 0).count();
+
     let counted = units
       .chunk_by(|a, b| a[unit::RECORDING] == b[unit::RECORDING])
       .all(|rows| {
@@ -503,6 +548,7 @@ impl Masks {
           .get(at(rows[0][unit::RECORDING]))
           .is_some_and(|r| r.units == rows.len() as u64)
       });
+
     if !(ordered && named && counts && sorted && inside && summed && counted) {
       return Err(invalid(format!(
         "units ordered {ordered}, naming recordings {named}, NaN counts {counts}, runs sorted {sorted}, \
@@ -552,16 +598,21 @@ impl View<'_> {
     let index = self.dataset().index();
     // Fixated counts fixation events, so it exists where they do, whatever produced them.
     let fixation = EventKind::Fixation.name();
+
     let eyes = index
       .recordings
       .iter()
       .any(|entry| entry.events.get(fixation).is_some_and(|&count| count > 0));
+
     let nan = self.nan(&epochs.spec().stream)?;
+
     let recipe = Recipe::new("view.masks", producer!("the-view/masks", MASKS_VERSION))
       .input(epochs.key())
       .input(nan.key())
       .params(&(unit, eyes))?;
+
     let tables = epochs.tables();
+
     let (artifact, outcome) = self
       .store()
       .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
@@ -569,12 +620,14 @@ impl View<'_> {
         (0..index.recordings.len())
           .into_par_iter()
           .try_for_each(|position| tables.check_recording(dir, position))?;
+
         write(&self.every_recording()?, tables, &nan, unit, eyes, dir).map_err(Into::into)
       })?;
 
     let path = artifact.dir.join(REPORT);
     let text = std::fs::read(&path).map_err(|source| IrError::io(&path, source))?;
     let reports = serde_json::from_slice(&text).map_err(|source| IrError::Json { path, source })?;
+
     let masks = Masks {
       unit,
       key: artifact.key(),
@@ -586,6 +639,7 @@ impl View<'_> {
       reports,
       selected: self.selected().to_vec(),
     };
+
     masks.check(&artifact.dir, tables)?;
 
     Ok(masks)

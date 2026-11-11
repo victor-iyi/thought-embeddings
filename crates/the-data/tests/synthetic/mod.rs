@@ -23,7 +23,9 @@ impl Noise {
           .0
           .wrapping_mul(6_364_136_223_846_793_005)
           .wrapping_add(1_442_695_040_888_963_407);
+
         let bits = u32::try_from(self.0 >> 41).unwrap();
+
         f32::from_bits(0x3f80_0000 | bits)
       })
       .collect()
@@ -32,9 +34,11 @@ impl Noise {
   /// Eye-tracking rows (time, x, y, pupil) whose time column steps by 2 ms, as a 500 Hz tracker's does.
   pub fn et(&mut self, rows: usize) -> Vec<f32> {
     let mut data = self.rows(rows, 4);
+
     for (t, sample) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
       sample[0] = 1000.0 + 2.0 * f32::from(u16::try_from(t).unwrap());
     }
+
     data
   }
 }
@@ -58,6 +62,7 @@ pub fn text(s: &str) -> Value {
 
 pub fn cell(items: Vec<Value>) -> Value {
   let n = u32::try_from(items.len()).unwrap();
+
   Value::Cell(Cell {
     dims: [1, n].into(),
     items,
@@ -70,6 +75,7 @@ pub fn rows_of(buffer: &[f32], from: usize, to: usize) -> Vec<f32> {
 
 pub fn structure(fields: &[&str], elements: Vec<Vec<Value>>) -> Value {
   let n = u32::try_from(elements.len()).unwrap();
+
   Value::Struct(Struct {
     dims: [1, n].into(),
     fields: fields.iter().map(|&f| f.to_owned()).collect(),
@@ -115,6 +121,7 @@ pub fn corpus_value_seeded(seed: u64) -> Value {
   // Sentence 1: a prefix slice (its buffer's last 2 rows, then 3 of its own) and an own segment.
   let mut prefix = rows_of(&buffers[1], 8, 10);
   prefix.extend(noise.rows(3, EEG_CHANNELS));
+
   let s1_words = structure(
     &WORD,
     vec![
@@ -197,8 +204,10 @@ pub fn write_corpus_file(dir: &Path, name: &str, value: &Value) -> std::path::Pa
     compress: true,
     small_elements: true,
   };
+
   let path = dir.join(name);
   fs::write(&path, write_mat(&[("sentenceData", value)], options).unwrap()).unwrap();
+
   path
 }
 
@@ -213,6 +222,7 @@ pub fn as_zuco2(value: &Value) -> Value {
       f64::from(v)
     }
   };
+
   match value {
     Value::Numeric(Numeric {
       dims,
@@ -252,7 +262,9 @@ pub fn write_corpus_file_v73(dir: &Path, name: &str, value: &Value, shuffle: boo
     shuffle,
     ..the_adapter::mat73::testing::WriteOptions::default()
   };
+
   let path = dir.join(name);
   fs::write(&path, write_mat73(&[("sentenceData", value)], options).unwrap()).unwrap();
+
   path
 }

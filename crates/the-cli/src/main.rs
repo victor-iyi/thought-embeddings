@@ -196,12 +196,15 @@ impl Drop for ReleaseTelemetry {
 /// An error naming the handler if one is already installed in this process or the OS refuses it.
 fn install_interrupt(cancel: &Cancel) -> Result<()> {
   let cancel = cancel.clone();
+
   ctrlc::set_handler(move || {
     if cancel.is_cancelled() {
       drop(release_telemetry());
       std::process::exit(i32::from(INTERRUPTED));
     }
+
     cancel.cancel();
+
     // The crate root's own target is the bare `the`, which no `the::` verbosity directive matches; name a module.
     tracing::warn!(
       target: "the::interrupt",
@@ -222,6 +225,7 @@ fn install_interrupt(cancel: &Cancel) -> Result<()> {
 /// An error if a report hook is already installed in this process.
 fn install_error_report(color: ColorArg) -> Result<()> {
   let colored = telemetry::Color::from(color).resolve(std::io::stderr().is_terminal());
+
   HookBuilder::default()
     .theme(if colored { Theme::dark() } else { Theme::new() })
     .display_env_section(false)
@@ -245,6 +249,7 @@ fn open_store(cli: &Cli) -> Result<Store> {
     Some(root) => root.clone(),
     None => the::store::default_root()?,
   };
+
   let store = Store::open(root)?;
 
   Ok(match &cli.remote {
@@ -266,6 +271,7 @@ fn not_built(status: &CrateStatus, command: &str) -> ExitCode {
     status.name,
     status.summary
   );
+
   ExitCode::from(NOT_BUILT)
 }
 
@@ -292,6 +298,7 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
         cli.remote.is_some() || !matches!(action, store_cmd::Action::Push),
         "`the store push` needs a remote tier: pass --remote DIR or set THE_STORE_REMOTE"
       );
+
       store_cmd::run(&open_store(cli)?, action, cli.json)?
     }
     Command::Datasets(args) => datasets_cmd::run(&open_store(cli)?, args, cli.json)?,
@@ -320,10 +327,13 @@ fn main() -> Result<ExitCode> {
 
   // Before anything reads a `THE_*` variable; the shell's values win over the file's.
   the::dotenv::load()?;
+
   let mut cli = Cli::parse();
+
   if cli.remote.is_none() {
     cli.remote = the::store::env_var(REMOTE_ENV).map(PathBuf::from);
   }
+
   install_error_report(cli.color)?;
   anstream::ColorChoice::from(cli.color).write_global();
 
@@ -335,7 +345,9 @@ fn main() -> Result<ExitCode> {
     chrome: cli.trace_chrome.clone(),
     ..telemetry::Options::default()
   })?;
+
   *TELEMETRY.lock().unwrap_or_else(PoisonError::into_inner) = Some(guard);
+
   let _release = ReleaseTelemetry;
   let cancel = Cancel::default();
   install_interrupt(&cancel)?;
@@ -379,16 +391,19 @@ mod tests {
     assert_eq!(cli.color, ColorArg::Never);
     assert_eq!(cli.log_json, Some(PathBuf::from("run.jsonl")));
     assert_eq!(cli.trace_chrome, Some(PathBuf::from("trace.json")));
+
     Ok(())
   }
 
   #[test]
   fn the_telemetry_guard_is_released_once() {
     *TELEMETRY.lock().unwrap_or_else(PoisonError::into_inner) = Some(telemetry::Guard::default());
+
     assert!(
       release_telemetry().is_some(),
       "the interrupt handler can take the guard"
     );
+
     assert!(release_telemetry().is_none(), "and nothing is dropped twice");
   }
 

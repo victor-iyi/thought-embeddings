@@ -121,6 +121,7 @@ pub fn anchor(path: &Path) {
 pub fn workspace_res() -> Result<Option<PathBuf>, StoreError> {
   let cwd = env::current_dir().map_err(io("."))?;
   let exe = env::current_exe().ok();
+
   let workspace = find_workspace(&cwd)
     .or_else(|| exe.as_deref().and_then(find_workspace))
     .or_else(|| ANCHOR.get().and_then(|path| find_workspace(path)));
@@ -154,11 +155,13 @@ mod tests {
     let marker = workspace.path().join(WORKSPACE_MARKER);
     std::fs::create_dir_all(marker.parent().ok_or("marker has a parent")?)?;
     std::fs::write(&marker, "")?;
+
     let nested = workspace.path().join("crates").join("the-cli").join("src");
     std::fs::create_dir_all(&nested)?;
 
     assert_eq!(find_workspace(workspace.path()), Some(workspace.path()));
     assert_eq!(find_workspace(&nested), Some(workspace.path()));
+
     Ok(())
   }
 
@@ -167,6 +170,7 @@ mod tests {
   fn a_directory_outside_any_workspace_finds_none() -> TestResult {
     let outside = tempfile::tempdir()?;
     assert_eq!(find_workspace(outside.path()), None);
+
     Ok(())
   }
 
@@ -177,26 +181,31 @@ mod tests {
   #[test]
   fn an_absolute_store_variable_wins_and_a_relative_or_empty_one_does_not() -> TestResult {
     let absolute = std::env::temp_dir().join("the-store-explicit");
+
     assert_eq!(
       choose_root(Some(absolute.clone().into()), unreachable_workspace)?,
       absolute
     );
+
     assert!(matches!(
       choose_root(Some("relative/store".into()), unreachable_workspace),
       Err(StoreError::RelativeStoreEnv(path)) if path == Path::new("relative/store")
     ));
+
     Ok(())
   }
 
   #[test]
   fn without_a_workspace_there_is_no_default_root_rather_than_a_store_outside_res() {
     assert!(matches!(choose_root(None, || Ok(None)), Err(StoreError::NoDefaultRoot)));
+
     let failing = || {
       Err(StoreError::Io {
         path: ".".into(),
         source: std::io::ErrorKind::NotFound.into(),
       })
     };
+
     assert!(matches!(choose_root(None, failing), Err(StoreError::Io { .. })));
   }
 
@@ -205,9 +214,11 @@ mod tests {
   fn the_workspace_running_these_tests_is_found() -> TestResult {
     let res = workspace_res()?.ok_or("no workspace found from the crate directory")?;
     assert!(res.ends_with(RES_DIR));
+
     let root = res.parent().ok_or("res has a parent")?;
     assert!(root.join(WORKSPACE_MARKER).is_file());
     assert_eq!(find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))), Some(root));
+
     Ok(())
   }
 }

@@ -504,6 +504,7 @@ impl RecordingWriter {
   pub fn append_span(&mut self, stream: StreamId, samples: &[f32], start_ns: Option<i64>) -> Result<SpanId, IrError> {
     let dir = self.dir.clone();
     let writer = self.stream_mut(stream)?;
+
     if samples.is_empty() || !samples.len().is_multiple_of(writer.channels) {
       return Err(IrError::invalid(
         &dir,
@@ -519,24 +520,29 @@ impl RecordingWriter {
       Some((part, _)) => (*part, writer.meta.parts[*part]),
       None => (writer.meta.parts.len(), 0),
     };
+
     if !follows(writer.last, part, start) {
       return Err(IrError::invalid(
         &dir,
         format!("appending to part {part} after a span of a later part would break the (part, row) order"),
       ));
     }
+
     if writer.open.is_none() {
       let npy = NpyWriter::create(
         &dir,
         &layout::part_path(&writer.meta.name, part),
         &[writer.channels as u64],
       )?;
+
       writer.open = Some((part, npy));
       writer.meta.parts.push(0);
     }
+
     let Some((_, npy)) = writer.open.as_mut() else {
       unreachable!("the written part was opened above")
     };
+
     npy.write(samples)?;
 
     let rows = (samples.len() / writer.channels) as u64;
@@ -597,6 +603,7 @@ impl RecordingWriter {
     let writer = self.stream_mut(stream)?;
     let npy = Npy::open(source)?;
     let channels = writer.channels as u64;
+
     let rows = match npy.shape() {
       &[rows, width] if npy.dtype() == Dtype::F32 && width == channels => rows,
       shape => {
@@ -610,20 +617,25 @@ impl RecordingWriter {
         ));
       }
     };
+
     drop(npy);
 
     let part = writer.meta.parts.len();
     let relative = layout::part_path(&writer.meta.name, part);
     let target = dir.join(&relative);
+
     if let Some(parent) = target.parent() {
       fs::create_dir_all(parent).map_err(|source| IrError::io(parent, source))?;
     }
+
     let bytes = fs::copy(source, &target).map_err(|error| IrError::io(&target, error))?;
+
     if let Some(entry) = entry
       && entry.bytes != bytes
     {
       // Best effort: a stray file in a staging directory is discarded with it, and the next adoption overwrites it.
       let _ = fs::remove_file(&target);
+
       return Err(IrError::invalid(
         &dir,
         format!("{} has {bytes} bytes, its entry says {}", source.display(), entry.bytes),
@@ -631,6 +643,7 @@ impl RecordingWriter {
     }
 
     writer.meta.parts.push(rows);
+
     if let Some(entry) = entry {
       self.adopted.push(FileEntry {
         path: relative,
@@ -699,18 +712,21 @@ impl RecordingWriter {
     let dir = self.dir.clone();
     let writer = self.stream_mut(stream)?;
     let written = writer.open.as_ref().map(|(open, _)| *open);
+
     let Some(&size) = writer.meta.parts.get(part.0) else {
       return Err(IrError::invalid(
         &dir,
         format!("no part {} in stream {}", part.0, stream.0),
       ));
     };
+
     if written == Some(part.0) {
       return Err(IrError::invalid(
         &dir,
         "spans of the written part come from append_span",
       ));
     }
+
     if rows == 0 || !follows(writer.last, part.0, start) || start.checked_add(rows).is_none_or(|last| last > size) {
       return Err(IrError::invalid(
         &dir,
@@ -846,15 +862,18 @@ impl RecordingWriter {
         format!("parent event {} is not written yet", parent.0),
       ));
     }
+
     let parent = event
       .parent
       .and_then(|p| EventKind::from_code(self.events[p.0][event::KIND]));
+
     if !parent_fits(event.kind, parent) {
       return Err(IrError::invalid(
         &self.dir,
         format!("a {} event cannot sit under {parent:?}", event.kind.name()),
       ));
     }
+
     if let Some(word) = event.word
       && self.texts.get(word).is_some_and(|(level, _)| level != Level::Word)
     {
@@ -863,6 +882,7 @@ impl RecordingWriter {
         format!("word {:016x} is not a word-level text", word.0),
       ));
     }
+
     for id in [event.text, event.word].into_iter().flatten() {
       if !self.texts.contains(id) {
         return Err(IrError::invalid(
@@ -880,9 +900,11 @@ impl RecordingWriter {
       event.timing.code(),
       event.role.code(),
     ]);
+
     self
       .event_texts
       .push([event.text.map_or(NO_TEXT, |t| t.0), event.word.map_or(NO_TEXT, |w| w.0)]);
+
     self.values.extend(std::iter::repeat_n(f32::NAN, self.features.len()));
 
     Ok(EventId(self.events.len() - 1))
@@ -939,9 +961,11 @@ impl RecordingWriter {
     if event.0 >= self.events.len() {
       return Err(IrError::invalid(&self.dir, format!("no event {}", event.0)));
     }
+
     let rows = self
       .span_rows(stream, span)
       .ok_or_else(|| IrError::invalid(&self.dir, format!("no span {} in stream {}", span.0, stream.0)))?;
+
     if duration == 0 || onset.checked_add(duration).is_none_or(|end| end > rows) {
       return Err(IrError::invalid(
         &self.dir,
@@ -1005,10 +1029,12 @@ impl RecordingWriter {
       .features
       .get(feature)
       .ok_or_else(|| IrError::invalid(&self.dir, format!("no feature {feature}")))?;
+
     let row = self
       .events
       .get(event.0)
       .ok_or_else(|| IrError::invalid(&self.dir, format!("no event {}", event.0)))?;
+
     if row[event::KIND] != spec.event.code() {
       return Err(IrError::invalid(
         &self.dir,
@@ -1062,6 +1088,7 @@ impl RecordingWriter {
   pub fn finish(self) -> Result<(RecordingMeta, Vec<FileEntry>), IrError> {
     let mut entries = self.adopted;
     let mut streams = Vec::new();
+
     for writer in self.streams {
       if writer.spans.is_empty() {
         return Err(IrError::invalid(
@@ -1069,15 +1096,18 @@ impl RecordingWriter {
           format!("stream {} has no spans", writer.meta.name),
         ));
       }
+
       if let Some((_, npy)) = writer.open {
         entries.push(npy.finish()?);
       }
+
       entries.push(NpyWriter::write_array(
         &self.dir,
         &layout::spans_path(&writer.meta.name),
         &[writer.spans.len() as u64, span::WIDTH as u64],
         writer.spans.as_flattened(),
       )?);
+
       streams.push(writer.meta);
     }
 
@@ -1087,18 +1117,21 @@ impl RecordingWriter {
       &[self.events.len() as u64, event::WIDTH as u64],
       self.events.as_flattened(),
     )?);
+
     entries.push(NpyWriter::write_array(
       &self.dir,
       EVENT_TEXTS,
       &[self.event_texts.len() as u64, event_text::WIDTH as u64],
       self.event_texts.as_flattened(),
     )?);
+
     entries.push(NpyWriter::write_array(
       &self.dir,
       EXTENTS,
       &[self.extents.len() as u64, extent::WIDTH as u64],
       self.extents.as_flattened(),
     )?);
+
     if !self.features.is_empty() {
       entries.push(NpyWriter::write_array(
         &self.dir,
@@ -1107,9 +1140,11 @@ impl RecordingWriter {
         &self.values,
       )?);
     }
+
     entries.extend(self.texts.write(&self.dir)?);
 
     let counts = RecordingCounts::of(&self.events, self.extents.len(), &self.texts);
+
     let meta = RecordingMeta {
       ir_version: IR_VERSION,
       id: self.id,
@@ -1119,11 +1154,14 @@ impl RecordingWriter {
       counts,
       provenance: self.provenance,
     };
+
     let path = self.dir.join(RECORDING_JSON);
+
     let mut text = serde_json::to_vec_pretty(&meta).map_err(|source| IrError::Json {
       path: path.clone(),
       source,
     })?;
+
     text.push(b'\n');
     fs::write(&path, text).map_err(|source| IrError::io(&path, source))?;
 
@@ -1143,16 +1181,20 @@ impl RecordingCounts {
     // Counted by code into fixed slots (the last for unknown kinds), then named once per non-empty slot: the same
     // maps as counting by name, without a String and a string-keyed search per row.
     let mut by_kind = [0_u64; EventKind::ALL.len() + 1];
+
     for row in events {
       let slot = EventKind::from_code(row[event::KIND]).map_or(EventKind::ALL.len(), |kind| usize::from(kind as u8));
       by_kind[slot] += 1;
     }
+
     let mut by_level = [0_u64; Level::ALL.len()];
+
     for (_, level, _) in texts.iter() {
       by_level[usize::from(level.code())] += 1;
     }
 
     let names = EventKind::ALL.iter().map(|kind| kind.name()).chain(["unknown"]);
+
     Self {
       events: named(names.zip(by_kind)),
       extents: extents as u64,
@@ -1206,9 +1248,11 @@ fn check_stream(dir: &Path, name: &str, taken: bool, rate_hz: f64, channels: usi
       format!("stream name {name:?} is repeated or not [a-z0-9_]+"),
     ));
   }
+
   if !(rate_hz.is_finite() && rate_hz > 0.0) {
     return Err(IrError::invalid(dir, format!("stream {name} has rate {rate_hz} Hz")));
   }
+
   if channels == 0 {
     return Err(IrError::invalid(dir, format!("stream {name} has no channels")));
   }
@@ -1228,6 +1272,7 @@ fn check_stream(dir: &Path, name: &str, taken: bool, rate_hz: f64, channels: usi
 /// [`IrError::Invalid`] at `dir` for the first stream [`check_stream`] refuses.
 fn check_stream_descriptions(dir: &Path, streams: &[StreamMeta]) -> Result<(), IrError> {
   let mut names = BTreeSet::new();
+
   for stream in streams {
     let taken = !names.insert(stream.name.as_str());
     check_stream(dir, &stream.name, taken, stream.rate_hz, stream.montage.channels.len())?;
@@ -1248,6 +1293,7 @@ fn check_stream_descriptions(dir: &Path, streams: &[StreamMeta]) -> Result<(), I
 /// [`IrError::Invalid`] at `dir` for the first name that is empty or repeated.
 fn check_features(dir: &Path, features: &[FeatureSpec]) -> Result<(), IrError> {
   let mut seen = BTreeSet::new();
+
   for feature in features {
     if feature.name.is_empty() || !seen.insert(feature.name.as_str()) {
       return Err(IrError::invalid(
@@ -1298,12 +1344,14 @@ fn follows(last: Option<(usize, u64)>, part: usize, start: u64) -> bool {
 /// * `start_ns` - the span's first sample in nanoseconds from the recording's start, or `None` when unknown.
 fn push_span(writer: &mut StreamWriter, part: usize, start: u64, rows: u64, start_ns: Option<i64>) -> SpanId {
   writer.last = Some((part, start + rows));
+
   writer.spans.push([
     to_i64(part as u64),
     to_i64(start),
     to_i64(rows),
     start_ns.unwrap_or(NONE),
   ]);
+
   writer.meta.rows += rows;
   writer.meta.spans += 1;
 
@@ -1445,6 +1493,7 @@ impl Recording {
     let path = dir.join(RECORDING_JSON);
     let text = fs::read(&path).map_err(|source| IrError::io(&path, source))?;
     let meta: RecordingMeta = serde_json::from_slice(&text).map_err(|source| IrError::Json { path, source })?;
+
     if meta.ir_version != IR_VERSION {
       return Err(IrError::Version {
         at: dir.to_path_buf(),
@@ -1460,6 +1509,7 @@ impl Recording {
 
     let open = |relative: &str| Npy::open(dir.join(relative)).map_err(IrError::from);
     let mut streams = Vec::with_capacity(meta.streams.len());
+
     for stream in &meta.streams {
       streams.push(Stream {
         meta: stream.clone(),
@@ -1469,6 +1519,7 @@ impl Recording {
         spans: open(&layout::spans_path(&stream.name))?,
       });
     }
+
     let features = if meta.features.is_empty() {
       None
     } else {
@@ -1485,6 +1536,7 @@ impl Recording {
       texts: TextTable::read(dir)?,
       meta,
     };
+
     recording.check()?;
 
     Ok(recording)
@@ -1498,6 +1550,7 @@ impl Recording {
   fn check(&self) -> Result<(), IrError> {
     self.check_streams()?;
     self.check_events()?;
+
     self.check_extents_and_counts()
   }
 
@@ -1510,9 +1563,11 @@ impl Recording {
   /// description; [`IrError::Store`] if a spans table is not i64.
   fn check_streams(&self) -> Result<(), IrError> {
     let invalid = |reason: String| IrError::invalid(&self.dir, reason);
+
     for (index, stream) in self.streams.iter().enumerate() {
       let name = &stream.meta.name;
       let channels = stream.meta.montage.channels.len() as u64;
+
       for (part, (npy, &rows)) in stream.parts.iter().zip(&stream.meta.parts).enumerate() {
         if npy.dtype() != Dtype::F32 || npy.shape() != [rows, channels] {
           return Err(invalid(format!(
@@ -1526,25 +1581,32 @@ impl Recording {
       // Checked arithmetic throughout: a tampered table must be refused, not overflow.
       let (mut part, mut end, mut covered) = (0_i64, 0_i64, Some(0_i64));
       let spans = self.spans(index)?;
+
       for row in spans {
         let [p, start, rows, _] = *row;
+
         let size = usize::try_from(p)
           .ok()
           .and_then(|p| stream.meta.parts.get(p))
           .and_then(|&size| i64::try_from(size).ok());
+
         let stop = start.checked_add(rows);
         let ordered = p > part || (p == part && start >= end);
+
         let (Some(size), Some(stop)) = (size, stop) else {
           return Err(invalid(format!("stream {name} has a span {row:?} out of bounds")));
         };
+
         if rows <= 0 || start < 0 || stop > size || !ordered {
           return Err(invalid(format!(
             "stream {name} has a span {row:?} out of order or out of bounds"
           )));
         }
+
         (part, end) = (p, stop);
         covered = covered.and_then(|covered| covered.checked_add(rows));
       }
+
       if covered.and_then(|covered| u64::try_from(covered).ok()) != Some(stream.meta.rows)
         || spans.len() as u64 != stream.meta.spans
       {
@@ -1566,6 +1628,7 @@ impl Recording {
     let invalid = |reason: String| IrError::invalid(&self.dir, reason);
     let events = self.events()?;
     let texts = self.event_texts()?;
+
     if texts.len() != events.len() {
       return Err(invalid(format!(
         "{} events but {} event text rows",
@@ -1573,6 +1636,7 @@ impl Recording {
         texts.len()
       )));
     }
+
     for (row, (event, ids)) in events.iter().zip(texts).enumerate() {
       if Timing::from_code(event[event::TIMING]).is_none() || Role::from_code(event[event::ROLE]).is_none() {
         return Err(invalid(format!(
@@ -1581,17 +1645,23 @@ impl Recording {
           event[event::ROLE]
         )));
       }
+
       if EventKind::from_code(event[event::KIND]).is_none() {
         return Err(invalid(format!("event {row} has kind {}", event[event::KIND])));
       }
+
       let parent = event[event::PARENT];
+
       if parent != NONE && !(0..to_i64(row as u64)).contains(&parent) {
         return Err(invalid(format!("event {row} has parent {parent}, not an earlier row")));
       }
+
       let kind = EventKind::from_code(event[event::KIND]);
+
       let enclosing = usize::try_from(parent)
         .ok()
         .and_then(|p| EventKind::from_code(events[p][event::KIND]));
+
       if let Some(kind) = kind
         && !parent_fits(kind, enclosing)
       {
@@ -1600,6 +1670,7 @@ impl Recording {
           kind.name()
         )));
       }
+
       if ids[event_text::WORD] != NO_TEXT
         && self
           .texts
@@ -1610,6 +1681,7 @@ impl Recording {
           "event {row} names a word that is not a word-level text"
         )));
       }
+
       for &id in ids {
         if id != NO_TEXT && !self.texts.contains(ContentId(id)) {
           return Err(invalid(format!(
@@ -1632,18 +1704,23 @@ impl Recording {
   fn check_extents_and_counts(&self) -> Result<(), IrError> {
     let invalid = |reason: String| IrError::invalid(&self.dir, reason);
     let events = self.events()?;
+
     // Viewed once per stream rather than once per extent row; check_streams has already viewed each, so none fails.
     let spans = (0..self.streams.len())
       .map(|stream| self.spans(stream))
       .collect::<Result<Vec<_>, _>>()?;
+
     for row in self.extents()? {
       let [event, stream, span, onset, duration] = *row;
+
       let span_rows = usize::try_from(stream)
         .ok()
         .and_then(|stream| spans.get(stream))
         .and_then(|spans| usize::try_from(span).ok().and_then(|span| spans.get(span)))
         .map(|row| row[span::ROWS]);
+
       let fits = span_rows.is_some_and(|rows| fits_in(onset, duration, rows));
+
       if !(0..to_i64(events.len() as u64)).contains(&event) || !fits {
         return Err(invalid(format!("extent {row:?} names no event or leaves its span")));
       }
@@ -1657,6 +1734,7 @@ impl Recording {
 
     // The description's counts are what the tables hold, so a summary read from recording.json alone is true.
     let counted = RecordingCounts::of(events, self.extents()?.len(), &self.texts);
+
     if counted != self.meta.counts {
       return Err(invalid(format!(
         "recording.json counts {:?}, the tables {counted:?}",
@@ -1991,6 +2069,7 @@ impl Recording {
     let span_index = usize::try_from(extent[extent::SPAN]).map_err(|_| invalid())?;
     let span = *self.spans(stream)?.get(span_index).ok_or_else(invalid)?;
     let (onset, duration) = (extent[extent::ONSET], extent[extent::DURATION]);
+
     // Without this, an extent past its span would read the next span's samples from the same part.
     if !fits_in(onset, duration, span[span::ROWS]) {
       return Err(invalid());
@@ -2015,6 +2094,7 @@ impl Recording {
   fn slice(&self, stream: usize, span: &[i64; span::WIDTH], onset: i64, rows: i64) -> Result<&[f32], IrError> {
     let invalid = || IrError::invalid(&self.dir, format!("rows {onset}+{rows} of span {span:?}"));
     let part = usize::try_from(span[span::PART]).map_err(|_| invalid())?;
+
     let channels = self
       .streams
       .get(stream)
@@ -2023,11 +2103,14 @@ impl Recording {
       .montage
       .channels
       .len();
+
     let first = span[span::START]
       .checked_add(onset)
       .and_then(|first| usize::try_from(first).ok())
       .ok_or_else(invalid)?;
+
     let rows = usize::try_from(rows).map_err(|_| invalid())?;
+
     let range = first
       .checked_add(rows)
       .and_then(|end| Some(first.checked_mul(channels)?..end.checked_mul(channels)?))
@@ -2067,6 +2150,7 @@ mod tests {
       (Trial, None),
       (Trial, Some(Trial)),
     ];
+
     for kind in EventKind::ALL {
       for parent in std::iter::once(None).chain(EventKind::ALL.map(Some)) {
         assert_eq!(
@@ -2081,6 +2165,7 @@ mod tests {
   #[test]
   fn counts_by_slot_equal_counting_by_name_row_by_row() -> Result<(), IrError> {
     let mut texts = TextTable::new();
+
     for (level, text) in [
       (Level::Sentence, "One two."),
       (Level::Sentence, "Three."),
@@ -2090,6 +2175,7 @@ mod tests {
     ] {
       texts.insert(level, text)?;
     }
+
     let mut events: Vec<[i64; event::WIDTH]> = [0, 1, 1, 2, 2, 2, 3, 4, 4, -1, 5, 99, i64::MIN, 0]
       .into_iter()
       .map(|kind| [kind, NONE, NONE, 0, 0, 0])
@@ -2101,33 +2187,43 @@ mod tests {
         extents: extents as u64,
         ..RecordingCounts::default()
       };
+
       for row in events {
         let name = EventKind::from_code(row[event::KIND]).map_or("unknown", EventKind::name);
         *counts.events.entry(name.to_owned()).or_default() += 1;
       }
+
       for (_, level, _) in texts.iter() {
         *counts.texts.entry(level.name().to_owned()).or_default() += 1;
       }
+
       counts
     };
+
     for extents in [0, 7] {
       let counted = RecordingCounts::of(&events, extents, &texts);
       assert_eq!(counted, reference(&events, extents, &texts));
       assert_eq!(counted.events["unknown"], 4);
+
       assert_eq!(
         serde_json::to_string(&counted).ok(),
         serde_json::to_string(&reference(&events, extents, &texts)).ok()
       );
     }
+
     events.retain(|row| row[event::KIND] == 2);
+
     let only = RecordingCounts::of(&events, 0, &TextTable::new());
     assert_eq!(only, reference(&events, 0, &TextTable::new()));
+
     assert_eq!(
       only.events.keys().collect::<Vec<_>>(),
       ["fixation"],
       "empty kinds are absent"
     );
+
     assert!(only.texts.is_empty());
+
     Ok(())
   }
 
@@ -2155,6 +2251,7 @@ mod tests {
     for name in ["eeg", "meg_2", "_", "0"] {
       assert!(is_safe_name(name), "{name:?}");
     }
+
     for name in ["", "EEG", "e-g", "e/g", "..", "é"] {
       assert!(!is_safe_name(name), "{name:?}");
     }
@@ -2165,6 +2262,7 @@ mod tests {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("gone");
     fs::create_dir(&dir)?;
+
     let id = RecordingId {
       dataset: "d".to_owned(),
       subject: "s".to_owned(),
@@ -2173,6 +2271,7 @@ mod tests {
       run: None,
       aggregate: false,
     };
+
     let provenance = Provenance {
       adapter: "a".to_owned(),
       adapter_version: 1,
@@ -2180,11 +2279,14 @@ mod tests {
       omissions: vec![],
       notes: vec![],
     };
+
     let writer = RecordingWriter::create(&dir, id, SignalForm::Continuous, provenance, vec![])?;
     // Writers create missing folders, so put a file where the directory was.
     fs::remove_dir(&dir)?;
     fs::write(&dir, b"")?;
+
     assert!(matches!(writer.finish(), Err(IrError::Store(_) | IrError::Io { .. })));
+
     Ok(())
   }
 }

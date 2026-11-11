@@ -305,13 +305,16 @@ pub fn channels_from_csv(csv: &str, kind: ChannelKind, unit: Unit) -> Result<Vec
   let malformed = |reason: String| IrError::invalid(CHANNEL_TABLE, reason);
 
   let mut lines = csv.lines().filter(|line| !line.trim().is_empty());
+
   if lines.next() != Some(CHANNEL_TABLE_HEADER) {
     return Err(malformed(format!("the header is not `{CHANNEL_TABLE_HEADER}`")));
   }
 
   let mut channels = Vec::new();
+
   for (index, line) in lines.enumerate() {
     let mut cells = line.split(',').map(str::trim);
+
     // Four cells and nothing after them; the count is only taken to report a malformed row.
     let (Some(label), Some(x), Some(y), Some(z), None) =
       (cells.next(), cells.next(), cells.next(), cells.next(), cells.next())
@@ -321,12 +324,15 @@ pub fn channels_from_csv(csv: &str, kind: ChannelKind, unit: Unit) -> Result<Vec
         line.split(',').count()
       )));
     };
+
     let mut position = [0.0; 3];
+
     for (slot, text) in position.iter_mut().zip([x, y, z]) {
       *slot = text
         .parse::<f64>()
         .map_err(|error| malformed(format!("channel {label}: {text:?}: {error}")))?;
     }
+
     channels.push(Channel {
       name: label.to_owned(),
       kind,
@@ -369,20 +375,24 @@ mod tests {
         channel(ChannelKind::Eog, None),
       ],
     };
+
     assert!(montage.positions_complete(), "a non-neural channel needs no position");
     assert_eq!(montage.neural_channels(), 1);
 
     montage
       .channels
       .push(channel(ChannelKind::Eeg, Some([f64::NAN, 0.0, 0.0])));
+
     assert!(!montage.positions_complete());
 
     montage.channels.pop();
     montage.provenance = Some(PositionsProvenance::Inferred);
+
     assert!(!montage.positions_complete(), "an inferred mapping never counts");
 
     montage.provenance = Some(PositionsProvenance::Template);
     montage.frame = None;
+
     assert!(!montage.positions_complete(), "positions without a frame mean nothing");
   }
 
@@ -396,15 +406,18 @@ mod tests {
       reference: None,
       channels: vec![channel(ChannelKind::MegMag, Some([0.0, 0.0, 1.0]))],
     };
+
     montage.channels.push(Channel {
       status: ChannelStatus::Bad,
       ..channel(ChannelKind::Eeg, None)
     });
+
     assert!(montage.positions_complete(), "views exclude a bad channel");
     assert_eq!(montage.neural_channels(), 2, "a bad channel is still a neural channel");
 
     montage.channels[1].status = ChannelStatus::Interpolated;
     assert!(!montage.positions_complete());
+
     montage.channels[1].position = Some([0.0, f64::INFINITY, 0.0]);
     assert!(!montage.positions_complete(), "an infinite coordinate is no position");
   }
@@ -413,27 +426,36 @@ mod tests {
   fn optional_channel_fields_default_when_absent_from_json() -> serde_json::Result<()> {
     let json = r#"{"name":"Cz","kind":"eeg","unit":"microvolt","position":null}"#;
     let channel: Channel = serde_json::from_str(json)?;
+
     assert_eq!((channel.orientation, channel.status), (None, ChannelStatus::Good));
+
     Ok(())
   }
   /// A plain reference parse of the `label,x_m,y_m,z_m` table: the oracle [`channels_from_csv`] must agree with.
   fn reference_channels(csv: &str) -> Result<Vec<Channel>, String> {
     let mut lines = csv.lines().filter(|line| !line.trim().is_empty());
+
     if lines.next() != Some("label,x_m,y_m,z_m") {
       return Err("the header is not `label,x_m,y_m,z_m`".to_owned());
     }
+
     let mut channels = Vec::new();
+
     for (index, line) in lines.enumerate() {
       let columns: Vec<&str> = line.split(',').map(str::trim).collect();
+
       let [label, x, y, z] = columns[..] else {
         return Err(format!("row {index} has {} columns, not 4", columns.len()));
       };
+
       let mut position = [0.0; 3];
+
       for (slot, text) in position.iter_mut().zip([x, y, z]) {
         *slot = text
           .parse::<f64>()
           .map_err(|error| format!("channel {label}: {text:?}: {error}"))?;
       }
+
       channels.push(Channel {
         name: label.to_owned(),
         kind: ChannelKind::Eeg,
@@ -443,6 +465,7 @@ mod tests {
         status: ChannelStatus::Unknown,
       });
     }
+
     Ok(channels)
   }
 
@@ -457,20 +480,24 @@ mod tests {
     let names: Vec<&str> = parsed.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["E2", "Cz"]);
     assert_eq!(parsed[0].position, Some([0.1, -0.2, 0.03]));
+
     assert!(
       parsed
         .iter()
         .all(|c| c.kind == ChannelKind::MegMag && c.unit == Unit::Tesla)
     );
+
     assert!(
       parsed
         .iter()
         .all(|c| c.status == ChannelStatus::Unknown && c.orientation.is_none())
     );
+
     assert_eq!(
       channels_from_csv("label,x_m,y_m,z_m\n", ChannelKind::Eeg, Unit::Microvolt)?.len(),
       0
     );
+
     Ok(())
   }
 
@@ -479,6 +506,7 @@ mod tests {
     let reason = |csv: &str| match channels_from_csv(csv, ChannelKind::Eeg, Unit::Microvolt) {
       Err(IrError::Invalid { at, reason }) => {
         assert_eq!(at.to_str(), Some(CHANNEL_TABLE));
+
         reason
       }
       other => panic!("{csv:?} parsed: {other:?}"),
@@ -486,15 +514,19 @@ mod tests {
 
     assert!(reason("name,x,y,z\nE2,0,0,0").contains("header"));
     assert!(reason("").contains("header"), "an empty table has no header");
+
     assert!(
       reason(" label,x_m,y_m,z_m\nE2,0,0,0").contains("header"),
       "the header itself is not trimmed"
     );
+
     assert_eq!(reason("label,x_m,y_m,z_m\nE2,0,0"), "row 0 has 3 columns, not 4");
+
     assert_eq!(
       reason("label,x_m,y_m,z_m\nE2,0,0,0\n\nE3,0,0,0,0"),
       "row 1 has 5 columns, not 4"
     );
+
     let bad = reason("label,x_m,y_m,z_m\nE7,0,north,0");
     assert!(bad.contains("E7") && bad.contains("north"), "{bad}");
   }
@@ -515,6 +547,7 @@ mod tests {
         IrError::Invalid { reason, .. } => reason,
         other => other.to_string(),
       });
+
       let theirs = reference_channels(csv);
       // Debug compares NaN positions as equal text, where `==` on f64 would not.
       assert_eq!(format!("{ours:?}"), format!("{theirs:?}"), "{csv:?}");

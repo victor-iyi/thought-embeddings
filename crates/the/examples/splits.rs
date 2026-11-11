@@ -46,6 +46,7 @@ struct Arguments {
 
 fn main() -> Result<(), Box<dyn Error>> {
   let args = Arguments::parse();
+
   // Held until `main` returns: dropping it flushes the logs.
   let _guard = telemetry::init(Options {
     verbosity: Verbosity::from_flags(args.quiet, args.verbose),
@@ -55,15 +56,19 @@ fn main() -> Result<(), Box<dyn Error>> {
   let store = Store::open(the::store::default_root()?)?;
   let view = View::open(&store, &args.dataset)?;
   let index = view.dataset().index();
+
   let unit = if index.has(Capability::TextSentence) {
     EventKind::Sentence
   } else {
     EventKind::Trial
   };
+
   let mut protocols = vec![Protocol::Loso, Protocol::LosoStimulus { percent: 20 }];
+
   if index.has(Capability::TasksMulti) {
     protocols.push(Protocol::TransferTask);
   }
+
   protocols.push(Protocol::Enrollment { percent: 20 });
 
   for protocol in protocols {
@@ -76,23 +81,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut excluded: BTreeMap<&str, u64> = BTreeMap::new();
     // Per (training task, evaluated task): each fold's exact, normalised and near overlap, and whether it is novel.
     let mut overlap: BTreeMap<(String, String), Vec<[u64; 4]>> = BTreeMap::new();
+
     for fold in folds {
       for (total, n) in units.iter_mut().zip(fold.units) {
         *total += n;
       }
+
       for (reason, n) in &fold.excluded {
         *excluded.entry(reason).or_default() += n;
       }
+
       for (task, cell) in &fold.overlap {
         let counts = [cell.exact, cell.normalized, cell.near, u64::from(cell.novel)];
+
         overlap
           .entry((fold.task.clone().unwrap_or_default(), task.clone()))
           .or_default()
           .push(counts);
       }
     }
+
     // Summed over folds, not distinct: a stimulus left out in two folds counts twice.
     let near_duplicates_summed: u64 = folds.iter().map(|fold| fold.near_duplicates).sum();
+
     tracing::info!(
       target: TARGET,
       protocol = ?protocol,
@@ -108,22 +119,28 @@ fn main() -> Result<(), Box<dyn Error>> {
       ms,
       "split"
     );
+
     if let Some(first) = folds.first() {
       tracing::info!(target: TARGET, protocol = ?protocol, fold = ?first, "first fold");
     }
+
     for skipped in splits.skipped() {
       tracing::info!(target: TARGET, protocol = ?protocol, ?skipped, "skipped fold");
     }
+
     for (reason, n) in excluded {
       tracing::info!(target: TARGET, protocol = ?protocol, reason, units = n, "excluded over every fold");
     }
+
     // Ranges over held-out subjects, not means: one subject's odd count stays visible.
     for ((train, eval), cells) in overlap {
       let range = |i: usize| {
         let values = cells.iter().map(|c| c[i]);
         format!("{}..{}", values.clone().min().unwrap_or(0), values.max().unwrap_or(0))
       };
+
       let novel = cells.iter().filter(|c| c[3] == 1).count();
+
       tracing::info!(
         target: TARGET,
         train,

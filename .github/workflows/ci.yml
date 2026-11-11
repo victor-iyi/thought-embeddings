@@ -9,11 +9,22 @@ on:
   push:
   pull_request:
 
+# A newer push to the same branch or pull request cancels the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
+    # A hung test must not hold a runner for GitHub's six-hour default.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

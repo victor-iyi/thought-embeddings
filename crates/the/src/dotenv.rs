@@ -133,6 +133,7 @@ mod tests {
   fn quotes_comments_and_export_prefixes_are_understood() -> TestResult {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join(DOTENV_FILE);
+
     std::fs::write(
       &file,
       "# a comment\nexport THE_DATA='/a b/data'\n\nTHE_PARITY=\"/p\" # trailing\nTHE_EMPTY=\n",
@@ -146,6 +147,7 @@ mod tests {
         ("THE_EMPTY".to_owned(), String::new()),
       ]
     );
+
     Ok(())
   }
 
@@ -153,6 +155,7 @@ mod tests {
   fn a_value_can_build_on_a_variable_named_earlier_in_the_file() -> TestResult {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join(DOTENV_FILE);
+
     std::fs::write(
       &file,
       "THE_TEST_DOTENV_ROOT=\"/drive/My Drive/res\"\nTHE_DATA=\"${THE_TEST_DOTENV_ROOT}/data\"\n",
@@ -165,6 +168,7 @@ mod tests {
         ("THE_DATA".to_owned(), "/drive/My Drive/res/data".to_owned()),
       ]
     );
+
     Ok(())
   }
 
@@ -172,6 +176,7 @@ mod tests {
   fn only_prefixed_names_but_the_switch_leave_the_file_though_any_name_can_be_built_on() -> TestResult {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join(DOTENV_FILE);
+
     // The base's name is one no environment sets, since a variable the process holds would win the substitution.
     std::fs::write(
       &file,
@@ -182,6 +187,7 @@ mod tests {
     )?;
 
     assert_eq!(read(&file)?, [("THE_DATA".to_owned(), "/drive/data".to_owned())]);
+
     Ok(())
   }
 
@@ -193,6 +199,7 @@ mod tests {
 
     let error = read(&file).err().ok_or("a malformed line must fail")?;
     assert!(error.to_string().contains(DOTENV_FILE), "{error}");
+
     Ok(())
   }
 }

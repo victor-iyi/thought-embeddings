@@ -69,6 +69,7 @@ fn et(sentence: u16, rows: u16) -> Value {
       })
     })
     .collect();
+
   matrix(ET_CHANNELS, data)
 }
 
@@ -96,6 +97,7 @@ fn text(s: &str) -> Value {
 /// A `1 x n` cell of `items`.
 fn cell(items: Vec<Value>) -> Value {
   let n = u32::try_from(items.len()).unwrap_or(u32::MAX);
+
   Value::Cell(Cell {
     dims: [1, n].into(),
     items,
@@ -105,6 +107,7 @@ fn cell(items: Vec<Value>) -> Value {
 /// A `1 x n` struct array with `fields`, one element per entry of `elements`.
 fn structure(fields: &[&str], elements: Vec<Vec<Value>>) -> Value {
   let n = u32::try_from(elements.len()).unwrap_or(u32::MAX);
+
   Value::Struct(Struct {
     dims: [1, n].into(),
     fields: fields.iter().map(|&f| f.to_owned()).collect(),
@@ -140,6 +143,7 @@ fn sentence_data(f: u16) -> Value {
   // The prefix slice ends sentence 1's buffer (rows 3 and 4) and goes on with two rows of its own.
   let mut prefix = eeg_rows(f, 1, 3..5, 1.0);
   prefix.extend(eeg_rows(f, 1, 50..52, -1.0));
+
   let s1_words = structure(
     &WORD,
     vec![
@@ -183,9 +187,11 @@ fn sentence_data(f: u16) -> Value {
 /// A MAT file holding `sentenceData`, as the MAT test writer writes it but with [`HEADER_TEXT`] in its header.
 fn fixture_file(sentences: &Value, options: WriteOptions) -> Result<Vec<u8>> {
   let mut bytes = header(options.order);
+
   let text = bytes
     .get_mut(..HEADER_TEXT_BYTES)
     .context("a MAT header is 128 bytes")?;
+
   text.fill(b' ');
   text[..HEADER_TEXT.len()].copy_from_slice(HEADER_TEXT.as_bytes());
   bytes.extend(variable_element("sentenceData", sentences, options)?);
@@ -196,12 +202,15 @@ fn fixture_file(sentences: &Value, options: WriteOptions) -> Result<Vec<u8>> {
 /// Writes [`FILES`] into the folder named by the first argument, creating it if needed.
 fn main() -> Result<()> {
   let out = std::env::args_os().nth(1).context(USAGE)?;
+
   if out == "-h" || out == "--help" {
     println!("{USAGE}");
     return Ok(());
   }
+
   let out = PathBuf::from(out);
   fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+
   let options = WriteOptions {
     order: ByteOrder::Little,
     compress: true,
@@ -212,6 +221,7 @@ fn main() -> Result<()> {
     let bytes = fixture_file(&sentence_data(f), options)?;
     let path = out.join(name);
     fs::write(&path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+
     println!(
       "{} ({} bytes, blake3 {})",
       path.display(),

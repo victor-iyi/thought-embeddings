@@ -169,22 +169,28 @@ impl Adapter for Corpus {
   /// in `root` itself; any other file or folder is ignored.
   fn discover(&self, root: &Path) -> Result<Vec<Unit>, IngestError> {
     let nested = root.join(MATLAB_FILES);
+
     let (dir, prefix) = if nested.is_dir() {
       (nested, format!("{MATLAB_FILES}/"))
     } else {
       (root.to_path_buf(), String::new())
     };
+
     let entries = fs::read_dir(&dir).map_err(|source| IngestError::io(&dir, source))?;
 
     let mut units = Vec::new();
+
     for entry in entries {
       let entry = entry.map_err(|source| IngestError::io(&dir, source))?;
       let name = entry.file_name().to_string_lossy().into_owned();
+
       let Some((subject, task)) = self.parse_name(&name) else {
         continue;
       };
+
       let path = entry.path();
       let meta = fs::metadata(&path).map_err(|source| IngestError::io(&path, source))?;
+
       if meta.is_file() {
         units.push(Unit {
           files: vec![format!("{prefix}{name}")],
@@ -228,6 +234,7 @@ impl Adapter for Corpus {
         self.dataset
       ),
     })?;
+
     let (meta, entries) = lower_file(
       self,
       &L2File::open(&native.dir)?,
@@ -236,6 +243,7 @@ impl Adapter for Corpus {
       dir,
       job.cancel(),
     )?;
+
     let omissions = meta.provenance.omissions.len();
     tracing::debug!(unit = %input.unit.name, events = ?meta.counts.events, omissions, "lowered");
 
@@ -285,6 +293,7 @@ impl Native for Corpus {
         ),
       });
     };
+
     let (entries, report) = (self.read)(source, dir, job.cancel(), &mut |bytes| job.progress(bytes))?;
     tracing::debug!(unit = %unit.name, sentences = report.sentences, words = report.words, "parsed");
 
@@ -294,6 +303,7 @@ impl Native for Corpus {
   /// The artifact's [`Summary`], read from its `report.json`.
   fn summary(&self, artifact: &Artifact) -> Result<serde_json::Value, IngestError> {
     let report = L2File::report(&artifact.dir)?;
+
     let summary = Summary {
       sentences: report.sentences,
       sentences_with_raw: report.sentences_with_raw,
@@ -357,6 +367,7 @@ pub struct Summary {
 /// `Matlab files`, the only folders holding results files.
 fn descend_tasks(remote_folder: &str) -> bool {
   let mut parts = remote_folder.trim_matches('/').split('/');
+
   match (parts.next(), parts.next(), parts.next()) {
     (Some(task), None, None) => task.starts_with("task") && !task.contains("material"),
     (Some(task), Some(MATLAB_FILES), None) => task.starts_with("task"),
@@ -377,10 +388,12 @@ mod tests {
     assert!(!adapter.descend("/task1- SR/Raw data/"));
     assert!(!adapter.descend("/task_materials/"));
     assert!(!adapter.descend("/scripts/"));
+
     assert_eq!(
       adapter.place("/task1- SR/Matlab files/resultsZDN_SR.mat").as_deref(),
       Some("Matlab files/resultsZDN_SR.mat")
     );
+
     assert_eq!(adapter.place("/task1- SR/Matlab files/notes.txt"), None);
     assert_eq!(adapter.place("/task1- SR/Preprocessed/resultsZDN_SR.mat"), None);
     assert_eq!(adapter.place("resultsZDN_SR.mat"), None, "a file outside any folder");
@@ -396,10 +409,12 @@ mod tests {
     assert!(!adapter.descend("/task1 - NR/Preprocessed/"));
     assert!(!adapter.descend("/task_materials/"));
     assert!(!adapter.descend("/answers/"));
+
     assert_eq!(
       adapter.place("/task1 - NR/Matlab files/resultsYHS_NR.mat").as_deref(),
       Some("Matlab files/resultsYHS_NR.mat")
     );
+
     assert_eq!(adapter.place("/task1 - NR/Matlab files/resultsYHS_SR.mat"), None);
     assert_eq!(adapter.place("/task1 - NR/Preprocessed/wordbounds_NR1.mat"), None);
     assert_eq!(adapter.remote(), Some(Remote::Osf { project: "2urht" }));
@@ -413,9 +428,12 @@ mod tests {
       let native = corpus
         .native()
         .map(|native| (native.kind(), native.producer(), native.params().to_string()));
+
       let digest = corpus.native().and_then(Native::parity).map(Parity::producer);
+
       (corpus.lowering(), native, digest, corpus.lowering_params().to_string())
     };
+
     let name_version = |producer: &Producer| (producer.name.clone(), producer.version.clone());
     let montage = r#"{"montage":"997096790fb67bae1a37f8f65e6d8100513b45cb072e007d83e2da787c740850"}"#;
 
@@ -437,6 +455,7 @@ mod tests {
         name_version(&lowering),
         (format!("the-data/{id}-lower"), version.to_owned())
       );
+
       assert_eq!(name_version(&l2), (format!("the-data/{id}-l2"), "2".to_owned()));
       assert_eq!(name_version(&digest), (format!("the-data/{id}-digest"), "2".to_owned()));
       assert_eq!((kind, native_params.as_str()), (format!("{id}.l2").as_str(), params));

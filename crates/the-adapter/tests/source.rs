@@ -13,7 +13,9 @@ use the_store::{Store, StoreError};
 fn setup(name: &str, bytes: &[u8]) -> (TempDir, Store) {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(dir.path().join(name), bytes).unwrap();
+
   let store = Store::open(dir.path().join("store")).unwrap();
+
   (dir, store)
 }
 
@@ -31,6 +33,7 @@ fn an_unknown_source_reads_its_bytes_and_returns_the_fingerprint_of_the_whole_fi
   let bytes = body();
   let (dir, store) = setup("a.bin", &bytes);
   let mut source = Source::open(&store, dir.path(), "a.bin", false).unwrap();
+
   assert_eq!(source.len(), bytes.len() as u64);
   assert!(!source.is_empty());
   assert_eq!(source.relative(), "a.bin");
@@ -38,7 +41,9 @@ fn an_unknown_source_reads_its_bytes_and_returns_the_fingerprint_of_the_whole_fi
 
   let mut read = Vec::new();
   source.read_to_end(&mut read).unwrap();
+
   assert_eq!(read, bytes);
+
   let key = source.finish().unwrap().expect("an unknown source is fingerprinted");
 
   assert_eq!(key, independent_fingerprint(dir.path(), &dir.path().join("a.bin")));
@@ -54,13 +59,19 @@ fn a_parse_that_skips_and_seeks_back_still_yields_the_whole_files_fingerprint() 
   // Read a header, jump ahead past most of the file, come back, and stop before the end.
   let mut head = [0; 16];
   source.read_exact(&mut head).unwrap();
+
   assert_eq!(source.seek(SeekFrom::Start(300_000)).unwrap(), 300_000);
+
   let mut middle = [0; 8];
   source.read_exact(&mut middle).unwrap();
+
   assert_eq!(middle, bytes[300_000..300_008]);
+
   source.seek(SeekFrom::Start(4)).unwrap();
+
   let mut again = [0; 4];
   source.read_exact(&mut again).unwrap();
+
   assert_eq!(again, bytes[4..8]);
 
   let key = source.finish().unwrap().unwrap();
@@ -72,14 +83,18 @@ fn a_known_source_is_read_without_hashing_and_finishes_with_no_fingerprint() {
   let bytes = body();
   let (dir, store) = setup("a.bin", &bytes);
   let mut source = Source::open(&store, dir.path(), "a.bin", true).unwrap();
+
   assert_eq!(source.len(), bytes.len() as u64);
 
   source.seek(SeekFrom::End(-4)).unwrap();
+
   let mut tail = [0; 4];
   source.read_exact(&mut tail).unwrap();
+
   assert_eq!(tail, bytes[bytes.len() - 4..]);
 
   assert_eq!(source.finish().unwrap(), None);
+
   assert_eq!(
     store.cached_fingerprint(dir.path().join("a.bin")).unwrap(),
     None,
@@ -91,6 +106,7 @@ fn a_known_source_is_read_without_hashing_and_finishes_with_no_fingerprint() {
 fn an_empty_source_is_empty_and_still_has_a_fingerprint() {
   let (dir, store) = setup("empty.bin", b"");
   let source = Source::open(&store, dir.path(), "empty.bin", false).unwrap();
+
   assert!(source.is_empty());
   assert_eq!(source.len(), 0);
 
@@ -103,16 +119,19 @@ fn a_missing_source_is_an_error_naming_it_whether_or_not_its_fingerprint_is_know
   let (dir, store) = setup("a.bin", b"x");
 
   let known = Source::open(&store, dir.path(), "gone.bin", true).err().unwrap();
+
   assert!(
     matches!(&known, IngestError::Io { path, .. } if path.ends_with("gone.bin")),
     "{known}"
   );
 
   let unknown = Source::open(&store, dir.path(), "gone.bin", false).err().unwrap();
+
   assert!(
     matches!(unknown, IngestError::Store(StoreError::Io { .. })),
     "{unknown}"
   );
+
   assert!(unknown.to_string().contains("gone.bin"), "{unknown}");
 }
 
@@ -126,9 +145,11 @@ fn a_source_that_changes_while_open_is_refused_rather_than_fingerprinted() {
   std::fs::write(dir.path().join("a.bin"), b"rewritten").unwrap();
 
   let error = source.finish().unwrap_err();
+
   assert!(
     matches!(error, IngestError::Store(StoreError::SourceChanged(_))),
     "{error}"
   );
+
   assert_eq!(store.cached_fingerprint(dir.path().join("a.bin")).unwrap(), None);
 }

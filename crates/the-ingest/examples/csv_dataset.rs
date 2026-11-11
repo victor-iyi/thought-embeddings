@@ -80,14 +80,17 @@ impl Adapter for Csv {
   /// One unit per `<subject>.csv`; the engine sorts the units and starts the largest first.
   fn discover(&self, root: &Path) -> Result<Vec<Unit>, IngestError> {
     let mut units = Vec::new();
+
     for entry in fs::read_dir(root).map_err(|source| IngestError::io(root, source))? {
       let entry = entry.map_err(|source| IngestError::io(root, source))?;
       let name = entry.file_name().to_string_lossy().into_owned();
+
       let Some(subject) = name.strip_suffix(".csv") else {
         continue;
       };
 
       let bytes = entry.metadata().map_err(|source| IngestError::io(root, source))?.len();
+
       units.push(Unit {
         subject: subject.to_owned(),
         session: None,
@@ -122,6 +125,7 @@ impl Adapter for Csv {
         reason: format!("expected one source file, got {}", sources.len()),
       });
     };
+
     let path = source.path().to_path_buf();
 
     let id = RecordingId {
@@ -132,6 +136,7 @@ impl Adapter for Csv {
       run: None,
       aggregate: false,
     };
+
     let provenance = Provenance {
       adapter: DATASET.to_owned(),
       adapter_version: ADAPTER_VERSION,
@@ -139,7 +144,9 @@ impl Adapter for Csv {
       omissions: vec![],
       notes: vec![],
     };
+
     let mut writer = RecordingWriter::create(dir, id, SignalForm::Segmented, provenance, vec![])?;
+
     let montage = Montage {
       name: "one channel".to_owned(),
       frame: None,
@@ -155,6 +162,7 @@ impl Adapter for Csv {
         status: ChannelStatus::Good,
       }],
     };
+
     let eeg = writer.add_stream("eeg", StreamKind::Neural, RATE_HZ, "declared", montage)?;
 
     // Reading the source is what fingerprints it, so it is read exactly once, front to back. One line buffer and one
@@ -163,24 +171,30 @@ impl Adapter for Csv {
     let mut reader = BufReader::new(source);
     let (mut line, mut samples) = (String::new(), Vec::<f32>::new());
     let mut number = 0_usize;
+
     loop {
       job.check()?;
       line.clear();
+
       let read = reader
         .read_line(&mut line)
         .map_err(|error| IngestError::io(&path, error))?;
+
       if read == 0 {
         break;
       }
 
       number += 1;
       job.progress(read as u64);
+
       let malformed = |reason: &str| IngestError::Unrecognised {
         path: path.clone(),
         reason: format!("line {number}: {reason}"),
       };
+
       let (sentence, values) = line.trim_end().split_once(';').ok_or_else(|| malformed("no `;`"))?;
       samples.clear();
+
       for value in values.split_whitespace() {
         samples.push(value.parse().map_err(|_| malformed("a sample is not a number"))?);
       }
@@ -188,12 +202,15 @@ impl Adapter for Csv {
       // A sentence event over the span of samples recorded while it was read.
       let span = writer.append_span(eeg, &samples, None)?;
       let text = writer.text(Level::Sentence, sentence)?;
+
       let event = writer.add_event(Event {
         text: Some(text),
         ..Event::new(EventKind::Sentence)
       })?;
+
       writer.add_extent(event, eeg, span, 0, samples.len() as u64)?;
     }
+
     writer.finish()?;
 
     // Every file in `dir` is hashed by the store; none was hashed while written.
@@ -205,22 +222,28 @@ fn main() -> Result<(), Box<dyn Error>> {
   let tmp = the_store::workspace_res()?
     .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
+
   std::fs::create_dir_all(&tmp)?;
+
   let work = tempfile::tempdir_in(&tmp)?;
   let root = work.path().join(DATASET);
   fs::create_dir_all(&root)?;
   fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
   fs::write(root.join("S2.csv"), "The cat sat.;9 8 7 6\n")?;
+
   let store = Store::open(work.path().join("store"))?;
 
   let first = build(&store, &Csv, &root, &Options::default())?;
+
   println!(
     "first build: {} recordings lowered, {} sentences shared across subjects, verified: {}",
     first.lowered(),
     first.index.shared_texts,
     first.index.verified
   );
+
   println!("  why: {}", first.index.verification);
+
   for unit in &first.source.units {
     println!(
       "  {} -> {} bytes, BLAKE3 {}",
@@ -230,6 +253,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
   // Nothing changed, so every stage is a store hit: nothing is parsed or lowered again.
   let again = build(&store, &Csv, &root, &Options::default())?;
+
   println!(
     "second build: nothing done = {}, same dataset index = {}",
     again.nothing_done(),

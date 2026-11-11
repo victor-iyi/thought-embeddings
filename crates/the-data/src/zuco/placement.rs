@@ -83,8 +83,10 @@ pub fn place<T: Bits>(segment: &[T], candidates: &[Option<&[T]>], channels: usiz
   let segment: &[T::Word] = bytemuck::cast_slice(segment);
   let rows = segment.len() / channels;
   let first = segment[0];
+
   for (index, candidate) in candidates.iter().enumerate() {
     let Some(buffer) = candidate else { continue };
+
     let buffer: &[T::Word] = bytemuck::cast_slice(buffer);
     let buffer_rows = buffer.len() / channels;
 
@@ -95,6 +97,7 @@ pub fn place<T: Bits>(segment: &[T], candidates: &[Option<&[T]>], channels: usiz
 
       let overlap = rows.min(buffer_rows - start);
       let span = overlap * channels;
+
       if buffer[start * channels..start * channels + span] != segment[..span] {
         continue;
       }
@@ -127,6 +130,7 @@ mod tests {
   fn a_run_inside_a_buffer_is_a_slice_at_its_first_row() {
     let buffer = rows(0..10);
     let segment = rows(3..7);
+
     assert_eq!(
       place(&segment, &[Some(&buffer)], 2),
       Placement::Slice { buffer: 0, start: 3 }
@@ -137,6 +141,7 @@ mod tests {
   fn a_run_past_the_buffer_end_is_a_prefix_slice() {
     let buffer = rows(0..10);
     let segment = rows(8..13);
+
     assert_eq!(
       place(&segment, &[Some(&buffer)], 2),
       Placement::PrefixSlice {
@@ -153,10 +158,12 @@ mod tests {
     let next = rows(20..30);
     let previous = rows(20..30);
     let segment = rows(22..25);
+
     assert_eq!(
       place(&segment, &[Some(&own), Some(&next), Some(&previous)], 2),
       Placement::Slice { buffer: 1, start: 2 }
     );
+
     assert_eq!(
       place(&segment, &[Some(&own), None, Some(&previous)], 2),
       Placement::Slice { buffer: 2, start: 2 }
@@ -168,6 +175,7 @@ mod tests {
     let buffer = rows(0..10);
     let mut segment = rows(3..6);
     segment[3] = 99.0;
+
     assert_eq!(place(&segment, &[Some(&buffer)], 2), Placement::Own);
   }
 
@@ -175,6 +183,7 @@ mod tests {
   fn the_earliest_of_two_identical_runs_is_chosen() {
     let mut buffer = rows(0..4);
     buffer.extend(rows(0..4));
+
     assert_eq!(
       place(&rows(1..3), &[Some(&buffer)], 2),
       Placement::Slice { buffer: 0, start: 1 }
@@ -187,6 +196,7 @@ mod tests {
     assert_eq!(place(&[], &[Some(&buffer)], 2), Placement::Own);
     assert_eq!(place(&buffer[..3], &[Some(&buffer)], 2), Placement::Own, "1.5 rows");
     assert_eq!(place(&buffer[..2], &[Some(&buffer)], 0), Placement::Own);
+
     assert_eq!(
       place(&buffer[..2], &[None, None], 2),
       Placement::Own,
@@ -197,6 +207,7 @@ mod tests {
   #[test]
   fn a_segment_longer_than_the_whole_buffer_is_a_prefix_slice_of_all_its_rows() {
     let buffer = rows(0..3);
+
     assert_eq!(
       place(&rows(0..5), &[Some(&buffer)], 2),
       Placement::PrefixSlice {
@@ -211,10 +222,12 @@ mod tests {
   fn doubles_are_placed_by_their_bits_as_singles_are() {
     let buffer: Vec<f64> = rows(0..6).into_iter().map(f64::from).collect();
     let segment: Vec<f64> = rows(2..4).into_iter().map(f64::from).collect();
+
     assert_eq!(
       place(&segment, &[Some(&buffer)], 2),
       Placement::Slice { buffer: 0, start: 2 }
     );
+
     assert_eq!(
       place(&[f64::NAN, -0.0], &[Some(&[f64::NAN, 0.0][..])], 2),
       Placement::Own
@@ -224,10 +237,12 @@ mod tests {
   #[test]
   fn nan_matches_itself_bit_for_bit_and_signed_zeros_differ() {
     let buffer = vec![f32::NAN, 1.0, 0.0, 2.0];
+
     assert_eq!(
       place(&[f32::NAN, 1.0], &[Some(&buffer)], 2),
       Placement::Slice { buffer: 0, start: 0 }
     );
+
     assert_eq!(place(&[-0.0, 2.0], &[Some(&buffer)], 2), Placement::Own);
   }
 }

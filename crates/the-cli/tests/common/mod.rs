@@ -27,14 +27,17 @@ const ISOLATED_ENV: [&str; 6] = [
 /// An I/O error if the binary cannot be started.
 pub fn the_with(store: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> std::io::Result<Output> {
   let mut command = binary();
+
   command
     .arg("--store")
     .arg(store)
     .args(["--color", "never", "-q"])
     .args(args);
+
   for var in ISOLATED_ENV {
     command.env_remove(var);
   }
+
   for (var, value) in env {
     command.env(var, value);
   }
@@ -57,6 +60,7 @@ pub fn the(store: &Path, args: &[&str]) -> std::io::Result<Output> {
 pub fn binary() -> Command {
   let mut command = Command::new(env!("CARGO_BIN_EXE_the"));
   command.env(NO_DOTENV_ENV, "1");
+
   command
 }
 
@@ -87,6 +91,7 @@ fn element(dtype: u32, payload: &[u8]) -> Vec<u8> {
   let mut out = [dtype.to_le_bytes(), len.to_le_bytes()].concat();
   out.extend_from_slice(payload);
   out.resize(out.len().next_multiple_of(8), 0);
+
   out
 }
 
@@ -96,6 +101,7 @@ fn small(dtype: u32, payload: &[u8]) -> Vec<u8> {
   let mut out = ((len << 16) | dtype).to_le_bytes().to_vec();
   out.extend_from_slice(payload);
   out.resize(8, 0);
+
   out
 }
 
@@ -106,8 +112,10 @@ pub fn results_file(text: &str) -> Vec<u8> {
   const MI_UINT32: u32 = 6;
   const MI_MATRIX: u32 = 14;
   const MI_UTF8: u32 = 16;
+
   let flags = |class: u8| element(MI_UINT32, &[class, 0, 0, 0, 0, 0, 0, 0]);
   let n = u8::try_from(text.len()).unwrap_or(0);
+
   let content = [
     flags(4),
     element(MI_INT32, &[1, 0, 0, 0, n, 0, 0, 0]),
@@ -115,6 +123,7 @@ pub fn results_file(text: &str) -> Vec<u8> {
     element(MI_UTF8, text.as_bytes()),
   ]
   .concat();
+
   let sentence = [
     flags(2),
     element(MI_INT32, &[1, 0, 0, 0, 1, 0, 0, 0]),
@@ -130,9 +139,11 @@ pub fn results_file(text: &str) -> Vec<u8> {
     "MATLAB 5.0 MAT-file, written by the thought-embeddings CLI tests"
   )
   .into_bytes();
+
   file.extend_from_slice(&[0; 8]);
   file.extend_from_slice(&0x0100_u16.to_le_bytes());
   file.extend_from_slice(b"IM");
   file.extend(element(MI_MATRIX, &sentence));
+
   file
 }

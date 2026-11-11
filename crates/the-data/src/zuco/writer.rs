@@ -94,6 +94,7 @@ impl Column {
   /// Starts the `(rows, channels)` column `relative` in `dir`.
   fn create(dir: &Path, relative: &str, channels: usize, precision: Precision) -> Result<Self, StoreError> {
     let shape = [channels as u64];
+
     Ok(match precision {
       Precision::Single => Self::Single(NpyWriter::create(dir, relative, &shape)?),
       Precision::Double => Self::Double(NpyWriter::create(dir, relative, &shape)?),
@@ -270,6 +271,7 @@ impl L2Writer {
     let root = census.root(name);
     // The root is recorded as a struct without its elements, which arrive one at a time through `push`.
     let (set, root_fields) = census.record_root(root, dims, fields);
+
     let mut writer = Self {
       dir: dir.to_path_buf(),
       census,
@@ -313,6 +315,7 @@ impl L2Writer {
     row[node::DIMS_START] = dims_start;
     row[node::NDIMS] = ndims;
     row[node::AUX] = set;
+
     let mut kinds = [0; kind::WIDTH];
     kinds[kind::CLASS] = the_adapter::mat::ArrayClass::Struct.code();
     writer.leaf(row, kinds)?;
@@ -340,6 +343,7 @@ impl L2Writer {
   pub fn push(&mut self, element: StructElement) -> Result<(), IngestError> {
     let index = dense(self.sentences.len());
     self.slots.clear();
+
     let start = self.eeg_rows;
 
     for (field, value) in element.into_values().into_iter().enumerate() {
@@ -351,6 +355,7 @@ impl L2Writer {
       .current
       .as_ref()
       .map_or(0, |b| (b.data.len() / EEG_CHANNELS) as u64);
+
     let mut row = [0; sentence::WIDTH];
     row[sentence::EEG_START] = start;
     row[sentence::ROWS] = rows;
@@ -386,7 +391,9 @@ impl L2Writer {
     let report = self.report();
     write_json(&dir.join(layout::SCHEMA), &self.schema())?;
     write_json(&dir.join(layout::REPORT), &report)?;
+
     let [bulk, small] = self.frames;
+
     let mut entries = vec![
       table(&dir, layout::SENTENCES, &self.sentences)?,
       table(&dir, layout::SEGMENTS, &self.segments)?,
@@ -395,6 +402,7 @@ impl L2Writer {
       self.blocks.finish()?,
       self.dims.finish()?,
     ];
+
     entries.extend([
       self.eeg.finish()?,
       self.own.finish()?,
@@ -411,6 +419,7 @@ impl L2Writer {
   fn special(&mut self, path: u32) -> Special {
     while self.special.len() <= path as usize {
       let pattern = self.census.pattern(dense(self.special.len()));
+
       self.special.push(match pattern {
         layout::RAW_DATA => Special::Sentence,
         layout::RAW_EEG => Special::Eeg,
@@ -426,6 +435,7 @@ impl L2Writer {
   fn push_dims(&mut self, dims: Option<&Dims>) -> Result<(u32, u32), StoreError> {
     let start = dense(self.dims.len());
     let Some(dims) = dims else { return Ok((start, 0)) };
+
     for &dim in dims.iter() {
       self.dims.push([dim])?;
     }
@@ -455,6 +465,7 @@ impl L2Writer {
   ) -> Result<u32, IngestError> {
     let id = dense(self.nodes.len());
     self.census.record(path, &value);
+
     let (dims_start, ndims) = self.push_dims(value.dims())?;
     let mut row = [NO_REF; node::WIDTH];
     row[node::PATH] = path;
@@ -463,8 +474,10 @@ impl L2Writer {
     row[node::ELEMENT] = element;
     row[node::DIMS_START] = dims_start;
     row[node::NDIMS] = ndims;
+
     let mut kinds = [0; kind::WIDTH];
     kinds[kind::CLASS] = value.class().map_or(0, the_adapter::mat::ArrayClass::code);
+
     let numel = value.numel();
     let frame = Frame::of(matches!(value, Value::Char(_)), numel);
     let special = self.special(path);
@@ -474,10 +487,12 @@ impl L2Writer {
       Value::Empty => self.leaf(row, kinds)?,
       Value::Numeric(numeric) => {
         kinds[kind::STORAGE] = storage_code(numeric.storage);
+
         if let Some((storage, _)) = &numeric.imag {
           kinds[kind::FLAGS] |= kind::COMPLEX;
           kinds[kind::IMAG_STORAGE] = storage_code(*storage);
         }
+
         if numel > 0 {
           let (source, reference) = match self.samples(numeric, special, sentence, owner, element, id)? {
             Ok(placed) => {
@@ -488,35 +503,44 @@ impl L2Writer {
               if let Some((_, imag)) = &numeric.imag {
                 row[node::AUX] = self.block(imag.as_bytes(), frame)?;
               }
+
               (Source::Block, self.block(numeric.real.as_bytes(), frame)?)
             }
           };
+
           kinds[kind::SOURCE] = source as u8;
           row[node::REF] = reference;
         }
+
         self.leaf(row, kinds)?;
       }
       Value::Logical(logical) => {
         kinds[kind::FLAGS] |= kind::LOGICAL;
         kinds[kind::STORAGE] = storage_code(logical.storage);
+
         if numel > 0 {
           let bytes: Vec<u8> = logical.data.iter().map(|&b| u8::from(b)).collect();
           row[node::REF] = self.block(&bytes, frame)?;
           kinds[kind::SOURCE] = Source::Block as u8;
         }
+
         self.leaf(row, kinds)?;
       }
       Value::Char(text) => {
         kinds[kind::STORAGE] = storage_code(text.storage);
+
         if numel > 0 {
           row[node::REF] = self.block(bytemuck::cast_slice(&text.units), frame)?;
           kinds[kind::SOURCE] = Source::Block as u8;
         }
+
         self.leaf(row, kinds)?;
       }
       Value::Cell(cell) => {
         self.leaf(row, kinds)?;
+
         let items = self.census.child(path, CELL);
+
         for (index, item) in cell.items.into_iter().enumerate() {
           // A cell item's owner is the cell's own element: for `rawEEG{}`, the word.
           self.emit(item, items, id, sentence, dense(index), element)?;
@@ -527,7 +551,9 @@ impl L2Writer {
         self.census.record_struct(path, set, s.len());
         row[node::AUX] = set;
         self.leaf(row, kinds)?;
+
         let ids: Vec<u32> = s.fields.iter().map(|name| self.census.child(path, name)).collect();
+
         if !ids.is_empty() {
           for (index, item) in s.values.into_iter().enumerate() {
             let (item_element, field) = (dense(index / ids.len()), index % ids.len());
@@ -572,23 +598,29 @@ impl L2Writer {
       Special::Et => ET_CHANNELS,
       Special::None => return Ok(Err(numeric)),
     };
+
     let shaped = numeric.imag.is_none() && numeric.dims.len() == 2 && numeric.dims[0] as usize == channels;
+
     let data = match (numeric.real, self.precision) {
       (Data::F32(data), Precision::Single) if shaped => Samples::Single(data),
       (Data::F64(data), Precision::Double) if shaped => Samples::Double(data),
       (real, _) => return Ok(Err(Numeric { real, ..numeric })),
     };
+
     let rows = (data.len() / channels) as u64;
 
     Ok(Ok(match special {
       Special::Sentence => {
         self.eeg.write(&data)?;
+
         self.current = Some(Buffer {
           sentence,
           start: self.eeg_rows,
           data,
         });
+
         self.eeg_rows += rows;
+
         (Source::Sentence, sentence)
       }
       Special::Eeg => {
@@ -596,6 +628,7 @@ impl L2Writer {
         self.segments[slot][segment::EEG_NODE] = i64::from(id);
         self.segment_rows += rows;
         self.pending.push(Pending { row: slot, data });
+
         (Source::Segment, dense(slot))
       }
       Special::Et | Special::None => {
@@ -607,6 +640,7 @@ impl L2Writer {
         entry[segment::ET_NODE] = i64::from(id);
         self.et.write(&data)?;
         self.et_rows += rows;
+
         (Source::Et, dense(slot))
       }
     }))
@@ -647,6 +681,7 @@ impl L2Writer {
     row[segment::ALIGNMENT] = ALIGNMENT_NONE;
     row[segment::ET_KIND] = EtKind::Absent as i64;
     row[segment::ET_ROWS] = 0;
+
     let slot = self.segments.len();
     self.segments.push(row);
     self.slots.insert((word, cell), slot);
@@ -679,11 +714,13 @@ impl L2Writer {
   ) -> Result<(), IngestError> {
     // A buffer counts only if it really is sentence i, i + 1 or i - 1 (a sentence without rawData has none).
     let wanted = [Some(index), index.checked_add(1), index.checked_sub(1)];
+
     let buffers: Vec<Option<&Buffer>> = buffers
       .into_iter()
       .zip(wanted)
       .map(|(buffer, wanted)| buffer.filter(|b| Some(b.sentence) == wanted))
       .collect();
+
     let single: Vec<Option<&[f32]>> = buffers
       .iter()
       .map(|b| {
@@ -696,6 +733,7 @@ impl L2Writer {
         })
       })
       .collect();
+
     let double: Vec<Option<&[f64]>> = buffers
       .iter()
       .map(|b| {
@@ -711,10 +749,12 @@ impl L2Writer {
 
     for Pending { row, data } in waiting {
       let rows = data.len() / EEG_CHANNELS;
+
       let placement = match &data {
         Samples::Single(segment) => place(segment, &single, EEG_CHANNELS),
         Samples::Double(segment) => place(segment, &double, EEG_CHANNELS),
       };
+
       let (found, start, rows_in) = match placement {
         Placement::Slice { buffer, start } => (buffers[buffer], start, rows),
         Placement::PrefixSlice { buffer, start, rows_in } => (buffers[buffer], start, rows_in),
@@ -722,19 +762,24 @@ impl L2Writer {
       };
 
       let entry = &mut self.segments[row];
+
       if let Some(found) = found {
         let alignment = i64::from(found.sentence) - i64::from(index);
+
         entry[segment::KIND] = if rows_in == rows {
           SegmentKind::Slice
         } else {
           SegmentKind::PrefixSlice
         } as i64;
+
         entry[segment::BUFFER] = i64::from(found.sentence);
         entry[segment::START] = signed(found.start + start as u64);
         entry[segment::ROWS_IN] = signed(rows_in as u64);
         entry[segment::ALIGNMENT] = alignment;
+
         if alignment != 0 {
           let shifted = self.shifted.entry(alignment).or_default();
+
           if shifted.last() != Some(&u64::from(index)) {
             shifted.push(u64::from(index));
           }
@@ -746,6 +791,7 @@ impl L2Writer {
       // A slice stores nothing; an own segment goes to `eeg_own`, a prefix slice whole (head included) to `eeg_prefix`.
       if rows_in < rows {
         entry[segment::OWN_ROWS] = signed((rows - rows_in) as u64);
+
         if rows_in == 0 {
           entry[segment::OWN_START] = signed(self.own_rows);
           self.own.write(&data)?;
@@ -766,27 +812,33 @@ impl L2Writer {
   fn block(&mut self, bytes: &[u8], frame: Frame) -> Result<u32, IngestError> {
     self.block_values += 1;
     self.block_bytes += bytes.len() as u64;
+
     let writer = &mut self.frames[frame as usize];
     let key = BlockKey::of(bytes);
+
     let known = match &key {
       BlockKey::Short(short) => writer.short.get(short),
       BlockKey::Long(hash) => writer.long.get(hash),
     };
+
     if let Some(&id) = known {
       return Ok(id);
     }
 
     let id = dense(self.blocks.len());
+
     writer
       .blob
       .write_all(bytes)
       .map_err(|source| IngestError::io(self.dir.join(frame.path()), source))?;
+
     let mut row = [0; block::WIDTH];
     row[block::OFFSET] = writer.len;
     row[block::BYTES] = bytes.len() as u64;
     row[block::FRAME] = frame as u64;
     self.blocks.push(row)?;
     writer.len += bytes.len() as u64;
+
     match key {
       BlockKey::Short(short) => writer.short.insert(short, id),
       BlockKey::Long(hash) => writer.long.insert(hash, id),
@@ -801,13 +853,16 @@ impl L2Writer {
       slots: self.segments.len() as u64,
       ..SegmentCounts::default()
     };
+
     for row in &self.segments {
       if let Some(kind) = SegmentKind::from_code(row[segment::KIND]) {
         *segments.eeg.entry(kind.name().to_owned()).or_default() += 1;
       }
+
       if let Some(kind) = EtKind::from_code(row[segment::ET_KIND]) {
         *segments.et.entry(kind.name().to_owned()).or_default() += 1;
       }
+
       if matches!(
         SegmentKind::from_code(row[segment::KIND]),
         Some(SegmentKind::Slice | SegmentKind::PrefixSlice | SegmentKind::Own)
@@ -818,6 +873,7 @@ impl L2Writer {
           .or_default() += 1;
       }
     }
+
     segments.shifted_sentences = self
       .shifted
       .iter()
@@ -955,6 +1011,7 @@ pub(crate) trait Sentences {
 /// keep.
 pub(crate) fn only_sentence_data(path: &Path, names: impl IntoIterator<Item = String>) -> Result<(), IngestError> {
   let others: Vec<String> = names.into_iter().filter(|name| name != VARIABLE).collect();
+
   if others.is_empty() {
     return Ok(());
   }
@@ -985,10 +1042,12 @@ pub(crate) fn write_sentences(
   progress: &mut dyn FnMut(u64),
 ) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
   let mut writer = L2Writer::create(dir, VARIABLE, dims, sentences.fields(), precision)?;
+
   while let Some(element) = sentences.next_sentence()? {
     if cancel.is_cancelled() {
       return Err(IngestError::Cancelled);
     }
+
     writer.push(element)?;
     progress(sentences.consumed(writer.sentences()));
   }
@@ -1071,7 +1130,9 @@ impl BlockKey {
           len,
           bytes: [0; SHORT_BLOCK],
         };
+
         short.bytes[..bytes.len()].copy_from_slice(bytes);
+
         Self::Short(short)
       }
       _ => Self::Long(*blake3::hash(bytes).as_bytes()),
@@ -1121,6 +1182,7 @@ where
     if self.staged.len() == self.staged.capacity() {
       self.flush()?;
     }
+
     self.staged.push(row);
     self.len += 1;
 
@@ -1269,7 +1331,9 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), IngestError> {
     path: path.to_path_buf(),
     source,
   })?;
+
   text.push(b'\n');
+
   fs::write(path, text).map_err(|source| IngestError::io(path, source))
 }
 
@@ -1283,40 +1347,50 @@ mod tests {
   #[test]
   fn a_streamed_table_is_byte_for_byte_the_array_written_whole() -> TestResult {
     let work = tempfile::tempdir()?;
+
     // Enough rows to fill the staging buffer several times and end on a partial one.
     let rows: Vec<[u32; node::WIDTH]> = (0..5_000_u32)
       .map(|r| [r, r ^ 0x5a5a, 7, r % 3, 0, 1, NO_REF, r])
       .collect();
+
     let dims: Vec<u32> = (0..70_000_u32).map(|d| d.wrapping_mul(2_654_435_761)).collect();
 
     let mut streamed = Rows::<u32, { node::WIDTH }>::create(work.path(), "streamed/index.npy")?;
     let mut streamed_dims = Rows::<u32, 1>::create(work.path(), "streamed/dims.npy")?;
+
     for &row in &rows {
       streamed.push(row)?;
     }
+
     for &dim in &dims {
       streamed_dims.push([dim])?;
     }
+
     assert_eq!((streamed.len(), streamed_dims.len()), (rows.len(), dims.len()));
+
     let (index, dims_entry) = (streamed.finish()?, streamed_dims.finish()?);
 
     let whole = table(work.path(), "whole/index.npy", &rows)?;
     let whole_dims = NpyWriter::write_array(work.path(), "whole/dims.npy", &[dims.len() as u64], &dims)?;
+
     for (streamed, whole) in [(&index, &whole), (&dims_entry, &whole_dims)] {
       assert_eq!(
         fs::read(work.path().join(&streamed.path))?,
         fs::read(work.path().join(&whole.path))?
       );
+
       assert_eq!((streamed.bytes, &streamed.blake3), (whole.bytes, &whole.blake3));
     }
 
     let empty = Rows::<u64, { block::WIDTH }>::create(work.path(), "streamed/blocks.npy")?.finish()?;
     let whole_empty = table::<u64, { block::WIDTH }>(work.path(), "whole/blocks.npy", &[])?;
+
     assert_eq!(
       fs::read(work.path().join(&empty.path))?,
       fs::read(work.path().join(&whole_empty.path))?,
       "an empty table too"
     );
+
     Ok(())
   }
 
@@ -1342,13 +1416,17 @@ mod tests {
     ];
 
     assert_eq!(ids, [0, 0, 1, 2, 3, 3, 4, 5, 5]);
+
     let (_, report) = writer.finish()?;
+
     assert_eq!(
       (report.blocks.values, report.blocks.unique),
       (9, 6),
       "every value counted, each distinct block once"
     );
+
     assert_eq!(report.blocks.small_unique_bytes, (SHORT_BLOCK + 1 + SHORT_BLOCK) as u64);
+
     Ok(())
   }
 }

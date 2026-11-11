@@ -223,6 +223,7 @@ impl Recipe {
   pub fn params(mut self, params: &impl Serialize) -> Result<Self, StoreError> {
     finite::check(params).map_err(|source| StoreError::Params { source })?;
     self.params = serde_json::to_value(params).map_err(|source| StoreError::Params { source })?;
+
     Ok(self)
   }
 
@@ -233,21 +234,26 @@ impl Recipe {
   #[must_use]
   pub fn key(&self) -> Key {
     let mut hasher = blake3::Hasher::new_derive_key(KEY_CONTEXT);
+
     let mut field = |bytes: &[u8]| {
       hasher.update(&(bytes.len() as u64).to_le_bytes());
       hasher.update(bytes);
     };
+
     field(self.kind.as_bytes());
     field(self.producer.name.as_bytes());
     field(self.producer.version.as_bytes());
     field(self.producer.closure.as_bytes());
+
     let mut params = Vec::new();
     canonical(&self.params, &mut params);
     field(&params);
     field(&(self.inputs.len() as u64).to_le_bytes());
+
     for input in &self.inputs {
       field(input.as_bytes());
     }
+
     hasher.finalize().into()
   }
 }
@@ -265,6 +271,7 @@ const EXACT_F64: f64 = 9_007_199_254_740_992.0;
 /// * `out` - the buffer the canonical bytes are appended to.
 fn canonical(value: &serde_json::Value, out: &mut Vec<u8>) {
   use serde_json::Value;
+
   match value {
     Value::Null => out.extend_from_slice(b"null"),
     Value::Bool(flag) => out.extend_from_slice(if *flag { b"true" } else { b"false" }),
@@ -275,43 +282,52 @@ fn canonical(value: &serde_json::Value, out: &mut Vec<u8>) {
         int.to_string()
       } else {
         let float = number.as_f64().unwrap_or(f64::NAN);
+
         if float.fract() == 0.0 && float.abs() < EXACT_F64 {
           #[expect(
             clippy::cast_possible_truncation,
             reason = "|float| < 2^53 and integral, so the cast is exact"
           )]
           let int = float as i64;
+
           int.to_string()
         } else {
           // Rust prints the shortest representation that round-trips, so this is a function of the value alone.
           format!("{float:?}")
         }
       };
+
       out.extend_from_slice(text.as_bytes());
     }
     Value::String(text) => out.extend_from_slice(Value::String(text.clone()).to_string().as_bytes()),
     Value::Array(items) => {
       out.push(b'[');
+
       for (index, item) in items.iter().enumerate() {
         if index > 0 {
           out.push(b',');
         }
+
         canonical(item, out);
       }
+
       out.push(b']');
     }
     Value::Object(map) => {
       let mut entries: Vec<(&String, &Value)> = map.iter().collect();
       entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
       out.push(b'{');
+
       for (index, (name, item)) in entries.into_iter().enumerate() {
         if index > 0 {
           out.push(b',');
         }
+
         out.extend_from_slice(Value::String(name.clone()).to_string().as_bytes());
         out.push(b':');
         canonical(item, out);
       }
+
       out.push(b'}');
     }
   }
@@ -328,6 +344,7 @@ mod tests {
   fn canonical_text(value: &serde_json::Value) -> String {
     let mut out = Vec::new();
     canonical(value, &mut out);
+
     String::from_utf8(out).unwrap_or_default()
   }
 
@@ -338,11 +355,13 @@ mod tests {
   #[test]
   fn the_canonical_form_sorts_keys_and_normalises_numbers() {
     let value = json!({ "b": [1, 2.5, -0.0, null, true], "a": { "y": "q\"uote", "x": false }, "Z": 1e300 });
+
     assert_eq!(
       canonical_text(&value),
       r#"{"Z":1e300,"a":{"x":false,"y":"q\"uote"},"b":[1,2.5,0,null,true]}"#,
       "keys sort bytewise, so upper case first"
     );
+
     // Integral floats below 2^53 become integers; at or above it they stay floats; u64 beyond i64 stays exact.
     assert_eq!(canonical_text(&json!(9_007_199_254_740_991.0)), "9007199254740991");
     assert_eq!(canonical_text(&json!(9_007_199_254_740_992.0)), "9007199254740992.0");
@@ -359,7 +378,9 @@ mod tests {
       .input(Key::from_bytes([1; 32]))
       .params(&json!({ "window": 350.0, "tasks": ["SR", "NR"], "lr": 0.001 }))?
       .key();
+
     assert_eq!(key.to_hex(), GOLDEN);
+
     Ok(())
   }
 
@@ -369,6 +390,7 @@ mod tests {
   #[test]
   fn every_part_of_a_recipe_is_in_its_key() -> TestResult {
     let base = recipe().params(&json!({ "n": 1 }))?;
+
     let variants = [
       Recipe {
         kind: "test.other".into(),
@@ -389,22 +411,27 @@ mod tests {
       base.clone().params(&json!({ "n": 2 }))?,
       base.clone().input(Key::from_bytes([0; 32])),
     ];
+
     for (index, variant) in variants.iter().enumerate() {
       assert_ne!(variant.key(), base.key(), "variant {index}");
     }
+
     Ok(())
   }
 
   #[test]
   fn input_order_matters_and_fields_cannot_bleed_into_each_other() {
     let (one, two) = (Key::from_bytes([1; 32]), Key::from_bytes([2; 32]));
+
     assert_ne!(
       recipe().input(one).input(two).key(),
       recipe().input(two).input(one).key()
     );
+
     // Without length prefixes these two would hash the same concatenation.
     let a = Recipe::new("ab", Producer::with_closure("c", "1", "x"));
     let b = Recipe::new("a", Producer::with_closure("bc", "1", "x"));
+
     assert_ne!(a.key(), b.key());
   }
 
@@ -412,19 +439,23 @@ mod tests {
   fn a_key_round_trips_through_text_and_serde_and_rejects_bad_hex() -> TestResult {
     let key = Key::from(blake3::hash(b"round trip"));
     let json = serde_json::to_string(&key)?;
+
     assert_eq!(json, format!("\"{key}\""));
     assert_eq!(serde_json::from_str::<Key>(&json)?, key);
     assert_eq!(String::from(key), key.to_hex());
     assert_eq!(Key::try_from(key.to_hex())?, key);
+
     for bad in ["", "zz", &key.to_hex()[..63], &format!("{key}0")] {
       assert!(
         matches!(bad.parse::<Key>(), Err(StoreError::InvalidKey(text)) if text == bad),
         "{bad:?}"
       );
     }
+
     assert!(serde_json::from_str::<Key>("\"nope\"").is_err());
     assert_eq!(format!("{key:?}"), format!("Key({})", &key.to_hex()[..16]));
     assert_eq!(key.shard(), key.to_hex()[..2]);
+
     Ok(())
   }
 
@@ -432,9 +463,11 @@ mod tests {
   fn keys_order_as_their_hex_does() {
     let mut keys: Vec<Key> = (0_u8..20).map(|i| Key::from(blake3::hash(&[i]))).collect();
     keys.sort();
+
     let hex: Vec<String> = keys.iter().map(Key::to_hex).collect();
     let mut sorted = hex.clone();
     sorted.sort();
+
     assert_eq!(hex, sorted);
   }
 }

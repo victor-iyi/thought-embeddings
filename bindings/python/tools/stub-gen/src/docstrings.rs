@@ -58,11 +58,13 @@ pub fn google_style(stub: &str) -> Result<String> {
 
     if trimmed.starts_with("def ") || trimmed.starts_with("async def ") {
       let end = signature_end(&lines, i).with_context(|| format!("unterminated signature: {trimmed}"))?;
+
       let text = lines[i..=end]
         .iter()
         .map(|line| line.trim())
         .collect::<Vec<_>>()
         .join(" ");
+
       signature = Some(parse_signature(&text).with_context(|| format!("parsing the signature {text}"))?);
       out.extend(lines[i..=end].iter().map(|line| (*line).to_owned()));
       i = end + 1;
@@ -74,11 +76,14 @@ pub fn google_style(stub: &str) -> Result<String> {
       let close = (i + 1..lines.len())
         .find(|&j| lines[j].trim() == "\"\"\"")
         .context("unterminated docstring")?;
+
       let indent = &line[..line.len() - trimmed.len()];
+
       let body: Vec<&str> = lines[i + 1..close]
         .iter()
         .map(|line| line.strip_prefix(indent).unwrap_or(line.trim_start()))
         .collect();
+
       out.extend(render(indent, &body, signature.take().as_ref())?);
       i = close + 1;
 
@@ -92,6 +97,7 @@ pub fn google_style(stub: &str) -> Result<String> {
   }
 
   let mut text = out.join("\n");
+
   if stub.ends_with('\n') {
     text.push('\n');
   }
@@ -142,9 +148,12 @@ fn unquoted(text: &str) -> impl Iterator<Item = (usize, char, i32)> + '_ {
 /// `None` if no later line balances the brackets and ends in `:` (or `: ...`).
 fn signature_end(lines: &[&str], start: usize) -> Option<usize> {
   let mut depth = 0_i32;
+
   for (index, line) in lines.iter().enumerate().skip(start) {
     depth += unquoted(line).last().map_or(0, |(_, _, depth)| depth);
+
     let line = line.trim_end();
+
     if depth == 0 && (line.ends_with(':') || line.ends_with(": ...")) {
       return Some(index);
     }
@@ -161,10 +170,12 @@ fn signature_end(lines: &[&str], start: usize) -> Option<usize> {
 fn split_top_level(text: &str) -> Vec<&str> {
   let mut parts = Vec::new();
   let mut start = 0;
+
   for (at, _, _) in unquoted(text).filter(|&(_, c, depth)| c == ',' && depth == 0) {
     parts.push(text[start..at].trim());
     start = at + 1;
   }
+
   parts.push(text[start..].trim());
   parts.retain(|part| !part.is_empty());
 
@@ -186,27 +197,33 @@ fn parse_signature(text: &str) -> Result<Signature> {
   let def = text.find("def ").context("no `def`")?;
   let open = text[def..].find('(').context("no `(`")? + def;
   let name = text[def + 4..open].trim().to_owned();
+
   let close = unquoted(&text[open..])
     .find(|&(_, c, depth)| c == ')' && depth == 0)
     .map(|(at, _, _)| open + at)
     .context("no matching `)`")?;
 
   let mut parameters = HashMap::new();
+
   for parameter in split_top_level(&text[open + 1..close]) {
     let Some((name, annotation)) = parameter.split_once(':') else {
       continue;
     };
+
     // The default follows the first top-level `=`, outside any quoted literal.
     let annotation = unquoted(annotation)
       .find(|&(_, c, depth)| c == '=' && depth == 0)
       .map_or(annotation, |(at, _, _)| &annotation[..at]);
+
     parameters.insert(name.trim().trim_start_matches('*').to_owned(), clean_type(annotation));
   }
 
   let rest = text[close + 1..].trim();
+
   let returns = rest.strip_prefix("->").map(|annotation| {
     let annotation = annotation.trim_end();
     let annotation = annotation.strip_suffix("...").unwrap_or(annotation).trim_end();
+
     clean_type(annotation.strip_suffix(':').unwrap_or(annotation))
   });
 
@@ -224,6 +241,7 @@ fn parse_signature(text: &str) -> Result<Signature> {
 /// * `annotation` - The annotation as the signature spells it, possibly quoted and padded.
 fn clean_type(annotation: &str) -> String {
   let annotation = annotation.trim();
+
   let unquoted = ['"', '\'']
     .iter()
     .find_map(|&q| annotation.strip_prefix(q).and_then(|inner| inner.strip_suffix(q)))
@@ -251,10 +269,12 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
     .iter()
     .position(|line| !line.trim().is_empty())
     .unwrap_or(body.len());
+
   let end = body
     .iter()
     .rposition(|line| !line.trim().is_empty())
     .map_or(start, |at| at + 1);
+
   let body = &body[start..end];
 
   if body.is_empty() {
@@ -263,6 +283,7 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
 
   if body.len() == 1 {
     let line = format!("{indent}\"\"\"{}\"\"\"", body[0]);
+
     if width(&line) <= LINE_WIDTH {
       return Ok(vec![line]);
     }
@@ -276,6 +297,7 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
     .iter()
     .position(|line| line.trim().is_empty())
     .unwrap_or(body.len());
+
   lines.extend(reflow(
     &body[..summary_end],
     indent,
@@ -283,18 +305,22 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
     indent,
     &format!("{indent}\"\"\"{}", body[0]),
   ));
+
   i += summary_end;
 
   while i < body.len() {
     let line = body[i];
+
     match line {
       "Args:" | "Arguments:" => {
         lines.push(format!("{indent}{line}"));
         i += 1;
+
         while i < body.len() && body[i].starts_with(ENTRY) && !body[i].starts_with(CONTINUATION) {
           let entry_end = (i + 1..body.len())
             .find(|&j| !body[j].starts_with(CONTINUATION))
             .unwrap_or(body.len());
+
           lines.extend(typed_argument(indent, &body[i..entry_end], signature)?);
           i = entry_end;
         }
@@ -302,9 +328,11 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
       "Returns:" => {
         lines.push(format!("{indent}{line}"));
         i += 1;
+
         let section_end = (i..body.len())
           .find(|&j| !body[j].starts_with(ENTRY))
           .unwrap_or(body.len());
+
         lines.extend(typed_returns(indent, &body[i..section_end], signature)?);
         i = section_end;
       }
@@ -314,10 +342,12 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
         } else {
           format!("{indent}{line}")
         });
+
         i += 1;
       }
     }
   }
+
   lines.push(format!("{indent}\"\"\""));
 
   Ok(lines)
@@ -340,6 +370,7 @@ fn render(indent: &str, body: &[&str], signature: Option<&Signature>) -> Result<
 /// - "... which is not a typed parameter" if the signature has no annotated parameter of that name.
 fn typed_argument(indent: &str, entry: &[&str], signature: Option<&Signature>) -> Result<Vec<String>> {
   let first = &entry[0][ENTRY.len()..];
+
   let (name, description) = first
     .split_once(':')
     .with_context(|| format!("an `Args:` entry without `name:`: {first}"))?;
@@ -350,6 +381,7 @@ fn typed_argument(indent: &str, entry: &[&str], signature: Option<&Signature>) -
   }
 
   let signature = signature.with_context(|| format!("`Args:` outside a function documents `{name}`"))?;
+
   let Some(annotation) = signature.parameters.get(name.trim_start_matches('*')) else {
     bail!(
       "the docstring of `{}` documents `{name}`, which is not a typed parameter",
@@ -386,15 +418,18 @@ fn typed_argument(indent: &str, entry: &[&str], signature: Option<&Signature>) -
 /// - "... has an empty `Returns:` section" if `section` is empty.
 fn typed_returns(indent: &str, section: &[&str], signature: Option<&Signature>) -> Result<Vec<String>> {
   let signature = signature.context("a `Returns:` section outside a function")?;
+
   let returns = signature
     .returns
     .as_deref()
     .with_context(|| format!("`{}` documents `Returns:` but has no return annotation", signature.name))?;
+
   let Some(first) = section.first() else {
     bail!("`{}` has an empty `Returns:` section", signature.name);
   };
 
   let description = &first[ENTRY.len()..];
+
   if description.starts_with(&format!("{returns}:")) {
     return Ok(section.iter().map(|line| format!("{indent}{line}")).collect());
   }
@@ -446,17 +481,21 @@ fn reflow(paragraph: &[&str], indent: &str, first_prefix: &str, rest_prefix: &st
   // The opening quotes take the first word directly; every other word follows a space. `bare` is false only once
   // the line holds a word or a label after its prefix, so a break never leaves a whitespace-only line behind.
   let mut bare = current.ends_with("\"\"\"");
+
   for word in words {
     if !bare && width(&current) + 1 + width(word) > LINE_WIDTH {
       lines.push(std::mem::replace(&mut current, rest_prefix.to_owned()));
       bare = true;
     }
+
     if !bare {
       current.push(' ');
     }
+
     current.push_str(word);
     bare = false;
   }
+
   lines.push(current);
 
   lines
@@ -483,6 +522,7 @@ mod tests {
   #[test]
   fn the_summary_moves_onto_the_opening_quotes() {
     let stub = "def f() -> int:\n    \"\"\"\n    Summary.\n\n    More.\n    \"\"\"\n";
+
     assert_eq!(
       rewrite(stub),
       "def f() -> int:\n    \"\"\"Summary.\n\n    More.\n    \"\"\"\n"
@@ -501,12 +541,14 @@ mod tests {
       "def f(a: str | PathLike[str], /, b: \"typing.Literal['x', 'y']\" = 'x', *, c: int | None = None)",
       " -> 'dict[str, object]':\n",
     );
+
     let stub = [
       def,
       "    \"\"\"\n    Summary.\n\n    Args:\n        a: First.\n        b: Second,\n            continued.\n",
       "        c: Third.\n\n    Returns:\n        The record.\n    \"\"\"\n",
     ]
     .concat();
+
     let expected = [
       def,
       "    \"\"\"Summary.\n\n    Args:\n        a (str | PathLike[str]): First.\n",
@@ -514,6 +556,7 @@ mod tests {
       "    Returns:\n        dict[str, object]: The record.\n    \"\"\"\n",
     ]
     .concat();
+
     assert_eq!(rewrite(&stub), expected);
   }
 
@@ -523,16 +566,19 @@ mod tests {
       "def f(\n    self, /, key: str, force: bool = False\n) -> bool:\n",
       "    \"\"\"\n    S.\n\n    Args:\n        force: F.\n    \"\"\"\n",
     );
+
     assert!(rewrite(stub).contains("        force (bool): F.\n"));
   }
 
   #[test]
   fn an_entry_that_outgrows_the_line_is_rewrapped_without_losing_words() {
     let long = "word ".repeat(22);
+
     let stub = format!(
       "def f(a: str) -> None:\n    \"\"\"\n    S.\n\n    Args:\n        a: {}\n    \"\"\"\n",
       long.trim()
     );
+
     let out = rewrite(&stub);
     assert!(out.lines().all(|line| width(line) <= LINE_WIDTH), "{out}");
     assert_eq!(out.matches("word").count(), 22);
@@ -572,6 +618,7 @@ mod tests {
       "def f(a: int) -> int:\n    \"\"\"\n    S.\n\n    Args:\n        a (Number): Hand typed.\n\n",
       "    Returns:\n        int: Hand typed.\n    \"\"\"\n",
     );
+
     let out = rewrite(stub);
     assert!(out.contains("        a (Number): Hand typed.\n"), "{out}");
     assert!(out.contains("        int: Hand typed.\n"), "{out}");
@@ -584,6 +631,7 @@ mod tests {
       "def f(*args: str, **kwargs: int) -> None:\n",
       "    \"\"\"\n    S.\n\n    Args:\n        *args: A.\n        **kwargs: K.\n    \"\"\"\n",
     );
+
     let out = rewrite(stub);
     assert!(out.contains("        *args (str): A.\n"), "{out}");
     assert!(out.contains("        **kwargs (int): K.\n"), "{out}");
@@ -595,6 +643,7 @@ mod tests {
       "def f(a: str = 'x=y: (z, w)', b: dict[str, int] = {}) -> None:\n",
       "    \"\"\"\n    S.\n\n    Args:\n        a: A.\n        b: B.\n    \"\"\"\n",
     );
+
     let out = rewrite(stub);
     assert!(out.contains("        a (str): A.\n"), "{out}");
     assert!(out.contains("        b (dict[str, int]): B.\n"), "{out}");
@@ -618,6 +667,7 @@ mod tests {
   fn returns_without_a_return_annotation_is_an_error() {
     let stub = "def f(a: str):\n    \"\"\"\n    S.\n\n    Returns:\n        Something.\n    \"\"\"\n";
     let error = google_style(stub).expect_err("refused");
+
     assert!(format!("{error:#}").contains("no return annotation"), "{error:#}");
   }
 
@@ -625,6 +675,7 @@ mod tests {
   fn an_empty_returns_section_is_an_error() {
     let stub = "def f() -> int:\n    \"\"\"\n    S.\n\n    Returns:\n    \"\"\"\n";
     let error = google_style(stub).expect_err("refused");
+
     assert!(format!("{error:#}").contains("empty `Returns:`"), "{error:#}");
   }
 
@@ -632,6 +683,7 @@ mod tests {
   fn arguments_in_a_docstring_that_follows_no_def_are_an_error() {
     let stub = "class C:\n    \"\"\"\n    S.\n\n    Args:\n        a: A.\n    \"\"\"\n";
     let error = google_style(stub).expect_err("refused");
+
     assert!(format!("{error:#}").contains("`Args:` outside a function"), "{error:#}");
   }
 
@@ -639,17 +691,21 @@ mod tests {
   fn an_argument_entry_without_a_colon_is_an_error() {
     let stub = "def f(a: str) -> None:\n    \"\"\"\n    S.\n\n    Args:\n        a is the thing\n    \"\"\"\n";
     let error = google_style(stub).expect_err("refused");
+
     assert!(format!("{error:#}").contains("without `name:`"), "{error:#}");
   }
 
   #[test]
   fn an_unterminated_docstring_or_signature_is_an_error() {
     let docstring = google_style("X: int\n\"\"\"\nNever closed.\n").expect_err("refused");
+
     assert!(
       format!("{docstring:#}").contains("unterminated docstring"),
       "{docstring:#}"
     );
+
     let signature = google_style("def f(\n    a: int,\n").expect_err("refused");
+
     assert!(
       format!("{signature:#}").contains("unterminated signature"),
       "{signature:#}"
@@ -663,7 +719,9 @@ mod tests {
       "    a: \"Literal[')']\" = ')', b: \"x)\" = 1,",
       ") -> None: ...",
     ];
+
     assert_eq!(signature_end(&lines, 0), Some(2));
+
     let signature = parse_signature(&lines.join(" ")).expect("parses");
     assert_eq!(signature.parameters["a"], "Literal[')']");
     assert_eq!(signature.parameters["b"], "x)");
@@ -690,6 +748,7 @@ mod tests {
     // The class documents `a` too: had the function's signature carried over, it would be typed `a (str)`.
     let stub = "def f(a: str) -> None: ...\n\nclass C:\n    \"\"\"\n    S.\n\n    Args:\n        a: A.\n    \"\"\"\n";
     let error = google_style(stub).expect_err("refused");
+
     assert!(format!("{error:#}").contains("`Args:` outside a function"), "{error:#}");
   }
 
@@ -698,10 +757,12 @@ mod tests {
     // `"""` on each side takes six columns.
     let text = "x".repeat(LINE_WIDTH - 6);
     let stub = format!("X: int\n\"\"\"\n{text}\n\"\"\"\n");
+
     assert_eq!(rewrite(&stub), format!("X: int\n\"\"\"{text}\"\"\"\n"));
 
     let wider = format!("{text}x");
     let out = rewrite(&format!("X: int\n\"\"\"\n{wider}\n\"\"\"\n"));
+
     assert_eq!(
       out,
       format!("X: int\n\"\"\"{wider}\n\"\"\"\n"),
@@ -713,16 +774,19 @@ mod tests {
   fn an_entry_exactly_as_wide_as_a_line_keeps_its_continuation_lines() {
     // `        a (str): ` takes 17 columns; the words fill the line to exactly its width.
     let words = format!("{} {}", "y".repeat(50), "z".repeat(LINE_WIDTH - 17 - 51));
+
     let stub = [
       "def f(a: str) -> None:\n    \"\"\"\n    S.\n\n    Args:\n",
       &format!("        a: {words}\n"),
       "            one\n            two\n    \"\"\"\n",
     ]
     .concat();
+
     let out = rewrite(&stub);
 
     let entry = format!("        a (str): {words}");
     assert_eq!(width(&entry), LINE_WIDTH);
+
     assert!(
       out.contains(&format!("{entry}\n            one\n            two\n")),
       "{out}"
@@ -739,7 +803,9 @@ mod tests {
       out.contains(&format!("        a (str):\n            {long}\n            tail\n")),
       "{out}"
     );
+
     let body: Vec<&str> = out.lines().collect();
+
     assert!(
       body.iter().all(|line| line.is_empty() || !line.trim().is_empty()),
       "a whitespace-only line: {out}"
@@ -754,6 +820,7 @@ mod tests {
     /// A docstring body of a summary and one documented argument, both made of the given words.
     fn stub(summary: &[String], description: &[String]) -> String {
       let description = description.join(" ");
+
       format!(
         concat!(
           "def f(value: dict[str, int] | None = None) -> list[str]:\n",

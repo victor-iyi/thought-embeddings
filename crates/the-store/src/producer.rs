@@ -40,13 +40,17 @@ pub const LOCK_HASH: &str = env!("THE_LOCK_HASH");
 #[must_use]
 pub const fn closure(package: &str) -> Option<&'static str> {
   let mut index = 0;
+
   while index < CLOSURES.len() {
     let (name, closure) = CLOSURES[index];
+
     if same_bytes(name, package) {
       return Some(closure);
     }
+
     index += 1;
   }
+
   None
 }
 
@@ -57,16 +61,21 @@ pub const fn closure(package: &str) -> Option<&'static str> {
 /// * `a`, `b` - the strings to compare.
 const fn same_bytes(a: &str, b: &str) -> bool {
   let (a, b) = (a.as_bytes(), b.as_bytes());
+
   if a.len() != b.len() {
     return false;
   }
+
   let mut index = 0;
+
   while index < a.len() {
     if a[index] != b[index] {
       return false;
     }
+
     index += 1;
   }
+
   true
 }
 
@@ -184,15 +193,18 @@ mod tests {
   #[test]
   fn every_closure_in_the_table_is_a_hex_hash_and_the_table_is_sorted() {
     assert_ne!(CLOSURES.len(), 0);
+
     assert!(
       CLOSURES.windows(2).all(|pair| pair[0].0 < pair[1].0),
       "sorted and unique"
     );
+
     for (name, closure) in CLOSURES {
       assert_eq!(closure.len(), 64, "{name}");
       assert!(closure.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
       assert_eq!(super::closure(name), Some(*closure));
     }
+
     assert_eq!(LOCK_HASH.len(), 64, "built inside the workspace, so the lock was found");
   }
 

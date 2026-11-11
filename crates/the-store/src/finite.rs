@@ -283,9 +283,11 @@ mod tests {
   impl Serialize for FloatKey {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
       use serde::ser::SerializeMap;
+
       let mut map = serializer.serialize_map(Some(1))?;
       map.serialize_key(&self.0)?;
       map.serialize_value(&0_u8)?;
+
       map.end()
     }
   }
@@ -341,6 +343,7 @@ mod tests {
         assert!(refused.is_err(), "{name}: {bad} was accepted");
       }
     }
+
     assert!(check(&Newtype(f32::NAN)).is_err(), "an f32 NaN is caught too");
     assert!(check(&Newtype(1.0)).is_ok());
     assert!(check(&Shape::Unit).is_ok());
@@ -353,6 +356,7 @@ mod tests {
     let Err(error) = check(&f64::NEG_INFINITY) else {
       panic!("-inf was accepted")
     };
+
     let text = error.to_string();
     assert!(text.starts_with("-inf is not a finite number"), "{text}");
     assert!(text.contains("null"), "{text}");

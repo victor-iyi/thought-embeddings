@@ -18,11 +18,14 @@ fn store_root(mut command: Command, cwd: &Path, env: &[(&str, &Path)]) -> Result
     .current_dir(cwd)
     .env_remove(STORE_ENV)
     .env_remove("THE_STORE_REMOTE");
+
   for (var, value) in env {
     command.env(var, value);
   }
+
   let output = command.output()?;
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
   let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
 
   Ok(PathBuf::from(status["root"].as_str().ok_or("status has a root")?))
@@ -32,6 +35,7 @@ fn store_root(mut command: Command, cwd: &Path, env: &[(&str, &Path)]) -> Result
 fn with_dotenv() -> Command {
   let mut command = binary();
   command.env_remove(NO_DOTENV_ENV);
+
   command
 }
 
@@ -44,10 +48,12 @@ fn every_subdirectory_of_a_workspace_shares_one_store() -> TestResult {
   let expected = workspace.join("res").join("store");
   assert_eq!(store_root(binary(), &workspace, &[])?, expected);
   assert_eq!(store_root(binary(), &nested, &[])?, expected);
+
   assert!(
     !nested.join("res").exists(),
     "no stray store beside the working directory"
   );
+
   Ok(())
 }
 
@@ -56,7 +62,9 @@ fn the_workspace_env_file_fills_an_unset_or_empty_variable_and_a_set_one_wins() 
   let (_dir, workspace) = scratch_workspace()?;
   let nested = workspace.join("crates").join("the-cli");
   std::fs::create_dir_all(&nested)?;
+
   let from_file = workspace.join("elsewhere").join("store");
+
   std::fs::write(
     workspace.join(DOTENV_FILE),
     format!("# the store, outside res/\n{STORE_ENV}=\"{}\"\n", from_file.display()),
@@ -67,22 +75,27 @@ fn the_workspace_env_file_fills_an_unset_or_empty_variable_and_a_set_one_wins() 
     from_file,
     "read from any subdirectory"
   );
+
   assert_eq!(
     store_root(with_dotenv(), &nested, &[(STORE_ENV, Path::new(""))])?,
     from_file,
     "an empty variable counts as unset"
   );
+
   let from_shell = workspace.join("shell").join("store");
+
   assert_eq!(
     store_root(with_dotenv(), &nested, &[(STORE_ENV, &from_shell)])?,
     from_shell,
     "the shell's value wins"
   );
+
   assert_eq!(
     store_root(binary(), &nested, &[])?,
     workspace.join("res").join("store"),
     "switched off, the default res/store applies"
   );
+
   Ok(())
 }
 
@@ -98,6 +111,7 @@ fn a_malformed_env_file_stops_the_run_and_names_the_file() -> TestResult {
 
   assert!(!output.status.success());
   assert!(String::from_utf8_lossy(&output.stderr).contains(DOTENV_FILE));
+
   Ok(())
 }
 
@@ -107,11 +121,14 @@ fn remote_of(command: &mut Command, workspace: &Path, args: &[&Path]) -> Result<
     .arg("--json")
     .current_dir(workspace)
     .env_remove("THE_STORE_REMOTE");
+
   for arg in args {
     command.arg(arg);
   }
+
   let output = command.args(["store", "status"]).output()?;
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
   let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
 
   Ok(status["remote"].as_str().unwrap_or("none").to_owned())
@@ -124,6 +141,7 @@ fn the_env_file_names_the_remote_tier_unless_the_flag_does() -> TestResult {
   let from_flag = workspace.join("flag");
   std::fs::create_dir_all(&from_file)?;
   std::fs::create_dir_all(&from_flag)?;
+
   std::fs::write(
     workspace.join(DOTENV_FILE),
     format!("THE_STORE_REMOTE=\"{}\"\n", from_file.display()),
@@ -140,12 +158,14 @@ fn the_env_file_names_the_remote_tier_unless_the_flag_does() -> TestResult {
     "none",
     "switched off, no tier"
   );
+
   Ok(())
 }
 
 #[test]
 fn a_relative_the_store_is_refused() -> TestResult {
   let cwd = tempfile::tempdir()?;
+
   let output = binary()
     .args(["store", "status"])
     .current_dir(cwd.path())
@@ -154,10 +174,12 @@ fn a_relative_the_store_is_refused() -> TestResult {
 
   assert!(!output.status.success());
   assert!(String::from_utf8_lossy(&output.stderr).contains("absolute"));
+
   assert!(
     !cwd.path().join("relative").exists(),
     "nothing is created for a refused root"
   );
+
   Ok(())
 }
 
@@ -167,6 +189,7 @@ fn help_lists_the_global_logging_flags() -> TestResult {
   let help = String::from_utf8(output.stdout)?;
 
   assert!(output.status.success());
+
   for flag in [
     "--verbose",
     "--quiet",
@@ -178,6 +201,7 @@ fn help_lists_the_global_logging_flags() -> TestResult {
   ] {
     assert!(help.contains(flag), "--help lists {flag}");
   }
+
   Ok(())
 }
 
@@ -186,7 +210,9 @@ fn log_json_writes_events_where_it_is_told_from_any_directory() -> TestResult {
   let dir = tempfile::tempdir()?;
   let cwd = dir.path().join("elsewhere");
   std::fs::create_dir_all(&cwd)?;
+
   let log = dir.path().join("logs").join("run.jsonl");
+
   let output = binary()
     // No `-v`: the file records the workspace's debug events whatever the console's level.
     .args(["--color", "never", "--json", "--store"])
@@ -199,7 +225,9 @@ fn log_json_writes_events_where_it_is_told_from_any_directory() -> TestResult {
     .output()?;
 
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
   let events = std::fs::read_to_string(&log)?;
+
   let saved = events
     .lines()
     .map(serde_json::from_str::<serde_json::Value>)
@@ -207,21 +235,26 @@ fn log_json_writes_events_where_it_is_told_from_any_directory() -> TestResult {
     .into_iter()
     .find(|event| event["message"] == "bench report saved")
     .ok_or("the debug event reached the log")?;
+
   assert_eq!(saved["level"], "DEBUG");
+
   assert!(
     !String::from_utf8_lossy(&output.stderr).contains("bench report saved"),
     "the console stays at its own level"
   );
+
   assert!(
     std::fs::read_dir(&cwd)?.next().is_none(),
     "nothing written beside the working directory"
   );
+
   Ok(())
 }
 
 #[test]
 fn a_relative_or_missing_remote_is_refused() -> TestResult {
   let dir = tempfile::tempdir()?;
+
   for remote in [
     std::path::PathBuf::from("relative/remote"),
     dir.path().join("not-mounted"),
@@ -235,8 +268,11 @@ fn a_relative_or_missing_remote_is_refused() -> TestResult {
       .current_dir(dir.path())
       .env_remove("THE_STORE_REMOTE")
       .output()?;
+
     assert!(!output.status.success(), "{remote:?} was accepted");
   }
+
   assert!(!dir.path().join("relative").exists() && !dir.path().join("not-mounted").exists());
+
   Ok(())
 }

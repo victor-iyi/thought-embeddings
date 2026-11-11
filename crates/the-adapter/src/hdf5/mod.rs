@@ -284,6 +284,7 @@ impl Parts {
   /// Takes in one message of type `kind` with `flags`, its body `body` read at absolute offset `body_at`.
   fn message(&mut self, kind: u16, flags: u8, body: &[u8], body_at: u64, (offsets, lengths): (u8, u8)) -> Result<()> {
     let mut c = Cursor::new(body, body_at);
+
     // Bit 1: the message is shared (stored once elsewhere); MATLAB's files share none.
     if flags & 0b10 != 0 && matches!(kind, msg::SPACE | msg::DTYPE | msg::FILTERS | msg::ATTRIBUTE) {
       return Err(Hdf5Error::unsupported(
@@ -291,6 +292,7 @@ impl Parts {
         format!("shared message of type {kind}"),
       ));
     }
+
     match kind {
       msg::SPACE => self.space = Some(message::space(&mut c, lengths)?),
       msg::DTYPE => self.dtype = Some(message::dtype(&mut c)?),
@@ -374,31 +376,40 @@ impl<R: Read + Seek> Hdf5File<R> {
   pub fn open_with(source: R, in_order: bool) -> Result<Self> {
     let mut reader = Reader::new(source, in_order)?;
     let mut at = 0;
+
     let found = loop {
       if at + 8 > reader.len() {
         return Err(Hdf5Error::NotHdf5 { searched: reader.len() });
       }
+
       if reader.array::<8>(at)? == SIGNATURE {
         break at;
       }
+
       at = if at == 0 { 512 } else { at * 2 };
     };
 
     let head = reader.bytes_ref(found, 24.min(reader.len() - found))?;
     let mut c = Cursor::new(head, found);
     c.skip(8)?;
+
     let version = c.u8()?;
+
     if version > 1 {
       return Err(Hdf5Error::unsupported(found, format!("superblock version {version}")));
     }
+
     c.skip(4)?;
+
     let (offsets, lengths) = (c.u8()?, c.u8()?);
+
     if !(2..=8).contains(&offsets) || !(2..=8).contains(&lengths) {
       return Err(Hdf5Error::unsupported(
         found,
         format!("{offsets}-byte addresses, {lengths}-byte lengths"),
       ));
     }
+
     // Group K values and consistency flags, then (version 1 only) the indexed-storage K and padding.
     let fixed = 24 + if version == 1 { 4 } else { 0 };
     let rest = 4 * u64::from(offsets) + u64::from(offsets) + u64::from(offsets) + 24;
@@ -410,6 +421,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     let _driver = c.uint(offsets)?;
     let _root_name = c.uint(offsets)?;
     let root = c.uint(offsets)?;
+
     let threads = std::thread::available_parallelism()
       .map_or(1, NonZero::get)
       .min(MAX_THREADS);
@@ -476,15 +488,20 @@ impl<R: Read + Seek> Hdf5File<R> {
   pub fn object(&mut self, address: u64) -> Result<Object> {
     let at = self.absolute(address, address)?;
     let prefix: [u8; 16] = self.reader.array(at)?;
+
     if prefix[..4] == *b"OHDR" {
       return Err(Hdf5Error::unsupported(at, "a version 2 object header"));
     }
+
     let mut c = Cursor::new(&prefix, at);
     let version = c.u8()?;
+
     if version != 1 {
       return Err(Hdf5Error::unsupported(at, format!("object header version {version}")));
     }
+
     c.skip(1)?;
+
     let count = usize::from(c.u16()?);
     let _refs = c.u32()?;
     let size = u64::from(c.u32()?);
@@ -492,6 +509,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     let mut blocks = std::mem::take(&mut self.scratch.header_blocks);
     blocks.clear();
     blocks.push((at + 16, size));
+
     let mut parts = Parts::default();
     let walked = self.walk_header(at, count, &mut blocks, &mut parts);
     self.scratch.header_blocks = blocks;
@@ -506,28 +524,35 @@ impl<R: Read + Seek> Hdf5File<R> {
     let (base, sizes) = (self.base, (self.offsets, self.lengths));
     let mut read = 0;
     let mut next = 0;
+
     while next < blocks.len() && read < count {
       if next > MAX_DEPTH {
         return Err(Hdf5Error::malformed(at, "object header continuation chain too long"));
       }
+
       let (start, len) = blocks[next];
       next += 1;
+
       let block = self.reader.bytes_ref(start, len)?;
       let mut c = Cursor::new(block, start);
+
       while c.remaining() >= 8 && read < count {
         let kind = c.u16()?;
         let len = usize::from(c.u16()?);
         let flags = c.u8()?;
         c.skip(3)?;
+
         let body_at = c.offset();
         let body = c.take(len)?;
         c.align(8)?;
+
         if kind == msg::CONTINUATION {
           let mut b = Cursor::new(body, body_at);
           let offset = b.uint(sizes.0)?;
           let length = b.uint(sizes.1)?;
           blocks.push((absolute(base, offset, body_at)?, length));
         }
+
         read += 1;
         parts.message(kind, flags, body, body_at, sizes)?;
       }
@@ -544,12 +569,15 @@ impl<R: Read + Seek> Hdf5File<R> {
   /// [`Hdf5Error::Io`] if they cannot be read.
   pub fn members(&mut self, group: &Group) -> Result<Vec<(String, u64)>> {
     let heap_at = self.absolute(group.heap, group.heap)?;
+
     let head = self
       .reader
       .bytes_ref(heap_at, 8 + 2 * u64::from(self.lengths) + u64::from(self.offsets))?;
+
     let mut c = Cursor::new(head, heap_at);
     c.expect(*b"HEAP", "local heap")?;
     c.skip(4)?;
+
     let data_len = c.uint(self.lengths)?;
     let _free = c.uint(self.lengths)?;
     let data_offset = c.uint(self.offsets)?;
@@ -558,6 +586,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     let mut nodes = Vec::new();
     let mut seen = std::mem::take(&mut self.scratch.seen);
     seen.clear();
+
     let walked = self.group_nodes(group.btree, 0, &mut seen, &mut nodes);
     self.scratch.seen = seen;
     walked?;
@@ -565,16 +594,19 @@ impl<R: Read + Seek> Hdf5File<R> {
     // Every symbol first, then the names: the heap's bytes are borrowed from the cache only once nothing else reads.
     let (offsets, entry) = (self.offsets, 2 * u64::from(self.offsets) + 24);
     let mut symbols = Vec::new();
+
     for node in nodes {
       let at = self.absolute(node, node)?;
       let head: [u8; 8] = self.reader.array(at)?;
       let mut c = Cursor::new(&head, at);
       c.expect(*b"SNOD", "symbol table node")?;
       c.skip(2)?;
+
       let count = u64::from(c.u16()?);
       let body = self.reader.bytes_ref(at + 8, count * entry)?;
       let mut c = Cursor::new(body, at + 8);
       symbols.reserve(to_usize(count));
+
       for _ in 0..count {
         let name_at = to_usize(c.uint(offsets)?);
         let address = c.uint(offsets)?;
@@ -582,6 +614,7 @@ impl<R: Read + Seek> Hdf5File<R> {
         symbols.push((name_at, address));
       }
     }
+
     let names = self.reader.bytes_ref(data_at, data_len)?;
 
     symbols
@@ -590,6 +623,7 @@ impl<R: Read + Seek> Hdf5File<R> {
         let tail = names
           .get(name_at..)
           .ok_or_else(|| Hdf5Error::malformed(data_at, format!("name offset {name_at} past the local heap")))?;
+
         let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
 
         Ok((String::from_utf8_lossy(&tail[..end]).into_owned(), address))
@@ -602,6 +636,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     // A group node's keys are offsets into the local heap (one length each).
     let key_len = u64::from(self.lengths);
     let (level, entries, body_at) = self.btree_head(address, 0, depth, seen)?;
+
     if level == 0 {
       return self.btree_entries(body_at, entries, key_len, |_, child| {
         out.push(child);
@@ -610,10 +645,12 @@ impl<R: Read + Seek> Hdf5File<R> {
     }
 
     let mut children = Vec::with_capacity(to_usize(entries).min(1 << 10));
+
     self.btree_entries(body_at, entries, key_len, |_, child| {
       children.push(child);
       Ok(())
     })?;
+
     for child in children {
       self.group_nodes(child, depth + 1, seen, out)?;
     }
@@ -625,20 +662,25 @@ impl<R: Read + Seek> Hdf5File<R> {
   /// its level, its entry count and the absolute offset of its first key.
   fn btree_head(&mut self, address: u64, kind: u8, depth: usize, seen: &mut HashSet<u64>) -> Result<(u8, u64, u64)> {
     let at = self.absolute(address, address)?;
+
     // Each node is visited once per traversal, so a forged tree that shares or loops its nodes cannot multiply work.
     if !seen.insert(address) {
       return Err(Hdf5Error::malformed(at, "a B-tree node reached twice"));
     }
+
     if depth > MAX_DEPTH {
       return Err(Hdf5Error::malformed(at, "B-tree deeper than any real file's"));
     }
+
     let head_len = 8 + 2 * u64::from(self.offsets);
     let head = self.reader.bytes_ref(at, head_len)?;
     let mut c = Cursor::new(head, at);
     c.expect(*b"TREE", "B-tree node")?;
+
     let node_kind = c.u8()?;
     let level = c.u8()?;
     let entries = u64::from(c.u16()?);
+
     if node_kind != kind {
       return Err(Hdf5Error::malformed(
         at,
@@ -661,6 +703,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     let entry = key_len + u64::from(offsets);
     let body = self.reader.bytes_ref(at, entries * entry + key_len)?;
     let mut c = Cursor::new(body, at);
+
     for _ in 0..entries {
       let key_at = c.offset();
       let key = Cursor::new(c.take(to_usize(key_len))?, key_at);
@@ -683,6 +726,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     // A chunk key: its stored size, its filter mask, then one 8-byte offset per dimension and the element-size entry.
     let key_len = 8 + 8 * (rank as u64 + 1);
     let mut children = Vec::new();
+
     self.btree_entries(at, entries, key_len, |mut k, child| {
       let entry = ChunkEntry {
         bytes: u64::from(k.u32()?),
@@ -690,13 +734,16 @@ impl<R: Read + Seek> Hdf5File<R> {
         offsets: Shape::try_from_fn(rank, || k.uint(8))?,
         address: child,
       };
+
       if level == 0 {
         out.push(entry);
       } else {
         children.push(child);
       }
+
       Ok(())
     })?;
+
     for child in children {
       self.chunk_leaves(child, rank, (depth + 1, &mut *seen), out)?;
     }
@@ -726,14 +773,17 @@ impl<R: Read + Seek> Hdf5File<R> {
     let mut leaves = Vec::new();
     let total = self.plan(dataset, &mut leaves)?;
     let size = size_of::<T>();
+
     if !total.is_multiple_of(size as u64) {
       return Err(Hdf5Error::malformed(
         dataset.at,
         format!("{total} bytes are no whole number of {size}-byte values"),
       ));
     }
+
     let mut out = vec![T::zeroed(); to_usize(total) / size];
     self.fill(dataset, &leaves, bytemuck::cast_slice_mut(&mut out))?;
+
     // The file's numbers are little-endian (the datatype parser refuses others).
     if cfg!(target_endian = "big") && size > 1 {
       for value in &mut out {
@@ -747,28 +797,35 @@ impl<R: Read + Seek> Hdf5File<R> {
   /// Checks `dataset` can be read and returns its size in bytes, with its chunks (for a chunked one) in `leaves`.
   fn plan(&mut self, dataset: &Dataset, leaves: &mut Vec<ChunkEntry>) -> Result<u64> {
     let at = dataset.at;
+
     if matches!(dataset.dtype, Dtype::VarLen { .. }) {
       return Err(Hdf5Error::unsupported(at, "a variable-length dataset"));
     }
+
     let esize = dataset.dtype.size(self.offsets) as u64;
+
     let numel = dataset
       .space
       .numel()
       .ok_or_else(|| Hdf5Error::malformed(at, "dataspace overflows"))?;
+
     // A dataset's bytes are bounded by what holds them: its compact bytes, its contiguous run, or its chunks' stored
     // bytes inflated at most about 1032-fold (deflate's limit); a forged shape is refused before its buffer is
     // allocated.
     if let Layout::Chunked { btree: Some(btree), .. } = &dataset.layout {
       let mut seen = std::mem::take(&mut self.scratch.seen);
       seen.clear();
+
       let walked = self.chunk_leaves(*btree, dataset.space.shape.len(), (0, &mut seen), leaves);
       self.scratch.seen = seen;
       walked?;
     }
+
     let bound = match &dataset.layout {
       Layout::Compact { size, .. } | Layout::Contiguous { size, .. } => *size,
       Layout::Chunked { .. } => leaves.iter().map(|leaf| leaf.bytes).sum::<u64>().saturating_mul(1032),
     };
+
     let fits = |t: &u64| *t == 0 || *t <= bound.min(MAX_DATASET_BYTES);
 
     numel.checked_mul(esize).filter(fits).ok_or_else(|| {
@@ -783,6 +840,7 @@ impl<R: Read + Seek> Hdf5File<R> {
   fn fill(&mut self, dataset: &Dataset, leaves: &[ChunkEntry], out: &mut [u8]) -> Result<()> {
     let at = dataset.at;
     let total = out.len() as u64;
+
     match &dataset.layout {
       Layout::Compact { at: from, .. } => out.copy_from_slice(self.reader.bytes_ref(*from, total)?),
       Layout::Contiguous { address: None, .. } | Layout::Chunked { btree: None, .. } if total > 0 => {
@@ -801,12 +859,14 @@ impl<R: Read + Seek> Hdf5File<R> {
         element,
       } => {
         let esize = dataset.dtype.size(self.offsets) as u64;
+
         if *element != esize {
           return Err(Hdf5Error::malformed(
             at,
             format!("chunks of {element}-byte elements for a {esize}-byte type"),
           ));
         }
+
         self.read_chunked(dataset, leaves, chunk, esize, out)?;
       }
     }
@@ -830,18 +890,23 @@ impl<R: Read + Seek> Hdf5File<R> {
   ) -> Result<()> {
     let at = dataset.at;
     let shape = &dataset.space.shape;
+
     if chunk.len() != shape.len() || chunk.contains(&0) {
       return Err(Hdf5Error::malformed(
         at,
         format!("chunk shape {chunk:?} for a dataset of shape {shape:?}"),
       ));
     }
+
     let chunk_bytes = chunk.iter().try_fold(esize, |n, &d| n.checked_mul(d));
+
     let chunk_bytes = chunk_bytes
       .filter(|&b| b <= MAX_DATASET_BYTES)
       .ok_or_else(|| Hdf5Error::malformed(at, "chunk shape overflows"))?;
+
     // A chunk spanning every dimension but the first is a run of whole rows: one contiguous range of the dataset.
     let rows = esize > 0 && !shape.is_empty() && !shape.contains(&0) && chunk[1..] == shape[1..];
+
     let row_bytes = shape[1.min(shape.len())..]
       .iter()
       .try_fold(esize, |n, &d| n.checked_mul(d))
@@ -850,6 +915,7 @@ impl<R: Read + Seek> Hdf5File<R> {
     let mut scratch = std::mem::take(&mut self.scratch);
     scratch.raw.clear();
     scratch.pending.clear();
+
     let result = self.place_chunks(
       dataset,
       leaves,
@@ -857,10 +923,12 @@ impl<R: Read + Seek> Hdf5File<R> {
       &mut scratch,
       out,
     );
+
     // The batch buffer keeps at most one batch's capacity, so one forged dataset's chunks are not held for the file.
     scratch.raw.shrink_to(RAW_BATCH);
     scratch.chunk_raw.shrink_to(RAW_BATCH);
     self.scratch = scratch;
+
     let covered = result?;
 
     if covered * esize != out.len() as u64 {
@@ -886,19 +954,23 @@ impl<R: Read + Seek> Hdf5File<R> {
     let shape = &dataset.space.shape;
     let mut covered = 0_u64;
     let mut placed: HashSet<&[u64]> = HashSet::with_capacity(leaves.len());
+
     for leaf in leaves {
       // A chunk written twice would hide a missing one from the coverage count.
       if !placed.insert(&leaf.offsets) {
         return Err(Hdf5Error::malformed(at, format!("two chunks at {:?}", leaf.offsets)));
       }
+
       let from = self.absolute(leaf.address, at)?;
       check_offsets(&leaf.offsets, shape, chunk, from)?;
+
       let pipeline = pipeline(&dataset.filters, leaf.mask);
       let whole = rows && leaf.offsets[0] + chunk[0] <= shape[0];
 
       if whole && matches!(pipeline, Pipeline::Plain | Pipeline::Deflate) {
         let dst = to_usize(leaf.offsets[0] * row_bytes);
         let want = to_usize(chunk_bytes);
+
         if pipeline == Pipeline::Plain {
           if leaf.bytes != chunk_bytes {
             return Err(Hdf5Error::malformed(
@@ -906,15 +978,19 @@ impl<R: Read + Seek> Hdf5File<R> {
               format!("chunk holds {} bytes, expected {chunk_bytes}", leaf.bytes),
             ));
           }
+
           self.reader.read_into(from, &mut out[dst..dst + want])?;
         } else {
           let len = to_usize(leaf.bytes);
+
           if !scratch.pending.is_empty() && scratch.raw.len().saturating_add(len) > RAW_BATCH {
             inflate_batch(scratch, self.threads, want, out)?;
           }
+
           let start = scratch.raw.len();
           scratch.raw.resize(start + len, 0);
           self.reader.read_into(from, &mut scratch.raw[start..])?;
+
           scratch.pending.push(Pending {
             dst,
             raw: start,
@@ -922,16 +998,20 @@ impl<R: Read + Seek> Hdf5File<R> {
             at: from,
           });
         }
+
         covered += chunk_bytes / esize;
+
         continue;
       }
 
       scratch.chunk_raw.clear();
       scratch.chunk_raw.resize(to_usize(leaf.bytes), 0);
       self.reader.read_into(from, &mut scratch.chunk_raw)?;
+
       let data = decode_chunk(scratch, pipeline, &dataset.filters, leaf.mask, chunk_bytes, from)?;
       covered += place_chunk(out, data, shape, chunk, &leaf.offsets, esize, from)?;
     }
+
     if !scratch.pending.is_empty() {
       inflate_batch(scratch, self.threads, to_usize(chunk_bytes), out)?;
     }
@@ -946,6 +1026,7 @@ impl<R: Read + Seek> Hdf5File<R> {
   /// [`Hdf5Error::Malformed`] if the data is not a whole number of references.
   pub fn references(&self, data: &[u8], at: u64) -> Result<Vec<u64>> {
     let size = usize::from(self.offsets);
+
     if !data.len().is_multiple_of(size) {
       return Err(Hdf5Error::malformed(
         at,
@@ -972,27 +1053,35 @@ impl<R: Read + Seek> Hdf5File<R> {
         format!("attribute {} is not variable-length", attribute.name()),
       ));
     };
+
     let base = base.size(self.offsets);
     let pointer = attribute.dtype.size(self.offsets);
     let mut out = Vec::with_capacity(attribute.data().len() / pointer.max(1));
+
     for raw in attribute.data().chunks_exact(pointer) {
       let mut c = Cursor::new(raw, 0);
       let len = to_usize(u64::from(c.u32()?));
       let collection = c.uint(self.offsets)?;
       let index = c.u32()?;
+
       if len == 0 {
         out.push(Vec::new());
         continue;
       }
+
       let heap = self.heap(collection)?;
+
       let bytes = u16::try_from(index)
         .ok()
         .and_then(|i| heap.get(&i))
         .ok_or_else(|| Hdf5Error::malformed(collection, format!("global heap object {index} missing")))?;
+
       let want = len.saturating_mul(base);
+
       let bytes = bytes
         .get(..want)
         .ok_or_else(|| Hdf5Error::malformed(collection, format!("global heap object {index} shorter than {want}")))?;
+
       out.push(bytes.to_vec());
     }
 
@@ -1008,25 +1097,32 @@ impl<R: Read + Seek> Hdf5File<R> {
       let mut c = Cursor::new(head, at);
       c.expect(*b"GCOL", "global heap collection")?;
       c.skip(4)?;
+
       let size = c.uint(self.lengths)?;
       let lengths = self.lengths;
       let body = self.reader.bytes_ref(at + head_len, size.saturating_sub(head_len))?;
       let mut c = Cursor::new(body, at + head_len);
       let mut objects = HashMap::new();
+
       while c.remaining() >= 8 + usize::from(lengths) {
         let index = c.u16()?;
         c.skip(6)?;
+
         let len = to_usize(c.uint(lengths)?);
+
         // Object 0 is the collection's free space, which ends it.
         if index == 0 {
           break;
         }
+
         objects.insert(index, c.take(len)?.to_vec());
         c.align(8)?;
       }
+
       if self.heaps.len() >= MAX_HEAPS {
         self.heaps.clear();
       }
+
       self.heaps.insert(address, objects);
     }
 
@@ -1043,6 +1139,7 @@ fn check_offsets(offsets: &[u64], shape: &[u64], chunk: &[u64], at: u64) -> Resu
       format!("chunk at {offsets:?} outside a dataset of shape {shape:?}"),
     ));
   }
+
   if offsets.iter().zip(chunk).any(|(&o, &c)| !o.is_multiple_of(c)) {
     return Err(Hdf5Error::malformed(
       at,
@@ -1062,16 +1159,19 @@ fn inflate_batch(scratch: &mut Scratch, threads: usize, want: usize, out: &mut [
     inflaters,
     ..
   } = scratch;
+
   pending.sort_unstable_by_key(|p| p.dst);
 
   // Each chunk's rows, split off `out` in order: distinct chunks on the grid never overlap, so the ranges are disjoint.
   let mut work = Vec::with_capacity(pending.len());
   let (mut rest, mut consumed) = (out, 0);
+
   for p in pending.iter() {
     let gap = p
       .dst
       .checked_sub(consumed)
       .ok_or_else(|| Hdf5Error::malformed(p.at, "overlapping chunks"))?;
+
     let (_, tail) = std::mem::take(&mut rest).split_at_mut(gap);
     let (rows, tail) = tail.split_at_mut(want);
     work.push((rows, &raw[p.raw..p.raw + p.len], p.at));
@@ -1084,26 +1184,33 @@ fn inflate_batch(scratch: &mut Scratch, threads: usize, want: usize, out: &mut [
   } else {
     1
   };
+
   while inflaters.len() < workers {
     inflaters.push(Decompress::new(true));
   }
+
   let per = work.len().div_ceil(workers);
+
   let result = if workers == 1 {
     inflate_all(&mut inflaters[0], &mut work)
   } else {
     std::thread::scope(|s| {
       let mut groups = work.chunks_mut(per).zip(inflaters.iter_mut());
       let first = groups.next();
+
       let handles: Vec<_> = groups
         .map(|(group, d)| s.spawn(move || inflate_all(d, group)))
         .collect();
+
       let mine = first.map_or(Ok(()), |(group, d)| inflate_all(d, group));
+
       handles.into_iter().fold(mine, |result, handle| {
         let theirs = handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         result.and(theirs)
       })
     })
   };
+
   raw.clear();
   pending.clear();
 
@@ -1122,12 +1229,16 @@ fn inflate_all(inflater: &mut Decompress, work: &mut [(&mut [u8], &[u8], u64)]) 
 /// Inflates the zlib stream `stored` (a chunk read at `at`) into `out`, which it must fill exactly, ending the stream.
 fn inflate(inflater: &mut Decompress, stored: &[u8], out: &mut [u8], at: u64) -> Result<()> {
   inflater.reset(true);
+
   loop {
     let (read, written) = (to_usize(inflater.total_in()), to_usize(inflater.total_out()));
+
     let status = inflater
       .decompress(&stored[read..], &mut out[written..], FlushDecompress::Finish)
       .map_err(|e| Hdf5Error::malformed(at, format!("chunk does not inflate: {e}")))?;
+
     let (now_read, now_written) = (to_usize(inflater.total_in()), to_usize(inflater.total_out()));
+
     match status {
       Status::StreamEnd => break,
       _ if now_read > read || now_written > written => {}
@@ -1146,7 +1257,9 @@ fn inflate(inflater: &mut Decompress, stored: &[u8], out: &mut [u8], at: u64) ->
       }
     }
   }
+
   let written = to_usize(inflater.total_out());
+
   if written != out.len() {
     return Err(Hdf5Error::malformed(
       at,
@@ -1174,9 +1287,11 @@ fn decode_chunk<'a>(
     shuffled,
     ..
   } = scratch;
+
   if inflaters.is_empty() {
     inflaters.push(Decompress::new(true));
   }
+
   let inflater = &mut inflaters[0];
   let wrong_size = |len: usize| Hdf5Error::malformed(at, format!("chunk holds {len} bytes, expected {want}"));
   let want_len = to_usize(want);
@@ -1192,6 +1307,7 @@ fn decode_chunk<'a>(
       chunk.clear();
       chunk.resize(want_len, 0);
       inflate(inflater, chunk_raw, chunk, at)?;
+
       Ok(&chunk[..])
     }
     Pipeline::DeflateShuffle(size) => {
@@ -1199,6 +1315,7 @@ fn decode_chunk<'a>(
       shuffled.resize(want_len, 0);
       inflate(inflater, chunk_raw, shuffled, at)?;
       unshuffle(shuffled, size, chunk);
+
       Ok(&chunk[..])
     }
     Pipeline::Other => {
@@ -1213,7 +1330,9 @@ fn decode_chunk<'a>(
 fn unshuffle(data: &[u8], size: usize, out: &mut Vec<u8>) {
   out.clear();
   out.resize(data.len(), 0);
+
   let n = data.len() / size;
+
   if n > 0 {
     for (byte, lane) in data[..n * size].chunks_exact(n).enumerate() {
       for (element, &b) in lane.iter().enumerate() {
@@ -1221,6 +1340,7 @@ fn unshuffle(data: &[u8], size: usize, out: &mut Vec<u8>) {
       }
     }
   }
+
   out[n * size..].copy_from_slice(&data[n * size..]);
 }
 
@@ -1243,24 +1363,29 @@ fn unfilter(mut data: Vec<u8>, filters: &[Filter], mask: u32, want: u64, at: u64
     if masked(mask, index) {
       continue;
     }
+
     data = match *filter {
       Filter::Deflate => {
         // At most deflate's ~1032-fold expansion of the stored bytes, so a forged chunk shape allocates no more.
         let mut out = Vec::with_capacity(to_usize(want.min(data.len() as u64 * 1032)));
+
         flate2::bufread::ZlibDecoder::new(&data[..])
           .take(want + 1)
           .read_to_end(&mut out)
           .map_err(|e| Hdf5Error::malformed(at, format!("chunk does not inflate: {e}")))?;
+
         out
       }
       Filter::Shuffle(size) if size > 1 => {
         let mut out = Vec::new();
         unshuffle(&data, size, &mut out);
+
         out
       }
       Filter::Shuffle(_) => data,
     };
   }
+
   if data.len() as u64 != want {
     return Err(Hdf5Error::malformed(
       at,
@@ -1288,43 +1413,56 @@ fn place_chunk(
       format!("chunk at {offsets:?} outside a dataset of shape {shape:?}"),
     ));
   }
+
   if shape.is_empty() || shape.contains(&0) {
     return Ok(0);
   }
+
   let rank = shape.len();
   let mut d = 0;
+
   let extent = Shape::try_from_fn(rank, || {
     let e = chunk[d].min(shape[d] - offsets[d]);
     d += 1;
+
     Ok::<_, Hdf5Error>(e)
   })?;
+
   let mut index = Shape::try_from_fn(rank - 1, || Ok::<_, Hdf5Error>(0))?;
   let run = extent[rank - 1];
   let mut copied = 0;
+
   loop {
     // Linear positions of this run's first element in the chunk and in the dataset.
     let (mut src, mut dst) = (0, 0);
+
     for d in 0..rank - 1 {
       src = src * chunk[d] + index[d];
       dst = dst * shape[d] + offsets[d] + index[d];
     }
+
     src *= chunk[rank - 1];
     dst = dst * shape[rank - 1] + offsets[rank - 1];
+
     let (s, t, n) = (to_usize(src * esize), to_usize(dst * esize), to_usize(run * esize));
     out[t..t + n].copy_from_slice(&data[s..s + n]);
     copied += run;
 
     // Advance the index over every dimension but the last, fastest last.
     let mut d = rank - 1;
+
     loop {
       if d == 0 {
         return Ok(copied);
       }
+
       d -= 1;
       index[d] += 1;
+
       if index[d] < extent[d] {
         break;
       }
+
       index[d] = 0;
     }
   }
@@ -1340,6 +1478,7 @@ mod tests {
 
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(data).unwrap_or_default();
+
     encoder.finish().unwrap_or_default()
   }
 
@@ -1352,25 +1491,31 @@ mod tests {
     let mut out = vec![0; data.len()];
     assert!(inflate(&mut inflater, &packed, &mut out, 0).is_ok());
     assert_eq!(out, data);
+
     // The same inflater, reset, serves the next chunk.
     out.fill(0);
     assert!(inflate(&mut inflater, &packed, &mut out, 0).is_ok());
     assert_eq!(out, data);
 
     let mut short = vec![0; data.len() - 1];
+
     assert!(
       inflate(&mut inflater, &packed, &mut short, 0).is_err(),
       "inflates to more"
     );
+
     let mut long = vec![0; data.len() + 1];
+
     assert!(
       inflate(&mut inflater, &packed, &mut long, 0).is_err(),
       "inflates to less"
     );
+
     assert!(
       inflate(&mut inflater, &packed[..packed.len() / 2], &mut out, 0).is_err(),
       "cut short"
     );
+
     assert!(inflate(&mut inflater, &data[..64], &mut out, 0).is_err(), "not zlib");
   }
 
@@ -1390,10 +1535,12 @@ mod tests {
   #[test]
   fn a_chunk_off_the_chunk_grid_is_malformed() {
     assert!(check_offsets(&[76, 0], &[200, 105], &[76, 105], 0).is_ok());
+
     assert!(
       check_offsets(&[10, 0], &[200, 105], &[76, 105], 0).is_err(),
       "would overlap its neighbour"
     );
+
     assert!(check_offsets(&[228, 0], &[200, 105], &[76, 105], 0).is_err(), "outside");
   }
 
@@ -1401,7 +1548,9 @@ mod tests {
   fn a_shuffled_chunk_shorter_than_one_element_is_kept_as_it_is() {
     let mut out = Vec::new();
     unshuffle(&[1, 2, 3], 8, &mut out);
+
     assert_eq!(out, [1, 2, 3]);
+
     unshuffle(&[1, 3, 2, 4, 9], 2, &mut out);
     assert_eq!(out, [1, 2, 3, 4, 9]);
   }
@@ -1412,6 +1561,7 @@ mod tests {
     let mut out = vec![0; 9];
     let chunk = [1, 2, 3, 4];
     let copied = place_chunk(&mut out, &chunk, &[3, 3], &[2, 2], &[2, 2], 1, 0).unwrap_or_default();
+
     assert_eq!(copied, 1);
     assert_eq!(out, [0, 0, 0, 0, 0, 0, 0, 0, 1]);
 
@@ -1432,17 +1582,21 @@ mod tests {
 
     let values: Vec<u8> = [1_u32, 2, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
     let mut shuffled = vec![0; values.len()];
+
     for (element, bytes) in values.as_chunks::<4>().0.iter().enumerate() {
       for (byte, &b) in bytes.iter().enumerate() {
         shuffled[byte * 3 + element] = b;
       }
     }
+
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&shuffled).unwrap_or_default();
+
     let packed = encoder.finish().unwrap_or_default();
 
     let filters = [Filter::Shuffle(4), Filter::Deflate];
     assert_eq!(unfilter(packed.clone(), &filters, 0, 12, 0).ok(), Some(values));
+
     assert!(
       unfilter(packed, &filters, 0, 16, 0).is_err(),
       "a chunk of the wrong size"

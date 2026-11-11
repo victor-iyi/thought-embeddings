@@ -148,6 +148,7 @@ impl Numeric {
   #[must_use]
   pub fn new(dims: impl Into<Dims>, real: Data) -> Self {
     let storage = real.class().data_type();
+
     Self {
       dims: dims.into(),
       storage,
@@ -370,6 +371,7 @@ impl Char {
   pub fn from_text(text: &str) -> Self {
     let units: Vec<u16> = text.encode_utf16().collect();
     let n = u32::try_from(units.len()).unwrap_or(u32::MAX);
+
     Self {
       dims: Dims::row(n),
       storage: DataType::Utf8,
@@ -397,11 +399,13 @@ impl Char {
   #[must_use]
   pub fn rows(&self) -> Vec<String> {
     let rows = self.dims.first().map_or(0, |&r| r as usize);
+
     if rows == 0 {
       return Vec::new();
     }
 
     let columns = self.units.len() / rows;
+
     (0..rows)
       .map(|r| {
         let row: Vec<u16> = (0..columns).map(|c| self.units[c * rows + r]).collect();
@@ -461,6 +465,7 @@ impl Struct {
   pub fn element(&self, index: usize) -> Option<&[Value]> {
     let n = self.fields.len();
     let start = index.checked_mul(n)?;
+
     self.values.get(start..start.checked_add(n)?)
   }
 
@@ -493,6 +498,7 @@ impl Struct {
   pub fn elements(&self) -> impl ExactSizeIterator<Item = &[Value]> + '_ {
     let n = self.fields.len();
     let count = self.values.len().checked_div(n).unwrap_or_else(|| self.len());
+
     (0..count).map(move |i| &self.values[i * n..(i + 1) * n])
   }
 }
@@ -545,8 +551,10 @@ int_scalar!(i8, u8, i16, u16, i32, u32, i64, u64);
 )]
 fn float_to_int(f: f64) -> Option<i128> {
   let i = f as i128;
+
   #[expect(clippy::cast_precision_loss, reason = "the comparison is the exactness check")]
   let back = i as f64;
+
   (f.is_finite() && back.to_bits() == f.to_bits()).then_some(i)
 }
 
@@ -611,6 +619,7 @@ const F64_ONLY_BITS: u64 = (1 << 29) - 1;
 fn nan_to_single(f: f64) -> Option<f32> {
   let bits = f.to_bits();
   let mantissa = bits & F64_MANTISSA;
+
   if mantissa & F64_ONLY_BITS != 0 {
     return None;
   }

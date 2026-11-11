@@ -45,20 +45,25 @@ fn forward_to_python(record: &Record<'_>) {
       let get_logger = GET_LOGGER.get_or_try_init(py, || -> PyResult<_> {
         Ok(py.import("logging")?.getattr("getLogger")?.unbind())
       })?;
+
       let logger = get_logger.bind(py).call1((logger_name(record.target),))?;
       let fields = PyDict::new(py);
+
       for (name, value) in &record.fields {
         fields.set_item(name, value)?;
       }
+
       let extra = PyDict::new(py);
       extra.set_item("the_fields", fields)?;
       extra.set_item("the_target", record.target)?;
+
       let kwargs = PyDict::new(py);
       kwargs.set_item("extra", extra)?;
       logger.call_method("log", (level_number(record.level), record.to_string()), Some(&kwargs))?;
 
       Ok(())
     })();
+
     if let Err(error) = result {
       // A failing handler must not take the Rust work down with it; Python reports it as unraisable.
       error.write_unraisable(py, None);
@@ -115,6 +120,7 @@ pub(crate) fn init_logging(level: &str, color: Option<bool>, forward: bool) -> P
       )));
     }
   };
+
   let options = Options {
     verbosity,
     color: match color {
@@ -136,6 +142,7 @@ pub(crate) fn init_logging(level: &str, color: Option<bool>, forward: bool) -> P
   } else {
     telemetry::init(options)
   };
+
   match result {
     // No file sinks are configured, so the guard holds no writer to keep alive.
     Ok(_guard) => Ok(true),

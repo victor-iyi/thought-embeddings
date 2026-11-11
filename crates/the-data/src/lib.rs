@@ -81,6 +81,7 @@ mod tests {
   #[test]
   fn every_adapter_is_listed_once_under_its_own_id() {
     assert_eq!(ADAPTERS.len(), IMPLEMENTED.len());
+
     for (adapter, id) in ADAPTERS.iter().zip(IMPLEMENTED) {
       assert_eq!(adapter.id(), *id);
       assert_eq!(adapter.card().id, *id);

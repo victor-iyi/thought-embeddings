@@ -128,6 +128,7 @@ pub fn run(store: impl FnOnce() -> Result<Store>, action: &Action, json: bool, c
   }
 
   let store = store()?;
+
   if let Action::Status { dataset } = action {
     return status(&store, dataset.as_deref(), json);
   }
@@ -182,12 +183,14 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
     jobs: jobs.unwrap_or_else(default_jobs).max(1),
     cancel: cancel.clone(),
   };
+
   match action {
     Action::Fetch { dataset, source, jobs } => {
       let adapter = data::adapter(dataset)?;
       let root = or_default(source.as_deref(), dataset, source_dir)?;
       let summary = the::ingest::fetch(store, adapter, &root, &options(*jobs))?;
       print_fetch(&summary, json);
+
       Ok(ExitCode::SUCCESS)
     }
     Action::Build {
@@ -198,16 +201,20 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
     } => {
       let adapter = data::adapter(dataset)?;
       let options = options(*jobs);
+
       let root = if *fetch {
         let root = or_default(source.as_deref(), dataset, source_dir)?;
         let summary = the::ingest::fetch(store, adapter, &root, &options)?;
+
         if !json {
           print_fetch(&summary, false);
         }
+
         root
       } else {
         or_default(source.as_deref(), dataset, default_source)?
       };
+
       build(store, adapter, &root, &options, json)
     }
     Action::Verify {
@@ -218,6 +225,7 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
     } => {
       let adapter = data::adapter(dataset)?;
       let parity = or_default(parity.as_deref(), dataset, default_parity)?;
+
       verify(store, adapter, &parity, *allow_missing, &options(*jobs), json)
     }
     Action::Probe { .. } | Action::Status { .. } => unreachable!("handled by `run`"),
@@ -259,12 +267,14 @@ fn or_default(
 /// was cancelled.
 fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<ExitCode, IngestError> {
   let probe = probe_with(file, cancel)?;
+
   if json {
     println!("{}", serde_json::to_string_pretty(&probe).unwrap_or_default());
     return Ok(ExitCode::SUCCESS);
   }
 
   println!("{}  ({})", probe.header, human_bytes(probe.bytes));
+
   for variable in &probe.variables {
     println!(
       "\n{} {} {}{}  {} stored",
@@ -274,11 +284,13 @@ fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<ExitCode, Inge
       if variable.compressed { " compressed" } else { "" },
       human_bytes(variable.stored_bytes)
     );
+
     for path in &variable.paths {
       let name = path.pattern.strip_prefix(&variable.name).unwrap_or(&path.pattern);
       let depth = name.matches('.').count() + name.matches("{}").count();
       let short = name.rsplit('.').next().unwrap_or(name);
       let classes: Vec<String> = path.classes.iter().map(|(class, n)| format!("{class} {n}")).collect();
+
       let dims: Vec<String> = path
         .dims
         .values()
@@ -298,7 +310,9 @@ fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<ExitCode, Inge
             .join("x")
         })
         .collect();
+
       let mut notes = Vec::new();
+
       for (label, count) in [
         ("empty", path.empty),
         ("zero-size", path.zero),
@@ -311,6 +325,7 @@ fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<ExitCode, Inge
           notes.push(format!("{count} {label}"));
         }
       }
+
       println!(
         "{:indent$}{short:<width$} {:>8}  {}  dims {}{}",
         "",
@@ -339,17 +354,21 @@ fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<ExitCode, Inge
 /// * `json` - print the root, bytes, seconds and every file with its outcome as JSON instead.
 fn print_fetch(summary: &FetchSummary, json: bool) {
   let count = |outcome: Fetched| summary.files.iter().filter(|f| f.outcome == outcome).count();
+
   if json {
     let files: Vec<_> = summary
       .files
       .iter()
       .map(|f| serde_json::json!({ "path": f.path, "bytes": f.bytes, "outcome": format!("{:?}", f.outcome) }))
       .collect();
+
     let out = serde_json::json!({
       "root": summary.root, "downloaded": summary.downloaded, "seconds": summary.elapsed.as_secs_f64(),
       "files": files,
     });
+
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+
     return;
   }
 
@@ -393,6 +412,7 @@ fn build(
   let summary = the::ingest::build(store, adapter, root, options)?;
   let unmet = data::registry::unmet(&summary.dataset, summary.capabilities())?;
   let times = summary.times();
+
   if json {
     let units: Vec<_> = summary
       .units
@@ -404,13 +424,16 @@ fn build(
         })
       })
       .collect();
+
     let out = serde_json::json!({
       "dataset": summary.dataset, "key": summary.key, "outcome": summary.outcome, "source": summary.source_key,
       "nothing_done": summary.nothing_done(), "parsed": summary.parsed(), "lowered": summary.lowered(),
       "swept": summary.swept, "seconds": summary.elapsed.as_secs_f64(), "units": units, "index": summary.index,
       "unmet": unmet,
     });
+
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+
     return Ok(ExitCode::SUCCESS);
   }
 
@@ -421,7 +444,9 @@ fn build(
       "datasets/registry.toml expects capabilities the lowered data does not give; update the registry or the adapter"
     );
   }
+
   let n = summary.units.len();
+
   if summary.nothing_done() {
     println!(
       "{}: every unit, recording and index was already in the store; nothing to do ({:.2} s)",
@@ -438,21 +463,26 @@ fn build(
       summary.outcome,
       summary.elapsed.as_secs_f64()
     );
+
     println!(
       "summed over units: native {:.1} s, lower {:.1} s",
       times.native.as_secs_f64(),
       times.lower.as_secs_f64()
     );
   }
+
   if summary.swept > 0 {
     println!("removed {} staging entries left by an interrupted run", summary.swept);
   }
+
   println!(
     "source index {}, pinned as `{}`",
     summary.source_key,
     source_pin(&summary.dataset)
   );
+
   print_index(summary.key, &summary.index);
+
   // Summing omissions opens every recording: done when this run lowered something, not on a rerun that did nothing.
   if !summary.nothing_done() {
     print_omissions(store, &summary)?;
@@ -470,6 +500,7 @@ fn build(
 /// * `index` - the index itself.
 fn print_index(key: Key, index: &the::ir::DatasetIndex) {
   let card = &index.card;
+
   println!(
     "dataset {} ({}, {}) index {key}, pinned as `{}`",
     card.id,
@@ -477,32 +508,40 @@ fn print_index(key: Key, index: &the::ir::DatasetIndex) {
     card.version,
     dataset_pin(&card.id)
   );
+
   let mut events = std::collections::BTreeMap::<&str, u64>::new();
+
   for recording in &index.recordings {
     for (kind, n) in &recording.events {
       *events.entry(kind.as_str()).or_default() += n;
     }
   }
+
   let list = |items: Vec<String>| items.join(", ");
+
   println!(
     "  {} recordings; {} subjects; tasks {}",
     index.recordings.len(),
     index.subjects.len(),
     index.tasks.join(", ")
   );
+
   println!(
     "  events: {}",
     list(events.iter().map(|(k, n)| format!("{n} {k}")).collect())
   );
+
   println!(
     "  texts: {}; shared across subjects: {}",
     list(index.texts.iter().map(|(k, n)| format!("{n} {k}")).collect()),
     index.shared_texts
   );
+
   println!(
     "  capabilities: {}",
     list(index.capabilities.iter().map(|c| c.name().to_owned()).collect())
   );
+
   println!(
     "  {}: {}",
     if index.verified { "verified" } else { "UNVERIFIED" },
@@ -526,26 +565,34 @@ fn print_omissions(store: &Store, summary: &BuildSummary) -> Result<(), IngestEr
   let Some((_, dataset)) = pinned_dataset(store, &summary.dataset)? else {
     return Ok(());
   };
+
   let mut totals = std::collections::BTreeMap::<String, u64>::new();
   let mut notes = Vec::new();
+
   for entry in &dataset.index().recordings {
     let recording = dataset.recording(store, entry)?;
     let provenance = &recording.meta().provenance;
+
     for omission in &provenance.omissions {
       *totals.entry(omission.what.clone()).or_default() += omission.count;
     }
+
     for note in &provenance.notes {
       notes.push(format!("{} {}: {note}", entry.id.subject, entry.id.task));
     }
   }
+
   if !totals.is_empty() {
     println!("  omitted (kept in the native artifact), summed over recordings:");
+
     for (what, count) in totals {
       println!("    {count:>9}  {what}");
     }
   }
+
   if !notes.is_empty() {
     println!("  notes:");
+
     for note in notes {
       println!("    {note}");
     }
@@ -570,18 +617,23 @@ fn status(store: &Store, only: Option<&str>, json: bool) -> Result<ExitCode> {
     Some(id) => vec![data::adapter(id)?.id()],
     None => data::IMPLEMENTED.to_vec(),
   };
+
   let mut found = Vec::new();
+
   for id in ids {
     let source = pinned_source(store, id)?;
     let dataset = pinned_dataset(store, id)?.map(|(key, dataset)| (key, dataset.index().clone()));
+
     if source.is_some() || dataset.is_some() {
       found.push((id, source, dataset));
     }
   }
+
   if found.is_empty() {
     println!("nothing built yet: run `the ingest build --dataset ID` (add `--fetch` to download it first)");
     return Ok(ExitCode::SUCCESS);
   }
+
   if json {
     let out: Vec<_> = found
       .iter()
@@ -593,7 +645,9 @@ fn status(store: &Store, only: Option<&str>, json: bool) -> Result<ExitCode> {
         })
       })
       .collect();
+
     println!("{}", serde_json::to_string_pretty(&out)?);
+
     return Ok(ExitCode::SUCCESS);
   }
 
@@ -601,6 +655,7 @@ fn status(store: &Store, only: Option<&str>, json: bool) -> Result<ExitCode> {
     if let Some((key, index)) = dataset {
       print_index(*key, index);
     }
+
     if let Some((key, source)) = source {
       print_source(*key, source);
     }
@@ -645,6 +700,7 @@ fn print_source(key: Key, source: &SourceIndex) {
       "UNVERIFIED (run `the ingest verify`)"
     }
   );
+
   let columns: Vec<String> = source
     .units
     .first()
@@ -653,40 +709,54 @@ fn print_source(key: Key, source: &SourceIndex) {
     .into_iter()
     .map(|(n, _)| n)
     .collect();
+
   let groups: Vec<&String> = source
     .units
     .first()
     .map(|u| u.bytes.keys().collect())
     .unwrap_or_default();
+
   let mut header = format!("{:<24} {:>9}", "unit", "source");
+
   for column in &columns {
     let _ = write!(header, " {:>10}", clip(column, 10));
   }
+
   for group in &groups {
     let _ = write!(header, " {:>9}", group.trim_end_matches('/'));
   }
+
   println!("{header}  parity");
 
   let mut totals = vec![0_u64; groups.len() + 1];
+
   for unit in &source.units {
     let mut line = format!("{:<24} {:>9}", unit.name, human_bytes(unit.source_bytes()));
     totals[0] += unit.source_bytes();
+
     let values: std::collections::BTreeMap<String, u64> = counts(unit).into_iter().collect();
+
     for column in &columns {
       let _ = write!(line, " {:>10}", values.get(column).copied().unwrap_or(0));
     }
+
     for (i, group) in groups.iter().enumerate() {
       let bytes = unit.bytes.get(*group).copied().unwrap_or(0);
       totals[i + 1] += bytes;
+
       let _ = write!(line, " {:>9}", human_bytes(bytes));
     }
+
     println!("{line}  {}", parity_text(&unit.parity));
   }
+
   let mut line = format!("{:<24} {:>9}", "total", human_bytes(totals[0]));
   line.push_str(&" ".repeat(11 * columns.len()));
+
   for total in &totals[1..] {
     let _ = write!(line, " {:>9}", human_bytes(*total));
   }
+
   println!("{line}");
 }
 
@@ -729,6 +799,7 @@ fn verify(
 ) -> Result<ExitCode, IngestError> {
   let summary = the::ingest::verify(store, adapter, references, options)?;
   let (checked, failed, missing) = (summary.checked(), summary.failed(), summary.missing());
+
   // Units with no reference this run keep their earlier status, which may be a failure.
   let carried_failures: Vec<&str> = summary
     .units
@@ -747,10 +818,12 @@ fn verify(
         })
       })
       .collect();
+
     let out = serde_json::json!({
       "source": summary.source_key, "dataset": summary.dataset, "verified": summary.source.verified,
       "checked": checked, "failed": failed, "missing": missing, "carried_failures": carried_failures, "units": units,
     });
+
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
   } else {
     for unit in &summary.units {
@@ -758,6 +831,7 @@ fn verify(
         (None, _) => println!("{:<24} no reference digest", unit.name),
         (Some(_), status) => {
           println!("{:<24} {}", unit.name, parity_text(status));
+
           if let ParityStatus::Fail { key, .. } = status
             && let Ok(Some(artifact)) = store.get(key)
           {
@@ -766,6 +840,7 @@ fn verify(
         }
       }
     }
+
     println!(
       "{} of {checked} checked units pass; source index {} pinned as `{}`, {}",
       checked - failed,
@@ -777,6 +852,7 @@ fn verify(
         "UNVERIFIED"
       }
     );
+
     if !carried_failures.is_empty() {
       println!(
         "failed earlier and not rechecked (no reference here): {}",
@@ -793,6 +869,7 @@ fn verify(
       references.display(),
       missing.join(", ")
     );
+
     return Ok(ExitCode::FAILURE);
   }
 
@@ -818,6 +895,7 @@ mod tests {
   fn cancelled() -> Cancel {
     let cancel = Cancel::new();
     cancel.cancel();
+
     cancel
   }
 
@@ -828,7 +906,9 @@ mod tests {
     let store = Store::open(work.path().join("store"))?;
     // Never read: the build stops before its first unit starts, so the bytes need not be a MAT file.
     std::fs::write(work.path().join("resultsZAA_NR.mat"), "never parsed")?;
+
     let source = Some(work.path().to_path_buf());
+
     let actions = [
       Action::Fetch {
         dataset: "zuco1".to_owned(),
@@ -847,7 +927,9 @@ mod tests {
       let code = run(|| Ok(store.clone()), action, true, &cancelled())?;
       assert_eq!(code, ExitCode::from(INTERRUPTED), "{action:?}");
     }
+
     assert_eq!(store.status()?.artifacts, 0, "nothing was built");
+
     Ok(())
   }
 
@@ -856,16 +938,20 @@ mod tests {
     for cancelled in [IngestError::Cancelled, IngestError::Store(StoreError::Cancelled)] {
       assert_eq!(settle(Err(cancelled), "interrupted")?, ExitCode::from(INTERRUPTED));
     }
+
     Ok(())
   }
 
   #[test]
   fn any_other_result_passes_through_settle_unchanged() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(settle(Ok(ExitCode::FAILURE), "unused")?, ExitCode::FAILURE);
+
     let error = settle(Err(IngestError::NoRemote("zuco9".to_owned())), "unused")
       .err()
       .ok_or("an error")?;
+
     assert!(error.to_string().contains("zuco9"), "{error}");
+
     Ok(())
   }
 }

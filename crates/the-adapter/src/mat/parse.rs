@@ -68,12 +68,14 @@ impl<S: Read> Stream<S> {
   /// [`Stream::read_values`].
   pub fn read_matrix_header(&mut self, end: u64, keep_name: bool) -> Result<MatrixHeader> {
     let tag = self.read_tag(end)?;
+
     if tag.dtype != DataType::UInt32.code() || tag.len != 8 || tag.small.is_some() {
       return Err(self.malformed(Malformed::UnexpectedType {
         expected: "8-byte miUINT32 array flags",
         found: tag.dtype,
       }));
     }
+
     let words: [u8; 8] = self.read_array()?;
     let word = self.u32([words[0], words[1], words[2], words[3]]);
     let code = word.to_le_bytes();
@@ -81,37 +83,45 @@ impl<S: Read> Stream<S> {
     let flags = ArrayFlags::from_byte(code[1]);
 
     let tag = self.read_tag(end)?;
+
     if tag.dtype != DataType::Int32.code() {
       return Err(self.malformed(Malformed::UnexpectedType {
         expected: "miINT32 dimensions",
         found: tag.dtype,
       }));
     }
+
     let dims = if tag.len.is_multiple_of(4) && tag.len as usize <= 4 * STACK_DIMS {
       self.read_few_dims(&tag, end)?
     } else {
       let raw: Vec<i32> = self.read_all(&tag, end)?;
+
       if raw.is_empty() {
         return Err(self.malformed(Malformed::BadDims("no dimensions")));
       }
+
       let dims: Vec<u32> = raw
         .iter()
         .map(|&d| u32::try_from(d))
         .collect::<std::result::Result<_, _>>()
         .map_err(|_| self.malformed(Malformed::BadDims("negative dimension")))?;
+
       Dims::new(&dims)
     };
+
     let numel = dims
       .checked_numel()
       .ok_or_else(|| self.malformed(Malformed::DimsOverflow))?;
 
     let tag = self.read_tag(end)?;
+
     if tag.dtype != DataType::Int8.code() && tag.dtype != DataType::UInt8.code() {
       return Err(self.malformed(Malformed::UnexpectedType {
         expected: "miINT8 array name",
         found: tag.dtype,
       }));
     }
+
     let name = if keep_name {
       String::from_utf8_lossy(&self.read_bytes(&tag, end)?).into_owned()
     } else {
@@ -144,16 +154,20 @@ impl<S: Read> Stream<S> {
   fn read_few_dims(&mut self, tag: &Tag, end: u64) -> Result<Dims> {
     let len = tag.len as usize;
     let mut raw = [0_u8; 4 * STACK_DIMS];
+
     match tag.small {
       Some(inline) => raw[..len].copy_from_slice(&inline[..len]),
       None => self.read_exact(&mut raw[..len])?,
     }
+
     self.finish(tag, end)?;
+
     if len == 0 {
       return Err(self.malformed(Malformed::BadDims("no dimensions")));
     }
 
     let mut dims = [0_u32; STACK_DIMS];
+
     for (dim, &bytes) in dims.iter_mut().zip(raw[..len].as_chunks::<4>().0) {
       *dim = u32::try_from(self.u32(bytes).cast_signed())
         .map_err(|_| self.malformed(Malformed::BadDims("negative dimension")))?;
@@ -177,6 +191,7 @@ impl<S: Read> Stream<S> {
     if tag.small.is_none() {
       self.skip(u64::from(tag.len))?;
     }
+
     self.finish(tag, end)
   }
 
@@ -204,21 +219,25 @@ impl<S: Read> Stream<S> {
       numel,
       ..
     } = header;
+
     match class {
       ArrayClass::Numeric(_) if flags.logical => {
         let (storage, data) = self.read_part(numel, end)?;
         let data = data.to_logical().ok_or_else(|| self.malformed(Malformed::BadLogical))?;
+
         Ok(Value::Logical(Logical { dims, storage, data }))
       }
       ArrayClass::Numeric(class) => {
         let (storage, real) = self.read_part(numel, end)?;
         let real = self.to_class(real, class, storage)?;
+
         let imag = if flags.complex {
           let (storage, imag) = self.read_part(numel, end)?;
           Some((storage, self.to_class(imag, class, storage)?))
         } else {
           None
         };
+
         Ok(Value::Numeric(Numeric {
           dims,
           storage,
@@ -229,36 +248,45 @@ impl<S: Read> Stream<S> {
       ArrayClass::Char => self.read_char(dims, numel, end).map(Value::Char),
       ArrayClass::Cell => {
         let mut items = Vec::with_capacity(self.children(numel, end)?);
+
         for index in 0..numel {
           self.path.push(Segment::Cell(index));
           items.push(self.read_child(end, depth + 1)?);
           self.path.pop();
         }
+
         Ok(Value::Cell(Cell { dims, items }))
       }
       ArrayClass::Struct => {
         let fields = self.read_field_names(end)?;
         self.check_fieldless(numel, fields.len())?;
+
         let count = numel
           .checked_mul(fields.len())
           .ok_or_else(|| self.malformed(Malformed::DimsOverflow))?;
+
         let mut values = Vec::with_capacity(self.children(count, end)?);
         let level = self.names.len();
         let nfields = fields.len();
         self.names.push(fields);
+
         for index in 0..numel {
           self.path.push(Segment::Element {
             index,
             single: numel == 1,
           });
+
           for field in 0..nfields {
             self.path.push(Segment::Field { level, index: field });
             values.push(self.read_child(end, depth + 1)?);
             self.path.pop();
           }
+
           self.path.pop();
         }
+
         let fields = self.names.pop().unwrap_or_default();
+
         Ok(Value::Struct(Struct { dims, fields, values }))
       }
       ArrayClass::Object | ArrayClass::Sparse | ArrayClass::Function | ArrayClass::Opaque => {
@@ -307,6 +335,7 @@ impl<S: Read> Stream<S> {
   fn children(&self, count: usize, end: u64) -> Result<usize> {
     let remaining = end.saturating_sub(self.pos());
     let needed = (count as u64).saturating_mul(8);
+
     if needed > remaining {
       return Err(self.malformed(Malformed::ElementBeyondParent { len: needed, remaining }));
     }
@@ -331,21 +360,25 @@ impl<S: Read> Stream<S> {
   /// [`MAX_DEPTH`]; else as [`Stream::read_matrix_header`] and [`Stream::read_matrix_body`].
   pub fn read_child(&mut self, end: u64, depth: usize) -> Result<Value> {
     let tag = self.read_tag(end)?;
+
     if tag.dtype != DataType::Matrix.code() {
       return Err(self.malformed(Malformed::UnexpectedType {
         expected: "miMATRIX",
         found: tag.dtype,
       }));
     }
+
     if tag.small.is_some() {
       return Err(self.malformed(Malformed::BadTag {
         dtype: tag.dtype,
         len: tag.len,
       }));
     }
+
     if tag.len == 0 {
       return Ok(Value::Empty);
     }
+
     if depth > MAX_DEPTH {
       return Err(self.malformed(Malformed::DepthExceeded { limit: MAX_DEPTH }));
     }
@@ -355,9 +388,11 @@ impl<S: Read> Stream<S> {
     let value = self.read_matrix_body(header, child_end, depth)?;
     // Bytes a writer left after the payload (normally none) belong to this element.
     let rest = child_end.saturating_sub(self.pos());
+
     if rest > 0 {
       self.skip(rest)?;
     }
+
     self.finish(&tag, end)?;
 
     Ok(value)
@@ -377,28 +412,35 @@ impl<S: Read> Stream<S> {
   /// that is not a multiple of the width, or a name that is not UTF-8; else as [`Stream::read_values`].
   pub fn read_field_names(&mut self, end: u64) -> Result<Vec<String>> {
     let tag = self.read_tag(end)?;
+
     if tag.dtype != DataType::Int32.code() || tag.len != 4 {
       return Err(self.malformed(Malformed::UnexpectedType {
         expected: "miINT32 field-name length",
         found: tag.dtype,
       }));
     }
+
     let width = match tag.small {
       Some(inline) => inline,
       None => self.read_array::<4>()?,
     };
+
     self.finish(&tag, end)?;
+
     let width = usize::try_from(self.u32(width).cast_signed())
       .map_err(|_| self.malformed(Malformed::BadFieldNames("negative length")))?;
 
     let tag = self.read_tag(end)?;
+
     if tag.dtype != DataType::Int8.code() && tag.dtype != DataType::UInt8.code() {
       return Err(self.malformed(Malformed::UnexpectedType {
         expected: "miINT8 field names",
         found: tag.dtype,
       }));
     }
+
     let bytes = self.read_bytes(&tag, end)?;
+
     if width == 0 {
       return if bytes.is_empty() {
         Ok(Vec::new())
@@ -406,6 +448,7 @@ impl<S: Read> Stream<S> {
         Err(self.malformed(Malformed::BadFieldNames("zero width")))
       };
     }
+
     if bytes.len() % width != 0 {
       return Err(self.malformed(Malformed::BadFieldNames("length is not a multiple of the width")));
     }
@@ -433,6 +476,7 @@ impl<S: Read> Stream<S> {
   /// [`Stream::read_values`].
   fn read_part(&mut self, n: usize, end: u64) -> Result<(DataType, Data)> {
     let tag = self.read_tag(end)?;
+
     let data = match tag.data_type() {
       Some(DataType::Double) => Data::F64(self.read_values(&tag, n, end)?),
       Some(DataType::Single) => Data::F32(self.read_values(&tag, n, end)?),
@@ -451,6 +495,7 @@ impl<S: Read> Stream<S> {
         }));
       }
     };
+
     let storage = data.class().data_type();
 
     Ok((storage, data))
@@ -490,6 +535,7 @@ impl<S: Read> Stream<S> {
   fn read_char(&mut self, dims: Dims, n: usize, end: u64) -> Result<Char> {
     let tag = self.read_tag(end)?;
     let storage = tag.data_type().ok_or_else(|| self.unexpected_char(&tag))?;
+
     // Decoded strictly: a lossy decode would replace bytes the file holds, and the digest would no longer tell.
     let units: Vec<u16> = match storage {
       DataType::Utf8 => String::from_utf8(self.read_bytes(&tag, end)?)
@@ -500,6 +546,7 @@ impl<S: Read> Stream<S> {
       DataType::Utf32 => {
         let points: Vec<u32> = self.read_all(&tag, end)?;
         let text: Option<String> = points.into_iter().map(char::from_u32).collect();
+
         text
           .ok_or_else(|| self.malformed(Malformed::BadText("UTF-32")))?
           .encode_utf16()
@@ -513,6 +560,7 @@ impl<S: Read> Stream<S> {
         .collect(),
       _ => return Err(self.unexpected_char(&tag)),
     };
+
     // UTF-8 and UTF-32 payloads carry no count of their own; the decoded code units must fill the dims exactly.
     if units.len() != n {
       return Err(self.malformed(Malformed::LengthMismatch {

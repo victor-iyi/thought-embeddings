@@ -30,14 +30,8 @@ sync_venv() {
 
 echo '==> rustfmt'
 cargo fmt --all -- --check
-echo '==> clippy'
+echo '==> clippy (with a doc comment on every item, public or private: the workspace lints ask for it)'
 cargo clippy --workspace --all-targets -- -D warnings
-
-echo '==> private docs (every item, public or private, carries a doc comment)'
-# Its own target dir: the lint and feature set differ from the pass above, and sharing one would make each pass
-# invalidate the other's cache on every run.
-CARGO_TARGET_DIR=target/clippy-docs cargo clippy --workspace --lib --bins --examples --all-features -- -D warnings \
-  -W clippy::missing_docs_in_private_items
 echo '==> tests'
 # the-py is an extension module: its tests run under pytest below, against the maturin build. It holds no Rust unit
 # tests (its pure logic lives in the library crates), so the workspace builds once, under one feature set.

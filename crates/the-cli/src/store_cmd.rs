@@ -88,10 +88,12 @@ fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> Result<()> 
     staging_older_than: Duration::from_hours(staging_hours),
     ..GcOptions::default()
   })?;
+
   if json {
     println!("{}", serde_json::to_string_pretty(&report)?);
   } else {
     let verb = if report.applied { "removed" } else { "would remove" };
+
     println!(
       "kept {} (and spared {} recent or in use); {verb} {} artifacts ({}), {} stale staging and {} old quarantined",
       report.kept,
@@ -102,6 +104,7 @@ fn gc(store: &Store, apply: bool, staging_hours: u64, json: bool) -> Result<()> 
       report.old_quarantine
     );
   }
+
   Ok(())
 }
 
@@ -168,6 +171,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
   match action {
     Action::Status => {
       let status = store.status()?;
+
       if json {
         println!("{}", serde_json::to_string_pretty(&status)?);
       } else {
@@ -182,6 +186,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
     }
     Action::Ls => {
       let (manifests, unreadable) = store.scan()?;
+
       if json {
         println!("{}", serde_json::to_string_pretty(&manifests)?);
       } else {
@@ -189,6 +194,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
           println!("{}  {:>10}  {}", m.key, human_bytes(m.total_bytes()), m.recipe.kind);
         }
       }
+
       if !unreadable.is_empty() {
         anstream::eprintln!(
           "{} artifacts have an unreadable manifest; `the store verify` quarantines them",
@@ -202,7 +208,9 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
         // Keys come from directory names, so an artifact whose manifest is torn is verified (and quarantined) too.
         None => store.keys()?,
       };
+
       let results = verify_all(store, keys, *force);
+
       if json {
         println!("{}", serde_json::to_string_pretty(&results)?);
       } else {
@@ -217,7 +225,9 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
           }
         }
       }
+
       let failed = results.iter().filter(|row| row.status != "ok").count();
+
       if failed > 0 {
         anstream::eprintln!("{failed} of {} artifacts failed verification", results.len());
         return Ok(ExitCode::FAILURE);
@@ -226,23 +236,27 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
     Action::Pin { name, key } => {
       ensure!(store.contains(key), "no artifact {key} in the local store");
       store.pin(name, key)?;
+
       if json {
         println!("{}", serde_json::json!({ "pinned": name, "key": key }));
       }
     }
     Action::Unpin { name } => {
       store.unpin(name)?;
+
       if json {
         println!("{}", serde_json::json!({ "unpinned": name }));
       }
     }
     Action::Pins => {
       let pins = store.pins()?;
+
       if json {
         let map: serde_json::Map<String, serde_json::Value> = pins
           .into_iter()
           .map(|(name, key)| (name, serde_json::json!(key)))
           .collect();
+
         println!("{}", serde_json::to_string_pretty(&map)?);
       } else {
         for (name, key) in pins {
@@ -253,6 +267,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
     Action::Gc { apply, staging_hours } => gc(store, *apply, *staging_hours, json)?,
     Action::Push => {
       let uploaded = store.push()?;
+
       if json {
         println!("{}", serde_json::json!({ "uploaded": uploaded }));
       } else {
@@ -260,6 +275,7 @@ pub fn run(store: &Store, action: &Action, json: bool) -> Result<ExitCode> {
       }
     }
   }
+
   Ok(ExitCode::SUCCESS)
 }
 
@@ -274,21 +290,28 @@ mod tests {
     let root = tempfile::tempdir()?;
     let store = Store::open(root.path())?;
     let mut keys = Vec::new();
+
     for n in 0..3 {
       let recipe = Recipe::new("test.verify", the::store::producer!("the-cli/test", 1)).params(&n)?;
+
       let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| -> Result<(), BoxError> {
         std::fs::write(dir.join("a.txt"), format!("artifact {n}"))?;
         Ok(())
       })?;
+
       keys.push(artifact.key());
+
       if n == 0 {
         std::fs::write(artifact.path("a.txt")?, "tampered")?;
       }
     }
+
     let rows = verify_all(&store, keys.clone(), true);
     let statuses: Vec<&str> = rows.iter().map(|row| row.status).collect();
+
     assert_eq!(statuses, ["corrupt", "ok", "ok"]);
     assert_eq!(rows.iter().map(|row| row.key).collect::<Vec<_>>(), keys);
+
     Ok(())
   }
 
@@ -297,14 +320,18 @@ mod tests {
     let root = tempfile::tempdir()?;
     let store = Store::open(root.path())?;
     let mut made = Vec::new();
+
     for n in 0..2 {
       let recipe = Recipe::new("test.torn", the::store::producer!("the-cli/test", 1)).params(&n)?;
+
       let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| -> Result<(), BoxError> {
         std::fs::write(dir.join("a.txt"), format!("artifact {n}"))?;
         Ok(())
       })?;
+
       made.push(artifact);
     }
+
     let (torn, healthy) = (&made[0], &made[1]);
     let manifest = torn.path("a.txt")?.with_file_name("manifest.json");
     let text = std::fs::read(&manifest)?;
@@ -312,12 +339,15 @@ mod tests {
 
     let keys = store.keys()?;
     assert_eq!(keys.len(), 2);
+
     let rows = verify_all(&store, keys, true);
     let status = |key| rows.iter().find(|row| row.key == key).map(|row| row.status);
+
     assert_eq!(status(torn.key()), Some("corrupt"));
     assert_eq!(status(healthy.key()), Some("ok"));
     assert_eq!(store.status()?.unreadable, 0);
     assert_eq!(store.status()?.quarantined, 1);
+
     Ok(())
   }
 }

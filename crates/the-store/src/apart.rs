@@ -47,27 +47,33 @@ fn cores() -> usize {
 /// [`std::io::Error`] if a pool must be built and cannot be.
 fn lend(wanted: usize) -> std::io::Result<(usize, ThreadPool)> {
   let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
+
   loop {
     let size = (2 * cores()).saturating_sub(pools.lent).clamp(1, wanted.max(1));
+
     if let Some(at) = pools.idle.iter().position(|(threads, _)| *threads == size) {
       pools.lent += size;
       return Ok((size, pools.idle.swap_remove(at).1));
     }
+
     // An idle pool of another size makes room for one of this size.
     if pools.built >= 2 * cores() && !pools.idle.is_empty() {
       pools.idle.swap_remove(0);
       pools.built -= 1;
     }
+
     if pools.built < 2 * cores() {
       pools.built += 1;
       pools.lent += size;
       drop(pools);
+
       let built = rayon::ThreadPoolBuilder::new()
         .num_threads(size)
         .thread_name(|i| format!("the-store apart {i}"))
         .start_handler(|_| APART.set(true))
         .build()
         .map_err(std::io::Error::other);
+
       if built.is_err() {
         let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
         pools.built -= 1;
@@ -77,6 +83,7 @@ fn lend(wanted: usize) -> std::io::Result<(usize, ThreadPool)> {
 
       return built.map(|pool| (size, pool));
     }
+
     pools = RETURNED.wait(pools).unwrap_or_else(PoisonError::into_inner);
   }
 }
@@ -90,7 +97,9 @@ fn lend(wanted: usize) -> std::io::Result<(usize, ThreadPool)> {
 fn give_back(threads: usize, pool: ThreadPool) {
   let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
   pools.lent -= threads;
+
   let idle: usize = pools.idle.iter().map(|(size, _)| size).sum();
+
   if idle + threads <= 2 * cores() {
     pools.idle.push((threads, pool));
   } else {
@@ -98,6 +107,7 @@ fn give_back(threads: usize, pool: ThreadPool) {
     drop(pools);
     drop(pool);
   }
+
   RETURNED.notify_one();
 }
 
@@ -139,12 +149,14 @@ pub fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
 
   let (threads, pool) = lend(rayon::current_num_threads())?;
   let span = tracing::Span::current();
+
   let joined = std::thread::scope(|scope| {
     std::thread::Builder::new()
       .name("the-store apart".to_owned())
       .spawn_scoped(scope, || pool.install(|| span.in_scope(work)))
       .map(std::thread::ScopedJoinHandle::join)
   });
+
   give_back(threads, pool);
 
   match joined? {
@@ -163,10 +175,13 @@ mod tests {
   fn nested_work_runs_inline_and_pools_are_lent_again() -> std::io::Result<()> {
     let inner = apart(|| apart(|| APART.get()))?;
     assert!(inner?, "a nested call runs on the outer pool's worker");
+
     for _ in 0..50 {
       assert_eq!(apart(|| (0..1000_u32).into_par_iter().sum::<u32>())?, 499_500);
     }
+
     let pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
+
     assert!(
       pools.built <= 2 * cores(),
       "{} pools for {} cores",

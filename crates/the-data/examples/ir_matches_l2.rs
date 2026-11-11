@@ -64,6 +64,7 @@ fn same_samples(ours: &[f32], theirs: &[u8], class: NumericClass) -> bool {
     #[expect(clippy::cast_possible_truncation, reason = "the rounding the lowering does")]
     NumericClass::Double => {
       let (doubles, rest) = theirs.as_chunks::<8>();
+
       rest.is_empty()
         && doubles.len() == ours.len()
         && doubles
@@ -83,13 +84,17 @@ fn l2_blocks(l2: &L2File) -> Result<(Blocks, NumericClass)> {
   let nodes = l2.nodes()?;
   let kinds = l2.kinds()?;
   let patterns = l2.patterns();
+
   let class = match l2.precision()? {
     Precision::Single => NumericClass::Single,
     Precision::Double => NumericClass::Double,
   };
+
   let mut blocks = BTreeMap::new();
+
   for (index, (row, &kinds)) in nodes.iter().zip(kinds).enumerate() {
     let pattern = patterns.get(row[node::PATH] as usize).map(String::as_str);
+
     let (block, stream, channels) = match pattern {
       Some("sentenceData.rawData") => (Block::Sentence(row[node::SENTENCE] as usize), Kind::Eeg, EEG_CHANNELS),
       Some(cell @ ("sentenceData.word.rawEEG{}" | "sentenceData.word.rawET{}")) => {
@@ -97,16 +102,19 @@ fn l2_blocks(l2: &L2File) -> Result<(Blocks, NumericClass)> {
         let cell_row = nodes
           .get(row[node::PARENT] as usize)
           .context("a cell item whose parent is missing")?;
+
         let fixation = Block::Fixation(
           row[node::SENTENCE] as usize,
           cell_row[node::ELEMENT] as usize,
           row[node::ELEMENT] as usize,
         );
+
         let (stream, channels) = if cell.ends_with("rawEEG{}") {
           (Kind::Eeg, EEG_CHANNELS)
         } else {
           (Kind::Gaze, ET_CHANNELS)
         };
+
         (fixation, stream, channels)
       }
       _ => continue,
@@ -115,11 +123,13 @@ fn l2_blocks(l2: &L2File) -> Result<(Blocks, NumericClass)> {
     // Only a non-empty `channels x T` matrix of the file's precision is a sample block; a `1 x 1` NaN placeholder or
     // `[]` is not.
     let dims = l2.dims_of(row)?;
+
     let samples = kinds[kind::CLASS] == ArrayClass::Numeric(class).code()
       && kinds[kind::FLAGS] & kind::COMPLEX == 0
       && dims.len() == 2
       && dims[0] as usize == channels
       && dims[1] > 0;
+
     if samples && blocks.insert((block, stream), index).is_some() {
       bail!("two L2 nodes for {block:?} {stream:?}");
     }
@@ -132,18 +142,23 @@ fn l2_blocks(l2: &L2File) -> Result<(Blocks, NumericClass)> {
 fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &L2File) -> Result<Tally> {
   let recording = dataset.recording(store, entry)?;
   let events = recording.events()?;
+
   let streams = [
     (recording.stream_index("eeg"), Kind::Eeg),
     (recording.stream_index("gaze"), Kind::Gaze),
   ];
+
   let sentence_of = |mut row: usize| -> Result<usize> {
     for _ in 0..events.len() {
       let e = events.get(row).context("an event parent out of range")?;
+
       if e[event::KIND] == EventKind::Sentence.code() {
         return Ok(usize::try_from(e[event::ORDINAL])?);
       }
+
       row = usize::try_from(e[event::PARENT])?;
     }
+
     bail!("an event with no sentence above it")
   };
 
@@ -153,6 +168,7 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
   // An event's extents in one stream, in table order: a block may be several (a prefix slice's head, then its tail),
   // each compared in place with the next stretch of the block's L2 bytes.
   let mut grouped: BTreeMap<(usize, usize), Vec<&[i64; extent::WIDTH]>> = BTreeMap::new();
+
   for row in recording.extents()? {
     grouped
       .entry((
@@ -162,9 +178,12 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
       .or_default()
       .push(row);
   }
+
   let width = if class == NumericClass::Double { 8 } else { 4 };
+
   for ((e, stream), rows) in grouped {
     let event_row = events.get(e).context("an extent's event out of range")?;
+
     let block = match EventKind::from_code(event_row[event::KIND]) {
       Some(EventKind::Sentence) => Block::Sentence(sentence_of(e)?),
       Some(EventKind::Fixation) => Block::Fixation(
@@ -177,6 +196,7 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
         continue;
       }
     };
+
     let Some(&(_, kind)) = streams.iter().find(|(index, _)| *index == Some(stream)) else {
       tally.uncovered += rows.len();
       continue;
@@ -186,18 +206,24 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
       tally
         .problems
         .push(format!("{block:?} {kind:?}: an IR extent L2 has no samples for"));
+
       continue;
     };
+
     let theirs = l2.value_bytes(&nodes[node], kinds[node])?;
     let (mut offset, mut same, mut values) = (0, true, 0);
+
     for row in &rows {
       let ours = recording.extent_samples(row)?;
       let end = offset + ours.len() * width;
+
       same &= theirs
         .get(offset..end)
         .is_some_and(|stretch| same_samples(ours, stretch, class));
+
       (offset, values) = (end, values + ours.len());
     }
+
     if same && offset == theirs.len() {
       tally.equal += 1;
       tally.values += values;
@@ -209,6 +235,7 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
       ));
     }
   }
+
   tally.problems.extend(
     expected
       .keys()
@@ -220,38 +247,49 @@ fn check(store: &Store, dataset: &Dataset, entry: &the_ir::RecordingEntry, l2: &
 
 fn main() -> Result<ExitCode> {
   let zuco = [the_data::zuco1::DATASET, the_data::zuco2::DATASET];
+
   let id = std::env::args()
     .nth(1)
     .unwrap_or_else(|| the_data::zuco1::DATASET.to_owned());
+
   if !zuco.contains(&id.as_str()) {
     bail!("{id} is not a ZuCo dataset (zuco1, zuco2)");
   }
+
   let store = Store::open(the_store::default_root()?)?;
+
   let (_, dataset) =
     pinned_dataset(&store, &id)?.with_context(|| format!("no pinned {id}: run `the ingest build --dataset {id}`"))?;
+
   let (_, source) = pinned_source(&store, &id)?.with_context(|| format!("no pinned {id} source index"))?;
 
   let recordings = &dataset.index().recordings;
+
   let results: Vec<(String, Result<Tally>)> = recordings
     .par_iter()
     .map(|entry| {
       let id = &entry.id;
       let name = format!("{} {}", id.subject, id.task);
+
       let tally = (|| {
         let unit = source
           .units
           .iter()
           .find(|u| u.subject == id.subject && u.task.as_deref() == Some(id.task.as_str()))
           .with_context(|| format!("no source unit for {name}"))?;
+
         let native = unit.native.as_ref().context("a unit with no native parse")?;
         let artifact = store.get(native)?.context("the native parse is not in the store")?;
+
         check(&store, &dataset, entry, &L2File::open(&artifact.dir)?)
       })();
+
       (name, tally)
     })
     .collect();
 
   let (mut blocks, mut values, mut failed) = (0, 0, 0);
+
   for (name, tally) in results {
     match tally {
       Ok(tally) if tally.problems.is_empty() && tally.uncovered == 0 => {
@@ -261,12 +299,14 @@ fn main() -> Result<ExitCode> {
       }
       Ok(tally) => {
         failed += 1;
+
         println!(
           "{name:<10} FAIL ({} equal, {} problems, {} extents not covered)",
           tally.equal,
           tally.problems.len(),
           tally.uncovered
         );
+
         for problem in tally.problems.iter().take(5) {
           println!("    {problem}");
         }
@@ -277,6 +317,7 @@ fn main() -> Result<ExitCode> {
       }
     }
   }
+
   println!(
     "{} of {} recordings pass; {blocks} blocks, {values} values equal bit for bit",
     recordings.len() - failed,

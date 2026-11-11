@@ -93,6 +93,7 @@ struct Arguments {
 /// Each event's extents in `stream`, in table order.
 fn by_event(extents: &[[i64; extent::WIDTH]], stream: usize) -> HashMap<i64, Vec<&[i64; extent::WIDTH]>> {
   let mut found: HashMap<i64, Vec<&[i64; extent::WIDTH]>> = HashMap::new();
+
   for e in extents
     .iter()
     .filter(|e| e[extent::STREAM] == i64::try_from(stream).unwrap_or(-1))
@@ -106,6 +107,7 @@ fn by_event(extents: &[[i64; extent::WIDTH]], stream: usize) -> HashMap<i64, Vec
 /// The sample rows an event's extents cover.
 fn rows_of(recording: &Recording, extents: &[&[i64; extent::WIDTH]], channels: usize) -> Result<usize, Box<dyn Error>> {
   let mut rows = 0;
+
   for e in extents {
     rows += recording.extent_samples(e)?.len() / channels;
   }
@@ -118,6 +120,7 @@ fn joined<'a>(recording: &'a Recording, extents: &[&[i64; extent::WIDTH]]) -> Re
   if let [one] = extents {
     return Ok(Cow::Borrowed(recording.extent_samples(one)?));
   }
+
   let pieces = extents
     .iter()
     .map(|e| recording.extent_samples(e))
@@ -140,12 +143,14 @@ fn channel_stats(samples: &[f32], channels: usize, channel: usize) -> [f64; 4] {
     .map(|&v| f64::from(v))
     .filter(|v| v.is_finite())
     .collect();
+
   if values.is_empty() {
     return [f64::NAN; 4];
   }
 
   #[expect(clippy::cast_precision_loss, reason = "a sample count far below 2^52")]
   let n = values.len() as f64;
+
   let mean = values.iter().sum::<f64>() / n;
   let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
   let min = values.iter().copied().fold(f64::INFINITY, f64::min);
@@ -158,15 +163,19 @@ fn channel_stats(samples: &[f32], channels: usize, channel: usize) -> [f64; 4] {
 fn sparkline(samples: &[f32], channels: usize, channel: usize) -> String {
   let column: Vec<f32> = samples.iter().skip(channel).step_by(channels).copied().collect();
   let width = SPARK_WIDTH.min(column.len()).max(1);
+
   let means: Vec<f32> = (0..width)
     .map(|i| {
       let bin = &column[i * column.len() / width..(i + 1) * column.len() / width];
       let finite: Vec<f32> = bin.iter().copied().filter(|v| v.is_finite()).collect();
+
       #[expect(clippy::cast_precision_loss, reason = "a bin of a few hundred samples")]
       let mean = finite.iter().sum::<f32>() / finite.len() as f32;
+
       mean
     })
     .collect();
+
   let (low, high) = means
     .iter()
     .filter(|v| v.is_finite())
@@ -188,6 +197,7 @@ fn sparkline(samples: &[f32], channels: usize, channel: usize) -> String {
         reason = "a level in 0..8"
       )]
       let level = (((v - low) / (high - low).max(f32::EPSILON)) * (LEVELS.len() - 1) as f32).round() as usize;
+
       LEVELS[level.min(LEVELS.len() - 1)]
     })
     .collect()
@@ -199,15 +209,19 @@ fn block_report(recording: &Recording, stream: usize, samples: &[f32], args: &Ar
   let names: Vec<&str> = meta.montage.channels.iter().map(|c| c.name.as_str()).collect();
   let channels = names.len();
   let rows = samples.len() / channels;
+
   #[expect(clippy::cast_precision_loss, reason = "a sample count far below 2^52")]
   let seconds = rows as f64 / meta.rate_hz;
+
   let unit = meta
     .montage
     .channels
     .first()
     .map(|c| format!("{:?}", c.unit).to_lowercase());
+
   // `write!` into a `String` cannot fail, so its results are dropped throughout.
   let mut out = String::new();
+
   let _ = writeln!(
     out,
     "{} block: {rows} samples x {channels} channels at {} Hz = {seconds:.3} s ({})",
@@ -219,18 +233,24 @@ fn block_report(recording: &Recording, stream: usize, samples: &[f32], args: &Ar
   // The first rows of the first channels, one row per time step.
   let shown = usize::from(args.channels).min(channels);
   let _ = write!(out, "{:>8}", "t (s)");
+
   for name in &names[..shown] {
     let _ = write!(out, "{name:>9}");
   }
+
   out.push('\n');
+
   for (row, values) in samples.chunks_exact(channels).take(args.rows.into()).enumerate() {
     #[expect(clippy::cast_precision_loss, reason = "a row index far below 2^52")]
     let _ = write!(out, "{:>8.3}", row as f64 / meta.rate_hz);
+
     for value in &values[..shown] {
       let _ = write!(out, "{value:>9.3}");
     }
+
     out.push('\n');
   }
+
   let _ = writeln!(
     out,
     "{:>8}  ({} more rows, {} more channels)",
@@ -244,6 +264,7 @@ fn block_report(recording: &Recording, stream: usize, samples: &[f32], args: &Ar
     "\n{:<8}{:>10}{:>10}{:>10}{:>10}",
     "channel", "mean", "std", "min", "max"
   );
+
   for (channel, name) in names.iter().enumerate().take(shown) {
     let [mean, std, min, max] = channel_stats(samples, channels, channel);
     let _ = writeln!(out, "{name:<8}{mean:>10.3}{std:>10.3}{min:>10.3}{max:>10.3}");
@@ -261,6 +282,7 @@ fn block_report(recording: &Recording, stream: usize, samples: &[f32], args: &Ar
 
 fn main() -> Result<(), Box<dyn Error>> {
   let args = Arguments::parse();
+
   // Held until `main` returns: dropping it flushes the logs.
   let _guard = telemetry::init(Options {
     verbosity: Verbosity::from_flags(args.quiet, args.verbose),
@@ -268,23 +290,29 @@ fn main() -> Result<(), Box<dyn Error>> {
   })?;
 
   let store = Store::open(the::store::default_root()?)?;
+
   let (_, dataset) = the::ingest::pinned_dataset(&store, &args.dataset)?.ok_or_else(|| {
     format!(
       "no pinned {0} in this store: run `the ingest build --dataset {0}`",
       args.dataset
     )
   })?;
+
   let entries = &dataset.index().recordings;
+
   let entry = entries
     .get(args.recording)
     .ok_or_else(|| format!("--recording {} is past the last of {}", args.recording, entries.len()))?;
+
   let recording = dataset.recording(&store, entry)?;
   let kind = StreamKind::from(args.stream);
+
   let stream = recording
     .streams()
     .iter()
     .position(|s| s.meta.kind == kind)
     .ok_or_else(|| format!("{} {} has no {kind:?} stream", entry.id.subject, entry.id.task))?;
+
   let stream_name = recording.streams()[stream].meta.name.as_str();
 
   let events = recording.events()?;
@@ -295,6 +323,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let sentences: Vec<usize> = (0..events.len())
     .filter(|&row| events[row][event::KIND] == EventKind::Sentence.code())
     .collect();
+
   let &row = sentences
     .get(args.sentence)
     .ok_or_else(|| format!("--sentence {} is past the last of {}", args.sentence, sentences.len()))?;
@@ -318,9 +347,11 @@ fn main() -> Result<(), Box<dyn Error>> {
   // of a sentence, fixations of a word), in event order.
   let extent_of = by_event(extents, stream);
   let mut children: HashMap<i64, Vec<usize>> = HashMap::new();
+
   for (child, e) in events.iter().enumerate() {
     children.entry(e[event::PARENT]).or_default().push(child);
   }
+
   let children_of = |parent: usize, kind: EventKind| {
     children
       .get(&i64::try_from(parent).unwrap_or(-1))
@@ -329,6 +360,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       .copied()
       .filter(move |&r| events[r][event::KIND] == kind.code())
   };
+
   let samples_of = |row: usize| extent_of.get(&i64::try_from(row).unwrap_or(-1));
 
   match samples_of(row) {
@@ -344,22 +376,28 @@ fn main() -> Result<(), Box<dyn Error>> {
   let channels = recording.streams()[stream].meta.montage.channels.len();
   let words: Vec<usize> = children_of(row, EventKind::Word).collect();
   let mut report = String::new();
+
   for (position, &word) in words.iter().enumerate() {
     let mut lengths = Vec::new();
+
     for fixation in children_of(word, EventKind::Fixation) {
       if let Some(found) = samples_of(fixation) {
         lengths.push(rows_of(&recording, found, channels)?);
       }
     }
+
     let text = text_of(&dataset, texts[word][event_text::WORD]);
+
     let detail = if lengths.is_empty() {
       "not fixated".to_owned()
     } else {
       let parts: Vec<String> = lengths.iter().map(ToString::to_string).collect();
       format!("{} fixation(s): {} samples", lengths.len(), parts.join(" + "))
     };
+
     let _ = write!(report, "\n{position:>3}  {text:<16}{detail}");
   }
+
   tracing::info!(
     target: TARGET,
     stream = stream_name,

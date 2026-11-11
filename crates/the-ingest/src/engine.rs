@@ -146,6 +146,7 @@ impl BuildSummary {
   #[must_use]
   pub fn times(&self) -> StageTimes {
     let mut total = StageTimes::default();
+
     for unit in &self.units {
       total += unit.times;
     }
@@ -253,6 +254,7 @@ pub fn build(
   let units = discover(adapter, root)?;
   let previous = previous_source(store, dataset)?;
   let total: u64 = units.iter().map(|u| u.bytes).sum();
+
   info!(
     dataset,
     units = units.len(),
@@ -264,19 +266,25 @@ pub fn build(
   // Largest first, so the longest unit does not start last.
   let mut order: Vec<&Unit> = units.iter().collect();
   order.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+
   let overall = info_span!("build", dataset, indicatif.pb_show = Empty);
   overall.pb_set_length(total);
+
   let entered = overall.enter();
+
   let results = run(&order, options.jobs, &options.cancel, |unit| {
     let carried = previous.as_ref().and_then(|p| p.unit(&unit.name));
     run_unit(store, adapter, root, unit, carried, &options.cancel, &overall)
   });
+
   drop(entered);
+
   let mut done = settle(&order, results, &options.cancel, |unit| unit.name.clone())?;
   done.sort_by(|a, b| a.record.name.cmp(&b.record.name));
 
   let (records, outcomes): (Vec<UnitRecord>, Vec<UnitOutcome>) =
     done.into_iter().map(|d| (d.record, d.outcome)).unzip();
+
   let recordings: Vec<Key> = outcomes.iter().map(|o| o.recording).collect();
   // Both indexes are published before either is pinned, so the pins never name a source and a dataset index of two
   // different builds.
@@ -296,6 +304,7 @@ pub fn build(
     swept,
     elapsed: started.elapsed(),
   };
+
   if summary.nothing_done() {
     info!(
       dataset,
@@ -304,6 +313,7 @@ pub fn build(
     );
   } else {
     let times = summary.times();
+
     info!(
       dataset,
       parsed = summary.parsed(),
@@ -326,6 +336,7 @@ pub fn build(
 /// own error.
 fn discover(adapter: &dyn Adapter, root: &Path) -> Result<Vec<Unit>, IngestError> {
   let mut units = adapter.discover(root)?;
+
   if units.is_empty() {
     return Err(IngestError::NoUnits {
       dataset: adapter.id().to_owned(),
@@ -333,7 +344,9 @@ fn discover(adapter: &dyn Adapter, root: &Path) -> Result<Vec<Unit>, IngestError
       expected: adapter.expected(),
     });
   }
+
   units.sort_by(|a, b| a.name.cmp(&b.name));
+
   if let Some(pair) = units.windows(2).find(|pair| pair[0].name == pair[1].name) {
     return Err(IngestError::Unrecognised {
       path: root.to_path_buf(),
@@ -386,18 +399,23 @@ fn run_unit(
 ) -> Result<Done, IngestError> {
   let span = info_span!(parent: overall, "unit", unit = %unit.name, indicatif.pb_show = Empty);
   span.pb_set_length(unit.bytes);
+
   let _entered = span.enter();
   let consumed = std::sync::atomic::AtomicU64::new(0);
+
   let progress = |bytes: u64| {
     span.pb_set_position(bytes);
+
     let before = consumed.fetch_max(bytes, std::sync::atomic::Ordering::Relaxed);
     overall.pb_inc(bytes.saturating_sub(before));
   };
+
   let job = Job::new(cancel, &progress);
   let mut times = StageTimes::default();
 
   let (record, native, native_outcome) = if let Some(native) = adapter.native() {
     let stage = Instant::now();
+
     let (artifact, outcome, sources) = from_sources(
       store,
       root,
@@ -406,12 +424,16 @@ fn run_unit(
       |sources| native_recipe(native, sources),
       |sources, dir| native.parse(unit, sources, dir, &job),
     )?;
+
     times.native = stage.elapsed();
+
     let record = native_record(store, native, unit, sources, &artifact, previous)?;
+
     (record, Some(artifact), Some(outcome))
   } else {
     (bare_record(unit), None, None)
   };
+
   overall.pb_inc(
     unit
       .bytes
@@ -419,15 +441,19 @@ fn run_unit(
   );
 
   let stage = Instant::now();
+
   let input = Lowering {
     unit,
     native: native.as_ref(),
   };
+
   let (recording, lowered, record) = if let Some(native) = &native {
     let recipe = lowering_recipe(adapter, unit, &lowering_inputs(adapter, native))?;
+
     let (artifact, outcome) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
       adapter.lower(&input, &mut [], dir, &job).map_err(box_error)
     })?;
+
     (artifact, outcome, record)
   } else {
     let (artifact, outcome, sources) = from_sources(
@@ -438,9 +464,12 @@ fn run_unit(
       |sources| lowering_recipe(adapter, unit, &sources.iter().map(|s| s.blake3).collect::<Vec<_>>()),
       |sources, dir| adapter.lower(&input, sources, dir, &job),
     )?;
+
     (artifact, outcome, UnitRecord { sources, ..record })
   };
+
   times.lower = stage.elapsed();
+
   if produced(lowered) {
     info!(unit = %unit.name, ms = times.lower.as_millis(), "lowered");
   }
@@ -487,8 +516,10 @@ fn from_sources(
   produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError> + Send,
 ) -> Result<(Artifact, Outcome, Vec<SourceRecord>), IngestError> {
   let mut cached = Vec::with_capacity(unit.files.len());
+
   for file in &unit.files {
     let path = root.join(file);
+
     match store.cached_fingerprint(&path)? {
       Some(blake3) => cached.push(SourceRecord {
         path: file.clone(),
@@ -503,26 +534,33 @@ fn from_sources(
 
   if cached.len() == unit.files.len() {
     let recipe = recipe(&cached)?;
+
     let (artifact, outcome) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
       let mut sources = open_sources(store, root, unit, true).map_err(box_error)?;
       produce(&mut sources, dir).map_err(box_error)
     })?;
+
     return Ok((artifact, outcome, cached));
   }
 
   let mut hashed = Vec::new();
   let hint = format!("{kind}/{}", unit.name);
+
   let (artifact, outcome) = store.create_keyed_after(&hint, Determinism::Exact, |dir| {
     let mut sources = open_sources(store, root, unit, false).map_err(box_error)?;
     let entries = produce(&mut sources, dir).map_err(box_error)?;
+
     for source in sources {
       let (path, bytes) = (source.relative().to_owned(), source.len());
+
       let blake3 = source
         .finish()
         .map_err(box_error)?
         .ok_or("a hashing source returned no fingerprint")?;
+
       hashed.push(SourceRecord { path, blake3, bytes });
     }
+
     Ok((recipe(&hashed).map_err(box_error)?, entries))
   })?;
 
@@ -552,6 +590,7 @@ fn native_recipe(native: &dyn Native, sources: &[SourceRecord]) -> Result<Recipe
     "sources": sources.iter().map(|s| s.blake3).collect::<Vec<_>>(),
     "params": native.params(),
   }))?;
+
   for source in sources {
     recipe = recipe.input(source.blake3);
   }
@@ -562,6 +601,7 @@ fn native_recipe(native: &dyn Native, sources: &[SourceRecord]) -> Result<Recipe
 /// What a recording is lowered from: the native artifact's column groups (early cutoff), or the whole artifact.
 fn lowering_inputs(adapter: &dyn Adapter, native: &Artifact) -> Vec<Key> {
   let groups = adapter.native().map_or(&[][..], Native::groups);
+
   if groups.is_empty() {
     return vec![native.key()];
   }
@@ -585,6 +625,7 @@ fn lowering_recipe(adapter: &dyn Adapter, unit: &Unit, inputs: &[Key]) -> Result
     "task": unit.task,
     "params": adapter.lowering_params(),
   }))?;
+
   for input in inputs {
     recipe = recipe.input(*input);
   }
@@ -633,10 +674,12 @@ fn native_record(
 ) -> Result<UnitRecord, IngestError> {
   let manifest = &artifact.manifest;
   let groups = native.groups();
+
   // A digest made by another producer (a spec bump) vouches for nothing: its parity is dropped, not carried.
   let current = native
     .parity()
     .map(|parity| digest_recipe(parity, artifact.key()).key());
+
   let carried = previous.filter(|p| {
     p.native == Some(artifact.key())
       && current.is_some()
@@ -661,6 +704,7 @@ fn native_record(
           .filter(|f| f.path.starts_with(g))
           .map(|f| f.bytes)
           .sum();
+
         ((*g).to_owned(), size)
       })
       .collect(),
@@ -695,6 +739,7 @@ fn publish_source(
     verified: false,
     units,
   };
+
   // Redundant today (without a reader no unit can carry a pass, so `all_pass` is false), kept so that "verified" can
   // never be claimed for a dataset nothing independent reads.
   index.verified = adapter.native().and_then(Native::parity).is_some() && index.all_pass();
@@ -707,15 +752,18 @@ fn publish_source(
       "sources": u.sources, "summary": u.summary,
     })).collect::<Vec<_>>(),
   }))?;
+
   for unit in &index.units {
     for key in unit.native.iter().chain(&unit.digest).copied().chain(unit.parity.key()) {
       recipe = recipe.input(key);
     }
   }
+
   let (artifact, _) = store.get_or_create(&recipe, Determinism::Exact, |dir| {
     let mut text = serde_json::to_vec_pretty(&index)?;
     text.push(b'\n');
     fs::write(dir.join(SOURCE_FILE), text)?;
+
     Ok(())
   })?;
 
@@ -767,12 +815,14 @@ fn publish_dataset(
 ) -> Result<(Key, Outcome, DatasetIndex), IngestError> {
   let card = adapter.card();
   let (verified, verification) = verification(adapter, source);
+
   let mut recipe = Recipe::new(DATASET_KIND, producer!("the-ingest/dataset", 2)).params(&serde_json::json!({
     "card": card,
     "verified": verified,
     "verification": verification,
     "ir_version": IR_VERSION,
   }))?;
+
   for key in recordings {
     recipe = recipe.input(*key);
   }
@@ -786,13 +836,18 @@ fn publish_dataset(
         Ok((*key, Recording::open(&artifact.dir)?))
       })
       .collect::<Result<Vec<_>, IngestError>>()?;
+
     let mut builder = DatasetBuilder::new(card.clone());
+
     for (key, recording) in &opened {
       builder.add(*key, recording)?;
     }
+
     let (_, entries) = builder.finish(dir, verified, &verification)?;
+
     Ok(entries)
   };
+
   let (artifact, outcome) =
     store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| produce(dir).map_err(box_error))?;
 
@@ -992,29 +1047,36 @@ pub fn verify(
   options: &Options,
 ) -> Result<VerifySummary, IngestError> {
   let dataset = adapter.id();
+
   let Some(parity) = adapter.native().and_then(Native::parity) else {
     return Err(IngestError::NoParity(dataset.to_owned()));
   };
+
   let Some((_, previous)) = pinned_source(store, dataset)? else {
     return Err(IngestError::NotBuilt(dataset.to_owned()));
   };
+
   check_references(&previous, references)?;
 
   // Largest first, as in `build`, so the longest digest does not start last; the index keeps name order.
   let mut order: Vec<&UnitRecord> = previous.units.iter().collect();
+
   order.sort_by(|a, b| {
     b.source_bytes()
       .cmp(&a.source_bytes())
       .then_with(|| a.name.cmp(&b.name))
   });
+
   let results = run(&order, options.jobs, &options.cancel, |unit| {
     check_unit(store, parity, unit, references, &options.cancel)
   });
+
   let mut checked = settle(&order, results, &options.cancel, |unit| unit.name.clone())?;
   checked.sort_by(|a, b| a.0.name.cmp(&b.0.name));
 
   let (records, units): (Vec<UnitRecord>, Vec<UnitParity>) = checked.into_iter().unzip();
   let (source_key, source) = publish_source(store, adapter, records)?;
+
   // The pinned dataset index is republished with the new verification only if its recordings are the ones this
   // source's units lower to.
   let dataset_key = match pinned_dataset(store, dataset)? {
@@ -1027,11 +1089,14 @@ pub fn verify(
         dataset,
         "the pinned dataset index was not lowered from this source; build again to republish it"
       );
+
       None
     }
     None => None,
   };
+
   store.pin(&source_pin(dataset), &source_key)?;
+
   if let Some(key) = dataset_key {
     store.pin(&dataset_pin(dataset), &key)?;
   }
@@ -1057,12 +1122,15 @@ pub fn verify(
 /// [`IngestError::Store`] if a lowering recipe's parameters do not serialise.
 fn lowered_from(adapter: &dyn Adapter, index: &DatasetIndex, source: &SourceIndex) -> Result<bool, IngestError> {
   let mut expected = Vec::with_capacity(source.units.len());
+
   for unit in &source.units {
     let Some(key) = recording_key(adapter, unit)? else {
       return Ok(false);
     };
+
     expected.push(key);
   }
+
   let mut recordings: Vec<Key> = index.recordings.iter().map(|r| r.key).collect();
   expected.sort_unstable();
   recordings.sort_unstable();
@@ -1088,11 +1156,13 @@ fn recording_key(adapter: &dyn Adapter, unit: &UnitRecord) -> Result<Option<Key>
       else {
         return Ok(None);
       };
+
       groups
     }
     (None, None) => unit.sources.iter().map(|s| s.blake3).collect(),
     _ => return Ok(None),
   };
+
   let identity = Unit {
     name: unit.name.clone(),
     subject: unit.subject.clone(),
@@ -1133,46 +1203,59 @@ fn check_unit(
 ) -> Result<(UnitRecord, UnitParity), IngestError> {
   // `run` checks the flag before handing out a unit; this closes the gap between that check and the work.
   cancel.check()?;
+
   let reference = references.join(format!("{}.json", stem(&unit.name)));
+
   if !reference.is_file() {
     warn!(unit = %unit.name, reference = %reference.display(), "no reference digest; parity unchanged");
+
     let result = UnitParity {
       name: unit.name.clone(),
       reference: None,
       status: unit.parity.clone(),
       outcome: None,
     };
+
     return Ok((unit.clone(), result));
   }
 
   let key = unit.native.ok_or_else(|| IngestError::NotBuilt(unit.name.clone()))?;
   let native = store.get(&key)?.ok_or(IngestError::MissingArtifact(key))?;
+
   let (digest, _) = store.get_or_create(&digest_recipe(parity, key), Determinism::Exact, |dir| {
     let bytes = parity.digest(&native, cancel).map_err(box_error)?;
     fs::write(dir.join(DIGEST_FILE), bytes)?;
+
     Ok(())
   })?;
 
   let theirs = fs::read(&reference).map_err(|source| IngestError::io(&reference, source))?;
+
   let recipe = Recipe::new(PARITY_KIND, parity.producer())
     .input(digest.key())
     .params(&serde_json::json!({ "reference_blake3": Key::from(blake3::hash(&theirs)) }))?;
+
   let (artifact, outcome) = store.get_or_create(&recipe, Determinism::Exact, |dir| {
     let ours = fs::read(digest.path(DIGEST_FILE)?)?;
     let compared = parity.compare(&ours, &theirs).map_err(box_error)?;
     fs::write(dir.join(PARITY_FILE), compared.report)?;
+
     Ok(())
   })?;
+
   let counts: ParityCounts = read_json(&artifact.path(PARITY_FILE)?)?;
   let patterns = counts.matched + counts.mismatched;
+
   let status = if counts.pass {
     info!(unit = %unit.name, patterns, "parity: every pattern matches");
+
     ParityStatus::Pass {
       key: artifact.key(),
       patterns,
     }
   } else {
     warn!(unit = %unit.name, mismatched = counts.mismatched, "parity: patterns differ");
+
     ParityStatus::Fail {
       key: artifact.key(),
       patterns,
@@ -1185,6 +1268,7 @@ fn check_unit(
     parity: status.clone(),
     ..unit.clone()
   };
+
   let result = UnitParity {
     name: unit.name.clone(),
     reference: Some(reference),
@@ -1209,9 +1293,11 @@ fn check_references(index: &SourceIndex, references: &Path) -> Result<(), Ingest
       reason: "it is not a directory".to_owned(),
     });
   }
+
   for unit in &index.units {
     check_reference_source(unit, &references.join(format!("{}.source.json", stem(&unit.name))))?;
   }
+
   if index
     .units
     .iter()
@@ -1242,6 +1328,7 @@ fn check_reference_source(unit: &UnitRecord, sidecar: &Path) -> Result<(), Inges
   }
 
   let source: ReferenceSource = read_json(sidecar)?;
+
   if unit.sources.iter().any(|s| s.blake3 == source.source_blake3) {
     return Ok(());
   }
