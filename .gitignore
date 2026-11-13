@@ -9,7 +9,7 @@ build/
 dist/
 downloads/
 lib/
-MANIFEST
+/MANIFEST
 
 # Unit test / coverage reports
 htmlcov/
