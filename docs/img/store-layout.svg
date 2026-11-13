@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="store-layout-title store-layout-desc">
+  <title id="store-layout-title">The store's seven folders, and the path of a new artifact</title>
+  <desc id="store-layout-desc">The store root, res/store by default, holds seven folders that Store::open creates. A new artifact starts in tmp, hidden from readers, while a producer or a fetch runs. Its staging folder is named key-suffix: the producer writes its files, here table.csv, and the store writes manifest.json last. After the files are hashed and flushed to disk, one rename moves the folder to objects, under shard, the key's first two hex digits, and then the key. It appears there all at once, at the rename; the manifest marks it complete, and it is never rewritten. The other five folders: stamps holds key.json, the last full verification, written after each full hash; pins holds one file per name, the named roots that garbage collection keeps, written when you pin an artifact; locks holds key.lock, one operating-system lock file per key, created at a key's first lock; sources holds id.json, source file fingerprints, written when a source is hashed; quarantine holds key-suffix folders, corrupt artifacts, moved there when verification fails.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .muted { fill: #59636e; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
+    .value { fill: #59636e; font-size: 11px; }
+    .cell { fill: #1f2328; font-size: 11px; }
+    .note { fill: #59636e; font-size: 11px; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .len { fill: #eaeef2; stroke: #d1d9e0; }
+    .bytes { fill: #ffffff; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .accent { fill: #0969da; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
+    .what { fill: #1f2328; font-size: 12px; }
+    .stage { fill: #ffffff; stroke: #54aeff; stroke-dasharray: 4 3; }
+    .flow { stroke: #0969da; stroke-width: 1.25; fill: none; }
+    .flowhead { fill: #0969da; }
+    .icon { fill: #eaeef2; stroke: #8c959f; stroke-width: 1; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted, .value, .note { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .len { fill: #262c36; stroke: #3d444d; }
+      .bytes { fill: #0d1117; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .accent { fill: #4493f8; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .what { fill: #f0f6fc; }
+      .stage { fill: #0d1117; stroke: #1f6feb; }
+      .flow { stroke: #4493f8; }
+      .flowhead { fill: #4493f8; }
+      .icon { fill: #262c36; stroke: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="store-layout-arrow-flow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="flowhead" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="399" rx="14"/>
+
+  <!-- The root, and who makes the folders. -->
+  <path class="icon" transform="translate(40 24.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+  <text class="mono name" x="61" y="35">res/store/</text>
+  <text class="sans note" x="146" y="35">the default store root</text>
+  <text class="sans note" x="932" y="35" text-anchor="end"><tspan class="mono">Store::open</tspan> creates all seven folders</text>
+
+  <!-- Row names, in the left gutter. -->
+  <g class="sans row" text-anchor="middle">
+    <text x="22" y="143" transform="rotate(-90 22 143)">A NEW ARTIFACT</text>
+    <text x="22" y="314" transform="rotate(-90 22 314)">THE OTHER FIVE</text>
+  </g>
+
+  <!-- Row 1: staging on the left, published on the right, each as wide as two folders of row 2. -->
+  <g>
+    <rect class="chip" x="40" y="56" width="352" height="174" rx="8"/>
+    <rect class="chip" x="580" y="56" width="352" height="174" rx="8"/>
+    <rect class="stage" x="52" y="136" width="328" height="82" rx="6"/>
+    <rect class="keybox" x="592" y="136" width="328" height="82" rx="6"/>
+  </g>
+  <g class="icon">
+    <path transform="translate(52 71.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+    <path transform="translate(592 71.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+  </g>
+  <g class="mono name">
+    <text x="73" y="82">tmp/</text>
+    <text x="613" y="82">objects/</text>
+  </g>
+  <g class="sans what">
+    <text x="52" y="104">unfinished artifacts, hidden from readers</text>
+    <text x="592" y="104">published artifacts, never rewritten</text>
+  </g>
+  <g class="sans note">
+    <text x="52" y="121">while a producer or a fetch runs</text>
+    <text x="592" y="121">at the rename, all at once</text>
+  </g>
+
+  <!-- The artifact's folder: the same files on both sides, only its name and place change. -->
+  <g class="mono accent" font-size="11" font-weight="600">
+    <text x="64" y="158">&lt;key&gt;-&lt;suffix&gt;/</text>
+    <text x="604" y="158">&lt;shard&gt;/&lt;key&gt;/</text>
+  </g>
+  <g class="wire">
+    <path d="M69 164 V198 H78 M69 176 H78"/>
+    <path d="M609 164 V198 H618 M609 176 H618"/>
+  </g>
+  <g class="mono cell">
+    <text x="84" y="180">table.csv</text>
+    <text x="84" y="202">manifest.json</text>
+    <text x="624" y="180">table.csv</text>
+    <text x="624" y="202">manifest.json</text>
+  </g>
+  <g class="sans note" text-anchor="end">
+    <text x="368" y="180">written by the producer</text>
+    <text x="368" y="202">written last, by the store</text>
+    <text x="908" y="158"><tspan class="mono">shard</tspan>: the key's first two hex digits</text>
+    <text x="908" y="202">marks it complete</text>
+  </g>
+
+  <!-- The one accent: the folder is renamed out of tmp/ into objects/. -->
+  <path class="flow" d="M380 154 H590" marker-end="url(#store-layout-arrow-flow)"/>
+  <g class="sans" text-anchor="middle">
+    <text class="accent" x="486" y="144" font-size="12.5" font-weight="600">one rename</text>
+    <text class="note" x="486" y="171">after hash and fsync</text>
+  </g>
+
+  <!-- Row 2: the other five folders, on the same plan. -->
+  <g>
+    <rect class="chip" x="40" y="254" width="172" height="120" rx="8"/>
+    <rect class="chip" x="220" y="254" width="172" height="120" rx="8"/>
+    <rect class="chip" x="400" y="254" width="172" height="120" rx="8"/>
+    <rect class="chip" x="580" y="254" width="172" height="120" rx="8"/>
+    <rect class="chip" x="760" y="254" width="172" height="120" rx="8"/>
+  </g>
+  <g>
+    <rect class="bytes" x="52" y="334" width="148" height="28" rx="6"/>
+    <rect class="bytes" x="232" y="334" width="148" height="28" rx="6"/>
+    <rect class="bytes" x="412" y="334" width="148" height="28" rx="6"/>
+    <rect class="bytes" x="592" y="334" width="148" height="28" rx="6"/>
+    <rect class="bytes" x="772" y="334" width="148" height="28" rx="6"/>
+  </g>
+  <g class="icon">
+    <path transform="translate(52 269.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+    <path transform="translate(232 269.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+    <path transform="translate(412 269.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+    <path transform="translate(592 269.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+    <path transform="translate(772 269.5)" d="M0.5 2.5 a1.5 1.5 0 0 1 1.5 -1.5 h3.2 l1.6 1.8 h5.7 a1.5 1.5 0 0 1 1.5 1.5 v5.2 a1.5 1.5 0 0 1 -1.5 1.5 h-10.5 a1.5 1.5 0 0 1 -1.5 -1.5 z"/>
+  </g>
+  <g class="mono name">
+    <text x="73" y="280">stamps/</text>
+    <text x="253" y="280">pins/</text>
+    <text x="433" y="280">locks/</text>
+    <text x="613" y="280">sources/</text>
+    <text x="793" y="280">quarantine/</text>
+  </g>
+  <g class="sans what">
+    <text x="52" y="302">last full verification</text>
+    <text x="232" y="302">named roots gc keeps</text>
+    <text x="412" y="302">one OS lock file per key</text>
+    <text x="592" y="302">source file fingerprints</text>
+    <text x="772" y="302">corrupt artifacts</text>
+  </g>
+  <g class="sans note">
+    <text x="52" y="319">after each full hash</text>
+    <text x="232" y="319">when you pin an artifact</text>
+    <text x="412" y="319">at a key's first lock</text>
+    <text x="592" y="319">when a source is hashed</text>
+    <text x="772" y="319">when verification fails</text>
+  </g>
+  <g class="mono cell">
+    <text x="64" y="352">&lt;key&gt;.json</text>
+    <text x="244" y="352">&lt;name&gt;</text>
+    <text x="424" y="352">&lt;key&gt;.lock</text>
+    <text x="604" y="352">&lt;id&gt;.json</text>
+    <text x="784" y="352">&lt;key&gt;-&lt;suffix&gt;/</text>
+  </g>
+</svg>

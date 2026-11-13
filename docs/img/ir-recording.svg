@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 482" width="960" height="482" role="img" aria-labelledby="rec-title rec-desc">
+  <title id="rec-title">One recording: events, extents, a stream and texts</title>
+  <desc id="rec-desc">Recording R01 of a synthetic reading dataset. It holds 24 events in three sentence trees, and the first tree, events 0 to 6, is drawn. Event 0 is the sentence "the cat sat". Under it are the word events 1, 2 and 4: "the", "cat" and "sat". Each word carries the feature "fixations" from features.npy: 0, 1 and 2. Under "cat" is fixation event 3, and under "sat" are fixation events 6 and 5. An extent places an event on sample rows of a stream by a span, an onset counted from that span's start, and a duration. In the eeg stream, stream 0, the sentence covers span 0 from onset 0 for 650 rows, and fixations 3, 6 and 5 cover rows 250 to 290, 450 to 490 and 510 to 560 of span 0. Words have no extent. The stream keeps its samples in one part file of 2,180 rows by 8 channels at 500 rows per second, cut into four spans that start at part rows 0, 650, 1,700 and 2,150. Fixation event 10, of the next sentence, has span 1, onset 250 and duration 40, so it starts at part row 650 plus 250, row 900. The sentence event names its text by id: row 0 of event_texts.npy holds 71587385d8fbd745, row 6 of text/units.npy gives that id level 1 (a sentence), start 26 and length 11, and bytes 26 to 37 of text/bytes.npy read "the cat sat". Not drawn: the other two sentences and the recording's second stream, gaze.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .muted { fill: #59636e; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
+    .value { fill: #59636e; font-size: 11px; }
+    .cell { fill: #1f2328; font-size: 11px; }
+    .note { fill: #59636e; font-size: 11px; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .len { fill: #eaeef2; stroke: #d1d9e0; }
+    .bytes { fill: #ffffff; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .accent { fill: #0969da; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
+    .hit { fill: #54aeff; stroke: #0969da; }
+    .bracket { stroke: #0969da; stroke-width: 1.5; fill: none; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted, .value, .note { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .len { fill: #262c36; stroke: #3d444d; }
+      .bytes { fill: #0d1117; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .accent { fill: #4493f8; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .hit { fill: #1f6feb; stroke: #4493f8; }
+      .bracket { stroke: #4493f8; }
+    }
+  </style>
+  <defs>
+    <marker id="rec-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="481" rx="14"/>
+
+  <!-- Row names, in the left gutter; the right column has its own head. -->
+  <g class="sans row" text-anchor="middle">
+    <text x="22" y="142" transform="rotate(-90 22 142)">EVENTS</text>
+    <text x="22" y="236" transform="rotate(-90 22 236)">EXTENTS</text>
+    <text x="22" y="327" transform="rotate(-90 22 327)">STREAM</text>
+  </g>
+  <text class="sans row" x="664" y="30">TEXTS</text>
+
+  <text x="40" y="30"><tspan class="sans name">recording</tspan><tspan class="sans note" dx="8">subject R01, task read</tspan></text>
+  <text x="40" y="50"><tspan class="mono cell">events.npy</tspan><tspan class="sans note" dx="8">events 0 to 6 of 24: the first of three sentences</tspan></text>
+
+  <!-- Events: one sentence, its words, their fixations. Each chip names its row of events.npy. -->
+  <rect class="chip" x="40" y="62" width="585" height="44" rx="8"/>
+  <text class="sans name" x="52" y="81">sentence</text>
+  <text class="mono cell" x="52" y="97">"the cat sat"</text>
+  <text class="mono value" x="613" y="81" text-anchor="end">event 0</text>
+
+  <g class="wire">
+    <path d="M139 106 V126"/>
+    <path d="M283 106 V126"/>
+    <path d="M492 106 V126"/>
+    <path d="M283 182 V198"/>
+    <path d="M492 182 V190"/>
+    <path d="M463 198 V190 H521.5 V198"/>
+  </g>
+  <text class="sans note" x="146" y="120">parent</text>
+
+  <g>
+    <rect class="chip" x="85" y="126" width="108" height="56" rx="8"/>
+    <rect class="chip" x="229" y="126" width="108" height="56" rx="8"/>
+    <rect class="chip" x="438" y="126" width="108" height="56" rx="8"/>
+  </g>
+  <g class="sans name">
+    <text x="97" y="144">word</text>
+    <text x="241" y="144">word</text>
+    <text x="450" y="144">word</text>
+  </g>
+  <g class="mono value" text-anchor="end">
+    <text x="181" y="144">event 1</text>
+    <text x="325" y="144">event 2</text>
+    <text x="534" y="144">event 4</text>
+  </g>
+  <g class="mono cell">
+    <text x="97" y="159">"the"</text>
+    <text x="241" y="159">"cat"</text>
+    <text x="450" y="159">"sat"</text>
+  </g>
+  <g class="mono value">
+    <text x="97" y="173">fixations 0</text>
+    <text x="241" y="173">fixations 1</text>
+    <text x="450" y="173">fixations 2</text>
+  </g>
+  <path class="wire" d="M337 169.5 H343"/>
+  <text class="mono value" x="347" y="173">features.npy</text>
+
+  <!-- Fixations: each pill is as wide as the rows it covers, and holds its event row. -->
+  <text x="257" y="214" text-anchor="end"><tspan class="sans name">fixation</tspan><tspan class="mono value" dx="8">event</tspan></text>
+  <g>
+    <rect class="len" x="265" y="198" width="36" height="24" rx="8"/>
+    <rect class="len" x="445" y="198" width="36" height="24" rx="8"/>
+    <rect class="len" x="499" y="198" width="45" height="24" rx="8"/>
+  </g>
+  <g class="mono cell" text-anchor="middle">
+    <text x="283" y="214">3</text>
+    <text x="463" y="214">6</text>
+    <text x="521.5" y="214">5</text>
+  </g>
+
+  <!-- Extents: one bracket per extent, over the rows it covers. The wire is the event column. -->
+  <g class="wire">
+    <path d="M52 106 V256"/>
+    <path d="M283 222 V245"/>
+    <path d="M463 222 V245"/>
+    <path d="M521.5 222 V245"/>
+  </g>
+  <g class="bracket">
+    <path d="M265.5 250 V245 H300.5 V250"/>
+    <path d="M445.5 250 V245 H480.5 V250"/>
+    <path d="M499.5 250 V245 H543.5 V250"/>
+    <path d="M40.5 261 V256 H624.5 V261"/>
+  </g>
+  <text class="mono cell" x="60" y="214">extents.npy</text>
+  <text class="sans note" x="60" y="234">span · onset · duration</text>
+  <g class="mono accent" font-size="11">
+    <text x="257" y="252" text-anchor="end">0<tspan dx="3.5">·</tspan><tspan dx="3.5">250</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">40</tspan></text>
+    <text x="437" y="252" text-anchor="end">0<tspan dx="3.5">·</tspan><tspan dx="3.5">450</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">40</tspan></text>
+    <text x="552" y="252">0<tspan dx="3.5">·</tspan><tspan dx="3.5">510</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">50</tspan></text>
+    <text x="60" y="252">0<tspan dx="3.5">·</tspan><tspan dx="3.5">0</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">650</tspan></text>
+  </g>
+
+  <!-- Stream: span 0 enlarged, 0.9 px per row, then the whole part. -->
+  <rect class="keybox" x="40" y="264" width="585" height="28"/>
+  <g class="hit">
+    <rect x="265" y="264" width="36" height="28"/>
+    <rect x="445" y="264" width="36" height="28"/>
+    <rect x="499" y="264" width="45" height="28"/>
+  </g>
+  <text x="52" y="283"><tspan class="sans name">span 0</tspan><tspan class="sans note" dx="10">rows counted from its start</tspan></text>
+
+  <path class="wire" stroke-width="1" d="M40.5 292 v5 M85 292 v3 M130 292 v5 M175 292 v3 M220 292 v5 M265 292 v3 M310 292 v5 M355 292 v3 M400 292 v5 M445 292 v3 M490 292 v5 M535 292 v3 M580 292 v5 M624.5 292 v5"/>
+  <g class="mono value" text-anchor="middle">
+    <text x="40.5" y="309">0</text>
+    <text x="130" y="309">100</text>
+    <text x="220" y="309">200</text>
+    <text x="310" y="309">300</text>
+    <text x="400" y="309">400</text>
+    <text x="490" y="309">500</text>
+    <text x="580" y="309">600</text>
+    <text x="624.5" y="309">650</text>
+  </g>
+
+  <g class="wire" stroke-width="1" stroke-dasharray="3 3">
+    <path d="M40.5 315 V362"/>
+    <path d="M624.5 315 L306 362"/>
+  </g>
+  <text x="52" y="332"><tspan class="sans name">stream 0: eeg</tspan><tspan class="sans note" dx="10">500 rows per second, 8 channels</tspan></text>
+  <text x="52" y="348"><tspan class="sans name">part 0</tspan><tspan class="mono value" dx="10">streams/eeg/part-0.npy</tspan><tspan class="sans note" dx="10">2,180 rows</tspan></text>
+
+  <g>
+    <rect class="keybox" x="40" y="362" width="266" height="28"/>
+    <rect class="chip" x="306" y="362" width="430" height="28"/>
+    <rect class="chip" x="736" y="362" width="184" height="28"/>
+    <rect class="chip" x="920" y="362" width="12" height="28"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="173" y="380"><tspan class="sans name">span 0</tspan><tspan class="mono value" dx="8">650 rows</tspan></text>
+    <text x="521" y="380"><tspan class="sans name">span 1</tspan><tspan class="mono value" dx="8">1,050 rows</tspan></text>
+    <text x="828" y="380"><tspan class="sans name">span 2</tspan><tspan class="mono value" dx="8">450 rows</tspan></text>
+  </g>
+  <text x="914" y="359" text-anchor="end"><tspan class="sans name">span 3</tspan><tspan class="mono value" dx="8">30 rows</tspan></text>
+  <path class="wire" stroke-width="1" d="M918 355 H926 V362"/>
+
+  <!-- One extent outside span 0: its onset counts from span 1's start, row 650 of the part. -->
+  <rect class="hit" x="408.3" y="362" width="16.4" height="28"/>
+  <path class="bracket" d="M408.8 358 V353 H424.2 V358"/>
+  <text x="432" y="359"><tspan class="mono accent" font-size="11">1<tspan dx="3.5">·</tspan><tspan dx="3.5">250</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">40</tspan></tspan><tspan class="mono value" dx="8">event 10</tspan></text>
+
+  <path class="wire" stroke-width="1" d="M40.5 390 v5 M306 390 v5 M408.5 390 v5 M736 390 v5 M920 390 v5"/>
+  <g class="mono value">
+    <text x="40" y="407">row 0</text>
+    <text x="306" y="407" text-anchor="middle">row 650</text>
+    <text x="385.4" y="407">row 900 = 650 + 250</text>
+    <text x="736" y="407" text-anchor="middle">row 1,700</text>
+    <text x="926" y="407" text-anchor="end">row 2,150</text>
+  </g>
+
+  <g class="sans note" font-size="12">
+    <text x="40" y="434">A span is a run of rows recorded without a gap. <tspan class="mono" font-size="11">streams/eeg/spans.npy</tspan> lists the four spans.</text>
+    <text x="40" y="454">An extent places one event on rows of one span. Words have no extent here; their fixations do.</text>
+    <text x="664" y="434">Not drawn: the other two sentences</text>
+    <text x="664" y="454">and the second stream, gaze.</text>
+  </g>
+
+  <!-- Texts: the sentence's id, the unit it names, the bytes of that unit. -->
+  <text x="664" y="50"><tspan class="mono cell">event_texts.npy</tspan><tspan class="sans note" dx="8">one row per event</tspan></text>
+  <g class="sans note" text-anchor="middle">
+    <text x="678" y="65">row</text>
+    <text x="755" y="65">text</text>
+    <text x="875" y="65">word</text>
+  </g>
+  <g>
+    <rect class="len" x="664" y="70" width="28" height="28"/>
+    <rect class="bytes" x="692" y="70" width="126" height="28"/>
+    <rect class="bytes" x="818" y="70" width="114" height="28"/>
+  </g>
+  <g class="mono cell" text-anchor="middle">
+    <text class="muted" x="678" y="88">0</text>
+    <text x="755" y="88">71587385d8fbd745</text>
+    <text x="875" y="88"><tspan class="muted">0</tspan><tspan class="sans note" dx="7">no word</tspan></text>
+  </g>
+
+  <g class="wire" marker-end="url(#rec-arrow)">
+    <path d="M625 84 H661"/>
+    <path d="M786 98 V168"/>
+    <path d="M872 199 V261"/>
+  </g>
+  <text class="sans note" x="794" y="124">by id</text>
+
+  <text class="mono cell" x="664" y="151">text/units.npy</text>
+  <g class="sans note" text-anchor="middle">
+    <text x="678" y="166">row</text>
+    <text x="755" y="166">id</text>
+    <text x="835" y="166">level</text>
+    <text x="872" y="166">start</text>
+    <text x="912" y="166">len</text>
+  </g>
+  <g>
+    <rect class="len" x="664" y="171" width="28" height="28"/>
+    <rect class="bytes" x="692" y="171" width="126" height="28"/>
+    <rect class="bytes" x="818" y="171" width="34" height="28"/>
+    <rect class="bytes" x="852" y="171" width="40" height="28"/>
+    <rect class="bytes" x="892" y="171" width="40" height="28"/>
+  </g>
+  <g class="mono cell" text-anchor="middle">
+    <text class="muted" x="678" y="189">6</text>
+    <text x="755" y="189">71587385d8fbd745</text>
+    <text x="835" y="189">1</text>
+    <text x="872" y="189">26</text>
+    <text x="912" y="189">11</text>
+  </g>
+  <text class="sans note" x="835" y="214" text-anchor="middle">sentence</text>
+  <text class="sans note" x="880" y="214">start, len</text>
+
+  <text x="664" y="252"><tspan class="mono cell">text/bytes.npy</tspan><tspan class="sans note" dx="8">texts, end to end</tspan></text>
+  <g>
+    <rect class="len" x="664" y="264" width="164" height="28"/>
+    <rect class="bytes" x="828" y="264" width="88" height="28"/>
+    <rect class="len" x="916" y="264" width="16" height="28"/>
+  </g>
+  <g class="mono cell" text-anchor="middle">
+    <text class="muted" x="746" y="282">…birds singbirdsaaway</text>
+    <text x="872" y="282">the cat sat</text>
+    <text class="muted" x="924" y="282">…</text>
+  </g>
+  <path class="wire" stroke-width="1" d="M828 292 v5 M916 292 v5"/>
+  <g text-anchor="middle">
+    <text class="mono value" x="828" y="309">26</text>
+    <text class="sans note" x="872" y="309">11 bytes</text>
+    <text class="mono value" x="916" y="309">37</text>
+  </g>
+</svg>

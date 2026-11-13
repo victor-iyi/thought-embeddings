@@ -1,0 +1,221 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-labelledby="hdf5-map-title hdf5-map-desc">
+  <title id="hdf5-map-title">How an HDF5 file leads from its superblock to one dataset's chunks</title>
+  <desc id="hdf5-map-desc">Three rows from the MATLAB v7.3 file resultsYAC_NR.mat. The file row is a bar of the file, not to scale. The 512-byte MATLAB header is HDF5's user block, from byte 0. The superblock sits at byte 512 and says base 512, root 0x60; an address is a byte offset minus 512. The root group is an object header at address 0x60 (byte 608), a B-tree at 0x88 (byte 648) and a local heap at 0x2a8 (byte 1,192). From the root group's B-tree, following the names #refs# and Of leads to a dataset header at 0x1b0f0 (byte 111,344), whose layout message points to a chunk B-tree at 0x389e0 (byte 232,416). The file ends at byte 1,340,390,157. The messages row opens that dataset header: 8 messages, among them dataspace 4760 by 105, datatype double of 8 bytes, filters deflate, and layout chunks of 76 by 105. The chunks row shows the dataset, /#refs#/Of, which MATLAB calls sentenceData(1).rawData and sees as 105 by 4760. The chunk B-tree has 63 entries, one per chunk (its stored size, its first row and its address), and each chunk is a run of 76 whole rows. All 63 chunks are drawn, in groups of ten. Chunk 0 stores 61,581 bytes that inflate to 63,840. The last chunk, chunk 62, starts at row 4712, so 48 of its 76 rows are inside the dataset, which ends at row 4760, and 28 rows are outside.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .muted { fill: #59636e; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
+    .value { fill: #59636e; font-size: 11px; }
+    .cell { fill: #1f2328; font-size: 11px; }
+    .note { fill: #59636e; font-size: 11px; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .len { fill: #eaeef2; stroke: #d1d9e0; }
+    .bytes { fill: #ffffff; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .accent { fill: #0969da; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
+    .indirect { stroke-dasharray: 4 3; }
+    .out { fill: none; stroke: #8c959f; stroke-dasharray: 3 2; }
+    .lens { fill: #f6f8fa; }
+    .guide { stroke: #d1d9e0; stroke-width: 1; fill: none; }
+    .end { stroke: #0969da; stroke-width: 1.5; fill: none; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted, .value, .note { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .len { fill: #262c36; stroke: #3d444d; }
+      .bytes { fill: #0d1117; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .accent { fill: #4493f8; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .out { stroke: #656c76; }
+      .lens { fill: #151b23; }
+      .guide { stroke: #3d444d; }
+      .end { stroke: #4493f8; }
+    }
+  </style>
+  <defs>
+    <marker id="hdf5-map-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="469" rx="14"/>
+
+  <!-- Row names, in the left gutter. -->
+  <g class="sans row" text-anchor="middle">
+    <text x="22" y="92" transform="rotate(-90 22 92)">FILE</text>
+    <text x="22" y="207" transform="rotate(-90 22 207)">MESSAGES</text>
+    <text x="22" y="343" transform="rotate(-90 22 343)">CHUNKS</text>
+  </g>
+
+  <!-- Top line: the file, the group bracket, and how to read the two kinds of number. -->
+  <text class="mono value" x="40" y="24">resultsYAC_NR.mat</text>
+  <text class="sans note" x="418" y="24" text-anchor="middle">root group</text>
+  <path class="wire" d="M304 38 V31 H532 V38"/>
+  <text class="sans note" x="932" y="24" text-anchor="end"><tspan class="mono">608</tspan> offset in the file<tspan class="mono cell" dx="18">0x60</tspan> address = offset − 512</text>
+
+  <!-- Row 1: the file as a bar, not to scale. Byte offsets above, addresses inside. -->
+  <g class="mono value" text-anchor="middle">
+    <text x="40" y="56" text-anchor="start">0</text>
+    <text x="160" y="56">512</text>
+    <text x="304" y="56">608</text>
+    <text x="404" y="56">648</text>
+    <text x="468" y="56">1,192</text>
+    <text x="560" y="56">111,344</text>
+    <text x="712" y="56">232,416</text>
+    <text x="932" y="56" text-anchor="end">1,340,390,157 bytes</text>
+  </g>
+  <path class="wire" d="M40 60 V64 M160 60 V64 M304 60 V64 M404 60 V64 M468 60 V64 M560 60 V64 M712 60 V64 M932 60 V64"/>
+
+  <g>
+    <rect class="chip" x="40" y="64" width="120" height="56"/>
+    <rect class="chip" x="160" y="64" width="144" height="56"/>
+    <rect class="chip" x="304" y="64" width="100" height="56"/>
+    <rect class="chip" x="404" y="64" width="64" height="56"/>
+    <rect class="chip" x="468" y="64" width="64" height="56"/>
+    <rect class="len" x="532" y="64" width="28" height="56"/>
+    <rect class="len" x="684" y="64" width="28" height="56"/>
+    <rect class="len" x="828" y="64" width="104" height="56"/>
+    <rect class="keybox" x="560" y="64" width="124" height="56"/>
+    <rect class="keybox" x="712" y="64" width="116" height="56"/>
+  </g>
+  <g class="sans name" text-anchor="middle">
+    <text x="100" y="87">MATLAB header</text>
+    <text x="232" y="87">superblock</text>
+    <text x="354" y="87">object header</text>
+    <text x="436" y="87">B-tree</text>
+    <text x="500" y="87">heap</text>
+    <text x="622" y="87">dataset header</text>
+    <text x="770" y="87">chunk B-tree</text>
+  </g>
+  <g class="mono value" text-anchor="middle">
+    <text x="100" y="107">user block</text>
+    <text x="232" y="107">base 512, root 0x60</text>
+    <text class="cell" x="354" y="107">0x60</text>
+    <text class="cell" x="436" y="107">0x88</text>
+    <text class="cell" x="500" y="107">0x2a8</text>
+    <text class="accent" x="622" y="107">0x1b0f0</text>
+    <text class="accent" x="770" y="107">0x389e0</text>
+  </g>
+  <g class="muted">
+    <circle cx="540" cy="92" r="1.5"/><circle cx="546" cy="92" r="1.5"/><circle cx="552" cy="92" r="1.5"/>
+    <circle cx="692" cy="92" r="1.5"/><circle cx="698" cy="92" r="1.5"/><circle cx="704" cy="92" r="1.5"/>
+    <circle cx="874" cy="92" r="1.5"/><circle cx="880" cy="92" r="1.5"/><circle cx="886" cy="92" r="1.5"/>
+  </g>
+
+  <!-- The hops: each address read from one structure leads to the next. A group's B-tree gives its members' addresses. -->
+  <g class="wire" marker-end="url(#hdf5-map-arrow)">
+    <path d="M232 120 V146 H354 V123"/>
+    <path class="indirect" d="M436 120 V146 H590 V123"/>
+    <path d="M654 120 V146 H740 V123"/>
+  </g>
+  <g class="sans note" text-anchor="middle">
+    <text x="293" y="137">root</text>
+    <text x="513" y="137">by name <tspan class="mono">/#refs#/Of</tspan></text>
+    <text x="697" y="137">layout</text>
+  </g>
+  <rect class="len" x="784" y="125" width="16" height="16" rx="3"/>
+  <text class="sans note" x="808" y="137">other objects, chunk data</text>
+
+  <!-- Row 2: the dataset header, opened up. -->
+  <path class="wire" d="M622 120 V172" marker-end="url(#hdf5-map-arrow)"/>
+  <text class="sans note" x="632" y="164">8 messages</text>
+  <path class="wire" d="M40 181 V175 H700 V181"/>
+
+  <g>
+    <rect class="chip" x="40" y="185" width="116" height="44" rx="8"/>
+    <rect class="chip" x="164" y="185" width="124" height="44" rx="8"/>
+    <rect class="chip" x="296" y="185" width="92" height="44" rx="8"/>
+    <rect class="chip" x="396" y="185" width="136" height="44" rx="8"/>
+    <rect class="len" x="540" y="185" width="160" height="44" rx="8"/>
+  </g>
+  <g class="sans name" text-anchor="middle">
+    <text x="98" y="203">dataspace</text>
+    <text x="226" y="203">datatype</text>
+    <text x="342" y="203">filters</text>
+    <text x="464" y="203">layout</text>
+    <text x="620" y="203">4 more</text>
+  </g>
+  <g class="mono value" text-anchor="middle">
+    <text x="98" y="220">4760 × 105</text>
+    <text x="226" y="220">double, 8 bytes</text>
+    <text x="342" y="220">deflate</text>
+    <text x="464" y="220">chunks 76 × 105</text>
+    <text class="sans" x="620" y="220">fill, time, 2 attributes</text>
+  </g>
+
+  <!-- Row 3: the chunk B-tree's entries, one per chunk, laid on the dataset's rows. -->
+  <path class="wire" d="M770 120 V268" marker-end="url(#hdf5-map-arrow)"/>
+  <g class="sans note">
+    <text x="782" y="243">63 entries, one per chunk</text>
+    <text x="782" y="259">size, first row, address</text>
+  </g>
+  <text class="sans note" x="40" y="259"><tspan class="mono cell">/#refs#/Of</tspan> = <tspan class="mono">sentenceData(1).rawData</tspan>, 105 × 4760 in MATLAB<tspan dx="18">4760 rows, chunks of 76</tspan></text>
+  <path class="wire" d="M40 277 V271 H932 V277"/>
+
+  <!-- The first three chunks and the last two, enlarged to 2 px per row. -->
+  <path class="lens" d="M40 309 H80 L496 349 H40 Z M906 309 H932 V349 H628 Z"/>
+  <path class="guide" d="M40 309 V349 M80 309 L496 349 M906 309 L628 349 M932 309 V349"/>
+
+  <!-- All 63 chunks, in tens. The last one is only partly inside the dataset. -->
+  <path class="keybox" d="M40 281h12v28h-12z M54 281h12v28h-12z M68 281h12v28h-12z M82 281h12v28h-12z M96 281h12v28h-12z M110 281h12v28h-12z M124 281h12v28h-12z M138 281h12v28h-12z M152 281h12v28h-12z M166 281h12v28h-12z M182 281h12v28h-12z M196 281h12v28h-12z M210 281h12v28h-12z M224 281h12v28h-12z M238 281h12v28h-12z M252 281h12v28h-12z M266 281h12v28h-12z M280 281h12v28h-12z M294 281h12v28h-12z M308 281h12v28h-12z M324 281h12v28h-12z M338 281h12v28h-12z M352 281h12v28h-12z M366 281h12v28h-12z M380 281h12v28h-12z M394 281h12v28h-12z M408 281h12v28h-12z M422 281h12v28h-12z M436 281h12v28h-12z M450 281h12v28h-12z M466 281h12v28h-12z M480 281h12v28h-12z M494 281h12v28h-12z M508 281h12v28h-12z M522 281h12v28h-12z M536 281h12v28h-12z M550 281h12v28h-12z M564 281h12v28h-12z M578 281h12v28h-12z M592 281h12v28h-12z M608 281h12v28h-12z M622 281h12v28h-12z M636 281h12v28h-12z M650 281h12v28h-12z M664 281h12v28h-12z M678 281h12v28h-12z M692 281h12v28h-12z M706 281h12v28h-12z M720 281h12v28h-12z M734 281h12v28h-12z M750 281h12v28h-12z M764 281h12v28h-12z M778 281h12v28h-12z M792 281h12v28h-12z M806 281h12v28h-12z M820 281h12v28h-12z M834 281h12v28h-12z M848 281h12v28h-12z M862 281h12v28h-12z M876 281h12v28h-12z M892 281h12v28h-12z M906 281h12v28h-12z"/>
+  <rect class="keybox" x="920" y="281" width="7.6" height="28"/>
+  <path class="out" d="M927.6 281 H932 V309 H927.6"/>
+
+  <g>
+    <rect class="keybox" x="40" y="349" width="152" height="56"/>
+    <rect class="keybox" x="192" y="349" width="152" height="56"/>
+    <rect class="keybox" x="344" y="349" width="152" height="56"/>
+    <rect class="keybox" x="628" y="349" width="152" height="56"/>
+    <rect class="keybox" x="780" y="349" width="96" height="56"/>
+    <path class="out" d="M876 349 H932 V405 H876"/>
+  </g>
+  <g class="sans name" text-anchor="middle">
+    <text x="116" y="372">chunk 0</text>
+    <text x="268" y="372">chunk 1</text>
+    <text x="420" y="372">chunk 2</text>
+    <text x="704" y="372">chunk 61</text>
+    <text x="828" y="372">chunk 62</text>
+  </g>
+  <g class="mono accent" font-size="11" text-anchor="middle">
+    <text x="116" y="392">rows 0–75</text>
+    <text x="268" y="392">rows 76–151</text>
+    <text x="420" y="392">rows 152–227</text>
+    <text x="704" y="392">rows 4636–4711</text>
+    <text x="828" y="392">48 rows</text>
+  </g>
+  <g class="sans note" text-anchor="middle">
+    <text x="562" y="392">58 more chunks</text>
+    <text x="904" y="372" font-size="10">28 rows</text>
+    <text x="904" y="392" font-size="10">outside</text>
+  </g>
+
+  <g class="muted">
+    <circle cx="555" cy="368" r="1.75"/><circle cx="562" cy="368" r="1.75"/><circle cx="569" cy="368" r="1.75"/>
+  </g>
+
+  <!-- The row each chunk starts at; the dataset ends at row 4760. -->
+  <path class="wire" d="M40 405 V410 M192 405 V410 M344 405 V410 M496 405 V410 M628 405 V410 M780 405 V410 M932 405 V410"/>
+  <path class="end" d="M876 343 V413"/>
+  <g class="mono value" text-anchor="middle">
+    <text x="40" y="425" text-anchor="start">row 0</text>
+    <text x="192" y="425">76</text>
+    <text x="344" y="425">152</text>
+    <text x="496" y="425">228</text>
+    <text x="628" y="425">4636</text>
+    <text x="780" y="425">4712</text>
+    <text class="accent" x="876" y="425" font-weight="700">4760</text>
+    <text x="932" y="425" text-anchor="end">4788</text>
+  </g>
+
+  <text class="sans note" x="40" y="449">chunk 0: <tspan class="mono cell">61,581</tspan> bytes stored → <tspan class="mono cell">63,840</tspan> inflated (76 × 105 × 8)</text>
+</svg>
