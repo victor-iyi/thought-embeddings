@@ -1,0 +1,95 @@
+[package]
+name = "the-bench"
+description = "The thought-embeddings benchmarks: time, throughput and heap of every stage, saved and compared with the run before."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+# A host, like `the-cli`: it sits above the facade and reaches every crate through it. No producer depends on it, so
+# what it links re-keys no artifact but its own reports.
+[lib]
+# The library's unit tests are tests, not benchmarks: without this `cargo bench -- --no-save` would also hand the
+# harness's flags to the library's libtest runner, which refuses them.
+bench = false
+
+[features]
+default = ["fixtures"]
+# The `formats` and `data` suites, which read MAT files they write themselves with `the-adapter`'s test writers.
+# Cargo builds one `the-adapter` for a whole graph, so this feature puts those writers into every crate built with
+# it. The bench targets want that. The `the` binary links this crate without the feature, so the build that is
+# shipped holds no test writer; `the bench` then runs the other suites.
+fixtures = ["dep:the-adapter"]
+
+[dependencies]
+the.workspace = true
+# Named only to switch on `testing`: its MAT v5 and v7.3 writers make the files the `formats` and `data` suites read.
+# The suites still reach it through `the`.
+the-adapter = { workspace = true, features = ["testing"], optional = true }
+blake3.workspace = true
+# The `formats` suite inflates a MAT v5 file to nowhere: the work its parser cannot avoid, to read the parser against.
+flate2.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+
+# `getrusage`, behind a safe wrapper: a child process's maximum resident set size and CPU time. Already in the lock
+# through `ctrlc`.
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["resource"] }
+
+# One bench target per suite, each one line: `the_bench::main!(the_bench::suites::<name>);`. `harness = false` hands
+# `main` to this crate's own engine instead of libtest.
+[[bench]]
+name = "store"
+harness = false
+
+[[bench]]
+name = "formats"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "ir"
+harness = false
+
+[[bench]]
+name = "ingest"
+harness = false
+
+[[bench]]
+name = "data"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "view"
+harness = false
+
+[[bench]]
+name = "corpus"
+harness = false
+
+# Exact allocation counts need a process with one thread and the counting allocator installed, so this test has its
+# own `main` instead of libtest's threads.
+[[test]]
+name = "alloc"
+harness = false
+
+# A process benchmark starts its own executable again as a child, so the test must be an executable with the
+# harness's `main`.
+[[test]]
+name = "process"
+harness = false
+
+# The corpus suite's builds run in child processes too: this test runs them on a tiny synthetic stand-in dataset.
+[[test]]
+name = "corpus"
+harness = false
+
+[lints]
+workspace = true

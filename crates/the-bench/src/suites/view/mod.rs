@@ -1,0 +1,93 @@
+//! The `view` suite: the views over THE-IR, each built and then asked for again.
+//!
+//! | Benchmarks | What one iteration does | The rate counts |
+//! |---|---|---|
+//! | `epochs/<policy>/build` | builds the epochs of every fixation under one policy: `all`, `first`, `largest`, `concat` | fixations |
+//! | `epochs/window/build` | builds the epochs of a fixed window around every fixation's onset | fixations |
+//! | `epochs/all/read` | reads every sample of every fixation's epoch through the view, on all cores | bytes of samples read |
+//! | `nan/build` | scans every sample of the stream for NaN | bytes of samples |
+//! | `masks/build` | builds the masks of the words over the fixation epochs | fixation epochs |
+//! | `splits/units+loso/build` | builds the table of sentences that a split places, and the first split over it | sentences |
+//! | `splits/<protocol>/build` | builds the split of one protocol, with that table already there | sentences |
+//! | `*/hit` | asks the same `View` again for a view the store holds | as its build; `nan/hit` counts NaN runs |
+//!
+//! The protocols are `loso`, `loso-stimulus`, `transfer-task` and `enrollment`.
+//!
+//! # The dataset
+//!
+//! The dataset is made up for this suite: subjects who read sentences in two tasks, with a fixation event for every
+//! look at a word. It has the shape of the synthetic datasets that the view crate tests on, at a size this suite
+//! chooses. A note under the table says how large it was.
+//!
+//! # What a build starts from
+//!
+//! A build starts from a store that holds the dataset and none of its views. Set-up removes every view with a
+//! garbage collection before each iteration, so each iteration builds, and checks that it did.
+//!
+//! A build also starts from a `View` whose recordings are open. Set-up asks for the sentence epochs first, which
+//! opens them all. So a build row is the work of the view and its publication, which is synced to disk as the store
+//! always does. It is not the opening of the recordings: the `ir` suite measures that.
+//!
+//! What a view is made from is built in set-up too. The masks get their epochs and their NaN scan. A split gets its
+//! table of sentences, with one exception: `splits/units+loso/build` builds the table and the split together.
+//! Take `splits/loso/build` away from it to read what the table alone costs.
+//!
+//! # What a hit does
+//!
+//! A hit asks the same `View` a second time. The store finds the artifact, and the view maps its tables and checks
+//! them. Each hit checks that it came back as `Hit` under the same key.
+//!
+//! # Heap
+//!
+//! Only the NaN scan reads samples, and it reads them from the part files in pieces. Every other view is made from
+//! the tables of events and extents. Samples that `epochs/all/read` reads come through a memory map, which is not
+//! heap.
+
+mod dataset;
+mod epochs;
+mod masks;
+mod splits;
+
+use self::dataset::Shape;
+use crate::error::BenchError;
+use crate::suite::Suite;
+
+/// Runs the view suite.
+///
+/// # Errors
+///
+/// [`BenchError::Benchmark`] if a benchmark fails: the dataset cannot be written, a view cannot be built or read, or
+/// a result is not what the benchmark must measure (a build that found its artifact, say).
+///
+/// # Examples
+///
+/// ```
+/// use the_bench::{BenchError, Options};
+///
+/// // Only the NaN scan, on the quick dataset: built once, then found again.
+/// let options = Options { filters: vec!["nan/".to_owned()], ..Options::quick() };
+/// let run = the_bench::run("view", the_bench::suites::view, &options)?;
+///
+/// let names: Vec<&str> = run.report.measurements.iter().map(|m| m.name.as_str()).collect();
+/// assert_eq!(names, ["nan/build", "nan/hit"]);
+/// # Ok::<(), BenchError>(())
+/// ```
+pub fn view(suite: &mut Suite) -> Result<(), BenchError> {
+  let shape = suite.sized(Shape::FULL, Shape::QUICK);
+
+  // One dataset for every benchmark, written by whichever runs first.
+  let mut readers = None;
+
+  epochs::benchmarks(suite, shape, &mut readers)?;
+  masks::benchmarks(suite, shape, &mut readers)?;
+  splits::benchmarks(suite, shape, &mut readers)?;
+
+  if let Some(readers) = &readers {
+    suite.note(readers.note());
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests;
