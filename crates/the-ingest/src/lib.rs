@@ -1,32 +1,64 @@
 //! # the-ingest
 //!
-//! The ingest engine, the same for every dataset: an [`Adapter`] says what a dataset is (its card, where its files
-//! are, how to parse and lower a unit), and the engine does the rest exactly once.
+//! The ingest engine, the same for every dataset. An [`Adapter`] says what a dataset is: its card, where its files
+//! are, how to parse and lower one unit. The engine does the rest, once.
 //!
-//! - [`fetch()`] downloads the published files in parallel, resumable and checked against their published checksums,
-//!   fingerprinting each from the bytes as they stream in; a transient failure is retried, a permanent one is not.
-//! - [`build`] runs every unit (one recording's source files) start to finish on every core: source -> native artifact
-//!   ([`Native`], optional) -> THE-IR recording, reading each source byte once (hashed in the same pass when the store
-//!   does not know it), then indexes the source (pinned `source.<id>`) and the recordings (pinned `dataset.<id>`).
-//! - [`verify`] compares each native artifact's digest with an independent reader's ([`Parity`]) and republishes the
-//!   indexes with the outcome.
+//! - [`fetch()`] downloads the published files, several at once. A download resumes where it stopped and is checked
+//!   against the size and checksum its host publishes. A failure that may pass is retried; one that will not is not.
+//! - [`build`] runs every unit (one recording's source files) start to finish, units side by side: source -> native
+//!   artifact ([`Native`], optional) -> THE-IR recording. Each source byte is read once. It then indexes the source
+//!   (pinned `source.<id>`) and the recordings (pinned `dataset.<id>`).
+//! - [`verify`] compares each native artifact's digest with an independent reader's ([`Parity`]) and republishes
+//!   both indexes with the outcome.
 //!
-//! Every stage is a `the-store` artifact, so a rerun on an unchanged source does no work. Dataset-specific code lives
-//! in the adapters (`the-data`), written against `the-adapter` (the contract and the shared format readers: [`mat`]
-//! reads MAT v5, [`probe()`] dumps any MAT file's schema), which this crate re-exports.
+//! Every stage is a `the-store` artifact, so a rerun on an unchanged source does no work. A run that was interrupted
+//! picks up where it stopped: a download resumes from its partial file, a build finds its finished units in the
+//! store.
 //!
-//! Where a dataset lives when nobody says comes from [`default_source`], [`source_dir`] and [`default_parity`]. The
-//! `csv_dataset` example walks through an adapter from discovery to a rebuild that does nothing
-//! (`cargo run -p the-ingest --example csv_dataset`).
+//! Dataset-specific code lives in the adapters (`the-data`). They are written against `the-adapter`: the contract,
+//! and the format readers adapters share ([`mat`] reads MAT v5, [`probe()`] prints any MAT file's schema). This crate
+//! re-exports all of it.
+//!
+//! [`default_source`], [`source_dir`] and [`default_parity`] say where a dataset lives when nobody names a folder.
+//!
+//! Two examples run without data. `csv_dataset` writes an adapter step by step and builds it twice
+//! (`cargo run -p the-ingest --example csv_dataset`). `resume_build` cancels a build and lets the next one finish it
+//! (`cargo run -p the-ingest --example resume_build`).
+//!
+//! # Features
+//!
+//! `testing` adds the `testing` module: a demo dataset (`testing::Demo`, `testing::CheckedDemo`) and a local HTTP
+//! server (`testing::Server`), for tests, doctests and examples. It also turns on `the-adapter`'s MAT file writers
+//! (`mat::testing`, `mat73::testing`). The examples in these docs use it.
 //!
 //! # Examples
 //!
-//! ```
-//! use the_ingest::{IngestError, probe};
+//! A folder of the demo dataset is built, and what the build pinned is read back:
 //!
-//! // Any MAT v5 file's schema; a path that is not one is a typed error, never a panic.
-//! let error = probe("no-such-file.mat").unwrap_err();
-//! assert!(matches!(error, IngestError::Mat(_)));
+//! ```
+//! use the_ingest::testing::Demo;
+//! use the_ingest::{Options, build, pinned_dataset};
+//! use the_store::Store;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let work = tempfile::tempdir()?;
+//! let root = work.path().join("demo");
+//! std::fs::create_dir_all(&root)?;
+//! std::fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
+//! std::fs::write(root.join("S2.csv"), "The cat sat.;9 8 7 6\n")?;
+//!
+//! let store = Store::open(work.path().join("store"))?;
+//!
+//! // One unit per file: each is read once, lowered to a recording, and indexed.
+//! let built = build(&store, &Demo::default(), &root, &Options::default())?;
+//! assert_eq!(built.lowered(), 2);
+//!
+//! // The dataset index is pinned under the dataset's id, where every later reader finds it.
+//! let (key, dataset) = pinned_dataset(&store, Demo::ID)?.ok_or("the build pinned it")?;
+//! assert_eq!(key, built.key);
+//! assert_eq!(dataset.index().subjects, ["S1", "S2"]);
+//! # Ok(())
+//! # }
 //! ```
 
 pub mod engine;
@@ -34,8 +66,13 @@ pub mod fetch;
 pub mod index;
 pub mod jobs;
 mod location;
+#[cfg(feature = "testing")]
+pub mod testing;
+mod util;
 
-pub use engine::{BuildSummary, StageTimes, UnitOutcome, UnitParity, VerifySummary, build, pinned_dataset, verify};
+pub use engine::{
+  BuildSummary, StageTimes, UnitOutcome, UnitParity, VerifySummary, build, pinned_dataset, pinned_index, verify,
+};
 pub use fetch::{FetchSummary, Fetched, FetchedFile, fetch};
 pub use index::{
   ParityState, ParityStatus, SourceIndex, SourceRecord, UnitRecord, dataset_pin, pinned_source, require_verified,

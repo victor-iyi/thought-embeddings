@@ -1,15 +1,17 @@
-//! The source index of a dataset: one record per unit (its source files by content, its native artifact, its parity
-//! against an independent reader), pinned as `source.<dataset>`.
+//! The source index of a dataset, pinned as `source.<dataset>`.
 //!
-//! Later phases read a dataset's source only through [`verified_source`], the gate that refuses a source whose every
-//! unit has not passed its parity check. The Python package applies the same gate through [`require_verified`].
+//! It holds one record per unit: the unit's source files by content, its native artifact, and its parity against an
+//! independent reader.
+//!
+//! Later phases read a dataset's source only through [`verified_source`]. That gate refuses a source unless every
+//! unit passed its parity check. The Python package applies the same gate through [`require_verified`].
 //!
 //! # Examples
 //!
 //! ```
 //! use the_ingest::{IngestError, ParityState, require_verified, source_pin};
 //!
-//! assert_eq!(source_pin("zuco1"), "source.zuco1");
+//! assert_eq!(source_pin("demo"), "source.demo");
 //!
 //! // One unit never checked: the source is not verified, and the error names it.
 //! let units = [("a.mat", ParityState::Pass), ("b.mat", ParityState::Unchecked)];
@@ -22,7 +24,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use the_store::{Key, Store};
 
-use crate::jobs::read_json;
+use crate::util::read_json;
 use the_adapter::IngestError;
 
 /// Artifact kind of a source index (`ingest.source`).
@@ -120,6 +122,19 @@ impl ParityStatus {
   }
 
   /// The parity artifact, if a check ran (`None` while unchecked).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_ingest::ParityStatus;
+  /// use the_store::Key;
+  ///
+  /// let report = Key::from_bytes([7; 32]);
+  /// let passed = ParityStatus::Pass { key: report, patterns: 12 };
+  ///
+  /// assert_eq!(passed.key(), Some(report));
+  /// assert_eq!(ParityStatus::Unchecked.key(), None);
+  /// ```
   #[must_use]
   pub fn key(&self) -> Option<Key> {
     match self {
@@ -176,6 +191,10 @@ pub struct UnitRecord {
 
 impl UnitRecord {
   /// The total size of its source files in bytes.
+  ///
+  /// # Examples
+  ///
+  /// See the [`SourceIndex`] example.
   #[must_use]
   pub fn source_bytes(&self) -> u64 {
     self.sources.iter().map(|s| s.bytes).sum()
@@ -183,6 +202,43 @@ impl UnitRecord {
 }
 
 /// A dataset's source index: one record per unit, sorted by name.
+///
+/// # Examples
+///
+/// An index as [`build`](crate::build) writes it for two units, one of them checked since:
+///
+/// ```
+/// use the_ingest::{IngestError, ParityStatus, SourceIndex};
+///
+/// let index: SourceIndex = serde_json::from_value(serde_json::json!({
+///   "dataset": "demo",
+///   "verified": false,
+///   "units": [
+///     {
+///       "name": "S1.csv", "subject": "S1",
+///       "sources": [{ "path": "S1.csv", "blake3": "11".repeat(32), "bytes": 38 }],
+///       "parity": { "state": "pass", "key": "22".repeat(32), "patterns": 4 },
+///     },
+///     {
+///       "name": "S2.csv", "subject": "S2",
+///       "sources": [{ "path": "S2.csv", "blake3": "33".repeat(32), "bytes": 21 }],
+///       "parity": { "state": "unchecked" },
+///     },
+///   ],
+/// }))?;
+///
+/// // Units are found by name; a unit's size is the sum of its source files.
+/// let first = index.unit("S1.csv").ok_or("S1 is indexed")?;
+/// assert_eq!(first.source_bytes(), 38);
+/// assert!(matches!(first.parity, ParityStatus::Pass { patterns: 4, .. }));
+/// assert!(index.unit("S9.csv").is_none());
+///
+/// // One unit was never checked, so the index is not verified, and the gate names it.
+/// assert!(!index.all_pass());
+/// let refused = index.require_verified().unwrap_err();
+/// assert!(matches!(refused, IngestError::Unverified { unchecked, .. } if unchecked == ["S2.csv"]));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceIndex {
   /// The dataset id.
@@ -198,12 +254,20 @@ pub struct SourceIndex {
 
 impl SourceIndex {
   /// Whether every unit passed its parity check (true of an index with no units).
+  ///
+  /// # Examples
+  ///
+  /// See the [`SourceIndex`] example.
   #[must_use]
   pub fn all_pass(&self) -> bool {
     self.units.iter().all(|u| matches!(u.parity, ParityStatus::Pass { .. }))
   }
 
   /// The unit named `name`, found by binary search over the name-sorted units.
+  ///
+  /// # Examples
+  ///
+  /// See the [`SourceIndex`] example.
   #[must_use]
   pub fn unit(&self, name: &str) -> Option<&UnitRecord> {
     self
@@ -218,6 +282,10 @@ impl SourceIndex {
   /// # Errors
   ///
   /// [`IngestError::Unverified`] if the index is not marked verified or a unit's parity is unchecked or failed.
+  ///
+  /// # Examples
+  ///
+  /// See the [`SourceIndex`] example.
   pub fn require_verified(&self) -> Result<(), IngestError> {
     require_verified(
       self.verified,
@@ -269,31 +337,33 @@ pub fn require_verified<'a>(
   Err(IngestError::Unverified { unchecked, failed })
 }
 
-/// The key `pin` names in `store`, if it is pinned.
-///
-/// # Errors
-///
-/// [`IngestError::Store`] if the pins cannot be read.
-pub(crate) fn pinned_key(store: &Store, pin: &str) -> Result<Option<Key>, IngestError> {
-  Ok(store.pinned(pin)?)
-}
-
 /// The pinned source index of `dataset` and its key, if one is pinned, verified or not.
 ///
-/// A pin whose artifact is gone or failed verification (and was quarantined) is `LostIndex`, not `None`: "never
-/// built" and "built but lost" call for different answers.
-///
-/// # Arguments
-///
-/// * `store` - the store holding the pin.
-/// * `dataset` - the dataset id.
+/// A pin whose artifact is gone, or failed verification and was quarantined, is [`IngestError::LostIndex`], not
+/// `None`: "never built" and "built but lost" call for different answers.
 ///
 /// # Errors
 ///
 /// [`IngestError::LostIndex`] if the pinned artifact is gone or quarantined, [`IngestError::Store`] if the store
 /// fails, and [`IngestError::Io`] or [`IngestError::Json`] if the index cannot be read.
+///
+/// # Examples
+///
+/// ```
+/// use the_ingest::pinned_source;
+/// use the_store::Store;
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let work = tempfile::tempdir()?;
+/// let store = Store::open(work.path())?;
+///
+/// // Nothing was built into this store: no source index is pinned, which is not an error.
+/// assert!(pinned_source(&store, "demo")?.is_none());
+/// # Ok(())
+/// # }
+/// ```
 pub fn pinned_source(store: &Store, dataset: &str) -> Result<Option<(Key, SourceIndex)>, IngestError> {
-  let Some(key) = pinned_key(store, &source_pin(dataset))? else {
+  let Some(key) = store.pinned(&source_pin(dataset))? else {
     return Ok(None);
   };
 
@@ -306,15 +376,31 @@ pub fn pinned_source(store: &Store, dataset: &str) -> Result<Option<(Key, Source
 
 /// The pinned source index of `dataset`, only if every unit passed its parity check: what later phases read.
 ///
-/// # Arguments
-///
-/// * `store` - the store holding the pin.
-/// * `dataset` - the dataset id.
+/// [`verify`](crate::verify)'s example shows the gate refusing a source that was only built, and passing it once it
+/// was checked.
 ///
 /// # Errors
 ///
 /// [`IngestError::NotBuilt`] if no index is pinned and [`IngestError::Unverified`] if it is not verified; else as
 /// [`pinned_source`].
+///
+/// # Examples
+///
+/// ```
+/// use the_ingest::{IngestError, verified_source};
+/// use the_store::Store;
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let work = tempfile::tempdir()?;
+/// let store = Store::open(work.path())?;
+///
+/// // A later phase asks for a dataset nobody built: the error says which, and what to run.
+/// let error = verified_source(&store, "demo").unwrap_err();
+/// assert!(matches!(&error, IngestError::NotBuilt(dataset) if dataset == "demo"));
+/// assert!(error.to_string().contains("the ingest build --dataset demo"));
+/// # Ok(())
+/// # }
+/// ```
 pub fn verified_source(store: &Store, dataset: &str) -> Result<(Key, SourceIndex), IngestError> {
   let Some((key, index)) = pinned_source(store, dataset)? else {
     return Err(IngestError::NotBuilt(dataset.to_owned()));
@@ -326,197 +412,4 @@ pub fn verified_source(store: &Store, dataset: &str) -> Result<(Key, SourceIndex
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn the_gate_passes_only_a_verified_index_whose_every_unit_passed() {
-    let units = [
-      ("a", ParityState::Pass),
-      ("b", ParityState::Unchecked),
-      ("c", ParityState::Fail),
-    ];
-
-    assert!(require_verified(true, units[..1].iter().copied()).is_ok());
-    assert!(require_verified(false, units[..1].iter().copied()).is_err());
-
-    match require_verified(true, units) {
-      Err(IngestError::Unverified { unchecked, failed }) => {
-        assert_eq!(unchecked, ["b"]);
-        assert_eq!(failed, ["c"]);
-      }
-      other => panic!("expected Unverified, got {other:?}"),
-    }
-
-    assert_eq!("fail".parse::<ParityState>().ok(), Some(ParityState::Fail));
-    assert!("passed".parse::<ParityState>().is_err());
-  }
-
-  /// A unit named `name` with one source of `bytes` bytes and parity `parity`.
-  fn unit(name: &str, bytes: u64, parity: ParityStatus) -> UnitRecord {
-    UnitRecord {
-      name: name.to_owned(),
-      subject: name.to_owned(),
-      session: None,
-      task: None,
-      sources: vec![SourceRecord {
-        path: format!("{name}.mat"),
-        blake3: Key::from(blake3::hash(name.as_bytes())),
-        bytes,
-      }],
-      native: None,
-      groups: BTreeMap::new(),
-      bytes: BTreeMap::new(),
-      summary: serde_json::Value::Null,
-      digest: None,
-      parity,
-    }
-  }
-
-  #[test]
-  fn a_status_reduces_to_its_state_and_names_its_evidence() {
-    let key = Key::from(blake3::hash(b"parity"));
-
-    let statuses = [
-      (ParityStatus::Unchecked, ParityState::Unchecked, None),
-      (ParityStatus::Pass { key, patterns: 3 }, ParityState::Pass, Some(key)),
-      (
-        ParityStatus::Fail {
-          key,
-          patterns: 3,
-          mismatched: 1,
-        },
-        ParityState::Fail,
-        Some(key),
-      ),
-    ];
-
-    for (status, state, evidence) in statuses {
-      assert_eq!((status.state(), status.key()), (state, evidence), "{status:?}");
-    }
-
-    for (text, state) in [
-      ("unchecked", ParityState::Unchecked),
-      ("pass", ParityState::Pass),
-      ("fail", ParityState::Fail),
-    ] {
-      assert_eq!(text.parse::<ParityState>().ok(), Some(state));
-    }
-
-    assert!(matches!("Pass".parse::<ParityState>(), Err(IngestError::UnknownParityState(text)) if text == "Pass"));
-  }
-
-  // The source index is an artifact readers outside Rust (the Python package) parse: its JSON shape is a format.
-  #[test]
-  fn a_status_is_stored_as_a_tagged_object_and_reads_back_unchanged() -> Result<(), serde_json::Error> {
-    let key = Key::from(blake3::hash(b"parity"));
-
-    let fail = ParityStatus::Fail {
-      key,
-      patterns: 7,
-      mismatched: 2,
-    };
-
-    let json = serde_json::to_value(&fail)?;
-    assert_eq!(json["state"], "fail");
-
-    assert_eq!(
-      (json["patterns"].as_u64(), json["mismatched"].as_u64()),
-      (Some(7), Some(2))
-    );
-
-    assert_eq!(serde_json::from_value::<ParityStatus>(json)?, fail);
-
-    assert_eq!(
-      serde_json::to_value(ParityStatus::Unchecked)?,
-      serde_json::json!({ "state": "unchecked" })
-    );
-
-    Ok(())
-  }
-
-  #[test]
-  fn optional_unit_fields_are_omitted_when_absent_and_default_when_missing() -> Result<(), serde_json::Error> {
-    let record = unit("a", 10, ParityStatus::Unchecked);
-    let json = serde_json::to_value(&record)?;
-
-    for absent in ["session", "task", "native", "digest"] {
-      assert!(json.get(absent).is_none(), "{absent} is written although absent");
-    }
-
-    let mut minimal = json;
-
-    if let Some(object) = minimal.as_object_mut() {
-      object.remove("groups");
-      object.remove("bytes");
-      object.remove("summary");
-    }
-
-    assert_eq!(serde_json::from_value::<UnitRecord>(minimal)?, record);
-
-    Ok(())
-  }
-
-  #[test]
-  fn an_index_finds_a_unit_by_name_and_sums_its_sources() {
-    let key = Key::from(blake3::hash(b"parity"));
-
-    let mut index = SourceIndex {
-      dataset: "d".to_owned(),
-      native: None,
-      verified: true,
-      units: vec![
-        unit("a", 10, ParityStatus::Pass { key, patterns: 1 }),
-        unit("b", 20, ParityStatus::Pass { key, patterns: 1 }),
-        unit("c", 30, ParityStatus::Pass { key, patterns: 1 }),
-      ],
-    };
-
-    index.units[1].sources.push(SourceRecord {
-      path: "b2.mat".to_owned(),
-      blake3: key,
-      bytes: 5,
-    });
-
-    assert_eq!(index.unit("b").map(UnitRecord::source_bytes), Some(25));
-    assert_eq!(index.unit("c").map(|u| u.name.as_str()), Some("c"));
-    assert!(index.unit("bb").is_none() && index.unit("").is_none());
-    assert!(index.all_pass() && index.require_verified().is_ok());
-
-    index.verified = false;
-    assert!(index.all_pass(), "every unit still passed");
-
-    assert!(
-      matches!(index.require_verified(), Err(IngestError::Unverified { unchecked, failed }) if unchecked.is_empty() && failed.is_empty())
-    );
-
-    index.verified = true;
-    index.units[2].parity = ParityStatus::Unchecked;
-
-    assert!(!index.all_pass());
-    assert!(matches!(index.require_verified(), Err(IngestError::Unverified { unchecked, .. }) if unchecked == ["c"]));
-  }
-
-  #[test]
-  fn an_empty_verified_index_passes_the_gate() {
-    assert!(require_verified(true, []).is_ok());
-    assert!(require_verified(false, []).is_err());
-  }
-
-  #[test]
-  fn pins_are_named_by_kind_and_dataset() {
-    assert_eq!(source_pin("zuco1"), "source.zuco1");
-    assert_eq!(dataset_pin("zuco1"), "dataset.zuco1");
-  }
-
-  #[test]
-  fn a_store_with_nothing_pinned_has_no_source_and_the_gate_says_not_built() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let store = Store::open(dir.path())?;
-
-    assert!(pinned_source(&store, "d")?.is_none());
-    assert!(matches!(verified_source(&store, "d"), Err(IngestError::NotBuilt(dataset)) if dataset == "d"));
-
-    Ok(())
-  }
-}
+mod tests;

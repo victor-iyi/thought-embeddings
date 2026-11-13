@@ -1,21 +1,24 @@
 //! Adding a dataset, worked end to end: the smallest complete adapter, run through the engine twice.
 //!
-//! The dataset is a folder of `<subject>.csv` files. Each line is one sentence read aloud and the EEG samples recorded
-//! over it (`The cat sat.;1 2 3 4`), one channel at 100 Hz. Writing an adapter for it takes four steps, marked below:
+//! Run it with `cargo run -p the-ingest --example csv_dataset`. It needs no data: it writes two tiny files into a
+//! scratch folder, builds them, builds again, and leaves nothing behind. It prints what the first build lowered,
+//! each source's size and BLAKE3, and that the second build did nothing and found the same dataset index.
 //!
-//! 1. the dataset's identity: its id, its card and one adapter version;
-//! 2. discovery: which files make up which unit (here one file, one subject, one recording);
-//! 3. the lowering's producer, which keys every recording it writes;
-//! 4. the lowering itself: one pass over the source into a THE-IR recording with `RecordingWriter`.
+//! The dataset is a folder of `<subject>.csv` files. Each line is one sentence read aloud and the EEG samples
+//! recorded over it (`The cat sat.;1 2 3 4`), one channel at 100 Hz.
+//!
+//! `main` comes first: it writes the source and builds it twice. The adapter follows. Writing one takes four steps,
+//! each marked below by a comment that names it:
+//!
+//! - `step 1: identity` is the dataset's id, its card and one adapter version;
+//! - `step 2: discovery` says which files make up which unit (here one file, one subject, one recording);
+//! - `step 3: producer` names the lowering's producer, which keys every recording it writes;
+//! - `step 4: lowering` is one pass over the source into a THE-IR recording with `RecordingWriter`.
 //!
 //! The source is easy to read, so this adapter has no native parse: the engine opens each file, hashes it in the
 //! same pass the lowering reads it in, and never reads it again. A binary format adds `Adapter::native` (a lossless
 //! parse cached per unit) and its `Parity` check; the facade's `pipeline` example shows both. A real adapter lives in
 //! its own submodule of `the-data`, is listed in `the_data::ADAPTERS`, and gets a synthetic fixture test.
-//!
-//! Run it with `cargo run -p the-ingest --example csv_dataset`. It needs no data: it writes two tiny files into a
-//! temporary folder, builds them, builds again, and leaves nothing behind. It prints what the first build lowered,
-//! each source's size and BLAKE3, and that the second build did nothing and found the same dataset index.
 
 use std::error::Error;
 use std::fs;
@@ -29,7 +32,53 @@ use the_ir::{
 };
 use the_store::{FileEntry, Producer, Store, producer};
 
-// Step 1: the dataset's identity.
+fn main() -> Result<(), Box<dyn Error>> {
+  // 1. A source folder of two subjects, and a store, in a scratch folder that is removed at the end.
+  let work = scratch()?;
+  let root = work.path().join(DATASET);
+  fs::create_dir_all(&root)?;
+  fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
+  fs::write(root.join("S2.csv"), "The cat sat.;9 8 7 6\n")?;
+
+  let store = Store::open(work.path().join("store"))?;
+
+  // 2. The first build. Each file is read once: lowered into a recording and hashed in the same pass. Then the
+  //    source index and the dataset index are published and pinned.
+  let first = build(&store, &Csv, &root, &Options::default())?;
+
+  println!(
+    "first build: {} recordings lowered, {} sentences shared across subjects, verified: {}",
+    first.lowered(),
+    first.index.shared_texts,
+    first.index.verified
+  );
+
+  println!("  why: {}", first.index.verification);
+
+  for unit in &first.source.units {
+    println!(
+      "  {} -> {} bytes, BLAKE3 {}",
+      unit.name, unit.sources[0].bytes, unit.sources[0].blake3
+    );
+  }
+
+  assert_eq!((first.lowered(), first.index.shared_texts), (2, 1));
+
+  // 3. The second build. Nothing changed, so every stage is a store hit: nothing is read, parsed or lowered again.
+  let again = build(&store, &Csv, &root, &Options::default())?;
+
+  println!(
+    "second build: nothing done = {}, same dataset index = {}",
+    again.nothing_done(),
+    again.key == first.key
+  );
+
+  assert!(again.nothing_done() && again.key == first.key);
+
+  Ok(())
+}
+
+// step 1: identity. The dataset's id, its card, and one version for everything the adapter writes.
 
 /// The dataset's id, as `datasets/registry.toml` would list it; it names the pins `source.<id>` and `dataset.<id>`.
 const DATASET: &str = "csv-demo";
@@ -71,7 +120,7 @@ impl Adapter for Csv {
     }
   }
 
-  // Step 2: discovery.
+  // step 2: discovery. Which files there are, and which unit each belongs to.
 
   fn expected(&self) -> &'static str {
     "<subject>.csv"
@@ -104,13 +153,13 @@ impl Adapter for Csv {
     Ok(units)
   }
 
-  // Step 3: the lowering's producer. Its name and version, with the source's bytes, are the recording's recipe.
+  // step 3: producer. Its name and version, with the source's bytes, are the recipe of every recording.
 
   fn lowering(&self) -> Producer {
     producer!("example/csv-demo-lower", ADAPTER_VERSION)
   }
 
-  // Step 4: the lowering, one streaming pass over the unit's only file.
+  // step 4: lowering. One streaming pass over the unit's only file.
 
   fn lower(
     &self,
@@ -170,9 +219,10 @@ impl Adapter for Csv {
     // keeps a copy of this adapter usable on a source of hundreds of megabytes.
     let mut reader = BufReader::new(source);
     let (mut line, mut samples) = (String::new(), Vec::<f32>::new());
-    let mut number = 0_usize;
+    let (mut number, mut consumed) = (0_usize, 0_u64);
 
     loop {
+      // A lowering looks at the flag as it goes, so a cancellation stops a long unit, not only the units after it.
       job.check()?;
       line.clear();
 
@@ -184,8 +234,10 @@ impl Adapter for Csv {
         break;
       }
 
+      // The progress bar wants the running total of source bytes consumed, not this line's share.
       number += 1;
-      job.progress(read as u64);
+      consumed += read as u64;
+      job.progress(consumed);
 
       let malformed = |reason: &str| IngestError::Unrecognised {
         path: path.clone(),
@@ -218,47 +270,13 @@ impl Adapter for Csv {
   }
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+/// A scratch folder under the workspace's `res/tmp`, removed when the value is dropped.
+fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {
   let tmp = the_store::workspace_res()?
     .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
     .join("tmp");
 
-  std::fs::create_dir_all(&tmp)?;
+  fs::create_dir_all(&tmp)?;
 
-  let work = tempfile::tempdir_in(&tmp)?;
-  let root = work.path().join(DATASET);
-  fs::create_dir_all(&root)?;
-  fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
-  fs::write(root.join("S2.csv"), "The cat sat.;9 8 7 6\n")?;
-
-  let store = Store::open(work.path().join("store"))?;
-
-  let first = build(&store, &Csv, &root, &Options::default())?;
-
-  println!(
-    "first build: {} recordings lowered, {} sentences shared across subjects, verified: {}",
-    first.lowered(),
-    first.index.shared_texts,
-    first.index.verified
-  );
-
-  println!("  why: {}", first.index.verification);
-
-  for unit in &first.source.units {
-    println!(
-      "  {} -> {} bytes, BLAKE3 {}",
-      unit.name, unit.sources[0].bytes, unit.sources[0].blake3
-    );
-  }
-
-  // Nothing changed, so every stage is a store hit: nothing is parsed or lowered again.
-  let again = build(&store, &Csv, &root, &Options::default())?;
-
-  println!(
-    "second build: nothing done = {}, same dataset index = {}",
-    again.nothing_done(),
-    again.key == first.key
-  );
-
-  Ok(())
+  Ok(tempfile::tempdir_in(&tmp)?)
 }
