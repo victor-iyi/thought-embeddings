@@ -4,21 +4,6 @@
 //! enclosing the current directory, the running executable or a registered [`anchor`] (found by [`find_workspace`]).
 //! There is no fallback outside a workspace: every artifact lives under the workspace's `res/`, or where `THE_STORE`
 //! says.
-//!
-//! ```
-//! use the_store::{WORKSPACE_MARKER, find_workspace};
-//!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let workspace = tempfile::tempdir()?;
-//! let marker = workspace.path().join(WORKSPACE_MARKER);
-//! std::fs::create_dir_all(marker.parent().ok_or("the marker has a parent")?)?;
-//! std::fs::write(&marker, "")?;
-//! let deep = workspace.path().join("crates/the-cli/src");
-//! std::fs::create_dir_all(&deep)?;
-//! assert_eq!(find_workspace(&deep), Some(workspace.path()));
-//! # Ok(())
-//! # }
-//! ```
 
 use std::env;
 use std::ffi::OsString;
@@ -30,12 +15,12 @@ use crate::error::{StoreError, io};
 /// The environment variable that names the store's root explicitly; it must be absolute.
 pub const STORE_ENV: &str = "THE_STORE";
 
-/// A file only the thought-embeddings repository has, relative to its root; finding it locates the repository.
+/// A file only a thought-embeddings workspace has, relative to its root; finding it locates the workspace.
 pub const WORKSPACE_MARKER: &str = "experiments/catalog.toml";
 
 /// The folder, relative to the workspace root, that holds the corpus, the store and every other artifact; ignored by
 /// git.
-pub(crate) const RES_DIR: &str = "res";
+pub const RES_DIR: &str = "res";
 
 /// A path inside the workspace that the host registered with [`anchor`], tried after the current directory and the
 /// executable.
@@ -46,7 +31,9 @@ static ANCHOR: OnceLock<PathBuf> = OnceLock::new();
 // owner's rule is that every artifact defaults to the workspace's `res/`, so a store nobody asked for is refused.
 /// The store root to use when none is given.
 ///
-/// An empty `$THE_STORE` counts as unset.
+/// It is `$THE_STORE` when that is set, else `res/store` in the workspace that encloses the current directory, the
+/// running executable or the registered [`anchor`]. An empty `$THE_STORE` counts as unset. Outside a workspace there
+/// is no default: name a root, or set `THE_STORE`.
 ///
 /// # Errors
 ///
@@ -68,10 +55,8 @@ pub fn default_root() -> Result<PathBuf, StoreError> {
 
 /// [`default_root`] with its two sources passed in, so the order can be tested without touching the process.
 ///
-/// # Arguments
-///
-/// * `store_env` - the value of [`STORE_ENV`], if set.
-/// * `workspace` - finds the workspace's `res/` folder; called only when `store_env` is unset or empty.
+/// `store_env` is the value of [`STORE_ENV`], if set and not empty. `workspace` finds the workspace's `res/` folder;
+/// it is called only when `store_env` is `None`.
 fn choose_root(
   store_env: Option<OsString>,
   workspace: impl FnOnce() -> Result<Option<PathBuf>, StoreError>,
@@ -90,13 +75,12 @@ fn choose_root(
     .ok_or(StoreError::NoDefaultRoot)
 }
 
-/// Registers a path inside the workspace (a host's own file, such as the Python extension module) as a third place
-/// [`workspace_res`] searches from.
+/// Registers a path inside the workspace as a third place [`workspace_res`] searches from.
 ///
-/// Note:
-///     A library loaded into another program cannot rely on the current directory or the executable: Python's
-///     executable is the interpreter, which may resolve outside the workspace. The first registration wins; later
-///     ones are ignored, so a host cannot be redirected after the fact.
+/// A host passes one of its own files (the Python extension module, say). A library loaded into another program
+/// cannot rely on the current directory or the executable: Python's executable is the interpreter, which may
+/// resolve outside the workspace. The first registration wins. Later ones are ignored, so a host cannot be
+/// redirected after the fact.
 ///
 /// # Examples
 ///
@@ -109,15 +93,25 @@ pub fn anchor(path: &Path) {
   let _ = ANCHOR.set(path.to_path_buf());
 }
 
-/// The `res/` folder of the thought-embeddings workspace enclosing the current directory, the running executable or
-/// the registered [`anchor`], tried in that order.
+/// The `res/` folder of the thought-embeddings workspace, where every artifact lives.
 ///
-/// `None` when none of them is inside a workspace. The current directory is tried first, so a binary installed
-/// elsewhere still finds the workspace it is run from.
+/// The workspace is the one that encloses the current directory, the running executable or the registered
+/// [`anchor`], tried in that order. `None` when none of them is inside a workspace. The current directory is tried
+/// first, so a binary installed elsewhere still finds the workspace it is run from.
 ///
 /// # Errors
 ///
 /// [`StoreError::Io`] if the current directory cannot be read.
+///
+/// # Examples
+///
+/// Scratch space for a tool or an example belongs under `res/tmp`:
+///
+/// ```no_run
+/// let res = the_store::workspace_res()?.ok_or("run inside the workspace")?;
+/// let scratch = res.join("tmp");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn workspace_res() -> Result<Option<PathBuf>, StoreError> {
   let cwd = env::current_dir().map_err(io("."))?;
   let exe = env::current_exe().ok();
@@ -129,15 +123,30 @@ pub fn workspace_res() -> Result<Option<PathBuf>, StoreError> {
   Ok(workspace.map(|workspace| workspace.join(RES_DIR)))
 }
 
-/// The nearest directory at or above `start` that holds [`WORKSPACE_MARKER`].
+/// The nearest directory at or above `start` that holds [`WORKSPACE_MARKER`]: the workspace root.
 ///
-/// # Arguments
+/// `start` may be a working directory, an executable's path or any file inside the workspace. The answer is a
+/// prefix of `start` (so it borrows from it), or `None` when no ancestor holds the marker.
 ///
-/// * `start` - where to begin the search: a working directory, an executable's path or a file inside the workspace.
+/// # Examples
 ///
-/// # Returns
+/// ```
+/// use the_store::{WORKSPACE_MARKER, find_workspace};
 ///
-/// A prefix of `start` (so it borrows from it), or `None` when no ancestor holds the marker.
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// // A stand-in for the workspace: any folder that holds the marker file.
+/// let workspace = tempfile::tempdir()?;
+/// let marker = workspace.path().join(WORKSPACE_MARKER);
+/// std::fs::create_dir_all(marker.parent().ok_or("the marker has a parent")?)?;
+/// std::fs::write(&marker, "")?;
+///
+/// let deep = workspace.path().join("crates/the-cli/src");
+/// std::fs::create_dir_all(&deep)?;
+///
+/// assert_eq!(find_workspace(&deep), Some(workspace.path()));
+/// # Ok(())
+/// # }
+/// ```
 #[must_use]
 pub fn find_workspace(start: &Path) -> Option<&Path> {
   start.ancestors().find(|dir| dir.join(WORKSPACE_MARKER).is_file())
@@ -146,8 +155,7 @@ pub fn find_workspace(start: &Path) -> Option<&Path> {
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  type TestResult = Result<(), Box<dyn std::error::Error>>;
+  use crate::testing::TestResult;
 
   #[test]
   fn the_workspace_is_found_from_any_subdirectory() -> TestResult {
@@ -190,6 +198,12 @@ mod tests {
     assert!(matches!(
       choose_root(Some("relative/store".into()), unreachable_workspace),
       Err(StoreError::RelativeStoreEnv(path)) if path == Path::new("relative/store")
+    ));
+
+    // `env_var` already treats an empty value as unset; one that reached this far is refused, never taken as a root.
+    assert!(matches!(
+      choose_root(Some(OsString::new()), unreachable_workspace),
+      Err(StoreError::RelativeStoreEnv(path)) if path.as_os_str().is_empty()
     ));
 
     Ok(())

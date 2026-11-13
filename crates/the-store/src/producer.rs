@@ -2,13 +2,7 @@
 //!
 //! A [`Producer`] is part of every [`Recipe`](crate::Recipe), so its name, version and dependency closure are part
 //! of every key: bumping the version, or upgrading a package the producing crate links, re-keys its artifacts and no
-//! others. The closures are computed from `Cargo.lock` at build time (see `build.rs`).
-//!
-//! ```
-//! let producer = the_store::producer!("doc/module", 2);
-//! assert_eq!((producer.name.as_str(), producer.version.as_str()), ("doc/module", "2"));
-//! assert_ne!(producer.closure, the_store::LOCK_HASH, "keyed by this crate's closure, not the whole lock");
-//! ```
+//! others. The closures are computed from `Cargo.lock` at build time, by the crate's build script.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,13 +16,10 @@ pub const LOCK_HASH: &str = env!("THE_LOCK_HASH");
 
 /// The dependency-closure hash of a workspace package, or `None` if `Cargo.lock` has no such path package.
 ///
-/// The closure covers name, version, source and checksum of every package reachable from `package` in the lock, so
-/// it changes only when something that package can link changes. A `const fn`, so [`producer!`](crate::producer!)
-/// resolves it at compile time.
-///
-/// # Arguments
-///
-/// * `package` - a workspace package name, exactly as in its `Cargo.toml` (for example `the-ingest`).
+/// `package` is a workspace package name, exactly as in its `Cargo.toml` (`the-ingest`, say). The closure covers
+/// the name, version, source and checksum of every package reachable from it in the lock, so it changes only when
+/// something that package can link changes. A `const fn`, so [`producer!`](crate::producer!) resolves it at compile
+/// time.
 ///
 /// # Examples
 ///
@@ -55,10 +46,6 @@ pub const fn closure(package: &str) -> Option<&'static str> {
 }
 
 /// Byte equality in a `const fn`, where `==` on `str` is not yet available.
-///
-/// # Arguments
-///
-/// * `a`, `b` - the strings to compare.
 const fn same_bytes(a: &str, b: &str) -> bool {
   let (a, b) = (a.as_bytes(), b.as_bytes());
 
@@ -85,10 +72,15 @@ const fn same_bytes(a: &str, b: &str) -> bool {
 /// written in (its `CARGO_PKG_NAME`), so a dependency upgrade elsewhere in the workspace leaves its keys alone. A
 /// crate that is not a path package of the workspace lock fails to compile.
 ///
+/// # Examples
+///
 /// ```
 /// let producer = the_store::producer!("doc/example", 1);
-/// assert_eq!(producer.version, "1");
+/// assert_eq!((producer.name.as_str(), producer.version.as_str()), ("doc/example", "1"));
+///
+/// // Keyed by this crate's own closure, not by the whole lock.
 /// assert_eq!(Some(producer.closure.as_str()), the_store::closure("the-store"));
+/// assert_ne!(producer.closure, the_store::LOCK_HASH);
 /// ```
 #[macro_export]
 macro_rules! producer {
@@ -105,6 +97,23 @@ macro_rules! producer {
 ///
 /// Make one with [`producer!`](crate::producer!) inside the workspace; [`Producer::built_in`] and
 /// [`Producer::with_closure`] serve tools and tests.
+///
+/// A producer's closure hashes package versions, not source code. So when a producer's own code changes what it
+/// writes for the same inputs, bump its version: that is what re-keys its artifacts.
+///
+/// # Examples
+///
+/// ```
+/// use the_store::{Recipe, producer};
+///
+/// // Bumped whenever the lowering writes other bytes for the same input.
+/// const LOWERING_VERSION: u32 = 2;
+///
+/// let now = Recipe::new("demo.lowered", producer!("doc/lowering", LOWERING_VERSION));
+/// let before = Recipe::new("demo.lowered", producer!("doc/lowering", LOWERING_VERSION - 1));
+///
+/// assert_ne!(now.key(), before.key(), "a new version never serves the old version's artifact");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Producer {
   /// The producing module, for example `the-ingest/mat-v5`.
@@ -120,10 +129,7 @@ impl Producer {
   // instead and is the one to use inside the workspace.
   /// A producer keyed by the whole workspace lock ([`LOCK_HASH`]); prefer [`producer!`](crate::producer!).
   ///
-  /// # Arguments
-  ///
-  /// * `name` - the producing module, for example `the-cli/bench`.
-  /// * `version` - the producer's own version; bump it when its output changes for the same inputs.
+  /// `name` is the producing module (`the-cli/bench`, say) and `version` its own version.
   ///
   /// # Examples
   ///
@@ -138,11 +144,8 @@ impl Producer {
 
   /// A producer with an explicit closure fingerprint.
   ///
-  /// # Arguments
-  ///
-  /// * `name` - the producing module.
-  /// * `version` - the producer's own version.
-  /// * `closure` - any stable fingerprint of the code's dependencies; part of the key, like the other two.
+  /// `closure` is any stable fingerprint of the code's dependencies. It is part of the key, like the name and the
+  /// version.
   ///
   /// # Examples
   ///

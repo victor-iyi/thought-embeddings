@@ -22,9 +22,7 @@ pub(crate) struct Mapped(
 impl Mapped {
   /// Maps `path`, which must be an immutable artifact file (see the module's safety contract).
   ///
-  /// # Arguments
-  ///
-  /// * `path` - a file in the store, or one a producer has finished writing in its own staging.
+  /// That is a file in the store, or one a producer has finished writing in its own staging.
   ///
   /// # Errors
   ///
@@ -47,9 +45,10 @@ impl Mapped {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::testing::TestResult;
 
   #[test]
-  fn a_map_shows_the_whole_file_and_a_missing_one_is_an_io_error() -> Result<(), Box<dyn std::error::Error>> {
+  fn a_map_shows_the_whole_file_and_a_missing_one_is_an_io_error() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("mapped.bin");
     std::fs::write(&path, b"mapped bytes")?;

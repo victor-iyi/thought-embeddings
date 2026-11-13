@@ -8,15 +8,12 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-#[path = "src/lockfile.rs"]
-#[allow(dead_code, reason = "the unit tests use items the build script does not")]
+// The parser is also compiled into the library's unit tests, which check it against the real lock.
+#[path = "src/lockfile/mod.rs"]
 mod lockfile;
 
-/// The first `Cargo.lock` at or above `start`: the lock of the workspace this crate is built in.
-///
-/// # Arguments
-///
-/// * `start` - the crate's manifest directory.
+/// The first `Cargo.lock` at or above `start` (the crate's manifest directory): the lock of the workspace this crate
+/// is built in.
 fn find_lock(start: &Path) -> Option<PathBuf> {
   start
     .ancestors()
@@ -31,7 +28,7 @@ fn find_lock(start: &Path) -> Option<PathBuf> {
 /// An environment variable Cargo sets is missing, the lock or a manifest cannot be read or parsed, a dependency does
 /// not resolve, or `closures.rs` cannot be written.
 fn main() -> Result<(), Box<dyn Error>> {
-  println!("cargo:rerun-if-changed=src/lockfile.rs");
+  println!("cargo:rerun-if-changed=src/lockfile/mod.rs");
 
   let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
   let lock = find_lock(Path::new(&manifest_dir));

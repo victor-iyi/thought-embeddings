@@ -3,7 +3,8 @@
 //! A [`Cancel`] is a shared flag: one side (a Ctrl-C handler, a CLI, a Python binding) calls [`Cancel::cancel`], and
 //! the producer polls [`Cancel::check`] between units of work. Returning the error `check` gives makes
 //! [`Store::get_or_create`](crate::Store::get_or_create) return [`StoreError::Cancelled`] itself, with nothing
-//! published.
+//! published. The store's own long operations take one too: [`Store::verify_many`](crate::Store::verify_many) and
+//! [`Store::gc_cancellable`](crate::Store::gc_cancellable) check it before each artifact.
 //!
 //! ```
 //! use the_store::{Cancel, Determinism, Producer, Recipe, Store, StoreError};

@@ -35,12 +35,10 @@ fn cores() -> usize {
   std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-/// Lends a pool of what remains of the thread budget (twice the cores), at most `wanted` threads and at least one: an
-/// idle one of that size, a new one while fewer than twice the cores exist, else the first given back.
+/// Lends a pool of what remains of the thread budget (twice the cores): at most `wanted` threads, at least one.
 ///
-/// # Arguments
-///
-/// * `wanted` - the caller's thread count.
+/// `wanted` is the caller's own thread count. The pool is an idle one of that size, or a new one while fewer than
+/// twice the cores exist, or else the first one given back.
 ///
 /// # Errors
 ///
@@ -88,12 +86,9 @@ fn lend(wanted: usize) -> std::io::Result<(usize, ThreadPool)> {
   }
 }
 
-/// Gives back a pool [`lend`] lent, keeping it idle unless the idle pools already hold the thread budget.
+/// Gives back a pool of `threads` threads that [`lend`] lent.
 ///
-/// # Arguments
-///
-/// * `threads` - its thread count.
-/// * `pool` - the pool.
+/// The pool is kept idle, unless the idle pools already hold the thread budget.
 fn give_back(threads: usize, pool: ThreadPool) {
   let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
   pools.lent -= threads;
@@ -116,14 +111,24 @@ fn give_back(threads: usize, pool: ThreadPool) {
 // a `Mutex`). Work run here holds its locks on a worker of a pool lent to it alone, entered from a thread that takes
 // no outside job; its parallel jobs run on that pool, which threads blocked on those locks cannot stall. Pools are
 // kept and lent again. Lent pools share a budget of twice the cores in threads: the first gets as many as its caller
-// has, later ones what remains, at least one each (a full pool per call cost about a quarter more CPU where many
-// builds ran at once, in idle workers' spinning). At most twice the cores in pools exist; a caller finding none waits
-// for one, which cannot deadlock, since a pool's work never needs another pool: work started on a pool's worker runs
-// there, inline. Work must not call `apart` from threads it spawns itself.
+// has, later ones what remains, at least one each (a full pool per call spent CPU on idle workers' spinning where
+// many builds ran at once). At most twice the cores in pools exist; a caller finding none waits for one, which cannot
+// deadlock, since a pool's work never needs another pool: work started on a pool's worker runs there, inline. Work
+// must not call `apart` from threads it spawns itself.
 // The caller's span crosses; a scoped `tracing` dispatcher does not (setting the caller's as a scoped default on the
 // pool's worker stopped the engine's events reaching Python's `logging`).
-/// Runs `work` apart: on a worker of a rayon pool lent to it alone (as large as the caller's while the thread budget
-/// allows), inside the caller's `tracing` span; inline when already apart.
+/// Runs `work` apart: on a rayon pool lent to this call alone, where no outside job can reach its threads.
+///
+/// Use it whenever work holds a lock (a file lock, a `Mutex`) while it waits on its own parallel jobs. On a shared
+/// pool, the thread holding the lock may pick up another job while it waits. If that job asks for the same lock, the
+/// thread waits on itself for ever. Run apart, the work's parallel jobs stay on the lent pool, so that cannot happen.
+/// The store runs everything it does under a key's lock this way. A caller outside the store needs it only for a
+/// lock of its own that spans rayon work.
+///
+/// The pool is as large as the caller's while the thread budget (twice the cores) allows, and has at least one
+/// thread. `work` runs inside the caller's `tracing` span. A call made from inside `apart` runs inline, on the pool
+/// it is already on. The one thing `work` must not do is call `apart` from a thread it spawned itself: that call
+/// needs a second pool while the first is still held, and can wait for ever when none is free.
 ///
 /// # Errors
 ///
@@ -135,11 +140,23 @@ fn give_back(threads: usize, pool: ThreadPool) {
 ///
 /// # Examples
 ///
+/// A lock held across parallel work:
+///
 /// ```
+/// use std::sync::Mutex;
+///
 /// use rayon::prelude::*;
 ///
-/// let sum: u64 = the_store::apart(|| (1..=100_u64).into_par_iter().sum())?;
-/// assert_eq!(sum, 5050);
+/// let total = Mutex::new(0_u64);
+///
+/// the_store::apart(|| {
+///   let mut total = total.lock().expect("no holder panicked");
+///
+///   // These jobs run on the lent pool. No job from outside can run on this thread while it holds the lock.
+///   *total += (1..=100_u64).into_par_iter().sum::<u64>();
+/// })?;
+///
+/// assert_eq!(total.into_inner().expect("no holder panicked"), 5050);
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
@@ -165,6 +182,32 @@ pub fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
   }
 }
 
+// A caller that wants to fan work out over several keys must do so before it is apart: on a lent pool, two producers
+// side by side could each hold a key's lock on a thread the other's jobs reach.
+/// Whether the current thread already runs apart: it is a worker of a pool [`apart`] lent.
+///
+/// Work started here runs inline when it calls [`apart`] again. So code that wants to produce several artifacts side
+/// by side (each under its own key's lock) asks this first. It fans out only when the answer is `false`, and takes
+/// them one at a time otherwise.
+///
+/// # Examples
+///
+/// ```
+/// assert!(!the_store::is_apart(), "an ordinary thread");
+///
+/// let inside = the_store::apart(the_store::is_apart)?;
+/// assert!(inside, "the work runs on a lent pool");
+///
+/// // Jobs the work hands to rayon stay on that pool.
+/// let jobs = the_store::apart(|| rayon::join(the_store::is_apart, the_store::is_apart))?;
+/// assert_eq!(jobs, (true, true));
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[must_use]
+pub fn is_apart() -> bool {
+  APART.get()
+}
+
 #[cfg(test)]
 mod tests {
   use rayon::prelude::*;
@@ -188,6 +231,23 @@ mod tests {
       pools.built,
       cores()
     );
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_thread_is_apart_only_inside_the_work_and_its_parallel_jobs() -> std::io::Result<()> {
+    assert!(!is_apart(), "the test's own thread");
+
+    let (entry, jobs) = apart(|| {
+      let jobs: Vec<bool> = (0..64).into_par_iter().map(|_| is_apart()).collect();
+
+      (is_apart(), jobs)
+    })?;
+
+    assert!(entry, "the thread that runs the work");
+    assert!(jobs.iter().all(|&apart| apart), "every job of the work");
+    assert!(!is_apart(), "the caller is not apart once the work is done");
 
     Ok(())
   }

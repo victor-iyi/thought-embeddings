@@ -1,20 +1,12 @@
-//! NPY and blob files: what is written is what numpy reads, and the entry returned is the hash of the bytes on disk.
+//! NPY files: what is written is what numpy reads, and the entry returned is the hash of the bytes on disk.
+
+mod common;
 
 use std::fs;
-use std::io::{Read, Write};
 use std::path::Path;
 
-use the_store::{Blob, BlobWriter, Bool, Dtype, FileEntry, Key, Npy, NpyDtype, NpyWriter, StoreError};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn assert_entry_matches_disk(dir: &Path, entry: &FileEntry) -> TestResult {
-  let bytes = fs::read(dir.join(&entry.path))?;
-  assert_eq!(entry.bytes, bytes.len() as u64, "{}", entry.path);
-  assert_eq!(entry.blake3, Key::from(blake3::hash(&bytes)), "{}", entry.path);
-
-  Ok(())
-}
+use common::{TestResult, assert_entry_matches_disk, on_threads};
+use the_store::{Bool, Dtype, FileEntry, Npy, NpyDtype, NpyWriter, StoreError};
 
 #[test]
 fn a_streamed_array_maps_back_and_hashes_as_written() -> TestResult {
@@ -28,11 +20,12 @@ fn a_streamed_array_maps_back_and_hashes_as_written() -> TestResult {
   }
 
   let entry = writer.finish()?;
-  assert_eq!(entry.path, "samples/eeg.npy");
 
+  assert_eq!(entry.path, "samples/eeg.npy");
   assert_entry_matches_disk(dir.path(), &entry)?;
 
   let array = Npy::open(dir.path().join("samples/eeg.npy"))?;
+
   assert_eq!(array.dtype(), Dtype::F32);
   assert_eq!(array.shape(), [337, 105]);
   assert_eq!(array.len(), data.len());
@@ -40,16 +33,20 @@ fn a_streamed_array_maps_back_and_hashes_as_written() -> TestResult {
   assert!(matches!(array.as_slice::<u32>(), Err(StoreError::Npy { .. })));
 
   let raw = fs::read(dir.path().join("samples/eeg.npy"))?;
-  assert_eq!(raw.len() - array.data().len(), 4096, "data starts on a page boundary");
+
+  assert_eq!(raw.len() - array.data().len(), 4096, "the data starts 4,096 bytes in");
 
   Ok(())
 }
 
+/// Writes `data` as the one-dimensional array `name` and checks that it reads back as the same elements of `T`.
 fn round_trip<T: NpyDtype + PartialEq + std::fmt::Debug>(dir: &Path, name: &str, data: &[T]) -> TestResult {
   let entry = NpyWriter::write_array(dir, name, &[data.len() as u64], data)?;
+
   assert_entry_matches_disk(dir, &entry)?;
 
   let array = Npy::open(dir.join(name))?;
+
   assert_eq!(array.dtype(), T::DTYPE);
   assert_eq!(array.as_slice::<T>()?, data);
 
@@ -59,6 +56,7 @@ fn round_trip<T: NpyDtype + PartialEq + std::fmt::Debug>(dir: &Path, name: &str,
 #[test]
 fn every_supported_dtype_round_trips() -> TestResult {
   let dir = tempfile::tempdir()?;
+
   round_trip(dir.path(), "f32.npy", &[1.5_f32, f32::NEG_INFINITY, -0.0])?;
   round_trip(dir.path(), "f64.npy", &[1.5_f64, f64::MAX, f64::MIN_POSITIVE])?;
   round_trip(dir.path(), "u8.npy", &[0_u8, 255])?;
@@ -75,11 +73,13 @@ fn every_supported_dtype_round_trips() -> TestResult {
   NpyWriter::write_array(dir.path(), "nan.npy", &[1], &[nan])?;
 
   let bits = Npy::open(dir.path().join("nan.npy"))?.as_slice::<f32>()?[0].to_bits();
+
   assert_eq!(bits, nan.to_bits(), "NaN payloads are kept bit-exact");
 
   round_trip::<f32>(dir.path(), "empty.npy", &[])?;
 
   let empty = Npy::open(dir.path().join("empty.npy"))?;
+
   assert!(empty.is_empty());
   assert_eq!(empty.shape(), [0]);
 
@@ -138,6 +138,7 @@ fn numpy_written_files_open_and_malformed_ones_are_refused() -> TestResult {
   )?;
 
   let array = Npy::open(&good)?;
+
   assert_eq!(array.shape(), [2, 3]);
   assert_eq!(array.as_slice::<i64>()?, [1, -2, 3, -4, 5, -6]);
 
@@ -209,6 +210,7 @@ fn versioned(major: u8, header: &str, data: &[u8]) -> Vec<u8> {
 #[test]
 fn version_two_and_three_headers_open_and_unknown_versions_do_not() -> TestResult {
   let dir = tempfile::tempdir()?;
+
   // 6 + 2 + 4 + 52 = 64: the data starts aligned, as numpy lays it out.
   let header = "{'descr': '<u4', 'fortran_order': False, 'shape': (2,)}";
   let header = format!("{header:<51}\n");
@@ -221,20 +223,34 @@ fn version_two_and_three_headers_open_and_unknown_versions_do_not() -> TestResul
     assert_eq!(Npy::open(&path)?.as_slice::<u32>()?, [7, 9], "version {major}");
   }
 
-  for (name, bytes) in [
-    ("v4", versioned(4, &header, &data)),
-    ("v2 cut in its preamble", versioned(2, &header, &data)[..11].to_vec()),
+  // A file cut short is called truncated, in its preamble or after it; only a version this reader does not know is
+  // called unsupported.
+  for (name, bytes, why) in [
+    ("v4", versioned(4, &header, &data), "unsupported NPY version 4"),
+    (
+      "v2 cut in its preamble",
+      versioned(2, &header, &data)[..11].to_vec(),
+      "truncated header",
+    ),
+    (
+      "v3 cut in its preamble",
+      versioned(3, &header, &data)[..10].to_vec(),
+      "truncated header",
+    ),
     (
       "header longer than the file",
       versioned(2, &header, &data)[..40].to_vec(),
+      "truncated header",
     ),
   ] {
     let path = dir.path().join(format!("{name}.npy"));
     fs::write(&path, bytes)?;
 
+    let opened = Npy::open(&path);
+
     assert!(
-      matches!(Npy::open(&path), Err(StoreError::Npy { .. })),
-      "{name} was accepted"
+      matches!(&opened, Err(StoreError::Npy { reason, .. }) if reason == why),
+      "{name}: {opened:?}"
     );
   }
 
@@ -284,12 +300,14 @@ fn scalars_one_dimensional_fortran_arrays_and_absurd_shapes_are_judged_by_their_
 #[test]
 fn misaligned_data_is_readable_as_bytes_but_not_as_wider_elements() -> TestResult {
   let dir = tempfile::tempdir()?;
+
   // 10 + 54 = 64 would align; 10 + 58 = 68 leaves the data four bytes past an eight-byte boundary.
   let header = format!("{:<57}\n", "{'descr': '<i8', 'fortran_order': False, 'shape': (1,)}");
   let path = dir.path().join("odd.npy");
   fs::write(&path, versioned(1, &header, &5_i64.to_le_bytes()))?;
 
   let array = Npy::open(&path)?;
+
   assert_eq!(array.data(), 5_i64.to_le_bytes());
   assert!(matches!(array.as_slice::<i64>(), Err(StoreError::Npy { .. })));
 
@@ -320,6 +338,7 @@ fn a_writer_refuses_shapes_it_cannot_describe() -> TestResult {
   );
 
   let scalar = NpyWriter::write_array(dir.path(), "scalar.npy", &[], &[1_u8]);
+
   assert!(matches!(scalar, Err(StoreError::Npy { reason, .. }) if reason.contains("zero-dimensional")));
   assert!(!dir.path().join("zero.npy").exists(), "a refused shape creates no file");
 
@@ -329,12 +348,15 @@ fn a_writer_refuses_shapes_it_cannot_describe() -> TestResult {
 #[test]
 fn large_writes_that_hash_while_writing_give_the_same_entry_as_small_ones() -> TestResult {
   let dir = tempfile::tempdir()?;
-  // 70,001 rows of 7 u32: about 1.96 MB, written once in one call (the overlapped path) and once in small pieces.
-  let data: Vec<u32> = (0..70_001_u32 * 7).map(|i| i.wrapping_mul(2_654_435_761)).collect();
+
+  // 70,001 rows of 7 u32 (1,960,028 bytes), written once in one call and once in small pieces.
+  let data = values(70_001 * 7);
+
   let mut big = NpyWriter::<u32>::create(dir.path(), "big.npy", &[7])?;
   big.write(&data)?;
 
   let big = big.finish()?;
+
   let mut small = NpyWriter::<u32>::create(dir.path(), "small.npy", &[7])?;
 
   for piece in data.chunks(999) {
@@ -342,40 +364,150 @@ fn large_writes_that_hash_while_writing_give_the_same_entry_as_small_ones() -> T
   }
 
   let small = small.finish()?;
-  assert_entry_matches_disk(dir.path(), &big)?;
 
+  assert_entry_matches_disk(dir.path(), &big)?;
   assert_eq!((big.bytes, big.blake3), (small.bytes, small.blake3));
   assert_eq!(Npy::open(dir.path().join("big.npy"))?.shape(), [70_001, 7]);
 
   Ok(())
 }
 
-#[test]
-fn a_blob_round_trips_and_hashes_its_compressed_bytes() -> TestResult {
-  let dir = tempfile::tempdir()?;
-  let payload: Vec<u8> = b"band power, misc tables, cold data; ".repeat(10_000);
-  let mut writer = BlobWriter::create(dir.path(), "fields/fields.zst")?;
+/// `count` values with no short period.
+fn values(count: u32) -> Vec<u32> {
+  (0..count).map(|i| i.wrapping_mul(2_654_435_761)).collect()
+}
 
-  for piece in payload.chunks(4097) {
-    writer.write_all(piece)?;
+/// Streams `data` into `name` under `dir`, `piece` elements per call.
+fn streamed(dir: &Path, name: &str, data: &[u32], piece: usize) -> Result<FileEntry, StoreError> {
+  let mut writer = NpyWriter::<u32>::create(dir, name, &[])?;
+
+  for piece in data.chunks(piece.min(data.len().max(1))) {
+    writer.write(piece)?;
   }
 
-  let entry = writer.finish()?;
-  assert_entry_matches_disk(dir.path(), &entry)?;
+  writer.finish()
+}
 
-  assert!(entry.bytes < payload.len() as u64 / 10, "repetitive data compresses");
+#[test]
+fn the_file_is_the_header_then_the_data_for_every_piece_size_and_thread_count() -> TestResult {
+  let dir = tempfile::tempdir()?;
 
-  let mut back = Vec::new();
-  Blob::open(dir.path().join("fields/fields.zst"))?.read_to_end(&mut back)?;
+  // Elements of four bytes: nothing; less than the first region; across the small regions; past 1 MiB; several steps
+  // with a ragged end.
+  for count in [0, 1, 1000, 20_000, 300_000, 700_001] {
+    let data = values(count);
+    let whole = NpyWriter::write_array(dir.path(), "whole.npy", &[u64::from(count)], &data)?;
 
-  assert_eq!(back, payload);
+    assert_entry_matches_disk(dir.path(), &whole)?;
+
+    let on_disk = fs::read(dir.path().join("whole.npy"))?;
+
+    assert_eq!(on_disk.len(), 4096 + data.len() * 4, "{count} elements");
+
+    assert!(
+      on_disk[4096..] == *bytemuck::cast_slice::<u32, u8>(&data),
+      "{count} elements"
+    );
+
+    assert_eq!(Npy::open(dir.path().join("whole.npy"))?.shape(), [u64::from(count)]);
+
+    // One element per call up to a single call; 16,384 and 65,536 elements are 64 KiB and 256 KiB of bytes.
+    for piece in [1, 7, 999, 16_384, 65_536, 262_500, usize::MAX] {
+      if piece == 1 && count > 20_000 {
+        continue;
+      }
+
+      for threads in [1, 8] {
+        let entry = on_threads(threads, || streamed(dir.path(), "pieces.npy", &data, piece))??;
+
+        assert_eq!(
+          (entry.bytes, entry.blake3),
+          (whole.bytes, whole.blake3),
+          "{count} elements, {piece} per call, {threads} threads"
+        );
+
+        assert!(
+          fs::read(dir.path().join("pieces.npy"))? == on_disk,
+          "{count} elements, {piece} per call, {threads} threads: the bytes on disk"
+        );
+      }
+    }
+  }
 
   Ok(())
 }
 
-/// The numpy interpreter for the cross-check: `THE_NUMPY_PYTHON`, else `python3`.
-fn numpy_python() -> String {
-  std::env::var("THE_NUMPY_PYTHON").unwrap_or_else(|_| "python3".to_owned())
+#[test]
+fn a_whole_array_written_in_one_call_does_not_depend_on_the_thread_count() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  let data = values(900_000);
+
+  let entries = [1, 2, 8].map(|threads| {
+    on_threads(threads, || {
+      NpyWriter::write_array(dir.path(), "a.npy", &[300_000, 3], &data)
+    })
+  });
+
+  let [one, two, eight] = entries;
+  let (one, two, eight) = (one??, two??, eight??);
+
+  assert_eq!(one, two);
+  assert_eq!(one, eight);
+
+  assert_entry_matches_disk(dir.path(), &one)?;
+
+  Ok(())
+}
+
+#[test]
+fn a_writer_dropped_before_finish_leaves_no_array_behind() -> TestResult {
+  let dir = tempfile::tempdir()?;
+
+  // Less than a step: nothing has reached the file. More than one: data without a header.
+  for (name, count) in [("short.npy", 10), ("long.npy", 600_000)] {
+    let mut writer = NpyWriter::<u32>::create(dir.path(), name, &[])?;
+    writer.write(&values(count))?;
+    drop(writer);
+
+    let opened = Npy::open(dir.path().join(name));
+
+    assert!(
+      matches!(&opened, Err(StoreError::Npy { reason, .. }) if reason == "not an NPY file"),
+      "{name}: {opened:?}"
+    );
+  }
+
+  assert_eq!(fs::metadata(dir.path().join("short.npy"))?.len(), 0);
+
+  Ok(())
+}
+
+#[test]
+fn a_refused_whole_array_creates_no_file() -> TestResult {
+  let dir = tempfile::tempdir()?;
+
+  for (name, shape) in [("few.npy", &[3_u64, 2][..]), ("zero.npy", &[5, 0]), ("none.npy", &[])] {
+    assert!(
+      matches!(
+        NpyWriter::write_array(dir.path(), name, shape, &[1_i32; 5]),
+        Err(StoreError::Npy { .. })
+      ),
+      "{name}"
+    );
+
+    assert!(
+      !dir.path().join(name).exists(),
+      "{name}: refused before anything was written"
+    );
+  }
+
+  Ok(())
+}
+
+/// The numpy interpreter for the cross-check: `THE_NUMPY_PYTHON` (from the process or the workspace's `.env`
+/// defaults), else `python3`.
+fn numpy_python() -> std::ffi::OsString {
+  the_store::env_var("THE_NUMPY_PYTHON").unwrap_or_else(|| "python3".into())
 }
 
 #[test]
@@ -386,11 +518,23 @@ fn numpy_loads_what_the_writer_wrote_and_the_reader_opens_what_numpy_saved() -> 
   NpyWriter::write_array(dir.path(), "ours.npy", &[3, 105], &data)?;
   NpyWriter::write_array(dir.path(), "flags.npy", &[3], &[Bool(1), Bool(0), Bool(1)])?;
 
+  // The same array through the streaming writer, whose header is written last.
+  let mut streamed = NpyWriter::<f32>::create(dir.path(), "streamed.npy", &[105])?;
+
+  for piece in data.chunks(100) {
+    streamed.write(piece)?;
+  }
+
+  streamed.finish()?;
+
   let script = r"
 import sys, numpy as np
 a = np.load(sys.argv[1] + '/ours.npy', mmap_mode='r')
 assert a.dtype == np.float32 and a.shape == (3, 105) and a.flags['C_CONTIGUOUS'], (a.dtype, a.shape)
-assert float(a[2, 104]) == 3 * 105 - 1 - 7.25 and float(a.sum()) == float(np.arange(315, dtype=np.float32).sum() - 7.25 * 315)
+assert float(a[2, 104]) == 3 * 105 - 1 - 7.25
+assert float(a.sum()) == float(np.arange(315, dtype=np.float32).sum() - 7.25 * 315)
+s = np.load(sys.argv[1] + '/streamed.npy', mmap_mode='r')
+assert s.dtype == a.dtype and s.shape == a.shape and (s == a).all(), (s.dtype, s.shape)
 b = np.load(sys.argv[1] + '/flags.npy', mmap_mode='r')
 assert b.dtype == np.bool_ and b.tolist() == [True, False, True]
 np.save(sys.argv[1] + '/theirs.npy', np.arange(12, dtype='<u2').reshape(4, 3))

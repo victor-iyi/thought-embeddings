@@ -3,22 +3,6 @@
 //! A [`Tier`] is anything that can hold whole artifacts; [`DirTier`] is the one this crate ships, backed by a
 //! directory (a mounted Drive folder, a share, a second disk). [`Store::with_remote`](crate::Store::with_remote)
 //! attaches one: misses are fetched from it and verified, and new artifacts are published to it.
-//!
-//! ```
-//! use the_store::{Determinism, DirTier, Outcome, Producer, Recipe, Store};
-//!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let (drive, laptop, colab) = (tempfile::tempdir()?, tempfile::tempdir()?, tempfile::tempdir()?);
-//! let recipe = Recipe::new("demo.shared", Producer::built_in("doc-example", "1"));
-//! let first = Store::open(laptop.path())?.with_remote(DirTier::open(drive.path())?);
-//! first.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
-//!
-//! let second = Store::open(colab.path())?.with_remote(DirTier::open(drive.path())?);
-//! let (_, outcome) = second.get_or_create(&recipe, Determinism::Exact, |_| Err("must not run".into()))?;
-//! assert_eq!(outcome, Outcome::Fetched);
-//! # Ok(())
-//! # }
-//! ```
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,15 +18,69 @@ use crate::store::unique_name;
 ///
 /// Implementations must be shareable across threads; the store calls them from whichever thread asks for an
 /// artifact. Nothing a tier returns is trusted: the store verifies every fetched copy before installing it.
+///
+/// # Examples
+///
+/// A tier that wraps another and counts what is fetched from it:
+///
+/// ```
+/// use std::path::Path;
+/// use std::sync::Arc;
+/// use std::sync::atomic::{AtomicUsize, Ordering};
+///
+/// use the_store::{Determinism, DirTier, Key, Manifest, Producer, Recipe, Store, StoreError, Tier};
+///
+/// struct Counted {
+///   inner: DirTier,
+///   fetches: Arc<AtomicUsize>,
+/// }
+///
+/// impl Tier for Counted {
+///   fn describe(&self) -> String {
+///     format!("counted {}", self.inner.describe())
+///   }
+///
+///   fn has(&self, key: &Key) -> Result<bool, StoreError> {
+///     self.inner.has(key)
+///   }
+///
+///   fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError> {
+///     self.inner.manifest(key)
+///   }
+///
+///   fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError> {
+///     self.fetches.fetch_add(1, Ordering::Relaxed);
+///     self.inner.fetch(key, dest)
+///   }
+///
+///   fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+///     self.inner.publish(manifest, dir)
+///   }
+/// }
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let (drive, laptop, cloud) = (tempfile::tempdir()?, tempfile::tempdir()?, tempfile::tempdir()?);
+/// let recipe = Recipe::new("demo.counted", Producer::built_in("doc-example", "1"));
+///
+/// Store::open(laptop.path())?
+///   .with_remote(DirTier::open(drive.path())?)
+///   .get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
+///
+/// let fetches = Arc::new(AtomicUsize::new(0));
+/// let counted = Counted { inner: DirTier::open(drive.path())?, fetches: Arc::clone(&fetches) };
+/// let store = Store::open(cloud.path())?.with_remote(counted);
+///
+/// assert!(store.get(&recipe.key())?.is_some(), "fetched from the tier");
+/// assert!(store.get(&recipe.key())?.is_some(), "now a local hit");
+/// assert_eq!(fetches.load(Ordering::Relaxed), 1);
+/// # Ok(())
+/// # }
+/// ```
 pub trait Tier: Send + Sync {
   /// A human-readable description, for status output.
   fn describe(&self) -> String;
 
   /// Whether the tier holds a complete copy (manifest present) of `key`.
-  ///
-  /// # Arguments
-  ///
-  /// * `key` - the artifact asked for.
   ///
   /// # Errors
   ///
@@ -50,10 +88,6 @@ pub trait Tier: Send + Sync {
   fn has(&self, key: &Key) -> Result<bool, StoreError>;
 
   /// The tier's manifest for `key`, if it holds a complete copy.
-  ///
-  /// # Arguments
-  ///
-  /// * `key` - the artifact asked for.
   ///
   /// # Errors
   ///
@@ -64,11 +98,8 @@ pub trait Tier: Send + Sync {
   /// Copies the artifact's files and manifest into the empty directory `dest`. Returns `false` if the tier does not
   /// hold the artifact.
   ///
-  /// # Arguments
-  ///
-  /// * `key` - the artifact to fetch.
-  /// * `dest` - an existing, empty staging directory; on an error it may hold a partial copy, which the store
-  ///   discards.
+  /// `dest` is an existing, empty staging directory. On an error it may hold a partial copy, which the store
+  /// discards.
   ///
   /// # Errors
   ///
@@ -77,6 +108,9 @@ pub trait Tier: Send + Sync {
   fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError>;
 
   /// Publishes a verified local artifact. Does nothing if the tier already holds a complete copy.
+  ///
+  /// "Complete" means a manifest that parses and describes this key. The files beside it are not checked here: a
+  /// reader verifies them when it fetches.
   ///
   /// # Arguments
   ///
@@ -95,6 +129,27 @@ pub trait Tier: Send + Sync {
 /// A tier backed by a directory: a mounted Google Drive folder, a network share or a second disk.
 ///
 /// Laid out like a store: `objects/<2 hex>/<key>/` holds each artifact and `tmp/` the uploads in progress.
+///
+/// # Examples
+///
+/// Two machines share one drive: what the first produces, the second fetches instead of producing.
+///
+/// ```
+/// use the_store::{Determinism, DirTier, Outcome, Producer, Recipe, Store};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let (drive, laptop, colab) = (tempfile::tempdir()?, tempfile::tempdir()?, tempfile::tempdir()?);
+/// let recipe = Recipe::new("demo.shared", Producer::built_in("doc-example", "1"));
+///
+/// let first = Store::open(laptop.path())?.with_remote(DirTier::open(drive.path())?);
+/// first.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
+///
+/// let second = Store::open(colab.path())?.with_remote(DirTier::open(drive.path())?);
+/// let (_, outcome) = second.get_or_create(&recipe, Determinism::Exact, |_| Err("must not run".into()))?;
+/// assert_eq!(outcome, Outcome::Fetched);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct DirTier {
   /// The tier's root: absolute, and already existing when the tier was opened.
@@ -104,11 +159,9 @@ pub struct DirTier {
 impl DirTier {
   // An unmounted Drive path silently created on local disk would take every upload with the machine, so the root
   // must already exist; only `objects/` and `tmp/` are created beneath it.
-  /// Opens a directory tier rooted at an absolute, existing directory.
+  /// Opens a directory tier rooted at an absolute, existing directory (the mounted Drive folder, say).
   ///
-  /// # Arguments
-  ///
-  /// * `root` - the tier's directory, for example the mounted Drive folder; it must be absolute and must exist.
+  /// The root is never created: a drive that is not mounted is an error, not a new folder on local disk.
   ///
   /// # Errors
   ///
@@ -149,10 +202,6 @@ impl DirTier {
   }
 
   /// Where the tier keeps `key`: `objects/<shard>/<key>`.
-  ///
-  /// # Arguments
-  ///
-  /// * `key` - the artifact.
   fn object_dir(&self, key: &Key) -> PathBuf {
     self.root.join("objects").join(key.shard()).join(key.to_hex())
   }
@@ -203,7 +252,7 @@ impl Tier for DirTier {
     let dir = self.object_dir(key);
 
     if dir.join(MANIFEST).is_file() {
-      Manifest::read_for(&dir, key).map(Some)
+      Manifest::read_tier_copy(&dir, key).map(Some)
     } else {
       Ok(None)
     }
@@ -218,7 +267,7 @@ impl Tier for DirTier {
 
     // The remote is untrusted: a manifest that does not describe `key`, or names paths outside the artifact, is
     // rejected before anything is copied.
-    let manifest = Manifest::read_for(&dir, key)?;
+    let manifest = Manifest::read_tier_copy(&dir, key)?;
     copy_tree(&manifest, &dir, dest)?;
 
     Ok(true)
@@ -226,7 +275,7 @@ impl Tier for DirTier {
 
   fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
     let final_dir = self.object_dir(&manifest.key);
-    let complete = |dir: &Path| Manifest::read_for(dir, &manifest.key).is_ok();
+    let complete = |dir: &Path| Manifest::read_tier_copy(dir, &manifest.key).is_ok();
 
     if complete(&final_dir) {
       return Ok(());

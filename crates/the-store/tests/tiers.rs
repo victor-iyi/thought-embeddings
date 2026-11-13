@@ -1,19 +1,16 @@
 //! The remote tier under concurrency: one fetch per key per machine, uploads off the key lock, roots that must exist.
 
+mod common;
+
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 
-use serde_json::json;
-use the_store::{BoxError, Determinism, DirTier, Key, Manifest, Outcome, Recipe, Store, StoreError, Tier, producer};
+use common::{TestResult, lock_path, named, object_dir};
+use the_store::{BoxError, Determinism, DirTier, Key, Manifest, Outcome, Store, StoreError, Tier};
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn recipe(kind: &str) -> Result<Recipe, StoreError> {
-  Recipe::new(kind, producer!("test/tiers", 1)).params(&json!({}))
-}
-
+/// A producer that writes one binary file of 4096 bytes, `a.bin`: big enough to tell a copy from a marker.
 fn write_one(dir: &Path) -> Result<(), BoxError> {
   fs::write(dir.join("a.bin"), [7_u8; 4096])?;
   Ok(())
@@ -70,7 +67,7 @@ impl Tier for Watched {
 fn concurrent_requests_for_a_remote_artifact_fetch_it_once() -> TestResult {
   let remote = tempfile::tempdir()?;
   let (first, second) = (tempfile::tempdir()?, tempfile::tempdir()?);
-  let r = recipe("shared")?;
+  let r = named("shared")?;
 
   Store::open(first.path())?
     .with_remote(DirTier::open(remote.path())?)
@@ -123,7 +120,7 @@ fn a_waiter_is_not_held_up_by_the_remote_upload() -> TestResult {
   watched.hold_publish = Some(Mutex::new(release_rx));
 
   let store = Store::open(root.path())?.with_remote(watched);
-  let r = recipe("upload")?;
+  let r = named("upload")?;
 
   let producer = {
     let (store, r) = (store.clone(), r.clone());
@@ -138,7 +135,7 @@ fn a_waiter_is_not_held_up_by_the_remote_upload() -> TestResult {
   // The upload has started and is held: the key's lock (`locks/<key>.lock`) must already be free.
   started_rx.recv()?;
 
-  let lock = fs::File::open(root.path().join("locks").join(format!("{}.lock", r.key())))?;
+  let lock = fs::File::open(lock_path(root.path(), &r.key()))?;
   assert!(lock.try_lock().is_ok(), "the key lock is held across the upload");
 
   drop(lock);
@@ -184,25 +181,51 @@ fn a_remote_root_must_be_absolute_and_already_exist() -> TestResult {
   Ok(())
 }
 
+#[test]
+fn a_tier_copy_in_a_later_format_counts_as_complete_and_is_never_replaced() -> TestResult {
+  let (remote, local) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let (tier, artifact) = published(remote.path(), local.path())?;
+  let held = object_dir(remote.path(), &artifact.key());
+
+  // What a newer build might leave on a shared drive: its own format, and a file this build knows nothing of.
+  let mut newer = artifact.manifest.clone();
+  newer.format = 2;
+  newer.write(&held)?;
+  fs::write(held.join("newer.bin"), b"kept")?;
+
+  assert_eq!(tier.manifest(&artifact.key())?.map(|manifest| manifest.format), Some(2));
+
+  tier.publish(&artifact.manifest, &artifact.dir)?;
+
+  assert_eq!(
+    fs::read(held.join("newer.bin"))?,
+    b"kept",
+    "the newer build's copy is left alone"
+  );
+  assert_eq!(Manifest::read(&held)?.format, 2);
+  assert_eq!(
+    fs::read_dir(remote.path().join("tmp"))?.count(),
+    0,
+    "nothing was uploaded"
+  );
+
+  Ok(())
+}
+
 /// A tier holding one artifact published through a store, with that store's artifact.
 fn published(remote: &Path, local: &Path) -> Result<(DirTier, the_store::Artifact), Box<dyn std::error::Error>> {
   let tier = DirTier::open(remote)?;
   let store = Store::open(local)?.with_remote(tier.clone());
-  let (artifact, _) = store.get_or_create(&recipe("tier.one")?, Determinism::Exact, write_one)?;
+  let (artifact, _) = store.get_or_create(&named("tier.one")?, Determinism::Exact, write_one)?;
 
   Ok((tier, artifact))
-}
-
-/// Where a [`DirTier`] rooted at `remote` keeps `key`.
-fn remote_dir(remote: &Path, key: &Key) -> std::path::PathBuf {
-  remote.join("objects").join(key.shard()).join(key.to_hex())
 }
 
 #[test]
 fn an_empty_tier_has_nothing_and_fetches_nothing() -> TestResult {
   let remote = tempfile::tempdir()?;
   let tier = DirTier::open(remote.path())?;
-  let key = recipe("tier.absent")?.key();
+  let key = named("tier.absent")?.key();
 
   assert!(!tier.has(&key)?);
   assert!(tier.manifest(&key)?.is_none());
@@ -234,7 +257,7 @@ fn a_fetch_copies_every_file_and_the_manifest() -> TestResult {
 fn publishing_twice_leaves_the_first_copy_alone() -> TestResult {
   let (remote, local) = (tempfile::tempdir()?, tempfile::tempdir()?);
   let (tier, artifact) = published(remote.path(), local.path())?;
-  let held = remote_dir(remote.path(), &artifact.key()).join("a.bin");
+  let held = object_dir(remote.path(), &artifact.key()).join("a.bin");
   // A marker the second publish would overwrite if it copied again.
   fs::write(&held, b"marker")?;
   tier.publish(&artifact.manifest, &artifact.dir)?;
@@ -254,7 +277,7 @@ fn publishing_twice_leaves_the_first_copy_alone() -> TestResult {
 fn publishing_replaces_a_partial_copy_or_one_for_another_key() -> TestResult {
   let (remote, local) = (tempfile::tempdir()?, tempfile::tempdir()?);
   let (tier, artifact) = published(remote.path(), local.path())?;
-  let target = remote_dir(remote.path(), &artifact.key());
+  let target = object_dir(remote.path(), &artifact.key());
 
   // An interrupted upload: files but no manifest.
   fs::remove_file(target.join("manifest.json"))?;
@@ -265,7 +288,7 @@ fn publishing_replaces_a_partial_copy_or_one_for_another_key() -> TestResult {
 
   // A manifest that describes another artifact where this one belongs.
   let other = Store::open(local.path())?
-    .get_or_create(&recipe("tier.other")?, Determinism::Exact, write_one)?
+    .get_or_create(&named("tier.other")?, Determinism::Exact, write_one)?
     .0;
 
   fs::copy(other.dir.join("manifest.json"), target.join("manifest.json"))?;
@@ -289,7 +312,7 @@ fn a_remote_manifest_naming_a_path_outside_its_artifact_copies_nothing() -> Test
   // The recipe still hashes to the key, so only the path check stands between this manifest and the local disk.
   let mut hostile = artifact.manifest.clone();
   hostile.files[0].path = "../../escaped.bin".into();
-  hostile.write(&remote_dir(remote.path(), &artifact.key()))?;
+  hostile.write(&object_dir(remote.path(), &artifact.key()))?;
 
   let dest = tempfile::tempdir()?;
   let staging = dest.path().join("staging");
@@ -313,10 +336,10 @@ fn a_fetch_of_a_remote_manifest_for_another_key_copies_nothing() -> TestResult {
 
   // Another artifact's manifest (same file list, valid paths) where this key's belongs.
   let other = Store::open(local.path())?
-    .get_or_create(&recipe("tier.impostor")?, Determinism::Exact, write_one)?
+    .get_or_create(&named("tier.impostor")?, Determinism::Exact, write_one)?
     .0;
 
-  other.manifest.write(&remote_dir(remote.path(), &artifact.key()))?;
+  other.manifest.write(&object_dir(remote.path(), &artifact.key()))?;
 
   let dest = tempfile::tempdir()?;
 

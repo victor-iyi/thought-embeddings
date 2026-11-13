@@ -1,35 +1,69 @@
 //! Store errors: one enum, [`StoreError`], for everything the store can report.
 //!
 //! Every variant that concerns a file carries its path, so a message says where the problem is, not only what it was.
-//!
-//! ```
-//! use the_store::{Store, StoreError};
-//!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let root = tempfile::tempdir()?;
-//! let store = Store::open(root.path())?;
-//! match store.unpin("never-made") {
-//!   Err(StoreError::PinNotFound(name)) => assert_eq!(name, "never-made"),
-//!   other => panic!("expected PinNotFound, got {other:?}"),
-//! }
-//! # Ok(())
-//! # }
-//! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::key::Key;
+use crate::manifest::FORMAT;
 
 /// A boxed error returned by a producer closure: any error type converts into it with `?`.
 ///
 /// A producer that returns a [`StoreError`] inside it keeps its identity: [`StoreError::Cancelled`] comes back as
 /// itself, anything else is wrapped in [`StoreError::Producer`].
+///
+/// # Examples
+///
+/// ```
+/// use the_store::{BoxError, Determinism, Producer, Recipe, Store, StoreError};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let root = tempfile::tempdir()?;
+/// let store = Store::open(root.path())?;
+/// let recipe = Recipe::new("demo.fails", Producer::built_in("doc-example", "1"));
+///
+/// // An I/O error, a parse error, a plain message: `?` and `.into()` turn each into a `BoxError`.
+/// let produce = |_dir: &std::path::Path| -> Result<(), BoxError> {
+///   let rows: u32 = "not a number".parse()?;
+///   Err(format!("unreachable: {rows}").into())
+/// };
+///
+/// match store.get_or_create(&recipe, Determinism::Exact, produce) {
+///   Err(StoreError::Producer { key, source }) => {
+///     assert_eq!(key, recipe.key());
+///     assert_eq!(source.to_string(), "invalid digit found in string");
+///   }
+///   other => panic!("expected the producer's error, got {other:?}"),
+/// }
+/// # Ok(())
+/// # }
+/// ```
 pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
 /// Everything that can go wrong in the store.
 ///
-/// The [`Display`](std::fmt::Display) form of each variant is a complete sentence fit for a user; [`std::error::Error::source`]
-/// gives the underlying error where there is one.
+/// The [`Display`](std::fmt::Display) form of each variant is a complete sentence fit for a user;
+/// [`std::error::Error::source`] gives the underlying error where there is one. Every variant that concerns a file
+/// carries its path.
+///
+/// # Examples
+///
+/// Match on the variant to decide what to do; print the error to say what happened:
+///
+/// ```
+/// use the_store::{Store, StoreError};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let root = tempfile::tempdir()?;
+/// let store = Store::open(root.path())?;
+///
+/// match store.unpin("never-made") {
+///   Err(error @ StoreError::PinNotFound(_)) => assert_eq!(error.to_string(), r#"no pin named "never-made""#),
+///   other => panic!("expected PinNotFound, got {other:?}"),
+/// }
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
   /// A filesystem operation failed.
@@ -64,6 +98,16 @@ pub enum StoreError {
     key: Key,
     /// The file that failed verification, relative to the artifact.
     path: String,
+  },
+  /// A manifest was written in a format this build does not read (by a newer build, say). Not corruption: the
+  /// artifact stays where it is, and the store does not serve it. A forced
+  /// [`Store::verify`](crate::Store::verify) moves it aside.
+  #[error("artifact {key} has a manifest in format {found}, and this build reads format {FORMAT}")]
+  ManifestFormat {
+    /// The artifact.
+    key: Key,
+    /// The format its manifest records.
+    found: u32,
   },
   /// The producer closure failed; nothing was published.
   #[error("producer for {key} failed: {source}")]
@@ -107,7 +151,8 @@ pub enum StoreError {
   /// No store root was given, `THE_STORE` is unset, and no thought-embeddings workspace encloses the current
   /// directory, the executable or the registered anchor.
   #[error(
-    "no store root given: run inside a thought-embeddings workspace (its res/store is the default), name a root, or set THE_STORE"
+    "no store root given: run inside a thought-embeddings workspace (its res/store is the default), name a root, or \
+     set THE_STORE"
   )]
   NoDefaultRoot,
   /// `THE_STORE` held a relative path, which would name a different store in every directory.
@@ -145,24 +190,22 @@ pub enum StoreError {
   SourceChanged(PathBuf),
 }
 
-/// Attaches a path to an I/O error, for `map_err`.
-///
-/// # Arguments
-///
-/// * `path` - the file or directory the failed operation touched; moved into the error.
-pub(crate) fn io(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> StoreError {
-  let path = path.into();
-  move |source| StoreError::Io { path, source }
+// `map_err` builds its argument on every call, also when nothing failed, and these two sit on every read and write
+// the store makes. So the path is only borrowed here, and copied into an owned one when there is an error to carry it.
+/// Attaches the path a failed operation touched to its I/O error, for `map_err`.
+pub(crate) fn io<P: AsRef<Path>>(path: P) -> impl FnOnce(std::io::Error) -> StoreError {
+  move |source| StoreError::Io {
+    path: path.as_ref().to_path_buf(),
+    source,
+  }
 }
 
-/// Attaches a path to a JSON error, for `map_err`.
-///
-/// # Arguments
-///
-/// * `path` - the JSON file being read or written; moved into the error.
-pub(crate) fn json(path: impl Into<PathBuf>) -> impl FnOnce(serde_json::Error) -> StoreError {
-  let path = path.into();
-  move |source| StoreError::Json { path, source }
+/// Attaches the path of the JSON file being read or written to a JSON error, for `map_err`.
+pub(crate) fn json<P: AsRef<Path>>(path: P) -> impl FnOnce(serde_json::Error) -> StoreError {
+  move |source| StoreError::Json {
+    path: path.as_ref().to_path_buf(),
+    source,
+  }
 }
 
 #[cfg(test)]
@@ -184,6 +227,35 @@ mod tests {
     assert!(error.source().is_some());
   }
 
+  /// A path that counts how often it is looked at.
+  struct Watched<'a>(&'a std::cell::Cell<usize>);
+
+  impl AsRef<Path> for Watched<'_> {
+    fn as_ref(&self) -> &Path {
+      self.0.set(self.0.get() + 1);
+
+      Path::new("/watched")
+    }
+  }
+
+  #[test]
+  fn the_path_is_not_touched_until_there_is_an_error_to_carry_it() {
+    let looks = std::cell::Cell::new(0);
+
+    let fine: Result<u8, StoreError> = Ok::<u8, std::io::Error>(1).map_err(io(Watched(&looks)));
+    assert!(fine.is_ok());
+
+    let parsed: Result<u8, StoreError> = serde_json::from_str::<u8>("1").map_err(json(Watched(&looks)));
+    assert!(parsed.is_ok());
+
+    assert_eq!(looks.get(), 0, "success costs no path");
+
+    let failed: Result<u8, StoreError> = Err(std::io::Error::other("no")).map_err(io(Watched(&looks)));
+
+    assert!(matches!(failed, Err(StoreError::Io { path, .. }) if path == Path::new("/watched")));
+    assert_eq!(looks.get(), 1, "an error copies it once");
+  }
+
   #[test]
   fn a_store_error_crosses_threads_and_boxes_into_a_producer_error() {
     fn send_sync<T: Send + Sync + 'static>() {}
@@ -192,5 +264,29 @@ mod tests {
     let boxed: BoxError = StoreError::Cancelled.into();
     assert_eq!(boxed.to_string(), "cancelled");
     assert!(boxed.downcast::<StoreError>().is_ok());
+  }
+
+  #[test]
+  fn another_manifest_format_is_named_beside_the_one_this_build_reads() {
+    let key = Key::from_bytes([0xab; 32]);
+    let error = StoreError::ManifestFormat { key, found: 2 };
+
+    assert_eq!(
+      error.to_string(),
+      format!("artifact {key} has a manifest in format 2, and this build reads format {FORMAT}")
+    );
+
+    assert!(error.to_string().ends_with("reads format 1"), "{error}");
+  }
+
+  #[test]
+  fn a_message_wrapped_in_the_source_reads_as_one_sentence() {
+    assert_eq!(
+      StoreError::NoDefaultRoot.to_string(),
+      concat!(
+        "no store root given: run inside a thought-embeddings workspace (its res/store is the default), ",
+        "name a root, or set THE_STORE"
+      )
+    );
   }
 }

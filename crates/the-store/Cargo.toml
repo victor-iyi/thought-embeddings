@@ -23,8 +23,9 @@ blake3.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-# The maintenance tests crowd a pool with callers of one key.
-rayon.workspace = true
+# Random splits of a body across writes, for the hashing writers.
+proptest.workspace = true
+# Scratch directories for tests, doctests and examples. (They reach rayon through the crate's own dependency on it.)
 tempfile.workspace = true
 toml.workspace = true
 

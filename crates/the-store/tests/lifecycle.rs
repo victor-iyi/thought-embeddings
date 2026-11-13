@@ -1,23 +1,16 @@
-//! Producer lifecycle around the store: prehashed entries, cancellation, staging sweeps, group hashes, fingerprints.
+//! Producer lifecycle around the store: prehashed entries, cancellation, staging sweeps, group hashes, and what a
+//! producer may not publish.
+
+mod common;
 
 use std::fs;
 use std::sync::mpsc;
 
+use common::{TestResult, age, recipe, tmp_entries, writes};
 use serde_json::json;
 use the_store::{
-  BoxError, Cancel, Determinism, DirTier, FileEntry, GcOptions, Key, NpyWriter, Outcome, Recipe, Store, StoreError,
-  Verification, producer,
+  BoxError, Cancel, Determinism, FileEntry, Key, NpyWriter, Outcome, Recipe, Store, StoreError, Verification, producer,
 };
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn recipe(kind: &str, params: &serde_json::Value) -> Result<Recipe, StoreError> {
-  Recipe::new(kind, producer!("test/lifecycle", 1)).params(params)
-}
-
-fn tmp_entries(store: &Store) -> Result<usize, std::io::Error> {
-  Ok(fs::read_dir(store.root().join("tmp"))?.count())
-}
 
 #[test]
 fn prehashed_entries_are_trusted_by_size_and_the_rest_are_hashed() -> TestResult {
@@ -35,7 +28,9 @@ fn prehashed_entries_are_trusted_by_size_and_the_rest_are_hashed() -> TestResult
   assert_eq!(outcome, Outcome::Created);
 
   let paths: Vec<&str> = artifact.manifest.files.iter().map(|f| f.path.as_str()).collect();
+
   assert_eq!(paths, ["report.json", "samples/x.npy"]);
+
   // A full re-hash agrees with every entry, the supplied one included.
   assert_eq!(store.verify(&r.key(), true)?, Verification::Hashed);
 
@@ -132,25 +127,23 @@ fn a_cancelled_producer_leaves_no_staging_and_no_lock() -> TestResult {
   Ok(())
 }
 
-/// Sets a file's or directory's modification time `hours` into the past.
-fn age(path: &std::path::Path, hours: u64) -> Result<(), std::io::Error> {
-  let when = std::time::SystemTime::now() - std::time::Duration::from_hours(hours);
-  fs::File::open(path)?.set_modified(when)
-}
-
 #[test]
 fn sweep_removes_abandoned_staging_at_once_but_unnamed_entries_only_once_old() -> TestResult {
   let root = tempfile::tempdir()?;
   let store = Store::open(root.path())?;
   let tmp = store.root().join("tmp");
-  fs::create_dir_all(tmp.join("0123456789abcdef-1-2-3/nested"))?;
+
+  // Left behind: a key-named staging directory, and two entries named after no key that are two days old.
   fs::create_dir_all(tmp.join(format!("{}-1-2-3", Key::from_bytes([9; 32]))))?;
+  fs::create_dir_all(tmp.join("0123456789abcdef-1-2-3/nested"))?;
   fs::write(tmp.join("stray.partial"), b"x")?;
-  // Some other tool's live scratch directory (a `tempdir_in`), fresh: never the sweep's to remove.
-  fs::create_dir_all(tmp.join(".tmpAbC123"))?;
   age(&tmp.join("0123456789abcdef-1-2-3"), 48)?;
   age(&tmp.join("stray.partial"), 48)?;
 
+  // Some other tool's live scratch directory (a `tempdir_in`), fresh: never the sweep's to remove.
+  fs::create_dir_all(tmp.join(".tmpAbC123"))?;
+
+  // And a producer that is still running, held until the sweep has passed.
   let (started_tx, started_rx) = mpsc::channel();
   let (release_tx, release_rx) = mpsc::channel::<()>();
   let r = recipe("live", &json!({}))?;
@@ -171,6 +164,7 @@ fn sweep_removes_abandoned_staging_at_once_but_unnamed_entries_only_once_old() -
   };
 
   started_rx.recv()?;
+
   assert_eq!(tmp_entries(&store)?, 5);
 
   assert_eq!(
@@ -190,6 +184,7 @@ fn sweep_removes_abandoned_staging_at_once_but_unnamed_entries_only_once_old() -
   release_tx.send(())?;
 
   let (_, outcome) = live.join().map_err(|_| "producer thread panicked")??;
+
   assert_eq!(outcome, Outcome::Created);
   assert_eq!(store.sweep_staging()?, 0);
 
@@ -236,64 +231,15 @@ fn a_group_hash_follows_the_group_bytes_and_nothing_else() -> TestResult {
 }
 
 #[test]
-fn a_fingerprint_is_cached_until_the_file_changes() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let sources = tempfile::tempdir()?;
-  let remote = tempfile::tempdir()?;
-  let store = Store::open(root.path())?.with_remote(DirTier::open(remote.path())?);
-  let file = sources.path().join("subject.mat");
-  fs::write(&file, b"first version")?;
-
-  let first = store.fingerprint(&file)?;
-  assert_eq!(first, Key::from(blake3::hash(b"first version")));
-
-  // Plant a different hash in the cache: getting it back proves the second call did not read the file.
-  let cache = fs::read_dir(store.root().join("sources"))?
-    .next()
-    .ok_or("no cache entry")??
-    .path();
-
-  let planted = fs::read_to_string(&cache)?.replace(&first.to_hex(), &Key::from_bytes([5; 32]).to_hex());
-  fs::write(&cache, planted)?;
-
-  assert_eq!(store.fingerprint(&file)?, Key::from_bytes([5; 32]));
-
-  fs::write(&file, b"second version")?;
-  assert_eq!(store.fingerprint(&file)?, Key::from(blake3::hash(b"second version")));
-
-  // A same-size rewrite with the modification time put back still shows, through the change time.
-  let modified = fs::metadata(&file)?.modified()?;
-  fs::write(&file, b"second versioN")?;
-  fs::File::options().write(true).open(&file)?.set_modified(modified)?;
-
-  assert_eq!(fs::metadata(&file)?.modified()?, modified);
-  assert_eq!(store.fingerprint(&file)?, Key::from(blake3::hash(b"second versioN")));
-  // Local only: not an artifact, never pushed, never collected.
-  assert_eq!(store.status()?.artifacts, 0);
-  assert_eq!(store.push()?, 0);
-
-  store.gc(the_store::GcOptions {
-    apply: true,
-    ..the_store::GcOptions::default()
-  })?;
-
-  assert_eq!(fs::read_dir(store.root().join("sources"))?.count(), 1);
-
-  Ok(())
-}
-
-#[test]
 fn a_recipe_with_full_precision_float_params_publishes_and_reads_back() -> TestResult {
   let root = tempfile::tempdir()?;
   let store = Store::open(root.path())?;
+
   // Without serde_json's correctly rounded parser this value parses back one bit off, and its manifest never
   // validates against its own key.
   let r = recipe("float", &json!({ "lr": 0.994_141_423_413_993_5_f64 }))?;
 
-  let (_, outcome) = store.get_or_create(&r, Determinism::Exact, |dir| -> Result<(), BoxError> {
-    fs::write(dir.join("a.txt"), "x")?;
-    Ok(())
-  })?;
+  let (_, outcome) = store.get_or_create(&r, Determinism::Exact, writes("x"))?;
 
   assert_eq!(outcome, Outcome::Created);
   assert!(store.get(&r.key())?.is_some());
@@ -319,14 +265,10 @@ fn os_metadata_files_neither_corrupt_an_artifact_nor_break_pins() -> TestResult 
   let root = tempfile::tempdir()?;
   let store = Store::open(root.path())?;
   let r = recipe("finder", &json!({}))?;
-
-  let (artifact, _) = store.get_or_create(&r, Determinism::Exact, |dir| -> Result<(), BoxError> {
-    fs::write(dir.join("a.txt"), "x")?;
-    Ok(())
-  })?;
+  let (artifact, _) = store.get_or_create(&r, Determinism::Exact, writes("x"))?;
 
   fs::write(artifact.dir.join(".DS_Store"), b"finder")?;
-  fs::write(artifact.dir.join("._a.txt"), b"resource fork")?;
+  fs::write(artifact.dir.join("._value.txt"), b"resource fork")?;
 
   assert!(store.get(&r.key())?.is_some(), "a Finder file is not corruption");
   assert_eq!(store.verify(&r.key(), true)?, Verification::Hashed);
@@ -360,11 +302,7 @@ fn a_pin_that_holds_no_key_stops_gc_rather_than_freeing_what_it_protected() -> T
   let store = Store::open(root.path())?;
   let r = recipe("pinned", &json!({}))?;
 
-  store.get_or_create(&r, Determinism::Exact, |dir| -> Result<(), BoxError> {
-    fs::write(dir.join("a.txt"), "x")?;
-    Ok(())
-  })?;
-
+  store.get_or_create(&r, Determinism::Exact, writes("x"))?;
   store.pin("keep", &r.key())?;
 
   assert_eq!(
@@ -415,8 +353,10 @@ fn a_torn_manifest_is_reported_by_scan_and_stops_gc() -> TestResult {
   fs::write(&manifest, &text[..50])?;
 
   let (manifests, unreadable) = store.scan()?;
+
   assert_eq!(manifests.iter().map(|m| m.key).collect::<Vec<_>>(), [made[1].key()]);
   assert_eq!(unreadable, [made[0].key()]);
+
   assert_eq!(store.status()?.artifacts, 1);
   assert_eq!(store.status()?.unreadable, 1);
   assert!(matches!(store.list(), Err(StoreError::Corrupt { .. })));
@@ -426,6 +366,7 @@ fn a_torn_manifest_is_reported_by_scan_and_stops_gc() -> TestResult {
     Err(StoreError::GcRefused(_))
   ));
 
+  // A verification quarantines it; then the store reads whole again.
   assert!(matches!(
     store.verify(&made[0].key(), true),
     Err(StoreError::Corrupt { .. })
@@ -481,179 +422,6 @@ fn an_artifacts_npy_file_maps_through_the_artifact() -> TestResult {
 
   assert_eq!(artifact.npy("x.npy")?.as_slice::<u32>()?, [1, 2, 3]);
   assert!(matches!(artifact.npy("../x.npy"), Err(StoreError::InvalidPath(_))));
-
-  Ok(())
-}
-
-#[test]
-fn a_source_read_once_is_fingerprinted_in_the_same_pass_whatever_the_reader_skips() -> TestResult {
-  use std::io::{Read, Seek, SeekFrom};
-
-  let root = tempfile::tempdir()?;
-  let sources = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  let file = sources.path().join("source.bin");
-  let bytes: Vec<u8> = (0..3_000_000_u32).map(|i| (i % 251) as u8).collect();
-  fs::write(&file, &bytes)?;
-
-  assert_eq!(store.cached_fingerprint(&file)?, None, "never hashed");
-
-  // Read a header, skip ahead, come back and read on: every byte is hashed once, in order, and the gap is filled.
-  let mut reader = store.open_source(&file)?;
-  assert_eq!(reader.len(), 3_000_000);
-
-  let mut header = [0_u8; 128];
-  reader.read_exact(&mut header)?;
-  reader.seek(SeekFrom::Start(2_000_000))?;
-
-  let mut tail = [0_u8; 4096];
-  reader.read_exact(&mut tail)?;
-  reader.seek(SeekFrom::Start(0))?;
-
-  let mut front = vec![0_u8; 1_500_000];
-  reader.read_exact(&mut front)?;
-
-  let key = reader.finish()?;
-
-  let expected = Key::from(blake3::hash(&bytes));
-  assert_eq!(key, expected);
-  assert_eq!(store.cached_fingerprint(&file)?, Some(expected), "the pass cached it");
-  assert_eq!(store.fingerprint(&file)?, expected);
-
-  // A file that changes while open is refused, never cached under a stale hash.
-  let reader = store.open_source(&file)?;
-  fs::write(&file, b"rewritten")?;
-
-  assert!(matches!(reader.finish(), Err(StoreError::SourceChanged(_))));
-
-  Ok(())
-}
-
-#[test]
-fn an_artifact_keyed_after_it_is_produced_is_published_once() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-
-  let produce = |content: &'static str| {
-    move |dir: &std::path::Path| -> Result<(Recipe, Vec<FileEntry>), BoxError> {
-      fs::write(dir.join("value.txt"), content)?;
-      Ok((recipe("late", &json!({ "content": content }))?, Vec::new()))
-    }
-  };
-
-  let (first, outcome) = store.create_keyed_after("late a", Determinism::Exact, produce("a"))?;
-  assert_eq!(outcome, Outcome::Created);
-  assert_eq!(first.key(), recipe("late", &json!({ "content": "a" }))?.key());
-  assert_eq!(fs::read_to_string(first.path("value.txt")?)?, "a");
-
-  // The same recipe again: the published copy wins and the new one is dropped, staging included.
-  let (again, outcome) = store.create_keyed_after("late a", Determinism::Exact, produce("a"))?;
-  assert_eq!((again.key(), outcome), (first.key(), Outcome::Raced));
-  assert_eq!(tmp_entries(&store)?, 0);
-
-  // A failing producer publishes nothing and leaves no staging.
-  let failed = store.create_keyed_after("late b", Determinism::Exact, |_| Err("no".into()));
-  assert!(matches!(failed, Err(StoreError::Producer { .. })));
-  assert_eq!(tmp_entries(&store)?, 0);
-  assert_eq!(store.status()?.artifacts, 1);
-
-  Ok(())
-}
-
-#[test]
-fn a_sweep_or_gc_while_a_keyed_after_producer_runs_leaves_its_staging_alone() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  // A clone stands in for a second build (or Python's `Store.sweep_staging`) sweeping the same root.
-  let sweeper = store.clone();
-
-  let (artifact, outcome) = store.create_keyed_after("swept while producing", Determinism::Exact, |dir| {
-    fs::write(dir.join("a.txt"), "first")?;
-    assert_eq!(sweeper.sweep_staging()?, 0, "a live producer's staging was swept");
-
-    let report = sweeper.gc(GcOptions {
-      apply: true,
-      staging_older_than: std::time::Duration::ZERO,
-      min_age: std::time::Duration::ZERO,
-    })?;
-
-    assert_eq!(
-      report.stale_staging, 0,
-      "a live producer's staging was counted as stale"
-    );
-
-    assert!(dir.is_dir());
-
-    fs::write(dir.join("b.txt"), "second")?;
-
-    Ok((recipe("keyed.swept", &json!({}))?, Vec::new()))
-  })?;
-
-  assert_eq!(outcome, Outcome::Created);
-
-  let files: Vec<&str> = artifact.manifest.files.iter().map(|file| file.path.as_str()).collect();
-  assert_eq!(files, ["a.txt", "b.txt"]);
-
-  assert_eq!(
-    tmp_entries(&store)?,
-    0,
-    "the provisional staging is gone once installed"
-  );
-
-  // With no producer left, the provisional key is free again and its leftovers are swept.
-  fs::create_dir(
-    store
-      .root()
-      .join("tmp")
-      .join(format!("{}-left", Key::from(blake3::hash(b"swept while producing")))),
-  )?;
-
-  assert_eq!(store.sweep_staging()?, 1);
-
-  Ok(())
-}
-
-#[test]
-fn keyed_after_producers_with_the_same_hint_run_side_by_side() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  let (to_b, from_a) = mpsc::channel::<()>();
-  let (to_a, from_b) = mpsc::channel::<()>();
-
-  // Each producer announces itself and waits for the other: if one blocked the other (an exclusive provisional
-  // lock), the wait would time out instead.
-  let run = |send: mpsc::Sender<()>, receive: mpsc::Receiver<()>| {
-    let store = store.clone();
-
-    move || {
-      store.create_keyed_after("same hint", Determinism::Exact, move |dir| {
-        send.send(())?;
-        receive.recv_timeout(std::time::Duration::from_secs(10))?;
-        fs::write(dir.join("v.txt"), "same")?;
-
-        Ok((recipe("keyed.parallel", &json!({}))?, Vec::new()))
-      })
-    }
-  };
-
-  let (a, b) = std::thread::scope(|scope| {
-    let a = scope.spawn(run(to_b, from_b));
-    let b = scope.spawn(run(to_a, from_a));
-
-    (a.join(), b.join())
-  });
-
-  let (a, b) = (
-    a.map_err(|_| "producer a panicked")??,
-    b.map_err(|_| "producer b panicked")??,
-  );
-
-  let mut outcomes = [a.1, b.1];
-  outcomes.sort_by_key(|outcome| *outcome != Outcome::Created);
-
-  assert_eq!(outcomes, [Outcome::Created, Outcome::Raced]);
-  assert_eq!(a.0.key(), b.0.key());
-  assert_eq!(tmp_entries(&store)?, 0);
 
   Ok(())
 }
