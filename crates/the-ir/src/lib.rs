@@ -10,7 +10,8 @@
 //! - **Events** (a sentence, a word, a fixation, a word onset, a cued trial), arranged as a tree by `parent`, each
 //!   naming the text it presents by [`ContentId`], so the same sentence read by twelve subjects, or in two datasets,
 //!   is one id: the cross-subject positive (subject invariance) is a join, not a guess.
-//! - **Extents** placing an event in a stream's samples; an event may have one per stream (EEG and gaze).
+//! - **Extents** placing an event in a stream's samples; an event may have extents in several streams (EEG and
+//!   gaze), and several in one stream, read end to end.
 //! - **Features** the source supplies per event (eye-tracking measures), NaN where absent.
 //! - A [`DatasetCard`] stating what the dataset is and what the source already did to it, and the [`Capability`]
 //!   list computed from the contents, which experiment recipes are checked against before anything runs.
@@ -21,45 +22,23 @@
 //!
 //! ```
 //! use the_ir::{
-//!   Channel, ChannelKind, ChannelStatus, Event, EventKind, Frame, Level, Montage, Provenance, Recording, RecordingId,
-//!   PositionsProvenance, RecordingWriter, SignalForm, StreamKind, Unit,
+//!   Channel, ChannelKind, Event, EventKind, Frame, Level, Montage, PositionsProvenance, Provenance, Recording,
+//!   RecordingId, RecordingWriter, SignalForm, StreamKind, Unit,
 //! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let dir = tempfile::tempdir()?;
-//! let id = RecordingId {
-//!   dataset: "demo".into(),
-//!   subject: "S01".into(),
-//!   session: None,
-//!   task: "reading".into(),
-//!   run: None,
-//!   aggregate: false,
-//! };
-//! let provenance = Provenance {
-//!   adapter: "doc".into(),
-//!   adapter_version: 1,
-//!   source: "demo".into(),
-//!   omissions: vec![],
-//!   notes: vec![],
-//! };
+//! let id = RecordingId::new("demo", "S01", "reading");
+//! let provenance = Provenance::new("the_data::demo", 1, "S01.mat");
 //! let mut writer = RecordingWriter::create(dir.path(), id, SignalForm::Continuous, provenance, vec![])?;
-//! let montage = Montage {
-//!   name: "two".into(),
-//!   frame: Some(Frame::HeadMetres),
-//!   provenance: Some(PositionsProvenance::Template),
-//!   positions_source: "made up".into(),
-//!   reference: Some("Cz".into()),
-//!   channels: ["Cz", "Pz"]
-//!     .map(|name| Channel {
-//!       name: name.into(),
-//!       kind: ChannelKind::Eeg,
-//!       unit: Unit::Microvolt,
-//!       position: Some([0.0, 0.0, 0.1]),
-//!       orientation: None,
-//!       status: ChannelStatus::Good,
-//!     })
-//!     .into(),
-//! };
+//!
+//! // Two electrodes with positions from the cap's template, in head coordinates.
+//! let channels = ["Cz", "Pz"]
+//!   .map(|name| Channel::new(name, ChannelKind::Eeg, Unit::Microvolt).at([0.0, 0.0, 0.1]))
+//!   .into();
+//! let montage =
+//!   Montage::new("two", channels).positioned(Frame::HeadMetres, PositionsProvenance::Template, "made up");
+//!
 //! let eeg = writer.add_stream("eeg", StreamKind::Neural, 500.0, "declared", montage)?;
 //! let span = writer.append_span(eeg, &[0.0; 2 * 100], None)?;
 //! let text = writer.text(Level::Sentence, "The cat sat.")?;
@@ -75,23 +54,29 @@
 //! ```
 
 mod card;
+mod coded;
 mod dataset;
 mod error;
+mod json;
 pub mod layout;
 pub mod montage;
 mod recording;
+mod tables;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod text;
 
 pub use card::{Access, DatasetCard, Modality, Paradigm};
 pub use dataset::{
-  Capability, Dataset, DatasetBuilder, DatasetIndex, RecordingEntry, Requirement, StreamSummary, dataset_pin,
+  Capability, Dataset, DatasetBuilder, DatasetIndex, RecordingEntry, RecordingScan, Requirement, StreamSummary,
+  dataset_pin,
 };
 pub use error::IrError;
 pub use layout::{EventKind, IR_VERSION, Role, SignalForm, StreamKind, Timing};
 pub use montage::{Channel, ChannelKind, ChannelStatus, Frame, Montage, PositionsProvenance, Unit};
 pub use recording::{
   Event, EventId, FeatureSpec, Omission, PartId, Provenance, Recording, RecordingCounts, RecordingId, RecordingMeta,
-  RecordingWriter, SpanId, Stream, StreamId, StreamMeta,
+  RecordingWriter, SpanId, SpanWriter, Stream, StreamId, StreamMeta,
 };
 pub use text::{ContentId, Level, TextTable, normalize};
 

@@ -1,183 +1,47 @@
-//! Fixtures shared by the integration tests: a small reading recording, montages, a card, and table forgery.
+//! What the integration tests share beyond the crate's own fixtures (`the_ir::testing`).
+//!
+//! A writer without features, a file of samples to adopt, table forgery, the files of an artifact against their
+//! entries, and the reason a refusal gives.
 
-#![allow(dead_code, reason = "each test binary uses a subset of these fixtures")]
-#![allow(
-  clippy::cast_precision_loss,
-  clippy::cast_possible_truncation,
-  reason = "sample values here are small counters (below 2^16), exact in f32, and row counts fit any pointer width"
-)]
+// Each test binary compiles this module on its own and uses only some of it. An `expect` would fail in a binary that
+// uses every helper, so the lint is allowed here.
+#![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use the_ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, Event, EventKind, FeatureSpec, Frame, Level, Modality,
-  Montage, Paradigm, PositionsProvenance, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind, Unit,
-};
-use the_store::{NpyDtype, NpyWriter};
+use the_ir::testing::{id, provenance};
+use the_ir::{IrError, RecordingWriter, SignalForm};
+use the_store::{FileEntry, Key, NpyDtype, NpyWriter};
 
 /// The result type of tests that use `?`.
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// The identity of a `demo` recording of `subject` doing `task`.
-pub fn id(subject: &str, task: &str) -> RecordingId {
-  RecordingId {
-    dataset: "demo".to_owned(),
-    subject: subject.to_owned(),
-    session: None,
-    task: task.to_owned(),
-    run: None,
-    aggregate: false,
-  }
+/// A writer in `dir` for subject `S1` doing task `T`: a continuous recording with no feature and no stream yet.
+pub fn plain_writer(dir: &Path) -> Result<RecordingWriter, IrError> {
+  RecordingWriter::create(dir, id("S1", "T"), SignalForm::Continuous, provenance(), vec![])
 }
 
-/// A provenance with one counted (empty) omission.
-pub fn provenance() -> Provenance {
-  Provenance {
-    adapter: "test".to_owned(),
-    adapter_version: 1,
-    source: "memory".to_owned(),
-    omissions: vec![the_ir::Omission {
-      count: 0,
-      what: "nothing".to_owned(),
-    }],
-    notes: vec![],
-  }
+/// Creates the folder `name` under `root` and returns its path.
+pub fn folder(root: &Path, name: &str) -> std::io::Result<PathBuf> {
+  let path = root.join(name);
+  std::fs::create_dir_all(&path)?;
+
+  Ok(path)
 }
 
-/// An EEG montage of `channels` channels, with template positions when `positions` is set.
-pub fn eeg(channels: usize, positions: bool) -> Montage {
-  Montage {
-    name: "test cap".to_owned(),
-    frame: positions.then_some(Frame::HeadMetres),
-    provenance: positions.then_some(PositionsProvenance::Template),
-    positions_source: "test".to_owned(),
-    reference: Some("Cz".to_owned()),
-    channels: (0..channels)
-      .map(|c| Channel {
-        name: format!("E{c}"),
-        kind: ChannelKind::Eeg,
-        unit: Unit::Microvolt,
-        position: positions.then_some([0.0, 0.0, 0.09]),
-        orientation: None,
-        status: ChannelStatus::Good,
-      })
-      .collect(),
-  }
-}
+/// Writes `part.npy` into `dir`: `rows` rows of two f32 channels, every sample `value`.
+///
+/// Returns the file's path and its entry, as a published artifact would hand them to
+/// [`RecordingWriter::adopt_part`].
+pub fn source_part(dir: &Path, rows: usize, value: f32) -> Result<(PathBuf, FileEntry), Box<dyn std::error::Error>> {
+  let entry = NpyWriter::write_array(dir, "part.npy", &[rows as u64, 2], &vec![value; 2 * rows])?;
 
-/// A two-channel gaze montage without positions.
-pub fn gaze() -> Montage {
-  Montage {
-    name: "eye".to_owned(),
-    frame: None,
-    provenance: None,
-    positions_source: "none".to_owned(),
-    reference: None,
-    channels: [("x", ChannelKind::GazeX), ("y", ChannelKind::GazeY)]
-      .map(|(name, kind)| Channel {
-        name: name.to_owned(),
-        kind,
-        unit: Unit::Pixel,
-        position: None,
-        orientation: None,
-        status: ChannelStatus::Good,
-      })
-      .into(),
-  }
-}
-
-/// The card of the `demo` dataset.
-pub fn card() -> DatasetCard {
-  DatasetCard {
-    id: "demo".to_owned(),
-    name: "Demo".to_owned(),
-    version: "1".to_owned(),
-    modality: Modality::Eeg,
-    paradigm: Paradigm::NaturalReading,
-    languages: vec!["en".to_owned()],
-    citation: "none".to_owned(),
-    doi: None,
-    license: "CC0".to_owned(),
-    access: Access::Open,
-    url: "https://example.org".to_owned(),
-    preprocessing: vec![],
-    adapter: "test".to_owned(),
-    adapter_version: 1,
-  }
-}
-
-/// Total reading time, a word-level feature.
-pub fn trt() -> FeatureSpec {
-  FeatureSpec {
-    name: "TRT".to_owned(),
-    event: EventKind::Word,
-    unit: "ms".to_owned(),
-    description: "total reading time".to_owned(),
-  }
-}
-
-/// A reading recording: one sentence of two words, the second fixated twice, EEG (3 channels) and gaze.
-pub fn reading(dir: &Path, subject: &str, sentence: &str, positions: bool) -> Result<(), Box<dyn std::error::Error>> {
-  let mut writer = RecordingWriter::create(
-    dir,
-    id(subject, "NR"),
-    SignalForm::Continuous,
-    provenance(),
-    vec![trt()],
-  )?;
-
-  let eeg = writer.add_stream("eeg", StreamKind::Neural, 500.0, "declared", eeg(3, positions))?;
-  let gaze = writer.add_stream("gaze", StreamKind::Gaze, 500.0, "declared", gaze())?;
-  let samples: Vec<f32> = (0..3 * 10).map(|v| v as f32).collect();
-  let eeg_span = writer.append_span(eeg, &samples, None)?;
-  let gaze_span = writer.append_span(gaze, &[1.0; 2 * 10], Some(5_000))?;
-
-  let text = writer.text(Level::Sentence, sentence)?;
-  let words: Vec<&str> = sentence.split_whitespace().collect();
-
-  let root = writer.add_event(Event {
-    text: Some(text),
-    ..Event::new(EventKind::Sentence)
-  })?;
-
-  writer.add_extent(root, eeg, eeg_span, 0, 10)?;
-
-  for (index, word) in words.iter().enumerate() {
-    let word_id = writer.text(Level::Word, word)?;
-
-    let word_event = writer.add_event(Event {
-      parent: Some(root),
-      text: Some(text),
-      word_index: Some(u32::try_from(index)?),
-      word: Some(word_id),
-      ..Event::new(EventKind::Word)
-    })?;
-
-    writer.set_feature(word_event, 0, 100.0 * (index as f32 + 1.0))?;
-
-    if index == 1 {
-      for ordinal in 0..2 {
-        let fixation = writer.add_event(Event {
-          parent: Some(word_event),
-          text: Some(text),
-          word_index: Some(1),
-          word: Some(word_id),
-          ordinal,
-          ..Event::new(EventKind::Fixation)
-        })?;
-
-        writer.add_extent(fixation, eeg, eeg_span, 2 + u64::from(ordinal) * 4, 3)?;
-        writer.add_extent(fixation, gaze, gaze_span, 2, 3)?;
-      }
-    }
-  }
-
-  writer.finish()?;
-
-  Ok(())
+  Ok((dir.join("part.npy"), entry))
 }
 
 /// Replaces table `name` of the artifact in `dir` with `data` of `shape`, as a tampering hand would.
+///
+/// Whatever opened the artifact must be dropped first: a mapped file must not be rewritten.
 pub fn forge<T: NpyDtype>(dir: &Path, name: &str, shape: &[u64], data: &[T]) -> TestResult {
   let path = dir.join(name);
 
@@ -202,4 +66,63 @@ pub fn edit_json(dir: &Path, name: &str, from: &str, to: &str) -> TestResult {
   std::fs::write(&path, text.replace(from, to))?;
 
   Ok(())
+}
+
+/// Every file under `dir`, as a path relative to it with `/` between its parts, sorted.
+pub fn files_under(dir: &Path) -> std::io::Result<Vec<String>> {
+  let mut files = Vec::new();
+  let mut folders = vec![dir.to_path_buf()];
+
+  while let Some(folder) = folders.pop() {
+    for entry in std::fs::read_dir(&folder)? {
+      let path = entry?.path();
+
+      if path.is_dir() {
+        folders.push(path);
+      } else {
+        let relative = path.strip_prefix(dir).unwrap_or(&path);
+        files.push(relative.to_string_lossy().replace('\\', "/"));
+      }
+    }
+  }
+
+  files.sort_unstable();
+
+  Ok(files)
+}
+
+/// Checks that `entries` are exactly the files under `dir`, each with the size and hash of its file.
+///
+/// A writer that returns such entries leaves the store nothing to hash.
+///
+/// # Panics
+///
+/// When a file has no entry, an entry has no file, or a size or a hash differs.
+pub fn assert_entries_are_the_files(dir: &Path, entries: &[FileEntry]) -> TestResult {
+  let mut paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+  paths.sort_unstable();
+
+  assert_eq!(paths, files_under(dir)?, "one entry per file on disk");
+
+  for entry in entries {
+    let bytes = std::fs::read(dir.join(&entry.path))?;
+
+    assert_eq!(bytes.len() as u64, entry.bytes, "{}", entry.path);
+    assert_eq!(Key::from(blake3::hash(&bytes)), entry.blake3, "{}", entry.path);
+  }
+
+  Ok(())
+}
+
+/// The reason of an [`IrError::Invalid`].
+///
+/// # Panics
+///
+/// On success or any other error, so an assertion on the reason can never pass by accident: the `Debug` form of
+/// an opened recording contains words such as `span` and `counts`.
+pub fn invalid_reason<T: std::fmt::Debug>(result: Result<T, IrError>) -> String {
+  match result {
+    Err(IrError::Invalid { reason, .. }) => reason,
+    other => panic!("expected an invalid-IR error, got {other:?}"),
+  }
 }
