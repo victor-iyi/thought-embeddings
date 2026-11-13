@@ -1,16 +1,19 @@
 //! # the-data
 //!
-//! Everything dataset-specific, one submodule per dataset: each holds the adapter the `the-ingest` engine runs to
-//! fetch, parse and lower that dataset into THE-IR exactly once ([`zuco1`] for ZuCo 1.0, [`zuco2`] for ZuCo 2.0).
-//! What a family of datasets shares has a module of its own: [`zuco`] holds the L2 layout, digest, lowering and
-//! adapter both ZuCo corpora use, so each corpus's module keeps only its identity and its format reader. [`registry`]
-//! is every dataset the project knows, implemented or planned; [`adapter`] finds an implemented one by id, and
-//! [`DEFAULT`] is the one commands use when none is named.
+//! Everything dataset-specific lives here, one submodule per dataset. Each submodule holds an adapter: what the
+//! `the-ingest` engine runs to fetch, parse and lower that dataset into THE-IR, once.
+//!
+//! - [`zuco1`] is ZuCo 1.0 and [`zuco2`] is ZuCo 2.0. Each keeps only its identity and its format reader.
+//! - [`zuco`] is what the two share: the L2 layout, the digest, the lowering and the adapter itself.
+//! - [`registry`] lists every dataset the project knows, implemented or planned.
+//! - [`adapter`] finds an implemented dataset by id. [`DEFAULT`] is the one commands use when none is named.
 //!
 //! Views over THE-IR live in `the-view`, apart from the adapters, so a view's dependencies never re-key an adapter's
 //! artifacts.
 //!
 //! # Examples
+//!
+//! Find an adapter by its dataset id:
 //!
 //! ```
 //! use the_adapter::{Adapter, IngestError};
@@ -22,6 +25,8 @@
 //! ```
 
 pub mod registry;
+#[cfg(test)]
+mod support;
 pub mod zuco;
 pub mod zuco1;
 pub mod zuco2;
@@ -40,9 +45,7 @@ pub const DEFAULT: &str = zuco1::DATASET;
 
 /// The adapter of dataset `id`, for the `the-ingest` engine to run.
 ///
-/// # Arguments
-///
-/// * `id` - the dataset id, compared exactly, as [`registry`] and [`IMPLEMENTED`] list it (`zuco1`, `zuco2`).
+/// The id is compared exactly, as [`IMPLEMENTED`] lists it (`zuco1`, not `ZuCo`).
 ///
 /// # Errors
 ///

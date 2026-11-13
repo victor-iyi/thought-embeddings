@@ -3,55 +3,44 @@
 //! the same rig and lab as ZuCo 1.0. [`ZUCO2`] is its adapter.
 //!
 //! Its `results<SUBJECT>_<TASK>.mat` files hold the same `sentenceData` schema as ZuCo 1.0's, but as MAT v7.3 (HDF5)
-//! files and in double precision: [`write_l2`] reads them with [`the_adapter::mat73`] into the L2 layout of the ZuCo
-//! results-file family ([`crate::zuco`], with `f64` sample columns), whose digest, parity check against
-//! `tools/parity` and lowering into THE-IR are shared with ZuCo 1.0. The [`card`] says what ZuCo 2.0's own pipeline
-//! did, and [`montage()`] places its 105 channels.
+//! files and in double precision. [`write_l2`] reads them with [`the_adapter::mat73`] into the L2 layout of the ZuCo
+//! results-file family ([`crate::zuco`]), with `f64` sample columns. That family's digest, parity check against
+//! `tools/parity` and lowering into THE-IR are shared with ZuCo 1.0.
+//!
+//! The [`card`] says what ZuCo 2.0's own pipeline did, and [`montage()`] places its 105 channels.
 //!
 //! # Examples
 //!
 //! A one-sentence results file written with the MAT v7.3 test writer, parsed into L2 and read back:
 //!
 //! ```
-//! use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
-//! use the_adapter::mat73::testing::{WriteOptions, write_mat73};
 //! use the_adapter::samples::Precision;
-//! use the_data::{zuco, zuco2};
-//! use the_store::Cancel;
+//! use the_data::zuco::L2File;
+//! use the_data::zuco::testing::{one_sentence, results_file};
+//! use the_data::zuco2::ZUCO2;
 //!
-//! let sentences = Value::Struct(Struct {
-//!   dims: [1, 1].into(),
-//!   fields: vec!["content".to_owned(), "rawData".to_owned()],
-//!   values: vec![
-//!     Value::Char(Char::from_text("Hello there")),
-//!     Value::Numeric(Numeric::new([105, 2], Data::F64(vec![0.1; 210]))),
-//!   ],
-//! });
-//! let bytes = write_mat73(&[("sentenceData", &sentences)], WriteOptions::default())?;
 //! let work = tempfile::tempdir()?;
 //! let source = work.path().join("resultsYAB_NR.mat");
-//! let l2_dir = work.path().join("l2");
+//! std::fs::write(&source, results_file(&ZUCO2, &one_sentence("Hello there", 2))?)?;
 //!
-//! let (_entries, report) =
-//!   zuco2::write_l2(std::io::Cursor::new(bytes), true, &source, &l2_dir, &Cancel::new(), &mut |_| {})?;
+//! let report = ZUCO2.parse_file(&source, &work.path().join("l2"))?;
 //! assert_eq!((report.sentences, report.sentences_with_raw, report.samples.eeg_rows), (1, 1, 2));
-//! assert_eq!(zuco::L2File::open(&l2_dir)?.precision()?, Precision::Double);
+//! assert_eq!(L2File::open(work.path().join("l2"))?.precision(), Precision::Double);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use std::io::{Read, Seek};
 use std::path::Path;
 
-use the_adapter::mat::StructElement;
-use the_adapter::mat73::{Mat73File, StructArray};
+use the_adapter::mat73::Mat73File;
 use the_adapter::samples::Precision;
-use the_adapter::{IngestError, Source};
+use the_adapter::{IngestError, Job};
 use the_ir::{DatasetCard, Modality, Montage, Paradigm};
 use the_store::{Cancel, FileEntry};
 
 use crate::zuco::layout::VARIABLE;
-use crate::zuco::writer::{Sentences, no_sentence_data, only_sentence_data, write_sentences};
-use crate::zuco::{Corpus, FileReport, Producers, Task, montage as table};
+use crate::zuco::writer::{no_sentence_data, only_sentence_data, with_job, write_sentences};
+use crate::zuco::{Bytes, Corpus, FileReport, Producers, ReadOrder, Task, Written, montage as table};
 
 /// The dataset id every ZuCo 2.0 recording carries.
 pub const DATASET: &str = "zuco2";
@@ -204,116 +193,114 @@ pub fn card() -> DatasetCard {
   }
 }
 
-/// Parses one MAT v7.3 results file `source` (at `path`, for errors) into an L2 artifact in `dir`, its sample
-/// columns double; returns the streamed files' entries and the report.
+/// Parses one MAT v7.3 results file `source` into an L2 artifact in `dir`, with double sample columns. Returns the
+/// manifest entry of every file written, and the file's report.
 ///
-/// `cancel` is polled and `progress` told an estimate of the input consumed (the file's share of sentences read) once
-/// per sentence. A file holding any variable besides `sentenceData` is refused, since L2 would not keep it.
+/// This is the form for a source that is not a file on disk, or a caller that wants to cancel the parse or follow
+/// it. To parse a file by its path, [`Corpus::parse_file`] is shorter. The engine calls the corpus's
+/// [`read`](Corpus::read) with its own [`Job`]. A file holding any variable besides `sentenceData` is refused, since
+/// L2 would not keep it.
 ///
 /// # Arguments
 ///
-/// * `source` - the results file's bytes; HDF5 is read by address, so it is read out of order.
-/// * `in_order` - whether the reader must read the file front to back, as a source being fingerprinted while it is
-///   read needs ([`Source::is_hashing`]); out of order reads less.
-/// * `path` - where `source` came from, named by errors only; nothing is read from it.
-/// * `dir` - the directory to write the artifact into (a store producer's staging directory); created if missing.
-/// * `cancel` - polled once per sentence; the parse stops with [`IngestError::Cancelled`] once it fires.
-/// * `progress` - called once per sentence with the estimated input bytes consumed so far.
-///
-/// # Returns
-///
-/// The manifest entries of the files written while streaming and the file's [`FileReport`].
+/// * `source` - the results file's bytes. HDF5 is read by address, so they are read out of order.
+/// * `order` - [`ReadOrder::FileOrder`] for a source being fingerprinted while it is read
+///   ([`Source::is_hashing`](the_adapter::Source::is_hashing)), else [`ReadOrder::ByAddress`], which reads less.
+///   The artifact is the same either way.
+/// * `path` - where `source` came from. Only errors name it; nothing is read from it.
+/// * `dir` - the directory to write the artifact into; created if missing.
+/// * `cancel` - polled once per sentence. The parse stops with [`IngestError::Cancelled`] once it fires.
+/// * `progress` - called once per sentence written, in order, with an estimate of the input bytes consumed when that
+///   sentence was read: the file's share of the sentences read. It may be called from another thread than the
+///   caller's, never from two at once.
 ///
 /// # Errors
 ///
 /// [`IngestError::Mat73`] if the file cannot be read, [`IngestError::Unrecognised`] if it holds no `sentenceData` or
 /// another variable besides it, [`IngestError::Cancelled`] if `cancel` fires, and any error of
 /// [`L2Writer`](crate::zuco::L2Writer).
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco::ReadOrder;
+/// use the_data::zuco::testing::{one_sentence, results_file};
+/// use the_data::zuco2::{ZUCO2, write_l2};
+///
+/// let work = tempfile::tempdir()?;
+/// let source = std::io::Cursor::new(results_file(&ZUCO2, &one_sentence("Hello there", 2))?);
+/// let (cancel, path) = (the_store::Cancel::new(), "resultsYAB_NR.mat".as_ref());
+///
+/// let (_entries, report) = write_l2(source, ReadOrder::ByAddress, path, work.path(), &cancel, &mut |_| {})?;
+/// assert_eq!((report.sentences, report.samples.eeg_rows), (1, 2));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn write_l2(
-  source: impl Read + Seek,
-  in_order: bool,
+  mut source: impl Read + Seek + Send,
+  order: ReadOrder,
   path: &Path,
   dir: &Path,
   cancel: &Cancel,
-  progress: &mut dyn FnMut(u64),
+  progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
-  let mut file = Mat73File::open_with(source, in_order)?;
+  let written = with_job(cancel, progress, |job| read(&mut source, order, path, dir, job))?;
+
+  Ok((written.entries, written.report))
+}
+
+// HDF5 is read by address, so no position in the file says how far a parse has come: progress is the file's share
+// of the sentences read so far.
+/// [`ZUCO2`]'s format reader: parses the MAT v7.3 file `source` (from `path`) into an L2 artifact in `dir`, in file
+/// order or by address as `order` says, polling `job` and telling it the estimated input consumed once per sentence.
+fn read(
+  source: &mut dyn Bytes,
+  order: ReadOrder,
+  path: &Path,
+  dir: &Path,
+  job: &Job<'_>,
+) -> Result<Written, IngestError> {
+  let mut file = Mat73File::open_with(source, order == ReadOrder::FileOrder)?;
   let bytes = file.len();
-  only_sentence_data(path, file.list()?)?;
+  only_sentence_data(path, file.variables())?;
 
   let Some(array) = file.struct_array(VARIABLE)? else {
     return Err(no_sentence_data(path));
   };
 
   let dims = array.dims().clone();
-  let sentences = dims.numel().max(1) as u64;
+  let fields = array.fields().to_vec();
+  let per_sentence = bytes / (array.len().max(1) as u64);
 
-  let mut sentences = Elements {
-    array,
-    per_sentence: bytes / sentences,
-  };
+  let sentences = array.zip(1_u64..).map(|(element, read)| {
+    element
+      .map(|element| (element, per_sentence * read))
+      .map_err(IngestError::from)
+  });
 
-  write_sentences(&mut sentences, &dims, Precision::Double, dir, cancel, progress)
-}
-
-/// [`ZUCO2`]'s format reader: [`write_l2`] over the unit's source, in file order while the source is being hashed.
-fn read(
-  source: &mut Source,
-  dir: &Path,
-  cancel: &Cancel,
-  progress: &mut dyn FnMut(u64),
-) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
-  let path = source.path().to_path_buf();
-  let in_order = source.is_hashing();
-
-  write_l2(source, in_order, &path, dir, cancel, progress)
-}
-
-/// The root struct array of a MAT v7.3 results file, with the share of the file each sentence stands for.
-struct Elements<'a, R> {
-  /// The struct array.
-  array: StructArray<'a, R>,
-  /// The file's bytes over its sentences: HDF5 is read by address, so progress is estimated by sentences read.
-  per_sentence: u64,
-}
-
-impl<R: Read + Seek> Sentences for Elements<'_, R> {
-  fn fields(&self) -> &[String] {
-    self.array.fields()
-  }
-
-  fn next_sentence(&mut self) -> Result<Option<StructElement>, IngestError> {
-    Ok(self.array.next_element()?)
-  }
-
-  fn consumed(&self, read: usize) -> u64 {
-    self.per_sentence * read as u64
-  }
+  write_sentences(&fields, sentences, &dims, Precision::Double, dir, job)
 }
 
 #[cfg(test)]
 mod tests {
+  use the_adapter::mat::Value;
+  use the_adapter::mat::testing::{WriteOptions, write_mat};
+
   use super::*;
+  use crate::support::TestResult;
 
   #[test]
-  fn a_v5_results_file_is_refused_as_not_v73() {
-    use the_adapter::mat::testing::{WriteOptions, write_mat};
+  fn a_v5_results_file_is_refused_as_not_v73() -> TestResult {
+    let bytes = write_mat(&[(VARIABLE, &Value::Empty)], WriteOptions::default())?;
+    let work = tempfile::tempdir()?;
+    let dir = work.path().join("l2");
+    let (path, cancel) = (Path::new("x.mat"), Cancel::new());
 
-    let bytes = write_mat(&[(VARIABLE, &the_adapter::mat::Value::Empty)], WriteOptions::default()).unwrap_or_default();
-    let work = tempfile::tempdir().ok();
-    let dir = work.as_ref().map(|w| w.path().join("l2")).unwrap_or_default();
-
-    for in_order in [true, false] {
-      let error = write_l2(
-        std::io::Cursor::new(&bytes),
-        in_order,
-        Path::new("x.mat"),
-        &dir,
-        &Cancel::new(),
-        &mut |_| {},
-      );
+    for order in [ReadOrder::FileOrder, ReadOrder::ByAddress] {
+      let error = write_l2(std::io::Cursor::new(&bytes), order, path, &dir, &cancel, &mut |_| {});
 
       assert!(matches!(error, Err(IngestError::Mat73(_))), "{error:?}");
     }
+
+    Ok(())
   }
 }

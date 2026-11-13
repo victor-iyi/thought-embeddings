@@ -4,35 +4,35 @@
 //! Python layer then maps the checked tables with NumPy and never re-validates them. Records cross as plain `dict`s
 //! (see [`crate::convert::to_python`]) with each artifact's directory added as `root`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use the::ir::{ContentId, Dataset, IrError as Error, Level, Recording};
-use the::store::Store;
+use the::ir::{
+  Capability, ContentId, Dataset, DatasetIndex, IrError as Error, Level, Recording, RecordingEntry, Requirement,
+};
+use the::store::{Cancel, Key, Store};
 
+use crate::cancel::run_cancellable;
 use crate::convert::to_python;
-use crate::store::{PyStore, to_py};
+use crate::error::native_error;
+use crate::ingest::to_py_ingest;
+use crate::store::{PyStore, artifact_dirs, to_py};
 
-/// An error raised while reading THE-IR: a recording or dataset that breaks an invariant (a span out of order, an
-/// extent past its span, a text id that does not hash from its text), another IR version, or a pinned dataset whose
-/// recordings are gone from the store. Store failures raise `StoreError` instead.
-///
-/// Example:
-///     >>> try:
-///     ...     thought_embeddings.ir.open_recording(tempfile.mkdtemp())
-///     ... except thought_embeddings.ir.IrError as error:
-///     ...     print(type(error).__name__)
-///     IrError
-// A class rather than `create_exception!`, so it is recorded in the library and appears in the generated stub.
-#[pyclass(extends = PyException, module = "thought_embeddings.ir", frozen)]
-pub(crate) struct IrError {
-  /// The message `str(error)` returns.
-  message: String,
-}
+native_error! {
+  /// An error raised while reading THE-IR.
+  ///
+  /// Raised for a recording or dataset that breaks an invariant (a span out of order, an extent past its span, a
+  /// text id that does not hash from its text), for another IR version, and for a pinned dataset whose recordings
+  /// are gone from the store. Store failures raise `StoreError` instead.
+  ///
+  /// Example:
+  ///     >>> try:
+  ///     ...     thought_embeddings.ir.open_recording(tempfile.mkdtemp())
+  ///     ... except thought_embeddings.ir.IrError as error:
+  ///     ...     print(type(error).__name__)
+  ///     IrError
+  IrError in "thought_embeddings.ir";
 
-#[pymethods]
-impl IrError {
   /// Creates the error with its message, as Python code raising it would.
   ///
   /// Args:
@@ -41,25 +41,16 @@ impl IrError {
   /// Example:
   ///     >>> str(IrError('span out of order'))
   ///     'span out of order'
-  #[new]
-  fn new(message: String) -> Self {
-    Self { message }
-  }
+  new;
 
   /// The reader's message, unchanged.
   ///
   /// Returns:
   ///     The message the error was raised with.
-  fn __str__(&self) -> &str {
-    &self.message
-  }
+  str;
 }
 
 /// Maps an IR error to its Python exception: a store failure stays a `StoreError`, anything else is an `IrError`.
-///
-/// # Arguments
-///
-/// * `error` - The failure [`Recording::open`], [`Dataset::open`] or the ingest engine reported.
 pub(crate) fn to_py_ir(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
@@ -67,17 +58,14 @@ pub(crate) fn to_py_ir(error: Error) -> PyErr {
   }
 }
 
-/// A description serialised to a JSON object, with `dir` added as its `root`.
+/// A description serialised to a JSON object, with `dir`, the artifact directory it was read from, added as its `root`.
 ///
-/// # Arguments
-///
-/// * `description` - A recording's meta or a dataset's index, already serialised; it must be a JSON object.
-/// * `dir` - The artifact directory it was read from.
+/// `description` is a recording's meta or a dataset's index, already serialised; it must be a JSON object.
 ///
 /// # Errors
 ///
 /// A `StoreError` carrying the serialiser's message if serialising failed.
-fn with_root(description: serde_json::Result<serde_json::Value>, dir: &std::path::Path) -> PyResult<serde_json::Value> {
+fn with_root(description: serde_json::Result<serde_json::Value>, dir: &Path) -> PyResult<serde_json::Value> {
   let mut record = description.map_err(to_py)?;
   record["root"] = dir.to_string_lossy().into_owned().into();
 
@@ -103,8 +91,12 @@ fn with_root(description: serde_json::Result<serde_json::Value>, dir: &std::path
 #[pyfunction]
 #[pyo3(signature = (path) -> "dict[str, object]")]
 pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
-  let recording = py.detach(move || Recording::open(path)).map_err(to_py_ir)?;
-  let record = with_root(serde_json::to_value(recording.meta()), recording.dir())?;
+  // Serialising needs no interpreter either, so it stays in the released section with the open.
+  let record = py.detach(move || {
+    let recording = Recording::open(path).map_err(to_py_ir)?;
+
+    with_root(serde_json::to_value(recording.meta()), recording.dir())
+  })?;
 
   Ok(to_python(py, &record)?.unbind())
 }
@@ -128,15 +120,87 @@ pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny
 #[pyfunction]
 #[pyo3(signature = (path) -> "dict[str, object]")]
 pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
-  let dataset = py.detach(move || Dataset::open(path)).map_err(to_py_ir)?;
-  let record = with_root(serde_json::to_value(dataset.index()), dataset.dir())?;
+  let record = py.detach(move || {
+    let dataset = Dataset::open(path).map_err(to_py_ir)?;
+
+    with_root(serde_json::to_value(dataset.index()), dataset.dir())
+  })?;
 
   Ok(to_python(py, &record)?.unbind())
 }
 
+/// A dataset index as Python reads it: its key as `key`, its directory as `root`, and each recording's artifact
+/// directory as that entry's `root`.
+///
+/// Every recording is found and verified in the store, on every core unless the store has a remote tier (see
+/// [`artifact_dirs`]). It needs no interpreter, so it runs on a worker thread.
+///
+/// `index` is the index read from the artifact `key`, which the caller found at `dir`. Firing `cancel` stops the
+/// lookups early.
+///
+/// # Errors
+///
+/// - `IrError` if a recording is not in the store.
+/// - `StoreError` if the store cannot be read or the lookup was cancelled.
+pub(crate) fn dataset_record(
+  store: &Store,
+  key: Key,
+  index: &DatasetIndex,
+  dir: &Path,
+  cancel: &Cancel,
+) -> PyResult<serde_json::Value> {
+  tracing::debug!(
+    target: "the_py::ir",
+    dataset = %index.card.id,
+    recordings = index.recordings.len(),
+    "locating the dataset's recordings in the store"
+  );
+
+  let keys: Vec<Key> = index.recordings.iter().map(|entry| entry.key).collect();
+  let mut dirs = artifact_dirs(store, &keys, cancel).map_err(to_py)?.into_iter();
+
+  // `dirs` holds one answer per recording, in the index's order.
+  dataset_record_at(key, index, dir, |_| dirs.next().flatten())
+}
+
+/// A dataset index as [`dataset_record`] gives it, from directories the caller already holds.
+///
+/// `recording_dir` answers where one recording's artifact is, or `None` if it is not held. A build passes the
+/// directories it has just published to, so nothing is looked up in the store a second time.
+///
+/// # Errors
+///
+/// `IrError` naming the first recording `recording_dir` has no directory for.
+pub(crate) fn dataset_record_at(
+  key: Key,
+  index: &DatasetIndex,
+  dir: &Path,
+  mut recording_dir: impl FnMut(&RecordingEntry) -> Option<PathBuf>,
+) -> PyResult<serde_json::Value> {
+  let mut record = with_root(serde_json::to_value(index), dir)?;
+  record["key"] = key.to_hex().into();
+
+  if let Some(recordings) = record["recordings"].as_array_mut() {
+    for (entry, listed) in recordings.iter_mut().zip(&index.recordings) {
+      let root = recording_dir(listed).ok_or_else(|| {
+        to_py_ir(Error::invalid(
+          dir,
+          format!("recording {} is not in the store", listed.key),
+        ))
+      })?;
+
+      entry["root"] = root.to_string_lossy().into_owned().into();
+    }
+  }
+
+  Ok(record)
+}
+
 /// Reads the dataset index pinned as `dataset.<dataset>`, with each recording's artifact directory resolved.
 ///
-/// Recordings are located here and checked when opened (`Recording.open`), so each is checked once.
+/// Recordings are located here, on every core, and checked when opened (`Recording.open`), so each is checked once.
+/// The lookup runs on a worker thread while this call waits, so Ctrl-C stops it: on a copied store every artifact is
+/// hashed again on first use, which can take a while.
 ///
 /// Args:
 ///     store: The store holding the dataset.
@@ -148,8 +212,9 @@ pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>>
 ///
 /// Raises:
 ///     IrError: The pinned index is corrupt or of another IR version, or one of its recordings is gone from the store.
-///     IngestError: The dataset id has no adapter.
+///     IngestError: Nothing is pinned under the id and no adapter implements it (a mistyped id).
 ///     StoreError: The store cannot be read.
+///     KeyboardInterrupt: The lookup was interrupted.
 ///
 /// Example:
 ///     >>> index = dataset_index(store, 'zuco1')
@@ -158,42 +223,53 @@ pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>>
 #[pyfunction]
 #[pyo3(signature = (store, dataset) -> "dict[str, object] | None")]
 pub(crate) fn dataset_index(py: Python<'_>, store: &PyStore, dataset: &str) -> PyResult<Option<Py<PyAny>>> {
-  let store: &Store = &store.inner;
+  let store = store.inner.clone();
+  let dataset = dataset.to_owned();
+  let cancel = Cancel::new();
+  let watch = cancel.clone();
 
-  let opened = py.detach(|| -> Result<Option<_>, the::ingest::IngestError> {
-    the::data::adapter(dataset)?;
+  let record = run_cancellable(py, "dataset-index", &cancel, std::convert::identity, move || {
+    let Some((key, pinned)) = the::ingest::pinned_dataset(&store, &dataset).map_err(to_py_ingest)? else {
+      // Nothing is pinned under the id. A mistyped id is an error rather than reading as "never built"; a dataset
+      // lowered by an adapter this build does not list is read above, by its pin alone.
+      the::data::adapter(&dataset).map_err(to_py_ingest)?;
 
-    let Some((key, dataset)) = the::ingest::pinned_dataset(store, dataset)? else {
       return Ok(None);
     };
 
-    let mut roots = Vec::with_capacity(dataset.index().recordings.len());
+    dataset_record(&store, key, pinned.index(), pinned.dir(), &watch).map(Some)
+  })?;
 
-    for entry in &dataset.index().recordings {
-      let artifact = store
-        .get(&entry.key)?
-        .ok_or_else(|| Error::invalid(dataset.dir(), format!("recording {} is not in the store", entry.key)))?;
+  record.map(|record| Ok(to_python(py, &record)?.unbind())).transpose()
+}
 
-      roots.push(artifact.dir);
-    }
+/// The requirements a dataset with `capabilities` does not meet, by the rule the Rust crates use.
+///
+/// An entry is one capability's dotted name, or several joined by `|` of which any one will do; spaces around a
+/// name are ignored. An entry that names something that is not a capability is reported unmet, so a mistyped
+/// requirement never passes.
+///
+/// Args:
+///     capabilities: The capabilities the dataset has, by dotted name; a name that is not a capability is ignored.
+///     required: The requirements, as an experiment's `requires` lists them.
+///
+/// Returns:
+///     The entries of `required` that are not met, in order, as written.
+///
+/// Example:
+///     >>> unmet(['text.word', 'neural.fixation'], ['text.word | text.label', 'neural.trial'])
+///     ['neural.trial']
+#[pyfunction]
+pub(crate) fn unmet(capabilities: Vec<String>, required: Vec<String>) -> Vec<String> {
+  let have: Vec<Capability> = capabilities
+    .into_iter()
+    .filter_map(|name| Capability::from_name(&name))
+    .collect();
 
-    Ok(Some((key, dataset, roots)))
-  });
-
-  let Some((key, dataset, roots)) = opened.map_err(crate::ingest::to_py_ingest)? else {
-    return Ok(None);
-  };
-
-  let mut record = with_root(serde_json::to_value(dataset.index()), dataset.dir())?;
-  record["key"] = key.to_hex().into();
-
-  if let Some(recordings) = record["recordings"].as_array_mut() {
-    for (entry, root) in recordings.iter_mut().zip(roots) {
-      entry["root"] = root.to_string_lossy().into_owned().into();
-    }
-  }
-
-  Ok(Some(to_python(py, &record)?.unbind()))
+  required
+    .into_iter()
+    .filter(|entry| !Requirement::parse(entry).is_ok_and(|requirement| requirement.met_by(&have)))
+    .collect()
 }
 
 /// The content id of a text: a 64-bit hash of its level and its whitespace-normalised text, never 0.
@@ -221,9 +297,7 @@ pub(crate) fn dataset_index(py: Python<'_>, store: &PyStore, dataset: &str) -> P
   text,
 ) -> "int")]
 pub(crate) fn content_id(level: &str, text: &str) -> PyResult<u64> {
-  let level = Level::ALL
-    .into_iter()
-    .find(|candidate| candidate.name() == level)
+  let level = Level::from_name(level)
     .ok_or_else(|| pyo3::exceptions::PyValueError::new_err(format!("unknown text level {level:?}")))?;
 
   Ok(ContentId::of(level, text).0)

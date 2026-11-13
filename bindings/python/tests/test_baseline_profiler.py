@@ -27,7 +27,9 @@ def profiler() -> ModuleType:
         ModuleType: The loaded `profile_python` module.
     """
     spec = importlib.util.spec_from_file_location('profile_python', SCRIPT)
+
     assert spec is not None and spec.loader is not None
+
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
@@ -41,7 +43,9 @@ def test_synthetic_lengths_are_seeded_and_inside_the_observed_range(profiler: Mo
     assert len(lengths) == 400
     assert lengths == profiler.synthetic_lengths(400, seed=7)
     assert lengths != profiler.synthetic_lengths(400, seed=8)
+
     shortest, longest = profiler.SYNTHETIC_WORDS
+
     assert (shortest, longest) == (3, 43)
     assert min(lengths) >= shortest and max(lengths) <= longest
     assert {shortest, longest} <= set(lengths), 'both bounds are drawn: the range is inclusive'
@@ -56,6 +60,7 @@ def test_real_lengths_count_words_per_sentence_in_first_seen_order(profiler: Mod
     assert profiler.real_lengths(table) == [3, 1, 2]
 
     table.write_text('sentence,word\n0,a\n', encoding='utf-8')
+
     with pytest.raises(KeyError, match='sentence_idx'):
         profiler.real_lengths(table)
 
@@ -65,9 +70,11 @@ def test_the_zte_root_comes_from_the_environment_else_beside_the_repository(
 ) -> None:
     """`$THE_ZTE_ROOT` names the repository (with `~` expanded); without it, it is `zte` beside this repository."""
     monkeypatch.delenv(profiler.ZTE_ROOT_ENV, raising=False)
+
     assert profiler.default_zte_root() == SCRIPT.parents[2].parent / 'zte'
 
     monkeypatch.setenv(profiler.ZTE_ROOT_ENV, str(Path('~') / 'elsewhere' / 'zte'))
+
     assert profiler.default_zte_root() == Path.home() / 'elsewhere' / 'zte'
 
 
@@ -79,12 +86,15 @@ def test_only_the_frontend_probe_requires_the_zte_repository(
     monkeypatch.setenv(profiler.ZTE_ROOT_ENV, str(missing))
 
     arguments = profiler.parse_arguments(['--probe', 'ingest'])
+
     assert (arguments.probe, arguments.zte_root, arguments.sentences, arguments.steps) == ('ingest', missing, 128, 10)
+
     for probe in ('frontend', 'all'):
         with pytest.raises(SystemExit):
             profiler.parse_arguments(['--probe', probe])
 
     missing.mkdir()
+
     assert profiler.parse_arguments(['--probe', 'frontend', '--zte-root', str(missing)]).zte_root == missing
 
 
@@ -105,6 +115,7 @@ def test_the_ingest_probe_without_a_file_reports_why_it_skipped(
 
     printed = capsys.readouterr().out
     report = json.loads(out.read_text(encoding='utf-8'))
+
     assert json.loads(printed) == report
     assert report['ingest'] == {'skipped': 'pass --mat <results*.mat> to time the loader'}
     assert 'frontend' not in report
@@ -129,9 +140,11 @@ print(json.dumps([before, module.peak_rss_mib()]))
 def test_peak_resident_memory_is_reported_in_mib(profiler: ModuleType) -> None:
     """Touching 256 MiB raises the peak by about 256 in the reported unit, so the unit is MiB on this platform."""
     assert profiler.peak_rss_mib() > 0
+
     probe = subprocess.run(
         [sys.executable, '-c', PEAK_PROBE, str(SCRIPT)], capture_output=True, text=True, check=True, timeout=60
     )
+
     before, after = json.loads(probe.stdout)
 
     # A fresh interpreter peaks at tens of MiB: a KiB or byte mix-up lands far outside this range.

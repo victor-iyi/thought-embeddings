@@ -347,7 +347,7 @@ requires-dist = [{ name = "numpy", specifier = ">=2.5.4" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "maturin", specifier = ">=1.9,<2" },
+    { name = "maturin", specifier = ">=1.9.4,<2" },
     { name = "pydoclint", specifier = ">=0.12" },
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.0" },

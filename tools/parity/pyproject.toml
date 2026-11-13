@@ -19,26 +19,9 @@ module-root = ''
 [tool.pytest.ini_options]
 testpaths = ['tests']
 
+# The rules are the repository's, in the root ruff.toml; only what is local to this tool is set here.
 [tool.ruff]
-line-length = 120
-target-version = 'py314'
-
-[tool.ruff.format]
-quote-style = 'single'
-skip-magic-trailing-comma = false
-
-[tool.ruff.lint]
-select = [
-  # PyLint
-  'PL',
-  # PyFlakes
-  'F',
-  # Isort
-  'I',
-  # Docstrings: the summary on the opening quotes, and a summary-only docstring on one line.
-  'D200',
-  'D212',
-]
+extend = '../../ruff.toml'
 
 [tool.ruff.lint.isort]
 known-first-party = ['parity']

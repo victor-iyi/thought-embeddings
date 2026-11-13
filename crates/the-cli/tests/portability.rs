@@ -1,23 +1,19 @@
-//! `the` opens the same store wherever it is run from, and reads the workspace's `.env` only for what the shell left unset.
+//! `the` opens the same store wherever it is run from, and reads the workspace's `.env` only for what the shell left
+//! unset.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{binary, scratch_workspace};
+use common::{ISOLATED_ENV, TestResult, binary, binary_under};
 use the::dotenv::{DOTENV_FILE, NO_DOTENV_ENV};
 use the::store::STORE_ENV;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use the::testing::scratch_workspace;
 
 /// The store root `the --json store status` reports, run in `cwd` with `env` set on top of a cleaned environment.
 fn store_root(mut command: Command, cwd: &Path, env: &[(&str, &Path)]) -> Result<PathBuf, Box<dyn std::error::Error>> {
-  command
-    .args(["--json", "store", "status"])
-    .current_dir(cwd)
-    .env_remove(STORE_ENV)
-    .env_remove("THE_STORE_REMOTE");
+  command.args(["--json", "store", "status"]).current_dir(cwd);
 
   for (var, value) in env {
     command.env(var, value);
@@ -37,6 +33,25 @@ fn with_dotenv() -> Command {
   command.env_remove(NO_DOTENV_ENV);
 
   command
+}
+
+#[test]
+fn every_spawn_starts_without_the_variables_a_developer_may_have_exported() {
+  for command in [binary(), binary_under("nohup")] {
+    let envs: Vec<_> = command.get_envs().collect();
+
+    for name in ISOLATED_ENV {
+      assert!(
+        envs.iter().any(|(var, value)| *var == name && value.is_none()),
+        "{name} is removed from the child's environment"
+      );
+    }
+
+    assert!(
+      envs.iter().any(|(var, value)| *var == NO_DOTENV_ENV && value.is_some()),
+      "the workspace's .env is switched off"
+    );
+  }
 }
 
 #[test]
@@ -99,28 +114,31 @@ fn the_workspace_env_file_fills_an_unset_or_empty_variable_and_a_set_one_wins() 
   Ok(())
 }
 
+// The file is read before the command line is parsed, so that nothing reads a `THE_*` variable first. A file that
+// cannot be trusted therefore stops every run, whatever it was asked to do.
 #[test]
-fn a_malformed_env_file_stops_the_run_and_names_the_file() -> TestResult {
+fn a_malformed_env_file_stops_every_run_even_help_and_names_the_file() -> TestResult {
   let (_dir, workspace) = scratch_workspace()?;
   std::fs::write(workspace.join(DOTENV_FILE), "not a pair\n")?;
 
-  let output = with_dotenv()
-    .args(["--color", "never", "store", "status"])
-    .current_dir(&workspace)
-    .output()?;
+  for args in [&["--color", "never", "store", "status"][..], &["--help"]] {
+    let output = with_dotenv().args(args).current_dir(&workspace).output()?;
 
-  assert!(!output.status.success());
-  assert!(String::from_utf8_lossy(&output.stderr).contains(DOTENV_FILE));
+    assert!(!output.status.success(), "{args:?} ran past a malformed file");
+    assert!(output.stdout.is_empty(), "{args:?} printed nothing but the error");
+
+    assert!(
+      String::from_utf8_lossy(&output.stderr).contains(DOTENV_FILE),
+      "{args:?}: the error names the file"
+    );
+  }
 
   Ok(())
 }
 
 /// The remote tier `the --json store status` reports, run in `workspace` with `args` before the subcommand.
 fn remote_of(command: &mut Command, workspace: &Path, args: &[&Path]) -> Result<String, Box<dyn std::error::Error>> {
-  command
-    .arg("--json")
-    .current_dir(workspace)
-    .env_remove("THE_STORE_REMOTE");
+  command.arg("--json").current_dir(workspace);
 
   for arg in args {
     command.arg(arg);
@@ -219,9 +237,8 @@ fn log_json_writes_events_where_it_is_told_from_any_directory() -> TestResult {
     .arg(dir.path().join("store"))
     .arg("--log-json")
     .arg(&log)
-    .args(["bench", "--mib", "1", "--artifact-mib", "1"])
+    .args(common::SMALL_BENCH)
     .current_dir(&cwd)
-    .env_remove("THE_LOG")
     .output()?;
 
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -266,7 +283,6 @@ fn a_relative_or_missing_remote_is_refused() -> TestResult {
       .arg(&remote)
       .args(["store", "status"])
       .current_dir(dir.path())
-      .env_remove("THE_STORE_REMOTE")
       .output()?;
 
     assert!(!output.status.success(), "{remote:?} was accepted");

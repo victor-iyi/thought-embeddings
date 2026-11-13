@@ -30,6 +30,7 @@ WRAPPED = {
         'dataset_index',
         'open_dataset',
         'open_recording',
+        'unmet',
     },
 }
 
@@ -44,7 +45,21 @@ def test_every_name_in_every_all_exists() -> None:
         thought_embeddings.data,
     ):
         missing = [name for name in package.__all__ if not hasattr(package, name)]
+
         assert not missing, (package.__name__, missing)
+
+
+@pytest.mark.parametrize(
+    'name',
+    ['ingest.build', 'ingest.schema', 'ingest.source', 'ir.dataset', 'ir.layout', 'ir.recording', 'ir.stream'],
+)
+def test_every_module_a_shell_star_imports_says_what_it_exports(name: str) -> None:
+    """Each module declares `__all__`, so `from the.<module> import *` gives its API and not what it imported."""
+    module = sys.modules[f'thought_embeddings.{name}']
+
+    assert sorted(module.__all__) == sorted(set(module.__all__)), 'no name twice'
+    assert all(hasattr(module, exported) for exported in module.__all__)
+    assert not {'cast', 'dataclass', 'field', 'Mapping', 'PathLike', 'Path'} & set(module.__all__)
 
 
 def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
@@ -62,18 +77,23 @@ def test_each_subpackage_re_exports_its_native_module(name: str) -> None:
     """A subpackage exposes every export of its native submodule, apart from the few it wraps."""
     native = set(getattr(extension, name).__all__)
     public = set(getattr(thought_embeddings, name).__all__)
+
     assert native - public == WRAPPED.get(name, set())
 
 
 def test_classes_name_their_public_module() -> None:
     """Native classes report the subpackage users import them from, so reprs and tracebacks name a real path."""
     assert thought_embeddings.Store.__module__ == 'thought_embeddings.store'
+    assert thought_embeddings.Artifact.__module__ == 'thought_embeddings.store'
     assert thought_embeddings.StoreStatus.__module__ == 'thought_embeddings.store'
     assert thought_embeddings.ingest.IngestError.__module__ == 'thought_embeddings.ingest'
     assert thought_embeddings.ir.IrError.__module__ == 'thought_embeddings.ir'
     assert thought_embeddings.ir.Dataset.__module__ == 'thought_embeddings.ir.dataset'
+    assert thought_embeddings.ir.Recording.__module__ == 'thought_embeddings.ir.recording'
+    assert thought_embeddings.ir.Stream.__module__ == 'thought_embeddings.ir.stream'
+    assert thought_embeddings.ir.recording.Stream is thought_embeddings.ir.Stream, 'importable from where it was'
     assert thought_embeddings.CrateStatus.__module__ == 'thought_embeddings'
-    assert thought_embeddings.data.zuco.L2File.__module__ == 'thought_embeddings.data.zuco'
+    assert thought_embeddings.data.zuco.L2File.__module__ == 'thought_embeddings.data.zuco.file'
     assert thought_embeddings.ingest.SourceIndex.__module__ == 'thought_embeddings.ingest.source'
 
 
@@ -88,6 +108,7 @@ def test_native_errors_pickle_by_their_public_path() -> None:
 def test_layout_constants_describe_the_l2_columns() -> None:
     """The column names and kinds the readers index by come from the Rust layout, in code order."""
     zuco = thought_embeddings.data.zuco
+
     assert zuco.DATASETS == ('zuco1', 'zuco2')
     assert zuco.EEG_CHANNELS == 105
     assert zuco.ET_CHANNELS == 4
@@ -100,23 +121,31 @@ def test_layout_constants_describe_the_l2_columns() -> None:
 
 
 def test_importing_the_package_does_not_import_numpy() -> None:
-    """Store-only users never pay for NumPy: it is imported by the first array reader, not by `import thought_embeddings`."""
-    probe = 'import sys, thought_embeddings, thought_embeddings.ingest, thought_embeddings.data; print("numpy" in sys.modules)'
+    """Store-only users never pay for NumPy: the first array reader imports it, not `import thought_embeddings`."""
+    probe = (
+        'import sys, thought_embeddings, thought_embeddings.ingest, thought_embeddings.data\n'
+        'print("numpy" in sys.modules)\n'
+    )
+
     result = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=True)
+
     assert result.stdout.strip() == 'False'
 
 
 def test_the_rebuild_keys_cover_every_crate_the_extension_links() -> None:
-    """uv rebuilds the extension when any crate the `the` facade depends on changes, and not for the-cli."""
+    """The extension is rebuilt by uv when any crate the `the` facade depends on changes, and not for the-cli."""
     package = Path(__file__).resolve().parents[1]
     crates = package.parents[1] / 'crates'
+
     keys = {
         entry['file'] for entry in tomllib.loads((package / 'pyproject.toml').read_text())['tool']['uv']['cache-keys']
     }
+
     facade = tomllib.loads((crates / 'the' / 'Cargo.toml').read_text())['dependencies']
     linked = ['the', *(name for name in facade if name.startswith('the-'))]
 
     for crate in linked:
         for source in ('Cargo.toml', 'build.rs', 'src/**/*.rs'):
             assert f'../../crates/{crate}/{source}' in keys, (crate, source)
+
     assert not any('the-cli' in key or '/crates/*/' in key for key in keys)

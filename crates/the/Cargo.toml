@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+# Exposes `testing`: a scratch workspace for tests that run code from inside one. No producer crate depends on the
+# facade, so the feature's `tempfile` enters no artifact's key.
+[features]
+testing = ["dep:tempfile"]
+
 [dependencies]
 the-store.workspace = true
 the-ir.workspace = true
@@ -21,12 +26,12 @@ the-telepath.workspace = true
 the-verdict.workspace = true
 the-lens.workspace = true
 dotenvy.workspace = true
+tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-indicatif.workspace = true
 tracing-error.workspace = true
-tracing-appender.workspace = true
 tracing-chrome.workspace = true
 
 [dev-dependencies]
@@ -38,6 +43,10 @@ the-adapter = { workspace = true, features = ["testing"] }
 rayon.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+# The crate's own tests and doctests make scratch workspaces with the helper behind `testing`.
+the = { workspace = true, features = ["testing"] }
+# The view examples run without arguments on the synthetic datasets behind `testing`.
+the-view = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

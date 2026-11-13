@@ -1,24 +1,31 @@
 # Datasets
 
-[`registry.toml`](registry.toml) lists every dataset thought-embeddings knows. For now it holds two:
+[`registry.toml`](registry.toml) lists every [dataset](../docs/glossary.md#dataset) thought-embeddings knows. For now
+it holds two:
 
 | id      | Status      | Tier | Device                        | Paradigm                      | Subjects | Source                             |
 | ------- | ----------- | ---- | ----------------------------- | ----------------------------- | -------- | ---------------------------------- |
 | `zuco1` | implemented | 1    | 128-ch EGI HydroCel + EyeLink | natural reading (SR, NR, TSR) | 12       | [OSF q3zws](https://osf.io/q3zws/) |
 | `zuco2` | implemented | 1    | same rig and lab as ZuCo 1.0  | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
 
-`zuco1` is the reference adapter and regression baseline. `zuco2` adds 18 new subjects for cross-corpus LOSO, and
-sentences shared with ZuCo 1.0: text ids are hashes of normalised text, so the 155 identical sentence texts share ids
-across corpora (counted on the pinned datasets by the snippet in
-[docs/datasets/zuco.md](../docs/datasets/zuco.md#how-the-totals-were-counted); the paper counts 185 overlapping
-sentences, not all identical). Its results files are MAT v7.3 (HDF5), read by `the_adapter::mat73` into the same values as ZuCo 1.0's v5 files, so both corpora share one L2
-layout, digest, lowering and adapter implementation: the ZuCo results-file family, `the_data::zuco`. Each corpus's
-module (`the_data::zuco1`, `the_data::zuco2`) keeps only its identity, card, montage, OSF project, tasks and format
-reader.
+What to know about the two:
+
+- **`zuco1` is the reference.** Its adapter was written first, and other work is checked against it.
+- **`zuco2` adds 18 new subjects.** That allows training on one corpus and testing on the other.
+- **Some sentences are in both.** A text's id is a hash of its normalised text, so the same sentence has the same id
+  in both datasets. 155 sentence texts are shared this way. The number is in `registry.toml`, in the `adapter_notes`
+  of `zuco2`. The commands that count it are in
+  [ZuCo](../docs/datasets/zuco/README.md#how-the-totals-were-counted). The paper counts 185 overlapping
+  sentences; not all of them are the same text.
+- **The two share almost all their code.** ZuCo 2.0's files are MAT v7.3 and ZuCo 1.0's are MAT v5, but both readers
+  give the same values. So both datasets use one native layout ([L2](../docs/glossary.md#l2)), one digest and one
+  lowering: the module `the_data::zuco`. The modules `the_data::zuco1` and `the_data::zuco2` keep only what differs:
+  the name, the card, the montage, the OSF project, the tasks and the file reader.
 
 ```sh
-the datasets            # implemented, planned and tier-1, with what this store has built
-the --json datasets --all
+the datasets                # implemented, planned and tier-1 datasets, and what this store has built
+the datasets --tier 2       # one tier only
+the --json datasets --all   # every record, as JSON
 ```
 
 ## A record
@@ -35,8 +42,9 @@ adapter = "the_data::zuco1"        # only when implemented: the adapter its card
 evidence = ["https://..."]         # what every field was checked against
 ```
 
-`capabilities` are a plan, not a claim: the IR computes the real list from the data, and `the ingest build` reports
-any expected capability the data does not give, so the file cannot drift silently.
+`capabilities` is a plan, not a claim. THE-IR works out the real list from the data. If the data lacks a
+[capability](../docs/glossary.md#capability) the record expects, `the ingest build` prints a warning. So this file
+cannot drift from the data without anyone noticing.
 
 ## Adding a dataset
 
@@ -48,16 +56,21 @@ flowchart LR
   d --> e["status = implemented"]
 ```
 
-The adapter supplies only what is specific to the dataset:
+An [adapter](../docs/glossary.md#adapter) supplies only what is special about its dataset. The engine does the rest,
+the same way for every dataset:
 
-| It provides                                 | The engine (`the-ingest`) does, for every dataset |
-| ------------------------------------------- | ------------------------------------------------- |
-| where the files are published               | parallel, resumable, checksummed download         |
-| how files split into units                  | read every byte once, hashing in the same pass    |
-| a lossless native parse (if bespoke)        | run units largest first on every core             |
-| a lowering to THE-IR, every omission stated | cache every stage in the store                    |
-| a card: what the source already did         | index and pin the result                          |
+| The adapter provides                              | The engine (`the-ingest`) does                 |
+| ------------------------------------------------- | ---------------------------------------------- |
+| where the files are published                     | parallel, resumable, checksummed download      |
+| how files split into units                        | read every byte once, hashing in the same pass |
+| a lossless native parse (if the format needs one) | run units largest first on every core          |
+| a lowering to THE-IR, every omission stated       | keep every stage in the store                  |
+| a card: what the source already did               | index and pin the result                       |
 
-Rules: no dataset code in `the-adapter`, `the-ingest` or `the-ir`; a format reader several datasets share (EDF,
-BrainVision, ...) goes in `the-adapter` beside `mat`. Experiments find the new dataset through its capabilities, so
-nothing else changes.
+Two rules:
+
+- No dataset code goes in `the-adapter`, `the-ingest`, `the-ir` or `the-view`.
+- A file-format reader that several datasets can share (EDF, BrainVision, ...) goes in `the-adapter`, beside `mat`.
+
+Experiments find a new dataset through its capabilities, so nothing else has to change. The steps are in
+[Adding a dataset](../docs/datasets/adding-a-dataset.md).

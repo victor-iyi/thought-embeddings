@@ -25,6 +25,7 @@ def python_modules() -> list[str]:
         list[str]: Dotted module names, sorted.
     """
     names = ['thought_embeddings']
+
     for info in pkgutil.walk_packages(thought_embeddings.__path__, 'thought_embeddings.'):
         if not info.name.startswith('thought_embeddings._native'):
             names.append(info.name)
@@ -48,15 +49,22 @@ def namespace(module: str, store: thought_embeddings.Store) -> dict[str, object]
         'corpus_dir': CORPUS,
         'references': PARITY,
     }
+
     if module.startswith('thought_embeddings.ir'):
         dataset = thought_embeddings.ir.dataset(store, 'zuco1')
+
         assert dataset is not None
+
         names |= {'dataset': dataset, 'recording': dataset.recording(0)}
+
     if module.startswith('thought_embeddings.ingest'):
         names['index'] = thought_embeddings.ingest.source(store, 'zuco1')
+
     if module.startswith('thought_embeddings.data'):
         corpus = zuco1.corpus(store)
+
         assert corpus is not None
+
         names |= {'corpus': corpus, 'file': corpus.file('ZAB', 'SR')}
 
     return names
@@ -89,9 +97,11 @@ def test_every_example_in_the_module_runs_as_written(
     extra = namespace(name, store)
 
     runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE)
+
     for test in python_examples(module):
         test.globs.update(extra)
         runner.run(test)
+
     results = runner.summarize(verbose=False)
 
     assert results.failed == 0, f'{results.failed} of {results.attempted} examples in {name} failed (output above)'
@@ -103,4 +113,5 @@ def test_the_examples_cover_every_module_that_has_public_api() -> None:
         module = importlib.import_module(name)
         tests = python_examples(module)
         runnable = [example for test in tests for example in test.examples if not example.options.get(doctest.SKIP)]
+
         assert runnable, f'{name} has no example that runs'

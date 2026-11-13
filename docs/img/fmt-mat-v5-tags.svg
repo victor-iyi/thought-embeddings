@@ -1,34 +1,215 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
-  <title>MAT v5 data element tags: normal and small</title>
-  <rect x="0" y="0" width="720" height="300" rx="8" fill="#ffffff"/>
-  <!-- Normal element -->
-  <text x="20" y="28" font-size="14" font-weight="bold" fill="#1f2937">Normal element (stream.rs:280-293, pad: 310-317)</text>
-  <g fill="#1f2937">
-    <text x="20" y="52">byte 0</text><text x="166" y="52">4</text><text x="312" y="52">8</text><text x="600" y="52">8 + len, then pad to 8</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 308" width="960" height="308" role="img" aria-labelledby="mat5-tags-title mat5-tags-desc">
+  <title id="mat5-tags-title">MAT v5 data element tags: the normal and the small layout on one byte ruler</title>
+  <desc id="mat5-tags-desc">Two rows of real bytes share one ruler that counts bytes. The normal element is 24 bytes: a four-byte type (01 00 00 00, miINT8), a four-byte length (0c 00 00 00, 12), twelve payload bytes that spell sentenceData, and four zero bytes of padding up to a multiple of 8. The small element is 8 bytes: a two-byte type (05 00, miINT32), a two-byte length (04 00, 4) and a four-byte payload (0d 00 00 00, 13), with no padding. Bytes 2 and 3 are highlighted in both rows. In a little-endian file, marked IM, they are the upper 16 bits of the tag's first word, and their value decides the layout: 0 means normal, and the second word is the length; 1 to 4 means small, and the value is the length; 5 or more is refused as Malformed::BadTag.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .muted { fill: #59636e; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
+    .value { fill: #59636e; font-size: 11px; }
+    .cell { fill: #1f2328; font-size: 11px; }
+    .note { fill: #59636e; font-size: 11px; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .len { fill: #eaeef2; stroke: #d1d9e0; }
+    .bytes { fill: #ffffff; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .accent { fill: #0969da; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted, .value, .note { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .len { fill: #262c36; stroke: #3d444d; }
+      .bytes { fill: #0d1117; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .accent { fill: #4493f8; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="mat5-tags-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="307" rx="14"/>
+
+  <!-- Row names, in the left gutter. -->
+  <g class="sans row" text-anchor="middle">
+    <text x="22" y="116" transform="rotate(-90 22 116)">NORMAL</text>
+    <text x="22" y="244" transform="rotate(-90 22 244)">SMALL</text>
   </g>
-  <rect x="20" y="60" width="146" height="44" fill="#dbeafe" stroke="#1e40af"/>
-  <rect x="166" y="60" width="146" height="44" fill="#dcfce7" stroke="#166534"/>
-  <rect x="312" y="60" width="288" height="44" fill="#f3f4f6" stroke="#374151"/>
-  <rect x="600" y="60" width="100" height="44" fill="#fef3c7" stroke="#92400e" stroke-dasharray="4 3"/>
-  <g fill="#111827" text-anchor="middle">
-    <text x="93" y="80">u32 dtype</text><text x="93" y="96" font-size="11">upper 16 bits = 0</text>
-    <text x="239" y="80">u32 len</text><text x="239" y="96" font-size="11">payload bytes</text>
-    <text x="456" y="86">payload (len bytes)</text>
-    <text x="650" y="80">padding</text><text x="650" y="96" font-size="11">(-len) mod 8</text>
+
+  <!-- Every element starts with two 4-byte words. -->
+  <g class="sans note" text-anchor="middle">
+    <text x="114" y="33">first word</text>
+    <text x="262" y="33">second word</text>
   </g>
-  <!-- Small element -->
-  <text x="20" y="150" font-size="14" font-weight="bold" fill="#1f2937">Small element, len 1..4 (stream.rs:261-278)</text>
-  <g fill="#1f2937">
-    <text x="20" y="174">byte 0</text><text x="93" y="174">2</text><text x="166" y="174">4</text><text x="312" y="174">8 (no padding)</text>
+  <path class="wire" d="M40 47 V41 H336 V47 M188 41 V47"/>
+
+  <!-- The shared ruler counts bytes: one byte is 37 px, with a longer tick every 4 and every 8 bytes. -->
+  <text class="sans note" x="30" y="64" text-anchor="end">byte</text>
+  <g class="mono value" text-anchor="middle">
+    <text class="cell" x="40" y="64" font-weight="600">0</text>
+    <text x="114" y="64">2</text>
+    <text x="188" y="64">4</text>
+    <text x="262" y="64">6</text>
+    <text class="cell" x="336" y="64" font-weight="600">8</text>
+    <text x="410" y="64">10</text>
+    <text x="484" y="64">12</text>
+    <text x="558" y="64">14</text>
+    <text class="cell" x="632" y="64" font-weight="600">16</text>
+    <text x="706" y="64">18</text>
+    <text x="780" y="64">20</text>
+    <text x="854" y="64">22</text>
+    <text class="cell" x="928" y="64" font-weight="600">24</text>
   </g>
-  <rect x="20" y="182" width="73" height="44" fill="#dbeafe" stroke="#1e40af"/>
-  <rect x="93" y="182" width="73" height="44" fill="#dcfce7" stroke="#166534"/>
-  <rect x="166" y="182" width="146" height="44" fill="#f3f4f6" stroke="#374151"/>
-  <g fill="#111827" text-anchor="middle">
-    <text x="56" y="202">u16</text><text x="56" y="218" font-size="11">dtype</text>
-    <text x="129" y="202">u16</text><text x="129" y="218" font-size="11">len (1..4)</text>
-    <text x="239" y="202">payload</text><text x="239" y="218" font-size="11">4 bytes, zero-filled</text>
+  <path class="wire" d="M40 68 V76 M77 72 V76 M114 72 V76 M151 72 V76 M188 70 V76 M225 72 V76 M262 72 V76 M299 72 V76 M336 68 V76 M373 72 V76 M410 72 V76 M447 72 V76 M484 70 V76 M521 72 V76 M558 72 V76 M595 72 V76 M632 68 V76 M669 72 V76 M706 72 V76 M743 72 V76 M780 70 V76 M817 72 V76 M854 72 V76 M891 72 V76 M928 68 V76"/>
+
+  <!-- Normal element: what each field is, over its bytes. -->
+  <g>
+    <rect class="chip" x="40" y="76" width="148" height="44"/>
+    <rect class="chip" x="188" y="76" width="148" height="44"/>
+    <rect class="chip" x="336" y="76" width="444" height="44"/>
+    <rect class="chip" x="780" y="76" width="148" height="44"/>
   </g>
-  <text x="20" y="262" fill="#374151" font-size="12">Little-endian ("IM") shown: the u16 halves are the two halves of word 0 read as a u32.</text>
-  <text x="20" y="282" fill="#374151" font-size="12">The reader takes small_len = word0 &gt;&gt; 16; non-zero means a small element, &gt; 4 is BadTag.</text>
+  <g class="sans name" text-anchor="middle">
+    <text x="114" y="95">type</text>
+    <text x="262" y="95">length</text>
+    <text x="558" y="95">payload</text>
+    <text x="854" y="95">padding</text>
+  </g>
+  <g class="mono value" text-anchor="middle">
+    <text x="114" y="111">miINT8</text>
+    <text x="262" y="111">12</text>
+    <text x="354.5" y="111">s</text>
+    <text x="391.5" y="111">e</text>
+    <text x="428.5" y="111">n</text>
+    <text x="465.5" y="111">t</text>
+    <text x="502.5" y="111">e</text>
+    <text x="539.5" y="111">n</text>
+    <text x="576.5" y="111">c</text>
+    <text x="613.5" y="111">e</text>
+    <text x="650.5" y="111">D</text>
+    <text x="687.5" y="111">a</text>
+    <text x="724.5" y="111">t</text>
+    <text x="761.5" y="111">a</text>
+    <text x="854" y="111">(−12) mod 8 = 4</text>
+  </g>
+  <g>
+    <rect class="bytes" x="40" y="120" width="740" height="36"/>
+    <rect class="len" x="780" y="120" width="148" height="36"/>
+    <path class="bytes" d="M77 120 V156 M114 120 V156 M151 120 V156 M188 120 V156 M225 120 V156 M262 120 V156 M299 120 V156 M336 120 V156 M373 120 V156 M410 120 V156 M447 120 V156 M484 120 V156 M521 120 V156 M558 120 V156 M595 120 V156 M632 120 V156 M669 120 V156 M706 120 V156 M743 120 V156 M817 120 V156 M854 120 V156 M891 120 V156"/>
+  </g>
+
+  <!-- Small element: its bytes, over what each field is. -->
+  <g>
+    <rect class="bytes" x="40" y="204" width="296" height="36"/>
+    <path class="bytes" d="M77 204 V240 M114 204 V240 M151 204 V240 M188 204 V240 M225 204 V240 M262 204 V240 M299 204 V240"/>
+    <rect class="chip" x="40" y="240" width="74" height="44"/>
+    <rect class="chip" x="114" y="240" width="74" height="44"/>
+    <rect class="chip" x="188" y="240" width="148" height="44"/>
+  </g>
+  <g class="sans name" text-anchor="middle">
+    <text x="77" y="259">type</text>
+    <text x="151" y="259">length</text>
+    <text x="262" y="259">payload</text>
+  </g>
+  <g class="mono value" text-anchor="middle">
+    <text x="77" y="275">miINT32</text>
+    <text x="151" y="275">4</text>
+    <text x="262" y="275">13</text>
+  </g>
+  <text class="sans note" x="348" y="259">no padding</text>
+
+  <!-- Bytes 2 and 3 of both rows: the half of the first word that decides. -->
+  <g>
+    <rect class="keybox" x="114" y="120" width="74" height="36"/>
+    <rect class="keybox" x="114" y="204" width="74" height="36"/>
+    <path class="keybox" d="M151 120 V240"/>
+  </g>
+  <g class="mono accent" font-size="11" text-anchor="end">
+    <text x="143" y="172">= 0</text>
+    <text x="143" y="196">= 4</text>
+  </g>
+
+  <!-- The bytes themselves. -->
+  <g class="mono cell" text-anchor="middle">
+    <text x="58.5" y="142">01</text>
+    <text x="95.5" y="142">00</text>
+    <text class="accent" x="132.5" y="142">00</text>
+    <text class="accent" x="169.5" y="142">00</text>
+    <text x="206.5" y="142">0c</text>
+    <text x="243.5" y="142">00</text>
+    <text x="280.5" y="142">00</text>
+    <text x="317.5" y="142">00</text>
+    <text x="354.5" y="142">73</text>
+    <text x="391.5" y="142">65</text>
+    <text x="428.5" y="142">6e</text>
+    <text x="465.5" y="142">74</text>
+    <text x="502.5" y="142">65</text>
+    <text x="539.5" y="142">6e</text>
+    <text x="576.5" y="142">63</text>
+    <text x="613.5" y="142">65</text>
+    <text x="650.5" y="142">44</text>
+    <text x="687.5" y="142">61</text>
+    <text x="724.5" y="142">74</text>
+    <text x="761.5" y="142">61</text>
+    <text class="muted" x="798.5" y="142">00</text>
+    <text class="muted" x="835.5" y="142">00</text>
+    <text class="muted" x="872.5" y="142">00</text>
+    <text class="muted" x="909.5" y="142">00</text>
+
+    <text x="58.5" y="226">05</text>
+    <text x="95.5" y="226">00</text>
+    <text class="accent" x="132.5" y="226">04</text>
+    <text class="accent" x="169.5" y="226">00</text>
+    <text x="206.5" y="226">0d</text>
+    <text x="243.5" y="226">00</text>
+    <text x="280.5" y="226">00</text>
+    <text x="317.5" y="226">00</text>
+  </g>
+
+  <!-- The deciding value goes to the rule. Beside the stem: what those bytes are, and why they are bytes 2 and 3. -->
+  <path class="wire" d="M151 180 H573" marker-end="url(#mat5-tags-arrow)"/>
+  <circle class="accent" cx="151" cy="180" r="3"/>
+  <g class="sans note">
+    <text x="163" y="172">upper 16 bits of the tag's first word</text>
+    <text x="163" y="196">in a little-endian (<tspan class="mono">IM</tspan>) file: bytes 2 and 3</text>
+  </g>
+
+  <!-- The rule: what that value means. It starts in the band between the two rows, since it holds for both. -->
+  <rect class="chip" x="576" y="164" width="352" height="120" rx="8"/>
+  <path class="chip" d="M576 196 H928"/>
+  <g class="sans note">
+    <text x="632" y="184" text-anchor="middle">value</text>
+    <text x="686" y="184">element</text>
+  </g>
+  <g>
+    <rect class="keybox" x="592" y="206" width="80" height="18" rx="8"/>
+    <rect class="keybox" x="592" y="231" width="80" height="18" rx="8"/>
+    <rect class="keybox" x="592" y="256" width="80" height="18" rx="8"/>
+  </g>
+  <g class="mono accent" font-size="11" text-anchor="middle">
+    <text x="632" y="219">0</text>
+    <text x="632" y="244">1 to 4</text>
+    <text x="632" y="269">5 or more</text>
+  </g>
+  <g class="sans name">
+    <text x="686" y="219">normal</text>
+    <text x="686" y="244">small</text>
+    <text x="686" y="269">refused</text>
+  </g>
+  <g class="sans note">
+    <text x="752" y="219">the second word is the length</text>
+    <text x="752" y="244">the value is the length</text>
+    <text class="mono" x="752" y="269">Malformed::BadTag</text>
+  </g>
 </svg>

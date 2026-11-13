@@ -3,7 +3,7 @@
 //!
 //! `cargo test --release -p the-data --test zuco_corpus -- --ignored`
 
-#![allow(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
+#![expect(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
 
 mod rebuild;
 
@@ -14,6 +14,7 @@ use the_adapter::parity::{Digest, compare};
 use the_data::zuco::{L2File, digest};
 use the_store::Cancel;
 
+/// The results file `name` of the ZuCo 1.0 source folder, in its `Matlab files` or beside it; `None` if absent.
 fn corpus_file(name: &str) -> Option<PathBuf> {
   let root = the_ingest::default_source("zuco1").ok()?;
 
@@ -22,12 +23,9 @@ fn corpus_file(name: &str) -> Option<PathBuf> {
     .find(|p| p.is_file())
 }
 
-fn write_l2(
-  source: &std::path::Path,
-  dir: &std::path::Path,
-) -> (Vec<the_store::FileEntry>, the_data::zuco::FileReport) {
-  let file = std::fs::File::open(source).unwrap();
-  the_data::zuco1::write_l2(file, source, dir, &Cancel::new(), &mut |_| {}).unwrap()
+/// Parses the ZuCo 1.0 file `source` into an L2 artifact in `dir`; returns its report.
+fn write_l2(source: &std::path::Path, dir: &std::path::Path) -> the_data::zuco::FileReport {
+  the_data::zuco1::ZUCO1.parse_file(source, dir).unwrap()
 }
 
 #[test]
@@ -35,7 +33,7 @@ fn write_l2(
 fn zjs_nr_keeps_its_shifted_block_and_digests_like_scipy() {
   let source = corpus_file("resultsZJS_NR.mat").expect("the corpus holds resultsZJS_NR.mat");
   let work = tempfile::tempdir().unwrap();
-  let (_, report) = write_l2(&source, work.path());
+  let report = write_l2(&source, work.path());
 
   assert_eq!(report.sentences, 300);
 

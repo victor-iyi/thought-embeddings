@@ -4,9 +4,7 @@ mod common;
 
 use std::ffi::OsStr;
 
-use common::{text, the, the_with};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use common::{SMALL_BENCH, TestResult, text, the, the_with};
 
 #[test]
 fn trace_chrome_writes_a_complete_trace_with_the_command_span() -> TestResult {
@@ -16,15 +14,7 @@ fn trace_chrome_writes_a_complete_trace_with_the_command_span() -> TestResult {
 
   let output = the(
     &dir.path().join("store"),
-    &[
-      "--trace-chrome",
-      trace_arg,
-      "bench",
-      "--mib",
-      "1",
-      "--artifact-mib",
-      "1",
-    ],
+    &[&["--trace-chrome", trace_arg], &SMALL_BENCH[..]].concat(),
   )?;
 
   assert!(output.status.success(), "{}", text(&output.stderr));
@@ -36,6 +26,33 @@ fn trace_chrome_writes_a_complete_trace_with_the_command_span() -> TestResult {
     events.iter().any(|event| event["name"] == "bench"),
     "the command's span is traced"
   );
+
+  Ok(())
+}
+
+#[test]
+fn a_trace_and_a_log_are_written_into_folders_that_did_not_exist() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  let trace = dir.path().join("traces").join("deep").join("trace.json");
+  let log = dir.path().join("logs").join("run.jsonl");
+
+  let output = the(
+    &dir.path().join("store"),
+    &[
+      "--trace-chrome",
+      trace.to_str().ok_or("utf-8")?,
+      "--log-json",
+      log.to_str().ok_or("utf-8")?,
+      "store",
+      "status",
+    ],
+  )?;
+
+  assert!(output.status.success(), "{}", text(&output.stderr));
+
+  // A complete trace is one JSON array, even when the command opened no span.
+  serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&trace)?)?;
+  assert!(log.is_file(), "the log was written where it was asked for too");
 
   Ok(())
 }
@@ -64,14 +81,15 @@ fn an_invalid_the_log_is_refused_naming_the_variable() -> TestResult {
 #[test]
 fn the_log_overrides_quiet_for_the_console() -> TestResult {
   let dir = tempfile::tempdir()?;
+
   // `-q` alone hides the bench's debug event; `THE_LOG` asks for it by target.
-  let quiet = the(&dir.path().join("a"), &["bench", "--mib", "1", "--artifact-mib", "1"])?;
+  let quiet = the(&dir.path().join("a"), &SMALL_BENCH)?;
 
   assert!(!text(&quiet.stderr).contains("bench report saved"));
 
   let output = the_with(
     &dir.path().join("b"),
-    &["bench", "--mib", "1", "--artifact-mib", "1"],
+    &SMALL_BENCH,
     &[("THE_LOG", OsStr::new("the=debug"))],
   )?;
 

@@ -4,3 +4,4 @@ At run time `import the` aliases this name to the real module, so this file neve
 """
 
 from thought_embeddings.ingest.schema import *
+from thought_embeddings.ingest.schema import __all__ as __all__

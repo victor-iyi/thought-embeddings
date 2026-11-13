@@ -24,6 +24,7 @@ def run_probe(workspace: Path, probe: str = PROBE, **env: str) -> subprocess.Com
         subprocess.CompletedProcess[str]: The finished child, its output captured as text.
     """
     clean = {name: value for name, value in os.environ.items() if name not in {'THE_DATA', 'THE_NO_DOTENV'}}
+
     return subprocess.run(
         [sys.executable, '-c', probe],
         cwd=workspace,
@@ -45,7 +46,9 @@ def imported_data(workspace: Path, **env: str) -> str:
         str: The child's `THE_DATA`, or `None` as text when unset.
     """
     result = run_probe(workspace, **env)
+
     assert result.returncode == 0, result.stderr
+
     return result.stdout.strip()
 
 
@@ -62,6 +65,7 @@ def workspace(tmp_path: Path) -> Path:
     (tmp_path / 'experiments').mkdir()
     (tmp_path / 'experiments' / 'catalog.toml').write_text('')
     (tmp_path / '.env').write_text(f"# the corpus, outside res/\nTHE_DATA='{tmp_path / 'from-file'}'\n")
+
     return tmp_path
 
 
@@ -84,9 +88,11 @@ def test_the_no_dotenv_switch_turns_the_file_off(workspace: Path) -> None:
 def test_only_the_prefixed_lines_reach_os_environ(workspace: Path) -> None:
     """A line without the `THE_` prefix, and the `THE_NO_DOTENV` switch, never reach `os.environ`."""
     (workspace / '.env').write_text('DOTENV_TEST_NEVER_SET=x\nTHE_NO_DOTENV=1\n')
+
     probe = (
         "import os, thought_embeddings; print(os.environ.get('DOTENV_TEST_NEVER_SET'), os.environ.get('THE_NO_DOTENV'))"
     )
+
     result = run_probe(workspace, probe=probe)
 
     assert result.returncode == 0, result.stderr
@@ -97,6 +103,7 @@ def test_a_malformed_env_file_fails_the_import_naming_the_file(workspace: Path) 
     """A line that is not `NAME=value` raises `OSError` at import rather than being skipped."""
     (workspace / '.env').write_text('not a pair\n')
     result = run_probe(workspace)
+
     assert result.returncode != 0
     assert 'OSError' in result.stderr
     assert '.env' in result.stderr

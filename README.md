@@ -1,18 +1,27 @@
 # thought-embeddings
 
-Subject-invariant **thought embeddings** learned from brain recordings aligned to text, scored against brain-free
-floors, and decoded to text by a frozen language model.
+**Thought embeddings** are vectors learned from brain recordings of people reading text. This project learns them so
+that they do not depend on who was recorded. It scores them against baselines that use no brain data. It then turns
+them back into text with a frozen language model.
 
-One Rust core, three faces:
+New here? The [glossary](docs/glossary.md) explains every special word, and [documentation index](docs/README.md) lists
+every page.
 
-| Face   | Name                                                  |
-| ------ | ----------------------------------------------------- |
-| Rust   | `the` (facade crate re-exporting every `the-*` crate) |
-| Python | `thought_embeddings`, also importable as `the`        |
-| CLI    | `the`                                                 |
+## One core, three ways to use it
 
-It is a ground-up redesign of the frozen Python [`zte`](https://github.com/victor-iyi/zte) (ZuCo only), which stays
-the reference behind the published results.
+The system is written once, in Rust. You can reach it in three ways:
+
+| You want to       | Rust (`the` crate)            | Python (`import the`)              | Command line                       |
+| ----------------- | ----------------------------- | ---------------------------------- | ---------------------------------- |
+| build a dataset   | `the::ingest::build`          | `the.ingest.build(store, 'zuco1')` | `the ingest build --dataset zuco1` |
+| read it back      | `the::ingest::pinned_dataset` | `the.ir.dataset(store, 'zuco1')`   | `the ingest status`                |
+| list the pins     | `the::store::Store::pins`     | `store.pins()`                     | `the store pins`                   |
+| see what is built | `the::CRATES`                 | `the.crates()`                     | `the bench --quick`                |
+
+The Python package is `thought_embeddings`; `import the` is the same package under a short name.
+
+This is a new design, not a port. The earlier Python system, [`zte`](https://github.com/victor-iyi/zte), handles one
+dataset (ZuCo). It stays frozen as the reference behind the published results.
 
 ## What a thought embedding must be
 
@@ -26,31 +35,48 @@ the reference behind the published results.
 
 ## How it works
 
-Each dataset is lowered **once**, by its own adapter, into **THE-IR**. Everything downstream reads only THE-IR, so an
-experiment written once runs on every dataset that has the capabilities it needs.
+Each dataset has its own file format. An [adapter](docs/glossary.md#adapter) reads that format **once** and writes
+the data in one common form, **THE-IR**. Everything after the adapter reads only THE-IR. So an experiment written
+once runs on any dataset that has what it needs.
 
 ```mermaid
 flowchart LR
-  src["source files<br/>res/data/&lt;id&gt;"] --> adapter["adapter<br/>the-data/src/&lt;id&gt;"]
-  adapter --> l2["native parse (L2)<br/>lossless"]
+  src["source files<br/>res/data/&lt;id&gt;"] --> adapter["adapter<br/>one per dataset"]
+  adapter --> l2["native parse<br/>lossless"]
   l2 --> ir[("THE-IR<br/>streams · spans · events<br/>extents · features · texts")]
-  ir --> views["the-view<br/>epochs · splits · batches"]
+  ir --> views["the-view<br/>epochs · masks · splits"]
   views --> train["the-train<br/>the-nn"]
   train --> verdict["the-verdict<br/>metric + basis + floor"]
   train --> telepath["the-telepath<br/>decoder"]
-  store[["the-store: every box above is a cached artifact"]] -.- l2
+  store[["the-store: every box above is a stored artifact"]] -.- l2
   store -.- ir
+  store -.- views
+
+  classDef planned stroke-dasharray: 4 3
+  class train,verdict,telepath planned
 ```
 
-An experiment states what it needs, and a dataset is checked against that before anything runs:
+Solid boxes work today. Dashed boxes are planned.
 
-```text
-experiment.requires = ["subjects.multi", "neural.word_onset|neural.fixation"]
-dataset.capabilities ⊇ requires  ->  run       otherwise  ->  refused, with what is missing
-```
+Three ideas hold it together:
 
-A text is identified by its content, `id = hash(level, text)`, so the same sentence read by 12 subjects, or in two
-datasets, is one id: the cross-subject positive is a join, not a guess.
+**1. A dataset says what it can give.** These are its [capabilities](docs/glossary.md#capability). An experiment
+says what it needs. The two are compared before anything runs:
+
+| An experiment needs                  | ZuCo 1.0 and 2.0       | Result                                    |
+| ------------------------------------ | ---------------------- | ----------------------------------------- |
+| `subjects.multi`                     | have it                | runs                                      |
+| `neural.word_onset\|neural.fixation` | have `neural.fixation` | runs: either one is enough                |
+| `neural.trial`                       | do not have it         | refused, with the name of what is missing |
+
+The capabilities in this table are the ones `datasets/registry.toml` expects of the two datasets.
+
+**2. A text is named by its content.** The id of a sentence is a hash of its level and its normalised text. The same
+sentence read by 12 subjects, or found in two datasets, has one id. Finding two subjects who read the same sentence
+is a join on that id, not a guess.
+
+**3. Every costly result is stored once.** A result is an [artifact](docs/glossary.md#artifact) in the
+[store](docs/glossary.md#store). Its name is a hash of what made it. Ask for it again and the store hands it back.
 
 ## Status
 
@@ -73,22 +99,27 @@ datasets, is one id: the cross-subject positive is a join, not a guess.
 
 <!-- crates:end -->
 
-Also: `the` (Rust facade), `the-cli` (the binary), `the-py` (Python package, `bindings/python`). The TPU engine
-(phase 8) is deferred. `the bench` prints this table from the code, and `crates/the/tests/docs_crates.rs` keeps the
-copy here equal to it.
+A crate is marked built once its phase's [gate](docs/glossary.md#gate) has passed. `the-view` is part of phase 2:
+its epochs, masks and splits work today, and the rest of the phase is not written yet.
+
+Four more workspace members are not library crates: `the` (the Rust facade), `the-cli` (the binary), `the-bench`
+(the benchmarks) and `the-py` (the Python package, in `bindings/python`). The TPU engine (phase 8) is deferred.
+
+`the bench` prints this table from the code. The test `crates/the/tests/docs_crates.rs` keeps the copy here equal to
+it.
 
 ## Quick start
 
-Needs [rustup](https://rustup.rs) (the pinned toolchain installs itself) and, for Python,
+You need [rustup](https://rustup.rs); the pinned toolchain installs itself. For Python you also need
 [uv](https://docs.astral.sh/uv/).
 
 ```sh
 cargo build --release
 alias the=./target/release/the
 
-the datasets                                # the registry, and what this store has built
+the datasets                                # the datasets it knows, and which are built here
 the ingest build --dataset zuco1 --fetch    # download, parse, lower to THE-IR, index, pin
-the ingest verify --dataset zuco1           # native parse vs an independent reader's digests
+the ingest verify --dataset zuco1           # compare our parse with an independent reader's digests
 ```
 
 ```python
@@ -96,25 +127,35 @@ import the
 
 zuco = the.ir.dataset(the.Store(), 'zuco1')  # None until it is built
 for event, samples in zuco.recording(0).epochs('fixation', 'eeg'):
-    ...                                      # (samples, channels) float32 views, no copy
+    ...                                      # (samples, channels) float32; a view, no copy, if stored in one place
 ```
 
-**[docs/USAGE.md](docs/USAGE.md)** has the rest: debug and release builds, fetching and verifying each dataset, the
-store, the Python API, the examples, tests, and logging.
+**[Usage](docs/guide/usage.md)** has every command: builds, data, the store, benchmarks, Python, tests, logging.
+
+## The `the` binary
+
+```sh
+the datasets [--tier N] [--all]
+the ingest probe FILE | fetch | build [--fetch] | status | verify
+the store status | ls | verify [KEY] [--force] | pin NAME KEY | unpin NAME | pins | gc [--apply] | push
+the bench [--suite NAME] [--quick] [--no-save] [FILTER ...]
+```
+
+- `KEY` may be the first 4 or more characters of a key.
+- `--json` makes any command print JSON. `--store DIR` and `--remote DIR` choose the store and its remote tier.
+- Ctrl-C stops a run at its next safe point. What it finished stays in the store, and a rerun does only the rest.
+- `train`, `embed`, `verdict`, `transfer`, `decode` and `lens` name later phases. They exit with status 2.
 
 ## Datasets
 
-Two are implemented, ZuCo 1.0 (`zuco1`) and ZuCo 2.0 (`zuco2`), both EEG with eye tracking; their table is in
-[`datasets/README.md`](datasets/README.md). Records live in [`datasets/registry.toml`](datasets/registry.toml); how to
-add one is in
-[`datasets/README.md`](datasets/README.md) and, step by step, [docs/adding-a-dataset.md](docs/adding-a-dataset.md).
-The two corpora are compared in [docs/datasets/zuco.md](docs/datasets/zuco.md).
+Two are implemented: ZuCo 1.0 (`zuco1`) and ZuCo 2.0 (`zuco2`). Both are EEG with eye tracking.
+
+- The list of datasets: [`datasets/README.md`](datasets/README.md) and
+  [`datasets/registry.toml`](datasets/registry.toml).
+- How to add one, step by step: [Adding a dataset](docs/datasets/adding-a-dataset.md).
+- The two ZuCo datasets in detail: [docs/datasets/](docs/datasets/).
 
 ## The store
-
-Every expensive result is an artifact named by what produced it: its key is a BLAKE3 hash of the producer (name,
-version, the `Cargo.lock` closure its crate reaches), its canonical params and its inputs' keys
-([docs/store.md](docs/store.md#the-key) has the formula, field by field).
 
 ```mermaid
 flowchart LR
@@ -125,16 +166,10 @@ flowchart LR
   remote -- no --> run["run producer<br/>(one per key at a time)"] --> created["created"]
 ```
 
-- Files are verified against their manifest on first read, then trusted while size, mtime, ctime and inode hold.
-- THE-IR adopts a native sample column already in `f32` (ZuCo 1.0's) as a copy-on-write clone, so lowering it costs
-  almost no disk; a `double` column (ZuCo 2.0's) is rounded into new `f32` files.
-- The remote tier (`--remote <dir>` or `THE_STORE_REMOTE`, e.g. a mounted Drive folder) survives ephemeral machines.
+A result's [key](docs/glossary.md#key) is a hash of the code that made it, its settings and its inputs. The store
+looks the key up before doing any work. [The store](docs/store/README.md) explains it.
 
-```sh
-the store ls | verify [KEY] [--force] | pin NAME KEY | unpin NAME | pins | gc [--apply] | push
-```
-
-## `res/`: everything read or made
+## Where files go
 
 ```text
 res/                 git-ignored
@@ -143,47 +178,55 @@ res/                 git-ignored
 └── store/           every artifact                 $THE_STORE
 ```
 
-Each folder also has a command-line flag, which wins over the variable.
+Each folder also has a command-line flag, which wins over the variable. A `.env` file at the workspace root can set
+the variables. [Configuration](docs/guide/configuration.md) has the rules.
 
-## Experiments
+## Benchmarks
 
-[`experiments/catalog.toml`](experiments/catalog.toml) holds dataset-agnostic recipes, their scoring protocols and the
-datasets they run on. It is **empty for now**; its header documents the format. Its presence also marks the workspace
-root.
+```sh
+cargo bench -p the-bench                 # every suite: time, throughput, heap, compared with the previous run
+cargo bench -p the-bench --bench store   # one suite: store, formats, ir, ingest, data, view, corpus
+the bench --quick                        # a smoke run from the binary: every benchmark once, nothing saved
+```
 
-## The Python baseline
+[Performance](docs/design/performance.md) says how to read the table.
+[Speed and memory](docs/design/speed-and-memory.md) says what the design does to be fast.
 
-A speed or memory claim against the original system is a ratio against the Python `zte`, measured on the same machine
-([docs/performance.md](docs/performance.md) compares Rust builds before and after a change instead):
+To compare with the Python `zte`, measure it on the same machine:
 
 ```sh
 uv run --project ../zte python tools/baseline/profile_python.py --probe all --mat <results*.mat>
-# -> res/baseline/python-all-<system>-<arch>.json unless --out
+# writes res/baseline/python-all-<system>-<arch>.json unless --out says otherwise
 ```
 
-The Python `zte` repository is found by `--zte-root`, else `THE_ZTE_ROOT`, else `../zte`.
+The `zte` repository is found by `--zte-root`, else `THE_ZTE_ROOT`, else `../zte`.
+
+## Experiments
+
+[`experiments/catalog.toml`](experiments/catalog.toml) will hold the experiments: recipes that name no dataset, the
+way each is scored, and the datasets it runs on. It is **empty for now**. Its header describes the format. The file
+also marks the workspace root.
 
 ## Examples
 
-Every runnable example, Rust and Python, with its purpose, whether it needs real data, and its command, is listed in
-**[docs/examples.md](docs/examples.md)**. Three to start with, none needing data:
+**[Examples](docs/guide/examples.md)** lists every example, Rust and Python. Almost all run with no data and no
+arguments. Four to start with:
 
 ```sh
-cargo run -p the --example pipeline               # the whole pipeline through the facade, stage by stage
+cargo run -p the --example pipeline               # the whole system on a made-up dataset, stage by stage
 cargo run -p the-ingest --example csv_dataset     # the smallest complete adapter
-cargo run -p the-data --example zuco_walkthrough  # a synthetic ZuCo file through the engine
+cargo run -p the-view --example fold_to_samples   # from a dataset to the samples a fold trains on
+cargo run -p the-data --example zuco_walkthrough  # a made-up ZuCo file through the engine
 ```
 
 ## Documentation
 
-**[docs/README.md](docs/README.md)** is the index: architecture, the store, THE-IR, the ingest engine, the MAT
-formats, the ZuCo corpora and their L2 layout, adding a dataset, the Python package, performance and the examples.
-Each page cites the code behind what it says.
+**[documentation index](docs/README.md)** is the index. Start with the [glossary](docs/glossary.md) if a word is new.
 
 ## Development
 
 ```sh
-scripts/check.sh               # everything CI runs; details in docs/USAGE.md
+scripts/check.sh               # everything CI runs; details in docs/guide/usage.md
 ```
 
 ## Licence

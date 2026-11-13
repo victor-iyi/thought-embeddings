@@ -7,6 +7,8 @@ use the_store::StoreError;
 ///
 /// A view that cannot run on a dataset is refused before any work, naming what is missing.
 ///
+/// # Examples
+///
 /// ```
 /// use the_ir::Capability;
 /// use the_view::ViewError;
@@ -52,10 +54,6 @@ pub enum ViewError {
 }
 
 /// Capability names, comma-separated, for messages.
-///
-/// # Arguments
-///
-/// * `capabilities` - the capabilities to name.
 fn names(capabilities: &[Capability]) -> String {
   capabilities
     .iter()

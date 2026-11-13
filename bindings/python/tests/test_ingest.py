@@ -4,16 +4,19 @@ import dataclasses
 import json
 import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from conftest import CORPUS, PARITY
 
 import thought_embeddings
+from thought_embeddings import _native
 from thought_embeddings.data import zuco1
 from thought_embeddings.ingest import (
     DATASETS,
     FetchedFile,
+    FetchSummary,
     IngestError,
     Parity,
     SourceIndex,
@@ -33,17 +36,23 @@ def test_every_implemented_dataset_is_listed() -> None:
 def test_build_returns_the_dataset_and_pins_both_indexes(store: thought_embeddings.Store) -> None:
     """A build pins the source and dataset indexes; a second build does no work and returns the same dataset."""
     dataset = build(store, 'zuco1', CORPUS, jobs=2)
+
     assert len(dataset.recordings) == 2
+
     index = source(store, 'zuco1')
+
     assert index is not None
     assert (index.dataset, index.native, len(index)) == ('zuco1', 'zuco1.l2', 2)
     assert not index.verified
+
     pins = dict(store.pins())
+
     assert pins['source.zuco1'] == index.key
     assert pins['dataset.zuco1'] == dataset.key
 
     artifacts = store.status().artifacts
     again = build(store, 'zuco1', CORPUS)
+
     assert again.key == dataset.key
     assert store.status().artifacts == artifacts
 
@@ -51,10 +60,14 @@ def test_build_returns_the_dataset_and_pins_both_indexes(store: thought_embeddin
 def test_each_source_is_hashed_in_the_pass_that_parsed_it(store: thought_embeddings.Store) -> None:
     """The build records each source file's BLAKE3, and it is the store's fingerprint of that file."""
     build(store, 'zuco1', CORPUS)
+
     index = source(store, 'zuco1')
+
     assert index is not None
+
     for unit in index:
         (file,) = unit.sources
+
         assert store.fingerprint(CORPUS / file.path) == file.blake3
         assert file.bytes == (CORPUS / file.path).stat().st_size
         assert unit.root is not None and unit.root.is_dir()
@@ -76,7 +89,9 @@ def test_verify_refuses_a_missing_reference_folder(store: thought_embeddings.Sto
     """A mistyped reference folder must not read as success; an unbuilt dataset cannot be verified."""
     with pytest.raises(IngestError, match='no source index'):
         verify(store, 'zuco1', tmp_path)
+
     build(store, 'zuco1', CORPUS)
+
     with pytest.raises(IngestError, match='not a directory'):
         verify(store, 'zuco1', tmp_path / 'no-such-dir')
 
@@ -92,11 +107,14 @@ def test_verify_fails_like_the_cli_on_missing_references_or_a_failed_unit(
 
     with pytest.raises(IngestError, match='1 of 2 units have no reference digest: resultsZAB_SR.mat') as both:
         verify(store, 'zuco1', references)
+
     assert 'parity failed for resultsZAA_NR.mat' in str(both.value), 'a missing reference must not hide a failed unit'
+
     with pytest.raises(IngestError, match='parity failed for resultsZAA_NR.mat'):
         verify(store, 'zuco1', references, allow_missing=True)
 
     index = source(store, 'zuco1')
+
     assert index is not None
     assert [unit.parity.state for unit in index] == ['fail', 'unchecked']
     assert not index.verified
@@ -124,17 +142,23 @@ def test_verify_against_the_independent_reader_passes_and_publishes_a_verified_i
     index = verify(store, 'zuco1', references, jobs=2)
 
     assert index.verified and index.all_pass
+
     index.require_verified()
+
     assert [(unit.parity.state, unit.parity.mismatched) for unit in index] == [('pass', 0), ('pass', 0)]
     assert all(unit.parity.patterns > 0 and unit.parity.key is not None for unit in index)
     assert all(unit.digest is not None for unit in index), 'verify records the digest it compared'
     assert source(store, 'zuco1') == index
     assert dict(store.pins())['source.zuco1'] == index.key
+
     corpus = zuco1.corpus(store)
+
     assert corpus is not None and corpus.verified
     assert [file.digest for file in corpus] == [unit.digest for unit in index]
+
     corpus.require_verified()
     dataset = thought_embeddings.ir.dataset(store, 'zuco1')
+
     assert dataset is not None and dataset.verified
 
 
@@ -166,8 +190,10 @@ def test_one_mismatched_pattern_fails_its_unit_and_only_its_unit(
         verify(store, 'zuco1', references)
 
     index = source(store, 'zuco1')
+
     assert index is not None and not index.verified
     assert [(unit.parity.state, unit.parity.mismatched) for unit in index] == [('pass', 0), ('fail', 1)]
+
     with pytest.raises(IngestError, match='1 failed'):
         index.require_verified()
 
@@ -184,6 +210,7 @@ def test_a_reference_computed_from_another_source_is_refused(store: thought_embe
         verify(store, 'zuco1', references)
 
     index = source(store, 'zuco1')
+
     assert index is not None
     assert [unit.parity.state for unit in index] == ['unchecked', 'unchecked']
 
@@ -192,17 +219,52 @@ def test_the_source_index_describes_each_unit_and_finds_it_by_name(store: though
     """Units are sorted by name, carry their source sizes, and `unit` finds one or raises `KeyError` naming it."""
     build(store, 'zuco1', CORPUS, jobs=1)
     index = source(store, 'zuco1')
+
     assert index is not None
 
     assert [unit.name for unit in index] == sorted(unit.name for unit in index.units)
     assert len(index) == len(index.units) == 2
+
     unit = index.unit('resultsZAB_SR.mat')
+
     assert (unit.subject, unit.session, unit.task) == ('ZAB', None, 'SR')
     assert unit.source_bytes == (CORPUS / 'resultsZAB_SR.mat').stat().st_size
     assert set(unit.bytes) == set(unit.groups) == {'samples/', 'index/', 'fields/'}
     assert all(size > 0 for size in unit.bytes.values())
+
     with pytest.raises(KeyError, match="no unit 'resultsZZZ_NR.mat' in the zuco1 source index"):
         index.unit('resultsZZZ_NR.mat')
+
+
+class NeverScanned(tuple):
+    """A tuple that fails the test when it is walked: a lookup by name or identity must not scan the sequence."""
+
+    __slots__ = ()
+
+    def __iter__(self) -> Iterator[object]:
+        """Fails the test: something walked the sequence."""
+        pytest.fail('the sequence was scanned for a lookup')
+
+
+def test_units_files_and_streams_are_found_without_scanning(store: thought_embeddings.Store) -> None:
+    """`SourceIndex.unit`, `Corpus.file` and `Recording.stream_index` look their answer up; none walks its sequence."""
+    dataset = build(store, 'zuco1', CORPUS, jobs=1)
+    index = source(store, 'zuco1')
+    corpus = zuco1.corpus(store)
+    recording = dataset.recording(0)
+
+    assert index is not None and corpus is not None
+
+    wanted = (index.units[1], corpus.files[1], recording.streams[1])
+
+    # The lookups were built when the objects were; from here on walking any of the three sequences fails the test.
+    object.__setattr__(index, 'units', NeverScanned(index.units))
+    object.__setattr__(corpus, 'files', NeverScanned(corpus.files))
+    object.__setattr__(recording, 'streams', NeverScanned(recording.streams))
+
+    assert index.unit(wanted[0].name) is wanted[0]
+    assert corpus.file(wanted[1].subject, wanted[1].task) is wanted[1]
+    assert recording.stream_index(wanted[2].name) == 1
 
 
 def test_a_unit_without_a_native_parse_reads_with_empty_defaults() -> None:
@@ -231,8 +293,10 @@ def test_an_unverified_empty_index_is_refused_and_a_verified_one_passes() -> Non
     empty = SourceIndex(key='0' * 64, dataset='demo', native=None, verified=False, units=())
 
     assert empty.all_pass
+
     with pytest.raises(IngestError, match='not verified'):
         empty.require_verified()
+
     dataclasses.replace(empty, verified=True).require_verified()
 
 
@@ -242,27 +306,52 @@ def test_fetch_of_a_dataset_without_an_adapter_fails_before_any_download(store: 
         fetch(store, 'zuco9')
 
 
-def test_fetch_returns_one_typed_file_per_native_record(
+def test_fetch_returns_what_the_run_did_with_one_typed_file_per_native_record(
     store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The native fetch summary becomes `FetchedFile`s in its order, sizes as ints and outcomes as given."""
+    """The native fetch summary becomes a `FetchSummary`: where, the bytes added and received, each file, leftovers."""
     calls: list[tuple[object, ...]] = []
 
     def native_fetch(*args: object) -> dict[str, object]:
         calls.append(args)
+
         return {
+            'root': '/data/zuco1',
+            'downloaded': 7,
+            'transferred': 4,
+            'seconds': 0.25,
             'files': [
                 {'path': 'a.mat', 'bytes': 3, 'outcome': 'present'},
                 {'path': 'b.mat', 'bytes': 7, 'outcome': 'resumed'},
-            ]
+            ],
+            'leftovers': ['old.mat.part'],
         }
 
     monkeypatch.setattr(sys.modules['thought_embeddings.ingest.source']._native, 'fetch', native_fetch)
 
-    files = fetch(store, 'zuco1', '/data/zuco1', jobs=3)
+    summary = fetch(store, 'zuco1', '/data/zuco1', downloads=3)
 
-    assert files == (FetchedFile('a.mat', 3, 'present'), FetchedFile('b.mat', 7, 'resumed'))
+    assert summary == FetchSummary(
+        root=Path('/data/zuco1'),
+        downloaded=7,
+        seconds=0.25,
+        files=(FetchedFile('a.mat', 3, 'present'), FetchedFile('b.mat', 7, 'resumed')),
+        transferred=4,
+        leftovers=('old.mat.part',),
+    )
+
     assert calls == [(store, 'zuco1', '/data/zuco1', 3)]
+
+
+def test_a_fetch_summary_reads_as_the_sequence_of_its_files() -> None:
+    """`len`, indexing and iteration go over the files, so code written for the tuple of files keeps working."""
+    files = (FetchedFile('a.mat', 3, 'present'), FetchedFile('b.mat', 7, 'downloaded'))
+    summary = FetchSummary(root=Path('data'), downloaded=7, seconds=0.5, files=files)
+
+    assert len(summary) == 2
+    assert (summary[0], summary[-1]) == files
+    assert tuple(summary) == files
+    assert [file.outcome for file in summary] == ['present', 'downloaded']
 
 
 def test_a_build_warns_when_the_lowered_data_lacks_an_expected_capability(
@@ -272,57 +361,107 @@ def test_a_build_warns_when_the_lowered_data_lacks_an_expected_capability(
     module = sys.modules['thought_embeddings.ingest.build']
     native_build = module._native.build
 
-    def with_unmet(*args: object) -> dict[str, object]:
-        return native_build(*args) | {'unmet': ['neural.trial']}
+    def with_unmet(*args: object, **flags: bool) -> dict[str, object]:
+        return native_build(*args, **flags) | {'unmet': ['neural.trial']}
 
     monkeypatch.setattr(module._native, 'build', with_unmet)
 
-    with pytest.warns(UserWarning, match=r"expects zuco1 to have \['neural.trial'\]"):
+    with pytest.warns(UserWarning, match=r"expects zuco1 to have \['neural.trial'\]") as caught:
         dataset = build(store, 'zuco1', CORPUS, jobs=1)
+
     assert dataset.id == 'zuco1'
+    assert [warning.filename for warning in caught] == [__file__], 'the warning points at the code that called build'
 
 
-def test_a_build_whose_pin_cannot_be_read_back_is_an_ir_error(
+def refuse_reads_through_the_pins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Makes any read of a pinned index through the native module fail the test.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): The test's monkeypatch.
+    """
+
+    def refuse(*_: object) -> None:
+        pytest.fail('the index was read back through its pin')
+
+    monkeypatch.setattr(_native.ir, 'dataset_index', refuse)
+    monkeypatch.setattr(_native.ingest, 'source_index', refuse)
+
+
+def test_a_build_returns_the_dataset_it_pinned_without_reading_the_pin_back(
     store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """If the dataset pin is gone right after the build, `build` raises `IrError` rather than returning None."""
-    monkeypatch.setattr(sys.modules['thought_embeddings.ingest.build'], 'dataset', lambda *_: None)
+    """The dataset a build returns comes from the build itself, and equals what a later read through the pin gives."""
+    with monkeypatch.context() as patched:
+        refuse_reads_through_the_pins(patched)
+        first = build(store, 'zuco1', CORPUS, jobs=1)
+        again = build(store, 'zuco1', CORPUS, jobs=1)
 
-    with pytest.raises(thought_embeddings.ir.IrError, match='no dataset.zuco1 pin'):
-        build(store, 'zuco1', CORPUS, jobs=1)
+    pinned = thought_embeddings.ir.dataset(store, 'zuco1')
+
+    assert pinned is not None
+    assert first == again == pinned
+    assert [entry.root for entry in first.recordings] == [entry.root for entry in pinned.recordings]
+    assert all(entry.root is not None and entry.root.is_dir() for entry in first.recordings)
 
 
-def test_a_verify_whose_pin_cannot_be_read_back_is_an_ingest_error(
+def test_a_verify_returns_the_index_it_published_without_reading_the_pin_back(
     store: thought_embeddings.Store, references: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """If the source pin is gone right after the verify, `verify` raises `IngestError` rather than returning None."""
+    """The index a verify returns comes from the verify itself, and equals what a later read through the pin gives."""
     build(store, 'zuco1', CORPUS, jobs=1)
-    monkeypatch.setattr(sys.modules['thought_embeddings.ingest.source'], 'source', lambda *_: None)
 
-    with pytest.raises(IngestError, match='no source.zuco1 pin'):
-        verify(store, 'zuco1', references)
+    with monkeypatch.context() as patched:
+        refuse_reads_through_the_pins(patched)
+        index = verify(store, 'zuco1', references)
+
+    assert index.verified
+    assert index == source(store, 'zuco1')
+    assert all(unit.root is not None and unit.root.is_dir() for unit in index)
 
 
-def test_build_forwards_jobs_and_fetch_to_the_engine(
+def test_build_forwards_jobs_fetch_and_downloads_to_the_engine(
     store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`build(..., jobs=n, fetch=True)` hands the engine exactly the dataset, folder, `n` and `fetch=True`."""
+    """`build(..., jobs=n, fetch=True, downloads=d)` hands the engine all three, and wants its index."""
     module = sys.modules['thought_embeddings.ingest.build']  # the package attribute of that name is the function
     real = module._native.build
-    calls: list[tuple[object, ...]] = []
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
-    def recording(*arguments: object) -> object:
-        calls.append(arguments[1:])
+    def recording(*arguments: object, **flags: object) -> object:
+        calls.append((arguments[1:], flags))
         store, dataset_id, source, jobs, _ = arguments
 
-        return real(store, dataset_id, source, jobs, False)  # the recorded `fetch` is checked; the network is not used
+        # The recorded `fetch` is checked; the network is not used.
+        return real(store, dataset_id, source, jobs, False, **flags)
 
     monkeypatch.setattr(module._native, 'build', recording)
 
-    build(store, 'zuco1', CORPUS, jobs=3, fetch=True)
+    build(store, 'zuco1', CORPUS, jobs=3, fetch=True, downloads=2)
     build(store, 'zuco1', CORPUS)
 
-    assert calls == [('zuco1', CORPUS, 3, True), ('zuco1', CORPUS, None, False)]
+    assert calls == [
+        (('zuco1', CORPUS, 3, True), {'downloads': 2, 'dataset_index': True}),
+        (('zuco1', CORPUS, None, False), {'downloads': None, 'dataset_index': True}),
+    ]
+
+
+def test_build_refuses_downloads_without_fetch_and_fetch_refuses_its_old_option_name(
+    store: thought_embeddings.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`downloads` is for a build that fetches: without `fetch` it is refused before the engine runs."""
+    module = sys.modules['thought_embeddings.ingest.build']
+    calls: list[object] = []
+
+    monkeypatch.setattr(module._native, 'build', lambda *arguments, **flags: calls.append(arguments))
+
+    with pytest.raises(ValueError, match='fetch=True'):
+        build(store, 'zuco1', CORPUS, downloads=2)
+
+    assert calls == [], 'the engine was not started'
+
+    # `fetch` renamed `jobs` to `downloads`; the old name is an error, never a silently ignored option.
+    with pytest.raises(TypeError, match='jobs'):
+        fetch(store, 'zuco1', CORPUS, jobs=2)  # pyright: ignore[reportCallIssue]
 
 
 def test_the_dataset_agnostic_engine_names_no_default_dataset(store: thought_embeddings.Store) -> None:

@@ -1,6 +1,6 @@
 [package]
 name = "the-cli"
-description = "The thought-embeddings command: one binary, nine subcommands."
+description = "The thought-embeddings command: one binary, ten subcommands."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,22 +14,43 @@ name = "the"
 path = "src/main.rs"
 doc = false
 
+# `the bench` with the two suites that read files made by `the-adapter`'s test writers (`formats`, `data`). Off by
+# default, so the binary that is shipped holds no test writer.
+[features]
+fixtures = ["the-bench/fixtures"]
+
 [dependencies]
 the.workspace = true
+# `the bench` runs its suites, and the binary installs its counting allocator. Without default features: see above.
+the-bench.workspace = true
 anstream.workspace = true
 anstyle.workspace = true
-blake3.workspace = true
 clap.workspace = true
 color-eyre.workspace = true
-ctrlc.workspace = true
+# A build's summary reads each recording's description on every core.
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 tracing.workspace = true
+
+# On Unix the interrupt handler takes SIGINT and SIGTERM alone, so SIGHUP keeps the disposition the process was
+# started with and `nohup` holds.
+[target.'cfg(unix)'.dependencies]
+signal-hook.workspace = true
+
+[target.'cfg(not(unix))'.dependencies]
+ctrlc.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true
+# The portability tests run the binary from inside the scratch workspace behind `testing`.
+the = { workspace = true, features = ["testing"] }
+# The tests write their MAT fixtures with the `testing` feature's writer.
+the-adapter = { workspace = true, features = ["testing"] }
+# The unit tests read the indexes of a synthetic dataset built behind `testing`.
+the-view = { workspace = true, features = ["testing"] }
 toml.workspace = true

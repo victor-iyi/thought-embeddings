@@ -18,10 +18,13 @@ from .._native import store as _native
 Store = _native.Store
 """A content-addressed store on disk, optionally backed by a remote tier."""
 
+Artifact = _native.Artifact
+"""One published artifact, verified when `Store.artifact` found it: its key, kind, files and directory."""
+
 StoreError = _native.StoreError
 """Raised by every store failure: a bad key or name, an I/O error, a corrupt artifact."""
 
 StoreStatus = _native.StoreStatus
 """What `Store.status()` reports: artifacts, bytes, pins, quarantine and staging counts."""
 
-__all__ = ['Store', 'StoreError', 'StoreStatus']
+__all__ = ['Artifact', 'Store', 'StoreError', 'StoreStatus']

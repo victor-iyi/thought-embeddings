@@ -2,8 +2,8 @@
 //!
 //! ZuCo 1.0 and ZuCo 2.0 were recorded with the same cap and keep the same 105 channels in the same order, so one table
 //! serves both. It is vendored as CSV (`chanlocs.csv`), compiled in, and parsed by [`channels`]; its hash
-//! ([`table_hash`]) is part of every lowering recipe. Each corpus names its own montage around these channels
-//! ([`crate::zuco1::montage`], [`crate::zuco2::montage`]).
+//! ([`table_hash`]) is part of every lowering recipe. The table is parsed and hashed once per process, on first use.
+//! Each corpus names its own montage around these channels ([`crate::zuco1::montage`], [`crate::zuco2::montage`]).
 //!
 //! # Examples
 //!
@@ -16,6 +16,8 @@
 //! # Ok::<(), the_adapter::IngestError>(())
 //! ```
 
+use std::sync::LazyLock;
+
 use the_adapter::IngestError;
 use the_ir::{Channel, ChannelKind, Frame, IrError, Montage, PositionsProvenance, Unit};
 
@@ -27,6 +29,19 @@ use the_ir::{Channel, ChannelKind, Frame, IrError, Montage, PositionsProvenance,
 /// The vendored channel table: one row per channel with its label and head-frame position.
 const CSV: &str = include_str!("chanlocs.csv");
 
+// The engine asks for the hash once per unit of every build, hits included, and for the channels once per recording
+// lowered: both are computed on first use and kept, as the registry is.
+/// [`table_hash`]'s value, hashed on first use.
+static TABLE_HASH: LazyLock<String> = LazyLock::new(|| blake3::hash(CSV.as_bytes()).to_hex().to_string());
+
+/// The vendored table's channels, parsed on first use; the parser's message if the table does not parse.
+static CHANNELS: LazyLock<Result<Vec<Channel>, String>> = LazyLock::new(|| {
+  the_ir::montage::channels_from_csv(CSV, ChannelKind::Eeg, Unit::Microvolt).map_err(|error| match error {
+    IrError::Invalid { reason, .. } => reason,
+    other => other.to_string(),
+  })
+});
+
 /// BLAKE3 of the vendored table as 64 hex digits, part of every recording recipe, so a corrected table re-lowers.
 ///
 /// # Examples
@@ -37,8 +52,16 @@ const CSV: &str = include_str!("chanlocs.csv");
 /// assert_eq!(hash, the_data::zuco::montage::table_hash(), "stable within a build");
 /// ```
 #[must_use]
-pub fn table_hash() -> String {
-  blake3::hash(CSV.as_bytes()).to_hex().to_string()
+pub fn table_hash() -> &'static str {
+  &TABLE_HASH
+}
+
+/// The vendored table's channels, borrowed from the one parse of this process.
+fn parsed() -> Result<&'static [Channel], IngestError> {
+  CHANNELS.as_deref().map_err(|reason| IngestError::Vendored {
+    what: "ZuCo channel table",
+    reason: reason.clone(),
+  })
 }
 
 /// The vendored table's 105 channels, in `rawData` row order: EEG channels in microvolts, each with its head-frame
@@ -48,13 +71,7 @@ pub fn table_hash() -> String {
 ///
 /// [`IngestError::Vendored`] if the vendored table does not parse, which is a defect of the code.
 pub fn channels() -> Result<Vec<Channel>, IngestError> {
-  the_ir::montage::channels_from_csv(CSV, ChannelKind::Eeg, Unit::Microvolt).map_err(|error| IngestError::Vendored {
-    what: "ZuCo channel table",
-    reason: match error {
-      IrError::Invalid { reason, .. } => reason,
-      other => other.to_string(),
-    },
-  })
+  parsed().map(<[Channel]>::to_vec)
 }
 
 /// A montage of the table's channels on the EGI template, head frame in metres, named and sourced by its corpus.
@@ -136,6 +153,15 @@ mod tests {
       e2[0] > 0.0 && e2[1] > 0.0,
       "E2 is right frontal in the head frame: {e2:?}"
     );
+
+    Ok(())
+  }
+
+  #[test]
+  fn the_table_is_hashed_and_parsed_once_and_handed_out_from_that_one_copy() -> Result<(), IngestError> {
+    assert!(std::ptr::eq(table_hash(), table_hash()), "one hash string per process");
+    assert!(std::ptr::eq(parsed()?, parsed()?), "one parse per process");
+    assert_eq!(channels()?, parsed()?, "each caller's montage owns a copy of it");
 
     Ok(())
   }

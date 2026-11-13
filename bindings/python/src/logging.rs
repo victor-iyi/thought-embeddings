@@ -15,10 +15,6 @@ use tracing::Level;
 static GET_LOGGER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
 /// Python's level number for a `tracing` level: `ERROR` 40 down to `DEBUG` 10, and `TRACE`, which Python lacks, at 5.
-///
-/// # Arguments
-///
-/// * `level` - The event's level.
 fn level_number(level: Level) -> u8 {
   match level {
     Level::ERROR => 40,
@@ -29,15 +25,13 @@ fn level_number(level: Level) -> u8 {
   }
 }
 
-/// Hands one event to `logging.getLogger(<name>).log(...)`, with the event's fields as `record.the_fields` and its
-/// Rust target as `record.the_target`.
+/// Hands one event to `logging.getLogger(<name>).log(...)`.
 ///
-/// It never fails the Rust caller: during interpreter shutdown the event is dropped, and an exception raised by the
+/// The record carries the event's fields as `record.the_fields` and its Rust target as `record.the_target`. An event
+/// the logger is not enabled for is dropped before anything is built.
+///
+/// It never fails the Rust caller. During interpreter shutdown the event is dropped, and an exception raised by the
 /// logger or a handler is reported through `sys.unraisablehook`.
-///
-/// # Arguments
-///
-/// * `record` - The event: its level, target, message and fields, borrowed for the call.
 fn forward_to_python(record: &Record<'_>) {
   // During interpreter shutdown there is nobody left to tell.
   let _ = Python::try_attach(|py| {
@@ -47,6 +41,14 @@ fn forward_to_python(record: &Record<'_>) {
       })?;
 
       let logger = get_logger.bind(py).call1((logger_name(record.target),))?;
+      let level = level_number(record.level);
+
+      // Asked first: a logger that would drop the record (Python's default level is WARNING) costs one call, not
+      // the fields dictionary and the formatted message.
+      if !logger.call_method1("isEnabledFor", (level,))?.is_truthy()? {
+        return Ok(());
+      }
+
       let fields = PyDict::new(py);
 
       for (name, value) in &record.fields {
@@ -59,7 +61,7 @@ fn forward_to_python(record: &Record<'_>) {
 
       let kwargs = PyDict::new(py);
       kwargs.set_item("extra", extra)?;
-      logger.call_method("log", (level_number(record.level), record.to_string()), Some(&kwargs))?;
+      logger.call_method("log", (level, record.to_string()), Some(&kwargs))?;
 
       Ok(())
     })();

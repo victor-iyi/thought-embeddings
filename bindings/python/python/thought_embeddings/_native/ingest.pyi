@@ -17,9 +17,10 @@ DATASETS: Final[list[str]]
 
 @final
 class IngestError(Exception):
-    """An error raised while ingesting a dataset: an unknown dataset id, a missing source folder, an unreadable or
-    malformed source file, a failed download, or a native artifact that does not hold together. Store failures raise
-    `StoreError` instead.
+    """An error raised while ingesting a dataset.
+
+    Raised for an unknown dataset id, a missing source folder, an unreadable or malformed source file, a failed
+    download, or a native artifact that does not hold together. Store failures raise `StoreError` instead.
 
     Example:
         >>> try:
@@ -51,14 +52,19 @@ def build(
     source: str | PathLike[str] | None = None,
     jobs: SupportsIndex | None = None,
     fetch: bool = False,
+    *,
+    downloads: SupportsIndex | None = None,
+    dataset_index: bool = False,
+    source_index: bool = False,
 ) -> dict[str, object]:
-    """Builds a dataset into the store, once: every unit's native parse (each source byte read once), its lowering to
-    THE-IR, the source and dataset indexes, and the pins `source.<dataset>` and `dataset.<dataset>`.
+    """Builds a dataset into the store, once.
 
-    Every stage is a store artifact, so a rerun on an unchanged source does no work. The build runs on a worker
-    thread while this call waits, checking for Ctrl-C every 150 ms; on `KeyboardInterrupt` units in flight stop and
-    leave nothing behind, finished units stay published, and the interrupt is re-raised (a second Ctrl-C stops
-    waiting). `thought_embeddings.ingest.build` wraps this and returns the dataset as `thought_embeddings.ir.Dataset`.
+    A build is every unit's native parse (each source byte read once), its lowering to THE-IR, the source and
+    dataset indexes, and the pins `source.<dataset>` and `dataset.<dataset>`. Every stage is a store artifact, so a
+    rerun on an unchanged source does no work. The build runs on a worker thread while this call waits, checking for
+    Ctrl-C every 150 ms; on `KeyboardInterrupt` units in flight stop and leave nothing behind, finished units stay
+    published, and the interrupt is re-raised (a second Ctrl-C stops waiting).
+    `thought_embeddings.ingest.build` wraps this and returns the dataset as `thought_embeddings.ir.Dataset`.
 
     Args:
         store (Store): The store to build into.
@@ -68,14 +74,23 @@ def build(
         jobs (SupportsIndex | None): Units run at once (default: the available cores, fewer on a small-memory machine);
             0 counts as 1.
         fetch (bool): Download whatever the source folder lacks first, as `fetch` does.
+        downloads (SupportsIndex | None): With `fetch`, downloads at once (at most 6, which is the default); 0 counts as
+            1.
+        dataset_index (bool): Also return the dataset index this build pinned, each recording located in the store.
+        source_index (bool): Also return the source index this build pinned, each unit's native artifact located.
 
     Returns:
         dict[str, object]: What the build did: `dataset`, `key` (the dataset index), `source` (the source index),
-        `parsed` and `lowered` (units done by this run), `nothing_done`, `capabilities`, and `unmet`: capabilities
-        `datasets/registry.toml` expects that the lowered data does not give.
+        `parsed` and `lowered` (units done by this run), `raced` (parses and lowerings done twice, because another run
+        published the same artifact first), `nothing_done`, `capabilities`, and `unmet`: capabilities
+        `datasets/registry.toml` expects that the lowered data does not give. When asked for, also `dataset_index` (as
+        the `ir` module's `dataset_index` returns it) and `source_index` (as `source_index` returns it), both taken from
+        this run rather than read back through the pins.
 
     Raises:
-        IngestError: The dataset has no adapter, its source is missing, a download fails, or a file cannot be read.
+        IngestError: The dataset has no adapter, its source is missing, a download fails, or a file cannot be read;
+            with `source_index`, a native artifact the build just published is gone from the store.
+        IrError: With `dataset_index`, a recording the build just published is gone from the store.
         StoreError: The store failed.
         KeyboardInterrupt: The build was interrupted and cancelled.
 
@@ -85,24 +100,28 @@ def build(
     """
 
 def fetch(
-    store: Store, dataset: str = 'zuco1', source: str | PathLike[str] | None = None, jobs: SupportsIndex | None = None
+    store: Store,
+    dataset: str = 'zuco1',
+    source: str | PathLike[str] | None = None,
+    downloads: SupportsIndex | None = None,
 ) -> dict[str, object]:
-    """Downloads a dataset's published files into its source folder: in parallel, resumable, each checked against its
-    published checksum and fingerprinted as it streams in, so a later build never reads it twice.
+    """Downloads a dataset's published files into its source folder.
 
-    The download runs on a worker thread; Ctrl-C cancels it as `build` describes, and a rerun resumes partial files.
+    Downloads run in parallel and resume a partial file. Each file is checked against its published checksum and
+    fingerprinted as it streams in, so a later build never reads it twice. The download runs on a worker thread;
+    Ctrl-C cancels it as `build` describes, and a rerun resumes partial files.
 
     Args:
         store (Store): The store whose source-fingerprint cache records each download.
         dataset (str): The dataset id, such as `'zuco1'`.
         source (str | PathLike[str] | None): Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`, else
             under `res/data` in the thought-embeddings workspace.
-        jobs (SupportsIndex | None): Downloads at once (at most 6; default: the available cores, fewer on a small-memory
-            machine); 0 counts as 1.
+        downloads (SupportsIndex | None): Downloads at once (at most 6, which is the default); 0 counts as 1.
 
     Returns:
-        dict[str, object]: What the fetch did: `root`, `downloaded` (bytes), `seconds`, and `files`, each with `path`,
-        `bytes` and `outcome` (`'present'`, `'downloaded'` or `'resumed'`).
+        dict[str, object]: What the fetch did: `root`, `downloaded` (bytes added to the folder), `transferred` (bytes
+        received from the hosts), `seconds`, `files`, each with `path`, `bytes` and `outcome` (`'present'`,
+        `'downloaded'` or `'resumed'`), and `leftovers`: partial downloads no fetched file will complete, left in place.
 
     Raises:
         IngestError: The dataset has no adapter or names no remote source, a download fails or does not match its
@@ -155,6 +174,9 @@ def require_verified(verified: bool, files: SupportsGetItem[int, tuple[str, str]
 def source_index(store: Store, dataset: str = 'zuco1') -> dict[str, object] | None:
     """Reads the pinned source index of a dataset without building anything.
 
+    Each unit's native artifact is located in the store, on every core. The lookup runs on a worker thread while
+    this call waits, so Ctrl-C stops it.
+
     Args:
         store (Store): The store to read.
         dataset (str): The dataset id, such as `'zuco1'`.
@@ -165,9 +187,10 @@ def source_index(store: Store, dataset: str = 'zuco1') -> dict[str, object] | No
         into this store.
 
     Raises:
-        IngestError: The dataset id has no adapter, the index or one of its native artifacts cannot be read, or the
-            pinned index artifact is gone or failed verification.
+        IngestError: Nothing is pinned under the id and no adapter implements it (a mistyped id), the index or one
+            of its native artifacts cannot be read, or the pinned index artifact is gone or failed verification.
         StoreError: The store failed.
+        KeyboardInterrupt: The lookup was interrupted.
 
     Example:
         >>> source_index(store, 'zuco1') is None
@@ -179,9 +202,14 @@ def verify(
     dataset: str = 'zuco1',
     references: str | PathLike[str] | None = None,
     jobs: SupportsIndex | None = None,
+    *,
+    allow_missing: bool = False,
 ) -> dict[str, object]:
-    """Compares every unit's native digest with an independent reader's reference digest (`<stem>.json`), on every core,
-    and republishes the source and dataset indexes, verified only if every unit passed.
+    """Compares every unit's native digest with an independent reader's reference digest (`<stem>.json`).
+
+    The digests are computed on every core. The source and dataset indexes are republished, verified only if every
+    unit passed. The comparisons that ran are recorded before the check is refused: a check is refused when a unit's
+    parity failed, now or in an earlier run, or when a unit has no reference and `allow_missing` is not set.
 
     Args:
         store (Store): The store holding the built dataset.
@@ -190,14 +218,17 @@ def verify(
             `$THE_PARITY`, else under `res/parity` in the thought-embeddings workspace.
         jobs (SupportsIndex | None): Units digested at once (default: the available cores, fewer on a small-memory
             machine); 0 counts as 1.
+        allow_missing (bool): Accept a folder without a reference for some units (the dataset then stays unverified).
 
     Returns:
-        dict[str, object]: `source` (the new source index key), `verified`, `checked`, `failed` and `missing` (units
-        with no reference).
+        dict[str, object]: `source` (the new source index key), `verified`, `checked`, `failed`, `missing` (units with
+        no reference) and `source_index`: the republished source index as `source_index` returns it, taken from this run
+        rather than read back through the pin.
 
     Raises:
         IngestError: The dataset has no independent reader or was never built, the folder is missing or holds no
-            reference for any unit, or a reference was computed from another source file.
+            reference for any unit, a reference was computed from another source file, some unit has no reference
+            (unless `allow_missing`), or some unit's parity failed; the message names every unit of both kinds.
         StoreError: The store failed.
         KeyboardInterrupt: The check was interrupted and cancelled.
 

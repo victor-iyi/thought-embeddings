@@ -8,14 +8,16 @@ license.workspace = true
 authors.workspace = true
 
 [features]
-# Exposes `testing`: synthetic datasets (trials, reading, nested blocks) built straight into a store.
-testing = []
+# Exposes `testing`: synthetic datasets (trials, reading, nested blocks) built straight into a store, and scratch
+# folders under the workspace's `res/tmp` to build them in.
+testing = ["dep:tempfile"]
 
 # Kept apart from `the-data` so a view-only dependency (DSP, resampling) never enters the adapters' closure and
 # re-parses every dataset. Never depend on `the-data` or `the-ingest` here (`the-store`'s lockfile test checks it).
 [dependencies]
 rayon.workspace = true
 serde.workspace = true
+tempfile = { workspace = true, optional = true }
 serde_json.workspace = true
 thiserror.workspace = true
 the-ir.workspace = true

@@ -14,11 +14,6 @@ use serde_json::Value;
 /// Integers stay exact: an unsigned value above `i64::MAX` (a 64-bit content id, say) becomes the same Python `int`,
 /// never a float. Object keys arrive sorted, as `serde_json` stores them.
 ///
-/// # Arguments
-///
-/// * `py` - The attached interpreter that owns the new objects.
-/// * `value` - The record to convert; it is only read.
-///
 /// # Errors
 ///
 /// Any `PyErr` Python raises while building a `list` or `dict` (in practice only `MemoryError`).
@@ -61,12 +56,8 @@ pub(crate) fn to_python<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'
 /// `repr(value)` as Python computes it, for `__repr__` methods that must quote the way Python does.
 ///
 /// Rust's `{:?}` quotes strings with `"` and prints `true`; Python's `repr` quotes with `'` (switching to `"` when the
-/// text holds a `'`) and prints `True`, so a `__repr__` built from it reads as Python.
-///
-/// # Arguments
-///
-/// * `py` - The attached interpreter.
-/// * `value` - Anything PyO3 can convert to a Python object, such as `&str`, `bool` or `&Path`.
+/// text holds a `'`) and prints `True`, so a `__repr__` built from it reads as Python. `value` is anything PyO3 can
+/// convert, such as `&str`, `bool` or `&Path`.
 ///
 /// # Errors
 ///

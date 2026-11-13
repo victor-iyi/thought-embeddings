@@ -4,7 +4,7 @@ Short, self-contained scripts using the `thought_embeddings` API. Run from `bind
 script takes `--help`.
 
 Every script, with its purpose, the data it reads and its command, is listed once, in
-[docs/examples.md](../../../docs/examples.md#python). This page adds the real-data commands.
+[Examples](../../../docs/guide/examples.md#python). This page adds the real-data commands.
 
 Each works in a temporary store, deleted on exit, unless you pass `--root DIR` (`verify_parity.py --real` uses the
 default store, so its build is kept). `tests/test_examples.py` runs them all, so they stay in step with the API.
@@ -14,7 +14,7 @@ flowchart LR
   run["run 1"] -- "created" --> store[("store")]
   run2["run 2, same recipe"] -- "hit" --> store
   other["another machine"] -- "fetched" --> remote[("remote tier")]
-  store -. push .-> remote
+  store -. "the store push (CLI)" .-> remote
 ```
 
 ## On real data

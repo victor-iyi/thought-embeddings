@@ -5,24 +5,33 @@
 //! EEG; an aggregate `read` recording; S1's `read` recording has one more sentence, without text; S2's `listen` one
 //! more, of stimulus 5, without samples. Stimuli 0 and 1 are near-duplicates.
 
-use std::collections::{BTreeMap, BTreeSet};
+pub mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{Fixture, Scratch, TestResult, on_threads, scratch, view_outputs, within};
 use the_ir::layout::event_text;
 use the_ir::{ContentId, EventKind, Level};
-use the_store::{Outcome, Store};
+use the_store::Outcome;
 use the_view::{Fold, Protocol, Role, Skipped, Split, Splits, View, ViewError, testing};
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+/// The synthetic datasets the splits are tested on, by the id each is pinned under.
+const DATASETS: [(&str, Fixture); 3] = [
+  ("readers", testing::readers),
+  ("trials", testing::trials),
+  ("reading", testing::reading),
+];
 
-/// A store in a fresh directory, with `readers`, `trials` and `reading` built and pinned.
-fn store() -> Result<(tempfile::TempDir, Store), Box<dyn std::error::Error>> {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path().join("store"))?;
-  testing::readers(&store, "readers")?;
-  testing::trials(&store, "trials")?;
-  testing::reading(&store, "reading")?;
+/// A store of [`DATASETS`] in a fresh directory, for a test that counts artifacts or builds more datasets.
+fn store() -> Result<Scratch, Box<dyn std::error::Error>> {
+  scratch(&DATASETS)
+}
 
-  Ok((root, store))
+/// The store of [`DATASETS`] shared by the tests that only read what views hold.
+fn shared() -> Result<Arc<Scratch>, Box<dyn std::error::Error>> {
+  common::shared(&DATASETS)
 }
 
 /// What a fold's roles hold, read from the tables and the recordings.
@@ -48,6 +57,7 @@ fn seen(view: &View<'_>, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn s
       let entry = &index.recordings[position];
       let recording = view.dataset().recording(view.store(), entry)?;
       let text = recording.event_texts()?[usize::try_from(event)?][event_text::TEXT];
+
       seen.subjects.entry(role).or_default().insert(entry.id.subject.clone());
       seen.tasks.entry(role).or_default().insert(entry.id.task.clone());
 
@@ -87,8 +97,9 @@ fn id(s: usize) -> u64 {
 
 #[test]
 fn loso_holds_each_subject_out_and_two_named_others_validate() -> TestResult {
-  let (_root, store) = store()?;
-  let view = View::open(&store, "readers")?;
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
 
   assert_eq!(splits.folds().len(), 6);
@@ -135,8 +146,9 @@ fn loso_holds_each_subject_out_and_two_named_others_validate() -> TestResult {
 
 #[test]
 fn loso_stimulus_never_trains_on_a_held_out_stimulus_and_counts_near_duplicates() -> TestResult {
-  let (_root, store) = store()?;
-  let view = View::open(&store, "readers")?;
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence))?;
 
   for (f, fold) in splits.folds().iter().enumerate() {
@@ -177,8 +189,9 @@ fn loso_stimulus_never_trains_on_a_held_out_stimulus_and_counts_near_duplicates(
 
 #[test]
 fn transfer_task_trains_on_one_task_and_scores_every_task_reporting_overlap() -> TestResult {
-  let (_root, store) = store()?;
-  let view = View::open(&store, "readers")?;
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::TransferTask, EventKind::Sentence))?;
 
   assert_eq!(splits.folds().len(), 12, "6 subjects x 2 tasks");
@@ -284,8 +297,9 @@ fn a_relowering_that_changes_no_unit_leaves_the_split_a_hit() -> TestResult {
 
 #[test]
 fn enrollment_calibrates_on_stimuli_it_never_scores() -> TestResult {
-  let (_root, store) = store()?;
-  let view = View::open(&store, "readers")?;
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::Enrollment { percent: 50 }, EventKind::Sentence))?;
 
   for (f, fold) in splits.folds().iter().enumerate() {
@@ -320,11 +334,12 @@ fn enrollment_calibrates_on_stimuli_it_never_scores() -> TestResult {
 
 #[test]
 fn a_split_is_the_same_on_one_thread_as_on_every_core() -> TestResult {
-  let build = |threads: usize| -> Result<(Vec<Fold>, Vec<u32>), Box<dyn std::error::Error>> {
+  // The folds, every fold's members per role, and the content hash of both artifacts (the units and the split),
+  // built in a fresh store on a pool of `threads`.
+  let build = |threads: usize| -> Result<_, Box<dyn std::error::Error>> {
     let (_root, store) = store()?;
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
 
-    let built: Result<(Vec<Fold>, Vec<u32>), ViewError> = pool.install(|| {
+    let (folds, members) = on_threads(threads, || -> Result<(Vec<Fold>, Vec<u32>), ViewError> {
       let view = View::open(&store, "readers")?;
       let splits = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence).seed(3))?;
 
@@ -337,12 +352,16 @@ fn a_split_is_the_same_on_one_thread_as_on_every_core() -> TestResult {
         .collect();
 
       Ok((splits.folds().to_vec(), members))
-    });
+    })??;
 
-    Ok(built?)
+    Ok((folds, members, view_outputs(&store)?))
   };
 
-  assert_eq!(build(1)?, build(8)?);
+  let alone = build(1)?;
+  let kinds: Vec<&str> = alone.2.iter().map(|(kind, _, _)| kind.as_str()).collect();
+
+  assert_eq!(kinds, ["view.split_units", "view.splits"]);
+  assert_eq!(alone, build(8)?);
 
   Ok(())
 }
@@ -384,8 +403,9 @@ fn too_few_subjects_a_missing_capability_or_unit_or_a_bad_share_are_refused_befo
 
 #[test]
 fn the_last_fold_asked_for_is_kept_and_only_it() -> TestResult {
-  let (_root, store) = store()?;
-  let view = View::open(&store, "readers")?;
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
   let splits = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
   let first = splits.members(0);
 
@@ -480,68 +500,143 @@ fn a_subject_without_samples_is_skipped_per_cell_and_text_twins_are_held_out_tog
 }
 
 #[test]
+fn a_subject_left_without_units_by_a_fold_s_held_out_stimuli_does_not_validate_in_it() -> TestResult {
+  let (_root, store) = scratch(&[("sparse", testing::sparse_readers)])?;
+  let view = View::open(&store, "sparse")?;
+  let lone = "S8".to_owned();
+  let (mut left_out, mut taking_part) = (0, 0);
+
+  for seed in 0..8 {
+    let splits = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence).seed(seed))?;
+
+    // S8 reads only stimulus 0. A fold that holds stimulus 0 out, or its near-duplicate, stimulus 1, leaves S8 no
+    // unit. Were S8 named a validator there, the fold would have a validator without units and be skipped.
+    assert_eq!(splits.skipped(), [], "seed {seed}");
+    assert_eq!(splits.folds().len(), 7, "seed {seed}: a fold per subject");
+
+    for (f, fold) in splits
+      .folds()
+      .iter()
+      .enumerate()
+      .filter(|(_, fold)| fold.held_out != lone)
+    {
+      let test = stimuli(&seen(&view, &splits, f)?, Role::Test);
+      let takes_part = fold.validation.contains(&lone) || fold.train.contains(&lone);
+
+      if test.contains(&id(0)) || test.contains(&id(1)) {
+        assert!(!takes_part, "seed {seed} fold {f}: S8 has no unit left");
+
+        left_out += 1;
+      } else {
+        assert!(takes_part, "seed {seed} fold {f}: S8 keeps its unit");
+
+        taking_part += 1;
+      }
+    }
+  }
+
+  assert!(
+    left_out > 0 && taking_part > 0,
+    "both happen over the seeds: left out of {left_out} folds, in {taking_part}"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn class_labels_are_stimuli_so_trials_split_as_sentences_do() -> TestResult {
+  let (_root, store) = scratch(&[("cohort", testing::trial_cohort)])?;
+  let view = View::open(&store, "cohort")?;
+
+  // Five subjects with twelve trials each, labelled in turn from four labels; the last trial has no samples.
+  let loso = view.splits(&Split::new(Protocol::Loso, EventKind::Trial))?;
+
+  assert_eq!((loso.folds().len(), loso.skipped().len()), (5, 0));
+
+  for (f, fold) in loso.folds().iter().enumerate() {
+    let seen = seen(&view, &loso, f)?;
+
+    assert_eq!(fold.held_out, format!("P0{}", f + 1), "folds in subject order");
+    assert_eq!(subjects(&seen, Role::Test), BTreeSet::from([fold.held_out.clone()]));
+    assert_eq!(seen.units.get(&Role::Test).copied(), Some(11), "fold {f}");
+    assert_eq!(stimuli(&seen, Role::Test).len(), 4, "every label is tested");
+    assert_eq!(fold.excluded.get("no neural samples"), Some(&5), "a trial per subject");
+    assert_eq!(fold.units.iter().sum::<u64>(), 55, "5 subjects x 11");
+  }
+
+  // Held out by stimulus, a stimulus is a label: half of the four are tested, and no other subject trains on them.
+  let by_label = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Trial))?;
+
+  assert_eq!((by_label.folds().len(), by_label.skipped().len()), (5, 0));
+
+  for (f, fold) in by_label.folds().iter().enumerate() {
+    let seen = seen(&view, &by_label, f)?;
+    let test = stimuli(&seen, Role::Test);
+
+    let training: BTreeSet<u64> = stimuli(&seen, Role::Train)
+      .union(&stimuli(&seen, Role::Validation))
+      .copied()
+      .collect();
+
+    assert_eq!((test.len(), training.len()), (2, 2), "fold {f}");
+    assert!(test.is_disjoint(&training), "fold {f}: a tested label trains");
+    assert_eq!(fold.near_duplicates, 0, "labels of one word share none");
+  }
+
+  Ok(())
+}
+
+#[test]
 fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
   use rayon::prelude::*;
 
-  // Each round builds into a fresh store, so the builds themselves run inside the loop; a lock held across parallel
-  // work would hang a round, and the timeout turns that into a failure.
-  let (sender, receiver) = std::sync::mpsc::channel();
+  // Each round builds into a fresh store, so the builds themselves run inside the loop. A lock held across parallel
+  // work would hang a round, and the deadline turns that into a failure.
+  within(Duration::from_secs(120), || {
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(4)
+      .build()
+      .map_err(|e| e.to_string())?;
 
-  std::thread::spawn(move || {
-    let run = || -> Result<(), String> {
-      let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .map_err(|e| e.to_string())?;
+    for _ in 0..6 {
+      let (_root, store) = store().map_err(|e| e.to_string())?;
 
-      for _ in 0..6 {
-        let (_root, store) = store().map_err(|e| e.to_string())?;
+      pool.install(|| -> Result<(), String> {
+        let view = View::open(&store, "readers").map_err(|e| e.to_string())?;
 
-        pool.install(|| -> Result<(), String> {
-          let view = View::open(&store, "readers").map_err(|e| e.to_string())?;
+        let protocols = [
+          Protocol::Loso,
+          Protocol::LosoStimulus { percent: 50 },
+          Protocol::TransferTask,
+          Protocol::Enrollment { percent: 50 },
+        ];
 
-          let protocols = [
-            Protocol::Loso,
-            Protocol::LosoStimulus { percent: 50 },
-            Protocol::TransferTask,
-            Protocol::Enrollment { percent: 50 },
-          ];
+        let all: Vec<Splits> = protocols
+          .par_iter()
+          .map(|&p| {
+            view
+              .splits(&Split::new(p, EventKind::Sentence))
+              .map_err(|e| e.to_string())
+          })
+          .collect::<Result<_, _>>()?;
 
-          let all: Vec<Splits> = protocols
-            .par_iter()
-            .map(|&p| {
-              view
-                .splits(&Split::new(p, EventKind::Sentence))
-                .map_err(|e| e.to_string())
-            })
-            .collect::<Result<_, _>>()?;
+        for splits in &all {
+          let counted: Vec<u64> = (0..splits.folds().len())
+            .into_par_iter()
+            .map(|f| splits.members(f).role(Role::Test).len() as u64)
+            .collect();
 
-          for splits in &all {
-            let counted: Vec<u64> = (0..splits.folds().len())
-              .into_par_iter()
-              .map(|f| splits.members(f).role(Role::Test).len() as u64)
-              .collect();
+          let expected: Vec<u64> = splits.folds().iter().map(|f| f.units[Role::Test.index()]).collect();
 
-            let expected: Vec<u64> = splits.folds().iter().map(|f| f.units[Role::Test.index()]).collect();
-
-            if counted != expected {
-              return Err(format!("members {counted:?}, counts {expected:?}"));
-            }
+          if counted != expected {
+            return Err(format!("members {counted:?}, counts {expected:?}"));
           }
+        }
 
-          Ok(())
-        })?;
-      }
+        Ok(())
+      })?;
+    }
 
-      Ok(())
-    };
-
-    let _ = sender.send(run());
-  });
-
-  let outcome = receiver
-    .recv_timeout(std::time::Duration::from_secs(120))
-    .map_err(|_| "hung: a lock held across parallel work")?;
-
-  Ok(outcome?)
+    Ok(())
+  })
 }

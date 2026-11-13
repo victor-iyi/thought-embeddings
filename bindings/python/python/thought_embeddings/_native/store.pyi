@@ -8,7 +8,59 @@ from os import PathLike
 from pathlib import Path
 from typing import final
 
-__all__ = ['Store', 'StoreError', 'StoreStatus']
+from _typeshed import SupportsGetItem
+
+__all__ = ['Artifact', 'Store', 'StoreError', 'StoreStatus']
+
+@final
+class Artifact:
+    """One published artifact, verified when it was found: its key, its kind, its files and where they are.
+
+    The store never rewrites a published file, so the paths stay valid for as long as the artifact is kept.
+
+    Example:
+        >>> artifact = store.artifact(key)
+        >>> artifact.path('note.txt').read_bytes()
+        b'hello'
+    """
+    def __repr__(self, /) -> str:
+        """The artifact as its kind and the start of its key: `Artifact(kind='demo.note', key='5c1f0a9e...')`.
+
+        Returns:
+            str: The text, with the kind quoted as Python quotes a string.
+
+        Example:
+            >>> store.artifact(key)
+            Artifact(kind='demo.note', key='5c1f0a9e...')
+        """
+    @property
+    def dir(self, /) -> Path:
+        """The artifact's directory in the local store."""
+    @property
+    def files(self, /) -> list[str]:
+        """The artifact's files, as paths inside it, sorted."""
+    @property
+    def key(self, /) -> str:
+        """The artifact's key, 64 hex characters."""
+    @property
+    def kind(self, /) -> str:
+        """What the artifact is, such as `'demo.note'`."""
+    def path(self, /, name: str) -> Path:
+        """Finds one of the artifact's files, without touching the disk.
+
+        Args:
+            name (str): The file's path inside the artifact, as `files` lists it.
+
+        Returns:
+            Path: The file's absolute path; a name the artifact does not hold gives a path that does not exist.
+
+        Raises:
+            StoreError: `name` is absolute or leaves the artifact.
+
+        Example:
+            >>> store.artifact(key).path('note.txt').name
+            'note.txt'
+        """
 
 @final
 class Store:
@@ -36,6 +88,10 @@ class Store:
         Raises:
             StoreError: The directory cannot be created, `$THE_STORE` is relative, or `remote` is not a directory.
 
+        Warns:
+            UserWarning: `root` is inside a thought-embeddings workspace but outside its `res/` folder, where a store
+                is easy to lose track of.
+
         Example:
             >>> store = Store(tempfile.mkdtemp(), remote='/mnt/shared/the-store')
         """
@@ -48,6 +104,24 @@ class Store:
         Example:
             >>> Store('/tmp/store')
             Store('/tmp/store')
+        """
+    def artifact(self, /, key: str) -> Artifact | None:
+        """Finds an artifact and verifies it, once: every file of it is then read through the returned object.
+
+        Args:
+            key (str): The artifact's key.
+
+        Returns:
+            Artifact | None: The artifact, or `None` if the store does not hold it. An artifact that fails verification
+            is quarantined and reported absent (`None`), so producing it again rebuilds it.
+
+        Raises:
+            StoreError: `key` is not a key, or the store cannot be read.
+
+        Example:
+            >>> artifact = store.artifact(key)
+            >>> artifact.kind, artifact.files
+            ('demo.note', ['note.txt'])
         """
     def fingerprint(self, /, path: str | PathLike[str]) -> str:
         """Hashes a file outside the store, once: the result is cached until the file's size or change time moves.
@@ -69,7 +143,8 @@ class Store:
         """Hashes one group of an artifact's files: what a downstream recipe takes as input to read only that group.
 
         Re-producing the artifact with that group's bytes unchanged leaves the group hash, and so everything
-        downstream of it, unchanged.
+        downstream of it, unchanged. Only the artifact's manifest is read: no file is hashed again, and an artifact
+        held only by the remote tier is not downloaded.
 
         Args:
             key (str): The artifact's key.
@@ -79,8 +154,8 @@ class Store:
             str: A key (64 hex characters) over the prefix and each matching file's path, size and BLAKE3.
 
         Raises:
-            StoreError: `key` is not a key, or the store does not hold the artifact; one that fails verification is
-                quarantined first, so it is reported as not held.
+            StoreError: `key` is not a key, the store does not hold the artifact, or its manifest does not read. The
+                files are not verified here: reading the artifact (`artifact`, `path`) does that.
 
         Example:
             >>> store.group_hash(key, 'samples/')
@@ -89,11 +164,14 @@ class Store:
     def keys(self, /) -> list[str]:
         """Lists every published artifact.
 
+        Every artifact's manifest is read to order them by creation time, so the call costs one small read per
+        artifact. A manifest that does not parse is an error here; `status()` counts it as `unreadable` instead.
+
         Returns:
             list[str]: The artifacts' keys (64 hex characters), oldest first.
 
         Raises:
-            StoreError: The store cannot be read.
+            StoreError: The store cannot be read, or an artifact's manifest does not parse.
 
         Example:
             >>> len(store.keys())
@@ -101,6 +179,8 @@ class Store:
         """
     def path(self, /, key: str, name: str) -> Path | None:
         """Finds one file of a verified artifact.
+
+        The artifact is verified on every call; to read several of its files, take `artifact(key)` once.
 
         Args:
             key (str): The artifact's key.
@@ -218,6 +298,32 @@ class Store:
         Example:
             >>> store.verify(key), store.verify(key, force=True)
             ('stamped', 'hashed')
+        """
+    def verify_many(
+        self, /, keys: SupportsGetItem[int, str], force: bool = False
+    ) -> list[tuple[str, typing.Literal['hashed', 'stamped'] | None, str | None]]:
+        """Verifies many artifacts, several at a time, and carries on past a failure.
+
+        One corrupt artifact never hides the state of the rest: each key gets its own answer, in the order asked.
+        Name each key once. The check runs on a worker thread, so Ctrl-C stops it before the next artifact.
+
+        Args:
+            keys (SupportsGetItem[int, str]): The artifacts' keys.
+            force (bool): Hash every file even when its size and change time are unchanged since the last check.
+
+        Returns:
+            list[tuple[str, Literal['hashed', 'stamped'] | None, str | None]]: One `(key, how, error)` per key, in the
+            order of `keys`. For an artifact that passed, `how` is `'hashed'` or `'stamped'` and `error` is `None`. For
+            one that did not, `how` is `None` and `error` says why: the store does not hold it, or a file does not match
+            (the artifact is then quarantined).
+
+        Raises:
+            StoreError: One of `keys` is not a key; nothing is verified then.
+            KeyboardInterrupt: The check was interrupted and cancelled.
+
+        Example:
+            >>> store.verify_many([key], force=True)
+            [('5c1f...', 'hashed', None)]
         """
 
 @final

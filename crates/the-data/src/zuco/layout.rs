@@ -278,11 +278,7 @@ impl Source {
   /// Every source, in code order.
   pub const ALL: [Self; 5] = [Self::None, Self::Block, Self::Sentence, Self::Segment, Self::Et];
 
-  /// The source with this code, or `None` for a code no source has.
-  ///
-  /// # Arguments
-  ///
-  /// * `code` - a value of the [`kind::SOURCE`] column.
+  /// The source with this code (a value of the [`kind::SOURCE`] column), or `None` for a code no source has.
   ///
   /// # Examples
   ///
@@ -317,11 +313,7 @@ impl Frame {
   /// Every frame, in code order.
   pub const ALL: [Self; 2] = [Self::Bulk, Self::Small];
 
-  /// The frame with this code, or `None` for a code no frame has.
-  ///
-  /// # Arguments
-  ///
-  /// * `code` - a value of the [`block::FRAME`] column.
+  /// The frame with this code (a value of the [`block::FRAME`] column), or `None` for a code no frame has.
   ///
   /// # Examples
   ///
@@ -338,10 +330,7 @@ impl Frame {
 
   /// The frame a value's blocks go to: [`Small`](Self::Small) for a char value or one of exactly one element.
   ///
-  /// # Arguments
-  ///
-  /// * `char` - whether the value is of class `char`.
-  /// * `numel` - the value's element count (the product of its dims).
+  /// `numel` is the value's element count: the product of its dims.
   ///
   /// # Examples
   ///
@@ -396,11 +385,8 @@ impl SegmentKind {
   /// Every kind, in code order.
   pub const ALL: [Self; 5] = [Self::Absent, Self::Slice, Self::PrefixSlice, Self::Own, Self::Other];
 
-  /// The kind with this code, or `None` for a code no kind has (a negative one included).
-  ///
-  /// # Arguments
-  ///
-  /// * `code` - a value of the [`segment::KIND`] column.
+  /// The kind with this code (a value of the [`segment::KIND`] column), or `None` for a code no kind has, a
+  /// negative one included.
   ///
   /// # Examples
   ///
@@ -453,11 +439,8 @@ impl EtKind {
   /// Every kind, in code order.
   pub const ALL: [Self; 3] = [Self::Absent, Self::Samples, Self::Other];
 
-  /// The kind with this code, or `None` for a code no kind has (a negative one included).
-  ///
-  /// # Arguments
-  ///
-  /// * `code` - a value of the [`segment::ET_KIND`] column.
+  /// The kind with this code (a value of the [`segment::ET_KIND`] column), or `None` for a code no kind has, a
+  /// negative one included.
   ///
   /// # Examples
   ///
@@ -473,6 +456,14 @@ impl EtKind {
   }
 
   /// The name used in reports (`report.json`'s `segments.et` keys) and in `schema.json`.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_data::zuco::layout::EtKind;
+  ///
+  /// assert_eq!(EtKind::Samples.name(), "samples");
+  /// ```
   #[must_use]
   pub const fn name(self) -> &'static str {
     match self {

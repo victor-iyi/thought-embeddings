@@ -47,12 +47,15 @@ class RefusingProxy:
                 connection, _ = self._server.accept()
             except OSError:
                 return
+
             with connection:
                 # The whole request head, not one `recv`: a partial read records a cut request line, and closing with
                 # unread bytes resets the connection, which the client retries as a transient failure.
                 head = b''
+
                 while b'\r\n\r\n' not in head and (chunk := connection.recv(4096)):
                     head += chunk
+
                 self.requests.append(head.split(b'\r\n', 1)[0].decode(errors='replace'))
                 connection.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
 
@@ -73,12 +76,17 @@ def proxy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RefusingP
         RefusingProxy: The proxy, whose `requests` show any attempted download.
     """
     refusing = RefusingProxy()
+
     for name in ('ALL_PROXY', 'HTTPS_PROXY', 'HTTP_PROXY'):
         monkeypatch.setenv(name, refusing.url)
+
     for name in ('all_proxy', 'https_proxy', 'http_proxy', 'NO_PROXY', 'no_proxy'):
         monkeypatch.delenv(name, raising=False)
+
     monkeypatch.setenv('THE_DATA', str(tmp_path / 'data'))
+
     yield refusing
+
     refusing.close()
 
 
@@ -97,6 +105,41 @@ def store(tmp_path: Path) -> thought_embeddings.Store:
 
     Returns:
         thought_embeddings.Store: An empty store.
-
     """
     return thought_embeddings.Store(tmp_path / 'store')
+
+
+# Built once for the whole session: a build is the slow part of a test, and these tests only read what it made.
+@pytest.fixture(scope='session')
+def zuco_store(tmp_path_factory: pytest.TempPathFactory) -> thought_embeddings.Store:
+    """A store holding the fixture corpus, built once and shared: for tests that read it and change nothing in it.
+
+    Args:
+        tmp_path_factory (pytest.TempPathFactory): pytest's session-wide scratch directories.
+
+    Returns:
+        thought_embeddings.Store: The store, with `source.zuco1` and `dataset.zuco1` pinned.
+    """
+    shared = thought_embeddings.Store(tmp_path_factory.mktemp('zuco') / 'store')
+    thought_embeddings.ingest.build(shared, 'zuco1', CORPUS, jobs=1)
+
+    return shared
+
+
+# A new object for each test: a `Dataset` keeps its decoded texts and the recordings it opened, which one test must
+# not hand to the next.
+@pytest.fixture
+def zuco(zuco_store: thought_embeddings.Store) -> thought_embeddings.ir.Dataset:
+    """The fixture corpus as THE-IR, read afresh from the shared store.
+
+    Args:
+        zuco_store (thought_embeddings.Store): The shared store holding the built corpus.
+
+    Returns:
+        thought_embeddings.ir.Dataset: The dataset.
+    """
+    dataset = thought_embeddings.ir.dataset(zuco_store, 'zuco1')
+
+    assert dataset is not None
+
+    return dataset

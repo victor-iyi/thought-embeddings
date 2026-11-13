@@ -1,49 +1,34 @@
 //! Telemetry's promises that depend on the environment (`THE_LOG`, `NO_COLOR`) or on the one global subscriber.
 //!
-//! Each test re-runs this test binary as a child process with only that test selected and the environment it needs,
-//! so no test sets a variable another can see (no `unsafe` `set_var`) and each child installs its own subscriber.
+//! Each test runs its body in a child process (`common`) with the environment it needs, so no test sets a variable
+//! another can see, and each child installs its own subscriber.
+
+mod common;
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use the::telemetry::{self, Color, Options, Record, Verbosity};
 use tracing::Level;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::common::{TestResult, child, is_child, passes};
 
-/// Set in a child process: run the test body instead of spawning.
-const CHILD: &str = "THE_TELEMETRY_TEST_CHILD";
-
-/// Runs `body` in a child process of this test binary, with `THE_LOG` and `NO_COLOR` removed and `env` set.
+/// Runs `body` in the calling test's child, started without `THE_LOG` and `NO_COLOR`, then with `env` set.
 ///
-/// # Arguments
-///
-/// * `name` - the calling test's function name, selected exactly in the child.
-/// * `env` - the variables the child runs with.
-/// * `body` - the test itself; runs only in the child.
+/// `name` is the calling test's function name. `body` is the test itself; it runs only in the child.
 fn in_child(name: &str, env: &[(&str, &str)], body: impl FnOnce() -> TestResult) -> TestResult {
-  if std::env::var_os(CHILD).is_some() {
+  if is_child() {
     return body();
   }
 
-  let output = Command::new(std::env::current_exe()?)
-    .args([name, "--exact", "--nocapture", "--test-threads=1"])
-    .env(CHILD, "1")
+  let mut command = child(name)?;
+
+  command
     .env_remove(telemetry::LOG_ENV)
     .env_remove("NO_COLOR")
-    .envs(env.iter().copied())
-    .output()?;
+    .envs(env.iter().copied());
 
-  let (stdout, stderr) = (
-    String::from_utf8_lossy(&output.stdout),
-    String::from_utf8_lossy(&output.stderr),
-  );
-
-  assert!(output.status.success(), "child {name} failed:\n{stdout}\n{stderr}");
-  assert!(stdout.contains("1 passed"), "the child ran {name}:\n{stdout}");
-
-  Ok(())
+  passes(command, name)
 }
 
 /// The `(level, message)` of every event forwarded, shared with the callback.

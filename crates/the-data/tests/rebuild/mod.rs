@@ -1,6 +1,6 @@
 //! Rebuilds a value tree from an L2 artifact's tables alone, to check L2 against the MAT reader value for value.
 
-#![allow(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
+#![expect(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
 
 use std::fs;
 use std::path::Path;
@@ -9,14 +9,19 @@ use the_adapter::mat::{ArrayClass, Cell, Char, Data, DataType, Dims, Logical, Nu
 use the_data::zuco::L2File;
 use the_data::zuco::layout::{self, NO_REF, SegmentKind, Source, kind, node, segment, sentence};
 
-// Rebuilds the value tree from an L2 artifact's tables alone: the inverse of the writer, column by column.
+/// Rebuilds the value tree from an L2 artifact's tables alone: the inverse of the writer, column by column.
 struct Rebuild<'a> {
+  /// The artifact being read.
   l2: &'a L2File,
+  /// The struct field sets of `schema.json`, by id.
   sets: Vec<Vec<String>>,
+  /// The fields-index row of the next value: values are rebuilt in file order.
   next: usize,
 }
 
+/// Little-endian `bytes` as the data of a numeric array of `class`.
 fn data_of(class: NumericClass, bytes: &[u8]) -> Data {
+  /// `bytes` as a `Data` of one variant, read in that variant's element type.
   macro_rules! le {
     ($variant:ident, $t:ty) => {
       Data::$variant(
@@ -43,6 +48,8 @@ fn data_of(class: NumericClass, bytes: &[u8]) -> Data {
 }
 
 impl Rebuild<'_> {
+  /// The data bytes of the leaf value at fields-index `row`, read through the column its source names; checks the
+  /// segment table's columns for that kind on the way.
   fn leaf_bytes(&self, row: &[u32; node::WIDTH], kinds: [u8; kind::WIDTH]) -> Vec<u8> {
     let reference = row[node::REF] as usize;
     let count = |s: &[i64; segment::WIDTH], column: usize| u64::try_from(s[column]).unwrap();
@@ -51,7 +58,7 @@ impl Rebuild<'_> {
       Source::None => Vec::new(),
       Source::Block => self.l2.block(row[node::REF]).unwrap().to_vec(),
       Source::Sentence => {
-        let s = self.l2.sentences().unwrap()[reference];
+        let s = self.l2.sentences()[reference];
         assert_eq!(s[sentence::HAS_RAW], 1);
 
         self
@@ -61,7 +68,7 @@ impl Rebuild<'_> {
           .to_vec()
       }
       Source::Segment => {
-        let s = &self.l2.segments().unwrap()[reference];
+        let s = &self.l2.segments()[reference];
         let (rows_in, own_rows) = (count(s, segment::ROWS_IN), count(s, segment::OWN_ROWS));
 
         match SegmentKind::from_code(s[segment::KIND]).unwrap() {
@@ -102,7 +109,7 @@ impl Rebuild<'_> {
         }
       }
       Source::Et => {
-        let s = &self.l2.segments().unwrap()[reference];
+        let s = &self.l2.segments()[reference];
 
         self
           .l2
@@ -113,12 +120,14 @@ impl Rebuild<'_> {
     }
   }
 
+  /// Rebuilds the next value and everything inside it; checks that its row names `parent`, `sentence_index` and
+  /// `element`.
   fn value(&mut self, parent: u32, sentence_index: u32, element: u32) -> Value {
     let id = self.next;
     self.next += 1;
 
-    let row = self.l2.nodes().unwrap()[id];
-    let kinds = self.l2.kinds().unwrap()[id];
+    let row = self.l2.nodes()[id];
+    let kinds = self.l2.kinds()[id];
 
     assert_eq!(row[node::PARENT], parent, "row {id}: parent");
     assert_eq!(row[node::SENTENCE], sentence_index, "row {id}: sentence");
@@ -217,7 +226,7 @@ pub fn rebuild(dir: &Path) -> Value {
   let mut rebuild = Rebuild { l2: &l2, sets, next: 0 };
   let value = rebuild.value(NO_REF, NO_REF, NO_REF);
 
-  assert_eq!(rebuild.next, l2.nodes().unwrap().len(), "every row belongs to the tree");
+  assert_eq!(rebuild.next, l2.nodes().len(), "every row belongs to the tree");
 
   value
 }

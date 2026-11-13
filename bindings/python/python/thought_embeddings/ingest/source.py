@@ -12,7 +12,7 @@ Example:
 """
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
@@ -174,6 +174,14 @@ class SourceIndex:
     native: str | None
     verified: bool
     units: tuple[Unit, ...]
+    # Each unit by its name, which is unique in a dataset: `unit` is then a dictionary lookup, not a scan.
+    _by_name: Mapping[str, Unit] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Indexes the units by name."""
+        # A frozen dataclass refuses plain assignment; the lookup is derived from `units`, not part of its identity.
+        # Reversed, so of two units with one name the first is kept, as a scan from the start would find.
+        object.__setattr__(self, '_by_name', {unit.name: unit for unit in reversed(self.units)})
 
     @classmethod
     def _from_record(cls, record: _Record) -> SourceIndex:
@@ -210,11 +218,10 @@ class SourceIndex:
             >>> index.unit('resultsZAB_SR.mat').subject
             'ZAB'
         """
-        for candidate in self.units:
-            if candidate.name == name:
-                return candidate
+        if (found := self._by_name.get(name)) is None:
+            raise KeyError(f'no unit {name!r} in the {self.dataset} source index')
 
-        raise KeyError(f'no unit {name!r} in the {self.dataset} source index')
+        return found
 
     @property
     def all_pass(self) -> bool:
@@ -255,9 +262,11 @@ def source(store: Store, dataset_id: str) -> SourceIndex | None:
             `require_verified()` before reading it for anything downstream of ingest.
 
     Raises:
-        IngestError: No adapter is implemented for `dataset_id`, the index or one of its native artifacts cannot be
-            read, or the pinned index is gone or failed verification (build again to rebuild it).
+        IngestError: Nothing is pinned under `dataset_id` and no adapter implements it (a mistyped id), the index or
+            one of its native artifacts cannot be read, or the pinned index is gone or failed verification (build
+            again to rebuild it).
         StoreError: The store failed.
+        KeyboardInterrupt: Ctrl-C stopped the lookup of the units' native artifacts.
 
     Example:
         >>> thought_embeddings.ingest.source(thought_embeddings.Store(), 'zuco1') is None
@@ -276,6 +285,11 @@ class FetchedFile:
         path (str): Its path relative to the source folder.
         bytes (int): Its size.
         outcome (FetchOutcome): How it was obtained.
+
+    Example:
+        >>> file = FetchedFile('resultsZAB_NR.mat', 5725, 'resumed')
+        >>> file.path, file.outcome
+        ('resultsZAB_NR.mat', 'resumed')
     """
 
     path: str
@@ -283,13 +297,57 @@ class FetchedFile:
     outcome: FetchOutcome
 
 
+@dataclass(frozen=True, slots=True)
+class FetchSummary:
+    """What one fetch did: where the files are, how much it downloaded, and each file's outcome.
+
+    It reads as the sequence of its files (`len`, indexing, iteration), so a rerun that found everything in place
+    shows as every outcome `'present'` and `downloaded == 0`.
+
+    Attributes:
+        root (Path): The source folder the files are in.
+        downloaded (int): Bytes of the files this run completed: the whole of each downloaded or resumed file, the
+            part a resumed one already had on disk included; 0 when every file was already there.
+        seconds (float): How long the fetch took.
+        files (tuple[FetchedFile, ...]): Every file the dataset's adapter reads, sorted by path.
+        transferred (int): Bytes this run received from the hosts: less than `downloaded` when a file was resumed,
+            more when a host would not resume one and sent it again from its start.
+        leftovers (tuple[str, ...]): Partial downloads (`*.part` and the state saved beside one) that no fetched
+            file will complete, relative to `root`. They are reported, never removed.
+
+    Example:
+        >>> summary = FetchSummary(Path('data/zuco1'), 0, 0.1, (FetchedFile('resultsZAB_NR.mat', 5725, 'present'),))
+        >>> len(summary), summary[0].outcome, [file.path for file in summary]
+        (1, 'present', ['resultsZAB_NR.mat'])
+    """
+
+    root: Path
+    downloaded: int
+    seconds: float
+    files: tuple[FetchedFile, ...]
+    transferred: int = 0
+    leftovers: tuple[str, ...] = ()
+
+    def __len__(self) -> int:
+        """The number of files."""
+        return len(self.files)
+
+    def __iter__(self) -> Iterator[FetchedFile]:
+        """Iterates over the files, sorted by path."""
+        return iter(self.files)
+
+    def __getitem__(self, index: int) -> FetchedFile:
+        """The file at `index` in `files`."""
+        return self.files[index]
+
+
 def fetch(
     store: Store,
     dataset_id: str,
     source_dir: str | PathLike[str] | None = None,
     *,
-    jobs: int | None = None,
-) -> tuple[FetchedFile, ...]:
+    downloads: int | None = None,
+) -> FetchSummary:
     """Downloads a dataset's published files into its source folder: in parallel, resumable, checksummed.
 
     A file already at its published size is kept unread; a partial download from an interrupted run is resumed. Each
@@ -301,26 +359,36 @@ def fetch(
         dataset_id (str): The dataset id, such as `'zuco1'`.
         source_dir (str | PathLike[str] | None): Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`,
             else under `res/data` in the thought-embeddings workspace.
-        jobs (int | None): Downloads at once (at most 6); defaults to the available cores.
+        downloads (int | None): Downloads at once; at most 6, which is also the default.
 
     Returns:
-        tuple[FetchedFile, ...]: Every file the dataset's adapter reads, sorted by path.
+        FetchSummary: What the fetch did; it reads as the sequence of its files, sorted by path.
 
     Raises:
         IngestError: The dataset has no adapter or no published files, a download fails, or a file does not match
             its published checksum.
+        StoreError: The store failed.
         KeyboardInterrupt: Ctrl-C cancelled the fetch; finished files stay, partial ones resume on the next run.
 
     Example:
         >>> files = thought_embeddings.ingest.fetch(thought_embeddings.Store(), 'zuco1')  # doctest: +SKIP
-        >>> len(files), files[0].outcome  # the full extract, already downloaded  # doctest: +SKIP
-        (36, 'present')
+        >>> len(files), files[0].outcome, files.downloaded  # the full extract, already there  # doctest: +SKIP
+        (36, 'present', 0)
+        >>> files.transferred, files.leftovers  # nothing asked of the hosts, nothing left behind  # doctest: +SKIP
+        (0, ())
     """
-    record = _native.fetch(store, dataset_id, source_dir, jobs)
+    record = _native.fetch(store, dataset_id, source_dir, downloads)
 
-    return tuple(
-        FetchedFile(path=str(f['path']), bytes=int(cast(int, f['bytes'])), outcome=cast(FetchOutcome, f['outcome']))
-        for f in cast(list[_Record], record['files'])
+    return FetchSummary(
+        root=Path(str(record['root'])),
+        downloaded=int(cast(int, record['downloaded'])),
+        seconds=float(cast(float, record['seconds'])),
+        files=tuple(
+            FetchedFile(path=str(f['path']), bytes=int(cast(int, f['bytes'])), outcome=cast(FetchOutcome, f['outcome']))
+            for f in cast(list[_Record], record['files'])
+        ),
+        transferred=int(cast(int, record['transferred'])),
+        leftovers=tuple(str(path) for path in cast(list[str], record['leftovers'])),
     )
 
 
@@ -336,14 +404,16 @@ def verify(
 
     Digests are computed here, once per native artifact, on every core; a build never computes them. Like
     `the ingest verify`, it fails unless every unit has a reference (or `allow_missing`) and no unit's parity failed,
-    this run or an earlier one; the comparisons that ran are recorded either way.
+    this run or an earlier one; the comparisons that ran are recorded either way. The index returned is the one this
+    run published, handed over by the run itself: the pin is not read back. Each unit's `parity` says how it came
+    out, and a unit still `'unchecked'` after an `allow_missing` run is one with no reference.
 
     Args:
         store (Store): The store holding the built dataset.
         dataset_id (str): The dataset id, such as `'zuco1'`.
         references (str | PathLike[str] | None): The reference-digest folder. Defaults to `<id>` under an absolute
             `$THE_PARITY`, else under `res/parity` in the thought-embeddings workspace.
-        jobs (int | None): Units digested at once; defaults to the available cores.
+        jobs (int | None): Units digested at once; defaults to the available cores, fewer on a small-memory machine.
         allow_missing (bool): Accept a folder without a reference for some units (the dataset then stays unverified).
 
     Returns:
@@ -353,30 +423,29 @@ def verify(
         IngestError: The dataset has no independent reader or was never built, the folder is unusable, some unit has
             no reference (unless `allow_missing`), or some unit's parity failed; when both of the last two apply,
             the message names both.
+        StoreError: The store failed.
+        KeyboardInterrupt: Ctrl-C cancelled the check; the digests already computed stay in the store.
 
     Example:
         >>> thought_embeddings.ingest.verify(store, 'zuco1', references).verified
         True
     """
-    record = _native.verify(store, dataset_id, references, jobs)
-    index = source(store, dataset_id)
-    if index is None:
-        raise _native.IngestError(f'{dataset_id} was verified but no source.{dataset_id} pin was found')
+    # The engine refuses a partial or failed check itself, by the rule the command line uses, in one message.
+    record = _native.verify(store, dataset_id, references, jobs, allow_missing=allow_missing)
 
-    # Every reason to refuse goes in one message: naming only the missing references would hide a unit that failed.
-    problems = []
-    missing = cast(list[str], record['missing'])
+    return SourceIndex._from_record(cast(_Record, record['source_index']))
 
-    if missing and not allow_missing:
-        problems.append(
-            f'{len(missing)} of {len(index)} units have no reference digest: {", ".join(missing)} '
-            '(pass allow_missing=True to accept a partial check)'
-        )
 
-    if failed := [unit.name for unit in index if unit.parity.state == 'fail']:
-        problems.append(f'parity failed for {", ".join(failed)}')
-
-    if problems:
-        raise _native.IngestError('; '.join(problems))
-
-    return index
+__all__ = [
+    'FetchOutcome',
+    'FetchSummary',
+    'FetchedFile',
+    'Parity',
+    'ParityState',
+    'SourceFile',
+    'SourceIndex',
+    'Unit',
+    'fetch',
+    'source',
+    'verify',
+]

@@ -1,33 +1,109 @@
 //! A [`View`]: one dataset's recordings, optionally narrowed to some tasks, from which every view is made.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
-use the_ir::{Capability, Dataset, EventKind, IrError, Recording, RecordingEntry, StreamKind};
-use the_store::{Determinism, Key, Outcome, Recipe, Store, apart, producer};
+use the_ir::{Dataset, EventKind, IrError, Recording, RecordingEntry, StreamKind};
+use the_store::{Key, Store, apart};
 
-use crate::epochs::{EPOCHS_VERSION, Epoch, RecordingEpochs, Tables, write};
+use crate::epochs::Tables;
 use crate::error::ViewError;
+use crate::masks::MaskTables;
+use crate::nan_runs::NanTable;
 use crate::splits::UnitTable;
+
+// Opening a view's tables maps them and checks every row its accessors rely on, so asking a `View` for the same view
+// again (a training loop that asks per step, masks asking for the NaN runs) would walk every row each time. The store
+// stays the only cache of what was computed; this holds what is already open, as the recording slots do.
+/// Tables a [`View`] has opened and checked, kept by what names them.
+///
+/// At most [`Opened::KEPT`] are kept. The least recently used is dropped first; it is opened and checked again when
+/// next asked for.
+#[derive(Debug)]
+pub(crate) struct Opened<K, V> {
+  /// The kept tables, least recently used first.
+  held: Mutex<Vec<(K, Arc<V>)>>,
+}
+
+impl<K: PartialEq + Clone, V> Opened<K, V> {
+  // Each kept entry holds a few memory maps and its reports; a sweep over hundreds of specs through one `View` must
+  // not keep them all mapped.
+  /// How many opened tables are kept.
+  pub(crate) const KEPT: usize = 16;
+
+  /// An empty set.
+  fn new() -> Self {
+    Self {
+      held: Mutex::new(Vec::new()),
+    }
+  }
+
+  /// The tables kept for `key`, now the most recently used.
+  fn find(&self, key: &K) -> Option<Arc<V>> {
+    let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = held.iter().position(|(kept, _)| kept == key)?;
+    let entry = held.remove(at);
+    let found = Arc::clone(&entry.1);
+    held.push(entry);
+
+    Some(found)
+  }
+
+  /// The tables kept for `key`, or those `open` returns, kept from now on.
+  ///
+  /// `open` runs without the lock, since its checks are parallel and a thread waiting on them may take another job
+  /// that asks for the same tables. Two threads may then open one key; the first kept is returned to both.
+  ///
+  /// # Errors
+  ///
+  /// As `open`; nothing is kept then.
+  pub(crate) fn get_or_open(&self, key: &K, open: impl FnOnce() -> Result<V, ViewError>) -> Result<Arc<V>, ViewError> {
+    if let Some(found) = self.find(key) {
+      return Ok(found);
+    }
+
+    let opened = Arc::new(open()?);
+    let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if let Some((_, kept)) = held.iter().find(|(kept, _)| kept == key) {
+      return Ok(Arc::clone(kept));
+    }
+
+    if held.len() >= Self::KEPT {
+      held.remove(0);
+    }
+
+    held.push((key.clone(), Arc::clone(&opened)));
+
+    Ok(opened)
+  }
+}
 
 /// One dataset in a store, narrowed to the recordings a study uses; views are made from it.
 ///
 /// Each selected recording is opened (mapped and checked) once per `View`, when a view first needs it, and kept while
-/// the `View` lives; two `View`s of one dataset open their recordings separately.
+/// the `View` lives; two `View`s of one dataset open their recordings separately. The tables of the views it made
+/// last are kept open the same way, so asking again for a view costs one store lookup, not a walk over its rows.
+///
+/// # Examples
 ///
 /// ```
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use the_ir::EventKind;
 /// use the_view::{Epoch, View, testing};
 ///
-/// let root = tempfile::tempdir()?;
+/// let root = the_view::testing::tempdir()?;
 /// let store = the_store::Store::open(root.path())?;
 /// testing::trials(&store, "trials")?;
 ///
 /// let view = View::open(&store, "trials")?;
 /// let epochs = view.epochs(&Epoch::new(EventKind::Trial, "eeg"))?;
 /// assert_eq!(epochs.len(), epochs.recordings().iter().map(|r| r.len()).sum::<usize>());
-/// assert_eq!(epochs.locate(11), Some((1, 0)), "the second recording's first epoch");
+///
+/// // Epoch 11 over the view is the second recording's first epoch.
+/// let (recording, epoch) = epochs.epoch(11).ok_or("in range")?;
+/// assert_eq!((recording.recording().meta().id.subject.as_str(), epoch), ("P02", 0));
 /// # Ok(())
 /// # }
 /// ```
@@ -43,17 +119,18 @@ pub struct View<'s> {
   selected: Vec<usize>,
   /// Each recording of the index, once opened; a slot's lock is held while it opens, so it opens once.
   opened: Vec<Mutex<Option<Arc<Recording>>>>,
+  /// The epochs tables opened last, by artifact key, checked for the selected recordings.
+  pub(crate) epochs: Opened<Key, Tables>,
+  /// The masks tables opened last, by artifact key.
+  pub(crate) masks: Opened<Key, MaskTables>,
+  /// The NaN runs opened last, by stream name.
+  pub(crate) nan: Opened<String, NanTable>,
   /// The split units of each unit kind, once opened and checked.
-  pub(crate) split_units: Mutex<Vec<(EventKind, Arc<UnitTable>)>>,
+  pub(crate) split_units: Opened<EventKind, UnitTable>,
 }
 
 impl<'s> View<'s> {
   /// The dataset pinned as `dataset` in `store`, every recording selected.
-  ///
-  /// # Arguments
-  ///
-  /// * `store` - the store holding the built dataset.
-  /// * `dataset` - its id.
   ///
   /// # Errors
   ///
@@ -68,13 +145,9 @@ impl<'s> View<'s> {
     Ok(Self::new(store, key, dataset))
   }
 
-  /// A view of `dataset` (the index artifact `key` in `store`), every recording selected.
+  /// A view of `dataset`, the index artifact `key` in `store`, every recording selected.
   ///
-  /// # Arguments
-  ///
-  /// * `store` - the store holding the dataset's recordings.
-  /// * `key` - the dataset index artifact's key.
-  /// * `dataset` - the dataset, opened.
+  /// [`View::open`] does the same for a dataset pinned under its id.
   #[must_use]
   pub fn new(store: &'s Store, key: Key, dataset: Dataset) -> Self {
     let count = dataset.index().recordings.len();
@@ -85,19 +158,39 @@ impl<'s> View<'s> {
       dataset,
       selected: (0..count).collect(),
       opened: (0..count).map(|_| Mutex::new(None)).collect(),
-      split_units: Mutex::new(Vec::new()),
+      epochs: Opened::new(),
+      masks: Opened::new(),
+      nan: Opened::new(),
+      split_units: Opened::new(),
     }
   }
 
-  /// The same view narrowed to recordings of `tasks`.
+  /// The same view narrowed to recordings of `tasks`, named as the dataset's index lists them.
   ///
-  /// # Arguments
-  ///
-  /// * `tasks` - task names as the dataset's index lists them.
+  /// Views made from the narrowed view read the same artifacts as the whole dataset's: narrowing selects rows, it
+  /// builds nothing again.
   ///
   /// # Errors
   ///
   /// [`ViewError::Request`] naming any task the dataset does not have.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_view::{View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::trials(&store, "trials")?;
+  ///
+  /// // Two subjects did `cued`, a third `overt`.
+  /// let overt = View::open(&store, "trials")?.tasks(&["overt"])?;
+  /// assert_eq!(overt.recordings().map(|entry| entry.id.subject.as_str()).collect::<Vec<_>>(), ["P03"]);
+  /// assert!(View::open(&store, "trials")?.tasks(&["listen"]).is_err(), "no such task");
+  /// # Ok(())
+  /// # }
+  /// ```
   pub fn tasks(mut self, tasks: &[&str]) -> Result<Self, ViewError> {
     let known = &self.dataset.index().tasks;
 
@@ -145,16 +238,65 @@ impl<'s> View<'s> {
       .map(|&index| &self.dataset.index().recordings[index])
   }
 
+  // Datasets name their streams themselves (`eeg`, `meg`, `gaze`), so a caller that hard-codes a name names a dataset.
+  /// The name of the one stream of `kind` that the selected recordings have.
+  ///
+  /// It is the name [`Epoch::new`](crate::Epoch::new) and [`View::nan`] take, so a caller need not know what a
+  /// dataset calls its streams.
+  ///
+  /// # Errors
+  ///
+  /// [`ViewError::Request`] if the selected recordings have no stream of that kind, or streams of that kind under
+  /// several names (the message lists them; pick one).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::StreamKind;
+  /// use the_view::{View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::reading(&store, "reading")?;
+  ///
+  /// let view = View::open(&store, "reading")?;
+  /// assert_eq!((view.stream(StreamKind::Neural)?, view.stream(StreamKind::Gaze)?), ("eeg", "gaze"));
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn stream(&self, kind: StreamKind) -> Result<&str, ViewError> {
+    let names: BTreeSet<&str> = self
+      .recordings()
+      .flat_map(|entry| &entry.streams)
+      .filter(|stream| stream.kind == kind)
+      .map(|stream| stream.name.as_str())
+      .collect();
+
+    let mut found = names.iter().copied();
+
+    match (found.next(), found.next()) {
+      (Some(name), None) => Ok(name),
+      (None, _) => Err(ViewError::Request(format!(
+        "dataset {} has no {} stream in the selected recordings",
+        self.dataset.index().card.id,
+        format!("{kind:?}").to_lowercase()
+      ))),
+      (Some(_), Some(_)) => Err(ViewError::Request(format!(
+        "dataset {} has {} streams under several names: {}",
+        self.dataset.index().card.id,
+        format!("{kind:?}").to_lowercase(),
+        names.into_iter().collect::<Vec<_>>().join(", ")
+      ))),
+    }
+  }
+
   /// Recording `position` of the index, opened on first use and kept.
-  ///
-  /// # Arguments
-  ///
-  /// * `position` - its position in the dataset index.
   ///
   /// # Errors
   ///
   /// As [`Dataset::recording`].
-  fn recording(&self, position: usize) -> Result<Arc<Recording>, ViewError> {
+  pub(crate) fn recording(&self, position: usize) -> Result<Arc<Recording>, ViewError> {
     // A panic while opening leaves the slot empty, so a poisoned lock holds nothing wrong.
     let mut slot = self.opened[position].lock().unwrap_or_else(PoisonError::into_inner);
 
@@ -162,8 +304,8 @@ impl<'s> View<'s> {
       return Ok(Arc::clone(recording));
     }
 
-    // Opened under the slot's lock, so once (on a store with stale stamps an open re-hashes the recording), and apart:
-    // this thread then takes no job that could ask for the slot while the open's parallel checks run.
+    // Opened under the slot's lock, so once (on a store with stale stamps an open re-hashes the recording, on all
+    // cores), and apart: this thread then takes no job that could ask for the slot while that hashing runs.
     let entry = &self.dataset.index().recordings[position];
 
     let opened =
@@ -183,11 +325,7 @@ impl<'s> View<'s> {
   /// As [`Dataset::recording`].
   pub(crate) fn every_recording(&self) -> Result<Vec<Arc<Recording>>, ViewError> {
     let index = self.dataset.index();
-    let mut selected = vec![false; index.recordings.len()];
-
-    for &position in &self.selected {
-      selected[position] = true;
-    }
+    let selected = self.selection();
 
     (0..index.recordings.len())
       .into_par_iter()
@@ -209,207 +347,77 @@ impl<'s> View<'s> {
     self.store
   }
 
-  /// The selected recordings' positions in the dataset index.
+  /// The selected recordings' positions in the dataset index, rising.
   pub(crate) fn selected(&self) -> &[usize] {
     &self.selected
   }
 
-  // One artifact per (spec, dataset) rather than per recording: publishing is a durable commit (several full flushes),
-  // which per recording dominated the cold build; a task-narrowed view reads its recordings' rows of the same tables.
-  // The key names every recording's key, not the index's, so editing a dataset's card recomputes nothing.
-  /// The epochs `spec` describes over the selected recordings, from one store artifact per (spec, dataset) built over
-  /// every recording on all cores the first time and mapped after.
-  ///
-  /// # Arguments
-  ///
-  /// * `spec` - what an epoch is.
-  ///
-  /// # Errors
-  ///
-  /// Before any work: [`ViewError::Unmet`] if `spec` reads a neural stream and the dataset lacks the matching
-  /// `neural.*` capability, and [`ViewError::NoStream`] listing the selected recordings without the stream. Then as
-  /// the store and the IR fail.
-  ///
-  /// # Examples
-  ///
-  /// See [`View`].
-  pub fn epochs(&self, spec: &Epoch) -> Result<Epochs, ViewError> {
-    let index = self.dataset.index();
+  /// Whether each recording of the index is selected.
+  pub(crate) fn selection(&self) -> Vec<bool> {
+    let mut selected = vec![false; self.dataset.index().recordings.len()];
 
-    let lacking: Vec<String> = self
-      .recordings()
-      .filter(|entry| !entry.streams.iter().any(|stream| stream.name == spec.stream))
-      .map(|entry| format!("{}/{}", entry.id.subject, entry.id.task))
-      .collect();
-
-    if !lacking.is_empty() {
-      return Err(ViewError::NoStream {
-        stream: spec.stream.clone(),
-        recordings: lacking,
-      });
+    for &position in &self.selected {
+      selected[position] = true;
     }
 
-    // Capabilities are the dataset's, not the selected tasks': a narrowed view that lacks one finds no epochs.
-    let neural = self
-      .recordings()
-      .flat_map(|entry| &entry.streams)
-      .any(|stream| stream.name == spec.stream && stream.kind == StreamKind::Neural);
+    selected
+  }
+}
 
-    if let Some(capability) = neural_capability(spec.anchor).filter(|&capability| neural && !index.has(capability)) {
-      return Err(ViewError::Unmet {
-        dataset: index.card.id.clone(),
-        missing: vec![capability],
-      });
-    }
+#[cfg(test)]
+mod tests {
+  use super::*;
 
-    let recipe = index
-      .recordings
-      .iter()
-      .fold(
-        Recipe::new("view.epochs", producer!("the-view/epochs", EPOCHS_VERSION)),
-        |recipe, entry| recipe.input(entry.key),
-      )
-      .params(spec)?;
+  #[test]
+  fn opened_tables_are_kept_up_to_a_bound_and_the_least_recently_used_goes_first() -> Result<(), ViewError> {
+    let kept: Opened<usize, usize> = Opened::new();
+    let opens = std::cell::Cell::new(0);
 
-    let (artifact, outcome) = self.store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-      write(&self.every_recording()?, spec, dir).map_err(Into::into)
-    })?;
+    let open = |key: usize| {
+      kept.get_or_open(&key, || {
+        opens.set(opens.get() + 1);
 
-    let tables = Tables::open(&artifact.dir, index.recordings.len(), &self.selected)?;
-
-    let recordings = self
-      .selected
-      .par_iter()
-      .map(|&position| {
-        let recording = self.recording(position)?;
-
-        let stream = recording
-          .stream_index(&spec.stream)
-          .ok_or_else(|| ViewError::NoStream {
-            stream: spec.stream.clone(),
-            recordings: vec![format!("{}/{}", recording.meta().id.subject, recording.meta().id.task)],
-          })?;
-
-        Ok((position, stream, recording))
+        Ok(key * 10)
       })
-      .collect::<Result<Vec<_>, ViewError>>()?;
+    };
 
-    let mut offsets = Vec::with_capacity(recordings.len() + 1);
-    offsets.push(0);
-
-    for &(position, _, _) in &recordings {
-      let total = offsets.last().copied().unwrap_or(0) + tables.of(position).0.len();
-      offsets.push(total);
+    for key in 0..Opened::<usize, usize>::KEPT {
+      assert_eq!(*open(key)?, key * 10);
     }
 
-    Ok(Epochs {
-      spec: spec.clone(),
-      key: artifact.key(),
-      outcome,
-      tables,
-      recordings,
-      offsets,
-    })
-  }
-}
+    assert!(
+      Arc::ptr_eq(&open(0)?, &open(0)?),
+      "asked again: the same tables, not opened again"
+    );
 
-/// The capability saying a dataset has neural samples for `anchor` events, if one exists for that kind.
-///
-/// # Arguments
-///
-/// * `anchor` - the anchor event kind.
-fn neural_capability(anchor: EventKind) -> Option<Capability> {
-  match anchor {
-    EventKind::Sentence => Some(Capability::NeuralSentence),
-    EventKind::Fixation => Some(Capability::NeuralFixation),
-    EventKind::WordOnset => Some(Capability::NeuralWordOnset),
-    EventKind::Trial => Some(Capability::NeuralTrial),
-    EventKind::Word => None,
-  }
-}
+    assert_eq!(opens.get(), Opened::<usize, usize>::KEPT);
 
-/// A dataset's epochs over the selected recordings: the mapped tables, the recordings they index, and a global epoch
-/// numbering (selected recordings in index order, each recording's epochs in table order).
-#[derive(Debug)]
-pub struct Epochs {
-  /// The spec they were made from.
-  spec: Epoch,
-  /// The artifact's key.
-  key: Key,
-  /// Whether the artifact was built now or found.
-  outcome: Outcome,
-  /// The dataset-wide tables.
-  tables: Tables,
-  /// The selected recordings: position in the index, stream index, the recording.
-  recordings: Vec<(usize, usize, Arc<Recording>)>,
-  /// Global epoch offsets: selected recording `i`'s epochs are `offsets[i]..offsets[i + 1]`.
-  offsets: Vec<usize>,
-}
+    // One more than the bound: key 1 is now the least recently used (key 0 was just asked for) and is dropped.
+    open(1000)?;
 
-impl Epochs {
-  /// The spec the epochs were made from.
-  #[must_use]
-  pub fn spec(&self) -> &Epoch {
-    &self.spec
-  }
+    assert_eq!(
+      kept.held.lock().unwrap_or_else(PoisonError::into_inner).len(),
+      Opened::<usize, usize>::KEPT
+    );
 
-  /// The artifact's key.
-  #[must_use]
-  pub fn key(&self) -> Key {
-    self.key
-  }
+    open(0)?;
+    assert_eq!(opens.get(), Opened::<usize, usize>::KEPT + 1, "key 0 was kept");
 
-  /// Whether the artifact was built by this call ([`Outcome::Created`]) or reused ([`Outcome::Hit`], ...).
-  #[must_use]
-  pub fn outcome(&self) -> Outcome {
-    self.outcome
-  }
+    open(1)?;
 
-  /// The dataset-wide tables.
-  pub(crate) fn tables(&self) -> &Tables {
-    &self.tables
-  }
+    assert_eq!(
+      opens.get(),
+      Opened::<usize, usize>::KEPT + 2,
+      "key 1 was dropped and is opened again"
+    );
 
-  /// Per selected recording, in index order.
-  #[must_use]
-  pub fn recordings(&self) -> Vec<RecordingEpochs<'_>> {
-    self
-      .recordings
-      .iter()
-      .map(|(position, stream, recording)| RecordingEpochs::new(recording, *stream, &self.tables, *position))
-      .collect()
-  }
+    let failed = kept.get_or_open(&77, || Err(ViewError::Request("no".into())));
 
-  /// The number of epochs over the selected recordings.
-  #[must_use]
-  pub fn len(&self) -> usize {
-    self.offsets.last().copied().unwrap_or(0)
-  }
+    assert!(
+      failed.is_err() && kept.find(&77).is_none(),
+      "a failed open keeps nothing"
+    );
 
-  /// Whether there are no epochs at all.
-  #[must_use]
-  pub fn is_empty(&self) -> bool {
-    self.len() == 0
-  }
-
-  /// Global epoch `index` as (selected recording, epoch within it), found by binary search without allocating; `None`
-  /// past the end.
-  ///
-  /// # Arguments
-  ///
-  /// * `index` - a global epoch index, below [`len`](Self::len).
-  ///
-  /// # Examples
-  ///
-  /// See [`View`].
-  #[must_use]
-  pub fn locate(&self, index: usize) -> Option<(usize, usize)> {
-    if index >= self.len() {
-      return None;
-    }
-
-    let recording = self.offsets.partition_point(|&offset| offset <= index) - 1;
-
-    Some((recording, index - self.offsets[recording]))
+    Ok(())
   }
 }

@@ -15,6 +15,17 @@ elif git --no-pager grep --untracked -nIE "$home_paths" -- ':!*.lock' ':!scripts
   exit 1
 fi
 
+# Everything the system makes lives under the workspace's own `res/`. A folder of that name anywhere else is a store
+# opened by a relative path from a sub-folder: git ignores it, so it would fill up unseen.
+stray_res="$(
+  find . \( -path ./target -o -path ./.git -o -path ./res -o -name .venv \) -prune -o -type d -name res -print
+)"
+if [[ -n "$stray_res" ]]; then
+  echo "$stray_res"
+  echo 'a res/ folder outside the workspace root: move what it holds under ./res, or remove it' >&2
+  exit 1
+fi
+
 # A venv is not relocatable: its console scripts and activate scripts keep the folder it was built in, so after the
 # repository moves the scripts fail to spawn and activating sets a stale `VIRTUAL_ENV`. Sync the venv in the current
 # folder, recreating it (`--reinstall` alone leaves the activate scripts behind) when it names another one.
@@ -32,17 +43,26 @@ echo '==> rustfmt'
 cargo fmt --all -- --check
 echo '==> clippy (with a doc comment on every item, public or private: the workspace lints ask for it)'
 cargo clippy --workspace --all-targets -- -D warnings
+# The workspace build above switches on every feature some member asks for. Built on its own, the `the` binary links
+# the-bench without the suites that need test writers; this pass keeps that build compiling and clean.
+cargo clippy --package the-cli -- -D warnings
 echo '==> tests'
 # the-py is an extension module: its tests run under pytest below, against the maturin build. It holds no Rust unit
 # tests (its pure logic lives in the library crates), so the workspace builds once, under one feature set.
 cargo test --workspace --exclude the-py
+echo '==> benchmarks (every one runs once on tiny inputs; nothing is measured or saved)'
+# `cargo test --workspace` does not run bench targets. This runs each through its own `main`, with the counting
+# allocator installed, as `cargo bench` would.
+cargo test --quiet --package the-bench --benches
 
 echo '==> examples (the self-contained ones: synthetic or committed inputs, no res/data)'
-# `cargo test` above built every example in the dev profile, so these only run. Several assert what they print and
-# zuco_parity exits non-zero when parity fails, so each one is a checked contract; a failure prints its output. The
-# examples that need real data (ir_matches_l2, sentence_eeg, `--file` and `--pinned` modes) and the benchmarks that
-# take a scratch folder (fingerprint, npy_throughput, publish_latency) are not run here, nor `progress`, which only
-# sleeps to show a bar (telemetry has its own tests).
+# `cargo test` above compiled every example in the dev profile, with the features of the whole workspace together.
+# `cargo run --package X --example Y` takes X's features alone, so a dependency whose features then differ is
+# compiled once more here; everything else is reused and only runs. Several assert what they print and
+# zuco_parity exits non-zero when parity fails, so each one is a checked contract; a failure prints its output. Not
+# run here: the examples and modes that need real data (ir_matches_l2, `--file`, `--dataset` of the view examples),
+# the timing examples (open_throughput), and `progress`, which only sleeps to show a bar (telemetry has its own
+# tests).
 run_example() {
   local package="$1" example="$2" log
   shift 2
@@ -54,17 +74,28 @@ run_example() {
   echo "ok: $package $example${*:+ $*}"
 }
 run_example the-store walkthrough
+run_example the-store resume
+run_example the-store early_cutoff
 run_example the-ir lower_and_read
+run_example the-ir adopt_part
+run_example the-ir stream_span
 run_example the-adapter mat_tree
 run_example the-adapter mat_stream --synthetic 2
 run_example the-adapter mat73_read
 run_example the-adapter hdf5_walk
 run_example the-ingest csv_dataset
+run_example the-ingest resume_build
 run_example the-data zuco_walkthrough --dataset zuco1
 run_example the-data zuco_walkthrough --dataset zuco2
 run_example the-data zuco1_l2
 run_example the-data zuco_parity
+run_example the-view fold_to_samples
 run_example the pipeline
+# The view examples, each on the synthetic dataset it builds when given no `--dataset`.
+run_example the epochs
+run_example the masks
+run_example the splits
+run_example the sentence_eeg
 # zuco_fixture regenerates the Python tests' committed fixture, which must come out byte for byte.
 # Scratch stays under res/ (git-ignored), as everything thought-embeddings makes does.
 mkdir -p res/tmp
@@ -110,6 +141,10 @@ echo '==> python package (build, stubs, ruff, pytest)'
   # `python -m` avoids console-script shebangs: they keep the path a venv was built at, so a moved repository breaks them.
   uv run python -m pytest -q
 )
+
+echo '==> npy files against numpy (the reference reader and writer of the format)'
+# Ignored under plain `cargo test`, which has no numpy; the package's venv, synced above, does.
+THE_NUMPY_PYTHON="$PWD/bindings/python/.venv/bin/python" cargo test --quiet --package the-store --test npy -- --ignored
 
 echo '==> parity oracle (pytest; ruff runs above, over tools/)'
 (

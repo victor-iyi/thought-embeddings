@@ -13,10 +13,6 @@ const BEGIN: &str = "<!-- crates:begin -->";
 const END: &str = "<!-- crates:end -->";
 
 /// The table row `the::CRATES` implies for one crate, as both READMEs must write it.
-///
-/// # Arguments
-///
-/// * `status` - one entry of `the::CRATES`.
 fn expected_row(status: &the::CrateStatus) -> String {
   let built = if status.built { "yes" } else { "no" };
 
@@ -26,11 +22,8 @@ fn expected_row(status: &the::CrateStatus) -> String {
   )
 }
 
-/// The body rows of the marked table in `text`: header and separator dropped, each row [`normalized`].
-///
-/// # Arguments
-///
-/// * `text` - the whole of one README.
+/// The body rows of the marked table in `text`, the whole of one README: header and separator dropped, each row
+/// [`normalized`].
 ///
 /// # Errors
 ///
@@ -47,11 +40,8 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
   Ok(lines[2..].iter().map(|line| normalized(line)).collect())
 }
 
-/// `row` with each cell trimmed and one space either side of every `|`, so column padding is not compared.
-///
-/// # Arguments
-///
-/// * `row` - one table row, `|` first and last.
+/// The table row `row` with each cell trimmed and one space either side of every `|`, so column padding is not
+/// compared.
 fn normalized(row: &str) -> String {
   let cells: Vec<&str> = row.trim().trim_matches('|').split('|').map(str::trim).collect();
 

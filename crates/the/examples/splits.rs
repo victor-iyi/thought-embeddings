@@ -1,84 +1,69 @@
-//! Every within-dataset protocol's split of a pinned dataset, built, timed and summarised.
+//! Every within-dataset split of a dataset: built, timed and summarised.
 //!
-//! It opens the dataset pinned in the default store and reads only THE-IR, so it names no dataset's format. The unit
-//! is the sentence if the dataset has sentence texts, else the trial. For `loso`, `loso-stimulus` (20%),
-//! `transfer-task` (when the dataset has several tasks) and `enrollment` (20%) it logs the folds, the store outcome
-//! and the time, the first fold in full, and the totals: units per role, exclusions by reason, stimuli left out as
-//! near-duplicates (summed over folds), skipped folds and why, and for transfer the range over held-out subjects of
-//! each evaluated task's overlap with the training task (exact, normalised, near) and how many cells are never-seen.
-//! Each fold's promises (no subject in two roles; held-out and calibration stimuli on one side only) are checked as
-//! it is built.
+//! `cargo run -p the --example splits`
 //!
-//! `cargo run --release -p the --example splits -- --dataset zuco1`; `--help` lists every argument.
+//! With no arguments it runs on a small synthetic dataset (six subjects, two tasks) and needs no data. For a real
+//! dataset, built and pinned in the workspace's store (`the ingest build --dataset <id>`), add `-- --dataset <id>`
+//! and build with `--release`. `--help` lists every argument.
+//!
+//! A split says, fold by fold, which subjects train, which validate and which one is held out. The example reads only
+//! THE-IR, so it names no dataset's format. What it does:
+//!
+//! 1. Opens a view of the dataset.
+//! 2. Chooses the unit (the sentence if the dataset has sentence texts, else the trial) and the protocols: `loso`,
+//!    `loso-stimulus` (20%), `transfer-task` when the dataset has several tasks, and `enrollment` (20%).
+//! 3. Builds each protocol's split and times it. Each fold's promises are checked as it is built: no subject trains
+//!    or validates and is also tested, and a held-out or calibration stimulus is on one side only.
+//! 4. Sums the folds: units per role, exclusions by reason, and stimuli left out as near-duplicates.
+//! 5. Logs the split, its first fold in full, every skipped fold with its reason, and the exclusions. For transfer it
+//!    also logs each pair of training task and evaluated task: how many of the evaluated task's test stimuli the
+//!    training side saw too (exactly, once normalised, or as a near-duplicate), as a range over held-out subjects,
+//!    and in how many folds it saw none of them.
+
+#[path = "common/mod.rs"]
+mod common;
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::Instant;
 
-use clap::builder::PossibleValuesParser;
-use clap::{ArgAction, Parser};
-use the::ir::{Capability, EventKind};
-use the::store::Store;
-use the::telemetry::{self, Options, Verbosity};
-use the::view::{Protocol, Split, View};
+use clap::Parser;
+use the::ir::{Capability, DatasetIndex, EventKind};
+use the::view::{Protocol, Role, Split, View, testing};
 
-// The default filters show the workspace's own targets at info and dependencies at warn; an example's module path is
-// its file name, so its events name a workspace target to be shown like a library crate's.
-/// The `tracing` target of every event here.
-const TARGET: &str = "the::example";
+use crate::common::{Common, TARGET};
 
-/// Builds and summarises every within-dataset split of a pinned dataset.
-#[derive(Debug, Parser)]
-struct Arguments {
-  /// The dataset: one with an adapter, built and pinned in the default store (`the ingest build --dataset <id>`).
-  #[arg(long, default_value = the::data::DEFAULT, value_parser = PossibleValuesParser::new(the::data::IMPLEMENTED))]
-  dataset: String,
-  /// The seed of every choice the protocols make.
-  #[arg(long, default_value_t = 0)]
-  seed: u64,
-  /// More detail (`-v` debug, `-vv` trace); `THE_LOG` overrides it.
-  #[arg(short, long, action = ArgAction::Count, conflicts_with = "quiet")]
-  verbose: u8,
-  /// Warnings and errors only; `THE_LOG` overrides it.
-  #[arg(short, long)]
-  quiet: bool,
-}
-
+/// Builds every within-dataset split of the dataset and logs a summary of each.
 fn main() -> Result<(), Box<dyn Error>> {
   let args = Arguments::parse();
 
   // Held until `main` returns: dropping it flushes the logs.
-  let _guard = telemetry::init(Options {
-    verbosity: Verbosity::from_flags(args.quiet, args.verbose),
-    ..Options::default()
-  })?;
+  let _guard = args.common.telemetry()?;
 
-  let store = Store::open(the::store::default_root()?)?;
-  let view = View::open(&store, &args.dataset)?;
+  // 1. Open a view of the dataset. The synthetic one has six subjects in two tasks, with shared and near-duplicate
+  //    stimuli: enough for every protocol to build folds.
+  let opened = args.common.open("readers", testing::readers)?;
+  let view = View::open(&opened.store, &opened.dataset)?;
   let index = view.dataset().index();
 
+  // 2. The unit a split places, and the protocols this dataset allows.
   let unit = if index.has(Capability::TextSentence) {
     EventKind::Sentence
   } else {
     EventKind::Trial
   };
 
-  let mut protocols = vec![Protocol::Loso, Protocol::LosoStimulus { percent: 20 }];
-
-  if index.has(Capability::TasksMulti) {
-    protocols.push(Protocol::TransferTask);
-  }
-
-  protocols.push(Protocol::Enrollment { percent: 20 });
-
-  for protocol in protocols {
+  for protocol in protocols(index) {
+    // 3. Build the split. It is a store artifact: a second run finds it.
     let started = Instant::now();
     let splits = view.splits(&Split::new(protocol, unit).seed(args.seed))?;
     let ms = started.elapsed().as_millis();
     let folds = splits.folds();
 
+    // 4. Sum what the folds hold.
     let mut units = [0_u64; 4];
     let mut excluded: BTreeMap<&str, u64> = BTreeMap::new();
+
     // Per (training task, evaluated task): each fold's exact, normalised and near overlap, and whether it is novel.
     let mut overlap: BTreeMap<(String, String), Vec<[u64; 4]>> = BTreeMap::new();
 
@@ -104,16 +89,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Summed over folds, not distinct: a stimulus left out in two folds counts twice.
     let near_duplicates_summed: u64 = folds.iter().map(|fold| fold.near_duplicates).sum();
 
+    // 5. Log the split, then its detail.
     tracing::info!(
       target: TARGET,
       protocol = ?protocol,
       unit = unit.name(),
       folds = folds.len(),
       skipped = splits.skipped().len(),
-      train = units[0],
-      validation = units[1],
-      test = units[2],
-      calibration = units[3],
+      train = units[Role::Train.index()],
+      validation = units[Role::Validation.index()],
+      test = units[Role::Test.index()],
+      calibration = units[Role::Calibration.index()],
       near_duplicates_summed,
       outcome = ?splits.outcome(),
       ms,
@@ -136,6 +122,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for ((train, eval), cells) in overlap {
       let range = |i: usize| {
         let values = cells.iter().map(|c| c[i]);
+
         format!("{}..{}", values.clone().min().unwrap_or(0), values.max().unwrap_or(0))
       };
 
@@ -156,4 +143,28 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
 
   Ok(())
+}
+
+/// Builds and summarises every within-dataset split of a dataset.
+#[derive(Debug, Parser)]
+struct Arguments {
+  /// The dataset and the log level.
+  #[command(flatten)]
+  common: Common,
+  /// The seed of every choice the protocols make.
+  #[arg(long, default_value_t = 0)]
+  seed: u64,
+}
+
+/// The protocols to build, in the order they are logged; task transfer only for a dataset with several tasks.
+fn protocols(index: &DatasetIndex) -> Vec<Protocol> {
+  let mut protocols = vec![Protocol::Loso, Protocol::LosoStimulus { percent: 20 }];
+
+  if index.has(Capability::TasksMulti) {
+    protocols.push(Protocol::TransferTask);
+  }
+
+  protocols.push(Protocol::Enrollment { percent: 20 });
+
+  protocols
 }

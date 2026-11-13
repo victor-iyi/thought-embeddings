@@ -1,5 +1,6 @@
 """Tests for `init_logging` paths that need a fresh process: stderr output, colour, bad filters and failing loggers."""
 
+import logging
 import os
 import subprocess
 import sys
@@ -63,10 +64,13 @@ except ValueError as error:
 del os.environ['THE_LOG']
 print('installed:', thought_embeddings.init_logging())
 """
+
     result = run_python(script, tmp_path, THE_LOG='the_store=[')
 
     assert result.returncode == 0, result.stderr
+
     refused, installed = result.stdout.splitlines()
+
     assert refused.startswith('refused: THE_LOG is not a valid filter'), result.stdout
     assert installed == 'installed: True', 'the refused call must not have installed anything'
 
@@ -77,6 +81,9 @@ def test_a_logger_that_raises_never_stops_the_rust_work(tmp_path: Path) -> None:
 import logging, sys, thought_embeddings
 
 class Broken:
+    def isEnabledFor(self, level):
+        return True
+
     def log(self, *args, **kwargs):
         raise RuntimeError('handler exploded')
 
@@ -87,10 +94,43 @@ thought_embeddings.init_logging('DEBUG')
 key = thought_embeddings.Store({store}).fingerprint({source})
 print(len(key), sorted(set(reported)))
 """
+
     result = run_python(script, tmp_path)
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "64 ['RuntimeError']", result.stdout
+
+
+# A stand-in for every logger: it answers `isEnabledFor` from a threshold and records what reaches `log`.
+ASKED_FIRST = """
+import logging, thought_embeddings
+
+class Spy:
+    asked, logged = [], []
+
+    def isEnabledFor(self, level):
+        Spy.asked.append(level)
+        return level >= {threshold}
+
+    def log(self, level, message, **kwargs):
+        Spy.logged.append((level, sorted(kwargs['extra'])))
+
+logging.getLogger = lambda name=None: Spy()
+thought_embeddings.init_logging('DEBUG')
+thought_embeddings.Store({store}).fingerprint({source})
+print(sorted(set(Spy.asked)), Spy.logged)
+"""
+
+
+@pytest.mark.parametrize(
+    ('threshold', 'logged'), [(logging.INFO, '[]'), (logging.DEBUG, "[(10, ['the_fields', 'the_target'])]")]
+)
+def test_the_logger_is_asked_before_a_record_is_built(tmp_path: Path, threshold: int, logged: str) -> None:
+    """An event its logger would drop never reaches `log`: only `isEnabledFor` is called; an enabled one is logged."""
+    result = run_python(ASKED_FIRST.replace('{threshold}', str(threshold)), tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f'[10] {logged}', result.stdout
 
 
 def test_trace_forwards_everything_debug_does(tmp_path: Path) -> None:

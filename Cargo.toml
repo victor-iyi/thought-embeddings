@@ -41,6 +41,9 @@ the-telepath = { path = "crates/the-telepath" }
 the-verdict = { path = "crates/the-verdict" }
 the-lens = { path = "crates/the-lens" }
 the = { path = "crates/the" }
+# A host beside `the-cli`. Its default feature `fixtures` switches on test writers in `the-adapter`, so a crate that
+# links it into a shipped binary asks for it without defaults.
+the-bench = { path = "crates/the-bench", default-features = false }
 
 # External crates.
 anyhow = "1.0.104"
@@ -64,7 +67,6 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "ansi", "fmt", "registry", "json"] }
 tracing-indicatif = "0.3.14"
 tracing-error = "0.2.1"
-tracing-appender = "0.2.5"
 tracing-chrome = "0.7.2"
 color-eyre = "0.6.5"
 # MAT v5 `miCOMPRESSED` elements are zlib streams; zlib-rs is the pure-Rust engine. `runtime_detection` lets it pick
@@ -81,6 +83,10 @@ zstd = { version = "0.14.3", default-features = false }
 proptest = "1.12.0"
 # Ctrl-C and SIGTERM set a cancellation flag the long jobs poll, so an interrupt leaves no staging behind.
 ctrlc = { version = "3.5", features = ["termination"] }
+# On Unix the `the` binary takes SIGINT and SIGTERM alone, so SIGHUP keeps the disposition the process started with.
+signal-hook = "0.4.6"
+# Safe wrappers over libc; each crate names the features it uses (`resource`: `getrusage` for the benchmarks).
+nix = { version = "0.31.3", default-features = false }
 # Coloured CLI output that degrades to plain text on a pipe or under NO_COLOR (clap already depends on both).
 anstream = "1.0.0"
 anstyle = "1.0.14"
