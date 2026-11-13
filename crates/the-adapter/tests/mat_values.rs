@@ -1,23 +1,16 @@
 //! The MAT reader decodes every supported layout and value shape exactly as written.
 
-#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 mod common;
 
-use common::{layouts, open, read_first, round_trip};
+use common::{double, layouts, open, read_first, round_trip, text};
 use the_adapter::mat::testing::{WriteOptions, write_mat};
 use the_adapter::mat::{
   ArrayClass, ByteOrder, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value,
 };
 
-fn double(dims: impl Into<Dims>, values: &[f64]) -> Value {
-  Value::Numeric(Numeric::new(dims, Data::F64(values.to_vec())))
-}
-
-fn text(s: &str) -> Value {
-  Value::Char(Char::from_text(s))
-}
-
+/// A `1 x n` struct array with fields `fields`, `values` holding every element's fields in turn.
 fn record(fields: &[&str], values: Vec<Value>) -> Value {
   let n = if fields.is_empty() {
     1
@@ -304,6 +297,29 @@ fn latin1_char_bytes_are_code_points() {
 }
 
 #[test]
+fn a_text_stored_as_bytes_is_decoded_into_a_buffer_of_exactly_its_length() {
+  // 1001 code units: a buffer grown by doubling as the text decodes would end up with room for more.
+  let text: String = "caf\u{e9} ".chars().cycle().take(1001).collect();
+  let units: Vec<u16> = text.encode_utf16().collect();
+
+  for storage in [DataType::Utf8, DataType::UInt8, DataType::Int8] {
+    let value = Value::Char(Char {
+      dims: Dims::row(1001),
+      storage,
+      units: units.clone(),
+    });
+
+    for options in layouts() {
+      let read = round_trip(&value, options);
+      let char = read.as_char().unwrap();
+
+      assert_eq!(char.units, units, "{storage} {options:?}");
+      assert_eq!(char.units.capacity(), 1001, "{storage} {options:?}");
+    }
+  }
+}
+
+#[test]
 fn char_matrix_rows_are_read_column_major() {
   // MATLAB ['abc'; 'def'] is stored a, d, b, e, c, f.
   let units: Vec<u16> = "adbecf".encode_utf16().collect();
@@ -407,6 +423,12 @@ fn struct_array_reader_streams_the_same_elements_read_returns() {
     assert_eq!(reader.len(), 5);
     assert_eq!(reader.fields(), fields);
 
+    // A field is resolved once for the whole array; a name the array lacks has no position.
+    let content = reader.field_index("content").unwrap();
+
+    assert_eq!((content, reader.field_index("channel")), (0, Some(2)));
+    assert_eq!(reader.field_index("missing"), None);
+
     let mut last = reader.position();
     let mut elements = Vec::new();
 
@@ -431,6 +453,8 @@ fn struct_array_reader_streams_the_same_elements_read_returns() {
 
     for (element, expected) in elements.iter().zip(whole.elements()) {
       assert_eq!(element.values(), expected);
+      assert_eq!(element.value(content), element.get("content"));
+      assert_eq!(element.value(fields.len()), None, "past the last field");
     }
   }
 }

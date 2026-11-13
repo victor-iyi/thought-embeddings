@@ -10,6 +10,7 @@
 //!   format nothing else reads well, and [`Parity`] checks that parse against an independent reader.
 //! - [`Job`] is what a running unit polls for cancellation and reports progress to.
 //! - [`Source`] is one source file opened for the single pass that both parses and fingerprints it.
+//! - [`ahead()`] runs a reader one item ahead of the code that uses its items, on the caller's rayon pool.
 //! - [`mat`] streams MAT v5 files (MATLAB `-v5` to `-v7`), and [`probe()`] dumps any MAT v5 file's schema.
 //! - [`mat73`] reads MAT v7.3 files (MATLAB `-v7.3`) into the same [`mat::Value`] trees, over [`hdf5`], a reader of
 //!   the HDF5 subset MATLAB writes.
@@ -51,6 +52,9 @@
 // re-parse every source whenever the engine's HTTP or progress stack changed version, so the contract lives apart.
 
 pub mod adapter;
+pub mod ahead;
+#[cfg(test)]
+mod crew;
 pub mod error;
 pub mod hdf5;
 pub mod mat;
@@ -61,8 +65,9 @@ pub mod samples;
 pub mod source;
 
 pub use adapter::{Adapter, Compared, Job, Lowering, Native, Parity, Remote, RemoteFile, Unit};
+pub use ahead::ahead;
 pub use error::IngestError;
-pub use probe::{Probe, probe, probe_with};
+pub use probe::{Probe, VariableProbe, probe, probe_with};
 pub use source::Source;
 
 use the_store::CrateStatus;

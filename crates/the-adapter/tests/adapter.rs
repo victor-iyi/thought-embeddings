@@ -1,6 +1,6 @@
 //! The adapter contract: what a job reports, what an adapter gets by default, and how errors classify themselves.
 
-#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -115,6 +115,25 @@ fn composite_errors_name_every_part_a_reader_needs() {
 
   assert!(with_failures.to_string().ends_with("; failed: c, d"), "{with_failures}");
 
+  let incomplete = |missing: &[&str], failed: &[&str]| IngestError::ParityIncomplete {
+    total: 5,
+    missing: missing.iter().map(|&unit| unit.to_owned()).collect(),
+    failed: failed.iter().map(|&unit| unit.to_owned()).collect(),
+  };
+
+  assert_eq!(
+    incomplete(&["a", "b"], &[]).to_string(),
+    "2 of 5 units have no reference digest: a, b"
+  );
+
+  assert_eq!(incomplete(&[], &["c"]).to_string(), "parity failed for c");
+
+  assert_eq!(
+    incomplete(&["a"], &["c", "d"]).to_string(),
+    "1 of 5 units have no reference digest: a; parity failed for c, d",
+    "both reasons in one message, so neither hides the other"
+  );
+
   let no_workspace = IngestError::NoDefault {
     what: "data",
     var: "THE_DATA",
@@ -157,6 +176,7 @@ struct Minimal;
 /// A native parse that implements only what the contract requires.
 struct MinimalNative;
 
+/// A dataset card holding only what the type requires.
 fn card() -> DatasetCard {
   DatasetCard {
     id: "minimal".into(),

@@ -1,45 +1,19 @@
-//! A MAT file is navigated variable by variable: opened from disk or memory, listed, searched, rewound and streamed,
-//! with progress that only moves forward.
+//! A MAT file is navigated variable by variable.
+//!
+//! Opened from disk or memory, listed, searched, rewound and streamed, with progress that only moves forward.
 
-#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 mod common;
 
 use std::fs::File;
 use std::time::Duration;
 
-use common::{layouts, open};
+use common::{layouts, open, raw, row, text, trials};
 use the_adapter::mat::testing::{WriteOptions, header, write_mat};
 use the_adapter::mat::{
-  ByteOrder, Char, Data, Dims, HEADER_LEN, Header, MatError, MatFile, Numeric, Struct, StructArrayReader, Value,
+  ByteOrder, Data, Dims, HEADER_LEN, Header, MatError, MatFile, Numeric, Struct, StructArrayReader, Value,
 };
-
-fn double(values: &[f64]) -> Value {
-  Value::Numeric(Numeric::new(
-    Dims::row(u32::try_from(values.len()).unwrap()),
-    Data::F64(values.to_vec()),
-  ))
-}
-
-fn text(s: &str) -> Value {
-  Value::Char(Char::from_text(s))
-}
-
-/// A `1 x n` struct array with fields `id` (its index) and `samples` (`width` doubles).
-fn trials(n: u32, width: usize) -> Value {
-  let mut values = Vec::new();
-
-  for i in 0..n {
-    values.push(double(&[f64::from(i)]));
-    values.push(double(&vec![f64::from(i); width]));
-  }
-
-  Value::Struct(Struct {
-    dims: Dims::row(n),
-    fields: vec!["id".into(), "samples".into()],
-    values,
-  })
-}
 
 #[test]
 fn a_file_on_disk_opens_by_path_and_by_buffered_reader_alike() {
@@ -89,7 +63,7 @@ fn a_file_of_only_a_header_is_empty_and_has_no_variables() {
     assert!(file.find("anything").unwrap().is_none());
   }
 
-  let mut one = open(write_mat(&[("x", &double(&[1.0]))], WriteOptions::default()).unwrap()).unwrap();
+  let mut one = open(write_mat(&[("x", &row(&[1.0]))], WriteOptions::default()).unwrap()).unwrap();
   assert!(!one.is_empty());
   assert!(one.next_variable().unwrap().is_some());
 }
@@ -152,10 +126,10 @@ fn find_returns_the_first_match_and_reading_continues_after_it() {
   for options in layouts() {
     let bytes = write_mat(
       &[
-        ("a", &double(&[1.0])),
+        ("a", &row(&[1.0])),
         ("b", &text("b")),
-        ("a", &double(&[2.0])),
-        ("c", &double(&[3.0])),
+        ("a", &row(&[2.0])),
+        ("c", &row(&[3.0])),
       ],
       options,
     )
@@ -163,9 +137,9 @@ fn find_returns_the_first_match_and_reading_continues_after_it() {
 
     let mut file = open(bytes).unwrap();
 
-    assert_eq!(file.find("a").unwrap().unwrap().read().unwrap(), double(&[1.0]));
+    assert_eq!(file.find("a").unwrap().unwrap().read().unwrap(), row(&[1.0]));
     assert_eq!(file.next_variable().unwrap().unwrap().name(), "b");
-    assert_eq!(file.find("c").unwrap().unwrap().read().unwrap(), double(&[3.0]));
+    assert_eq!(file.find("c").unwrap().unwrap().read().unwrap(), row(&[3.0]));
     assert!(file.next_variable().unwrap().is_none(), "c is the last variable");
     // `find` searches from the start whatever was read before.
     assert_eq!(file.find("b").unwrap().unwrap().read().unwrap(), text("b"));
@@ -182,7 +156,7 @@ fn find_returns_the_first_match_and_reading_continues_after_it() {
 fn list_reports_every_header_and_leaves_the_file_rewound() {
   for options in layouts() {
     let bytes = write_mat(
-      &[("a", &double(&[1.0, 2.0])), ("t", &trials(2, 3)), ("e", &Value::Empty)],
+      &[("a", &row(&[1.0, 2.0])), ("t", &trials(2, 3)), ("e", &Value::Empty)],
       options,
     )
     .unwrap();
@@ -218,20 +192,6 @@ fn list_reports_every_header_and_leaves_the_file_rewound() {
   }
 }
 
-/// A top-level element of type `dtype` holding `payload`, in byte order `order`.
-fn raw_element(order: ByteOrder, dtype: u32, payload: &[u8]) -> Vec<u8> {
-  let word = |v: u32| match order {
-    ByteOrder::Little => v.to_le_bytes(),
-    ByteOrder::Big => v.to_be_bytes(),
-  };
-
-  let mut bytes = word(dtype).to_vec();
-  bytes.extend_from_slice(&word(u32::try_from(payload.len()).unwrap()));
-  bytes.extend_from_slice(payload);
-
-  bytes
-}
-
 #[test]
 fn list_leaves_the_file_rewound_even_when_a_variable_fails() {
   let matrix = the_adapter::mat::DataType::Matrix.code();
@@ -245,12 +205,12 @@ fn list_leaves_the_file_rewound_even_when_a_variable_fails() {
 
     // An miMATRIX whose first subelement is a double, not its array flags: the failure comes after the reader has
     // already moved past the element.
-    let bad_flags = raw_element(order, matrix, &raw_element(order, double_code, &[0; 8]));
+    let bad_flags = raw::element_in(order, matrix, &raw::element_in(order, double_code, &[0; 8]));
     // A top-level element of a type no variable has: the failure comes before the reader moves past it.
-    let bad_type = raw_element(order, double_code, &[0; 8]);
+    let bad_type = raw::element_in(order, double_code, &[0; 8]);
 
     for bad in [bad_flags, bad_type] {
-      let mut bytes = write_mat(&[("a", &double(&[1.0]))], options).unwrap();
+      let mut bytes = write_mat(&[("a", &row(&[1.0]))], options).unwrap();
       bytes.extend_from_slice(&bad);
 
       let mut file = open(bytes).unwrap();
@@ -269,19 +229,15 @@ fn list_leaves_the_file_rewound_even_when_a_variable_fails() {
 fn find_matches_the_whole_name_never_a_prefix() {
   for options in layouts() {
     let bytes = write_mat(
-      &[
-        ("ab", &double(&[1.0])),
-        ("a", &double(&[2.0])),
-        ("abc", &double(&[3.0])),
-      ],
+      &[("ab", &row(&[1.0])), ("a", &row(&[2.0])), ("abc", &row(&[3.0]))],
       options,
     )
     .unwrap();
 
     let mut file = open(bytes).unwrap();
 
-    assert_eq!(file.find("a").unwrap().unwrap().read().unwrap(), double(&[2.0]));
-    assert_eq!(file.find("ab").unwrap().unwrap().read().unwrap(), double(&[1.0]));
+    assert_eq!(file.find("a").unwrap().unwrap().read().unwrap(), row(&[2.0]));
+    assert_eq!(file.find("ab").unwrap().unwrap().read().unwrap(), row(&[1.0]));
     assert!(file.find("abcd").unwrap().is_none(), "a longer name is not a match");
     assert!(file.find("A").unwrap().is_none(), "names are case-sensitive");
   }
@@ -310,6 +266,7 @@ fn only_a_struct_array_streams_and_a_zero_byte_variable_is_reported_as_empty() {
   }
 }
 
+/// Every element left in `reader`, as its field values.
 fn collect(reader: &mut StructArrayReader<'_, impl std::io::BufRead>) -> Vec<Vec<Value>> {
   let mut elements = Vec::new();
 
@@ -337,13 +294,13 @@ fn a_struct_array_reader_reports_its_shape_and_counts_down_what_is_left() {
     assert_eq!(first.fields(), ["id", "samples"]);
 
     let pairs: Vec<(&str, &Value)> = first.iter().collect();
-    assert_eq!(pairs, [("id", &double(&[0.0])), ("samples", &double(&[0.0, 0.0]))]);
+    assert_eq!(pairs, [("id", &row(&[0.0])), ("samples", &row(&[0.0, 0.0]))]);
     assert_eq!(first.get("missing"), None);
     assert_eq!(reader.size_hint(), (0, Some(3)));
 
     let rest = collect(&mut reader);
     assert_eq!(rest.len(), 3);
-    assert_eq!(rest[2][0], double(&[3.0]));
+    assert_eq!(rest[2][0], row(&[3.0]));
     assert_eq!(reader.size_hint(), (0, Some(0)));
     assert!(reader.next().is_none(), "the reader stays exhausted");
   }
@@ -392,9 +349,9 @@ fn a_failed_struct_array_reader_reports_nothing_left() {
     dims: Dims::row(3),
     fields: vec!["x".into()],
     values: vec![
-      double(&[1.0]),
+      row(&[1.0]),
       Value::Numeric(Numeric::new([1, 3], Data::F64(vec![1.0]))),
-      double(&[3.0]),
+      row(&[3.0]),
     ],
   });
 
@@ -413,7 +370,7 @@ fn a_failed_struct_array_reader_reports_nothing_left() {
 fn positions_only_move_forward_and_end_within_the_element() {
   // 6 elements of 160 kB each span several fills of the reader's 256 KiB buffer, so the input position moves.
   for options in layouts() {
-    let bytes = write_mat(&[("pad", &double(&[0.0])), ("t", &trials(6, 20_000))], options).unwrap();
+    let bytes = write_mat(&[("pad", &row(&[0.0])), ("t", &trials(6, 20_000))], options).unwrap();
     let len = bytes.len() as u64;
     let mut file = open(bytes).unwrap();
     let mut variable = file.next_variable().unwrap().unwrap();

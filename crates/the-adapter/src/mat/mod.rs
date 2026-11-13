@@ -13,6 +13,13 @@
 //! compressed element (whose inflated size the file controls) costs at most one 64 MiB allocation before the input
 //! runs out.
 //!
+//! A compressed variable is one zlib stream. It is inflated front to back on one thread: a zlib stream cannot be
+//! split. What can run beside the inflater is the code that uses the decoded values, one struct element behind it
+//! ([`ahead`](crate::ahead()) with [`StructArrayReader::positioned`]). A variable that is read to its end
+//! ([`Variable::read`], or a struct array streamed to its last element) is also read to the end of its stream, which
+//! is where zlib checks the stream's checksum: altered bytes are [`MatError::Corrupt`], and more than 1 MiB after
+//! the matrix is [`Malformed::TrailingData`]. A variable that is skipped is not inflated, so it is not checked.
+//!
 //! [`census`] records what is at each path pattern, and the `testing` feature adds the `testing` module, a writer
 //! for building edge-case files (the examples here use it).
 //!
@@ -69,27 +76,11 @@ pub mod testing;
 
 pub use census::{CELL, Census, DimsRange, PathStats};
 pub use error::{Location, Malformed, MatError, Result};
-pub use file::{HEADER_LEN, Header, MatFile, Position, StructArrayReader, StructElement, Variable, VariableHeader};
+pub use file::{
+  FILE_BUFFER, HEADER_LEN, Header, MatFile, Position, STREAM_BUFFER, StructArrayReader, StructElement, Variable,
+  VariableHeader,
+};
 pub use parse::{MAX_DEPTH, MAX_FIELDLESS_ELEMENTS};
 pub(crate) use stream::Element;
 pub use types::{ArrayClass, ArrayFlags, ByteOrder, DataType, Dims, NumericClass};
-pub use value::{Cell, Char, Data, Logical, Numeric, Struct, Value};
-
-/// Appends UTF-16 code units, stored as little-endian byte pairs, to `out` as text, lone surrogates as U+FFFD (a
-/// trailing odd byte is ignored): how a MATLAB char's stored units become a string.
-///
-/// # Examples
-///
-/// ```
-/// use the_adapter::mat::decode_utf16_le;
-///
-/// let mut text = String::from("> ");
-/// decode_utf16_le(&[0x68, 0, 0x69, 0, 0x00, 0xd8, 0x21, 0], &mut text);
-/// assert_eq!(text, "> hi\u{fffd}!");
-/// ```
-pub fn decode_utf16_le(units: &[u8], out: &mut String) {
-  out.extend(
-    char::decode_utf16(units.as_chunks::<2>().0.iter().map(|&unit| u16::from_le_bytes(unit)))
-      .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
-  );
-}
+pub use value::{Cell, Char, Data, Logical, Numeric, Struct, Value, decode_utf16_le};

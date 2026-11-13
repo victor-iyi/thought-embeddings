@@ -1,23 +1,14 @@
 //! A probe records, for every path pattern of every variable, what a survey of the file needs to know.
 
-#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 mod common;
 
-use common::layouts;
+use common::{double, layouts, text};
 use the_adapter::mat::testing::{WriteOptions, write_mat};
-use the_adapter::mat::{Cell, Char, Data, Dims, PathStats, Struct, Value};
-use the_adapter::probe::VariableProbe;
-use the_adapter::{IngestError, Probe, probe, probe_with};
+use the_adapter::mat::{Cell, Data, Dims, PathStats, Struct, Value};
+use the_adapter::{IngestError, Probe, VariableProbe, probe, probe_with};
 use the_store::Cancel;
-
-fn double(dims: impl Into<Dims>, values: &[f64]) -> Value {
-  Value::Numeric(the_adapter::mat::Numeric::new(dims, Data::F64(values.to_vec())))
-}
-
-fn text(s: &str) -> Value {
-  Value::Char(Char::from_text(s))
-}
 
 /// Two sentences: the second's words lack `rawEEG`, and one sample is NaN.
 fn corpus() -> Value {
@@ -48,6 +39,7 @@ fn corpus() -> Value {
   })
 }
 
+/// Writes `variables` in layout `options` to `name` in `dir`; returns the file's path.
 fn write(
   dir: &tempfile::TempDir,
   name: &str,
@@ -60,6 +52,7 @@ fn write(
   path
 }
 
+/// The statistics of `pattern` in `variable`.
 fn stats<'a>(variable: &'a VariableProbe, pattern: &str) -> &'a PathStats {
   variable
     .paths

@@ -1,15 +1,13 @@
 //! A census interns path patterns once, in first-seen order, and counts what it sees at each without double counting.
 
-#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+mod common;
 
+use common::double;
 use the_adapter::mat::{
   CELL, Cell, Census, Char, Data, DataType, Dims, DimsRange, Logical, Numeric, PathStats, Struct, Value,
 };
 
-fn double(dims: &[u32], values: &[f64]) -> Value {
-  Value::Numeric(Numeric::new(Dims::new(dims), Data::F64(values.to_vec())))
-}
-
+/// The statistics of pattern `id`.
 fn stats(census: &Census, id: u32) -> &PathStats {
   &census.paths()[id as usize]
 }
@@ -46,7 +44,7 @@ fn an_unknown_id_has_no_pattern_and_records_nothing() {
   let mut census = Census::new();
   assert_eq!(census.pattern(7), "");
 
-  census.record(7, &double(&[1, 1], &[f64::NAN]));
+  census.record(7, &double([1, 1], &[f64::NAN]));
 
   assert_eq!(census.paths(), []);
 }
@@ -119,10 +117,10 @@ fn dims_ranges_are_kept_per_number_of_dimensions_and_per_dimension() {
   let root = census.root("v");
 
   for dims in [[3, 1], [1, 5], [2, 2]] {
-    census.record(root, &double(&dims, &vec![0.0; (dims[0] * dims[1]) as usize]));
+    census.record(root, &double(dims, &vec![0.0; (dims[0] * dims[1]) as usize]));
   }
 
-  census.record(root, &double(&[1, 1, 4], &[0.0; 4]));
+  census.record(root, &double([1, 1, 4], &[0.0; 4]));
 
   let ranges = &stats(&census, root).dims;
 
@@ -148,7 +146,7 @@ fn walking_a_value_records_every_nested_value_once() {
   let inner = Value::Struct(Struct {
     dims: Dims::row(2),
     fields: vec!["x".into()],
-    values: vec![double(&[1, 1], &[1.0]), double(&[1, 1], &[f64::NAN])],
+    values: vec![double([1, 1], &[1.0]), double([1, 1], &[f64::NAN])],
   });
 
   let value = Value::Cell(Cell {
@@ -176,8 +174,8 @@ fn a_streamed_root_struct_is_recorded_like_a_walked_one() {
   let fields = vec!["a".to_owned(), "b".to_owned()];
 
   let elements = [
-    [double(&[1, 1], &[1.0]), Value::Empty],
-    [double(&[1, 1], &[2.0]), double(&[0, 0], &[])],
+    [double([1, 1], &[1.0]), Value::Empty],
+    [double([1, 1], &[2.0]), double([0, 0], &[])],
   ];
 
   let whole = Value::Struct(Struct {

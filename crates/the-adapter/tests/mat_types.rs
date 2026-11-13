@@ -1,6 +1,6 @@
 //! The MAT vocabulary converts to and from its codes exactly, and values convert between classes only without loss.
 
-#![allow(clippy::unwrap_used, reason = "a test fails loudly on any error")]
+#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 use proptest::prelude::*;
 use the_adapter::mat::{
@@ -60,6 +60,7 @@ fn only_the_ten_numeric_storage_types_map_to_a_numeric_class_and_back() {
   }
 }
 
+/// Bytes per value of `class`.
 fn bytes_of(class: NumericClass) -> usize {
   match class {
     NumericClass::Int8 | NumericClass::UInt8 => 1,

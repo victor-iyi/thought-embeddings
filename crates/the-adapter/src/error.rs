@@ -21,6 +21,13 @@ use the_store::{Key, StoreError};
 use crate::mat::MatError;
 
 /// Everything that can go wrong while ingesting.
+///
+/// An adapter raises only a few of these. [`IngestError::Unrecognised`] is for a source file that is not what the
+/// dataset should hold, [`IngestError::Layout`] for a native artifact that does not hold together,
+/// [`IngestError::Vendored`] for vendored data that does not parse, [`IngestError::Io`] and [`IngestError::Json`]
+/// for files it reads or writes itself, and [`IngestError::Cancelled`] when its [`Job`](crate::Job) says so. The
+/// errors of the readers and writers it calls ([`IngestError::Mat`], [`IngestError::Mat73`],
+/// [`IngestError::Store`], [`IngestError::Ir`]) convert with `?`. Every other variant is the engine's.
 #[derive(Debug, thiserror::Error)]
 pub enum IngestError {
   /// A MAT file could not be read.
@@ -122,6 +129,16 @@ pub enum IngestError {
     /// Units whose parity check failed.
     failed: Vec<String>,
   },
+  /// A parity check left units without a reference digest, or with a parity that failed.
+  #[error("{}", incomplete_parity(*total, missing, failed))]
+  ParityIncomplete {
+    /// Units of the source.
+    total: usize,
+    /// Units the reference folder holds no digest for.
+    missing: Vec<String>,
+    /// Units whose parity failed, in this check or in an earlier one that was not repeated.
+    failed: Vec<String>,
+  },
   /// A parity state other than `unchecked`, `pass` or `fail`.
   #[error("unknown parity state {0:?}: expected 'unchecked', 'pass' or 'fail'")]
   UnknownParityState(String),
@@ -201,7 +218,6 @@ impl IngestError {
   /// # Arguments
   ///
   /// * `path` - The file or folder the operation was on; copied into the error.
-  /// * `source` - The operating system's error.
   ///
   /// # Examples
   ///
@@ -220,9 +236,10 @@ impl IngestError {
     }
   }
 
-  /// Whether this is a cancellation, the adapter's own ([`IngestError::Cancelled`]) or the store's
-  /// ([`StoreError::Cancelled`] wrapped in [`IngestError::Store`]); a caller reports either as "cancelled", not
-  /// as a failure.
+  /// Whether this is a cancellation, the adapter's own or the store's.
+  ///
+  /// The adapter's is [`IngestError::Cancelled`]; the store's is [`StoreError::Cancelled`] wrapped in
+  /// [`IngestError::Store`]. A caller reports either as "cancelled", not as a failure.
   ///
   /// # Examples
   ///
@@ -238,4 +255,27 @@ impl IngestError {
   pub fn is_cancelled(&self) -> bool {
     matches!(self, Self::Cancelled | Self::Store(StoreError::Cancelled))
   }
+}
+
+/// The message of [`IngestError::ParityIncomplete`]: each reason that applies, in one sentence.
+fn incomplete_parity(total: usize, missing: &[String], failed: &[String]) -> String {
+  let mut reasons = Vec::new();
+
+  if !missing.is_empty() {
+    reasons.push(format!(
+      "{} of {total} units have no reference digest: {}",
+      missing.len(),
+      missing.join(", ")
+    ));
+  }
+
+  if !failed.is_empty() {
+    reasons.push(format!("parity failed for {}", failed.join(", ")));
+  }
+
+  if reasons.is_empty() {
+    return "the parity check left nothing unchecked or failed".to_owned();
+  }
+
+  reasons.join("; ")
 }

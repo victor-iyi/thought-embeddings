@@ -68,10 +68,6 @@ pub struct Probe {
 /// Struct arrays are read one element at a time, so memory stays bounded by one element; it is never cancelled
 /// ([`probe_with`] can be).
 ///
-/// # Arguments
-///
-/// * `path` - The MAT v5 file to survey.
-///
 /// # Errors
 ///
 /// [`IngestError::Mat`] if the file cannot be opened or is not a well-formed MAT v5 file.
@@ -86,7 +82,6 @@ pub fn probe(path: impl AsRef<Path>) -> Result<Probe, IngestError> {
 ///
 /// # Arguments
 ///
-/// * `path` - The MAT v5 file to survey.
 /// * `cancel` - Polled before each top-level variable is read and before each struct element is read.
 ///
 /// # Errors
@@ -94,6 +89,29 @@ pub fn probe(path: impl AsRef<Path>) -> Result<Probe, IngestError> {
 /// [`IngestError::Mat`] if the file cannot be opened or is not a well-formed MAT v5 file, and
 /// [`IngestError::Store`] wrapping [`the_store::StoreError::Cancelled`] (see [`IngestError::is_cancelled`]) if `cancel`
 /// fires.
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::mat::testing::{WriteOptions, write_mat};
+/// use the_adapter::mat::{Char, Value};
+/// use the_adapter::probe_with;
+/// use the_store::Cancel;
+///
+/// let dir = tempfile::tempdir()?;
+/// let path = dir.path().join("small.mat");
+/// let text = Value::Char(Char::from_text("hi"));
+/// std::fs::write(&path, write_mat(&[("greeting", &text)], WriteOptions::default())?)?;
+///
+/// let cancel = Cancel::new();
+/// assert_eq!(probe_with(&path, &cancel)?.variables.len(), 1);
+///
+/// // Once the flag is set, the probe stops before it reads the next variable.
+/// cancel.cancel();
+/// let stopped = probe_with(&path, &cancel).err().expect("the probe was cancelled");
+/// assert!(stopped.is_cancelled());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn probe_with(path: impl AsRef<Path>, cancel: &Cancel) -> Result<Probe, IngestError> {
   let mut file = MatFile::open(path)?;
   let header = file.header().text.clone();
@@ -132,14 +150,16 @@ pub fn probe_with(path: impl AsRef<Path>, cancel: &Cancel) -> Result<Probe, Inge
 
     census.finish();
 
+    let (paths, field_sets) = census.into_parts();
+
     variables.push(VariableProbe {
       name: head.name,
       class: head.class.map_or_else(|| "empty".to_owned(), |c| c.name().to_owned()),
       dims: head.dims.to_string(),
       compressed: head.compressed,
       stored_bytes: head.stored_len,
-      paths: census.paths().to_vec(),
-      field_sets: census.field_sets().to_vec(),
+      paths,
+      field_sets,
     });
   }
 
