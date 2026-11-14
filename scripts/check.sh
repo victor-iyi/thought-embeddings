@@ -90,6 +90,7 @@ run_example the-data zuco_walkthrough --dataset zuco2
 run_example the-data zuco1_l2
 run_example the-data zuco_parity
 run_example the-view fold_to_samples
+run_example the-view train_batches
 run_example the pipeline
 # The view examples, each on the synthetic dataset it builds when given no `--dataset`.
 run_example the epochs

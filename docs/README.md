@@ -18,7 +18,7 @@ docs/
   store/           the content-addressed store
   ir/              THE-IR, the dataset-agnostic format
   ingest/          the engine: fetch, build, verify
-  views/           epochs, masks and splits over THE-IR
+  views/           epochs, masks, splits, frames, fits and batches over THE-IR
   datasets/        adding a dataset, the adapter contract, and one folder per dataset (zuco/)
   formats/         the file formats the adapters read (mat-v5/, mat-v73-hdf5/)
   img/             the figures
@@ -51,7 +51,7 @@ flowchart TD
 flowchart LR
   src["source files"] --> ingest["ingest/<br/>fetch, build, verify"]
   ingest --> ir[("ir/<br/>THE-IR")]
-  ir --> views["views/<br/>epochs, masks, splits"]
+  ir --> views["views/<br/>epochs, masks, splits, batches"]
   views --> later["training, scoring, decoding<br/>(planned)"]
   store[["store/: every box above is a stored artifact"]] -.- ingest
   store -.- ir
@@ -122,6 +122,7 @@ Each box names the folder that explains it.
 | [Epochs](views/epochs.md) | epochs: anchors, windows, policies, containment              |
 | [Masks](views/masks.md)   | masks and the NaN scan: what data is there                   |
 | [Splits](views/splits.md) | splits: folds, roles and the four protocols                  |
+| [Frames](views/frames.md) | frames, fitted transforms, resampling, band power, batches   |
 
 ### Datasets: `datasets/`
 
@@ -151,7 +152,8 @@ Each library crate exports a `STATUS` constant. `the::CRATES` (`crates/the/src/l
 order.
 
 - A crate is marked built once its [phase](glossary.md#phase)'s [gate](glossary.md#gate) has passed. `the-view` is
-  in phase 2: its epochs, masks and splits work today ([Views](views/README.md)), and the rest is not written yet.
+  in phase 2: its epochs, masks, splits, frames, fits, resampling, band power and batches work today
+  ([Views](views/README.md)); it is marked built once the phase's checks on the real corpus have run.
 - `the bench` prints the same table, and so does Python's `the.crates()`.
 - The test `crates/the/tests/docs_crates.rs` fails if the table below, or its copy in the root README, differs from
   `the::CRATES`. Run it with `cargo test -p the --test docs_crates`.

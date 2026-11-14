@@ -281,7 +281,8 @@ for event, samples in recording.epochs('fixation', 'eeg'):
 (`bindings/python/python/thought_embeddings/ir/recording.py`). An event stored in several extents is joined end to
 end, which is a copy.
 
-These per-recording epochs are not the views of [Views](../views/README.md). The views have no Python API yet.
+These per-recording epochs are not the views of [Views](../views/README.md). Python reads those through
+`thought_embeddings.view` ([Frames, fits and batches](../views/frames.md#python)).
 
 ## Examples to run
 

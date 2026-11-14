@@ -142,9 +142,10 @@ A little more on each:
     `samples` (conversion to `f32`).
 - **`the-ingest`** is the same for every dataset. It re-exports `the-adapter`.
 - **`the-data`** has `zuco` (what both ZuCo datasets share), `zuco1`, `zuco2` and `registry`.
-- **`the-view`** makes six kinds of artifact: `view.epochs`, `view.nan_recording`, `view.nan`, `view.masks`,
-  `view.split_units` and `view.splits`. Its `testing` feature builds small made-up datasets. Two planned parts are
-  not written yet: fitted transforms and packed batches. Its `STATUS` says not built until all of phase 2 is done.
+- **`the-view`** makes nine kinds of artifact: `view.epochs`, `view.nan_recording`, `view.nan`, `view.masks`,
+  `view.split_units`, `view.splits`, `view.resampled`, `view.fit` and `view.band_power`. Frames and packed batches are
+  derived, not stored. Its `testing` feature builds small made-up datasets. Its `STATUS` says not built until the
+  phase's checks on the real corpus have run.
 - **`the`** adds five things of its own: `the::CRATES`, `the::telemetry`, `the::dotenv`, `the::open_store` and
   `the::testing`. The last one is behind the `testing` feature. It makes a scratch workspace for tests
   (`crates/the/src/testing.rs`, `scratch_workspace`).

@@ -17,6 +17,7 @@ The system is written once, in Rust. You can reach it in three ways:
 | read it back      | `the::ingest::pinned_dataset` | `the.ir.dataset(store, 'zuco1')`   | `the ingest status`                |
 | list the pins     | `the::store::Store::pins`     | `store.pins()`                     | `the store pins`                   |
 | see what is built | `the::CRATES`                 | `the.crates()`                     | `the bench --quick`                |
+| pack a batch      | `the::view::Frame::pack`      | `frame.pack(rows, fit)`            | none: a model asks for it          |
 
 The Python package is `thought_embeddings`; `import the` is the same package under a short name.
 
@@ -44,7 +45,7 @@ flowchart LR
   src["source files<br/>res/data/&lt;id&gt;"] --> adapter["adapter<br/>one per dataset"]
   adapter --> l2["native parse<br/>lossless"]
   l2 --> ir[("THE-IR<br/>streams · spans · events<br/>extents · features · texts")]
-  ir --> views["the-view<br/>epochs · masks · splits"]
+  ir --> views["the-view<br/>epochs · masks · splits · batches"]
   views --> train["the-train<br/>the-nn"]
   train --> verdict["the-verdict<br/>metric + basis + floor"]
   train --> telepath["the-telepath<br/>decoder"]
@@ -100,7 +101,8 @@ is a join on that id, not a guess.
 <!-- crates:end -->
 
 A crate is marked built once its phase's [gate](docs/glossary.md#gate) has passed. `the-view` is part of phase 2:
-its epochs, masks and splits work today, and the rest of the phase is not written yet.
+its epochs, masks, splits, frames, fitted transforms, resampling, band power and packed batches work today, in Rust
+and in Python. It is marked built once the phase's checks on the real corpus have run.
 
 Four more workspace members are not library crates: `the` (the Rust facade), `the-cli` (the binary), `the-bench`
 (the benchmarks) and `the-py` (the Python package, in `bindings/python`). The TPU engine (phase 8) is deferred.
@@ -210,12 +212,13 @@ also marks the workspace root.
 ## Examples
 
 **[Examples](docs/guide/examples.md)** lists every example, Rust and Python. Almost all run with no data and no
-arguments. Four to start with:
+arguments. Five to start with:
 
 ```sh
 cargo run -p the --example pipeline               # the whole system on a made-up dataset, stage by stage
 cargo run -p the-ingest --example csv_dataset     # the smallest complete adapter
 cargo run -p the-view --example fold_to_samples   # from a dataset to the samples a fold trains on
+cargo run -p the-view --example train_batches     # a frame, a fitted transform and packed batches for a model
 cargo run -p the-data --example zuco_walkthrough  # a made-up ZuCo file through the engine
 ```
 

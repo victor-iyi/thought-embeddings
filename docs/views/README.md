@@ -6,15 +6,19 @@ asks, such as "which samples belong to each fixation?" or "which sentences train
 Views live in the crate `the-view` (`crates/the-view`). They read only THE-IR. They never name a dataset or a
 source format, so every view works on every dataset.
 
-Four views are built today. Fitted transforms and packed batches are planned and not built yet
-(`crates/the-view/src/lib.rs`, the crate docs). The views have no Python API yet.
+Every view is built today. Python mirrors the Rust API in
+`thought_embeddings.view` ([Frames, fits and batches](frames.md#python)).
 
-| View                                | Answers                                                                | Page                |
-| ----------------------------------- | ---------------------------------------------------------------------- | ------------------- |
-| [epochs](../glossary.md#epoch)      | which rows of a stream each event contributes                          | [Epochs](epochs.md) |
-| [NaN runs](../glossary.md#nan-runs) | where a stream's samples are NaN                                       | [Masks](masks.md)   |
-| [masks](../glossary.md#mask)        | which words or trials have data, and which samples of an epoch are NaN | [Masks](masks.md)   |
-| [splits](../glossary.md#split)      | which units train, validate, test or calibrate in each fold            | [Splits](splits.md) |
+| View                                    | Answers                                                                | Page                           |
+| --------------------------------------- | ---------------------------------------------------------------------- | ------------------------------ |
+| [epochs](../glossary.md#epoch)          | which rows of a stream each event contributes                          | [Epochs](epochs.md)            |
+| [NaN runs](../glossary.md#nan-runs)     | where a stream's samples are NaN                                       | [Masks](masks.md)              |
+| [masks](../glossary.md#mask)            | which words or trials have data, and which samples of an epoch are NaN | [Masks](masks.md)              |
+| [splits](../glossary.md#split)          | which units train, validate, test or calibrate in each fold            | [Splits](splits.md)            |
+| [frames](../glossary.md#frame)          | the epochs read one way: channels, reference, rate, a fold             | [Frames](frames.md)            |
+| [fits](../glossary.md#fitted-transform) | a z-score or an alignment learned in a frame, typed by what it saw     | [Frames](frames.md)            |
+| [batches](../glossary.md#packed-batch)  | epochs packed for a model, unpadded, with what each one is             | [Frames](frames.md)            |
+| [band power](../glossary.md#band-power) | each epoch's mean envelope per channel and frequency band              | [Frames](frames.md#band-power) |
 
 On this page:
 
@@ -120,23 +124,28 @@ The example `fold_to_samples` runs this loop and asserts every count.
 
 ## What is stored, and when it is a hit
 
-Six kinds of artifact are written. Each has a [key](../glossary.md#key) made from its
+Nine kinds of artifact are written. Each has a [key](../glossary.md#key) made from its
 [spec](../glossary.md#spec) and its inputs. Asking for the same thing again is a [hit](../glossary.md#hit): the store
 finds the artifact and nothing is computed.
 
-| Kind                 | One artifact per             | The key is made from                                          | Version constant        |
-| -------------------- | ---------------------------- | ------------------------------------------------------------- | ----------------------- |
-| `view.epochs`        | (spec, dataset)              | the `Epoch` spec and every recording's key                    | `EPOCHS_VERSION`        |
-| `view.nan_recording` | one large recording's stream | the content hashes of that stream's part files, in part order | `NAN_RECORDING_VERSION` |
-| `view.nan`           | (dataset, stream)            | the stream's name and every recording's part hashes           | `NAN_VERSION`           |
-| `view.masks`         | (epochs artifact, unit kind) | the epochs key, the NaN runs key, the unit kind               | `MASKS_VERSION`         |
-| `view.split_units`   | (dataset, unit kind)         | the unit kind and what it reads of each recording             | `SPLIT_UNITS_VERSION`   |
-| `view.splits`        | (spec, units)                | the `Split` spec and the content hash of the units artifact   | `SPLITS_VERSION`        |
+| Kind                 | One artifact per             | The key is made from                                                       | Version constant        |
+| -------------------- | ---------------------------- | -------------------------------------------------------------------------- | ----------------------- |
+| `view.epochs`        | (spec, dataset)              | the `Epoch` spec and every recording's key                                 | `EPOCHS_VERSION`        |
+| `view.nan_recording` | one large recording's stream | the content hashes of that stream's part files, in part order              | `NAN_RECORDING_VERSION` |
+| `view.nan`           | (dataset, stream)            | the stream's name and every recording's part hashes                        | `NAN_VERSION`           |
+| `view.masks`         | (epochs artifact, unit kind) | the epochs key, the NaN runs key, the unit kind                            | `MASKS_VERSION`         |
+| `view.split_units`   | (dataset, unit kind)         | the unit kind and what it reads of each recording                          | `SPLIT_UNITS_VERSION`   |
+| `view.splits`        | (spec, units)                | the `Split` spec and the content hash of the units artifact                | `SPLITS_VERSION`        |
+| `view.resampled`     | (recording, stream, ratio)   | the recording's key, the stream's name and the ratio                       | `RESAMPLED_VERSION`     |
+| `view.fit`           | (frame, fit spec, groups)    | the frame's id without its fold, the `Fit`, its basis, each group's epochs | `FIT_VERSION`           |
+| `view.band_power`    | (frame, bands)               | the frame's id without its fold, the `Bands`                               | `BAND_POWER_VERSION`    |
 
 The recipes are in `crates/the-view/src/epochs/open.rs` (`View::epochs`), `crates/the-view/src/nan_runs/build.rs`
 (`recording_runs`), `crates/the-view/src/nan_runs/read.rs` (`open_nan`), `crates/the-view/src/masks/read.rs`
-(`View::masks`), `crates/the-view/src/splits/units.rs` (`split_units`) and `crates/the-view/src/splits/members.rs`
-(`View::splits`). A version constant is part of its artifact's key. Raising it builds that view again.
+(`View::masks`), `crates/the-view/src/splits/units.rs` (`split_units`), `crates/the-view/src/splits/members.rs`
+(`View::splits`), `crates/the-view/src/resample/mod.rs` (`View::resampled`) and
+`crates/the-view/src/transform/build.rs` (`Frame::fit`) and `crates/the-view/src/band/build.rs` (`Frame::band_power`). A frame and a batch are not stored: a frame's id keys its
+fits (`FRAME_VERSION`). A version constant is part of its artifact's key. Raising it builds that view again.
 
 What `view.split_units` reads of each recording is listed in [Splits](splits.md#the-artifacts).
 
@@ -168,12 +177,14 @@ sixteen threads give the same files, and so the same keys and the same hits.
 A test checks this for each view. Each builds the view in a fresh store on a pool of one thread, builds it again on
 a larger pool, and compares the content hash of every `view.*` artifact:
 
-| View     | Test                                                                                          |
-| -------- | --------------------------------------------------------------------------------------------- |
-| epochs   | `crates/the-view/tests/epochs.rs`, `epochs_are_the_same_bytes_on_one_thread_as_on_every_core` |
-| NaN runs | `crates/the-view/tests/nan.rs`, `the_runs_are_the_same_bytes_on_one_thread_as_on_every_core`  |
-| masks    | `crates/the-view/tests/masks.rs`, `masks_are_the_same_bytes_on_one_thread_as_on_every_core`   |
-| splits   | `crates/the-view/tests/splits.rs`, `a_split_is_the_same_on_one_thread_as_on_every_core`       |
+| View       | Test                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| epochs     | `crates/the-view/tests/epochs.rs`, `epochs_are_the_same_bytes_on_one_thread_as_on_every_core`                      |
+| NaN runs   | `crates/the-view/tests/nan.rs`, `the_runs_are_the_same_bytes_on_one_thread_as_on_every_core`                       |
+| masks      | `crates/the-view/tests/masks.rs`, `masks_are_the_same_bytes_on_one_thread_as_on_every_core`                        |
+| splits     | `crates/the-view/tests/splits.rs`, `a_split_is_the_same_on_one_thread_as_on_every_core`                            |
+| frames     | `crates/the-view/tests/frames.rs`, `fits_resampling_and_batches_are_the_same_bytes_on_one_thread_as_on_every_core` |
+| band power | `crates/the-view/tests/band.rs`, `band_power_is_the_same_bytes_on_one_thread_as_on_every_core`                     |
 
 Seeded choices do not depend on the machine either. A split draws its validators and its stimuli from a small
 seeded generator that gives the same numbers on every platform (`crates/the-view/src/splits/seeded.rs`, `Seeded`).
@@ -224,6 +235,7 @@ scratch store under `res/tmp` and removes it on exit.
 | Command                                           | Shows                                                                |
 | ------------------------------------------------- | -------------------------------------------------------------------- |
 | `cargo run -p the-view --example fold_to_samples` | the whole join: epochs, masks, a split, and a fold's samples         |
+| `cargo run -p the-view --example train_batches`   | a frame in one fold, a z-score and an alignment, packed batches      |
 | `cargo run -p the --example epochs`               | every epochs view a dataset allows, timed and checked against THE-IR |
 | `cargo run -p the --example masks`                | per recording: units fixated, units with samples, NaN counts         |
 | `cargo run -p the --example splits`               | every protocol's split, with its folds, exclusions and skipped folds |

@@ -183,12 +183,19 @@ its sample arrays are `float64`.
 
 The scripts in `bindings/python/examples` each show one thing. They are listed in [Examples](examples.md):
 `store_basics.py`, `remote_tier.py`, `pins_and_errors.py`, `crate_status.py`, `ingest_corpus.py`, `read_ir.py`,
-`sentence_eeg.py`, `probe_mat.py` and `verify_parity.py`.
+`sentence_eeg.py`, `probe_mat.py`, `verify_parity.py` and `train_batches.py`.
+
+## Views
+
+`thought_embeddings.view` (or `the.view`) mirrors the Rust crate `the-view` class for class: `View`, `Epochs`,
+`Nan`, `Masks`, `Splits`, `Frame`, `Fitted`, `Batch` and `BandPower`. Everything runs in Rust. Every table is a read-only NumPy
+array over the mapped artifact or a Rust buffer, with no copy. Closed choices are strings, typed as `Literal` in the
+stubs. [Frames, fits and batches](../views/frames.md#python) shows the path from epochs to a batch.
+
+`the.view.synthetic(store, kind, id)` builds a small made-up dataset, so the views run without any data.
 
 ## What is not in Python
 
-- **Views.** The `the-view` crate (epochs, masks, splits: [Views](../views/README.md)) has no Python API yet. Python
-  reads THE-IR directly.
 - **Garbage collection.** The Python store can pin, but it has no `gc`. `the store gc` on the command line collects.
 - **Writing adapters.** An adapter is Rust ([Adding a dataset](../datasets/adding-a-dataset.md)). Python runs the
   adapters that exist.

@@ -1,6 +1,6 @@
 # Examples
 
-Every runnable example in the workspace: 25 Rust programs under `crates/*/examples` and 9 Python scripts under
+Every runnable example in the workspace: 26 Rust programs under `crates/*/examples` and 10 Python scripts under
 `bindings/python/examples`. Each file starts with a comment that says what it does and how to run it. The lines below
 are short forms of those comments.
 
@@ -18,6 +18,7 @@ flowchart LR
   q -->|"understand the store"| st["the-store: walkthrough"]
   q -->|"add a dataset"| c["the-ingest: csv_dataset"]
   q -->|"go from a dataset to training samples"| v["the-view: fold_to_samples"]
+  q -->|"feed a model batches"| tb["the-view: train_batches"]
   q -->|"understand ZuCo's parse"| w["the-data: zuco_walkthrough"]
   q -->|"read a file format"| f["the-adapter: mat_tree, hdf5_walk"]
   q -->|"use Python"| py["read_ir.py"]
@@ -107,6 +108,7 @@ What a view is, and what each one stores: [Views](../views/README.md).
 | Example           | Crate      | What it shows                                                           | Check |
 | ----------------- | ---------- | ----------------------------------------------------------------------- | ----- |
 | `fold_to_samples` | `the-view` | epochs, masks, a split, and the join from a fold to its samples         | yes   |
+| `train_batches`   | `the-view` | a frame in one fold, a fitted z-score and alignment, packed batches     | yes   |
 | `epochs`          | `the`      | every epoch view a dataset allows: built, timed, checked against THE-IR | yes   |
 | `masks`           | `the`      | per recording: units fixated, units with samples, where samples are NaN | yes   |
 | `splits`          | `the`      | every within-dataset split: folds, units per role, exclusions           | yes   |
@@ -114,6 +116,7 @@ What a view is, and what each one stores: [Views](../views/README.md).
 
 ```sh
 cargo run -p the-view --example fold_to_samples
+cargo run -p the-view --example train_batches
 cargo run -p the --example epochs
 cargo run -p the --example masks
 cargo run -p the --example splits
@@ -231,6 +234,7 @@ real data: [`bindings/python/examples/README.md`](../../bindings/python/examples
 | `remote_tier.py`     | two stores share a remote tier: the second fetches, it does not recompute  | `--root DIR`                |
 | `pins_and_errors.py` | pin an artifact by name; the `StoreError` each refused call raises         | `--root DIR`                |
 | `crate_status.py`    | the version, and where every crate stands                                  | none                        |
+| `train_batches.py`   | a frame in one fold, a z-score and an alignment, batches as NumPy views    | none                        |
 | `ingest_corpus.py`   | build ZuCo 1.0 once (a rerun hits), read its L2 EEG without copying        | `--corpus DIR --root DIR`   |
 | `read_ir.py`         | any dataset as THE-IR: card, capabilities, streams, epochs, texts          | `--dataset ID --source DIR` |
 | `sentence_eeg.py`    | one sentence: its text, its signal, each word's fixation samples           | `--real --dataset ID`       |
