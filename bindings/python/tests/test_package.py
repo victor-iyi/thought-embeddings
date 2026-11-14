@@ -16,6 +16,8 @@ from thought_embeddings import _native as extension  # the one place that names 
 
 # Native names the Python layer wraps or reads internally rather than re-exporting.
 WRAPPED = {
+    # The buffer every view array is a NumPy view of: never used directly.
+    'view': {'_Buffer'},
     'ingest': {'source_index', 'require_verified'},
     'ir': {
         'DATASET_JSON',
@@ -72,7 +74,7 @@ def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
     assert thought_embeddings.StoreError is thought_embeddings.store.StoreError
 
 
-@pytest.mark.parametrize('name', ['store', 'ingest', 'ir'])
+@pytest.mark.parametrize('name', ['store', 'ingest', 'ir', 'view'])
 def test_each_subpackage_re_exports_its_native_module(name: str) -> None:
     """A subpackage exposes every export of its native submodule, apart from the few it wraps."""
     native = set(getattr(extension, name).__all__)
@@ -96,13 +98,17 @@ def test_classes_name_their_public_module() -> None:
     assert thought_embeddings.data.zuco.L2File.__module__ == 'thought_embeddings.data.zuco.file'
     assert thought_embeddings.ingest.SourceIndex.__module__ == 'thought_embeddings.ingest.source'
 
+    for name in ('View', 'Epochs', 'Nan', 'Masks', 'Splits', 'Frame', 'Fitted', 'Batch', 'BandPower', 'ViewError'):
+        assert getattr(thought_embeddings.view, name).__module__ == 'thought_embeddings.view', name
+
 
 def test_native_errors_pickle_by_their_public_path() -> None:
-    """Pickle finds `StoreError` and `IngestError` where users import them from."""
+    """Pickle finds `StoreError`, `IngestError` and `ViewError` where users import them from."""
     assert issubclass(thought_embeddings.StoreError, Exception)
     assert issubclass(thought_embeddings.ingest.IngestError, Exception)
     assert pickle.loads(pickle.dumps(thought_embeddings.StoreError)) is thought_embeddings.StoreError
     assert pickle.loads(pickle.dumps(thought_embeddings.ingest.IngestError)) is thought_embeddings.ingest.IngestError
+    assert pickle.loads(pickle.dumps(thought_embeddings.view.ViewError)) is thought_embeddings.view.ViewError
 
 
 def test_layout_constants_describe_the_l2_columns() -> None:

@@ -18,7 +18,12 @@ blake3.workspace = true
 pyo3 = { workspace = true, features = ["experimental-inspect"] }
 # Recording and unit artifacts are looked up in the store on every core.
 rayon.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+# `thought_embeddings.view.synthetic` builds the view crate's synthetic datasets, for examples and tests. Its
+# `tempfile` is already in the view crate's locked closure (its own and the facade's dev builds turn the feature on),
+# so no producer key changes.
+the-view = { workspace = true, features = ["testing"] }
 tracing.workspace = true
 
 [build-dependencies]

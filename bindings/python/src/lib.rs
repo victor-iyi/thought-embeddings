@@ -9,6 +9,8 @@
 //!   `require_verified`) and the ids of the implemented datasets.
 //! - `ir`: THE-IR records (`open_recording`, `open_dataset`, `dataset_index`), content ids, the requirement check
 //!   (`unmet`) and the layout constants the NumPy readers index by.
+//! - `view`: views over THE-IR for any dataset (`View`, `Epochs`, `Nan`, `Masks`, `Splits`, `Frame`, `Fitted`,
+//!   `Batch`), every table a read-only NumPy array without a copy, and `synthetic` datasets to try them on.
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
 //! The root holds `crates`, `init_logging`, `__version__` and the private `_dotenv_values`.
@@ -54,6 +56,7 @@ mod ingest;
 mod ir;
 mod logging;
 mod store;
+mod view;
 
 use std::path::PathBuf;
 
@@ -229,6 +232,51 @@ mod _native {
 
   #[pymodule_export]
   use super::zuco::zuco;
+
+  /// Views over THE-IR for any dataset: epochs, NaN runs, masks, splits, frames, fitted transforms and packed batches.
+  #[pymodule(gil_used = false)]
+  mod view {
+    #[pymodule_export]
+    use crate::view::{
+      Exported, PyBandPower, PyBatch, PyEpochs, PyFitted, PyFrame, PyMasks, PyNan, PySplits, PyView, ViewError,
+      synthetic,
+    };
+    use the::view::{epoch, nan, part_run, run, segment, unit, unit_column, unit_row};
+
+    /// Column names of `Epochs.table`.
+    #[pymodule_export]
+    const EPOCH_COLUMNS: [&str; epoch::WIDTH] = epoch::NAMES;
+    /// Column names of `Epochs.segments`.
+    #[pymodule_export]
+    const SEGMENT_COLUMNS: [&str; segment::WIDTH] = segment::NAMES;
+    /// Column names of `Nan.runs`.
+    #[pymodule_export]
+    const RUN_COLUMNS: [&str; part_run::WIDTH] = part_run::NAMES;
+    /// Column names of `Masks.units`.
+    #[pymodule_export]
+    const MASK_UNIT_COLUMNS: [&str; unit::WIDTH] = unit::NAMES;
+    /// Column names of `Masks.nan`.
+    #[pymodule_export]
+    const MASK_NAN_COLUMNS: [&str; nan::WIDTH] = nan::NAMES;
+    /// Column names of `Masks.runs`.
+    #[pymodule_export]
+    const MASK_RUN_COLUMNS: [&str; run::WIDTH] = run::NAMES;
+    /// Column names of `Splits.unit_rows`.
+    #[pymodule_export]
+    const UNIT_ROW_COLUMNS: [&str; unit_row::WIDTH] = unit_row::NAMES;
+    /// Column names of `Splits.unit_columns`.
+    #[pymodule_export]
+    const UNIT_COLUMNS: [&str; unit_column::WIDTH] = unit_column::NAMES;
+    /// The roles, by code: what `Batch.roles` holds an index of.
+    #[pymodule_export]
+    const ROLES: [&str; 4] = ["train", "validation", "test", "calibration"];
+    /// Marks an absent subject, unit, stimulus or recording in a batch.
+    #[pymodule_export]
+    const UNSET: u32 = the::view::UNSET;
+    /// Marks an epoch with no role in `Batch.roles`.
+    #[pymodule_export]
+    const NO_ROLE: u8 = the::view::NO_ROLE;
+  }
 
   /// THE-IR: every dataset, whatever its format, lowered into the same streams, events, extents, features and texts.
   #[pymodule(gil_used = false)]
