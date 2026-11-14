@@ -9,6 +9,16 @@
 //! | `masks/build` | builds the masks of the words over the fixation epochs | fixation epochs |
 //! | `splits/units+loso/build` | builds the table of sentences that a split places, and the first split over it | sentences |
 //! | `splits/<protocol>/build` | builds the split of one protocol, with that table already there | sentences |
+//! | `frame/fold` | derives the frame over every fixation, in the first fold of a LOSO split over sentences | fixations |
+//! | `fit/zscore/build` | fits a z-score on the training epochs of that frame | bytes of samples read |
+//! | `fit/euclidean/build` | fits a Euclidean alignment per subject on every epoch with a role in that fold | bytes of samples read |
+//! | `fit/hit` | asks the frame again for the z-score it holds | channels |
+//! | `pack/train` | packs every training epoch through the z-score into a reused batch | bytes of samples packed |
+//! | `pack/step` | packs one training step of 256 epochs through the z-score into a reused batch | epochs |
+//! | `pack/step/euclidean` | the same step through a per-subject Euclidean alignment | epochs |
+//! | `resample/build` | resamples every recording from 500 Hz to 250 Hz, for a frame over every fixation | bytes of samples |
+//! | `band/build` | the classic bands of every fixation: each sentence's span band-passed, its envelope averaged | bytes of samples |
+//! | `band/hit` | asks the frame again for the band power the store holds | fixations |
 //! | `*/hit` | asks the same `View` again for a view the store holds | as its build; `nan/hit` counts NaN runs |
 //!
 //! The protocols are `loso`, `loso-stimulus`, `transfer-task` and `enrollment`.
@@ -39,12 +49,14 @@
 //!
 //! # Heap
 //!
-//! Only the NaN scan reads samples, and it reads them from the part files in pieces. Every other view is made from
-//! the tables of events and extents. Samples that `epochs/all/read` reads come through a memory map, which is not
-//! heap.
+//! The NaN scan, the fits, packing and resampling read samples. The scan reads the part files in pieces; the others
+//! read through memory maps, which are not heap. A fit holds a few chunks of epochs and their sums. `pack/step` reuses
+//! its batch, so once the first pack has sized it, a step allocates only its per-epoch bookkeeping. Every other view
+//! is made from the tables of events and extents.
 
 mod dataset;
 mod epochs;
+mod frames;
 mod masks;
 mod splits;
 
@@ -81,6 +93,7 @@ pub fn view(suite: &mut Suite) -> Result<(), BenchError> {
   epochs::benchmarks(suite, shape, &mut readers)?;
   masks::benchmarks(suite, shape, &mut readers)?;
   splits::benchmarks(suite, shape, &mut readers)?;
+  frames::benchmarks(suite, shape, &mut readers)?;
 
   if let Some(readers) = &readers {
     suite.note(readers.note());

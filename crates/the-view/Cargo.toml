@@ -15,7 +15,12 @@ testing = ["dep:tempfile"]
 # Kept apart from `the-data` so a view-only dependency (DSP, resampling) never enters the adapters' closure and
 # re-parses every dataset. Never depend on `the-data` or `the-ingest` here (`the-store`'s lockfile test checks it).
 [dependencies]
+# Fits are keyed on a digest of the epochs each group sees, so equal groups in different folds share one artifact.
+blake3.workspace = true
 rayon.workspace = true
+# Band power: one real FFT per span and channel, and an inverse complex FFT per band for the analytic signal.
+realfft.workspace = true
+rustfft.workspace = true
 serde.workspace = true
 tempfile = { workspace = true, optional = true }
 serde_json.workspace = true

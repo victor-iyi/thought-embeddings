@@ -48,7 +48,7 @@ struct Seen {
 }
 
 /// What fold `fold` of `splits` holds, per role.
-fn seen(view: &View<'_>, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn std::error::Error>> {
+fn seen(view: &View, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn std::error::Error>> {
   let index = view.dataset().index();
   let mut seen = Seen::default();
 

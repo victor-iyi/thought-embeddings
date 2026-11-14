@@ -95,11 +95,7 @@ pub fn sample(recording: usize, row: usize, channel: usize) -> f32 {
 /// # Ok(())
 /// # }
 /// ```
-pub fn nan_with_own_scans(
-  view: &crate::View<'_>,
-  stream: &str,
-  own_bytes: u64,
-) -> Result<crate::Nan, crate::ViewError> {
+pub fn nan_with_own_scans(view: &crate::View, stream: &str, own_bytes: u64) -> Result<crate::Nan, crate::ViewError> {
   view.nan_scanned(stream, own_bytes)
 }
 

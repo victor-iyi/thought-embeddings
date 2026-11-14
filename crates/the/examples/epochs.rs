@@ -122,7 +122,7 @@ struct Arguments {
 }
 
 /// The specs to build: per anchor kind with neural samples, its extent epochs; fixations also by policy and window.
-fn specs(view: &View<'_>, stream: &str) -> Vec<Epoch> {
+fn specs(view: &View, stream: &str) -> Vec<Epoch> {
   let index = view.dataset().index();
   let mut specs = Vec::new();
 

@@ -216,7 +216,7 @@ impl Nan {
   }
 }
 
-impl View<'_> {
+impl View {
   /// The NaN runs of `stream` over every recording of the dataset.
   ///
   /// They come from one store artifact per (dataset, stream), made by reading every part file once, on all cores.

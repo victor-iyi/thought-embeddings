@@ -108,9 +108,9 @@ impl<K: PartialEq + Clone, V> Opened<K, V> {
 /// # }
 /// ```
 #[derive(Debug)]
-pub struct View<'s> {
-  /// The store holding the dataset and receiving the views.
-  store: &'s Store,
+pub struct View {
+  /// The store holding the dataset and receiving the views: a clone, which shares the caller's.
+  store: Store,
   /// The dataset index artifact's key.
   key: Key,
   /// The dataset, opened.
@@ -129,7 +129,7 @@ pub struct View<'s> {
   pub(crate) split_units: Opened<EventKind, UnitTable>,
 }
 
-impl<'s> View<'s> {
+impl View {
   /// The dataset pinned as `dataset` in `store`, every recording selected.
   ///
   /// # Errors
@@ -139,7 +139,7 @@ impl<'s> View<'s> {
   /// # Examples
   ///
   /// See [`View`].
-  pub fn open(store: &'s Store, dataset: &str) -> Result<Self, ViewError> {
+  pub fn open(store: &Store, dataset: &str) -> Result<Self, ViewError> {
     let (key, dataset) = Dataset::pinned(store, dataset)?.ok_or_else(|| ViewError::NotBuilt(dataset.to_owned()))?;
 
     Ok(Self::new(store, key, dataset))
@@ -149,11 +149,11 @@ impl<'s> View<'s> {
   ///
   /// [`View::open`] does the same for a dataset pinned under its id.
   #[must_use]
-  pub fn new(store: &'s Store, key: Key, dataset: Dataset) -> Self {
+  pub fn new(store: &Store, key: Key, dataset: Dataset) -> Self {
     let count = dataset.index().recordings.len();
 
     Self {
-      store,
+      store: store.clone(),
       key,
       dataset,
       selected: (0..count).collect(),
@@ -309,7 +309,7 @@ impl<'s> View<'s> {
     let entry = &self.dataset.index().recordings[position];
 
     let opened =
-      apart(|| self.dataset.recording(self.store, entry)).map_err(|source| IrError::io(self.dataset.dir(), source))?;
+      apart(|| self.dataset.recording(&self.store, entry)).map_err(|source| IrError::io(self.dataset.dir(), source))?;
 
     let recording = Arc::new(opened?);
     *slot = Some(Arc::clone(&recording));
@@ -334,7 +334,7 @@ impl<'s> View<'s> {
           self.recording(position)
         } else {
           Ok(Arc::new(
-            self.dataset.recording(self.store, &index.recordings[position])?,
+            self.dataset.recording(&self.store, &index.recordings[position])?,
           ))
         }
       })
@@ -343,8 +343,8 @@ impl<'s> View<'s> {
 
   /// The store the view reads and writes.
   #[must_use]
-  pub fn store(&self) -> &'s Store {
-    self.store
+  pub fn store(&self) -> &Store {
+    &self.store
   }
 
   /// The selected recordings' positions in the dataset index, rising.

@@ -115,6 +115,12 @@ impl Masks {
     self.key
   }
 
+  /// The key of the epochs artifact the masks are over.
+  #[must_use]
+  pub fn epochs(&self) -> Key {
+    self.epochs
+  }
+
   /// Whether the artifact was built by this call or reused.
   #[must_use]
   pub fn outcome(&self) -> Outcome {
@@ -238,6 +244,12 @@ impl Masks {
     self.row_of(recording, epoch).map(|row| self.nan_runs(row))
   }
 
+  /// Each row of the epochs table's unit, as a row of [`units`](Self::units), or [`NO_UNIT`](crate::NO_UNIT).
+  #[must_use]
+  pub fn owners(&self) -> &[i64] {
+    self.tables.owners()
+  }
+
   /// The unit that row `epoch` of the dataset's epochs table belongs to, as a row of [`units`](Self::units).
   ///
   /// The unit is the epoch's first anchor, or the nearest event of the unit kind above it. `None` when there is
@@ -304,7 +316,7 @@ impl Masks {
   }
 }
 
-impl View<'_> {
+impl View {
   /// The masks over `epochs` for `unit` events (words under fixation epochs, trials under trial epochs).
   ///
   /// They come from one store artifact per (epochs artifact, unit kind). It is built over every recording, on all

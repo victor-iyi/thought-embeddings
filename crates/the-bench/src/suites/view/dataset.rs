@@ -286,7 +286,7 @@ impl Readers {
 
   // No pin reaches a view, so a garbage collection that spares nothing for its age removes them all.
   /// Removes every view from the store, then opens the dataset as [`Readers::opened`] does: what a build starts from.
-  pub(super) fn fresh(&self) -> Result<View<'_>, BenchError> {
+  pub(super) fn fresh(&self) -> Result<View, BenchError> {
     let everything = GcOptions {
       apply: true,
       min_age: Duration::ZERO,
@@ -301,7 +301,7 @@ impl Readers {
   // A view opens a recording when it first needs it. Asking for the sentence epochs needs them all, so what a
   // benchmark then measures is its own view, and not the opening of the recordings.
   /// A view of the dataset with every recording already open.
-  pub(super) fn opened(&self) -> Result<View<'_>, BenchError> {
+  pub(super) fn opened(&self) -> Result<View, BenchError> {
     let view = View::open(&self.store, DATASET)?;
     let sentences = view.epochs(&Epoch::new(EventKind::Sentence, STREAM))?;
 

@@ -1,7 +1,7 @@
 //! Errors of the views: one [`ViewError`] for building and reading every view.
 
 use the_ir::{Capability, IrError};
-use the_store::StoreError;
+use the_store::{Key, StoreError};
 
 /// Everything that can go wrong while building or reading a view.
 ///
@@ -46,6 +46,15 @@ pub enum ViewError {
     stream: String,
     /// The recordings without it, as `subject/task`.
     recordings: Vec<String>,
+  },
+
+  /// A fit was applied in another frame than the one it was fitted in.
+  #[error("the fit was made in frame {fitted}, not in this frame ({frame})")]
+  Frame {
+    /// The frame the fit was made in.
+    fitted: Key,
+    /// The frame it was applied in.
+    frame: Key,
   },
 
   /// The view's request cannot be met as stated (an empty window, a task the dataset does not have).

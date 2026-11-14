@@ -222,7 +222,7 @@ impl UnitTable {
   }
 }
 
-impl View<'_> {
+impl View {
   /// The units of kind `unit` over every recording.
   ///
   /// They come from one store artifact per (dataset, unit kind), shared by every split and keyed by what it reads.

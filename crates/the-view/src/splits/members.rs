@@ -10,7 +10,7 @@ use super::fold::{Marks, Plan, role};
 use super::plans::{read_plans, write_split};
 use super::spec::{Fold, Protocol, Role, Skipped, Split};
 use super::units::{Qualified, UnitTable};
-use super::{FOLDS, SKIPPED, SPLITS_VERSION, unit_row};
+use super::{FOLDS, SKIPPED, SPLITS_VERSION, unit_column, unit_row};
 use crate::error::ViewError;
 use crate::json::read_json;
 use crate::table::at;
@@ -201,6 +201,15 @@ impl Splits {
     self.table.rows()
   }
 
+  /// Every unit's columns (see [`unit_column`]): subject, task, stimulus and whether it has neural samples, by the
+  /// same rows as [`unit_rows`](Self::unit_rows).
+  ///
+  /// [`unit_column`]: crate::unit_column
+  #[must_use]
+  pub fn unit_columns(&self) -> &[[u32; unit_column::WIDTH]] {
+    self.table.columns()
+  }
+
   /// The members of fold `fold`, over every recording of the dataset.
   ///
   /// `fold` is the fold's index in [`folds`](Self::folds); a fold that does not exist has no members. The members
@@ -348,7 +357,7 @@ impl Splits {
   }
 }
 
-impl View<'_> {
+impl View {
   /// The split `split` describes.
   ///
   /// It comes from one store artifact per (spec, units), built on all cores the first time and mapped after. Its

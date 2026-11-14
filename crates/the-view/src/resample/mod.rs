@@ -1,0 +1,277 @@
+//! A recording's stream resampled to another rate: one store artifact per (recording, stream, rate), the only view
+//! besides fits that stores new samples rather than indexes.
+//!
+//! Each span is resampled on its own (a span is one unbroken stretch of recording), so its rows map to the output's
+//! by the [`Ratio`] alone: the output rows of input rows `[a, b)` of a span are `[ratio.at(a), ratio.at(b))`.
+//!
+//! | File | Shape, dtype | What |
+//! | --- | --- | --- |
+//! | [`RESAMPLED_SAMPLES`] | `(rows, channels)` f32 | every span's output rows, span after span |
+//! | [`RESAMPLED_SPANS`] | `(spans, 2)` i64 | each span's first output row and its output row count |
+
+mod filter;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rayon::prelude::*;
+use the_ir::{IrError, Recording, layout::span};
+use the_store::{Determinism, FileEntry, Key, Npy, NpyTable, NpyWriter, Recipe, producer};
+
+use filter::Polyphase;
+pub(crate) use filter::Ratio;
+
+use crate::batch::batches;
+use crate::error::ViewError;
+use crate::table::{at, code, open_rows};
+use crate::view::View;
+
+/// The resampled samples' file name.
+pub const RESAMPLED_SAMPLES: &str = "samples.npy";
+
+/// The resampled spans' file name.
+pub const RESAMPLED_SPANS: &str = "spans.npy";
+
+// Closures hash no source code, so a change to what this module writes for the same recording and rate must bump
+// this; the filter's tests and the SciPy parity test pin its output.
+/// The resampling producer's version.
+pub const RESAMPLED_VERSION: u32 = 1;
+
+/// Columns of the resampled spans table.
+pub mod resampled_span {
+  /// The span's first row in the resampled samples.
+  pub const FIRST: usize = 0;
+  /// The span's rows after resampling.
+  pub const ROWS: usize = 1;
+  /// The number of columns.
+  pub const WIDTH: usize = 2;
+  /// Column names, in order.
+  pub const NAMES: [&str; WIDTH] = ["first", "rows"];
+}
+
+// A piece is the unit of parallel work: small enough that one long continuous span still spreads over every core, large
+// enough that each piece pays for its dispatch.
+/// The most output rows one piece of work computes.
+const PIECE_ROWS: u64 = 4096;
+
+// Pieces are computed a batch at a time and appended in order, so a build holds one batch of output whatever the
+// recording's length: at 128 channels, 32 MiB.
+/// The output rows a batch of pieces may hold before it is closed.
+const BATCH_OUT_ROWS: u64 = 1 << 16;
+
+/// One recording's stream, resampled and mapped.
+#[derive(Debug)]
+pub(crate) struct Resampled {
+  /// The artifact's key.
+  key: Key,
+  /// The ratio from the recording's rate.
+  ratio: Ratio,
+  /// Values per row.
+  channels: usize,
+  /// The resampled samples, mapped.
+  samples: Npy,
+  /// Each span's first output row and row count.
+  spans: NpyTable<i64, { resampled_span::WIDTH }>,
+}
+
+impl Resampled {
+  /// The artifact's key.
+  pub(crate) fn key(&self) -> Key {
+    self.key
+  }
+
+  /// The output rows of input rows `[offset, offset + rows)` of span `span`, counted from the span's start, as the
+  /// first output row and the count.
+  pub(crate) fn map(&self, span: usize, offset: u64, rows: u64) -> Option<(usize, usize)> {
+    let row = self.spans.rows().get(span)?;
+    let (first, end) = (self.ratio.at(offset), self.ratio.at(offset + rows));
+    let count = end - first;
+
+    // The mapped stretch lies inside the span's output, which the check at open proved lies in the samples.
+    (end <= row[resampled_span::ROWS].cast_unsigned()).then(|| {
+      (
+        at(row[resampled_span::FIRST]) + usize::try_from(first).unwrap_or(usize::MAX),
+        usize::try_from(count).unwrap_or(0),
+      )
+    })
+  }
+
+  /// Span `span`'s output rows, as its first row in the samples and its row count.
+  pub(crate) fn span(&self, span: usize) -> Option<(usize, usize)> {
+    let row = self.spans.rows().get(span)?;
+
+    Some((at(row[resampled_span::FIRST]), at(row[resampled_span::ROWS])))
+  }
+
+  /// Output rows `[first, first + rows)` as `rows x channels` f32.
+  pub(crate) fn rows(&self, first: usize, rows: usize) -> Result<&[f32], ViewError> {
+    let all = self.samples.as_slice::<f32>()?;
+
+    first
+      .checked_mul(self.channels)
+      .zip(rows.checked_mul(self.channels))
+      .and_then(|(start, len)| all.get(start..start.checked_add(len)?))
+      .ok_or_else(|| ViewError::Request(format!("resampled rows {first}..+{rows} are past the artifact's end")))
+  }
+
+  /// Maps a built artifact and checks that its spans tile its samples in order.
+  fn open(dir: &Path, key: Key, ratio: Ratio, channels: usize, spans: usize) -> Result<Self, ViewError> {
+    let samples = Npy::open(dir.join(RESAMPLED_SAMPLES))?;
+    samples.as_slice::<f32>()?;
+
+    let table = open_rows::<i64, { resampled_span::WIDTH }>(dir, RESAMPLED_SPANS)?;
+    let invalid = |what: String| ViewError::Ir(IrError::invalid(dir, what));
+
+    if samples.shape()
+      != [
+        samples.shape().first().copied().unwrap_or(0),
+        code(channels).cast_unsigned(),
+      ]
+    {
+      return Err(invalid(format!(
+        "{RESAMPLED_SAMPLES} has shape {:?}, expected width {channels}",
+        samples.shape()
+      )));
+    }
+
+    if table.len() != spans {
+      return Err(invalid(format!(
+        "{RESAMPLED_SPANS} has {} rows for {spans} spans",
+        table.len()
+      )));
+    }
+
+    let mut next = 0_i64;
+
+    for row in table.rows() {
+      if row[resampled_span::FIRST] != next || row[resampled_span::ROWS] < 0 {
+        return Err(invalid(format!(
+          "{RESAMPLED_SPANS} row {row:?} does not follow row {next}"
+        )));
+      }
+
+      next += row[resampled_span::ROWS];
+    }
+
+    if next.cast_unsigned() != samples.shape()[0] {
+      return Err(invalid(format!(
+        "the spans cover {next} rows of {}",
+        samples.shape()[0]
+      )));
+    }
+
+    Ok(Self {
+      key,
+      ratio,
+      channels,
+      samples,
+      spans: table,
+    })
+  }
+}
+
+/// One piece of a build: output rows `[first, first + rows)` of span `span`.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+  /// The span.
+  span: usize,
+  /// The first output row, counted from the span's start.
+  first: u64,
+  /// Output rows.
+  rows: u64,
+}
+
+/// Writes `recording`'s stream `stream` resampled by `ratio` into `dir`.
+///
+/// Spans are cut into pieces of at most [`PIECE_ROWS`] output rows; a batch of pieces is computed on all cores and
+/// appended in order, so the bytes do not depend on the thread count.
+fn write(recording: &Recording, stream: usize, ratio: Ratio, dir: &Path) -> Result<Vec<FileEntry>, ViewError> {
+  let filter = Polyphase::new(ratio);
+  let channels = recording.streams()[stream].meta.montage.channels.len();
+  let spans = recording.spans(stream)?;
+
+  let mut table = Vec::with_capacity(spans.len());
+  let mut pieces = Vec::new();
+  let mut first = 0_u64;
+
+  for (index, row) in spans.iter().enumerate() {
+    let rows = ratio.at(row[span::ROWS].cast_unsigned());
+    table.push([
+      code(usize::try_from(first).unwrap_or(usize::MAX)),
+      code(usize::try_from(rows).unwrap_or(usize::MAX)),
+    ]);
+    first += rows;
+
+    let mut at = 0;
+
+    while at < rows {
+      let len = PIECE_ROWS.min(rows - at);
+      pieces.push(Piece {
+        span: index,
+        first: at,
+        rows: len,
+      });
+      at += len;
+    }
+  }
+
+  let mut writer = NpyWriter::<f32>::create(dir, RESAMPLED_SAMPLES, &[code(channels).cast_unsigned()])?;
+  let weights: Vec<u64> = pieces.iter().map(|piece| piece.rows).collect();
+
+  for range in batches(&weights, BATCH_OUT_ROWS) {
+    let computed = pieces[range]
+      .par_iter()
+      .map_init(Vec::new, |scratch, piece| -> Result<Vec<f32>, ViewError> {
+        let input = recording.span_samples(stream, piece.span)?;
+        let mut out = vec![0.0; usize::try_from(piece.rows).unwrap_or(0) * channels];
+        filter.apply(input, channels, piece.first, &mut out, scratch);
+
+        Ok(out)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+
+    for out in &computed {
+      writer.write(out)?;
+    }
+  }
+
+  let samples = writer.finish()?;
+  let spans = NpyWriter::write_rows(dir, RESAMPLED_SPANS, &table)?;
+
+  Ok(vec![samples, spans])
+}
+
+impl View {
+  /// The selected recording at `position` in the index, its stream `stream` resampled from its own rate by `ratio`:
+  /// built on all cores the first time, mapped after.
+  ///
+  /// # Errors
+  ///
+  /// As the store and the IR fail.
+  pub(crate) fn resampled(&self, position: usize, stream: usize, ratio: Ratio) -> Result<Arc<Resampled>, ViewError> {
+    let entry = &self.dataset().index().recordings[position];
+    let recording = self.recording(position)?;
+    let meta = &recording.streams()[stream].meta;
+    let channels = meta.montage.channels.len();
+
+    let recipe = Recipe::new("view.resampled", producer!("the-view/resampled", RESAMPLED_VERSION))
+      .input(entry.key)
+      .params(&(&meta.name, ratio.up, ratio.down))?;
+
+    let (artifact, _) = self
+      .store()
+      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
+        write(&recording, stream, ratio, dir).map_err(Into::into)
+      })?;
+
+    let spans = recording.spans(stream)?.len();
+
+    Ok(Arc::new(Resampled::open(
+      &artifact.dir,
+      artifact.key(),
+      ratio,
+      channels,
+      spans,
+    )?))
+  }
+}

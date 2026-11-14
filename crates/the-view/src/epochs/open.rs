@@ -11,12 +11,12 @@ use super::build::write;
 use super::read::RecordingEpochs;
 use super::spec::Epoch;
 use super::tables::Tables;
-use super::{EPOCHS_VERSION, recording};
+use super::{EPOCHS_VERSION, epoch, recording, segment};
 use crate::error::ViewError;
 use crate::table::at;
 use crate::view::View;
 
-impl View<'_> {
+impl View {
   // One artifact per (spec, dataset) rather than per recording: publishing is a durable commit (several full flushes),
   // which per recording dominated the cold build; a task-narrowed view reads its recordings' rows of the same tables.
   // The key names every recording's key, not the index's, so editing a dataset's card recomputes nothing.
@@ -200,7 +200,7 @@ fn neural_capability(anchor: EventKind) -> Option<Capability> {
 /// [`REPORT`]: crate::REPORT
 /// [`EpochReport`]: crate::EpochReport
 /// [`Containment::Keep`]: crate::Containment::Keep
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Epochs {
   /// The spec they were made from.
   spec: Epoch,
@@ -248,6 +248,11 @@ impl Epochs {
     &self.tables
   }
 
+  /// The selected recordings, in index order: position in the index, the stream's index in it, the recording.
+  pub(crate) fn opened(&self) -> &[(usize, usize, Arc<Recording>)] {
+    &self.recordings
+  }
+
   /// Every selected recording's epochs, in index order: a new vector each call, so a loop holds it, or asks for one
   /// recording with [`recording`](Self::recording).
   #[must_use]
@@ -270,6 +275,18 @@ impl Epochs {
     let (position, stream, recording) = self.recordings.get(selected)?;
 
     Some(RecordingEpochs::new(recording, *stream, &self.tables, *position))
+  }
+
+  /// Every recording's epoch rows: the artifact's epochs table (see [`epoch`](mod@crate::epoch)), selected or not.
+  #[must_use]
+  pub fn table(&self) -> &[[i64; epoch::WIDTH]] {
+    self.tables.epochs()
+  }
+
+  /// Every recording's segment rows: the artifact's segments table (see [`segment`](mod@crate::segment)).
+  #[must_use]
+  pub fn segments(&self) -> &[[i64; segment::WIDTH]] {
+    self.tables.segments()
   }
 
   /// The number of epochs over the selected recordings.

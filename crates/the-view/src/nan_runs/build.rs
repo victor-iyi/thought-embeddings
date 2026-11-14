@@ -222,7 +222,7 @@ pub(super) fn scan_recording(
 /// # Errors
 ///
 /// [`ViewError::Ir`] if the recording is not in the store; then as [`scan_recording`] and the store fail.
-fn recording_runs(view: &View<'_>, stream: &str, position: usize, hashes: &[String]) -> Result<PathBuf, ViewError> {
+fn recording_runs(view: &View, stream: &str, position: usize, hashes: &[String]) -> Result<PathBuf, ViewError> {
   let recipe = Recipe::new(
     "view.nan_recording",
     producer!("the-view/nan-recording", NAN_RECORDING_VERSION),
@@ -257,7 +257,7 @@ fn scanned(entry: &RecordingEntry, stream: &str, hashes: &[String]) -> bool {
 /// # Errors
 ///
 /// [`ViewError::Ir`] if the recording is not in the store; [`ViewError::Store`] if the store fails.
-fn recording_dir(view: &View<'_>, position: usize) -> Result<PathBuf, ViewError> {
+fn recording_dir(view: &View, position: usize) -> Result<PathBuf, ViewError> {
   let key = view.dataset().index().recordings[position].key;
 
   let recording = view.store().get(&key)?.ok_or_else(|| {
@@ -293,7 +293,7 @@ fn part_files(dir: &Path, stream: &str, parts: usize) -> Vec<PathBuf> {
 ///
 /// As [`recording_runs`] and [`recording_dir`].
 pub(super) fn prepared(
-  view: &View<'_>,
+  view: &View,
   stream: &str,
   parts: &[Vec<String>],
   own: &[bool],
@@ -368,7 +368,7 @@ fn append(out: &mut NpyWriter<i64>, reports: &mut [NanReport], rows: &[i64]) -> 
 /// As [`recording_runs`]; [`ViewError::Ir`] or [`ViewError::Store`] if a recording is not in the store, a part or a
 /// recording's table does not read, or the dataset's table cannot be written.
 pub(super) fn write(
-  view: &View<'_>,
+  view: &View,
   stream: &str,
   parts: &[Vec<String>],
   own: &[bool],

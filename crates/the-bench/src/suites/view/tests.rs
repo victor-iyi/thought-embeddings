@@ -6,7 +6,7 @@ use crate::run::Home;
 use crate::testing::TestResult;
 
 /// Every benchmark of the suite, in the order it runs them.
-const NAMES: [&str; 24] = [
+const NAMES: [&str; 34] = [
   "epochs/all/build",
   "epochs/all/hit",
   "epochs/first/build",
@@ -31,6 +31,16 @@ const NAMES: [&str; 24] = [
   "splits/transfer-task/hit",
   "splits/enrollment/build",
   "splits/enrollment/hit",
+  "frame/fold",
+  "fit/zscore/build",
+  "fit/euclidean/build",
+  "fit/hit",
+  "pack/train",
+  "pack/step",
+  "pack/step/euclidean",
+  "resample/build",
+  "band/build",
+  "band/hit",
 ];
 
 #[test]
