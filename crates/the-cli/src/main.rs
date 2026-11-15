@@ -10,8 +10,9 @@
 //! - [`ingest`](mod@ingest): `the ingest probe|fetch|build|status|verify`, the dataset engine.
 //! - [`store`](mod@store): `the store status|ls|verify|pin|unpin|pins|gc|push`, the content-addressed store.
 //! - [`bench`](mod@bench): `the bench`, the benchmark suites and where every crate stands.
-//! - `train`, `embed`, `verdict`, `transfer`, `decode` and `lens` name the phases still to come; each exits with
-//!   status 2 and says which phase brings it.
+//! - [`verdict`](mod@verdict): `the verdict score|floors|parity`, embeddings scored with their basis and floors.
+//! - `train`, `embed`, `transfer`, `decode` and `lens` name the phases still to come; each exits with status 2 and
+//!   says which phase brings it.
 //!
 //! Three more modules serve every command:
 //!
@@ -23,7 +24,8 @@
 //! # Interrupts
 //!
 //! - **Ctrl-C (SIGINT) or SIGTERM, once.** The run finishes at its next checkpoint and exits with status 130.
-//!   `ingest`, `store verify` and `store gc` have checkpoints (they start no further unit, artifact or removal),
+//!   `ingest`, `verdict`, `store verify` and `store gc` have checkpoints (they start no further unit, artifact,
+//!   floor or removal),
 //!   and `bench` starts no further suite. The other `store` actions and `datasets` run to their end, then exit with
 //!   status 130.
 //! - **A second interrupt.** The process exits at once, after flushing the log files (it waits at most two seconds
@@ -38,6 +40,7 @@
 //! ```sh
 //! the datasets --all                                  # the whole registry
 //! the ingest build --dataset zuco1 --fetch            # download, parse, lower, index and pin ZuCo 1.0
+//! the verdict floors --dataset zuco1 --gallery cross-reader-band:1 --loso   # the floors a score must beat
 //! the --json store verify                             # verify every artifact, as JSON
 //! the -v --log-json run.jsonl --trace-chrome trace.json bench --suite store
 //! ```
@@ -49,6 +52,7 @@ mod ingest;
 mod ir;
 mod output;
 mod store;
+mod verdict;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -167,8 +171,12 @@ enum Command {
   Train,
   /// Compute thought embeddings for a checkpoint and a view (phase 4).
   Embed,
-  /// Score embeddings: metrics with their basis, brain-free floors, LOSO summaries (phase 2).
-  Verdict,
+  /// Score embeddings: metrics with their basis, brain-free floors, LOSO summaries.
+  Verdict {
+    /// What to score or rank.
+    #[command(subcommand)]
+    action: verdict::Action,
+  },
   /// The transfer matrices: across tasks within a dataset, and across datasets (phase 5).
   Transfer,
   /// Telepath: rescoring, menu capacity and generation against eight controls (phase 6).
@@ -218,7 +226,7 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
     Command::Datasets(args) => datasets::run(&open_store(cli)?, args, cli.json)?,
     Command::Train => not_built(&the::train::STATUS, "train"),
     Command::Embed => not_built(&the::train::STATUS, "embed"),
-    Command::Verdict => not_built(&the::verdict::STATUS, "verdict"),
+    Command::Verdict { action } => verdict::run(|| open_local_store(cli), action, cli.json, cancel)?,
     Command::Transfer => not_built(&the::train::STATUS, "transfer"),
     Command::Decode => not_built(&the::telepath::STATUS, "decode"),
     Command::Lens => not_built(&the::lens::STATUS, "lens"),

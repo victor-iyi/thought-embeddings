@@ -13,10 +13,9 @@ fn every_placeholder_exits_2_naming_its_phase_and_crate_without_opening_a_store(
   let dir = tempfile::tempdir()?;
   let store = dir.path().join("store");
 
-  let placeholders: [(&str, CrateStatus); 6] = [
+  let placeholders: [(&str, CrateStatus); 5] = [
     ("train", the::train::STATUS),
     ("embed", the::train::STATUS),
-    ("verdict", the::verdict::STATUS),
     ("transfer", the::train::STATUS),
     ("decode", the::telepath::STATUS),
     ("lens", the::lens::STATUS),
