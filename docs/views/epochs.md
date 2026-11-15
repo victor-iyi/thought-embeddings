@@ -11,6 +11,7 @@ This page covers the epochs view of `the-view`. Start with [Views](README.md) fo
 - [Windows](#windows)
 - [Containment](#containment)
 - [Reading epochs](#reading-epochs)
+- [Word counts](#word-counts)
 - [Three numbers for one epoch](#three-numbers-for-one-epoch)
 - [The artifact](#the-artifact)
 - [The report](#the-report)
@@ -194,6 +195,7 @@ One recording's epochs are a `RecordingEpochs` (`crates/the-view/src/epochs/read
 | `is_outside(epoch, segment)` | whether a segment is flagged                                         |
 | `position()`                 | the recording's position in the dataset index                        |
 | `report()`                   | what building this recording's epochs saw                            |
+| `word_counts()`, `word_count(epoch)` | the number of words of each epoch's sentence ([below](#word-counts)) |
 
 ```rust,ignore
 let (recording, epoch) = epochs.epoch(0).ok_or("an epoch")?;
@@ -206,6 +208,19 @@ for segment in recording.segments_of(epoch) {
 `feature` reads a THE-IR feature for each epoch. A feature belongs to one event kind. The value is read at the
 event of that kind: the epoch's first anchor, or one of its ancestors. It is NaN where there is no such event or no
 value.
+
+## Word counts
+
+`RecordingEpochs::word_count(epoch)` is the number of words of the epoch's sentence
+(`crates/the-view/src/epochs/read.rs`, `RecordingEpochs`). `word_counts()` gives them all as a shared slice.
+
+- It finds the epoch's sentence: the group event if that is a sentence, else the nearest sentence above it. Then it
+  counts the Word events under that sentence. A fixation epoch grouped by its word has its sentence's count, so a
+  fixation reading gets a real length. A trial epoch has no sentence and gets 0.
+- 0 means "unknown", not "empty". [Verdict](../verdict/README.md#where-the-readings-come-from) reads it as a reading's
+  length and ignores a length of 0.
+- It is one pass over the recording's events, on all cores, and the pass is skipped when no epoch has a sentence. The
+  result is kept in the epochs' tables, one slot per recording, and shared. Later calls are lookups.
 
 ## Three numbers for one epoch
 

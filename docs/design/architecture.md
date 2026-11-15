@@ -1,6 +1,6 @@
 # Architecture
 
-thought-embeddings is one Cargo workspace with seventeen members (`Cargo.toml`, `members`):
+thought-embeddings is one Cargo workspace with eighteen members (`Cargo.toml`, `members`):
 
 | Kind            | Members                                                                               |
 | --------------- | ------------------------------------------------------------------------------------- |
@@ -8,10 +8,11 @@ thought-embeddings is one Cargo workspace with seventeen members (`Cargo.toml`, 
 | the Rust facade | `the`: one dependency that re-exports every library crate                             |
 | hosts           | `the-cli` (the `the` binary), `the-bench` (the benchmarks), `the-py` (Python package) |
 | a build tool    | `the-stub-gen`: writes the Python package's type stubs                                |
+| a test tool     | `the-testguard`: runs the test binaries under memory and time budgets ([Testing](../testing/README.md)) |
 
 A [phase](../glossary.md#phase) is a step of the plan. Phases 0 and 1 are built: the store, THE-IR, the adapter
 contract, the engine and the two ZuCo adapters. Phase 2 is under way: the views work today, and scoring
-(`the-verdict`) is not written yet. The status table is in [documentation index](../README.md#crate-status).
+(`the-verdict`) works too ([Verdict](../verdict/README.md)); the phase's gate on real embeddings has not run. The status table is in [documentation index](../README.md#crate-status).
 
 - [Dependency graph](#dependency-graph)
 - [The rules that shape it](#the-rules-that-shape-it)
@@ -83,7 +84,7 @@ flowchart BT
   py --> facade
 
   classDef planned stroke-dasharray: 4 3
-  class verdict,kernels,nn,train,telepath,lens planned
+  class kernels,nn,train,telepath,lens planned
 ```
 
 Where this comes from: the `[dependencies]` table of each `crates/*/Cargo.toml` and of
@@ -121,12 +122,14 @@ is in that dataset's module under `crates/the-data/src`.
 | `the-ingest`   | the engine: fetch, build, verify, the indexes                            | [The ingest engine](../ingest/README.md)                |
 | `the-data`     | everything about one dataset: the two ZuCo adapters, and the registry    | [datasets/](../datasets/)                               |
 | `the-view`     | views over THE-IR: epochs, NaN runs, masks, splits                       | [Views](../views/README.md)                             |
-| six more       | phases 2 to 7; each exports only its `STATUS` today                      | [documentation index](../README.md#crate-status)        |
+| `the-verdict`  | scoring: metrics with their basis, brain-free floors, statistics         | [Verdict](../verdict/README.md)                         |
+| five more      | phases 3 to 7; each exports only its `STATUS` today                      | [documentation index](../README.md#crate-status)        |
 | `the`          | the Rust API in one dependency                                           | `crates/the/src/lib.rs`                                 |
 | `the-cli`      | the `the` binary                                                         | [Usage](../guide/usage.md)                              |
 | `the-bench`    | the benchmark suites and their reports                                   | [Performance](performance.md)                           |
 | `the-py`       | the `thought_embeddings` Python package, also `import the`               | [Python](../guide/python.md)                            |
 | `the-stub-gen` | writes the package's `.pyi` stubs from the built extension               | `bindings/python/tools/stub-gen`                        |
+| `the-testguard`| runs the test binaries under memory and time budgets, with a result cache | [Testing](../testing/README.md)                         |
 
 A little more on each:
 

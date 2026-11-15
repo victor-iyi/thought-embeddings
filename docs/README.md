@@ -19,6 +19,8 @@ docs/
   ir/              THE-IR, the dataset-agnostic format
   ingest/          the engine: fetch, build, verify
   views/           epochs, masks, splits, frames, fits and batches over THE-IR
+  verdict/         scoring: metrics with their basis, floors, statistics, parity with `zte`
+  testing/         the test runner, its budgets, and CI
   datasets/        adding a dataset, the adapter contract, and one folder per dataset (zuco/)
   formats/         the file formats the adapters read (mat-v5/, mat-v73-hdf5/)
   img/             the figures
@@ -35,6 +37,8 @@ flowchart TD
   q -->|"use it from Python"| py["guide/python.md"]
   q -->|"understand it"| design["design/<br/>architecture, re-keying"]
   q -->|"measure it"| perf["design/<br/>performance, speed and memory"]
+  q -->|"score embeddings"| verdict["verdict/<br/>metrics, floors, parity"]
+  q -->|"run the tests"| testing["testing/<br/>testguard, CI"]
   q -->|"add a dataset"| add["datasets/<br/>adding a dataset, adapter contract"]
   design --> store["store/"]
   design --> ir["ir/"]
@@ -52,10 +56,13 @@ flowchart LR
   src["source files"] --> ingest["ingest/<br/>fetch, build, verify"]
   ingest --> ir[("ir/<br/>THE-IR")]
   ir --> views["views/<br/>epochs, masks, splits, batches"]
-  views --> later["training, scoring, decoding<br/>(planned)"]
+  views --> verdict["verdict/<br/>metrics, floors, statistics"]
+  views --> later["training, decoding<br/>(planned)"]
+  later --> verdict
   store[["store/: every box above is a stored artifact"]] -.- ingest
   store -.- ir
   store -.- views
+  store -.- verdict
 
   classDef planned stroke-dasharray: 4 3
   class later planned
@@ -116,13 +123,31 @@ Each box names the folder that explains it.
 
 ### Views: `views/`
 
-| Page                      | What it covers                                               |
-| ------------------------- | ------------------------------------------------------------ |
-| [Views](views/README.md)  | what a view is, the artifacts each one writes, how they join |
-| [Epochs](views/epochs.md) | epochs: anchors, windows, policies, containment              |
-| [Masks](views/masks.md)   | masks and the NaN scan: what data is there                   |
-| [Splits](views/splits.md) | splits: folds, roles and the four protocols                  |
-| [Frames](views/frames.md) | frames, fitted transforms, resampling, band power, batches   |
+| Page                                | What it covers                                               |
+| ----------------------------------- | ------------------------------------------------------------ |
+| [Views](views/README.md)            | what a view is, the artifacts each one writes, how they join |
+| [Epochs](views/epochs.md)           | epochs: anchors, windows, policies, containment              |
+| [Masks](views/masks.md)             | masks and the NaN scan: what data is there                   |
+| [Splits](views/splits.md)           | splits: folds, roles and the four protocols                  |
+| [Frames](views/frames.md)           | frames, fitted transforms, resampling, band power, batches   |
+| [Stopping a build](views/cancel.md) | how a view build is cancelled, and what a stop leaves behind |
+
+### Verdict: `verdict/`
+
+| Page                                 | What it covers                                                             |
+| ------------------------------------ | -------------------------------------------------------------------------- |
+| [Verdict](verdict/README.md)         | what a metric with basis is, the scorecard, fit honesty, how to run it     |
+| [Galleries](verdict/galleries.md)    | the four galleries, excluded queries, ties, chance, scores                 |
+| [Floors](verdict/floors.md)          | brain-free floors, clearing one, and the floor numbers measured on ZuCo    |
+| [Statistics](verdict/statistics.md)  | the bootstrap, the binomial tail, permutations, a sweep over folds         |
+| [Parity with zte](verdict/parity.md) | what is compared with Python, the tolerances, running it on a Drive export |
+
+### Testing: `testing/`
+
+| Page                         | What it covers                                                                |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| [Testing](testing/README.md) | testguard, memory and time budgets, the result cache and how to update them   |
+| [CI](testing/ci.md)          | the CI jobs, the memory canary, the nightly build, and the plan for GPU tests |
 
 ### Datasets: `datasets/`
 
@@ -151,9 +176,8 @@ Each box names the folder that explains it.
 Each library crate exports a `STATUS` constant. `the::CRATES` (`crates/the/src/lib.rs`) lists them all in phase
 order.
 
-- A crate is marked built once its [phase](glossary.md#phase)'s [gate](glossary.md#gate) has passed. `the-view` is
-  in phase 2: its epochs, masks, splits, frames, fits, resampling, band power and batches work today
-  ([Views](views/README.md)); it is marked built once the phase's checks on the real corpus have run.
+- A crate is marked built once its [phase](glossary.md#phase)'s [gate](glossary.md#gate) has passed. `the-view` and
+  `the-verdict` are built: phase 2's gate passed on a real checkpoint (see [Verdict: parity](verdict/parity.md)).
 - `the bench` prints the same table, and so does Python's `the.crates()`.
 - The test `crates/the/tests/docs_crates.rs` fails if the table below, or its copy in the root README, differs from
   `the::CRATES`. Run it with `cargo test -p the --test docs_crates`.
@@ -167,8 +191,8 @@ order.
 | `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)           |
 | `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity              |
 | `the-data`     | 1     | yes   | Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry                    |
-| `the-view`     | 2     | no    | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches |
-| `the-verdict`  | 2     | no    | Evaluation: metrics that carry their basis, brain-free floors and statistics                                  |
+| `the-view`     | 2     | yes   | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches |
+| `the-verdict`  | 2     | yes   | Evaluation: metrics that carry their basis, brain-free floors and statistics                                  |
 | `the-kernels`  | 3     | no    | Custom CubeCL kernels, written only where a profile shows stock operations dominate                           |
 | `the-nn`       | 3     | no    | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                 |
 | `the-train`    | 4     | no    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                       |
@@ -177,6 +201,7 @@ order.
 
 <!-- crates:end -->
 
-Five more workspace members are not library crates, so they have no `STATUS`: the facade `the`, the binary
-`the-cli`, the benchmarks `the-bench`, the Python bindings `the-py` and the stub generator `the-stub-gen`.
-[Architecture](design/architecture.md) shows how all seventeen members fit together.
+Six more workspace members are not library crates, so they have no `STATUS`: the facade `the`, the binary
+`the-cli`, the benchmarks `the-bench`, the Python bindings `the-py`, the stub generator `the-stub-gen` and the test
+runner `the-testguard` ([Testing](testing/README.md)). [Architecture](design/architecture.md) shows how all eighteen
+members fit together.

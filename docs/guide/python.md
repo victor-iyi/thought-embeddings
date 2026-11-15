@@ -183,7 +183,7 @@ its sample arrays are `float64`.
 
 The scripts in `bindings/python/examples` each show one thing. They are listed in [Examples](examples.md):
 `store_basics.py`, `remote_tier.py`, `pins_and_errors.py`, `crate_status.py`, `ingest_corpus.py`, `read_ir.py`,
-`sentence_eeg.py`, `probe_mat.py`, `verify_parity.py` and `train_batches.py`.
+`sentence_eeg.py`, `probe_mat.py`, `verify_parity.py`, `train_batches.py` and `verdict_scorecard.py`.
 
 ## Views
 

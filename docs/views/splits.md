@@ -179,6 +179,10 @@ either, the build fails and names the count.
 | `units(fold, role)`            | the fold's units in one role, from the selected recordings, as (recording position, event row) |
 | `unit_rows()`                  | every unit of the dataset: (recording position, event row)                                     |
 | `spec()`, `key()`, `outcome()` | the spec, the artifact's key, and whether this call built it                                   |
+| `stimuli()`                    | the content id of every stimulus, sorted: a stimulus is its row in this list                   |
+| `subject_names()`              | the non-aggregate subjects' names, sorted: row `i` is subject `i` of the units and of a frame |
+| `task_names()`                 | every recording's task names, sorted: row `i` is task `i` of the units                         |
+| `near(stimulus)`               | the stimuli that are near-duplicates of `stimulus` (rows of `stimuli()`), rising              |
 
 A `Fold` (`crates/the-view/src/splits/spec.rs`, `Fold`) names the held-out subject, the training task (for
 transfer), the two validators and the training subjects. It also counts units and distinct stimuli per role, the
@@ -186,6 +190,10 @@ exclusions by reason, and the near-duplicates. Its counts cover every recording 
 
 The artifact stores each fold's plan, not its members. `members(fold)` works the members out on first use, in one
 pass on all cores. The last fold asked for is kept, so a training loop that holds one fold pays once.
+
+`stimuli`, `subject_names` and `task_names` are the lookup tables behind the numbers in the unit columns, so a score
+can name a unit's stimulus, subject and task without reading the files. `near` is the near-duplicate join of the
+[next section](#near-duplicates), read back. [Verdict](../verdict/README.md) uses them to build its galleries.
 
 A member is a row of `unit_rows()`. The same row in `Masks::units` lists the unit's epochs. That is the path from a
 fold to its samples ([Views](README.md#how-the-views-join)).

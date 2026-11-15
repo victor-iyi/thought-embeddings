@@ -47,8 +47,9 @@ alias the=./target/release/the
 | `the ingest`   | `probe`, `fetch`, `build`, `status`, `verify`: gets a dataset into the store               |
 | `the store`    | `status`, `ls`, `verify`, `pin`, `unpin`, `pins`, `gc`, `push`                             |
 | `the bench`    | prints where every crate stands, then runs the benchmark suites                            |
+| `the verdict`  | `score`, `floors`, `parity`: scores embeddings with their basis and floors ([Verdict](../verdict/README.md)) |
 
-Six more commands name later phases: `train`, `embed`, `verdict`, `transfer`, `decode`, `lens`. Each one says which
+Five more commands name later phases: `train`, `embed`, `transfer`, `decode`, `lens`. Each one says which
 phase brings it and exits with status 2.
 
 These flags work with every command, before or after it:
@@ -244,7 +245,11 @@ cd bindings/python && uv run python examples/read_ir.py
 ```sh
 scripts/check.sh               # everything CI runs: format, lints, tests, docs, benchmarks once, examples, Python
 scripts/check.sh --rust-only   # the Rust half
+scripts/check.sh --python-only # the Python half
 ```
+
+The Rust tests run through `testguard`, which keeps a memory and time budget for each test binary. Budgets, the
+result cache and CI are on [Testing](../testing/README.md).
 
 Smaller loops:
 

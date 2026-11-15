@@ -11,6 +11,7 @@ On this page:
 
 - [The path from epochs to a batch](#the-path-from-epochs-to-a-batch)
 - [How a frame reads samples](#how-a-frame-reads-samples)
+- [Asking a frame about a row](#asking-a-frame-about-a-row)
 - [Fits](#fits)
 - [Batches](#batches)
 - [Resampling](#resampling)
@@ -70,6 +71,24 @@ artifacts and the fold.
 
 `Frame::fold` puts the frame in one fold of a [split](../glossary.md#split). Each epoch takes the
 [role](../glossary.md#role-fold) of the unit the masks say it belongs to. The id changes with the fold.
+
+## Asking a frame about a row
+
+A frame says what each epoch is, so a score can be built outside the views without reading their tables
+(`crates/the-view/src/frame/accessors.rs`, `Frame`). A row is an epoch's row in the epochs table. Every call returns
+`None` for an epoch the frame does not hold.
+
+| Call                  | Returns                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| `subject(row)`        | the row in `Frame::subjects` of the epoch's subject (`None` for an aggregate recording)       |
+| `subject_index(name)` | the row in `Frame::subjects` of a subject's name, the number splits and batches use           |
+| `text(row)`           | the content id of the epoch's text, `None` when it has none                                   |
+| `stimulus(row)`       | the epoch's row in `Splits::stimuli`; `None` outside a fold or when its unit has no text      |
+| `unit(row)`           | the epoch's row in the units table of the masks; `None` outside a fold                        |
+| `role_of(row)`        | the epoch's role in the fold                                                                  |
+
+`stimulus` and `unit` need a fold because only a [split](../glossary.md#split) says which units exist.
+[Verdict](../verdict/README.md#where-the-readings-come-from) builds its readings from these calls.
 
 ## Fits
 
@@ -163,7 +182,8 @@ How a value is made (`crates/the-view/src/band/kernel.rs`):
 5. The envelope (`Measure::Amplitude`) or its square (`Measure::Power`) is averaged over the epoch's rows.
 
 The whole span is filtered, not the epoch alone, so a short epoch (a fixation of 100 ms) is not limited to a 10 Hz
-resolution by its own length. Envelopes are never stored: only the per-epoch values.
+resolution by its own length. Envelopes are never stored: only the per-epoch values. Memory does not grow with the number of epochs of a
+recording. An epoch's sums are written, in epoch order, as soon as it has no span left to read, and are then dropped.
 
 A value is NaN for an epoch with a gap in any row, an epoch with no row, and a channel marked bad. The report counts
 the NaN epochs. A Python test compares every epoch with a NumPy version of the same steps, native and resampled, with

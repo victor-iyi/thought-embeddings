@@ -1,6 +1,6 @@
 # Examples
 
-Every runnable example in the workspace: 26 Rust programs under `crates/*/examples` and 10 Python scripts under
+Every runnable example in the workspace: 28 Rust programs under `crates/*/examples` and 11 Python scripts under
 `bindings/python/examples`. Each file starts with a comment that says what it does and how to run it. The lines below
 are short forms of those comments.
 
@@ -19,6 +19,7 @@ flowchart LR
   q -->|"add a dataset"| c["the-ingest: csv_dataset"]
   q -->|"go from a dataset to training samples"| v["the-view: fold_to_samples"]
   q -->|"feed a model batches"| tb["the-view: train_batches"]
+  q -->|"score embeddings"| vg["the-verdict: reading_gallery"]
   q -->|"understand ZuCo's parse"| w["the-data: zuco_walkthrough"]
   q -->|"read a file format"| f["the-adapter: mat_tree, hdf5_walk"]
   q -->|"use Python"| py["read_ir.py"]
@@ -136,6 +137,24 @@ cargo run --release -p the --example sentence_eeg -- --dataset zuco2 --recording
 More flags: `masks` takes `--task NAME` and `--keep`. `epochs`, `masks` and `sentence_eeg` take `--stream NAME`;
 without it they use the dataset's neural stream. `--help` lists them all.
 
+### Verdict
+
+What a score carries, and what a floor is: [Verdict](../verdict/README.md).
+
+| Example           | Crate         | What it shows                                                                              | Check |
+| ----------------- | ------------- | ------------------------------------------------------------------------------------------ | ----- |
+| `trial_gallery`   | `the-verdict` | a KaraOne-shaped trial dataset: a held-out subject scored; length floors sit at chance     | yes   |
+| `reading_gallery` | `the-verdict` | a leave-one-subject-out reading gallery with floors kept in the store: the rerun finds all | yes   |
+
+```sh
+cargo run -p the-verdict --example trial_gallery
+cargo run -p the-verdict --example reading_gallery
+```
+
+Both build a made-up dataset in a throwaway store, take no arguments and assert what they print. `reading_gallery` ranks
+its floors twice. The second pass finds every floor in the store. The summary it prints carries the basis of every fold. `the verdict floors` does the same on a dataset
+you built ([Floors](../verdict/floors.md#what-the-floors-score-on-zuco)).
+
 ### ZuCo
 
 | Example            | Crate      | What it shows                                                      | Check |
@@ -235,6 +254,7 @@ real data: [`bindings/python/examples/README.md`](../../bindings/python/examples
 | `pins_and_errors.py` | pin an artifact by name; the `StoreError` each refused call raises         | `--root DIR`                |
 | `crate_status.py`    | the version, and where every crate stands                                  | none                        |
 | `train_batches.py`   | a frame in one fold, a z-score and an alignment, batches as NumPy views    | none                        |
+| `verdict_scorecard.py` | an `.npz` of embeddings scored: interval, chance, basis and floors, LOSO | `--noise X --resamples N`   |
 | `ingest_corpus.py`   | build ZuCo 1.0 once (a rerun hits), read its L2 EEG without copying        | `--corpus DIR --root DIR`   |
 | `read_ir.py`         | any dataset as THE-IR: card, capabilities, streams, epochs, texts          | `--dataset ID --source DIR` |
 | `sentence_eeg.py`    | one sentence: its text, its signal, each word's fixation samples           | `--real --dataset ID`       |

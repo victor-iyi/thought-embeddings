@@ -66,15 +66,18 @@ let epochs = view.epochs(&Epoch::new(EventKind::Fixation, stream))?;
 | `view.stream(kind)`                            | the name of the one stream of that kind, such as `eeg`                          |
 | `view.recordings()`                            | the selected recordings' index entries, in index order                          |
 | `view.key()`, `view.dataset()`, `view.store()` | the index key, the opened dataset, the store                                    |
+| `view.with_cancel(cancel)`, `view.cancel()`    | the same view whose builds stop when `cancel` fires; the token it carries       |
 
 `View::open` returns `ViewError::NotBuilt` when no such dataset is pinned.
 
-Three things to know about a `View`:
+Four things to know about a `View`:
 
 - **Narrowing builds nothing.** A view narrowed to a task reads the same artifacts as the whole dataset. It only
   selects rows of them. `tasks` returns an error for a task the dataset does not have.
 - **`stream` refuses to guess.** It returns an error when the selected recordings have no stream of the kind, or
   have such streams under several names.
+- **A build can be stopped.** A view carries a [`Cancel`](../glossary.md#cancel). When it fires, the build in
+  progress returns `ViewError::Cancelled` and publishes nothing ([Stopping a build](cancel.md)).
 - **A view is refused before any work.** If a dataset lacks a [capability](../ir/README.md#capabilities) the view needs,
   the call returns `ViewError::Unmet` and computes nothing. If some selected recordings lack the stream, it returns
   `ViewError::NoStream` and lists them (`crates/the-view/src/error.rs`, `ViewError`).

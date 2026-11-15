@@ -46,15 +46,16 @@ flowchart LR
   adapter --> l2["native parse<br/>lossless"]
   l2 --> ir[("THE-IR<br/>streams · spans · events<br/>extents · features · texts")]
   ir --> views["the-view<br/>epochs · masks · splits · batches"]
+  views --> verdict["the-verdict<br/>metric + basis + floor"]
   views --> train["the-train<br/>the-nn"]
-  train --> verdict["the-verdict<br/>metric + basis + floor"]
+  train --> verdict
   train --> telepath["the-telepath<br/>decoder"]
   store[["the-store: every box above is a stored artifact"]] -.- l2
   store -.- ir
   store -.- views
 
   classDef planned stroke-dasharray: 4 3
-  class train,verdict,telepath planned
+  class train,telepath planned
 ```
 
 Solid boxes work today. Dashed boxes are planned.
@@ -90,8 +91,8 @@ is a join on that id, not a guess.
 | `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)           |
 | `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity              |
 | `the-data`     | 1     | yes   | Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry                    |
-| `the-view`     | 2     | no    | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches |
-| `the-verdict`  | 2     | no    | Evaluation: metrics that carry their basis, brain-free floors and statistics                                  |
+| `the-view`     | 2     | yes   | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches |
+| `the-verdict`  | 2     | yes   | Evaluation: metrics that carry their basis, brain-free floors and statistics                                  |
 | `the-kernels`  | 3     | no    | Custom CubeCL kernels, written only where a profile shows stock operations dominate                           |
 | `the-nn`       | 3     | no    | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                 |
 | `the-train`    | 4     | no    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                       |
@@ -100,12 +101,13 @@ is a join on that id, not a guess.
 
 <!-- crates:end -->
 
-A crate is marked built once its phase's [gate](docs/glossary.md#gate) has passed. `the-view` is part of phase 2:
-its epochs, masks, splits, frames, fitted transforms, resampling, band power and packed batches work today, in Rust
-and in Python. It is marked built once the phase's checks on the real corpus have run.
+A crate is marked built once its phase's [gate](docs/glossary.md#gate) has passed. Phase 2's gate passed:
+`the-view` (epochs, masks, splits, frames, fitted transforms, resampling, band power, packed batches) and
+`the-verdict` (scores with their basis, floors, statistics) match the Python reference on a real checkpoint.
 
-Four more workspace members are not library crates: `the` (the Rust facade), `the-cli` (the binary), `the-bench`
-(the benchmarks) and `the-py` (the Python package, in `bindings/python`). The TPU engine (phase 8) is deferred.
+Five more workspace members are not library crates: `the` (the Rust facade), `the-cli` (the binary), `the-bench`
+(the benchmarks), `the-py` (the Python package, in `bindings/python`) and `the-testguard` (the test runner, in
+`tools/testguard`). The TPU engine (phase 8) is deferred.
 
 `the bench` prints this table from the code. The test `crates/the/tests/docs_crates.rs` keeps the copy here equal to
 it.
@@ -141,12 +143,13 @@ the datasets [--tier N] [--all]
 the ingest probe FILE | fetch | build [--fetch] | status | verify
 the store status | ls | verify [KEY] [--force] | pin NAME KEY | unpin NAME | pins | gc [--apply] | push
 the bench [--suite NAME] [--quick] [--no-save] [FILTER ...]
+the verdict score --embeddings FILE.npz | floors --dataset ID | parity --npz FILE.npz --expected FILE.json
 ```
 
 - `KEY` may be the first 4 or more characters of a key.
 - `--json` makes any command print JSON. `--store DIR` and `--remote DIR` choose the store and its remote tier.
 - Ctrl-C stops a run at its next safe point. What it finished stays in the store, and a rerun does only the rest.
-- `train`, `embed`, `verdict`, `transfer`, `decode` and `lens` name later phases. They exit with status 2.
+- `train`, `embed`, `transfer`, `decode` and `lens` name later phases. They exit with status 2.
 
 ## Datasets
 
