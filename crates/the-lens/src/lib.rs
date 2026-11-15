@@ -1,14 +1,17 @@
 //! # the-lens
 //!
-//! Walks one reading through a checkpoint and reports word and channel saliency, the encoder's attention and the
-//! latency profile as JSON, with every description of the checkpoint read from the checkpoint itself.
+//! Walks one reading through a checkpoint and reports, as JSON, the word and channel saliency, the encoder's
+//! attention and the latency profile. Every description of the checkpoint is read from the checkpoint itself.
 //!
-//! **Status:** phase 7 of the implementation plan; not built yet. This crate exists now so the workspace's
-//! dependency graph, the CLI and the Python package are wired end to end from phase 0. Its only item is
-//! [`STATUS`], which `the::CRATES` lists and `the bench` prints.
+//! **Status:** not built yet; phase 7 builds it. The crate exists now so that the workspace's dependency graph, the
+//! CLI and the Python package are wired end to end from phase 0. Its only item is [`STATUS`], which `the::CRATES`
+//! lists and `the bench` prints.
+//!
+//! # Examples
 //!
 //! ```
 //! let status = the_lens::STATUS;
+//!
 //! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
 //! assert!(!status.summary.is_empty());
 //! ```

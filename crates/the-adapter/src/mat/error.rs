@@ -70,7 +70,9 @@ impl fmt::Display for Location {
     } else {
       &self.path
     };
+
     let kind = if self.compressed { "inflated " } else { "" };
+
     write!(
       f,
       "at {path} (byte {} of the {kind}element at file byte {})",
@@ -80,6 +82,29 @@ impl fmt::Display for Location {
 }
 
 /// A structural defect in the file: bytes that read but cannot be what the format says they are.
+///
+/// # Examples
+///
+/// A top-level element whose tag names a type no variable can have:
+///
+/// ```
+/// use std::io::Cursor;
+///
+/// use the_adapter::mat::testing::header;
+/// use the_adapter::mat::{ByteOrder, DataType, Malformed, MatFile};
+///
+/// let mut bytes = header(ByteOrder::Little);
+/// bytes.extend_from_slice(&DataType::Double.code().to_le_bytes());
+/// bytes.extend_from_slice(&8_u32.to_le_bytes());
+/// bytes.extend_from_slice(&[0; 8]);
+///
+/// let mut file = MatFile::from_reader(Cursor::new(bytes))?;
+/// let error = file.next_variable().err().expect("a bare miDOUBLE is no variable");
+///
+/// assert!(matches!(error.malformed(), Some(Malformed::UnexpectedType { .. })));
+/// assert_eq!(error.location().map(|at| at.element), Some(128));
+/// # Ok::<(), the_adapter::mat::MatError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Malformed {
   /// A tag whose type or length cannot be valid.
@@ -154,12 +179,18 @@ pub enum Malformed {
     /// The most the reader accepts.
     limit: u64,
   },
+  /// A compressed element that goes on long after its matrix ends (MATLAB writes nothing there).
+  #[error("more than {limit} bytes follow the matrix in its compressed element")]
+  TrailingData {
+    /// The most bytes the reader reads past the matrix to reach the element's checksum.
+    limit: u64,
+  },
 }
 
 /// Everything that can go wrong reading a MAT v5 file.
 ///
-/// Errors raised inside an element carry a boxed [`Location`] (see [`MatError::location`]), which keeps the error
-/// two words wide on the happy path.
+/// Errors raised inside an element carry a boxed [`Location`] (see [`MatError::location`]). Its path is built only
+/// when an error is raised, so reading a well-formed file never formats or allocates one.
 #[derive(Debug, thiserror::Error)]
 pub enum MatError {
   /// The file could not be opened.
@@ -187,7 +218,7 @@ pub enum MatError {
     /// Where it occurred.
     at: Box<Location>,
   },
-  /// A compressed element is not a valid zlib stream.
+  /// A compressed element is not a valid zlib stream, or its checksum does not match its data.
   #[error("corrupt compressed data {at}: {source}")]
   Corrupt {
     /// Where it occurred.
@@ -224,8 +255,9 @@ pub enum MatError {
 }
 
 impl MatError {
-  /// The location of the error, when it occurred inside the file; `None` for [`MatError::Open`],
-  /// [`MatError::NotMat`] and [`MatError::WrongClass`].
+  /// The location of the error, when it occurred inside the file.
+  ///
+  /// `None` for [`MatError::Open`], [`MatError::NotMat`] and [`MatError::WrongClass`].
   #[must_use]
   pub fn location(&self) -> Option<&Location> {
     match self {
@@ -264,6 +296,7 @@ impl MatError {
   /// corrupt stream) is [`MatError::Corrupt`]; anything else is [`MatError::Io`].
   pub(crate) fn from_io(source: io::Error, at: Location) -> Self {
     let at = Box::new(at);
+
     match source.kind() {
       io::ErrorKind::UnexpectedEof => Self::Truncated { at },
       io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData => Self::Corrupt { at, source },

@@ -15,22 +15,22 @@ pub(crate) mod zuco {
   #[pymodule_export]
   const DATASETS: [&str; 2] = [the::data::zuco1::DATASET, the::data::zuco2::DATASET];
 
-  /// Sentence EEG, `(rows, 105)` in the file's precision, time-major, every sentence's `rawData` in order.
+  /// Sentence EEG, `(rows, EEG_CHANNELS)` in the file's precision, time-major, every sentence's `rawData` in order.
   #[pymodule_export]
   const EEG_PATH: &str = layout::EEG;
-  /// Own segments' EEG, which no sentence buffer holds, `(rows, 105)` in the file's precision.
+  /// Own segments' EEG, which no sentence buffer holds, `(rows, EEG_CHANNELS)` in the file's precision.
   #[pymodule_export]
   const EEG_OWN_PATH: &str = layout::EEG_OWN;
-  /// Prefix slices, each stored whole (head and tail), `(rows, 105)` in the file's precision.
+  /// Prefix slices, each stored whole (head and tail), `(rows, EEG_CHANNELS)` in the file's precision.
   #[pymodule_export]
   const EEG_PREFIX_PATH: &str = layout::EEG_PREFIX;
-  /// Eye tracking, `(rows, 4)` in the file's precision: time (ms), gaze x, gaze y, pupil.
+  /// Eye tracking, `(rows, ET_CHANNELS)` in the file's precision: time (ms), gaze x, gaze y, pupil.
   #[pymodule_export]
   const ET_PATH: &str = layout::ET;
-  /// One row per sentence, `(sentences, 3)` uint64, columns `SENTENCE_COLUMNS`.
+  /// One row per sentence, `(sentences, len(SENTENCE_COLUMNS))` uint64, columns `SENTENCE_COLUMNS`.
   #[pymodule_export]
   const SENTENCES_PATH: &str = layout::SENTENCES;
-  /// One row per fixation slot, `(segments, 16)` int64, columns `SEGMENT_COLUMNS`.
+  /// One row per fixation slot, `(segments, len(SEGMENT_COLUMNS))` int64, columns `SEGMENT_COLUMNS`.
   #[pymodule_export]
   const SEGMENTS_PATH: &str = layout::SEGMENTS;
   /// EEG channels: the second dimension of every EEG array.

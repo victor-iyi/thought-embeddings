@@ -84,10 +84,12 @@ pub fn header(order: ByteOrder) -> Vec<u8> {
   let mut bytes = format!("MATLAB 5.0 MAT-file, Platform: the-ingest testing, byte order {order:?}").into_bytes();
   bytes.resize(116, b' ');
   bytes.extend_from_slice(&[0; 8]);
+
   bytes.extend_from_slice(&match order {
     ByteOrder::Little => [0x00, 0x01],
     ByteOrder::Big => [0x01, 0x00],
   });
+
   bytes.extend_from_slice(match order {
     ByteOrder::Little => b"IM",
     ByteOrder::Big => b"MI",
@@ -103,6 +105,7 @@ pub fn header(order: ByteOrder) -> Vec<u8> {
 /// As [`variable_element`], for any of `variables`.
 pub fn write_mat(variables: &[(&str, &Value)], options: WriteOptions) -> Result<Vec<u8>, EncodeError> {
   let mut bytes = header(options.order);
+
   for (name, value) in variables {
     bytes.extend(variable_element(name, value, options)?);
   }
@@ -117,6 +120,7 @@ pub fn write_mat(variables: &[(&str, &Value)], options: WriteOptions) -> Result<
 /// As [`matrix_element`]; [`EncodeError::TooLarge`] if the compressed element exceeds 4 GiB.
 pub fn variable_element(name: &str, value: &Value, options: WriteOptions) -> Result<Vec<u8>, EncodeError> {
   let element = matrix_element(name, value, options)?;
+
   if options.compress {
     compressed_element(&element, options.order)
   } else {
@@ -135,6 +139,7 @@ pub fn matrix_element(name: &str, value: &Value, options: WriteOptions) -> Resul
     bytes: Vec::new(),
     options,
   };
+
   encoder.matrix(name, value)?;
 
   Ok(encoder.bytes)
@@ -167,16 +172,20 @@ pub fn nested_cells(depth: u32, order: ByteOrder) -> Vec<u8> {
   // Each level adds a tag (8), array flags (16), 1x1 dims (16) and an empty name (8): 48 bytes.
   let word = |bytes: &mut Vec<u8>, value: u32| bytes.extend_from_slice(&order.u32_bytes(value));
   let mut bytes = Vec::with_capacity(48 * depth as usize + 8);
+
   for level in (1..=depth).rev() {
     word(&mut bytes, DataType::Matrix.code());
     word(&mut bytes, 48 * level);
+
     for value in [DataType::UInt32.code(), 8, u32::from(ArrayClass::Cell.code()), 0] {
       word(&mut bytes, value);
     }
+
     for value in [DataType::Int32.code(), 8, 1, 1, DataType::Int8.code(), 0] {
       word(&mut bytes, value);
     }
   }
+
   word(&mut bytes, DataType::Matrix.code());
   word(&mut bytes, 0);
 
@@ -200,6 +209,7 @@ impl Encoder {
   /// Writes a data element whose payload is already in file byte order.
   fn element(&mut self, dtype: DataType, payload: &[u8]) -> Result<(), EncodeError> {
     let len = u32::try_from(payload.len()).map_err(|_| EncodeError::TooLarge)?;
+
     if self.options.small_elements && len <= 4 && len > 0 {
       self.word(len << 16 | dtype.code());
       self.bytes.extend_from_slice(payload);
@@ -228,10 +238,12 @@ impl Encoder {
   fn data(&mut self, storage: DataType, data: &Data) -> Result<(), EncodeError> {
     let class = data.class();
     let target = storage.numeric_class().ok_or(EncodeError::BadStorage(storage))?;
+
     let data = data
       .clone()
       .into_class(target)
       .ok_or(EncodeError::NotRepresentable { class, storage })?;
+
     match &data {
       Data::F64(v) => self.values(storage, v),
       Data::F32(v) => self.values(storage, v),
@@ -249,11 +261,14 @@ impl Encoder {
   /// Writes `value` as an `miMATRIX` element named `name`: a zero-byte element for [`Value::Empty`].
   fn matrix(&mut self, name: &str, value: &Value) -> Result<(), EncodeError> {
     self.word(DataType::Matrix.code());
+
     let len_at = self.bytes.len();
     self.word(0);
+
     let Some(class) = value.class() else {
       return Ok(());
     };
+
     let start = self.bytes.len();
 
     let flags = match value {
@@ -267,16 +282,22 @@ impl Encoder {
       },
       _ => ArrayFlags::default(),
     };
+
     let word = u32::from(class.code()) | u32::from(flags.to_byte()) << 8;
     // Array flags are always a full 8-byte element.
     self.word(DataType::UInt32.code());
     self.word(8);
     self.word(word);
     self.word(0);
+
     let dims = value.dims().cloned().unwrap_or_else(|| Dims::new(&[0, 0]));
-    // Deliberately unchecked: tests write out-of-range dimensions to exercise the reader's checks.
-    #[expect(clippy::cast_possible_wrap)]
+
+    #[expect(
+      clippy::cast_possible_wrap,
+      reason = "deliberately unchecked: tests write out-of-range dimensions to exercise the reader's checks"
+    )]
     let dims: Vec<i32> = dims.iter().map(|&d| d as i32).collect();
+
     self.values(DataType::Int32, &dims)?;
     self.element(DataType::Int8, name.as_bytes())?;
     self.body(value)?;
@@ -293,9 +314,11 @@ impl Encoder {
       Value::Empty => Ok(()),
       Value::Numeric(numeric) => {
         self.data(numeric.storage, &numeric.real)?;
+
         if let Some((storage, imag)) = &numeric.imag {
           self.data(*storage, imag)?;
         }
+
         Ok(())
       }
       Value::Logical(logical) => {
@@ -309,6 +332,7 @@ impl Encoder {
           let points: Vec<u32> = char::decode_utf16(char.units.iter().copied())
             .map(|c| u32::from(c.unwrap_or('\u{FFFD}')))
             .collect();
+
           self.values(DataType::Utf32, &points)
         }
         DataType::UInt8 | DataType::Int8 => {
@@ -320,16 +344,21 @@ impl Encoder {
       Value::Cell(cell) => cell.items.iter().try_for_each(|item| self.matrix("", item)),
       Value::Struct(record) => {
         let width = record.fields.iter().map(String::len).max().unwrap_or(0) + 1;
+
         self.values(
           DataType::Int32,
           &[i32::try_from(width).map_err(|_| EncodeError::TooLarge)?],
         )?;
+
         let mut names = Vec::new();
+
         for field in &record.fields {
           names.extend_from_slice(field.as_bytes());
           names.resize(names.len() + (width - field.len()), 0);
         }
+
         self.element(DataType::Int8, &names)?;
+
         record.values.iter().try_for_each(|item| self.matrix("", item))
       }
     }

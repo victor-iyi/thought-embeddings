@@ -2,8 +2,8 @@
 
 `build` runs a dataset's adapter (`DATASETS` lists them) and returns the dataset as THE-IR; `source` reads its source
 index (one `Unit` per recording's source files); `fetch` downloads its published files; `verify` checks its native
-parse against an independent reader; `probe` dumps any MAT file's schema. Readers of a dataset's native artifacts
-live in `thought_embeddings.data`.
+parse against an independent reader; `probe` dumps the schema of any MAT v5 file (a v7.3 file is recognised and
+refused). Readers of a dataset's native artifacts live in `thought_embeddings.data`.
 
 Example:
     >>> import thought_embeddings
@@ -18,7 +18,19 @@ from typing import Final
 from .._native import ingest as _native
 from .build import build
 from .schema import DimsRange, PathStats, Probe, VariableProbe, probe
-from .source import FetchedFile, FetchOutcome, Parity, ParityState, SourceFile, SourceIndex, Unit, fetch, source, verify
+from .source import (
+    FetchedFile,
+    FetchOutcome,
+    FetchSummary,
+    Parity,
+    ParityState,
+    SourceFile,
+    SourceIndex,
+    Unit,
+    fetch,
+    source,
+    verify,
+)
 
 DATASETS: Final[tuple[str, ...]] = tuple(_native.DATASETS)
 """The ids of the datasets with an adapter, as `the datasets` marks them."""
@@ -30,6 +42,7 @@ __all__ = [
     'DATASETS',
     'DimsRange',
     'FetchOutcome',
+    'FetchSummary',
     'FetchedFile',
     'IngestError',
     'Parity',

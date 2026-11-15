@@ -16,7 +16,8 @@ Example:
 """
 
 from .._native import ir as _native
-from .dataset import (
+from .dataset import Dataset, RecordingEntry, card_json, dataset
+from .layout import (
     CAPABILITIES,
     EVENT_COLUMNS,
     EVENT_KINDS,
@@ -28,21 +29,18 @@ from .dataset import (
     NONE,
     ROLES,
     SPAN_COLUMNS,
+    STREAM_KINDS,
     TIMINGS,
-    Dataset,
     EventKind,
     Float32Array,
     Int64Array,
     Level,
-    Recording,
-    RecordingEntry,
     Role,
-    Stream,
+    StreamKind,
     Timing,
     UInt64Array,
-    card_json,
-    dataset,
 )
+from .recording import Recording, Stream
 
 IrError = _native.IrError
 """Raised when a recording or dataset artifact is missing, malformed or breaks an IR invariant."""
@@ -65,6 +63,7 @@ __all__ = [
     'NO_TEXT',
     'ROLES',
     'SPAN_COLUMNS',
+    'STREAM_KINDS',
     'TIMINGS',
     'Dataset',
     'EventKind',
@@ -76,6 +75,7 @@ __all__ = [
     'RecordingEntry',
     'Role',
     'Stream',
+    'StreamKind',
     'Timing',
     'UInt64Array',
     'card_json',

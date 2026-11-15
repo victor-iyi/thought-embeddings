@@ -1,0 +1,74 @@
+# The memory canary: the Rust tests in a control group of 6 GB with no swap, smaller than the 7 GB macOS runner, so an
+# out-of-memory failure shows on cheap Linux minutes first. Called by `ci` on pushes to the default branch and by
+# `nightly`; it is not a pull-request gate. Nothing here publishes anything.
+name: memory-canary
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Its own folder: a binary that passed outside the cap is no proof that it passes inside it.
+  TESTGUARD_CACHE: res/tmp/testguard-canary-cache
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
+      - id: testguard-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TESTGUARD_CACHE }}
+          key: testguard-canary-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            testguard-canary-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            testguard-canary-
+      # A user scope needs the user's systemd manager: start it, and say where its bus is.
+      - name: Start a user session for systemd-run
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      # A cap that is not applied would make the canary a second copy of the `rust` job, so check it first.
+      - name: Check that the memory cap applies
+        run: |
+          limit="$(systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 \
+            bash -c 'cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max"')"
+          echo "memory.max inside the scope: $limit"
+          test "$limit" = 6442450944
+      # Compiling needs more memory than any test and is not what the canary is about, so it happens outside the cap.
+      - name: Build the tests outside the cap
+        run: |
+          cargo build --quiet --package the-testguard
+          cargo test --no-run --quiet --workspace --exclude the-py
+      - name: Rust tests under the cap
+        run: |
+          systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 bash -c '
+            set -euo pipefail
+            target/debug/testguard run --cache "$TESTGUARD_CACHE" --report res/tmp/testguard-report-canary.json -- --workspace --exclude the-py
+            cargo test --quiet --doc --workspace --exclude the-py
+          '
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TESTGUARD_CACHE }}
+          key: testguard-canary-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-canary
+          path: res/tmp/testguard-report-canary.json
+          if-no-files-found: ignore

@@ -30,6 +30,8 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 mod docstrings;
+#[cfg(test)]
+mod tests;
 
 /// The comment every generated stub opens with, so nobody edits one by hand.
 const HEADER: &str = "\
@@ -52,11 +54,7 @@ struct Arguments {
   library: Option<PathBuf>,
 }
 
-/// Reads the command line: `--check` and `--library <path>`, in any order.
-///
-/// # Arguments
-///
-/// * `args` - The arguments after the program name, as the OS passed them.
+/// Reads the arguments after the program name: `--check` and `--library <path>`, in any order.
 ///
 /// # Errors
 ///
@@ -66,7 +64,9 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
     check: false,
     library: None,
   };
+
   let mut args = args.into_iter();
+
   while let Some(arg) = args.next() {
     match arg.to_str() {
       Some("--check") => arguments.check = true,
@@ -95,10 +95,12 @@ fn main() -> Result<()> {
   // Read at run time: a compile-time path would keep naming wherever the workspace was when this was built.
   let manifest_dir =
     std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+
   let bindings = manifest_dir
     .ancestors()
     .nth(2)
     .context("stub-gen is not inside bindings/python/tools")?;
+
   let stubs = bindings.join("python").join(PACKAGE).join(MODULE);
 
   // Introspection reads only the embedded metadata, so the release build maturin installed serves as well as a
@@ -107,8 +109,10 @@ fn main() -> Result<()> {
     Some(library) => library,
     None => build_cdylib(bindings)?,
   };
+
   let module = pyo3_introspection::introspect_cdylib(&cdylib, MODULE)
     .with_context(|| format!("introspecting {}", cdylib.display()))?;
+
   if exports(&module) == 0 {
     bail!(
       "{} exports nothing to introspect: was pyo3's `experimental-inspect` feature on?",
@@ -119,24 +123,32 @@ fn main() -> Result<()> {
   let mut stale = Vec::new();
   let mut files: Vec<_> = pyo3_introspection::module_stub_files(&module).into_iter().collect();
   files.sort();
+
   let generated_paths: Vec<PathBuf> = files.iter().map(|(path, _)| stubs.join(path)).collect();
-  for (path, body) in files {
-    let body = with_typing_import(body);
+
+  // Each stub takes two ruff processes, and the stubs do not depend on one another: they are rendered side by
+  // side, then compared or written in sorted order so the output reads the same on every run.
+  let rendered = in_order(files, |(path, body)| {
     let target = stubs.join(&path);
-    // Before ruff, so the result is already in ruff's format and `ruff format --check` accepts it.
-    let body =
-      docstrings::google_style(&body).with_context(|| format!("restyling the docstrings of {}", target.display()))?;
-    let generated = ruff(&target, &format!("{HEADER}\n{body}"))?;
+    let generated = render(&target, body)?;
+
+    Ok((target, generated))
+  })?;
+
+  for (target, generated) in rendered {
     let current = std::fs::read_to_string(&target).unwrap_or_default();
+
     if current == generated {
       continue;
     }
+
     if check {
       stale.push(target);
     } else {
       if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
       }
+
       std::fs::write(&target, generated).with_context(|| format!("writing {}", target.display()))?;
       println!("wrote {}", target.display());
     }
@@ -154,6 +166,7 @@ fn main() -> Result<()> {
 
   if !stale.is_empty() {
     let names: Vec<_> = stale.iter().map(|path| path.display().to_string()).collect();
+
     bail!(
       "stale stubs (run `uv run cargo run -p the-stub-gen` in bindings/python): {}",
       names.join(", ")
@@ -163,76 +176,147 @@ fn main() -> Result<()> {
   Ok(())
 }
 
-/// `body` with `import typing` added if it uses `typing.` without importing it.
+/// One stub as it is written to disk: `body` with its `typing` import, Google-style docstrings and ruff's format.
 ///
-/// Annotations written in `#[pyo3(signature = ... -> "typing.Literal[...]")]` arrive as text, without the import. It
-/// goes before the first import, else right after the module docstring, so the docstring stays the module's.
+/// `body` is the stub as `pyo3-introspection` wrote it. `target` is where it will be written; ruff reads its
+/// configuration from that path's folders.
 ///
-/// # Arguments
+/// # Errors
 ///
-/// * `body` - A stub as `pyo3-introspection` wrote it.
-fn with_typing_import(mut body: String) -> String {
-  if !body.contains("typing.") || body.contains("import typing\n") {
+/// If a docstring cannot be restyled, or as [`ruff`].
+fn render(target: &Path, body: String) -> Result<String> {
+  let body = with_typing_import(body);
+
+  // Before ruff, so the result is already in ruff's format and `ruff format --check` accepts it.
+  let body =
+    docstrings::google_style(&body).with_context(|| format!("restyling the docstrings of {}", target.display()))?;
+
+  ruff(target, &format!("{HEADER}\n{body}"))
+}
+
+/// Runs `work` on every item at once, each on its own thread, and returns the results in the order of `items`.
+///
+/// Made for a handful of items whose work is mostly waiting on a child process; it starts one thread per item.
+///
+/// # Errors
+///
+/// The error of the first item, in the order given, whose work failed, so a failure reads the same on every run;
+/// an error naming the item's position if its thread could not be started or panicked.
+fn in_order<T, R>(items: Vec<T>, work: impl Fn(T) -> Result<R> + Sync) -> Result<Vec<R>>
+where
+  T: Send,
+  R: Send,
+{
+  let work = &work;
+
+  std::thread::scope(|scope| {
+    let mut running = Vec::with_capacity(items.len());
+
+    for (at, item) in items.into_iter().enumerate() {
+      let started = std::thread::Builder::new()
+        .name(format!("stub-{at}"))
+        .spawn_scoped(scope, move || work(item));
+
+      running.push(started.with_context(|| format!("starting the thread for stub {at}")));
+    }
+
+    running
+      .into_iter()
+      .enumerate()
+      .map(|(at, started)| match started?.join() {
+        Ok(result) => result,
+        Err(_) => bail!("the thread for stub {at} panicked"),
+      })
+      .collect()
+  })
+}
+
+/// `body` with `import typing` and `import numpy.typing` added where it uses `typing.` or `numpy.typing.` without
+/// importing the module.
+///
+/// Annotations written in `#[pyo3(signature = ... -> "typing.Literal[...]")]` arrive as text, without the import. Each
+/// import goes before the first import, else right after the module docstring, so the docstring stays the module's.
+fn with_typing_import(body: String) -> String {
+  ["typing", "numpy.typing"].into_iter().fold(body, with_module_import)
+}
+
+/// Whether `body` names an attribute of `module` (`module.x`) rather than of a longer dotted path ending in it.
+fn uses_module(body: &str, module: &str) -> bool {
+  let needle = format!("{module}.");
+
+  body.match_indices(&needle).any(|(at, _)| {
+    !body[..at]
+      .chars()
+      .next_back()
+      .is_some_and(|before| before == '.' || before == '_' || before.is_alphanumeric())
+  })
+}
+
+/// `body` with `import module` added if it uses `module.` without importing it.
+fn with_module_import(mut body: String, module: &str) -> String {
+  if !uses_module(&body, module) || body.contains(&format!("import {module}\n")) {
     return body;
   }
 
   let after_docstring = || {
     let rest = body.strip_prefix("\"\"\"")?;
     let close = rest.find("\"\"\"")? + 6;
+
     Some(body[close..].find('\n').map_or(body.len(), |at| close + at + 1))
   };
+
   let at = body
     .find("\nfrom ")
     .or_else(|| body.find("\nimport "))
     .map(|at| at + 1)
     .or_else(after_docstring)
     .unwrap_or(0);
+
   if at == body.len() && !body.ends_with('\n') {
     body.push('\n');
   }
-  body.insert_str(at, "import typing\n");
+
+  body.insert_str(at, &format!("import {module}\n"));
 
   body
 }
 
 /// The extension `uv sync` installed into the package folder (`_native.<abi>.so`, or `.pyd` on Windows), if any.
 ///
-/// # Arguments
-///
-/// * `package` - The `thought_embeddings` package folder; a missing or unreadable folder means no extension.
-///
-/// # Returns
-///
-/// The most recently modified match when several ABIs sit side by side, since the last `uv sync` wrote it.
+/// A missing or unreadable folder means no extension. When several ABIs sit side by side, the most recently modified
+/// one wins, since the last `uv sync` wrote it.
 fn installed_extension(package: &Path) -> Option<PathBuf> {
   let entries = std::fs::read_dir(package).ok()?;
+
   let mut found: Vec<PathBuf> = entries
     .filter_map(|entry| entry.ok().map(|entry| entry.path()))
     .filter(|path| {
       let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+
       let library = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("so") || ext.eq_ignore_ascii_case("pyd"));
+
       name.starts_with(&format!("{MODULE}.")) && library
     })
     .collect();
+
   // Several ABIs side by side: take the newest, the one the last `uv sync` wrote.
   found.sort_by_key(|path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok());
 
   found.pop()
 }
 
-/// Builds `the-py` and returns the path of its dynamic library, wherever the target directory is.
+/// Builds `the-py` in `bindings` (the `bindings/python` folder) and returns the path of its dynamic library.
 ///
-/// # Arguments
-///
-/// * `bindings` - The `bindings/python` folder, where `cargo build` runs.
+/// The library is found from cargo's own report, wherever the target directory is.
 ///
 /// # Errors
 ///
 /// If cargo cannot be run, the build fails, or cargo reports no dynamic library for [`LIB`].
 fn build_cdylib(bindings: &Path) -> Result<PathBuf> {
   let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+
   let output = Command::new(cargo)
     .args([
       "build",
@@ -241,18 +325,23 @@ fn build_cdylib(bindings: &Path) -> Result<PathBuf> {
       "--message-format=json-render-diagnostics",
     ])
     .current_dir(bindings)
+    // What maturin sets: pyo3 then builds an extension module, which does not link libpython.
+    .env("PYO3_BUILD_EXTENSION_MODULE", "1")
     .stderr(Stdio::inherit())
     .output()
     .context("running cargo build")?;
+
   if !output.status.success() {
     bail!("cargo build --package the-py failed");
   }
 
   let suffix = format!(".{}", std::env::consts::DLL_EXTENSION);
+
   for line in String::from_utf8_lossy(&output.stdout).lines() {
     let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
       continue;
     };
+
     if message["reason"] != "compiler-artifact" || message["target"]["name"] != LIB {
       continue;
     }
@@ -262,6 +351,7 @@ fn build_cdylib(bindings: &Path) -> Result<PathBuf> {
       .into_iter()
       .flatten()
       .filter_map(serde_json::Value::as_str);
+
     if let Some(path) = library.into_iter().find(|name| name.ends_with(&suffix)) {
       return Ok(PathBuf::from(path));
     }
@@ -273,11 +363,6 @@ fn build_cdylib(bindings: &Path) -> Result<PathBuf> {
 /// Sorts imports, applies the target version's syntax (pyupgrade: unquoted annotations under PEP 649, PEP 604 unions)
 /// and formats `text` as ruff would the file at `target`, so it follows the package's style.
 ///
-/// # Arguments
-///
-/// * `target` - Where the stub will be written; ruff reads its configuration from that path's folders.
-/// * `text` - The stub to fix and format.
-///
 /// # Errors
 ///
 /// As [`pipe`].
@@ -287,16 +372,13 @@ fn ruff(target: &Path, text: &str) -> Result<String> {
     target,
     text,
   )?;
+
   pipe(&["format", "--quiet"], target, &fixed)
 }
 
 /// Runs `ruff <args> --stdin-filename <target> -` on `input` and returns what it prints.
 ///
-/// # Arguments
-///
-/// * `args` - The ruff subcommand and its options.
-/// * `target` - The path ruff should treat the input as, for configuration and messages.
-/// * `input` - The file's text, written to ruff's stdin.
+/// Ruff treats `input` as the file at `target`, for its configuration and its messages.
 ///
 /// # Errors
 ///
@@ -312,8 +394,11 @@ fn pipe(args: &[&str], target: &Path, input: &str) -> Result<String> {
     .stderr(Stdio::inherit())
     .spawn()
     .context("running ruff: use `uv run` in bindings/python so the package's ruff is on PATH")?;
+
   child.stdin.take().context("ruff stdin")?.write_all(input.as_bytes())?;
+
   let output = child.wait_with_output()?;
+
   if !output.status.success() {
     bail!("ruff {} failed on the stub for {}", args[0], target.display());
   }
@@ -322,20 +407,13 @@ fn pipe(args: &[&str], target: &Path, input: &str) -> Result<String> {
 }
 
 /// Classes and functions exported by `module` and every submodule; zero means the metadata was not embedded.
-///
-/// # Arguments
-///
-/// * `module` - The introspected module tree.
 fn exports(module: &pyo3_introspection::model::Module) -> usize {
   module.classes.len() + module.functions.len() + module.modules.iter().map(exports).sum::<usize>()
 }
 
-/// The `.pyi` files under `stubs`, at any depth, that this run did not generate, sorted.
+/// The `.pyi` files under `stubs`, at any depth, that are not in `generated`, sorted.
 ///
-/// # Arguments
-///
-/// * `stubs` - The stub folder; a missing folder has no orphans.
-/// * `generated` - The paths this run wrote or found current.
+/// A missing folder has no orphans.
 ///
 /// # Errors
 ///
@@ -343,12 +421,15 @@ fn exports(module: &pyo3_introspection::model::Module) -> usize {
 fn orphans(stubs: &Path, generated: &[PathBuf]) -> Result<Vec<PathBuf>> {
   let mut found = Vec::new();
   let mut pending = vec![stubs.to_path_buf()];
+
   while let Some(dir) = pending.pop() {
     let Ok(entries) = std::fs::read_dir(&dir) else {
       continue;
     };
+
     for entry in entries {
       let path = entry.with_context(|| format!("listing {}", dir.display()))?.path();
+
       if path.is_dir() {
         pending.push(path);
       } else if path.extension().is_some_and(|ext| ext == "pyi") && !generated.contains(&path) {
@@ -356,155 +437,8 @@ fn orphans(stubs: &Path, generated: &[PathBuf]) -> Result<Vec<PathBuf>> {
       }
     }
   }
+
   found.sort();
 
   Ok(found)
-}
-
-#[cfg(test)]
-mod tests {
-  use std::fs::{self, File};
-  use std::time::{Duration, SystemTime};
-
-  use super::*;
-
-  /// Parses `args` as if typed after the program name.
-  fn parse(args: &[&str]) -> Result<Arguments> {
-    parse_arguments(args.iter().map(OsString::from))
-  }
-
-  #[test]
-  fn no_arguments_rewrite_the_stubs_from_the_installed_extension() {
-    let arguments = parse(&[]).expect("parses");
-    assert!(!arguments.check);
-    assert!(arguments.library.is_none());
-  }
-
-  #[test]
-  fn check_and_library_are_read_in_any_order() {
-    let arguments = parse(&["--library", "lib/_native.so", "--check"]).expect("parses");
-    assert!(arguments.check);
-    assert_eq!(arguments.library, Some(PathBuf::from("lib/_native.so")));
-  }
-
-  #[test]
-  fn library_without_a_path_is_an_error() {
-    let error = parse(&["--check", "--library"]).err().expect("refused");
-    assert!(error.to_string().contains("--library needs a path"), "{error}");
-  }
-
-  #[test]
-  fn an_unknown_argument_is_named_in_the_error() {
-    let error = parse(&["--fix"]).err().expect("refused");
-    assert!(error.to_string().contains("unknown argument --fix"), "{error}");
-  }
-
-  #[test]
-  fn typing_is_imported_after_the_module_docstring_before_the_first_import() {
-    let body = "\"\"\"Doc.\"\"\"\n\nfrom os import PathLike\n\ndef f(a: typing.Literal['x']) -> None: ...\n";
-    assert_eq!(
-      with_typing_import(body.to_owned()),
-      "\"\"\"Doc.\"\"\"\n\nimport typing\nfrom os import PathLike\n\ndef f(a: typing.Literal['x']) -> None: ...\n"
-    );
-  }
-
-  #[test]
-  fn typing_goes_before_a_plain_import_when_there_is_no_from_import() {
-    let body = "# Header.\nimport os\nX: typing.Final[int]\n";
-    assert_eq!(
-      with_typing_import(body.to_owned()),
-      "# Header.\nimport typing\nimport os\nX: typing.Final[int]\n"
-    );
-  }
-
-  #[test]
-  fn typing_opens_a_stub_with_no_imports() {
-    assert_eq!(
-      with_typing_import("X: typing.Final[int]\n".to_owned()),
-      "import typing\nX: typing.Final[int]\n"
-    );
-  }
-
-  #[test]
-  fn typing_goes_after_the_module_docstring_when_there_are_no_imports() {
-    assert_eq!(
-      with_typing_import("\"\"\"Doc,\nmore.\"\"\"\nX: typing.Final[int]\n".to_owned()),
-      "\"\"\"Doc,\nmore.\"\"\"\nimport typing\nX: typing.Final[int]\n"
-    );
-  }
-
-  #[test]
-  fn a_stub_that_imports_typing_or_never_uses_it_is_unchanged() {
-    for body in [
-      "import typing\nX: typing.Final[int]\n",
-      "from typing import Final\nX: Final[int]\n",
-    ] {
-      assert_eq!(with_typing_import(body.to_owned()), body);
-    }
-  }
-
-  #[test]
-  fn orphans_are_the_stubs_at_any_depth_this_run_did_not_write() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let stubs = dir.path();
-    fs::create_dir_all(stubs.join("sub")).expect("sub dir");
-    for name in ["__init__.pyi", "store.pyi", "gone.pyi", "sub/old.pyi", "notes.txt"] {
-      File::create(stubs.join(name)).expect("file");
-    }
-    let generated = [stubs.join("__init__.pyi"), stubs.join("store.pyi")];
-
-    let found = orphans(stubs, &generated).expect("lists");
-
-    assert_eq!(found, vec![stubs.join("gone.pyi"), stubs.join("sub/old.pyi")]);
-  }
-
-  #[test]
-  fn a_missing_stub_folder_has_no_orphans() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    assert_eq!(
-      orphans(&dir.path().join("absent"), &[]).expect("lists"),
-      Vec::<PathBuf>::new()
-    );
-  }
-
-  #[test]
-  fn the_newest_native_library_is_the_installed_extension() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let package = dir.path();
-    let old = package.join("_native.cpython-313-darwin.so");
-    let new = package.join("_native.cpython-314-darwin.so");
-    let now = SystemTime::now();
-    // Newer than both libraries, so picking any of them would pick it.
-    for name in ["_native.pyi", "_nativeX.so", "other.so", "_native.cpython-314.so.bak"] {
-      File::create(package.join(name))
-        .and_then(|file| file.set_modified(now + Duration::from_secs(60)))
-        .expect("decoy");
-    }
-    File::create(&old)
-      .and_then(|file| file.set_modified(now - Duration::from_secs(60)))
-      .expect("old library");
-    File::create(&new)
-      .and_then(|file| file.set_modified(now))
-      .expect("new library");
-
-    assert_eq!(installed_extension(package), Some(new));
-  }
-
-  #[test]
-  fn a_windows_extension_is_found_whatever_the_case_of_its_suffix() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let library = dir.path().join("_native.cp314-win_amd64.PYD");
-    File::create(&library).expect("library");
-
-    assert_eq!(installed_extension(dir.path()), Some(library));
-  }
-
-  #[test]
-  fn a_package_without_an_extension_has_none() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    File::create(dir.path().join("__init__.py")).expect("file");
-
-    assert_eq!(installed_extension(dir.path()), None);
-    assert_eq!(installed_extension(&dir.path().join("absent")), None);
-  }
 }

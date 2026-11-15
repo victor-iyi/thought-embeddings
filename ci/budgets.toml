@@ -1,0 +1,453 @@
+# Memory and time budgets per test binary, read by `testguard run`.
+# Rewrite from measurements with: testguard run --update-budgets -- <cargo test arguments>
+# An entry in [linux.binary] or [macos.binary] was measured on that system: the binary fails when its peak memory
+# passes 1.25 x rss_mib + 64 MiB. Any other entry fails only past 2 x rss_mib + 128 MiB and warns past the
+# strict limit. Passing wall_secs only warns. The peak is the largest single process of the test's tree, not a sum.
+
+[default]
+rss_mib = 512
+wall_secs = 300
+
+[binary."the-adapter:adapter"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the-adapter:ahead"]
+rss_mib = 24
+wall_secs = 10
+
+[binary."the-adapter:census"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-adapter:lib"]
+rss_mib = 440
+wall_secs = 10
+
+[binary."the-adapter:mat73_chunks"]
+rss_mib = 437
+wall_secs = 18
+
+[binary."the-adapter:mat73_layouts"]
+rss_mib = 11
+wall_secs = 10
+
+[binary."the-adapter:mat73_libhdf5"]
+rss_mib = 12
+wall_secs = 10
+
+[binary."the-adapter:mat73_proptest"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-adapter:mat_checksum"]
+rss_mib = 11
+wall_secs = 10
+
+[binary."the-adapter:mat_errors"]
+rss_mib = 30
+wall_secs = 10
+
+[binary."the-adapter:mat_file"]
+rss_mib = 18
+wall_secs = 10
+
+[binary."the-adapter:mat_malformed"]
+rss_mib = 657
+wall_secs = 10
+
+[binary."the-adapter:mat_proptest"]
+rss_mib = 12
+wall_secs = 10
+
+[binary."the-adapter:mat_reads"]
+rss_mib = 35
+wall_secs = 10
+
+[binary."the-adapter:mat_types"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the-adapter:mat_values"]
+rss_mib = 9
+wall_secs = 10
+
+[binary."the-adapter:probe"]
+rss_mib = 11
+wall_secs = 10
+
+[binary."the-adapter:source"]
+rss_mib = 38
+wall_secs = 10
+
+[binary."the-bench:alloc"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-bench:bench/corpus"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-bench:bench/data"]
+rss_mib = 23
+wall_secs = 10
+
+[binary."the-bench:bench/formats"]
+rss_mib = 17
+wall_secs = 10
+
+[binary."the-bench:bench/ingest"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-bench:bench/ir"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-bench:bench/store"]
+rss_mib = 18
+wall_secs = 10
+
+[binary."the-bench:bench/verdict"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-bench:bench/view"]
+rss_mib = 23
+wall_secs = 10
+
+[binary."the-bench:corpus"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-bench:lib"]
+rss_mib = 129
+wall_secs = 18
+
+[binary."the-bench:process"]
+rss_mib = 54
+wall_secs = 10
+
+[binary."the-cli:bin/the"]
+rss_mib = 36
+wall_secs = 10
+
+[binary."the-cli:commands"]
+rss_mib = 215
+wall_secs = 10
+
+[binary."the-cli:ingest"]
+rss_mib = 32
+wall_secs = 10
+
+[binary."the-cli:interrupt"]
+rss_mib = 227
+wall_secs = 24
+
+[binary."the-cli:portability"]
+rss_mib = 215
+wall_secs = 10
+
+[binary."the-cli:shipped"]
+rss_mib = 98
+wall_secs = 10
+
+[binary."the-cli:store"]
+rss_mib = 15
+wall_secs = 10
+
+[binary."the-cli:tables"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the-cli:telemetry"]
+rss_mib = 215
+wall_secs = 10
+
+[binary."the-cli:verdict"]
+rss_mib = 35
+wall_secs = 14
+
+[binary."the-data:lib"]
+rss_mib = 38
+wall_secs = 10
+
+[binary."the-data:mat_corpus"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-data:nofile"]
+rss_mib = 27
+wall_secs = 10
+
+[binary."the-data:zuco_corpus"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-data:zuco_edges"]
+rss_mib = 26
+wall_secs = 10
+
+[binary."the-data:zuco_golden"]
+rss_mib = 21
+wall_secs = 10
+
+[binary."the-data:zuco_ir"]
+rss_mib = 35
+wall_secs = 13
+
+[binary."the-data:zuco_l2"]
+rss_mib = 38
+wall_secs = 22
+
+[binary."the-ingest:engine"]
+rss_mib = 18
+wall_secs = 21
+
+[binary."the-ingest:lib"]
+rss_mib = 56
+wall_secs = 11
+
+[binary."the-ir:dataset"]
+rss_mib = 12
+wall_secs = 10
+
+[binary."the-ir:lib"]
+rss_mib = 32
+wall_secs = 10
+
+[binary."the-ir:roundtrip"]
+rss_mib = 24
+wall_secs = 10
+
+[binary."the-ir:tamper"]
+rss_mib = 21
+wall_secs = 10
+
+[binary."the-ir:writer"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-kernels:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-lens:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-nn:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-store:blob"]
+rss_mib = 41
+wall_secs = 10
+
+[binary."the-store:environment"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-store:gc"]
+rss_mib = 9
+wall_secs = 10
+
+[binary."the-store:keyed_after"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-store:lib"]
+rss_mib = 98
+wall_secs = 10
+
+[binary."the-store:lifecycle"]
+rss_mib = 9
+wall_secs = 10
+
+[binary."the-store:listing"]
+rss_mib = 11
+wall_secs = 27
+
+[binary."the-store:maintenance"]
+rss_mib = 15
+wall_secs = 26
+
+[binary."the-store:npy"]
+rss_mib = 36
+wall_secs = 10
+
+[binary."the-store:npy_rows"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-store:sources"]
+rss_mib = 17
+wall_secs = 10
+
+[binary."the-store:store"]
+rss_mib = 11
+wall_secs = 10
+
+[binary."the-store:tiers"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-store:verify_many"]
+rss_mib = 11
+wall_secs = 11
+
+[binary."the-telepath:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-testguard:bin/testguard"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-testguard:guard"]
+rss_mib = 185
+wall_secs = 10
+
+[binary."the-testguard:lib"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-train:lib"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the-verdict:frames"]
+rss_mib = 50
+wall_secs = 16
+
+[binary."the-verdict:lib"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-verdict:npz"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the-verdict:parity"]
+rss_mib = 14
+wall_secs = 10
+
+[binary."the-verdict:scoring"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the-verdict:threads"]
+rss_mib = 14
+wall_secs = 10
+
+[binary."the-view:band"]
+rss_mib = 98
+wall_secs = 57
+
+[binary."the-view:cohort"]
+rss_mib = 24
+wall_secs = 10
+
+[binary."the-view:epochs"]
+rss_mib = 48
+wall_secs = 11
+
+[binary."the-view:frames"]
+rss_mib = 111
+wall_secs = 25
+
+[binary."the-view:lib"]
+rss_mib = 63
+wall_secs = 10
+
+[binary."the-view:masks"]
+rss_mib = 65
+wall_secs = 25
+
+[binary."the-view:nan"]
+rss_mib = 21
+wall_secs = 34
+
+[binary."the-view:splits"]
+rss_mib = 59
+wall_secs = 39
+
+[binary."the:docs_citations"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the:docs_crates"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the:lib"]
+rss_mib = 11
+wall_secs = 10
+
+[binary."the:open_store"]
+rss_mib = 5
+wall_secs = 10
+
+[binary."the:pipeline_example"]
+rss_mib = 6
+wall_secs = 10
+
+[binary."the:telemetry_env"]
+rss_mib = 90
+wall_secs = 10
+
+[binary."the:telemetry_once"]
+rss_mib = 8
+wall_secs = 10
+
+[binary."the:view_examples"]
+rss_mib = 20
+wall_secs = 10
+
+[macos.binary."the-stub-gen:bin/the-stub-gen"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-verdict:frames"]
+rss_mib = 56
+wall_secs = 13
+
+[macos.binary."the-verdict:honesty"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-verdict:lib"]
+rss_mib = 9
+wall_secs = 10
+
+[macos.binary."the-verdict:npz"]
+rss_mib = 6
+wall_secs = 10
+
+[macos.binary."the-verdict:parity"]
+rss_mib = 14
+wall_secs = 10
+
+[macos.binary."the-verdict:scorecards"]
+rss_mib = 12
+wall_secs = 10
+
+[macos.binary."the-verdict:scoring"]
+rss_mib = 11
+wall_secs = 10
+
+[macos.binary."the-verdict:sharing"]
+rss_mib = 8
+wall_secs = 10
+
+[macos.binary."the-verdict:threads"]
+rss_mib = 17
+wall_secs = 12
+
+[macos.binary."the-view:accessors"]
+rss_mib = 50
+wall_secs = 10
+
+[macos.binary."the-view:cancel"]
+rss_mib = 114
+wall_secs = 22

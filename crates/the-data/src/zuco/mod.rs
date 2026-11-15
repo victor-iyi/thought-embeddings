@@ -1,21 +1,30 @@
 //! The ZuCo results-file family: what ZuCo 1.0 ([`crate::zuco1`]) and ZuCo 2.0 ([`crate::zuco2`]) share.
 //!
-//! Both corpora publish one `results<SUBJECT>_<TASK>.mat` file per subject and task on OSF, each holding the same
+//! Both corpora publish one `results<SUBJECT>_<TASK>.mat` file per subject and task on OSF. Every file holds the same
 //! `sentenceData` schema: ZuCo 1.0 as MAT v5 with `single` samples, ZuCo 2.0 as MAT v7.3 (HDF5) with `double` ones.
-//! Once a format reader has decoded a file into MAT values, everything here serves both: the L2 layout ([`layout`]),
-//! its writer ([`L2Writer`]) and reader ([`L2File`]), the placement of fixation segments in sentence buffers
-//! ([`place`]), the digest the parity check compares ([`digest()`]), the lowering into THE-IR ([`lower_file`]) and
-//! one implementation of the engine's adapter traits for any corpus of the family ([`Corpus`]).
+//! Once a format reader has decoded a file into MAT values, everything here serves both corpora:
 //!
-//! L2 is the canonical form of one results file: lossless, generic, schema-driven, and digested.
+//! - [`layout`]: the L2 layout, with its writer [`L2Writer`] and its reader [`L2File`];
+//! - [`place`]: where a fixation's EEG segment already lies in a sentence buffer;
+//! - [`digest()`]: the digest the parity check compares;
+//! - [`lower_file`]: the lowering into THE-IR;
+//! - [`check_recording`]: the check of a lowered recording against its L2;
+//! - [`Corpus`]: one implementation of the engine's adapter traits for any corpus of the family.
 //!
-//! Every value of every field is kept in its MATLAB class, storage type and dims, with its presence (`missing`,
-//! a zero-byte `[]`, or a value); NaNs are kept bit for bit. The files fall in three groups, each with its own
-//! group hash for early cutoff: `samples/` (sentence EEG, own segments no sentence buffer holds, prefix slices
-//! stored whole, eye tracking), `index/` (one row per sentence and per fixation slot; a slot's EEG is a verified
-//! view into its own, the next or the previous sentence's buffer, and `alignment` says which), and `fields/` (the
-//! whole value tree, one row per value, every non-sample value as a deduplicated block in one of two zstd frames,
-//! a small one for text and one-element values and a bulk one for the rest, and `schema.json`).
+//! # L2
+//!
+//! L2 is the canonical form of one results file: lossless, generic, schema-driven, and digested. Every value of every
+//! field keeps its MATLAB class, storage type and dims, and its presence (`missing`, a zero-byte `[]`, or a value).
+//! NaNs are kept bit for bit.
+//!
+//! The files fall in three groups. Each group has its own group hash, for early cutoff:
+//!
+//! - `samples/`: sentence EEG, own segments (which no sentence buffer holds), prefix slices stored whole, and eye
+//!   tracking.
+//! - `index/`: one row per sentence and one per fixation slot. A slot's EEG is a verified view into its own, the next
+//!   or the previous sentence's buffer; `alignment` says which.
+//! - `fields/`: the whole value tree, one row per value, and `schema.json`. Every non-sample value is a deduplicated
+//!   block in one of two zstd frames: a small one for text and one-element values, a bulk one for the rest.
 //!
 //! # Examples
 //!
@@ -23,42 +32,36 @@
 //! digested:
 //!
 //! ```
-//! use the_adapter::mat::testing::{WriteOptions, write_mat};
-//! use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
-//! use the_data::{zuco, zuco1};
-//! use the_store::Cancel;
+//! use the_data::zuco;
+//! use the_data::zuco::testing::{one_sentence, results_file};
+//! use the_data::zuco1::ZUCO1;
 //!
-//! let sentences = Value::Struct(Struct {
-//!   dims: [1, 1].into(),
-//!   fields: vec!["content".to_owned(), "rawData".to_owned()],
-//!   values: vec![
-//!     Value::Char(Char::from_text("Hello there")),
-//!     Value::Numeric(Numeric::new([105, 2], Data::F32(vec![0.5; 210]))),
-//!   ],
-//! });
-//! let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
 //! let work = tempfile::tempdir()?;
 //! let source = work.path().join("resultsZAB_NR.mat");
-//! let l2_dir = work.path().join("l2");
+//! std::fs::write(&source, results_file(&ZUCO1, &one_sentence("Hello there", 2))?)?;
 //!
-//! let (_entries, report) =
-//!   zuco1::write_l2(std::io::Cursor::new(bytes), &source, &l2_dir, &Cancel::new(), &mut |_| {})?;
+//! let report = ZUCO1.parse_file(&source, &work.path().join("l2"))?;
 //! assert_eq!((report.sentences, report.sentences_with_raw, report.samples.eeg_rows), (1, 1, 2));
 //!
-//! let l2 = zuco::L2File::open(&l2_dir)?;
-//! let nodes = l2.nodes()?;
-//! let kinds = l2.kinds()?;
-//! let texts: Vec<String> =
-//!   nodes.iter().zip(kinds).filter_map(|(row, &kind)| l2.text(row, kind).transpose()).collect::<Result<_, _>>()?;
+//! let l2 = zuco::L2File::open(work.path().join("l2"))?;
+//!
+//! let texts: Vec<String> = l2
+//!   .nodes()
+//!   .iter()
+//!   .zip(l2.kinds())
+//!   .filter_map(|(row, &kind)| l2.text(row, kind).transpose())
+//!   .collect::<Result<_, _>>()?;
+//!
 //! assert_eq!(texts, ["Hello there"]);
 //!
-//! let digest = zuco::digest(&l2, &Cancel::new())?;
+//! let digest = zuco::digest(&l2, &the_store::Cancel::new())?;
 //! assert_eq!(digest["sentenceData.content"].count, 1);
 //! assert_eq!(digest["sentenceData.rawData"].count, 1);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 pub mod adapter;
+pub mod check;
 pub mod digest;
 pub mod l2;
 pub mod layout;
@@ -66,18 +69,21 @@ pub mod lower;
 pub mod montage;
 pub mod placement;
 pub mod report;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod writer;
 
 use serde::{Deserialize, Serialize};
 
-pub use adapter::{Corpus, Producers, ReadL2, Summary};
+pub use adapter::{Bytes, Corpus, Producers, ReadL2, ReadOrder, Summary};
+pub use check::{CHECK_FILE, CHECK_KIND, CHECK_VERSION, Tally, check_recipe, check_recording, checked};
 pub use digest::{DIGEST_SPEC, EMPTY_DIMS, digest};
 pub use l2::L2File;
 pub use layout::{EtKind, LAYOUT_VERSION, SegmentKind, Source};
 pub use lower::lower_file;
 pub use placement::{Bits, Placement, place};
 pub use report::{BlockCounts, FieldCounts, FileReport, SampleCounts, SegmentCounts};
-pub use writer::L2Writer;
+pub use writer::{L2Writer, Written};
 
 /// The folder of a source folder that holds the results files (as the OSF projects and their zips lay them out).
 pub const MATLAB_FILES: &str = "Matlab files";
@@ -121,13 +127,9 @@ impl Task {
 
 /// The subject and task a results file name stands for, or `None` for any other name.
 ///
-/// A results file is named `results<SUBJECT>_<TASK>.mat`, where the subject is one or more ASCII letters or digits
-/// and the task one of [`Task::name`]'s, matched exactly (case included). Whether a corpus has that task is its own
-/// question ([`Corpus::parse_name`]).
-///
-/// # Arguments
-///
-/// * `name` - a file name, without its folder.
+/// A results file is named `results<SUBJECT>_<TASK>.mat`. The subject is one or more ASCII letters or digits. The task
+/// is one of [`Task::name`]'s, matched exactly (case included). `name` is a bare file name, without its folder.
+/// Whether a corpus has that task is its own question ([`Corpus::parse_name`]).
 ///
 /// # Examples
 ///
@@ -146,6 +148,13 @@ pub fn parse_name(name: &str) -> Option<(String, Task)> {
   let valid = !subject.is_empty() && subject.chars().all(|c| c.is_ascii_alphanumeric());
 
   valid.then(|| (subject.to_owned(), task))
+}
+
+// Rows, offsets, ids and ordinals of one file stay far below 2^31; saturating keeps a broken file from wrapping
+// silently.
+/// A row, id, count or ordinal of one file as a `u32`, saturating.
+pub(crate) fn dense(value: usize) -> u32 {
+  u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
@@ -167,14 +176,17 @@ mod tests {
     for task in Task::ALL {
       let name = format!("resultsZAB_{}.mat", task.name());
       assert_eq!(parse_name(&name), Some(("ZAB".to_owned(), task)));
+
       let json = serde_json::to_string(&task).unwrap_or_default();
       assert_eq!(json, format!("\"{}\"", task.name()), "serde uses the file-name form");
     }
+
     assert_eq!(
       parse_name("resultsZ-B_NR.mat"),
       None,
       "the subject is ASCII letters and digits only"
     );
+
     assert_eq!(parse_name("resultsZAB_.mat"), None);
   }
 }

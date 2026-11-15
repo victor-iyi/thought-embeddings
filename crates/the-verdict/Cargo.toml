@@ -7,9 +7,28 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+# The scoring core takes plain arrays, so it names no dataset: embeddings come from a model, an `.npz` or a fixture.
+# Only `Readings::from_frame` and the stored artifacts read a view.
 [dependencies]
+# A gallery's key is a digest of exactly the queries and candidates it ranks.
+blake3.workspace = true
+# Members of `np.savez_compressed` archives are raw deflate streams.
+flate2.workspace = true
+matrixmultiply.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 the-store.workspace = true
-the-data.workspace = true
+# A frame is the one place readings come from besides plain columns.
+the-view.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+# The integration tests and examples epoch the synthetic trial and reading datasets of `the_view::testing`.
+the-ir.workspace = true
+the-view = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

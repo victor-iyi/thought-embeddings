@@ -1,16 +1,24 @@
 //! # the-nn
 //!
-//! Defines the models on Burn 0.22, where a device rather than a type parameter selects the backend: the thought
-//! encoder (per-sample NaN mask, spherical-harmonic electrode basis, stride-4 temporal stem, masked rotary temporal
-//! transformer, word transformer over packed indices), the Python-equivalent arm, a native Qwen2.5-0.5B and the
-//! Telepath bridge. Parameter counts and FLOPs come from a closed form per module.
+//! The models, defined on Burn. A device selects the backend, not a type parameter.
 //!
-//! **Status:** phase 3 of the implementation plan; not built yet. This crate exists now so the workspace's
-//! dependency graph, the CLI and the Python package are wired end to end from phase 0. Its only item is
-//! [`STATUS`], which `the::CRATES` lists and `the bench` prints.
+//! - The thought encoder: a per-sample NaN mask, a spherical-harmonic electrode basis, a stride-4 temporal stem, a
+//!   masked rotary temporal transformer, and a word transformer over packed indices.
+//! - The Python-equivalent arm.
+//! - A native Qwen2.5-0.5B.
+//! - The Telepath bridge.
+//!
+//! Parameter counts and FLOPs come from a closed form per module.
+//!
+//! **Status:** not built yet; phase 3 builds it. The crate exists now so that the workspace's dependency graph, the
+//! CLI and the Python package are wired end to end from phase 0. Its only item is [`STATUS`], which `the::CRATES`
+//! lists and `the bench` prints.
+//!
+//! # Examples
 //!
 //! ```
 //! let status = the_nn::STATUS;
+//!
 //! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
 //! assert!(!status.summary.is_empty());
 //! ```

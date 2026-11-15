@@ -42,6 +42,7 @@ def shell_text(module: str, has_all: bool) -> str:
         str: The file's contents.
     """
     alias = 'the' + module.removeprefix('thought_embeddings')
+
     lines = [
         f'"""`{alias}`: the same module as `{module}` (a typing shell).',
         '',
@@ -50,6 +51,7 @@ def shell_text(module: str, has_all: bool) -> str:
         '',
         f'from {module} import *',
     ]
+
     if has_all:
         lines.append(f'from {module} import __all__ as __all__')
 
@@ -154,9 +156,11 @@ def test_every_public_module_has_its_typing_shell(name: str) -> None:
 def test_no_typing_shell_outlives_its_module() -> None:
     """Every shell file under `the` names a module that still exists, so a removed module leaves no stale shell."""
     expected = {'__init__.py', '__init__.pyi', 'py.typed'}
+
     for name in submodules():
         if name.startswith('_'):
             continue
+
         module = importlib.import_module(f'thought_embeddings.{name}')
         relative = Path(*name.split('.'))
         expected.add(str(relative / '__init__.py') if hasattr(module, '__path__') else str(relative.with_suffix('.py')))
@@ -187,7 +191,9 @@ def test_the_package_stub_reexports_everything_and_the_native_module() -> None:
 def test_the_shims_own_examples_run() -> None:
     """The `>>>` examples in `the`'s docstring hold (the docstring test walks only `thought_embeddings`)."""
     docstring = ast.get_docstring(ast.parse((ALIAS / '__init__.py').read_text()))
+
     assert docstring is not None
+
     test = doctest.DocTestParser().get_doctest(docstring, {}, 'the', str(ALIAS / '__init__.py'), 0)
 
     result = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS).run(test)

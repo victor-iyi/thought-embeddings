@@ -9,6 +9,8 @@ use the_store::StoreError;
 /// Every variant names where it happened (an artifact directory, a file, or a stand-in such as `text table` for
 /// an in-memory structure), so a message read in a log leads to the file.
 ///
+/// # Examples
+///
 /// ```
 /// use the_ir::IrError;
 ///
@@ -28,8 +30,10 @@ pub enum IrError {
     /// The operating system's error.
     source: std::io::Error,
   },
-  /// A JSON file ([`RECORDING_JSON`](crate::layout::RECORDING_JSON) or
-  /// [`DATASET_JSON`](crate::layout::DATASET_JSON)) could not be parsed or serialised.
+  /// A JSON file could not be parsed or serialised.
+  ///
+  /// The file is a recording's [`RECORDING_JSON`](crate::layout::RECORDING_JSON) or a dataset's
+  /// [`DATASET_JSON`](crate::layout::DATASET_JSON).
   #[error("JSON error at {path}: {source}")]
   Json {
     /// The file involved.
@@ -40,8 +44,9 @@ pub enum IrError {
   /// A writer was asked for something the IR cannot hold, or an artifact read back breaks an invariant.
   #[error("invalid IR at {at}: {reason}")]
   Invalid {
-    /// Where the invariant broke: the artifact or writer directory, or a stand-in such as `text table` or
-    /// `requirement` for an in-memory value.
+    /// Where the invariant broke: the artifact or writer directory.
+    ///
+    /// A value in memory has no directory, so it is named by a stand-in such as `text table` or `requirement`.
     at: PathBuf,
     /// What is wrong, in words that name the offending row, stream or value.
     reason: String,
@@ -59,7 +64,10 @@ pub enum IrError {
   /// Two different texts (or one text at two levels) hash to the same [`ContentId`](crate::ContentId).
   ///
   /// When `first` and `second` are the same text, the levels differ, and the message says so.
-  #[error("content id {id:016x} names both {first:?} and {second:?}{}", if first == second { " at two levels" } else { "" })]
+  #[error(
+    "content id {id:016x} names both {first:?} and {second:?}{}",
+    if first == second { " at two levels" } else { "" }
+  )]
   Collision {
     /// The shared id.
     id: u64,
@@ -68,15 +76,24 @@ pub enum IrError {
     /// The text that collided with it.
     second: String,
   },
+
+  /// A pin names an artifact the store no longer holds: built once, then lost.
+  ///
+  /// The artifact is gone, or was quarantined after it failed verification. A caller answers this differently from a
+  /// dataset that was never built.
+  #[error("pin {pin} names {key}, which the store no longer holds")]
+  Lost {
+    /// The pin's name.
+    pin: String,
+    /// The artifact it names.
+    key: the_store::Key,
+  },
 }
 
 impl IrError {
-  /// An [`IrError::Invalid`]: an invariant broken at `at`.
+  /// An [`IrError::Invalid`]: the invariant `reason` describes broke at `at`.
   ///
-  /// # Arguments
-  ///
-  /// * `at` - the artifact or writer directory (or a stand-in name) where the invariant broke.
-  /// * `reason` - what is wrong.
+  /// `at` is the artifact or writer directory, or a stand-in name such as `text table` for a value in memory.
   ///
   /// # Examples
   ///
@@ -93,12 +110,7 @@ impl IrError {
     }
   }
 
-  /// An [`IrError::Io`]: `source` happened while operating on `path`.
-  ///
-  /// # Arguments
-  ///
-  /// * `path` - the file or folder the operation was on.
-  /// * `source` - the operating system's error.
+  /// An [`IrError::Io`]: `source` happened while operating on the file or folder `path`.
   ///
   /// # Examples
   ///
@@ -133,6 +145,7 @@ mod tests {
       found: 2,
       expected: 3,
     };
+
     assert_eq!(
       version.to_string(),
       "art holds IR version 2, but this build reads version 3"
@@ -143,15 +156,18 @@ mod tests {
       first: "x".to_owned(),
       second: "y".to_owned(),
     };
+
     assert_eq!(
       collision.to_string(),
       "content id 00000000000000ab names both \"x\" and \"y\""
     );
+
     let levels = IrError::Collision {
       id: 0xab,
       first: "x".to_owned(),
       second: "x".to_owned(),
     };
+
     assert_eq!(
       levels.to_string(),
       "content id 00000000000000ab names both \"x\" and \"x\" at two levels"
@@ -161,6 +177,19 @@ mod tests {
       path: PathBuf::from("d.json"),
       source,
     });
+
     assert!(json.is_some_and(|error| error.to_string().starts_with("JSON error at d.json: ")));
+
+    let key = the_store::Key::from_bytes([0xab; 32]);
+
+    let lost = IrError::Lost {
+      pin: "dataset.demo".to_owned(),
+      key,
+    };
+
+    assert_eq!(
+      lost.to_string(),
+      format!("pin dataset.demo names {key}, which the store no longer holds")
+    );
   }
 }

@@ -1,4 +1,4 @@
-"""Profiles the Python `zte` pipeline: the baseline every thought-embeddings speed and memory claim is measured against.
+r"""Profiles the Python `zte` pipeline: the baseline for every thought-embeddings speed and memory claim.
 
 Two probes, each run on the machine whose numbers it reports:
 
@@ -12,7 +12,7 @@ Two probes, each run on the machine whose numbers it reports:
 
 Run it inside the Python `zte` environment, so the measured code is the code that produced the published results:
 
-    uv run --project ../zte python tools/baseline/profile_python.py --probe all \\
+    uv run --project ../zte python tools/baseline/profile_python.py --probe all \
         --mat ../zte/res/data/zuco_extracted/<...>/resultsZAB_SR.mat --out res/baseline/python_m5.json
 
 The Python repository is found from `--zte-root`, else `$THE_ZTE_ROOT`, else a `zte` directory beside this
@@ -181,12 +181,14 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--probe', choices=get_args(Probe.__value__), default='all', help='Which probe to run.')
+
     parser.add_argument(
         '--zte-root',
         type=Path,
         default=None,
         help=f'The Python zte repository (default: ${ZTE_ROOT_ENV}, else zte beside this repository).',
     )
+
     parser.add_argument('--config', type=Path, default=None, help='Experiment YAML (default: the flagship).')
     parser.add_argument('--mat', type=Path, default=None, help='One results*.mat file for the ingest probe.')
     parser.add_argument('--lengths', type=Path, default=None, help='A *_words.csv giving real sentence lengths.')
@@ -195,14 +197,19 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--steps', type=int, default=10, help='Timed training steps.')
     parser.add_argument('--warmup', type=int, default=3, help='Untimed steps before timing.')
     parser.add_argument('--seed', type=int, default=42, help='Seed for the batch shape and contents.')
+
     parser.add_argument(
         '--out',
         type=Path,
         default=None,
-        help='Write the JSON report here (default: res/baseline/python-<probe>-<system>-<arch>.json in this workspace).',
+        help=(
+            'Write the JSON report here (default: res/baseline/python-<probe>-<system>-<arch>.json in this workspace).'
+        ),
     )
+
     args = parser.parse_args(argv)
     args.zte_root = (args.zte_root or default_zte_root()).expanduser()
+
     # Only the frontend probe reads the repository; the ingest probe needs just `--mat`.
     if args.probe != 'ingest' and not args.zte_root.is_dir():
         parser.error(f'no Python zte repository at {args.zte_root}: pass --zte-root or set {ZTE_ROOT_ENV}')
@@ -221,6 +228,7 @@ def peak_rss_mib() -> float:
         True
     """
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
     return peak / (1 << 20) if sys.platform == 'darwin' else peak / 1024
 
 
@@ -279,10 +287,13 @@ def probe_ingest(mat: Path) -> ProbeIngest:
 
     bands = ('t1', 't2', 'a1', 'a2', 'b1', 'b2', 'g1', 'g2')
     rss_before = peak_rss_mib()
+
     started = time.perf_counter()
     extract = mat_loader.extract_file(mat, measures=('TRT',), bands=bands, load_raw=True, raw_window=350)
     seconds = time.perf_counter() - started
+
     size_mib = mat.stat().st_size / (1 << 20)
+
     return {
         'file': mat.name,
         'size_mib': round(size_mib, 2),
@@ -333,29 +344,37 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
     def step() -> None:
         """Runs one training step: forward under autocast, backward, optimiser update."""
         optimiser.zero_grad(set_to_none=True)
+
         with torch.autocast(spec.device.type, dtype=spec.autocast_dtype, enabled=spec.use_amp):
             out = model(inputs)
+
         out.float().pow(2).mean().backward()
         optimiser.step()
         synchronise()
 
     if spec.kind == 'cuda':
         torch.cuda.reset_peak_memory_stats()
+
     mps_peak = 0
     times: list[float] = []
+
     for index in range(args.warmup + args.steps):
         started = time.perf_counter()
         step()
+
         if index >= args.warmup:
             times.append(time.perf_counter() - started)
+
         if spec.kind == 'mps':
             mps_peak = max(mps_peak, torch.mps.driver_allocated_memory())
 
     peak_device_mib = None
+
     if spec.kind == 'cuda':
         peak_device_mib = torch.cuda.max_memory_allocated() / (1 << 20)
     elif spec.kind == 'mps':
         peak_device_mib = mps_peak / (1 << 20)
+
     return {
         'device': spec.name,
         'device_kind': spec.kind,
@@ -384,6 +403,7 @@ def main(argv: list[str] | None = None) -> None:
     """
     args = parse_arguments(argv)
     zte_root: Path = args.zte_root
+
     report: dict[str, object] = {
         'machine': {
             'platform': platform.platform(),
@@ -395,6 +415,7 @@ def main(argv: list[str] | None = None) -> None:
     }
 
     probe: Probe = args.probe
+
     if probe in ('ingest', 'all'):
         if args.mat is None:
             report['ingest'] = {'skipped': 'pass --mat <results*.mat> to time the loader'}
@@ -403,16 +424,19 @@ def main(argv: list[str] | None = None) -> None:
 
     if probe in ('frontend', 'all'):
         words_csv = args.lengths or zte_root / ZAB_SR_WORDS
+
         if words_csv.is_file():
             lengths, source = real_lengths(words_csv), str(words_csv)
         else:
             shortest, longest = SYNTHETIC_WORDS
             lengths, source = synthetic_lengths(400, args.seed), f'synthetic: uniform {shortest}-{longest} words'
+
         config_path = args.config or zte_root / FLAGSHIP_CONFIG
         report['frontend'] = probe_frontend(args, config_path, lengths) | {'lengths_from': source}
 
     text = json.dumps(report, indent=2)
     print(text)
+
     out: Path = args.out or default_out(probe)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + '\n', encoding='utf-8')

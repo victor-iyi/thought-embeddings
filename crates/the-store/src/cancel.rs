@@ -3,7 +3,8 @@
 //! A [`Cancel`] is a shared flag: one side (a Ctrl-C handler, a CLI, a Python binding) calls [`Cancel::cancel`], and
 //! the producer polls [`Cancel::check`] between units of work. Returning the error `check` gives makes
 //! [`Store::get_or_create`](crate::Store::get_or_create) return [`StoreError::Cancelled`] itself, with nothing
-//! published.
+//! published. The store's own long operations take one too: [`Store::verify_many`](crate::Store::verify_many) and
+//! [`Store::gc_cancellable`](crate::Store::gc_cancellable) check it before each artifact.
 //!
 //! ```
 //! use the_store::{Cancel, Determinism, Producer, Recipe, Store, StoreError};
@@ -105,7 +106,9 @@ mod tests {
   fn every_clone_sees_a_cancel() {
     let cancel = Cancel::new();
     let clone = cancel.clone();
+
     assert!(clone.check().is_ok());
+
     cancel.cancel();
     assert!(clone.is_cancelled());
     assert!(matches!(clone.check(), Err(StoreError::Cancelled)));
@@ -115,10 +118,13 @@ mod tests {
   fn a_cancel_from_another_thread_is_seen_and_stays_set() {
     let cancel = Cancel::new();
     let remote = cancel.clone();
+
     std::thread::scope(|scope| {
       scope.spawn(|| remote.cancel());
     });
+
     assert!(cancel.is_cancelled());
+
     cancel.cancel();
     assert!(cancel.is_cancelled(), "a second cancel does not toggle it back");
   }
@@ -128,6 +134,7 @@ mod tests {
     let one = Cancel::new();
     let other = Cancel::default();
     one.cancel();
+
     assert!(!other.is_cancelled());
   }
 }

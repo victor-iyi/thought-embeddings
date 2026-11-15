@@ -1,5 +1,6 @@
-//! Proptest strategies for MAT values, shared by the reader's property tests and those of any adapter's native parse
-//! (`the-data` includes this file by path, so proptest stays a dev-dependency, outside every producer's closure).
+//! Proptest strategies for MAT values, shared by the reader's property tests and those of any adapter's native parse.
+//!
+//! `the-data` includes this file by path, so proptest stays a dev-dependency, outside every producer's closure.
 
 #![allow(dead_code, reason = "each test binary uses a different subset")]
 #![allow(
@@ -11,7 +12,7 @@ use proptest::prelude::*;
 use proptest::sample::subsequence;
 use the_adapter::mat::{Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
 
-// (class, storage) pairs where every storage value is exactly representable in the class.
+/// (class, storage) pairs where every storage value is exactly representable in the class.
 const EXACT_PAIRS: &[(NumericClass, DataType)] = &[
   (NumericClass::Double, DataType::Double),
   (NumericClass::Double, DataType::Single),
@@ -34,19 +35,23 @@ const EXACT_PAIRS: &[(NumericClass, DataType)] = &[
   (NumericClass::UInt64, DataType::UInt64),
 ];
 
+/// Any `double` but a signalling NaN.
 fn floats64() -> impl Strategy<Value = f64> {
   use proptest::num::f64 as f;
   // Signalling NaNs are excluded: hardware may quiet them when widening, and MATLAB never writes them.
   f::POSITIVE | f::NEGATIVE | f::NORMAL | f::SUBNORMAL | f::ZERO | f::INFINITE | f::QUIET_NAN
 }
 
+/// Any `single` but a signalling NaN.
 fn floats32() -> impl Strategy<Value = f32> {
   use proptest::num::f32 as f;
   f::POSITIVE | f::NEGATIVE | f::NORMAL | f::SUBNORMAL | f::ZERO | f::INFINITE | f::QUIET_NAN
 }
 
+/// `n` values of any kind in storage type `storage`.
 fn storage_data(storage: DataType, n: usize) -> BoxedStrategy<Data> {
   use proptest::collection::vec;
+
   match storage {
     DataType::Double => vec(floats64(), n).prop_map(Data::F64).boxed(),
     DataType::Single => vec(floats32(), n).prop_map(Data::F32).boxed(),
@@ -62,14 +67,17 @@ fn storage_data(storage: DataType, n: usize) -> BoxedStrategy<Data> {
   }
 }
 
+/// Two or three dimensions of 0 to 3 each, so empty arrays and ones with a third dimension both occur.
 fn dims() -> impl Strategy<Value = Dims> {
   prop::collection::vec(0_u32..4, 2..=3).prop_map(|d| Dims::new(&d))
 }
 
+/// One part (real or imaginary) of `n` values of `class` stored as `storage`, an exact pair.
 fn part(class: NumericClass, storage: DataType, n: usize) -> impl Strategy<Value = (DataType, Data)> {
   storage_data(storage, n).prop_map(move |data| (storage, data.into_class(class).expect("an exact pair")))
 }
 
+/// Any numeric array: real or complex, each part in a storage type that is exact for its class.
 fn numeric() -> impl Strategy<Value = Value> {
   (
     dims(),
@@ -79,17 +87,20 @@ fn numeric() -> impl Strategy<Value = Value> {
   )
     .prop_flat_map(|(dims, (class, storage), (_, imag_storage), complex)| {
       let n = dims.numel();
+
       // The imaginary part may use another storage type, as long as it is exact for the same class.
       let imag_storage = if EXACT_PAIRS.contains(&(class, imag_storage)) {
         imag_storage
       } else {
         storage
       };
+
       let imag = if complex {
         part(class, imag_storage, n).prop_map(Some).boxed()
       } else {
         Just(None).boxed()
       };
+
       (part(class, storage, n), imag).prop_map(move |((storage, real), imag)| {
         Value::Numeric(Numeric {
           dims: dims.clone(),
@@ -101,6 +112,7 @@ fn numeric() -> impl Strategy<Value = Value> {
     })
 }
 
+/// A logical row of up to 5 values, stored as bytes or as doubles.
 fn logical() -> impl Strategy<Value = Value> {
   (
     prop::collection::vec(any::<bool>(), 0..6),
@@ -115,6 +127,7 @@ fn logical() -> impl Strategy<Value = Value> {
     })
 }
 
+/// A char row in any of the storage types text is written in.
 fn char_value() -> impl Strategy<Value = Value> {
   let storages = vec![
     DataType::Utf8,
@@ -124,6 +137,7 @@ fn char_value() -> impl Strategy<Value = Value> {
     DataType::UInt8,
     DataType::Int8,
   ];
+
   (
     prop::sample::select(storages),
     prop::collection::vec(any::<char>(), 0..8),
@@ -142,6 +156,7 @@ fn char_value() -> impl Strategy<Value = Value> {
           .map(|&c| u16::try_from(u32::from(c) & 0xFFFF).unwrap())
           .collect(),
       };
+
       Value::Char(Char {
         dims: Dims::row(u32::try_from(units.len()).unwrap()),
         storage,
@@ -159,6 +174,7 @@ pub fn leaf() -> impl Strategy<Value = Value> {
 pub fn value() -> impl Strategy<Value = Value> {
   leaf().prop_recursive(4, 48, 4, |inner| {
     let names = vec!["a", "bb", "data", "label", "content", "x1"];
+
     prop_oneof![
       (prop::collection::vec(inner.clone(), 0..4), any::<bool>()).prop_map(|(items, column)| {
         let n = u32::try_from(items.len()).unwrap();

@@ -1,0 +1,336 @@
+//! [`Readings`]: the universe a gallery draws its queries and candidates from, one row per reading or trial.
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::VerdictError;
+use crate::stats::median;
+
+/// The columns a [`Readings`] is built from, one entry per reading (a sentence read, a trial imagined).
+///
+/// `stimulus` is the content id of what was read or imagined (a text, a class label); 0 means none, and such a
+/// reading can never be a query or a positive. `length` is the word count, 0 when unknown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReadingColumns {
+  /// The subject names; `subject` holds rows of this table.
+  pub subjects: Vec<String>,
+  /// The task names; `task` holds rows of this table.
+  pub tasks: Vec<String>,
+  /// Each reading's subject, a row of `subjects`.
+  pub subject: Vec<u32>,
+  /// Each reading's task, a row of `tasks`.
+  pub task: Vec<u32>,
+  /// Each reading's stimulus content id; 0 for none.
+  pub stimulus: Vec<u64>,
+  /// Each reading's word count; 0 for unknown.
+  pub length: Vec<u32>,
+  /// Each reading's recording, when the source names one.
+  pub recording: Option<Vec<u32>>,
+}
+
+/// Readings in columns, validated once: every column has one entry per reading and every index names a row of its
+/// table.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::{ReadingColumns, Readings};
+///
+/// let readings = Readings::new(ReadingColumns {
+///   subjects: vec!["A".into(), "B".into()],
+///   tasks: vec!["read".into()],
+///   subject: vec![0, 0, 1, 1],
+///   task: vec![0; 4],
+///   stimulus: vec![11, 12, 11, 12],
+///   length: vec![5, 7, 5, 0],
+///   recording: None,
+/// })?;
+///
+/// assert_eq!(readings.len(), 4);
+/// assert_eq!(readings.subject_name(2), "B");
+/// assert_eq!(readings.length(3), None, "0 means the word count is unknown");
+/// # Ok::<(), the_verdict::VerdictError>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "ReadingColumns", into = "ReadingColumns")]
+pub struct Readings {
+  /// The validated columns.
+  columns: ReadingColumns,
+}
+
+impl TryFrom<ReadingColumns> for Readings {
+  type Error = VerdictError;
+
+  fn try_from(columns: ReadingColumns) -> Result<Self, Self::Error> {
+    Self::new(columns)
+  }
+}
+
+impl From<Readings> for ReadingColumns {
+  fn from(readings: Readings) -> Self {
+    readings.columns
+  }
+}
+
+impl Readings {
+  /// Validates the columns and wraps them.
+  ///
+  /// # Errors
+  ///
+  /// [`VerdictError::Readings`] when a column's length differs from `subject`'s, an index is past its name table,
+  /// a name repeats, or there are more than `u32::MAX` readings.
+  pub fn new(columns: ReadingColumns) -> Result<Self, VerdictError> {
+    let n = columns.subject.len();
+    let lengths = [
+      ("task", columns.task.len()),
+      ("stimulus", columns.stimulus.len()),
+      ("length", columns.length.len()),
+      ("recording", columns.recording.as_ref().map_or(n, Vec::len)),
+    ];
+
+    if let Some((name, len)) = lengths.iter().find(|(_, len)| *len != n) {
+      return Err(VerdictError::Readings(format!(
+        "column `{name}` has {len} entries, `subject` has {n}"
+      )));
+    }
+
+    if u32::try_from(n).is_err() {
+      return Err(VerdictError::Readings(format!(
+        "{n} readings is more than a u32 row can name"
+      )));
+    }
+
+    check_names("subjects", &columns.subjects)?;
+    check_names("tasks", &columns.tasks)?;
+    check_indexes("subject", &columns.subject, columns.subjects.len())?;
+    check_indexes("task", &columns.task, columns.tasks.len())?;
+
+    Ok(Self { columns })
+  }
+
+  /// The number of readings.
+  #[must_use]
+  pub fn len(&self) -> usize {
+    self.columns.subject.len()
+  }
+
+  /// Whether there are no readings.
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.columns.subject.is_empty()
+  }
+
+  /// The subject names.
+  #[must_use]
+  pub fn subjects(&self) -> &[String] {
+    &self.columns.subjects
+  }
+
+  /// The task names.
+  #[must_use]
+  pub fn tasks(&self) -> &[String] {
+    &self.columns.tasks
+  }
+
+  /// The columns, read-only.
+  #[must_use]
+  pub fn columns(&self) -> &ReadingColumns {
+    &self.columns
+  }
+
+  /// The subject (a row of [`Readings::subjects`]) of reading `row`.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn subject(&self, row: usize) -> u32 {
+    self.columns.subject[row]
+  }
+
+  /// The subject name of reading `row`.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn subject_name(&self, row: usize) -> &str {
+    &self.columns.subjects[self.columns.subject[row] as usize]
+  }
+
+  /// The task (a row of [`Readings::tasks`]) of reading `row`.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn task(&self, row: usize) -> u32 {
+    self.columns.task[row]
+  }
+
+  /// The stimulus content id of reading `row`, 0 for none.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn stimulus(&self, row: usize) -> u64 {
+    self.columns.stimulus[row]
+  }
+
+  /// The word count of reading `row`, or `None` when it is unknown.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn length(&self, row: usize) -> Option<u32> {
+    Some(self.columns.length[row]).filter(|&len| len > 0)
+  }
+
+  /// The recording of reading `row`, when the source names one.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn recording(&self, row: usize) -> Option<u32> {
+    self.columns.recording.as_ref().map(|recording| recording[row])
+  }
+
+  /// The row of `name` in [`Readings::subjects`].
+  #[must_use]
+  pub fn subject_index(&self, name: &str) -> Option<u32> {
+    let row = self.columns.subjects.iter().position(|subject| subject == name)?;
+
+    u32::try_from(row).ok()
+  }
+
+  /// Every reading of `subject`, in row order.
+  #[must_use]
+  pub fn rows_of(&self, subject: u32) -> Vec<usize> {
+    (0..self.len())
+      .filter(|&row| self.columns.subject[row] == subject)
+      .collect()
+  }
+
+  /// Every reading not of `subject`, in row order.
+  #[must_use]
+  pub fn rows_except(&self, subject: u32) -> Vec<usize> {
+    (0..self.len())
+      .filter(|&row| self.columns.subject[row] != subject)
+      .collect()
+  }
+
+  /// Every reading, in row order.
+  #[must_use]
+  pub fn all_rows(&self) -> Vec<usize> {
+    (0..self.len()).collect()
+  }
+
+  /// The median word count of each stimulus over its readings of known length.
+  ///
+  /// The median is numpy's (the mean of the two middle values for an even count), so two readings of one text
+  /// segmented differently agree on one length.
+  #[must_use]
+  pub fn stimulus_lengths(&self) -> BTreeMap<u64, f64> {
+    let mut counts: BTreeMap<u64, Vec<f64>> = BTreeMap::new();
+
+    for row in 0..self.len() {
+      let stimulus = self.columns.stimulus[row];
+
+      if let Some(length) = self.length(row).filter(|_| stimulus != 0) {
+        counts.entry(stimulus).or_default().push(f64::from(length));
+      }
+    }
+
+    counts
+      .into_iter()
+      .map(|(stimulus, mut lengths)| (stimulus, median(&mut lengths)))
+      .collect()
+  }
+}
+
+/// Refuses a name table with a repeated entry.
+fn check_names(table: &str, names: &[String]) -> Result<(), VerdictError> {
+  let mut seen = HashSet::with_capacity(names.len());
+
+  match names.iter().find(|name| !seen.insert(name.as_str())) {
+    Some(name) => Err(VerdictError::Readings(format!("`{table}` names `{name}` twice"))),
+    None => Ok(()),
+  }
+}
+
+/// Refuses an index column with an entry past its name table.
+fn check_indexes(column: &str, indexes: &[u32], names: usize) -> Result<(), VerdictError> {
+  match indexes.iter().position(|&index| index as usize >= names) {
+    Some(row) => Err(VerdictError::Readings(format!(
+      "`{column}` of reading {row} is {}, but there are {names} names",
+      indexes[row]
+    ))),
+    None => Ok(()),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Two subjects reading two texts, the last reading of unknown length.
+  fn columns() -> ReadingColumns {
+    ReadingColumns {
+      subjects: vec!["A".into(), "B".into()],
+      tasks: vec!["t".into()],
+      subject: vec![0, 0, 1, 1],
+      task: vec![0; 4],
+      stimulus: vec![1, 2, 1, 2],
+      length: vec![4, 6, 5, 0],
+      recording: None,
+    }
+  }
+
+  #[test]
+  fn columns_of_different_lengths_are_refused() {
+    let mut bad = columns();
+    bad.stimulus.pop();
+
+    assert!(matches!(Readings::new(bad), Err(VerdictError::Readings(_))));
+  }
+
+  #[test]
+  fn an_index_past_its_table_is_refused() {
+    let mut bad = columns();
+    bad.subject[3] = 2;
+
+    assert!(matches!(Readings::new(bad), Err(VerdictError::Readings(_))));
+  }
+
+  #[test]
+  fn a_repeated_subject_name_is_refused() {
+    let mut bad = columns();
+    bad.subjects[1] = "A".into();
+
+    assert!(matches!(Readings::new(bad), Err(VerdictError::Readings(_))));
+  }
+
+  #[test]
+  fn stimulus_lengths_are_medians_over_known_lengths() -> Result<(), VerdictError> {
+    let readings = Readings::new(columns())?;
+    let lengths = readings.stimulus_lengths();
+
+    assert_eq!(lengths.get(&1), Some(&4.5), "the median of 4 and 5");
+    assert_eq!(lengths.get(&2), Some(&6.0), "the unknown length is left out");
+
+    Ok(())
+  }
+
+  #[test]
+  fn deserialising_validates_like_new() {
+    let mut bad = columns();
+    bad.task[0] = 9;
+    let json = serde_json::to_string(&bad).unwrap_or_default();
+
+    assert!(serde_json::from_str::<Readings>(&json).is_err());
+  }
+}

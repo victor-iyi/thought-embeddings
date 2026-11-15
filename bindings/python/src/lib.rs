@@ -3,20 +3,25 @@
 //! The native module has one submodule per area, each re-exported by the matching Python subpackage (the names below
 //! are the Python ones; this crate exports nothing to Rust):
 //!
-//! - `store`: the content-addressed store (`Store`, `StoreError`, `StoreStatus`), also importable from
+//! - `store`: the content-addressed store (`Store`, `Artifact`, `StoreError`, `StoreStatus`), also importable from
 //!   `thought_embeddings` itself.
 //! - `ingest`: the dataset-agnostic engine (`build`, `fetch`, `verify`, `source_index`, `probe`,
 //!   `require_verified`) and the ids of the implemented datasets.
-//! - `ir`: THE-IR records (`open_recording`, `open_dataset`, `dataset_index`), content ids and the layout constants
-//!   the NumPy readers index by.
+//! - `ir`: THE-IR records (`open_recording`, `open_dataset`, `dataset_index`), content ids, the requirement check
+//!   (`unmet`) and the layout constants the NumPy readers index by.
+//! - `view`: views over THE-IR for any dataset (`View`, `Epochs`, `Nan`, `Masks`, `Splits`, `Frame`, `Fitted`,
+//!   `Batch`), every table a read-only NumPy array without a copy, and `synthetic` datasets to try them on.
+//! - `verdict`: embeddings scored on a gallery (`Embeddings`, `Readings`, `score`, `loso`, `floors`), every metric a
+//!   `Metric` that carries its interval, chance level, basis and floors, and the statistics beneath (`bootstrap`,
+//!   `binomial_tail`).
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
 //! The root holds `crates`, `init_logging`, `__version__` and the private `_dotenv_values`.
 //!
 //! Every function is a thin wrapper over a library crate, so the Python API and the `the` command line never diverge.
 //! Calls that touch the disk release the interpreter (`Python::detach`), so other Python threads keep running, and the
-//! module declares itself safe for free-threaded Python (`gil_used = false`). Long ingest jobs run on a worker thread
-//! and stop cleanly on Ctrl-C.
+//! module declares itself safe for free-threaded Python (`gil_used = false`). Long jobs (the engine calls and the
+//! index lookups) run on a worker thread and stop cleanly on Ctrl-C.
 //!
 //! The crate is a `cdylib`, so rustdoc runs no doctests here; the examples are Python, and the package's pytest suite
 //! runs the same calls:
@@ -35,17 +40,30 @@
 //! Python docstrings, in Google style; `tools/stub-gen` copies them into the `.pyi` stubs and adds each argument's
 //! type. Private helpers use rustdoc.
 
-// PyO3's attribute macros expand to `unsafe` FFI glue inside this crate.
-#![allow(unsafe_code)]
+#![allow(
+  unsafe_code,
+  reason = "PyO3's attribute macros expand to unsafe FFI glue inside this crate"
+)]
 // Doc comments here are Python docstrings in Google style (`Raises:` / `StoreError: ...`), read by Python tools, not
 // rustdoc; backticking every Python name, or every `record['files']` in an example, would break that format.
-#![allow(clippy::doc_markdown, clippy::doc_link_with_quotes)]
+#![allow(
+  clippy::doc_markdown,
+  clippy::doc_link_with_quotes,
+  reason = "the doc comments here are Python docstrings in Google style, read by Python tools"
+)]
 
+mod arrays;
+mod cancel;
 mod convert;
+mod error;
 mod ingest;
 mod ir;
 mod logging;
 mod store;
+mod verdict;
+mod view;
+
+use std::path::PathBuf;
 
 use pyo3::prelude::*;
 use the::CRATES;
@@ -160,6 +178,27 @@ pub(crate) fn anchor_workspace() {
   the::store::anchor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
 }
 
+/// `given`, or else the default path, searched for from the workspace this package was built in.
+///
+/// `default` names the fallback: the store's root, a dataset's source folder or its reference digests. It runs only
+/// when no path was given.
+///
+/// # Errors
+///
+/// `default`'s error when no path was given and there is no default to name.
+pub(crate) fn or_default<E>(
+  given: Option<PathBuf>,
+  default: impl FnOnce() -> Result<PathBuf, E>,
+) -> Result<PathBuf, E> {
+  if let Some(path) = given {
+    return Ok(path);
+  }
+
+  anchor_workspace();
+
+  default()
+}
+
 /// thought_embeddings: thought embeddings from brain recordings, built natively in Rust.
 // The Cargo lib is `_native`, the module's Python name inside the `thought_embeddings` package, so it cannot clash
 // with the `thought_embeddings` facade crate it depends on. Declarative, so every export is recorded in the library for
@@ -182,7 +221,7 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod store {
     #[pymodule_export]
-    use crate::store::{PyStore, StoreError, StoreStatus};
+    use crate::store::{PyArtifact, PyStore, StoreError, StoreStatus};
   }
 
   /// The ingest engine, for any implemented dataset: fetch, build once, verify, and the source index.
@@ -199,11 +238,74 @@ mod _native {
   #[pymodule_export]
   use super::zuco::zuco;
 
+  /// Views over THE-IR for any dataset: epochs, NaN runs, masks, splits, frames, fitted transforms and packed batches.
+  #[pymodule(gil_used = false)]
+  mod view {
+    #[pymodule_export]
+    use crate::view::{
+      Exported, PyBandPower, PyBatch, PyEpochs, PyFitted, PyFrame, PyMasks, PyNan, PySplits, PyView, ViewError,
+      synthetic,
+    };
+    use the::view::{epoch, nan, part_run, run, segment, unit, unit_column, unit_row};
+
+    /// Column names of `Epochs.table`.
+    #[pymodule_export]
+    const EPOCH_COLUMNS: [&str; epoch::WIDTH] = epoch::NAMES;
+    /// Column names of `Epochs.segments`.
+    #[pymodule_export]
+    const SEGMENT_COLUMNS: [&str; segment::WIDTH] = segment::NAMES;
+    /// Column names of `Nan.runs`.
+    #[pymodule_export]
+    const RUN_COLUMNS: [&str; part_run::WIDTH] = part_run::NAMES;
+    /// Column names of `Masks.units`.
+    #[pymodule_export]
+    const MASK_UNIT_COLUMNS: [&str; unit::WIDTH] = unit::NAMES;
+    /// Column names of `Masks.nan`.
+    #[pymodule_export]
+    const MASK_NAN_COLUMNS: [&str; nan::WIDTH] = nan::NAMES;
+    /// Column names of `Masks.runs`.
+    #[pymodule_export]
+    const MASK_RUN_COLUMNS: [&str; run::WIDTH] = run::NAMES;
+    /// Column names of `Splits.unit_rows`.
+    #[pymodule_export]
+    const UNIT_ROW_COLUMNS: [&str; unit_row::WIDTH] = unit_row::NAMES;
+    /// Column names of `Splits.unit_columns`.
+    #[pymodule_export]
+    const UNIT_COLUMNS: [&str; unit_column::WIDTH] = unit_column::NAMES;
+    /// The roles, by code: what `Batch.roles` holds an index of.
+    #[pymodule_export]
+    const ROLES: [&str; 4] = ["train", "validation", "test", "calibration"];
+    /// Marks an absent subject, unit, stimulus or recording in a batch.
+    #[pymodule_export]
+    const UNSET: u32 = the::view::UNSET;
+    /// Marks an epoch with no role in `Batch.roles`.
+    #[pymodule_export]
+    const NO_ROLE: u8 = the::view::NO_ROLE;
+  }
+
+  /// Embeddings scored on a gallery, every metric carrying its interval, chance, basis and brain-free floors.
+  #[pymodule(gil_used = false)]
+  mod verdict {
+    #[pymodule_export]
+    use crate::verdict::{
+      PyBasis, PyEmbeddings, PyFloorOutcome, PyInterval, PyLoso, PyLosoSummary, PyMetric, PyQueries, PyReadings,
+      PyScorecard, PySpread, PySummary, VerdictError, binomial_tail, binomial_tail_python, bootstrap,
+      chance_rank_percentile, floors, loso, paired_bootstrap, score,
+    };
+
+    /// The galleries `score` takes: `cross-reader`, `cross-reader-band`, `text`, `text-band`.
+    #[pymodule_export]
+    const GALLERIES: [&str; 4] = crate::verdict::GALLERY_NAMES;
+    /// The metrics a scorecard holds, in order.
+    #[pymodule_export]
+    const METRICS: [&str; 5] = ["top-1", "top-5", "top-10", "mrr", "rank_percentile"];
+  }
+
   /// THE-IR: every dataset, whatever its format, lowered into the same streams, events, extents, features and texts.
   #[pymodule(gil_used = false)]
   mod ir {
     #[pymodule_export]
-    use crate::ir::{IrError, content_id, dataset_index, normalize, open_dataset, open_recording};
+    use crate::ir::{IrError, content_id, dataset_index, normalize, open_dataset, open_recording, unmet};
     use the::ir::layout::{self, event, event_text, extent, span, unit};
     use the::ir::{Capability, EventKind, Level, Role, Timing};
 
@@ -216,19 +318,19 @@ mod _native {
     /// A dataset's index.
     #[pymodule_export]
     const DATASET_JSON: &str = layout::DATASET_JSON;
-    /// Event rows, `(events, 4)` int64, columns `EVENT_COLUMNS`.
+    /// Event rows, `(events, len(EVENT_COLUMNS))` int64, columns `EVENT_COLUMNS`.
     #[pymodule_export]
     const EVENTS_PATH: &str = layout::EVENTS;
-    /// The texts each event names, `(events, 2)` uint64, columns `EVENT_TEXT_COLUMNS`.
+    /// The texts each event names, `(events, len(EVENT_TEXT_COLUMNS))` uint64, columns `EVENT_TEXT_COLUMNS`.
     #[pymodule_export]
     const EVENT_TEXTS_PATH: &str = layout::EVENT_TEXTS;
-    /// Where events lie in the streams, `(extents, 5)` int64, columns `EXTENT_COLUMNS`.
+    /// Where events lie in the streams, `(extents, len(EXTENT_COLUMNS))` int64, columns `EXTENT_COLUMNS`.
     #[pymodule_export]
     const EXTENTS_PATH: &str = layout::EXTENTS;
     /// Per-event feature values, `(events, features)` float32, NaN where absent.
     #[pymodule_export]
     const FEATURES_PATH: &str = layout::FEATURES;
-    /// Text units, `(units, 4)` uint64, columns `UNIT_COLUMNS`.
+    /// Text units, `(units, len(UNIT_COLUMNS))` uint64, columns `UNIT_COLUMNS`.
     #[pymodule_export]
     const TEXT_UNITS_PATH: &str = layout::TEXT_UNITS;
     /// UTF-8 bytes of every text unit, `(bytes,)` uint8.
@@ -268,6 +370,9 @@ mod _native {
     /// Event roles among concurrent stimuli, by code: `sole`, `attended`, `unattended`, `mixture`, `distractor`.
     #[pymodule_export]
     const ROLES: [&str; Role::ALL.len()] = names!(Role);
+    /// What a stream carries, as a recording's `kind` names it: `neural`, `gaze`, `audio`, `auxiliary`.
+    #[pymodule_export]
+    const STREAM_KINDS: [&str; the::ir::StreamKind::ALL.len()] = names!(the::ir::StreamKind);
     /// Every capability a dataset can have, by its dotted name.
     #[pymodule_export]
     const CAPABILITIES: [&str; Capability::ALL.len()] = names!(Capability);

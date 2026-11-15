@@ -1,24 +1,23 @@
-//! Prints the tree of a MAT v5 file: each variable's class, dims and storage, struct fields, cell sizes, and what
-//! sits under them, read with the streaming reader.
+//! Prints the tree of a MAT v5 file: each variable's class, dims and storage, its struct fields and cells.
 //!
-//! A top-level struct array is streamed with [`StructArrayReader::next_element`]: one element is in memory at a time,
-//! so even a 1 GB results file prints with bounded memory. The tree shows one element (the first, or `--element N`);
-//! every element is still read, and the line under the variable says how many there were and how many bytes they
-//! inflated to. Nested struct arrays and cells show their first element (or first non-empty item), down to `--depth`.
+//! It teaches the streaming reader. A top-level struct array is read one element at a time with
+//! [`StructArrayReader::next_element`], so even a 1 GB results file prints in bounded memory. The tree shows one
+//! element (the first, or `--element N`). Every element is still read, and the last line says how many there were.
 //!
 //! ```sh
-//! # A small synthetic file, written to a temp dir under the workspace's res/tmp:
+//! # A small synthetic file, built in memory:
 //! cargo run -p the-adapter --example mat_tree
-//! # Any MAT v5 file, such as a ZuCo 1.0 results file (release: a real file inflates hundreds of MB):
+//! # Any MAT v5 file, such as a ZuCo 1.0 results file (use release: a real file inflates hundreds of MB):
 //! cargo run --release -p the-adapter --example mat_tree -- "res/data/zuco1/Matlab files/resultsZAB_TSR.mat"
-//! # The second sentence, two levels deep:
+//! # The second element, two levels deep:
 //! cargo run --release -p the-adapter --example mat_tree -- <file.mat> --element 2 --depth 2
 //! ```
 //!
-//! It prints one line per node: `name  class dims  [storage]` with a preview of short text and the first numbers.
+//! Each line reads `name  class dims  [storage]`, with a preview of short text and the first numbers.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, Cursor, Seek};
+use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use the_adapter::mat::testing::{WriteOptions, write_mat};
@@ -48,71 +47,32 @@ struct Arguments {
 
 fn main() -> anyhow::Result<()> {
   let arguments = parse_arguments()?;
-  let Some(path) = arguments.path.clone() else {
-    let scratch = the_store::workspace_res()?
-      .context("run inside the thought-embeddings workspace, whose res/tmp holds the synthetic file")?
-      .join("tmp");
-    std::fs::create_dir_all(&scratch)?;
-    let dir = tempfile::tempdir_in(&scratch)?;
-    let path = dir.path().join("synthetic.mat");
-    std::fs::write(&path, synthetic()?)?;
 
-    return print_tree(&path, &arguments);
-  };
+  // 1. Open the file. Any `Read + Seek` works, so the synthetic file never touches the disk.
+  if let Some(path) = &arguments.path {
+    let file = MatFile::open(path).with_context(|| format!("open {}", path.display()))?;
+    println!("{}", path.display());
 
-  print_tree(&path, &arguments)
-}
+    print_tree(file, &arguments)
+  } else {
+    let file = MatFile::from_reader(Cursor::new(synthetic()?))?;
+    println!("synthetic file");
 
-/// Reads `[file.mat] [--depth N] [--element N]`; `--help` prints the usage.
-fn parse_arguments() -> anyhow::Result<Arguments> {
-  let mut arguments = Arguments {
-    path: None,
-    depth: DEPTH,
-    element: 1,
-  };
-  let mut args = std::env::args().skip(1);
-  while let Some(arg) = args.next() {
-    match arg.as_str() {
-      "--help" | "-h" => {
-        println!(
-          "usage: mat_tree [file.mat] [--depth N] [--element N]\n\nPrints the tree of a MAT v5 file (variables, classes, dims, struct \
-           fields, cell sizes).\nWith no file, writes a small synthetic one under res/tmp and prints that."
-        );
-        std::process::exit(0);
-      }
-      "--depth" => {
-        arguments.depth = args
-          .next()
-          .context("--depth needs a number")?
-          .parse()
-          .context("--depth")?;
-      }
-      "--element" => {
-        arguments.element = args
-          .next()
-          .context("--element needs a number")?
-          .parse()
-          .context("--element")?;
-      }
-      _ if arg.starts_with('-') => bail!("unknown option {arg}; see --help"),
-      _ => arguments.path = Some(PathBuf::from(arg)),
-    }
+    print_tree(file, &arguments)
   }
-
-  Ok(arguments)
 }
 
-/// Prints every variable of the file at `path`.
-fn print_tree(path: &Path, arguments: &Arguments) -> anyhow::Result<()> {
-  let mut file = MatFile::open(path).with_context(|| format!("open {}", path.display()))?;
-  println!("{}  {} bytes", path.display(), file.len());
-  println!("header: {}", file.header().text.trim_end());
+/// Prints every variable of `file`: steps 2 and 3 of the example.
+fn print_tree<R: BufRead + Seek>(mut file: MatFile<R>, arguments: &Arguments) -> anyhow::Result<()> {
+  // 2. The 116-byte text header says which program wrote the file.
+  println!("{} bytes, header: {}", file.len(), file.header().text.trim_end());
 
+  // 3. Walk the variables in file order. A struct array streams; anything else is read whole.
   while let Some(variable) = file.next_variable()? {
     let header = variable.header().clone();
+
     if header.class == Some(ArrayClass::Struct) {
-      let reader = variable.into_struct_array()?;
-      print_struct_array(&header, reader, arguments)?;
+      print_struct_array(&header, variable.into_struct_array()?, arguments)?;
     } else {
       let value = variable.read()?;
       println!("{}", line(&header.name, &value, 0));
@@ -124,7 +84,7 @@ fn print_tree(path: &Path, arguments: &Arguments) -> anyhow::Result<()> {
 }
 
 /// Streams a top-level struct array, printing one element's tree and a count of all of them.
-fn print_struct_array<R: std::io::BufRead>(
+fn print_struct_array<R: BufRead>(
   header: &VariableHeader,
   mut reader: StructArrayReader<'_, R>,
   arguments: &Arguments,
@@ -137,24 +97,67 @@ fn print_struct_array<R: std::io::BufRead>(
   );
 
   let (len, mut elements) = (reader.len(), 0);
+
+  // Only one element is in memory at a time; the others are read and dropped.
   while let Some(element) = reader.next_element()? {
     if element.index() + 1 == arguments.element && arguments.depth > 0 {
       println!("  (element {} of {len})", arguments.element);
+
       for (field, value) in element.iter() {
         println!("{}", line(field, value, 1));
         children(value, 2, arguments.depth);
       }
     }
+
     elements += 1;
   }
 
   let position = reader.position();
+
   println!(
     "  {elements} elements streamed, {} stored bytes inflated to {}",
     position.input, position.output
   );
 
   Ok(())
+}
+
+/// Reads `[file.mat] [--depth N] [--element N]`; `--help` prints the usage.
+fn parse_arguments() -> anyhow::Result<Arguments> {
+  let mut arguments = Arguments {
+    path: None,
+    depth: DEPTH,
+    element: 1,
+  };
+
+  let mut args = std::env::args().skip(1);
+
+  while let Some(arg) = args.next() {
+    match arg.as_str() {
+      "--help" | "-h" => {
+        println!(
+          "usage: mat_tree [file.mat] [--depth N] [--element N]\n\nPrints the tree of a MAT v5 file (variables, \
+           classes, dims, struct fields, cells).\nWith no file, prints a small synthetic one built in memory."
+        );
+
+        std::process::exit(0);
+      }
+      "--depth" => arguments.depth = number(args.next(), "--depth")?,
+      "--element" => arguments.element = number(args.next(), "--element")?,
+      _ if arg.starts_with('-') => bail!("unknown option {arg}; see --help"),
+      _ => arguments.path = Some(PathBuf::from(arg)),
+    }
+  }
+
+  Ok(arguments)
+}
+
+/// Parses the value that follows `option`.
+fn number(value: Option<String>, option: &str) -> anyhow::Result<usize> {
+  value
+    .with_context(|| format!("{option} needs a number"))?
+    .parse()
+    .with_context(|| option.to_owned())
 }
 
 /// Prints what sits under `value` (struct fields, a cell's first non-empty item) at `level`, down to `depth`.
@@ -166,9 +169,11 @@ fn children(value: &Value, level: usize, depth: usize) {
   match value {
     Value::Struct(s) => {
       let Some(first) = s.element(0) else { return };
+
       if s.len() > 1 {
         println!("{}(element 1 of {})", indent(level), s.len());
       }
+
       for (field, value) in s.fields.iter().zip(first) {
         println!("{}", line(field, value, level));
         children(value, level + 1, depth);
@@ -178,6 +183,7 @@ fn children(value: &Value, level: usize, depth: usize) {
       let Some((index, item)) = c.items.iter().enumerate().find(|(_, v)| !matches!(v, Value::Empty)) else {
         return;
       };
+
       println!("{}", line(&format!("{{{}}}", index + 1), item, level));
       children(item, level + 1, depth);
     }
@@ -188,6 +194,7 @@ fn children(value: &Value, level: usize, depth: usize) {
 /// One node's line: its name, class, dims and storage, plus a preview of its contents.
 fn line(name: &str, value: &Value, level: usize) -> String {
   let mut out = format!("{}{name}  ", indent(level));
+
   let _ = match value {
     Value::Empty => write!(out, "[] (zero-byte, no class)"),
     Value::Numeric(n) => write!(
@@ -203,12 +210,10 @@ fn line(name: &str, value: &Value, level: usize) -> String {
       let text: String = c.text().chars().take(PREVIEW_CHARS).collect();
       write!(out, "char {}  [{}]  {text:?}", c.dims, c.storage)
     }
-    Value::Cell(c) => write!(
-      out,
-      "cell {}  ({} empty)",
-      c.dims,
-      c.items.iter().filter(|v| v.numel() == 0).count()
-    ),
+    Value::Cell(c) => {
+      let empty = c.items.iter().filter(|v| v.numel() == 0).count();
+      write!(out, "cell {}  ({empty} empty)", c.dims)
+    }
     Value::Struct(s) => write!(out, "struct {}  fields: {}", s.dims, s.fields.join(", ")),
   };
 
@@ -225,9 +230,11 @@ fn numbers(data: &Data) -> String {
       _ => Vec::new(),
     },
   };
+
   if shown.is_empty() {
     return String::new();
   }
+
   let more = if data.len() > shown.len() { ", ..." } else { "" };
 
   format!("  = {}{more}", shown.join(", "))
@@ -238,40 +245,45 @@ fn indent(level: usize) -> String {
   "  ".repeat(level)
 }
 
-/// A small file with one of each kind of node: a struct array of sentences, each with text, an EEG matrix and a
-/// nested struct array of words whose EEG segments sit in cells (a zero-byte `[]` for a skipped word), plus a
-/// logical mask.
+/// A small file with one of each kind of node.
+///
+/// It holds a struct array of sentences, each with text, an EEG matrix and a nested struct array of words. A word's
+/// EEG sits in a cell, or is a zero-byte `[]` for a skipped word. A logical mask follows.
 fn synthetic() -> anyhow::Result<Vec<u8>> {
   let mut sentences = Vec::new();
+
   for sentence in 0..3_u16 {
     let mut words = Vec::new();
+
     for word in 0..4_u16 {
       let fixated = (sentence + word) % 3 != 2;
-      words.push(Value::Char(Char::from_text(&format!("word{word}"))));
-      words.push(if fixated {
-        Value::Cell(Cell {
-          dims: Dims::new(&[1, 1]),
-          items: vec![matrix(4, 3, sentence * 10 + word)],
-        })
-      } else {
-        Value::Empty
+
+      let eeg = Value::Cell(Cell {
+        dims: Dims::new(&[1, 1]),
+        items: vec![matrix(4, 3, sentence * 10 + word)],
       });
+
+      words.push(Value::Char(Char::from_text(&format!("word{word}"))));
+      words.push(if fixated { eeg } else { Value::Empty });
     }
-    sentences.push(Value::Char(Char::from_text(&format!(
-      "Sentence {sentence} reads well."
-    ))));
-    sentences.push(matrix(4, 20, sentence));
-    sentences.push(Value::Struct(Struct {
+
+    let content = Value::Char(Char::from_text(&format!("Sentence {sentence} reads well.")));
+
+    let words = Value::Struct(Struct {
       dims: Dims::row(4),
       fields: vec!["content".into(), "rawEEG".into()],
       values: words,
-    }));
+    });
+
+    sentences.extend([content, matrix(4, 20, sentence), words]);
   }
+
   let corpus = Value::Struct(Struct {
     dims: Dims::row(3),
     fields: vec!["content".into(), "rawData".into(), "word".into()],
     values: sentences,
   });
+
   let mask = Value::Logical(Logical {
     dims: Dims::row(3),
     storage: DataType::UInt8,

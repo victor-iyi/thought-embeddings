@@ -1,0 +1,215 @@
+//! Finding the test executables: `cargo test --no-run` with JSON messages, read for every test artifact.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde::Deserialize;
+
+use crate::error::{GuardError, spawn_of};
+
+/// One test executable cargo built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestBinary {
+  /// The package it belongs to.
+  pub package: String,
+  /// The target within the package: `lib`, `bin/<name>`, `bench/<name>`, or the integration test's name.
+  pub target: String,
+  /// The executable.
+  pub executable: PathBuf,
+  /// The package's folder, the working directory cargo gives its tests.
+  pub manifest_dir: PathBuf,
+}
+
+impl TestBinary {
+  /// The key budgets are filed under: `package:target`.
+  #[must_use]
+  pub fn key(&self) -> String {
+    format!("{}:{}", self.package, self.target)
+  }
+}
+
+/// Everything one `cargo test --no-run` built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discovery {
+  /// The test executables, in a stable order.
+  pub binaries: Vec<TestBinary>,
+  /// Every executable that is not a test harness (binaries, examples), sorted: a test may start one of them.
+  pub programs: Vec<PathBuf>,
+}
+
+/// A cargo message line, with only the fields this reads.
+#[derive(Deserialize)]
+struct Message {
+  /// What the message is about; test executables come in `compiler-artifact` messages.
+  reason: String,
+  /// The package, in cargo's id format.
+  #[serde(default)]
+  package_id: String,
+  /// The target the artifact was built from.
+  target: Option<Target>,
+  /// The package's manifest.
+  #[serde(default)]
+  manifest_path: String,
+  /// The executable, for an artifact that is one.
+  executable: Option<String>,
+  /// The profile the artifact was built with.
+  profile: Option<Profile>,
+}
+
+/// The `target` of a cargo message.
+#[derive(Deserialize)]
+struct Target {
+  /// The target's name.
+  name: String,
+  /// Its kinds (`lib`, `bin`, `test`, `bench`, ...).
+  kind: Vec<String>,
+}
+
+/// The `profile` of a cargo message.
+#[derive(Deserialize)]
+struct Profile {
+  /// Whether the artifact is a test harness build.
+  test: bool,
+}
+
+/// Splits the arguments after `--` into those for `cargo test` and those for each test binary: at the first `--`.
+#[must_use]
+pub fn split_arguments(arguments: &[String]) -> (&[String], &[String]) {
+  match arguments.iter().position(|argument| argument == "--") {
+    Some(position) => (&arguments[..position], &arguments[position + 1..]),
+    None => (arguments, &[]),
+  }
+}
+
+/// Builds the tests with `cargo test --no-run` and returns every test executable, in a stable order, with the other
+/// executables the build made.
+///
+/// Cargo's own progress goes to this process's error stream.
+///
+/// # Errors
+///
+/// [`GuardError::Spawn`] if cargo cannot start, [`GuardError::Cargo`] if it fails to build.
+pub fn discover(cargo_arguments: &[String]) -> Result<Discovery, GuardError> {
+  let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+
+  let output = Command::new(&cargo)
+    .args(["test", "--no-run", "--message-format=json"])
+    .args(cargo_arguments)
+    .stdin(Stdio::null())
+    .stderr(Stdio::inherit())
+    .output()
+    .map_err(spawn_of("cargo test --no-run"))?;
+
+  if !output.status.success() {
+    return Err(GuardError::Cargo(format!(
+      "`cargo test --no-run` failed with {}",
+      output.status
+    )));
+  }
+
+  let stdout = String::from_utf8_lossy(&output.stdout);
+
+  Ok(Discovery {
+    binaries: parse_artifacts(&stdout),
+    programs: parse_programs(&stdout),
+  })
+}
+
+/// Reads the executables that are not test harnesses out of cargo's JSON message lines, sorted and without repeats.
+#[must_use]
+pub fn parse_programs(stdout: &str) -> Vec<PathBuf> {
+  let mut programs: Vec<PathBuf> = stdout
+    .lines()
+    .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+    .filter(|message| {
+      message.reason == "compiler-artifact" && !message.profile.as_ref().is_some_and(|profile| profile.test)
+    })
+    .filter_map(|message| message.executable)
+    .map(PathBuf::from)
+    .collect();
+
+  programs.sort();
+  programs.dedup();
+
+  programs
+}
+
+/// Reads the test executables out of cargo's JSON message lines; lines that are not messages are skipped.
+#[must_use]
+pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
+  let mut seen = HashSet::new();
+  let mut binaries = Vec::new();
+
+  for message in stdout
+    .lines()
+    .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+  {
+    if message.reason != "compiler-artifact" || !message.profile.is_some_and(|profile| profile.test) {
+      continue;
+    }
+
+    let (Some(executable), Some(target)) = (message.executable, message.target) else {
+      continue;
+    };
+
+    // A test binary reached through two targets (a library and its unit-test build) is run once.
+    if !seen.insert(executable.clone()) {
+      continue;
+    }
+
+    let manifest_dir = PathBuf::from(&message.manifest_path)
+      .parent()
+      .map(PathBuf::from)
+      .unwrap_or_default();
+
+    binaries.push(TestBinary {
+      package: package_name(&message.package_id),
+      target: target_name(&target),
+      executable: PathBuf::from(executable),
+      manifest_dir,
+    });
+  }
+
+  binaries.sort_by_key(TestBinary::key);
+
+  binaries
+}
+
+/// The package name in a cargo package id, in either of cargo's formats.
+///
+/// `path+file:///x/the-store#0.1.0` names the package by its folder; `registry+...#serde@1.0.0` and the older
+/// `the-store 0.1.0 (path+file:///x)` name it outright.
+fn package_name(id: &str) -> String {
+  if let Some((location, fragment)) = id.split_once('#') {
+    return match fragment.split_once('@') {
+      Some((name, _)) => name.to_owned(),
+      None if fragment.starts_with(|c: char| c.is_ascii_digit()) => {
+        location.rsplit('/').next().unwrap_or(location).to_owned()
+      }
+      None => fragment.to_owned(),
+    };
+  }
+
+  id.split_whitespace().next().unwrap_or(id).to_owned()
+}
+
+/// The target part of a budget key: `lib` for a library, `bin/<name>` for a binary, `bench/<name>` for a benchmark, the
+/// name otherwise.
+fn target_name(target: &Target) -> String {
+  let has = |kind: &str| target.kind.iter().any(|candidate| candidate == kind);
+
+  if has("bin") {
+    format!("bin/{}", target.name)
+  } else if has("bench") {
+    // A benchmark may share its name with an integration test.
+    format!("bench/{}", target.name)
+  } else if has("lib") || has("rlib") || has("proc-macro") || has("cdylib") || has("dylib") {
+    "lib".to_owned()
+  } else {
+    target.name.clone()
+  }
+}
+
+#[cfg(test)]
+mod tests;

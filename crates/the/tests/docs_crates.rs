@@ -13,10 +13,6 @@ const BEGIN: &str = "<!-- crates:begin -->";
 const END: &str = "<!-- crates:end -->";
 
 /// The table row `the::CRATES` implies for one crate, as both READMEs must write it.
-///
-/// # Arguments
-///
-/// * `status` - one entry of `the::CRATES`.
 fn expected_row(status: &the::CrateStatus) -> String {
   let built = if status.built { "yes" } else { "no" };
 
@@ -26,11 +22,8 @@ fn expected_row(status: &the::CrateStatus) -> String {
   )
 }
 
-/// The body rows of the marked table in `text`: header and separator dropped, each row [`normalized`].
-///
-/// # Arguments
-///
-/// * `text` - the whole of one README.
+/// The body rows of the marked table in `text`, the whole of one README: header and separator dropped, each row
+/// [`normalized`].
 ///
 /// # Errors
 ///
@@ -39,6 +32,7 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
   let (_, after) = text.split_once(BEGIN).ok_or("no crates:begin marker")?;
   let (table, _) = after.split_once(END).ok_or("no crates:end marker")?;
   let lines: Vec<&str> = table.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+
   if lines.len() < 2 || !lines[1].starts_with("| ---") {
     return Err("the crate table needs a header row and a separator row".into());
   }
@@ -46,11 +40,8 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
   Ok(lines[2..].iter().map(|line| normalized(line)).collect())
 }
 
-/// `row` with each cell trimmed and one space either side of every `|`, so column padding is not compared.
-///
-/// # Arguments
-///
-/// * `row` - one table row, `|` first and last.
+/// The table row `row` with each cell trimmed and one space either side of every `|`, so column padding is not
+/// compared.
 fn normalized(row: &str) -> String {
   let cells: Vec<&str> = row.trim().trim_matches('|').split('|').map(str::trim).collect();
 
@@ -64,6 +55,7 @@ const READMES: [&str; 2] = ["README.md", "docs/README.md"];
 fn every_readme_crate_table_matches_the_crates_list() -> Result<(), Box<dyn Error>> {
   let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
   let expected: Vec<String> = the::CRATES.iter().map(expected_row).collect();
+
   for readme in READMES {
     let text = std::fs::read_to_string(root.join(readme))?;
     let rows = table_rows(&text).map_err(|error| format!("{readme}: {error}"))?;
@@ -92,5 +84,6 @@ fn column_padding_is_not_compared() {
     normalized("| `the-ir`   | 1     | yes   | IR    |"),
     "| `the-ir` | 1 | yes | IR |"
   );
+
   assert_eq!(normalized("| `the-ir` | 1 | yes | IR |"), "| `the-ir` | 1 | yes | IR |");
 }

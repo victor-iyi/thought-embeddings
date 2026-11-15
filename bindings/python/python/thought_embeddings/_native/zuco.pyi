@@ -33,13 +33,13 @@ EEG_CHANNELS: Final[int]
 """EEG channels: the second dimension of every EEG array."""
 
 EEG_OWN_PATH: Final[str]
-"""Own segments' EEG, which no sentence buffer holds, `(rows, 105)` in the file's precision."""
+"""Own segments' EEG, which no sentence buffer holds, `(rows, EEG_CHANNELS)` in the file's precision."""
 
 EEG_PATH: Final[str]
-"""Sentence EEG, `(rows, 105)` in the file's precision, time-major, every sentence's `rawData` in order."""
+"""Sentence EEG, `(rows, EEG_CHANNELS)` in the file's precision, time-major, every sentence's `rawData` in order."""
 
 EEG_PREFIX_PATH: Final[str]
-"""Prefix slices, each stored whole (head and tail), `(rows, 105)` in the file's precision."""
+"""Prefix slices, each stored whole (head and tail), `(rows, EEG_CHANNELS)` in the file's precision."""
 
 ET_CHANNELS: Final[int]
 """Eye-tracking channels: the second dimension of the eye-tracking array."""
@@ -48,13 +48,13 @@ ET_KINDS: Final[list[str]]
 """Eye-tracking segment kinds by code: `absent`, `samples`, `other`."""
 
 ET_PATH: Final[str]
-"""Eye tracking, `(rows, 4)` in the file's precision: time (ms), gaze x, gaze y, pupil."""
+"""Eye tracking, `(rows, ET_CHANNELS)` in the file's precision: time (ms), gaze x, gaze y, pupil."""
 
 LAYOUT_VERSION: Final[int]
 """The L2 layout version these constants describe."""
 
 SEGMENTS_PATH: Final[str]
-"""One row per fixation slot, `(segments, 16)` int64, columns `SEGMENT_COLUMNS`."""
+"""One row per fixation slot, `(segments, len(SEGMENT_COLUMNS))` int64, columns `SEGMENT_COLUMNS`."""
 
 SEGMENT_COLUMNS: Final[list[str]]
 """Column names of the segment table."""
@@ -63,7 +63,7 @@ SEGMENT_KINDS: Final[list[str]]
 """EEG segment kinds by code: `absent`, `slice`, `prefix_slice`, `own`, `other`."""
 
 SENTENCES_PATH: Final[str]
-"""One row per sentence, `(sentences, 3)` uint64, columns `SENTENCE_COLUMNS`."""
+"""One row per sentence, `(sentences, len(SENTENCE_COLUMNS))` uint64, columns `SENTENCE_COLUMNS`."""
 
 SENTENCE_COLUMNS: Final[list[str]]
 """Column names of the sentence table."""

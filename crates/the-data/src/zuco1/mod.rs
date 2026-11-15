@@ -1,53 +1,45 @@
 //! ZuCo 1.0 (Hollenstein et al. 2018): 12 subjects reading English sentences with simultaneous 105-channel EEG and
 //! eye tracking, in three tasks. [`ZUCO1`] is its adapter.
 //!
-//! Its `results<SUBJECT>_<TASK>.mat` files are MAT v5 with `single` samples: [`write_l2`] reads them with
-//! [`the_adapter::mat`] into the L2 layout of the ZuCo results-file family ([`crate::zuco`]), whose digest, parity
-//! check against `tools/parity` and lowering into THE-IR serve ZuCo 2.0 too. What is ZuCo 1.0's own is here: its
-//! identity, its [`card`], where its 105 channels sit ([`montage()`]), its OSF project and its tasks.
+//! Its `results<SUBJECT>_<TASK>.mat` files are MAT v5 with `single` samples. [`write_l2`] reads them with
+//! [`the_adapter::mat`] into the L2 layout of the ZuCo results-file family ([`crate::zuco`]). That family's digest,
+//! parity check against `tools/parity` and lowering into THE-IR serve ZuCo 2.0 too.
+//!
+//! What is ZuCo 1.0's own is here: its identity, its [`card`], where its 105 channels sit ([`montage()`]), its OSF
+//! project and its tasks.
 //!
 //! # Examples
 //!
 //! A one-sentence results file written with the MAT test writer, parsed into L2 and read back:
 //!
 //! ```
-//! use the_adapter::mat::testing::{WriteOptions, write_mat};
-//! use the_adapter::mat::{Char, Data, Numeric, Struct, Value};
-//! use the_data::{zuco, zuco1};
-//! use the_store::Cancel;
+//! use the_adapter::samples::Precision;
+//! use the_data::zuco::L2File;
+//! use the_data::zuco::testing::{one_sentence, results_file};
+//! use the_data::zuco1::ZUCO1;
 //!
-//! let sentences = Value::Struct(Struct {
-//!   dims: [1, 1].into(),
-//!   fields: vec!["content".to_owned(), "rawData".to_owned()],
-//!   values: vec![
-//!     Value::Char(Char::from_text("Hello there")),
-//!     Value::Numeric(Numeric::new([105, 2], Data::F32(vec![0.5; 210]))),
-//!   ],
-//! });
-//! let bytes = write_mat(&[("sentenceData", &sentences)], WriteOptions::default())?;
 //! let work = tempfile::tempdir()?;
 //! let source = work.path().join("resultsZAB_NR.mat");
-//! let l2_dir = work.path().join("l2");
+//! std::fs::write(&source, results_file(&ZUCO1, &one_sentence("Hello there", 2))?)?;
 //!
-//! let (_entries, report) =
-//!   zuco1::write_l2(std::io::Cursor::new(bytes), &source, &l2_dir, &Cancel::new(), &mut |_| {})?;
+//! let report = ZUCO1.parse_file(&source, &work.path().join("l2"))?;
 //! assert_eq!((report.sentences, report.sentences_with_raw, report.samples.eeg_rows), (1, 1, 2));
-//! assert_eq!(zuco::L2File::open(&l2_dir)?.precision()?, the_adapter::samples::Precision::Single);
+//! assert_eq!(L2File::open(work.path().join("l2"))?.precision(), Precision::Single);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use std::io::{BufRead, Read, Seek};
+use std::io::{Read, Seek};
 use std::path::Path;
 
-use the_adapter::mat::{MatFile, StructArrayReader, StructElement};
+use the_adapter::mat::{MatFile, VariableHeader};
 use the_adapter::samples::Precision;
-use the_adapter::{IngestError, Source};
+use the_adapter::{IngestError, Job};
 use the_ir::{DatasetCard, Modality, Montage, Paradigm};
 use the_store::{Cancel, FileEntry};
 
 use crate::zuco::layout::VARIABLE;
-use crate::zuco::writer::{Sentences, no_sentence_data, only_sentence_data, write_sentences};
-use crate::zuco::{Corpus, FileReport, Producers, Task, montage as table};
+use crate::zuco::writer::{no_sentence_data, only_sentence_data, with_job, write_sentences};
+use crate::zuco::{Bytes, Corpus, FileReport, Producers, ReadOrder, Task, Written, montage as table};
 
 /// The dataset id every ZuCo 1.0 recording carries.
 pub const DATASET: &str = "zuco1";
@@ -57,8 +49,10 @@ pub const ADAPTER: &str = "the_data::zuco1";
 
 // 4: prefix slices are adopted from L2's `eeg_prefix` column instead of being reassembled and written, and the own
 // part no longer carries their tails: the same events, extents, texts, features and span samples, other part files.
+// 5: a prefix slice is two EEG extents, its head in its buffer sentence's span and its tail in its own, so the
+// extents say where its samples were recorded; every other event, extent, text, feature and sample is unchanged.
 /// The adapter's version; part of every lowering recipe, so a change re-lowers instead of misreading.
-pub const ADAPTER_VERSION: u32 = 4;
+pub const ADAPTER_VERSION: u32 = 5;
 
 /// The EEG sampling rate the ZuCo 1.0 descriptor states.
 pub const EEG_RATE_HZ: f64 = 500.0;
@@ -184,73 +178,119 @@ pub fn card() -> DatasetCard {
   }
 }
 
-/// Parses one MAT v5 results file `source` (at `path`, for errors), read once front to back, into an L2 artifact in
-/// `dir`; returns the streamed files' entries and the report.
+/// Parses one MAT v5 results file `source` into an L2 artifact in `dir`, reading it once, front to back. Returns the
+/// manifest entry of every file written, and the file's report.
 ///
-/// `cancel` is polled and `progress` told the input consumed once per sentence. A file holding any variable besides
-/// `sentenceData` is refused, since L2 would not keep it.
+/// This is the form for a source that is not a file on disk, or a caller that wants to cancel the parse or follow
+/// it. To parse a file by its path, [`Corpus::parse_file`] is shorter. The engine calls the corpus's
+/// [`read`](Corpus::read) with its own [`Job`]. A file holding any variable besides `sentenceData` is refused, since
+/// L2 would not keep it.
 ///
 /// # Arguments
 ///
 /// * `source` - the results file's bytes, read front to back once (seeking only within the MAT container).
-/// * `path` - where `source` came from, named by errors only; nothing is read from it.
-/// * `dir` - the directory to write the artifact into (a store producer's staging directory); created if missing.
-/// * `cancel` - polled once per sentence; the parse stops with [`IngestError::Cancelled`] once it fires.
-/// * `progress` - called once per sentence with the input bytes consumed so far.
-///
-/// # Returns
-///
-/// The manifest entries of the files written while streaming (hashed as they were written; the store hashes the
-/// rest) and the file's [`FileReport`], as `report.json` holds it.
+/// * `path` - where `source` came from. Only errors name it; nothing is read from it.
+/// * `dir` - the directory to write the artifact into; created if missing.
+/// * `cancel` - polled once per sentence. The parse stops with [`IngestError::Cancelled`] once it fires.
+/// * `progress` - called once per sentence written, in order, with the input bytes consumed when that sentence was
+///   read. It may be called from another thread than the caller's, never from two at once.
 ///
 /// # Errors
 ///
 /// [`IngestError::Mat`] if the file cannot be read, [`IngestError::Unrecognised`] if it holds no `sentenceData` or
 /// another variable besides it, [`IngestError::Cancelled`] if `cancel` fires, and any error of
 /// [`L2Writer`](crate::zuco::L2Writer).
+///
+/// # Examples
+///
+/// Parsing from memory, with a flag that could cancel the parse and a callback that sees its progress:
+///
+/// ```
+/// use the_data::zuco::testing::{one_sentence, results_file};
+/// use the_data::zuco1::{ZUCO1, write_l2};
+///
+/// let work = tempfile::tempdir()?;
+/// let bytes = results_file(&ZUCO1, &one_sentence("Hello there", 2))?;
+/// let size = bytes.len() as u64;
+///
+/// let (cancel, mut consumed) = (the_store::Cancel::new(), Vec::new());
+/// let source = std::io::Cursor::new(bytes);
+/// let path = "resultsZAB_NR.mat".as_ref();
+/// let (entries, report) = write_l2(source, path, work.path(), &cancel, &mut |bytes| consumed.push(bytes))?;
+///
+/// assert_eq!(report.sentences, 1);
+/// assert!(entries.iter().any(|entry| entry.path == "report.json"));
+/// assert!(matches!(consumed.as_slice(), [bytes] if (1..=size).contains(bytes)), "told once, for the one sentence");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn write_l2(
-  source: impl Read + Seek,
+  mut source: impl Read + Seek + Send,
   path: &Path,
   dir: &Path,
   cancel: &Cancel,
-  progress: &mut dyn FnMut(u64),
+  progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
+  let written = with_job(cancel, progress, |job| {
+    read(&mut source, ReadOrder::FileOrder, path, dir, job)
+  })?;
+
+  Ok((written.entries, written.report))
+}
+
+// The common case, a file holding `sentenceData` and nothing else, opens that variable once and streams it. Only a
+// refusal lists the file, which reads every variable's header again.
+/// [`ZUCO1`]'s format reader: parses the MAT v5 file `source` (from `path`) into an L2 artifact in `dir`, polling
+/// `job` and telling it the input consumed once per sentence. A MAT v5 file is read front to back whatever `_order`
+/// says.
+fn read(
+  source: &mut dyn Bytes,
+  _order: ReadOrder,
+  path: &Path,
+  dir: &Path,
+  job: &Job<'_>,
+) -> Result<Written, IngestError> {
   let mut file = MatFile::buffered(source)?;
-  only_sentence_data(path, file.list()?.into_iter().map(|header| header.name))?;
-  let Some(variable) = file.find(VARIABLE)? else {
-    return Err(no_sentence_data(path));
+  let first = file.next_variable()?;
+
+  let alone = first
+    .as_ref()
+    .is_some_and(|variable| variable.name() == VARIABLE && variable.is_last());
+
+  let Some(variable) = first.filter(|_| alone) else {
+    return Err(refusal(path, file.list()?));
   };
+
   let dims = variable.header().dims.clone();
   let mut reader = variable.into_struct_array()?;
-  let written = write_sentences(&mut reader, &dims, Precision::Single, dir, cancel, progress)?;
+  let fields = reader.fields().to_vec();
+
+  // The reader moves to another thread while a sentence is written, so each element brings its position with it.
+  let sentences = reader.positioned().map(|item| {
+    item
+      .map(|(element, position)| (element, position.input))
+      .map_err(IngestError::from)
+  });
+
+  let written = write_sentences(&fields, sentences, &dims, Precision::Single, dir, job)?;
   tracing::debug!(path = %path.display(), inflate_s = reader.inflate_time().as_secs_f64(), "inflated");
 
   Ok(written)
 }
 
-/// [`ZUCO1`]'s format reader: [`write_l2`] over the unit's source.
-fn read(
-  source: &mut Source,
-  dir: &Path,
-  cancel: &Cancel,
-  progress: &mut dyn FnMut(u64),
-) -> Result<(Vec<FileEntry>, FileReport), IngestError> {
-  let path = source.path().to_path_buf();
+/// Why a results file (at `path`) whose variables are `headers` is not parsed: it does not hold [`VARIABLE`] alone.
+fn refusal(path: &Path, headers: Vec<VariableHeader>) -> IngestError {
+  let count = headers.len();
 
-  write_l2(source, &path, dir, cancel, progress)
-}
-
-impl<R: BufRead> Sentences for StructArrayReader<'_, R> {
-  fn fields(&self) -> &[String] {
-    StructArrayReader::fields(self)
+  if let Err(others) = only_sentence_data(path, headers.into_iter().map(|header| header.name)) {
+    return others;
   }
 
-  fn next_sentence(&mut self) -> Result<Option<StructElement>, IngestError> {
-    Ok(self.next_element()?)
+  if count == 0 {
+    return no_sentence_data(path);
   }
 
-  /// The input bytes the MAT reader has consumed, whatever the count of sentences read.
-  fn consumed(&self, _read: usize) -> u64 {
-    self.position().input
+  IngestError::Unrecognised {
+    path: path.to_path_buf(),
+    reason: format!("holds {count} variables named {VARIABLE:?} where L2 keeps one"),
   }
 }

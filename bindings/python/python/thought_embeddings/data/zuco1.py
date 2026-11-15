@@ -1,7 +1,8 @@
 """ZuCo 1.0's native parse (L2): `thought_embeddings.data.zuco` bound to the dataset `'zuco1'`.
 
-ZuCo 1.0's results files are MAT v5 with `single` samples, so its L2 sample columns are float32. The reader, its types (`Corpus`,
-`L2File`, ...) and the layout constants are `thought_embeddings.data.zuco`'s, shared by both ZuCo corpora.
+ZuCo 1.0's results files are MAT v5 with `single` samples, so its L2 sample columns are float32. The reader, its
+types (`Corpus`, `L2File`, ...) and the layout constants are `thought_embeddings.data.zuco`'s, shared by both ZuCo
+corpora.
 
 Example:
     >>> import thought_embeddings

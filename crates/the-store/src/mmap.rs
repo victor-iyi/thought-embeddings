@@ -22,9 +22,7 @@ pub(crate) struct Mapped(
 impl Mapped {
   /// Maps `path`, which must be an immutable artifact file (see the module's safety contract).
   ///
-  /// # Arguments
-  ///
-  /// * `path` - a file in the store, or one a producer has finished writing in its own staging.
+  /// That is a file in the store, or one a producer has finished writing in its own staging.
   ///
   /// # Errors
   ///
@@ -34,6 +32,7 @@ impl Mapped {
     // SAFETY: the file is an artifact file, immutable once written (module contract), so the mapped bytes cannot
     // change or vanish while the map lives; the map is read-only.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(io(path))?;
+
     Ok(Self(map))
   }
 
@@ -46,22 +45,28 @@ impl Mapped {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::testing::TestResult;
 
   #[test]
-  fn a_map_shows_the_whole_file_and_a_missing_one_is_an_io_error() -> Result<(), Box<dyn std::error::Error>> {
+  fn a_map_shows_the_whole_file_and_a_missing_one_is_an_io_error() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("mapped.bin");
     std::fs::write(&path, b"mapped bytes")?;
+
     assert_eq!(Mapped::open(&path)?.bytes(), b"mapped bytes");
+
     std::fs::write(&path, b"")?;
+
     assert!(
       Mapped::open(&path)?.bytes().is_empty(),
       "an empty file maps to no bytes"
     );
+
     assert!(matches!(
       Mapped::open(&dir.path().join("absent")),
       Err(StoreError::Io { .. })
     ));
+
     Ok(())
   }
 }

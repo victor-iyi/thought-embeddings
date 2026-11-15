@@ -19,6 +19,11 @@ class DimsRange(TypedDict):
     Attributes:
         min (list[int]): Per dimension, the smallest size seen.
         max (list[int]): Per dimension, the largest size seen.
+
+    Example:
+        >>> raw = probe(corpus_dir / 'resultsZAA_NR.mat')['variables'][0]['paths'][2]
+        >>> raw['pattern'], raw['dims']['2']['min'], raw['dims']['2']['max']
+        ('sentenceData.rawData', [1, 1], [105, 6])
     """
 
     min: list[int]
@@ -40,6 +45,11 @@ class PathStats(TypedDict):
         replacement (int): Char values holding U+FFFD, the replacement character.
         classes (dict[str, int]): Values per `class/storage`, such as `double/miUINT8`, `char/miUTF8` or `struct`.
         dims (dict[str, DimsRange]): Size ranges keyed by the number of dims, as a string (`'2'`).
+
+    Example:
+        >>> content = probe(corpus_dir / 'resultsZAA_NR.mat')['variables'][0]['paths'][1]
+        >>> content['pattern'], content['present'], content['missing'], sorted(content['classes'])
+        ('sentenceData.content', 3, 0, ['char/miUTF8'])
     """
 
     pattern: str
@@ -83,6 +93,11 @@ class Probe(TypedDict):
         header (str): The header text (platform, creation date), trailing spaces removed.
         bytes (int): The file's size in bytes.
         variables (list[VariableProbe]): Each top-level variable, in file order.
+
+    Example:
+        >>> schema = probe(corpus_dir / 'resultsZAA_NR.mat')
+        >>> schema['header'][:10], schema['bytes'], [variable['name'] for variable in schema['variables']]
+        ('MATLAB 5.0', 6565, ['sentenceData'])
     """
 
     header: str
@@ -112,3 +127,6 @@ def probe(path: str | PathLike[str]) -> Probe:
     """
     # The native record is plain JSON-shaped data built from the Rust `Probe`; this module names its shape.
     return cast(Probe, _native.probe(path))
+
+
+__all__ = ['DimsRange', 'PathStats', 'Probe', 'VariableProbe', 'probe']

@@ -1,15 +1,23 @@
 [package]
 name = "the-data"
-description = "One adapter per dataset (ZuCo 1.0 and 2.0, which share the ZuCo results-file family) for the `the-ingest` engine, the dataset registry, and views over THE-IR"
+description = "One adapter per dataset (ZuCo 1.0 and 2.0, which share the ZuCo results-file family) for the `the-ingest` engine, and the dataset registry"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Exposes `zuco::testing`: small ZuCo-shaped values and results files, written with the MAT test writers, for doctests,
+# tests and examples.
+testing = ["the-adapter/testing"]
+
 [dependencies]
 blake3.workspace = true
 bytemuck.workspace = true
+# The parse, the digest and the lowering split their work on the pool the store lends them. The crate already reaches
+# rayon through the-store and blake3, so this adds an edge and no package: no producer's dependency closure moves.
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -22,8 +30,9 @@ the-store.workspace = true
 anyhow.workspace = true
 # Doctests, examples and tests build MAT values and files with the readers' test writers.
 the-adapter = { workspace = true, features = ["testing"] }
+# The crate's own doctests, examples and tests use the fixtures behind its `testing` feature.
+the-data = { workspace = true, features = ["testing"] }
 proptest.workspace = true
-rayon.workspace = true
 tempfile.workspace = true
 # The adapter's tests run it on the engine, over synthetic sources built with the MAT test writer.
 the-ingest = { workspace = true, features = ["testing"] }

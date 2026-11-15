@@ -1,8 +1,8 @@
-"""THE-IR datasets and recordings as typed objects, with zero-copy NumPy readers for every table.
+"""THE-IR datasets as typed objects: the index, its card and capabilities, its recordings and its texts.
 
-Rust opens and checks each artifact once (shapes, row references, span bounds, text ids); every table is then an NPY
-file that `numpy.load(path, mmap_mode='r')` maps without a copy, read-only because the store's files are immutable.
-NumPy is imported by the first reader that needs it, so `import thought_embeddings` stays cheap.
+`dataset(store, id)` reads the dataset pinned in a store. Rust opens and checks the artifact once; the text tables are
+NPY files that `Dataset.texts()` maps without a copy and decodes once, and `Dataset.recording(i)` opens a recording
+with its own zero-copy readers (`thought_embeddings.ir.recording`).
 
 Example:
     >>> import thought_embeddings
@@ -14,487 +14,42 @@ Example:
 
 import json
 import threading
-from collections.abc import Iterator, Mapping
+import weakref
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import cast
 
 from .._native import ir as _native
 from ..store import Store
-
-# NumPy costs most of `import thought_embeddings`; annotations and `type` aliases are lazy, so only the readers import
-# it at run time.
-if TYPE_CHECKING:
-    import numpy as np
-    import numpy.typing as npt
-
-type EventKind = Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']
-"""What an event is; see `EVENT_KINDS` for the codes."""
-
-type Level = Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']
-"""The level of a text unit."""
-
-type Float32Array = npt.NDArray[np.float32]
-"""A float32 array: a read-only memory map or a view of one."""
-
-type Int64Array = npt.NDArray[np.int64]
-"""An int64 table: a read-only memory map."""
-
-type UInt64Array = npt.NDArray[np.uint64]
-"""A uint64 table: a read-only memory map."""
-
-# The native module's JSON-shaped records; every key is read once, here, into typed fields.
-type _Record = Mapping[str, object]
-"""One record of the native module: a JSON object decoded into Python values."""
-
-IR_VERSION: Final[int] = _native.IR_VERSION
-"""The IR version this package reads."""
-
-type Timing = Literal[
-    'unknown', 'eye_tracker', 'trigger', 'photodiode', 'forced_alignment', 'manual', 'derived', 'interpolated'
-]
-"""How the source knows when an event happened; see `TIMINGS` for the codes."""
-
-type Role = Literal['sole', 'attended', 'unattended', 'mixture', 'distractor']
-"""An event's part among concurrent stimuli; see `ROLES` for the codes."""
-
-EVENT_KINDS: Final[tuple[EventKind, ...]] = cast(tuple[EventKind, ...], tuple(_native.EVENT_KINDS))
-"""Event kinds, indexed by the code in the event table's `kind` column."""
-
-LEVELS: Final[tuple[Level, ...]] = cast(tuple[Level, ...], tuple(_native.LEVELS))
-"""Text levels, indexed by the code in the unit table's `level` column."""
-
-TIMINGS: Final[tuple[Timing, ...]] = cast(tuple[Timing, ...], tuple(_native.TIMINGS))
-"""Timing kinds, indexed by the code in the event table's `timing` column."""
-
-ROLES: Final[tuple[Role, ...]] = cast(tuple[Role, ...], tuple(_native.ROLES))
-"""Roles, indexed by the code in the event table's `role` column."""
-
-CAPABILITIES: Final[tuple[str, ...]] = tuple(_native.CAPABILITIES)
-"""Every capability a dataset can have, by dotted name (`'text.sentence'`, `'neural.fixation'`, ...)."""
-
-SPAN_COLUMNS: Final[tuple[str, ...]] = tuple(_native.SPAN_COLUMNS)
-"""Column names of `Recording.spans()`: `part`, `start`, `rows`, `start_ns`."""
-
-EVENT_COLUMNS: Final[tuple[str, ...]] = tuple(_native.EVENT_COLUMNS)
-"""Column names of `Recording.events()`: `kind`, `parent`, `word_index`, `ordinal`, `timing`, `role`."""
-
-EVENT_TEXT_COLUMNS: Final[tuple[str, ...]] = tuple(_native.EVENT_TEXT_COLUMNS)
-"""Column names of `Recording.event_texts()`: `text`, `word`."""
-
-EXTENT_COLUMNS: Final[tuple[str, ...]] = tuple(_native.EXTENT_COLUMNS)
-"""Column names of `Recording.extents()`: `event`, `stream`, `span`, `onset`, `duration`."""
-
-NONE: Final[int] = _native.NONE
-"""Marks an absent row reference in the int64 tables."""
-
-NO_TEXT: Final[int] = _native.NO_TEXT
-"""Marks an absent text in the event text table."""
-
-_SPAN: Final[Mapping[str, int]] = MappingProxyType({name: i for i, name in enumerate(SPAN_COLUMNS)})
-"""Column index of each span-table column, by name."""
-
-_EVENT: Final[Mapping[str, int]] = MappingProxyType({name: i for i, name in enumerate(EVENT_COLUMNS)})
-"""Column index of each event-table column, by name."""
-
-_EXTENT: Final[Mapping[str, int]] = MappingProxyType({name: i for i, name in enumerate(EXTENT_COLUMNS)})
-"""Column index of each extent-table column, by name."""
-
-
-def _map(path: Path) -> npt.NDArray[np.generic]:
-    """Maps one NPY file read-only, importing NumPy on first use."""
-    import numpy as np  # noqa: PLC0415 -- deferred so `import thought_embeddings` does not pay for NumPy
-
-    return np.load(path, mmap_mode='r')
-
-
-def _part_path(stream: str, part: int) -> str:
-    """The path of one part file of a stream, relative to the recording's directory."""
-    return f'streams/{stream}/part-{part}.npy'
-
-
-def _spans_path(stream: str) -> str:
-    """The path of a stream's span table, relative to the recording's directory."""
-    return f'streams/{stream}/spans.npy'
-
-
-@dataclass(frozen=True, slots=True)
-class Stream:
-    """One stream of a recording: a sampled signal with its channels.
-
-    Attributes:
-        name (str): The stream's name (`'eeg'`, `'gaze'`), unique in its recording.
-        kind (str): `'neural'`, `'gaze'`, `'audio'` or `'auxiliary'`.
-        rate_hz (float): Samples per second.
-        rate_source (str): Where the rate comes from: the source's header, its documentation, or a measurement.
-        channels (tuple[str, ...]): Channel names, one per sample column.
-        montage (Mapping[str, object]): The montage as the IR stores it: name, frame, positions source, channels.
-        parts (tuple[int, ...]): Rows of each part file.
-        rows (int): Sample rows covered by spans.
-        spans (int): Spans.
-
-    Example:
-        >>> eeg = recording.streams[recording.stream_index('eeg')]
-        >>> eeg.kind, eeg.rate_hz, len(eeg.channels), eeg.spans
-        ('neural', 500.0, 105, 4)
-    """
-
-    name: str
-    kind: str
-    rate_hz: float
-    rate_source: str
-    channels: tuple[str, ...]
-    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which uses it.
-    montage: Mapping[str, object] = field(hash=False)
-    parts: tuple[int, ...]
-    rows: int
-    spans: int
-
-    @staticmethod
-    def _from(record: _Record) -> Stream:
-        """Builds a stream from one entry of the native recording record's `streams`."""
-        montage = cast(_Record, record['montage'])
-        channels = cast(list[_Record], montage['channels'])
-
-        return Stream(
-            name=str(record['name']),
-            kind=str(record['kind']),
-            rate_hz=float(cast(float, record['rate_hz'])),
-            rate_source=str(record['rate_source']),
-            channels=tuple(str(channel['name']) for channel in channels),
-            montage=MappingProxyType(dict(montage)),
-            parts=tuple(int(cast(int, rows)) for rows in cast(list[object], record['parts'])),
-            rows=int(cast(int, record['rows'])),
-            spans=int(cast(int, record['spans'])),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class Recording:
-    """One recording (a subject, session, task and run), opened and checked; every table maps without a copy.
-
-    Two recordings are equal, and hash equal, when they describe the same artifact; the memory maps they hold play no
-    part.
-
-    Attributes:
-        root (Path): The recording artifact's directory.
-        dataset (str): The dataset id.
-        subject (str): The subject's code.
-        session (str | None): The session, if the source has sessions.
-        task (str): The task or condition.
-        run (str | None): The run, if the source has runs.
-        streams (tuple[Stream, ...]): The streams, in index order.
-        feature_names (tuple[str, ...]): Feature column names of `features()`.
-        meta (Mapping[str, object]): The whole description (`recording.json`), provenance and omissions included.
-
-    Example:
-        >>> recording = dataset.recording(0)
-        >>> fixations = recording.extents_of('fixation', 'eeg')
-        >>> recording.extent(fixations[0]).shape
-        (3, 105)
-    """
-
-    root: Path
-    dataset: str
-    subject: str
-    session: str | None
-    task: str
-    run: str | None
-    streams: tuple[Stream, ...]
-    feature_names: tuple[str, ...]
-    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which uses it.
-    meta: Mapping[str, object] = field(repr=False, hash=False)
-    # One memory map per file for the recording's lifetime: re-mapping a part on every epoch costs more than reading it.
-    # Keyed by the path relative to `root`, so a lookup builds no `Path`.
-    _maps: dict[str, npt.NDArray[np.generic]] = field(default_factory=dict, repr=False, compare=False)
-
-    @staticmethod
-    def open(path: str | PathLike[str]) -> Recording:
-        """Opens a recording artifact directory, checking every invariant in Rust first.
-
-        Args:
-            path (str | PathLike[str]): The recording's directory.
-
-        Returns:
-            Recording: The opened recording.
-
-        Raises:
-            IrError: The directory is not a valid recording: a file is missing or malformed, or an invariant fails.
-
-        Example:
-            >>> thought_embeddings.ir.Recording.open(recording.root) == recording
-            True
-        """
-        return Recording._from(cast(_Record, _native.open_recording(Path(path))))
-
-    @staticmethod
-    def _from(record: _Record) -> Recording:
-        """Builds a recording from the native module's record of an opened recording."""
-        identity = cast(_Record, record['id'])
-        session = identity.get('session')
-        run = identity.get('run')
-
-        return Recording(
-            root=Path(str(record['root'])),
-            dataset=str(identity['dataset']),
-            subject=str(identity['subject']),
-            session=None if session is None else str(session),
-            task=str(identity['task']),
-            run=None if run is None else str(run),
-            streams=tuple(Stream._from(stream) for stream in cast(list[_Record], record['streams'])),
-            feature_names=tuple(str(feature['name']) for feature in cast(list[_Record], record['features'])),
-            meta=MappingProxyType(dict(record)),
-        )
-
-    def _load(self, relative: str) -> npt.NDArray[np.generic]:
-        """Maps the file at `relative` (inside `root`) once, then serves the same read-only map."""
-        if (found := self._maps.get(relative)) is None:
-            found = self._maps[relative] = _map(self.root / relative)
-
-        return found
-
-    def stream_index(self, name: str) -> int:
-        """The index of the stream called `name`.
-
-        Args:
-            name (str): The stream's name.
-
-        Returns:
-            int: Its index, as the extent table's `stream` column stores it.
-
-        Raises:
-            KeyError: The recording has no such stream.
-
-        Example:
-            >>> recording.stream_index('eeg'), recording.stream_index('gaze')
-            (0, 1)
-        """
-        for index, stream in enumerate(self.streams):
-            if stream.name == name:
-                return index
-
-        raise KeyError(f'{self.subject}/{self.task} has no stream {name!r}; it has {[s.name for s in self.streams]}')
-
-    def part(self, stream: str, part: int = 0) -> Float32Array:
-        """One part of a stream's samples, `(rows, channels)` time-major, read-only, without a copy.
-
-        Args:
-            stream (str): The stream's name.
-            part (int): The part, from 0 to `len(Stream.parts) - 1`.
-
-        Returns:
-            Float32Array: The memory-mapped samples.
-
-        Raises:
-            KeyError: The recording has no such stream.
-            FileNotFoundError: The stream has no such part.
-
-        Example:
-            >>> recording.part('eeg', 0).shape
-            (11, 105)
-        """
-        self.stream_index(stream)
-
-        return cast(Float32Array, self._load(_part_path(stream, part)))
-
-    def spans(self, stream: str) -> Int64Array:
-        """A stream's spans, `(spans, 4)`, columns `SPAN_COLUMNS`; a span is a run of contiguous rows of one part.
-
-        Args:
-            stream (str): The stream's name.
-
-        Returns:
-            Int64Array: The memory-mapped span table.
-
-        Raises:
-            KeyError: The recording has no such stream.
-
-        Example:
-            >>> recording.spans('eeg')[1].tolist()  # part, start, rows, start_ns (-1: unknown)
-            [0, 6, 5, -1]
-        """
-        self.stream_index(stream)
-
-        return cast(Int64Array, self._load(_spans_path(stream)))
-
-    def span(self, stream: str, span: int) -> Float32Array:
-        """The samples of one span, `(rows, channels)`, a read-only view.
-
-        Args:
-            stream (str): The stream's name.
-            span (int): The span's row in `spans(stream)`; negative counts from the end.
-
-        Returns:
-            Float32Array: A view into the span's part.
-
-        Raises:
-            KeyError: The recording has no such stream.
-            IndexError: The stream has no such span.
-
-        Example:
-            >>> recording.span('eeg', 1).shape
-            (5, 105)
-        """
-        located = self.spans(stream)[span].tolist()
-        start = located[_SPAN['start']]
-
-        return self.part(stream, located[_SPAN['part']])[start : start + located[_SPAN['rows']]]
-
-    def events(self) -> Int64Array:
-        """Event rows, `(events, 6)`, columns `EVENT_COLUMNS`; parents always precede children.
-
-        Returns:
-            Int64Array: The memory-mapped event table.
-
-        Example:
-            >>> events = recording.events()
-            >>> events.shape[1] == len(thought_embeddings.ir.EVENT_COLUMNS)
-            True
-        """
-        return cast(Int64Array, self._load(_native.EVENTS_PATH))
-
-    def event_texts(self) -> UInt64Array:
-        """The text and word each event presents, `(events, 2)` content ids, `NO_TEXT` where none.
-
-        Returns:
-            UInt64Array: The memory-mapped event text table, one row per row of `events()`.
-
-        Example:
-            >>> recording.event_texts().shape == (len(recording.events()), 2)
-            True
-        """
-        return cast(UInt64Array, self._load(_native.EVENT_TEXTS_PATH))
-
-    def extents(self) -> Int64Array:
-        """Where events lie in the streams, `(extents, 5)`, columns `EXTENT_COLUMNS`.
-
-        `onset` and `duration` count rows from the start of the extent's span.
-
-        Returns:
-            Int64Array: The memory-mapped extent table.
-
-        Example:
-            >>> recording.extents()[0].tolist()  # event, stream, span, onset, duration
-            [0, 0, 0, 0, 6]
-        """
-        return cast(Int64Array, self._load(_native.EXTENTS_PATH))
-
-    def features(self) -> Float32Array | None:
-        """Per-event feature values, NaN where an event has none.
-
-        Returns:
-            Float32Array | None: The memory-mapped feature table, `(events, len(feature_names))`, or None when the
-                recording declares no features.
-
-        Example:
-            >>> recording.feature_names, recording.features().shape
-            (('nFixations', 'FFD'), (13, 2))
-        """
-        if not self.feature_names:
-            return None
-
-        return cast(Float32Array, self._load(_native.FEATURES_PATH))
-
-    def extent(self, row: npt.ArrayLike) -> Float32Array:
-        """The samples one extent covers, `(duration, channels)`, a read-only view.
-
-        Args:
-            row (npt.ArrayLike): One row of `extents()`.
-
-        Returns:
-            Float32Array: A view into the extent's part.
-
-        Raises:
-            IndexError: The row names a stream or span the recording does not have; a negative stream or span code
-                is refused, never counted from the end.
-
-        Example:
-            >>> recording.extent(recording.extents()[0]).shape
-            (6, 105)
-        """
-        import numpy as np  # noqa: PLC0415 -- deferred so `import thought_embeddings` does not pay for NumPy
-
-        values = np.asarray(row, dtype=np.int64).tolist()
-        stream_code, span_code = values[_EXTENT['stream']], values[_EXTENT['span']]
-
-        # A table row stores codes, not Python indices: -1 must not quietly name the last stream or span.
-        if stream_code < 0 or span_code < 0:
-            raise IndexError(
-                f'extent row {values} names stream {stream_code}, span {span_code}; codes are never negative'
-            )
-
-        stream = self.streams[stream_code].name
-        located = self.spans(stream)[span_code].tolist()
-        onset = located[_SPAN['start']] + values[_EXTENT['onset']]
-
-        return self.part(stream, located[_SPAN['part']])[onset : onset + values[_EXTENT['duration']]]
-
-    def extents_of(self, kind: EventKind, stream: str) -> Int64Array:
-        """The extents in one stream of every event of one kind, in event order.
-
-        Args:
-            kind (EventKind): The event kind.
-            stream (str): The stream's name.
-
-        Returns:
-            Int64Array: The matching rows of `extents()` (a copy of those rows only).
-
-        Raises:
-            KeyError: The recording has no such stream.
-            ValueError: `kind` is not one of `EVENT_KINDS`.
-
-        Example:
-            >>> recording.extents_of('fixation', 'eeg')[:, 0].tolist()  # their event rows
-            [2, 4, 9, 11]
-        """
-        if kind not in EVENT_KINDS:
-            raise ValueError(f'unknown event kind {kind!r}; the kinds are {", ".join(EVENT_KINDS)}')
-
-        extents = self.extents()
-        events = self.events()
-        code = EVENT_KINDS.index(kind)
-        rows = extents[extents[:, _EXTENT['stream']] == self.stream_index(stream)]
-        keep = events[rows[:, _EXTENT['event']], _EVENT['kind']] == code
-
-        # Boolean indexing already returns a fresh contiguous array.
-        return cast(Int64Array, rows[keep])
-
-    def epochs(self, kind: EventKind, stream: str) -> Iterator[tuple[int, Float32Array]]:
-        """Yields `(event row, samples)` for every event of `kind` with an extent in `stream`, without a copy.
-
-        Args:
-            kind (EventKind): The event kind.
-            stream (str): The stream's name.
-
-        Yields:
-            tuple[int, Float32Array]: The event's row and its samples, `(duration, channels)`, a read-only view.
-
-        Raises:
-            KeyError: The recording has no such stream.
-            ValueError: `kind` is not one of `EVENT_KINDS`.
-
-        Example:
-            >>> [(event, samples.shape) for event, samples in recording.epochs('fixation', 'eeg')]
-            [(2, (3, 105)), (4, (2, 105)), (9, (4, 105)), (11, (3, 105))]
-        """
-        rows = self.extents_of(kind, stream)
-        # Resolved once for the whole kind, not per epoch: the spans these rows use, gathered in one NumPy call, and
-        # each part's map. Per epoch this leaves a few list lookups and one slice of a memory map.
-        located = self.spans(stream)[rows[:, _EXTENT['span']]].tolist()
-        parts: dict[int, Float32Array] = {}
-        event_column, onset_column, duration_column = _EXTENT['event'], _EXTENT['onset'], _EXTENT['duration']
-        part_column, start_column = _SPAN['part'], _SPAN['start']
-
-        for row, span in zip(rows.tolist(), located, strict=True):
-            part = span[part_column]
-            if (samples := parts.get(part)) is None:
-                samples = parts[part] = self.part(stream, part)
-
-            onset = span[start_column] + row[onset_column]
-
-            yield row[event_column], samples[onset : onset + row[duration_column]]
+from .layout import (
+    CAPABILITIES,
+    EVENT_COLUMNS,
+    EVENT_KINDS,
+    EVENT_TEXT_COLUMNS,
+    EXTENT_COLUMNS,
+    IR_VERSION,
+    LEVELS,
+    NO_TEXT,
+    NONE,
+    ROLES,
+    SPAN_COLUMNS,
+    STREAM_KINDS,
+    TIMINGS,
+    EventKind,
+    Float32Array,
+    Int64Array,
+    Level,
+    Role,
+    StreamKind,
+    Timing,
+    UInt64Array,
+    _map,
+    _Record,
+)
+from .recording import Recording, Stream
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,7 +77,8 @@ class RecordingEntry:
     task: str
     run: str | None
     root: Path | None
-    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which uses it.
+    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
+    # uses it.
     events: Mapping[str, int] = field(hash=False)
 
 
@@ -555,7 +111,8 @@ class Dataset:
     root: Path
     key: str | None
     id: str
-    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which uses it.
+    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
+    # uses it.
     card: Mapping[str, object] = field(hash=False)
     verified: bool
     verification: str
@@ -563,7 +120,8 @@ class Dataset:
     subjects: tuple[str, ...]
     tasks: tuple[str, ...]
     recordings: tuple[RecordingEntry, ...]
-    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which uses it.
+    # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
+    # uses it.
     index: Mapping[str, object] = field(repr=False, hash=False)
     # The texts, decoded on the first `texts()` call and published here whole, in one attribute store, so a concurrent
     # caller sees either None or the complete mapping, never a partial one; None (not emptiness) means "not decoded",
@@ -571,6 +129,20 @@ class Dataset:
     _texts: Mapping[int, tuple[Level, str]] | None = field(default=None, init=False, repr=False, compare=False)
     # Serialises the first decode, so concurrent first callers decode once and all get the same mapping.
     _texts_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+
+    # The recordings a caller still holds, by artifact key: asking for one again returns it, already checked and with
+    # its maps, instead of opening it a second time. Weak references, so the dataset keeps no recording alive itself.
+    _opened: weakref.WeakValueDictionary[str, Recording] = field(
+        default_factory=weakref.WeakValueDictionary, init=False, repr=False, compare=False
+    )
+
+    # Guards `_opened` and `_opening`; never held while a recording is opened, so threads open different recordings
+    # side by side.
+    _opened_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+
+    # One lock per recording key, held while that recording is opened, so concurrent first callers open it once and
+    # the others wait for it. At most one entry per recording of the index.
+    _opening: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @staticmethod
     def open(path: str | PathLike[str]) -> Dataset:
@@ -597,9 +169,11 @@ class Dataset:
         """Builds a dataset from the native module's record of an opened dataset index."""
         card = cast(_Record, record['card'])
         entries = []
+
         for entry in cast(list[_Record], record['recordings']):
             identity = cast(_Record, entry['id'])
             session, run, root = identity.get('session'), identity.get('run'), entry.get('root')
+
             entries.append(
                 RecordingEntry(
                     key=str(entry['key']),
@@ -611,6 +185,7 @@ class Dataset:
                     events=MappingProxyType({k: int(cast(int, v)) for k, v in cast(_Record, entry['events']).items()}),
                 )
             )
+
         key = record.get('key')
 
         return Dataset(
@@ -630,6 +205,10 @@ class Dataset:
     def recording(self, index: int) -> Recording:
         """Opens recording `index` of the index, checking it in Rust.
 
+        While a caller still holds the recording, asking for it again returns that same object, so it is checked once
+        and its tables are mapped once; once every reference is gone, the next call opens it afresh. Threads asking
+        for the same recording at once open it once: the first opens it while the others wait.
+
         Args:
             index (int): The recording's position in `recordings`; negative counts from the end.
 
@@ -640,16 +219,38 @@ class Dataset:
             IndexError: The dataset has no such recording.
             ValueError: The dataset was opened from a bare directory, so recording roots are unknown.
             IrError: The recording's artifact fails its checks.
+            StoreError: One of its tables could not be mapped.
 
         Example:
             >>> dataset.recording(-1).subject == dataset.recordings[-1].subject
             True
+            >>> first = dataset.recording(0)
+            >>> dataset.recording(0) is first
+            True
         """
-        root = self.recordings[index].root
-        if root is None:
+        entry = self.recordings[index]
+
+        if entry.root is None:
             raise ValueError(f'{self.id} was opened without a store; use thought_embeddings.ir.dataset(store, id)')
 
-        return Recording.open(root)
+        with self._opened_lock:
+            if (held := self._opened.get(entry.key)) is not None:
+                return held
+
+            opening = self._opening.setdefault(entry.key, threading.Lock())
+
+        with opening:
+            # A thread that opened it while this one waited has kept it: take that one.
+            with self._opened_lock:
+                if (held := self._opened.get(entry.key)) is not None:
+                    return held
+
+            opened = Recording.open(entry.root)
+
+            with self._opened_lock:
+                self._opened[entry.key] = opened
+
+            return opened
 
     def texts(self) -> Mapping[int, tuple[Level, str]]:
         """Every text of the dataset by content id, decoded once from the merged text tables.
@@ -675,38 +276,49 @@ class Dataset:
                 return texts
 
             units = _map(self.root / _native.TEXT_UNITS_PATH)
-            data = bytes(_map(self.root / _native.TEXT_BYTES_PATH))
+
+            # Decoded straight from the map: a `memoryview` slice is a window on the mapped bytes, where `bytes(...)`
+            # would copy the whole column first and each slice of it again.
+            data = memoryview(_map(self.root / _native.TEXT_BYTES_PATH))
+
             # `tolist()` turns the table into Python ints in one C call; indexing NumPy scalars per field costs twice
             # as much on a large table.
             texts = MappingProxyType(
                 {
-                    uid: (LEVELS[level], data[start : start + length].decode())
+                    uid: (LEVELS[level], str(data[start : start + length], 'utf-8'))
                     for uid, level, start, length in units.tolist()
                 }
             )
+
             # A frozen dataclass refuses plain assignment; the cache is not part of its identity.
             object.__setattr__(self, '_texts', texts)
 
         return texts
 
     def missing(self, required: list[str]) -> list[str]:
-        """The capabilities in `required` the dataset lacks; an entry `a|b` is met by either.
+        """The requirements in `required` the dataset does not meet; an entry `a|b` is met by either.
+
+        The matching is done in Rust, by the rule every crate uses, so Python cannot drift from it: spaces around a
+        name are ignored (`'a | b'`), and an entry naming something that is not a capability (`CAPABILITIES` lists
+        them) is unmet, so a mistyped requirement never passes.
 
         Args:
             required (list[str]): Capability names, as an experiment's `requires` lists them.
 
         Returns:
-            list[str]: The requirements not met, in order.
+            list[str]: The requirements not met, in order, as written.
 
         Example:
-            >>> dataset.missing(['text.sentence', 'neural.trial', 'neural.word_onset|neural.fixation'])
+            >>> dataset.missing(['text.sentence', 'neural.trial', 'neural.word_onset | neural.fixation'])
             ['neural.trial']
         """
-        return [need for need in required if not any(option in self.capabilities for option in need.split('|'))]
+        return _native.unmet(list(self.capabilities), list(required))
 
 
 def dataset(store: Store, dataset_id: str) -> Dataset | None:
-    """Reads the dataset pinned in `store`, with every recording resolved and checked.
+    """Reads the dataset pinned in `store`, with every recording located in the store.
+
+    The recordings are located on every core, and each is checked when `Dataset.recording` opens it.
 
     Args:
         store (Store): The store the dataset was built into.
@@ -717,7 +329,9 @@ def dataset(store: Store, dataset_id: str) -> Dataset | None:
 
     Raises:
         IrError: The pinned index or one of its recordings cannot be read or fails its checks.
+        IngestError: Nothing is pinned under `dataset_id` and no adapter implements it (a mistyped id).
         StoreError: The store failed.
+        KeyboardInterrupt: Ctrl-C stopped the lookup of the recordings.
 
     Example:
         >>> zuco = thought_embeddings.ir.dataset(thought_embeddings.Store(), 'zuco1')
@@ -725,6 +339,7 @@ def dataset(store: Store, dataset_id: str) -> Dataset | None:
         [('ZAA', 'NR'), ('ZAB', 'SR')]
     """
     record = _native.dataset_index(store, dataset_id)
+
     if record is None:
         return None
 
@@ -745,3 +360,36 @@ def card_json(dataset: Dataset) -> str:
         'zuco1'
     """
     return json.dumps(dict(dataset.card), sort_keys=True, indent=2)
+
+
+# The layout names and the recording classes are re-exported: a dataset's API hands them out (`Recording`, `Level`,
+# ...), so one import of this module gives a reader everything it names.
+__all__ = [
+    'CAPABILITIES',
+    'EVENT_COLUMNS',
+    'EVENT_KINDS',
+    'EVENT_TEXT_COLUMNS',
+    'EXTENT_COLUMNS',
+    'IR_VERSION',
+    'LEVELS',
+    'NONE',
+    'NO_TEXT',
+    'ROLES',
+    'SPAN_COLUMNS',
+    'STREAM_KINDS',
+    'TIMINGS',
+    'Dataset',
+    'EventKind',
+    'Float32Array',
+    'Int64Array',
+    'Level',
+    'Recording',
+    'RecordingEntry',
+    'Role',
+    'Stream',
+    'StreamKind',
+    'Timing',
+    'UInt64Array',
+    'card_json',
+    'dataset',
+]

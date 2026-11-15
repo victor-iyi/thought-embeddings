@@ -87,6 +87,7 @@ impl SampleCounts {
 
     #[expect(clippy::cast_precision_loss, reason = "a ratio for display")]
     let fraction = 1.0 - (self.eeg_own_rows + self.eeg_prefix_rows) as f64 / self.segment_rows as f64;
+
     fraction
   }
 }
@@ -158,13 +159,16 @@ mod tests {
       et_rows: 0,
       segment_rows: 12,
     };
+
     assert!((counts.dedup_fraction() - 5.0 / 12.0).abs() < 1e-12);
     assert_eq!(SampleCounts::default().dedup_fraction(), 0.0);
+
     let all_stored = SampleCounts {
       eeg_own_rows: 12,
       segment_rows: 12,
       ..SampleCounts::default()
     };
+
     assert_eq!(all_stored.dedup_fraction(), 0.0);
   }
 
@@ -172,7 +176,9 @@ mod tests {
   fn counts_without_the_layout_2_fields_read_them_as_zero() -> Result<(), serde_json::Error> {
     let samples: SampleCounts =
       serde_json::from_str(r#"{"eeg_rows": 1, "eeg_own_rows": 2, "et_rows": 3, "segment_rows": 4}"#)?;
+
     assert_eq!(samples.eeg_prefix_rows, 0);
+
     let blocks: BlockCounts = serde_json::from_str(r#"{"values": 1, "bytes": 2, "unique": 1, "unique_bytes": 2}"#)?;
     assert_eq!(blocks.small_unique_bytes, 0);
 

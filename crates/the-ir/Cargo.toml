@@ -7,9 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Exposes `testing`: small synthetic recordings (a reading, a cued trial) and the pieces they are made of.
+testing = []
+
 [dependencies]
 blake3.workspace = true
-bytemuck.workspace = true
+# Opening a recording checks its rows and hashes its texts on every core. `the-store` already depends on rayon, so
+# this adds no package to the crate's closure.
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 the-store.workspace = true
@@ -19,6 +25,8 @@ unicode-normalization.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 tempfile.workspace = true
+# The crate's own tests and doctests build their recordings with the fixtures behind `testing`.
+the-ir = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

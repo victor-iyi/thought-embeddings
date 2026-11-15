@@ -1,0 +1,216 @@
+//! Brain-free floors: retrievers that know only a length, a sub-word signature or a brain-free feature, ranked on the
+//! same gallery, positives and queries as the score they bound.
+
+mod pieces;
+mod sources;
+
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use the_store::Cancel;
+
+pub use pieces::{PieceCounts, SignatureKind};
+
+use crate::rank::{KS, Ranking, rank};
+use crate::{Embeddings, Fit, Gallery, GallerySpec, VerdictError};
+
+/// A floor: a brain-free score function fed through the same kernel and exclusion rules as the score.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::{FloorInputs, FloorSpec, SignatureKind};
+///
+/// let defaults = FloorSpec::defaults(&FloorInputs::default());
+///
+/// assert_eq!(defaults, vec![
+///   FloorSpec::Length { tol: 0 },
+///   FloorSpec::Length { tol: 1 },
+///   FloorSpec::Length { tol: 2 },
+/// ]);
+/// assert_eq!(FloorSpec::Signature { kind: SignatureKind::Total }.to_string(), "piece signature (total)");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "floor", rename_all = "snake_case")]
+pub enum FloorSpec {
+  /// Scores 1 when the candidate's word count is within `tol` of the query's (gallery lengths on a text gallery),
+  /// else 0; an unknown length scores 0.
+  Length {
+    /// The word-count tolerance.
+    tol: u32,
+  },
+  /// Scores 1 when the candidate's stimulus has the query's sub-word piece signature, else 0.
+  Signature {
+    /// Which signature.
+    kind: SignatureKind,
+  },
+  /// Cosine on a brain-free per-reading vector, standardised with a mean and deviation fitted on the train split.
+  Features {
+    /// The feature set's name in [`FloorInputs::features`].
+    name: String,
+  },
+}
+
+impl FloorSpec {
+  /// The floors every scorecard lists: length at tolerance 0, 1 and 2, each piece signature when piece counts are
+  /// given, and each named feature set.
+  #[must_use]
+  pub fn defaults(inputs: &FloorInputs<'_>) -> Vec<Self> {
+    let mut floors: Vec<Self> = [0, 1, 2].into_iter().map(|tol| Self::Length { tol }).collect();
+
+    if inputs.pieces.is_some() {
+      floors.extend(SignatureKind::ALL.into_iter().map(|kind| Self::Signature { kind }));
+    }
+
+    floors.extend(inputs.features.iter().map(|features| Self::Features {
+      name: features.name.clone(),
+    }));
+
+    floors
+  }
+}
+
+impl FloorSpec {
+  /// [`FloorSpec::defaults`] without the floors that are vacuous on `gallery`.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{FloorInputs, FloorSpec, GallerySpec};
+  ///
+  /// let floors = FloorSpec::defaults_for(GallerySpec::CrossReaderLengthBand { tol: 1 }, &FloorInputs::default());
+  ///
+  /// assert_eq!(floors, vec![FloorSpec::Length { tol: 0 }]);
+  /// ```
+  #[must_use]
+  pub fn defaults_for(gallery: GallerySpec, inputs: &FloorInputs<'_>) -> Vec<Self> {
+    let mut floors = Self::defaults(inputs);
+
+    floors.retain(|floor| !floor.is_vacuous_on(gallery));
+
+    floors
+  }
+
+  /// Whether this floor cannot tell candidates apart on `gallery`: a length floor whose tolerance reaches the
+  /// gallery's own length band scores every candidate 1, so it ties them all and equals chance.
+  #[must_use]
+  pub fn is_vacuous_on(&self, gallery: GallerySpec) -> bool {
+    match (self, gallery.band()) {
+      (Self::Length { tol }, Some(band)) => *tol >= band,
+      _ => false,
+    }
+  }
+}
+
+impl fmt::Display for FloorSpec {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Length { tol } => write!(f, "length +-{tol}"),
+      Self::Signature { kind } => write!(f, "piece signature ({kind})"),
+      Self::Features { name } => write!(f, "features `{name}`"),
+    }
+  }
+}
+
+/// A brain-free per-reading feature set: one row per reading of the [`Readings`](crate::Readings) the gallery was
+/// built from, NaN where a value is missing.
+#[derive(Clone, Debug)]
+pub struct NamedFeatures<'a> {
+  /// The name a [`FloorSpec::Features`] refers to.
+  pub name: String,
+  /// The values, one row per reading.
+  pub values: &'a Embeddings,
+}
+
+/// What the floors beyond length need.
+#[derive(Clone, Debug, Default)]
+pub struct FloorInputs<'a> {
+  /// Sub-word piece counts per stimulus, for the signature floors.
+  pub pieces: Option<&'a PieceCounts>,
+  /// Feature sets, for the feature floors.
+  pub features: Vec<NamedFeatures<'a>>,
+}
+
+/// Ranks `gallery` by the floor `spec`, at the scorecard's cut-offs.
+///
+/// # Errors
+///
+/// [`VerdictError::Floor`] when the floor cannot run here: a signature floor without piece counts, a feature floor
+/// whose features are missing, misshapen, on a text gallery, or without a train-split fit;
+/// [`VerdictError::FitSawQueries`] when a feature floor's train split holds a query or a gallery reading of a query
+/// subject. Otherwise the errors of [`rank`].
+///
+/// # Examples
+///
+/// ```
+/// use the_store::Cancel;
+/// use the_verdict::{Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, ReadingColumns, Readings, floor_ranking};
+///
+/// // Three texts of lengths 5, 5 and 9: the length floor cannot tell the first two apart.
+/// let readings = Readings::new(ReadingColumns {
+///   subjects: vec!["A".into()],
+///   tasks: vec!["read".into()],
+///   subject: vec![0; 3],
+///   task: vec![0; 3],
+///   stimulus: vec![1, 2, 3],
+///   length: vec![5, 5, 9],
+///   recording: None,
+/// })?;
+/// let texts = [1, 2, 3];
+/// let lengths = Gallery::text_lengths(&readings, &texts);
+/// let gallery = Gallery::text(GallerySpec::Text, &readings, &readings.all_rows(), &texts, &lengths)?;
+///
+/// let floor = floor_ranking(&FloorSpec::Length { tol: 0 }, &gallery, &FloorInputs::default(), &Fit::None, &Cancel::new())?;
+///
+/// assert_eq!(floor.rank, vec![1.5, 1.5, 1.0]);
+/// # Ok::<(), the_verdict::VerdictError>(())
+/// ```
+pub fn floor_ranking(
+  spec: &FloorSpec,
+  gallery: &Gallery,
+  inputs: &FloorInputs<'_>,
+  fit: &Fit,
+  cancel: &Cancel,
+) -> Result<Ranking, VerdictError> {
+  let refuse = |reason: &str| VerdictError::Floor {
+    floor: spec.to_string(),
+    reason: reason.to_owned(),
+  };
+
+  match spec {
+    FloorSpec::Length { tol } => rank(gallery, &sources::Length::new(gallery, *tol), &KS, cancel),
+    FloorSpec::Signature { kind } => {
+      let pieces = inputs.pieces.ok_or_else(|| refuse("no piece counts were given"))?;
+
+      rank(gallery, &sources::Signature::new(gallery, pieces, *kind), &KS, cancel)
+    }
+    FloorSpec::Features { name } => {
+      if gallery.spec().is_text() {
+        return Err(refuse(
+          "features are per reading, and the candidates of a text gallery are texts",
+        ));
+      }
+
+      let Fit::TrainSplit { rows } = fit else {
+        return Err(refuse(
+          "features are standardised on a train split, and the fit is not one",
+        ));
+      };
+
+      // The standardisation must not have seen what it ranks.
+      fit.check_gallery(gallery)?;
+
+      let features = inputs
+        .features
+        .iter()
+        .find(|features| &features.name == name)
+        .ok_or_else(|| refuse("no feature set of that name was given"))?;
+      let source = sources::features(gallery, features.values, rows).map_err(|error| refuse(&error.to_string()))?;
+
+      rank(gallery, &source, &KS, cancel)
+    }
+  }
+}

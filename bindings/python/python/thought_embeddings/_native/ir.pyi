@@ -7,6 +7,8 @@ import typing
 from os import PathLike
 from typing import Final, final
 
+from _typeshed import SupportsGetItem
+
 from .store import Store
 
 __all__ = [
@@ -27,6 +29,7 @@ __all__ = [
     'RECORDING_JSON',
     'ROLES',
     'SPAN_COLUMNS',
+    'STREAM_KINDS',
     'TEXT_BYTES_PATH',
     'TEXT_UNITS_PATH',
     'TIMINGS',
@@ -37,6 +40,7 @@ __all__ = [
     'normalize',
     'open_dataset',
     'open_recording',
+    'unmet',
 ]
 
 CAPABILITIES: Final[list[str]]
@@ -46,7 +50,7 @@ DATASET_JSON: Final[str]
 """A dataset's index."""
 
 EVENTS_PATH: Final[str]
-"""Event rows, `(events, 4)` int64, columns `EVENT_COLUMNS`."""
+"""Event rows, `(events, len(EVENT_COLUMNS))` int64, columns `EVENT_COLUMNS`."""
 
 EVENT_COLUMNS: Final[list[str]]
 """Column names of the event table."""
@@ -55,13 +59,13 @@ EVENT_KINDS: Final[list[str]]
 """Event kinds by code: `sentence`, `word`, `fixation`, `word_onset`, `trial`."""
 
 EVENT_TEXTS_PATH: Final[str]
-"""The texts each event names, `(events, 2)` uint64, columns `EVENT_TEXT_COLUMNS`."""
+"""The texts each event names, `(events, len(EVENT_TEXT_COLUMNS))` uint64, columns `EVENT_TEXT_COLUMNS`."""
 
 EVENT_TEXT_COLUMNS: Final[list[str]]
 """Column names of the event text table."""
 
 EXTENTS_PATH: Final[str]
-"""Where events lie in the streams, `(extents, 5)` int64, columns `EXTENT_COLUMNS`."""
+"""Where events lie in the streams, `(extents, len(EXTENT_COLUMNS))` int64, columns `EXTENT_COLUMNS`."""
 
 EXTENT_COLUMNS: Final[list[str]]
 """Column names of the extent table."""
@@ -90,11 +94,14 @@ ROLES: Final[list[str]]
 SPAN_COLUMNS: Final[list[str]]
 """Column names of a stream's span table."""
 
+STREAM_KINDS: Final[list[str]]
+"""What a stream carries, as a recording's `kind` names it: `neural`, `gaze`, `audio`, `auxiliary`."""
+
 TEXT_BYTES_PATH: Final[str]
 """UTF-8 bytes of every text unit, `(bytes,)` uint8."""
 
 TEXT_UNITS_PATH: Final[str]
-"""Text units, `(units, 4)` uint64, columns `UNIT_COLUMNS`."""
+"""Text units, `(units, len(UNIT_COLUMNS))` uint64, columns `UNIT_COLUMNS`."""
 
 TIMINGS: Final[list[str]]
 """How events are timed, by code: `unknown`, `eye_tracker`, `trigger`, `photodiode`, `forced_alignment`,
@@ -106,9 +113,11 @@ UNIT_COLUMNS: Final[list[str]]
 
 @final
 class IrError(Exception):
-    """An error raised while reading THE-IR: a recording or dataset that breaks an invariant (a span out of order, an
-    extent past its span, a text id that does not hash from its text), another IR version, or a pinned dataset whose
-    recordings are gone from the store. Store failures raise `StoreError` instead.
+    """An error raised while reading THE-IR.
+
+    Raised for a recording or dataset that breaks an invariant (a span out of order, an extent past its span, a
+    text id that does not hash from its text), for another IR version, and for a pinned dataset whose recordings
+    are gone from the store. Store failures raise `StoreError` instead.
 
     Example:
         >>> try:
@@ -160,7 +169,9 @@ def content_id(level: typing.Literal['passage', 'sentence', 'word', 'label', 'ch
 def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
     """Reads the dataset index pinned as `dataset.<dataset>`, with each recording's artifact directory resolved.
 
-    Recordings are located here and checked when opened (`Recording.open`), so each is checked once.
+    Recordings are located here, on every core, and checked when opened (`Recording.open`), so each is checked once.
+    The lookup runs on a worker thread while this call waits, so Ctrl-C stops it: on a copied store every artifact is
+    hashed again on first use, which can take a while.
 
     Args:
         store (Store): The store holding the dataset.
@@ -172,8 +183,9 @@ def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
 
     Raises:
         IrError: The pinned index is corrupt or of another IR version, or one of its recordings is gone from the store.
-        IngestError: The dataset id has no adapter.
+        IngestError: Nothing is pinned under the id and no adapter implements it (a mistyped id).
         StoreError: The store cannot be read.
+        KeyboardInterrupt: The lookup was interrupted.
 
     Example:
         >>> index = dataset_index(store, 'zuco1')
@@ -231,4 +243,24 @@ def open_recording(path: str | PathLike[str]) -> dict[str, object]:
         >>> meta = open_recording(dataset_index(store, 'zuco1')['recordings'][0]['root'])
         >>> meta['id']['subject'], meta['form']
         ('ZAA', 'segmented')
+    """
+
+def unmet(capabilities: SupportsGetItem[int, str], required: SupportsGetItem[int, str]) -> list[str]:
+    """The requirements a dataset with `capabilities` does not meet, by the rule the Rust crates use.
+
+    An entry is one capability's dotted name, or several joined by `|` of which any one will do; spaces around a
+    name are ignored. An entry that names something that is not a capability is reported unmet, so a mistyped
+    requirement never passes.
+
+    Args:
+        capabilities (SupportsGetItem[int, str]): The capabilities the dataset has, by dotted name; a name that is not a
+            capability is ignored.
+        required (SupportsGetItem[int, str]): The requirements, as an experiment's `requires` lists them.
+
+    Returns:
+        list[str]: The entries of `required` that are not met, in order, as written.
+
+    Example:
+        >>> unmet(['text.word', 'neural.fixation'], ['text.word | text.label', 'neural.trial'])
+        ['neural.trial']
     """

@@ -38,8 +38,10 @@ pub enum Hdf5Error {
     /// What is wrong.
     what: String,
   },
-  /// A well-formed feature this reader does not decode (a newer object header, a filter other than deflate and
-  /// shuffle, a big-endian or non-IEEE number, a region reference).
+  /// A well-formed feature this reader does not decode.
+  ///
+  /// Examples: a newer object header, a filter other than deflate and shuffle, a big-endian or non-IEEE number, a
+  /// region reference.
   #[error("unsupported HDF5 feature at byte {offset}: {what}")]
   Unsupported {
     /// The absolute file offset of the structure.

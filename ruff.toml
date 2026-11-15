@@ -1,4 +1,3 @@
-# Python outside the package (tools/): the same conventions as bindings/python/pyproject.toml.
 line-length = 120
 target-version = "py314"
 
@@ -14,9 +13,14 @@ select = [
   "F",
   # Isort
   "I",
-  # Pyupgrade
+  # Pyupgrade: the newest syntax the 3.14 target allows (PEP 695 aliases, PEP 604 unions, unquoted annotations).
   "UP",
-  # Docstrings: the summary on the opening quotes, and a summary-only docstring on one line.
-  "D200",
-  "D212",
+  # No line over the limit: the formatter wraps code but leaves comments, docstrings and strings to the writer.
+  "E501",
+  # Docstrings, in Google style: every public module, class and function has one; the summary sits on the opening
+  # quotes, a summary-only docstring is one line, and sections are spelled and indented as the convention has them.
+  "D",
 ]
+
+[lint.pydocstyle]
+convention = "google"

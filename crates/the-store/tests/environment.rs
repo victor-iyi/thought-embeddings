@@ -15,6 +15,7 @@ fn defaults_fill_only_what_the_process_lacks_and_register_once() {
     (ONLY_DEFAULTED.to_owned(), "/from/file".to_owned()),
     ("PATH".to_owned(), "/not/the/path".to_owned()),
   ]));
+
   assert_eq!(env_var(ONLY_DEFAULTED), Some(OsString::from("/from/file")));
   assert_eq!(env_var("PATH"), Some(path), "the process's value wins");
 
@@ -22,5 +23,6 @@ fn defaults_fill_only_what_the_process_lacks_and_register_once() {
     !set_env_defaults([(ONLY_DEFAULTED.to_owned(), "/second".to_owned())]),
     "a second registration is refused"
   );
+
   assert_eq!(env_var(ONLY_DEFAULTED), Some(OsString::from("/from/file")));
 }

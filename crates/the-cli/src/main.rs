@@ -1,56 +1,79 @@
 //! `the`: the thought-embeddings command line.
 //!
-//! One binary with a subcommand per stage of the pipeline, each a thin layer over the library crates re-exported by
-//! [`the`]. The global flags (`--store`, `--remote`, `--json`, `-v`/`-q`, `--color`, `--log-json`,
+//! One binary with a subcommand per stage of the pipeline. Each subcommand is a thin layer over the library crates
+//! that [`the`] re-exports. The global flags (`--store`, `--remote`, `--json`, `-v`/`-q`, `--color`, `--log-json`,
 //! `--trace-chrome`) apply to every subcommand and may appear before or after it.
 //!
-//! - [`datasets_cmd`]: `the datasets`, the dataset registry and what this store has built.
-//! - [`ingest_cmd`]: `the ingest probe|fetch|build|status|verify`, the dataset engine.
-//! - [`store_cmd`]: `the store status|ls|verify|pin|unpin|pins|gc|push`, the content-addressed store.
-//! - [`bench`](mod@bench): `the bench`, the machine and store benchmark.
-//! - `train`, `embed`, `verdict`, `transfer`, `decode` and `lens` name the phases still to come; each exits with
-//!   status 2 and says which phase brings it.
+//! # Commands
 //!
-//! A run stopped by Ctrl-C (or SIGTERM) finishes at the next checkpoint and exits with status 130; a second
-//! interrupt exits at once, after flushing the log files.
+//! - [`datasets`](mod@datasets): `the datasets`, the dataset registry and what this store has built.
+//! - [`ingest`](mod@ingest): `the ingest probe|fetch|build|status|verify`, the dataset engine.
+//! - [`store`](mod@store): `the store status|ls|verify|pin|unpin|pins|gc|push`, the content-addressed store.
+//! - [`bench`](mod@bench): `the bench`, the benchmark suites and where every crate stands.
+//! - [`verdict`](mod@verdict): `the verdict score|floors|parity`, embeddings scored with their basis and floors.
+//! - `train`, `embed`, `transfer`, `decode` and `lens` name the phases still to come; each exits with status 2 and
+//!   says which phase brings it.
+//!
+//! Three more modules serve every command:
+//!
+//! - [`host`](mod@host): what the process needs around a command. The exit statuses, the interrupt handler, the
+//!   store the flags name.
+//! - [`output`](mod@output): what every table and `--json` document shares.
+//! - [`ir`](mod@ir): reads a dataset's index or a recording's description on its own.
+//!
+//! # Interrupts
+//!
+//! - **Ctrl-C (SIGINT) or SIGTERM, once.** The run finishes at its next checkpoint and exits with status 130.
+//!   `ingest`, `verdict`, `store verify` and `store gc` have checkpoints (they start no further unit, artifact,
+//!   floor or removal),
+//!   and `bench` starts no further suite. The other `store` actions and `datasets` run to their end, then exit with
+//!   status 130.
+//! - **A second interrupt.** The process exits at once, after flushing the log files (it waits at most two seconds
+//!   for them).
+//! - **SIGHUP.** It is left as the process was started with it, so a run under `nohup` survives a hangup. Without
+//!   `nohup` a hangup ends the process at once.
+//!
+//! However an `ingest` run is stopped, what it finished stays in the store: a rerun does only the rest.
 //!
 //! # Examples
 //!
 //! ```sh
 //! the datasets --all                                  # the whole registry
 //! the ingest build --dataset zuco1 --fetch            # download, parse, lower, index and pin ZuCo 1.0
+//! the verdict floors --dataset zuco1 --gallery cross-reader-band:1 --loso   # the floors a score must beat
 //! the --json store verify                             # verify every artifact, as JSON
-//! the -v --log-json run.jsonl --trace-chrome trace.json bench --mib 64
+//! the -v --log-json run.jsonl --trace-chrome trace.json bench --suite store
 //! ```
 
 mod bench;
-mod datasets_cmd;
-mod ingest_cmd;
-mod store_cmd;
-mod text;
+mod datasets;
+mod host;
+mod ingest;
+mod ir;
+mod output;
+mod store;
+mod verdict;
 
-use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Mutex, PoisonError};
+use std::sync::PoisonError;
 
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
-use color_eyre::config::{HookBuilder, Theme};
-use color_eyre::eyre::{Result, WrapErr as _, ensure};
+use color_eyre::eyre::{Result, ensure};
 use the::CrateStatus;
-use the::store::{Cancel, DirTier, Store};
+use the::store::Cancel;
 use the::telemetry::{self, Verbosity};
 
-/// The exit status of a run stopped by Ctrl-C or SIGTERM, as shells report a SIGINT death (128 + 2).
-const INTERRUPTED: u8 = ingest_cmd::INTERRUPTED;
+use crate::host::{
+  INTERRUPTED, NOT_BUILT, REMOTE_ENV, ReleaseTelemetry, TELEMETRY, install_error_report, install_interrupt,
+  open_local_store, open_store,
+};
 
-// Distinct from 1 (a command that ran and failed), so a script can tell "not yet" from "broken".
-/// The exit status of a subcommand whose phase is not built yet.
-const NOT_BUILT: u8 = 2;
-
-/// The variable naming the remote tier when `--remote` is not given; read through [`the::store::env_var`], so the
-/// workspace's `.env` can set it.
-const REMOTE_ENV: &str = "THE_STORE_REMOTE";
+// `the bench` reports the heap each benchmark uses, and only the process's own allocator can count that. Counting is
+// switched on for the counted runs of a benchmark alone; at any other time an allocation pays one relaxed load.
+/// The allocator of the `the` binary: the system's, with counters that `the bench` switches on while it measures.
+#[global_allocator]
+static ALLOCATOR: the_bench::Tracking = the_bench::Tracking;
 
 /// the: thought embeddings from brain recordings, built natively in Rust.
 #[derive(Debug, Parser)]
@@ -86,7 +109,8 @@ struct Cli {
   #[arg(long, global = true, value_name = "PATH")]
   log_json: Option<PathBuf>,
 
-  /// Write a Chrome trace of spans, filtered as --log-json is, to this file (open it in Perfetto or `chrome://tracing`).
+  /// Write a Chrome trace of spans, filtered as --log-json is, to this file (open it in Perfetto or
+  /// `chrome://tracing`).
   #[arg(long, global = true, value_name = "PATH")]
   trace_chrome: Option<PathBuf>,
 
@@ -130,135 +154,42 @@ impl From<ColorArg> for anstream::ColorChoice {
 #[derive(Debug, Subcommand)]
 enum Command {
   /// List every dataset the registry knows: implemented, planned and candidates, and which are built here.
-  Datasets(datasets_cmd::Args),
+  Datasets(datasets::Args),
   /// Build a dataset into the store (native parse, lowering to THE-IR), check it against an oracle, inspect it.
   Ingest {
     /// What to do with the dataset.
     #[command(subcommand)]
-    action: ingest_cmd::Action,
+    action: ingest::Action,
   },
   /// Inspect and maintain the content-addressed store.
   Store {
     /// What to do with the store.
     #[command(subcommand)]
-    action: store_cmd::Action,
+    action: store::Action,
   },
   /// Train the thought encoder or Telepath; one run or a fold x seed x arm matrix (phase 4).
   Train,
   /// Compute thought embeddings for a checkpoint and a view (phase 4).
   Embed,
-  /// Score embeddings: metrics with their basis, brain-free floors, LOSO summaries (phase 2).
-  Verdict,
+  /// Score embeddings: metrics with their basis, brain-free floors, LOSO summaries.
+  Verdict {
+    /// What to score or rank.
+    #[command(subcommand)]
+    action: verdict::Action,
+  },
   /// The transfer matrices: across tasks within a dataset, and across datasets (phase 5).
   Transfer,
   /// Telepath: rescoring, menu capacity and generation against eight controls (phase 6).
   Decode,
   /// Saliency, attention and latency read-outs for one reading (phase 7).
   Lens,
-  /// Measure this machine and the store, and show where every crate stands.
+  /// Show where every crate stands, then run the benchmark suites (time, throughput, heap, compared with the last run).
   Bench(bench::Args),
-}
-
-/// The telemetry guard, where the interrupt handler can reach it: a hard exit drops it first, flushing the files.
-static TELEMETRY: Mutex<Option<telemetry::Guard>> = Mutex::new(None);
-
-/// Takes the telemetry guard out of [`TELEMETRY`]; dropping what it returns flushes the JSON log and the trace.
-///
-/// Returns `None` once the guard has been taken, so the files are flushed once whichever path (the end of `main`
-/// or a second interrupt) gets there first. A poisoned lock is recovered rather than propagated: flushing must not
-/// panic.
-fn release_telemetry() -> Option<telemetry::Guard> {
-  TELEMETRY.lock().unwrap_or_else(PoisonError::into_inner).take()
-}
-
-/// Releases the telemetry guard when `main` returns, by any path; it holds nothing itself.
-struct ReleaseTelemetry;
-
-impl Drop for ReleaseTelemetry {
-  fn drop(&mut self) {
-    drop(release_telemetry());
-  }
-}
-
-// A second interrupt flushes the JSON log and closes the Chrome trace (milliseconds) before it exits, so the events
-// that explain the interrupt are not lost; an event emitted while that flush runs may still be.
-/// Ctrl-C (or SIGTERM) once asks running jobs to stop at their next checkpoint; a second time exits at once.
-///
-/// The second interrupt exits with [`INTERRUPTED`] after releasing the telemetry guard.
-///
-/// # Arguments
-///
-/// * `cancel` - the token every job of this run polls; the handler keeps a clone and cancels it on the first
-///   interrupt.
-///
-/// # Errors
-///
-/// An error naming the handler if one is already installed in this process or the OS refuses it.
-fn install_interrupt(cancel: &Cancel) -> Result<()> {
-  let cancel = cancel.clone();
-  ctrlc::set_handler(move || {
-    if cancel.is_cancelled() {
-      drop(release_telemetry());
-      std::process::exit(i32::from(INTERRUPTED));
-    }
-    cancel.cancel();
-    // The crate root's own target is the bare `the`, which no `the::` verbosity directive matches; name a module.
-    tracing::warn!(
-      target: "the::interrupt",
-      "interrupted: stopping at the next checkpoint (interrupt again to exit now)"
-    );
-  })
-  .wrap_err("cannot install the Ctrl-C handler")
-}
-
-/// Installs `color-eyre`'s report for errors that end `main`, coloured as `--color` asks for stderr.
-///
-/// # Arguments
-///
-/// * `color` - the `--color` choice; `auto` colours only when stderr is a terminal and `NO_COLOR` is unset.
-///
-/// # Errors
-///
-/// An error if a report hook is already installed in this process.
-fn install_error_report(color: ColorArg) -> Result<()> {
-  let colored = telemetry::Color::from(color).resolve(std::io::stderr().is_terminal());
-  HookBuilder::default()
-    .theme(if colored { Theme::dark() } else { Theme::new() })
-    .display_env_section(false)
-    .install()
-}
-
-/// Opens the store the command line names (`--store`, else [`default_root`]), with `--remote` as its remote tier.
-///
-/// [`default_root`]: the::store::default_root
-///
-/// # Arguments
-///
-/// * `cli` - the parsed command line; only `store` and `remote` are read.
-///
-/// # Errors
-///
-/// An error if no default root can be found (a relative `THE_STORE`, say), the store cannot be opened or created, or
-/// the remote is not an existing directory given by absolute path.
-fn open_store(cli: &Cli) -> Result<Store> {
-  let root = match &cli.store {
-    Some(root) => root.clone(),
-    None => the::store::default_root()?,
-  };
-  let store = Store::open(root)?;
-
-  Ok(match &cli.remote {
-    Some(remote) => store.with_remote(DirTier::open(remote)?),
-    None => store,
-  })
 }
 
 /// Says on stderr which phase and crate bring `the <command>`, and returns [`NOT_BUILT`].
 ///
-/// # Arguments
-///
-/// * `status` - the status of the crate that will implement the command.
-/// * `command` - the subcommand's name, as typed after `the`.
+/// `status` is the status of the crate that will hold the command.
 fn not_built(status: &CrateStatus, command: &str) -> ExitCode {
   anstream::eprintln!(
     "`the {command}` is not built yet: it arrives in phase {} with {} ({}).",
@@ -266,49 +197,52 @@ fn not_built(status: &CrateStatus, command: &str) -> ExitCode {
     status.name,
     status.summary
   );
+
   ExitCode::from(NOT_BUILT)
 }
 
 /// Dispatches the parsed command line to its subcommand and returns the exit status it chose.
 ///
-/// The store is opened lazily, so `the ingest probe` and the phase placeholders run without one.
-///
-/// # Arguments
-///
-/// * `cli` - the parsed command line.
-/// * `cancel` - the run's cancellation token, set by the first interrupt.
+/// The store is opened only by the commands that need one, so `the ingest probe` and the phase placeholders run
+/// without a store. `cancel` is the run's cancellation token, which the first interrupt sets.
 ///
 /// # Errors
 ///
-/// Whatever the subcommand returns: a store that cannot be opened, an unknown dataset, an I/O or parse failure; and
+/// Whatever the subcommand returns: a store that cannot be opened, an unknown dataset, an I/O or parse failure. Also
 /// an error for `the store push` without a remote tier. A cancelled run is not an error: it comes back as
 /// [`INTERRUPTED`].
 fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
   Ok(match &cli.command {
-    Command::Ingest { action } => ingest_cmd::run(|| open_store(cli), action, cli.json, cancel)?,
+    Command::Ingest { action } => ingest::run(|| open_store(cli), action, cli.json, cancel)?,
     Command::Store { action } => {
       // Without a tier, `Store::push` uploads nothing and succeeds, which would read as "the remote is up to date".
       ensure!(
-        cli.remote.is_some() || !matches!(action, store_cmd::Action::Push),
+        cli.remote.is_some() || !matches!(action, store::Action::Push),
         "`the store push` needs a remote tier: pass --remote DIR or set THE_STORE_REMOTE"
       );
-      store_cmd::run(&open_store(cli)?, action, cli.json)?
+
+      store::run(&open_store(cli)?, action, cli.json, cancel)?
     }
-    Command::Datasets(args) => datasets_cmd::run(&open_store(cli)?, args, cli.json)?,
+    Command::Datasets(args) => datasets::run(&open_store(cli)?, args, cli.json)?,
     Command::Train => not_built(&the::train::STATUS, "train"),
     Command::Embed => not_built(&the::train::STATUS, "embed"),
-    Command::Verdict => not_built(&the::verdict::STATUS, "verdict"),
+    Command::Verdict { action } => verdict::run(|| open_local_store(cli), action, cli.json, cancel)?,
     Command::Transfer => not_built(&the::train::STATUS, "transfer"),
     Command::Decode => not_built(&the::telepath::STATUS, "decode"),
     Command::Lens => not_built(&the::lens::STATUS, "lens"),
     Command::Bench(args) => {
-      bench::run(&open_store(cli)?, args, cli.json)?;
+      // Reports are saved in the local store alone: a benchmark never reads or writes the remote tier.
+      bench::run(open_local_store(cli)?, args, cli.json, cancel)?;
+
       ExitCode::SUCCESS
     }
   })
 }
 
 /// Parses the command line, installs telemetry and the interrupt handler, and runs the subcommand.
+///
+/// The order of the first steps matters. The workspace's `.env` is loaded before anything reads a `THE_*` variable,
+/// and before the command line is parsed, so a malformed file stops every run, `the --help` included.
 ///
 /// # Errors
 ///
@@ -320,10 +254,13 @@ fn main() -> Result<ExitCode> {
 
   // Before anything reads a `THE_*` variable; the shell's values win over the file's.
   the::dotenv::load()?;
+
   let mut cli = Cli::parse();
+
   if cli.remote.is_none() {
     cli.remote = the::store::env_var(REMOTE_ENV).map(PathBuf::from);
   }
+
   install_error_report(cli.color)?;
   anstream::ColorChoice::from(cli.color).write_global();
 
@@ -335,7 +272,9 @@ fn main() -> Result<ExitCode> {
     chrome: cli.trace_chrome.clone(),
     ..telemetry::Options::default()
   })?;
+
   *TELEMETRY.lock().unwrap_or_else(PoisonError::into_inner) = Some(guard);
+
   let _release = ReleaseTelemetry;
   let cancel = Cancel::default();
   install_interrupt(&cancel)?;
@@ -379,17 +318,47 @@ mod tests {
     assert_eq!(cli.color, ColorArg::Never);
     assert_eq!(cli.log_json, Some(PathBuf::from("run.jsonl")));
     assert_eq!(cli.trace_chrome, Some(PathBuf::from("trace.json")));
+
     Ok(())
   }
 
   #[test]
-  fn the_telemetry_guard_is_released_once() {
-    *TELEMETRY.lock().unwrap_or_else(PoisonError::into_inner) = Some(telemetry::Guard::default());
-    assert!(
-      release_telemetry().is_some(),
-      "the interrupt handler can take the guard"
+  fn downloads_is_read_by_fetch_and_by_a_build_that_fetches_and_refused_by_one_that_does_not() -> Result<(), clap::Error>
+  {
+    /// The ingest action a command line names.
+    fn action(line: &[&str]) -> Result<ingest::Action, clap::Error> {
+      match Cli::try_parse_from(line)?.command {
+        Command::Ingest { action } => Ok(action),
+        other => panic!("an ingest command line parsed as {other:?}"),
+      }
+    }
+
+    // `--jobs` is the hidden old name of `--downloads` on a fetch.
+    for flag in ["--downloads", "--jobs"] {
+      assert!(matches!(
+        action(&["the", "ingest", "fetch", flag, "2"])?,
+        ingest::Action::Fetch { downloads: Some(2), .. }
+      ));
+    }
+
+    assert!(matches!(
+      action(&["the", "ingest", "build", "--fetch", "--jobs", "3", "--downloads", "2"])?,
+      ingest::Action::Build {
+        fetch: true,
+        jobs: Some(3),
+        downloads: Some(2),
+        ..
+      }
+    ));
+
+    let alone = action(&["the", "ingest", "build", "--downloads", "2"]).err();
+
+    assert_eq!(
+      alone.map(|error| error.kind()),
+      Some(clap::error::ErrorKind::MissingRequiredArgument)
     );
-    assert!(release_telemetry().is_none(), "and nothing is dropped twice");
+
+    Ok(())
   }
 
   #[test]
