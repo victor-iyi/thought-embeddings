@@ -329,11 +329,31 @@ fn a_pass_is_cached_the_moment_its_binary_ends_even_if_the_run_never_finishes() 
   let dir = scratch("incremental");
   let root = tracked_tree(&dir);
   let cache = dir.join("cache");
-  let options = ["--cache", text(&cache), "--root", text(&root)];
+  let budgets = dir.join("budgets.toml");
+
+  // The scheduler starts the longest time budgets first. Budgets above the hang's default put both quick binaries
+  // ahead of it, so the probe runs even on a runner with room for one binary at a time.
+  std::fs::write(
+    &budgets,
+    format!(
+      "[binary.\"{PROBE}\"]\nrss_mib = 64\nwall_secs = 900\n\n\
+       [binary.\"guard-fixture:bin/guard-fixture\"]\nrss_mib = 64\nwall_secs = 900\n"
+    ),
+  )
+  .expect("budgets");
+
+  let options = [
+    "--cache",
+    text(&cache),
+    "--root",
+    text(&root),
+    "--budgets",
+    text(&budgets),
+  ];
 
   // The hang keeps the run going; the probe passes in a moment. The whole group is killed once the partial report
-  // names the probe, not at the first cache entry: the fixture's other quick binary may finish first, and with few
-  // binaries at once the probe may not have started yet. Testguard caches a pass before it rewrites the report.
+  // names the probe, not at the first cache entry: the fixture's other quick binary may finish first. Testguard
+  // caches a pass before it rewrites the report.
   let report_path = dir.join("partial.json");
   let mut run = command(
     &manifest(),
@@ -348,7 +368,8 @@ fn a_pass_is_cached_the_moment_its_binary_ends_even_if_the_run_never_finishes() 
   .spawn()
   .expect("testguard starts");
 
-  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+  // Inside the smallest kill limit an outer testguard gives this binary, so a stall fails here, with its reason.
+  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
 
   // Kept as read while the run was going: a rewrite the kill cuts short must not stand in for it.
   let partial = loop {
