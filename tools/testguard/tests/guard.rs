@@ -331,11 +331,14 @@ fn a_pass_is_cached_the_moment_its_binary_ends_even_if_the_run_never_finishes() 
   let cache = dir.join("cache");
   let options = ["--cache", text(&cache), "--root", text(&root)];
 
-  // The hang keeps the run going; the probe passes in a moment. The whole group is killed once an entry appears.
+  // The hang keeps the run going; the probe passes in a moment. The whole group is killed once the partial report
+  // names the probe, not at the first cache entry: the fixture's other quick binary may finish first, and with few
+  // binaries at once the probe may not have started yet. Testguard caches a pass before it rewrites the report.
+  let report_path = dir.join("partial.json");
   let mut run = command(
     &manifest(),
     &shared_target(),
-    &dir.join("partial.json"),
+    &report_path,
     &options,
     &[("FIXTURE_HANG", "1")],
   )
@@ -347,10 +350,17 @@ fn a_pass_is_cached_the_moment_its_binary_ends_even_if_the_run_never_finishes() 
 
   let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
 
-  while std::fs::read_dir(&cache).map_or(0, Iterator::count) == 0 {
+  // Kept as read while the run was going: a rewrite the kill cuts short must not stand in for it.
+  let partial = loop {
+    if let Ok(text) = std::fs::read_to_string(&report_path)
+      && text.contains(PROBE)
+    {
+      break text;
+    }
+
     assert!(
       std::time::Instant::now() < deadline,
-      "no entry was written while the run was going"
+      "the partial report never named the probe while the run was going"
     );
     assert!(
       run.try_wait().expect("status").is_none(),
@@ -358,19 +368,16 @@ fn a_pass_is_cached_the_moment_its_binary_ends_even_if_the_run_never_finishes() 
     );
 
     std::thread::sleep(std::time::Duration::from_millis(100));
-  }
+  };
 
   let group = nix::unistd::Pid::from_raw(i32::try_from(run.id()).expect("a pid"));
 
   nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).expect("the group is killed");
   run.wait().expect("the run is reaped");
 
-  let partial =
-    std::fs::read_to_string(dir.join("partial.json")).expect("the partial report was written as binaries ended");
-
   assert!(
-    partial.contains(PROBE),
-    "the partial report names the finished binary: {partial}"
+    std::fs::read_dir(&cache).map_or(0, Iterator::count) > 0,
+    "the cache holds the passes written before the kill: {partial}"
   );
 
   let (_, second) = guard(&dir, &options, &[]);

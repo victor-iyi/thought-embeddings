@@ -1,7 +1,6 @@
 //! How much memory the machine, or the container the run lives in, really allows.
 
 use std::path::Path;
-use std::process::Command;
 
 /// Memory assumed when the platform gives no answer: small on purpose, so the scheduler errs towards running less at once.
 pub const FALLBACK_BYTES: u64 = 4 << 30;
@@ -29,7 +28,7 @@ fn read_total() -> Option<u64> {
 
   #[cfg(target_os = "macos")]
   {
-    let output = Command::new("/usr/sbin/sysctl")
+    let output = std::process::Command::new("/usr/sbin/sysctl")
       .args(["-n", "hw.memsize"])
       .output()
       .ok()?;

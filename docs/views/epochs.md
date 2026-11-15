@@ -75,11 +75,9 @@ checked by a test in `crates/the-view/tests/epochs.rs` or `crates/the-view/tests
 
 How to read it:
 
-- Both timelines use the same scale. The top one shows rows 1244 to 1556 of the part. The bottom one shows rows 394
-  to 706.
+- Both timelines use the same scale. The top one shows rows 1244 to 1556 of the part. The bottom one shows rows 394 to 706.
 - Each band is one span. In this dataset one span holds one sentence.
-- The bracket over a word's fixations shows the group. It is not a row range: words have no extent of their own
-  here.
+- The bracket over a word's fixations shows the group. It is not a row range: words have no extent of their own here.
 - The refused window and the stray fixation are two separate problems. The window belongs to "the cat sat" and
   would cross the end of span 0 at row 650. The stray fixation's rows are in span 1, and its own sentence is span 2.
   Both happen to touch row 660.

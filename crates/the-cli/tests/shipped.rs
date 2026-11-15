@@ -19,8 +19,10 @@ const WITH_TEST_CODE: [&str; 5] = ["the-ir", "the-adapter", "the-ingest", "the-d
 ///
 /// Only normal and build dependencies count: what tests and examples add is never in the binary.
 fn linked(flags: &[&str]) -> Result<BTreeMap<String, Vec<String>>, Box<dyn std::error::Error>> {
+  // Colour off whatever `CARGO_TERM_COLOR` says: it wraps the `(*)` marker in escape codes the parse cannot strip.
   let output = Command::new(env!("CARGO"))
     .args(["tree", "--offline", "--package", "the-cli", "--edges", "normal,build"])
+    .args(["--color", "never"])
     .args(["--prefix", "none", "--format", "{p}|{f}"])
     .args(flags)
     .current_dir(env!("CARGO_MANIFEST_DIR"))
