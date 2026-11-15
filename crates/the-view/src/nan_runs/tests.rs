@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use the_store::{Npy, NpyWriter};
+use the_store::{Cancel, Npy, NpyWriter};
 
 use super::build::{Scanner, scan_recording};
 use super::read::NanTable;
@@ -30,7 +30,7 @@ type Scanned = (Vec<[i64; recording_run::WIDTH]>, NanReport);
 /// The runs table and report `scan_recording` gives for `parts` with ranges of `range_bytes`.
 fn scanned(parts: &[PathBuf], range_bytes: usize) -> Result<Scanned, Box<dyn std::error::Error>> {
   let out = crate::testing::tempdir()?;
-  let (entry, report) = scan_recording(parts, range_bytes, out.path())?;
+  let (entry, report) = scan_recording(parts, range_bytes, &Cancel::new(), out.path())?;
   let table = Npy::open(out.path().join(&entry.path))?;
 
   Ok((table.rows::<i64, { recording_run::WIDTH }>()?.to_vec(), report))
@@ -252,7 +252,7 @@ fn the_runs_are_the_same_bytes_on_one_thread_as_on_every_core() -> TestResult {
   let build = |threads: usize| -> Result<_, Box<dyn std::error::Error>> {
     let out = crate::testing::tempdir()?;
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-    let (entry, report) = pool.install(|| scan_recording(&parts, 4096, out.path()))?;
+    let (entry, report) = pool.install(|| scan_recording(&parts, 4096, &Cancel::new(), out.path()))?;
 
     Ok((entry.blake3, entry.bytes, report))
   };
@@ -269,9 +269,30 @@ fn a_part_that_does_not_hold_f32_is_refused_not_read_as_f32() -> TestResult {
   NpyWriter::write_array(dir.path(), "part-0.npy", &[4, 1], &[0x7fc0_0000_i32; 4])?;
 
   let out = crate::testing::tempdir()?;
-  let refused = scan_recording(&[dir.path().join("part-0.npy")], RANGE_BYTES, out.path());
+  let refused = scan_recording(
+    &[dir.path().join("part-0.npy")],
+    RANGE_BYTES,
+    &Cancel::new(),
+    out.path(),
+  );
 
   assert!(matches!(refused, Err(ViewError::Ir(_))), "{refused:?}");
+
+  Ok(())
+}
+
+#[test]
+fn a_scan_stops_when_its_token_fires_and_publishes_nothing() -> TestResult {
+  let dir = crate::testing::tempdir()?;
+  let parts = [part(dir.path(), "part-0.npy", &vec![f32::NAN; 40_000])?];
+
+  let cancel = Cancel::new();
+  cancel.cancel();
+
+  let out = crate::testing::tempdir()?;
+  let stopped = scan_recording(&parts, 4096, &cancel, out.path());
+
+  assert!(matches!(stopped, Err(ViewError::Cancelled)), "{stopped:?}");
 
   Ok(())
 }

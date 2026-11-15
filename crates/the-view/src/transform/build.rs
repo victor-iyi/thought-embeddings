@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use rayon::prelude::*;
-use the_store::{Determinism, FileEntry, NpyWriter, Recipe, producer};
+use the_store::{FileEntry, NpyWriter, Recipe, producer};
 
 use super::eigen::inverse_sqrt;
 use super::{
@@ -14,6 +14,7 @@ use super::{
 use crate::error::ViewError;
 use crate::frame::{Frame, UNSET};
 use crate::json::write_json;
+use crate::produce::produce;
 use crate::splits::Role;
 use crate::table::code;
 
@@ -220,7 +221,7 @@ impl Frame {
   /// # Errors
   ///
   /// [`ViewError::Request`], before any work, if the fit names no role, its shrinkage is outside 0 to 1, or it sees
-  /// no epoch; then as the store and the IR fail.
+  /// no epoch; then as the store and the IR fail, and [`ViewError::Cancelled`] once the frame's token fires.
   ///
   /// # Examples
   ///
@@ -248,6 +249,8 @@ impl Frame {
   /// # }
   /// ```
   pub fn fit(&self, fit: &Fit) -> Result<Fitted, ViewError> {
+    self.cancel().check()?;
+
     if fit.roles().is_empty() {
       return Err(ViewError::Request("a fit must see at least one role".into()));
     }
@@ -276,11 +279,7 @@ impl Frame {
       .input(self.epochs().key())
       .params(&(fit, basis, digests))?;
 
-    let (artifact, outcome) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        self.write_fit(fit, basis, &groups, dir).map_err(Into::into)
-      })?;
+    let (artifact, outcome) = produce(self.store(), &recipe, |dir| self.write_fit(fit, basis, &groups, dir))?;
 
     Fitted::open(&artifact.dir, artifact.key(), outcome, self.id())
   }
@@ -352,12 +351,16 @@ impl Frame {
     let mut totals: Vec<Partial> = groups.iter().map(|_| Partial::empty(transform, width)).collect();
 
     for batch in chunks.chunks(BATCH_CHUNKS) {
+      self.cancel().check()?;
+
       let partials = batch
         .par_iter()
         .map_init(Scratch::default, |scratch, chunk| -> Result<Partial, ViewError> {
           let mut partial = Partial::empty(transform, width);
 
           for &row in chunk.rows {
+            self.cancel().check()?;
+
             let length = self.length(row).unwrap_or(0);
             scratch.rows.resize(length * width, 0.0);
             scratch.valid.resize(length, 0);

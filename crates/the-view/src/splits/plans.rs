@@ -6,7 +6,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use the_ir::IrError;
-use the_store::{FileEntry, NpyWriter};
+use the_store::{Cancel, FileEntry, NpyWriter};
 
 use super::fold::{Marks, Plan, fold};
 use super::seeded::{Seeded, share};
@@ -256,21 +256,33 @@ pub(super) fn plans(
 ///
 /// # Arguments
 ///
+/// * `cancel` - polled before each fold is built.
 /// * `dir` - an empty directory (a store producer's staging directory).
 ///
 /// # Errors
 ///
-/// As [`plans`] and [`fold`]; [`ViewError::Request`] if no fold could be built; [`ViewError::Store`] or
-/// [`ViewError::Ir`] if a file cannot be written.
-pub(super) fn write_split(table: &UnitTable, split: &Split, dir: &Path) -> Result<Vec<FileEntry>, ViewError> {
+/// As [`plans`] and [`fold`]; [`ViewError::Request`] if no fold could be built; [`ViewError::Cancelled`] once
+/// `cancel` fires; [`ViewError::Store`] or [`ViewError::Ir`] if a file cannot be written.
+pub(super) fn write_split(
+  table: &UnitTable,
+  split: &Split,
+  cancel: &Cancel,
+  dir: &Path,
+) -> Result<Vec<FileEntry>, ViewError> {
+  cancel.check()?;
+
   let qualifying = table.qualifying(split.protocol);
   let cells = plans(split, table, &qualifying.0)?;
 
   let built = cells
     .into_par_iter()
-    .map(|cell| match cell {
-      Ok(plan) => Ok(fold(&plan, split, table, &qualifying)?.map(|fold| (plan, fold))),
-      Err(skipped) => Ok(Err(skipped)),
+    .map(|cell| {
+      cancel.check()?;
+
+      match cell {
+        Ok(plan) => Ok(fold(&plan, split, table, &qualifying)?.map(|fold| (plan, fold))),
+        Err(skipped) => Ok(Err(skipped)),
+      }
     })
     .collect::<Result<Vec<_>, ViewError>>()?;
 

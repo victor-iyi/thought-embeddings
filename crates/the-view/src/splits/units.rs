@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use the_ir::layout::{EVENT_TEXTS, EVENTS, EXTENTS};
 use the_ir::{EventKind, IrError, StreamKind};
-use the_store::{Determinism, Key, Npy, NpyTable, Recipe, producer};
+use the_store::{Key, NpyTable, Recipe, producer};
 
 use super::spec::{Exclusion, Protocol};
 use super::unit_column::NONE;
@@ -18,6 +18,7 @@ use super::{
 };
 use crate::error::ViewError;
 use crate::json::read_json;
+use crate::produce::produce;
 use crate::table::{at, flat, open_flat, open_rows};
 use crate::view::View;
 
@@ -45,6 +46,8 @@ pub(crate) struct UnitTable {
   near_offsets: NpyTable<i64, 1>,
   /// The near-duplicate neighbours.
   near: NpyTable<u32, 1>,
+  /// The stimuli's content ids, sorted: a stimulus is its row here.
+  ids: NpyTable<u64, 1>,
   /// How many stimuli there are.
   pub(super) stimuli: usize,
   /// Subject and task names.
@@ -77,7 +80,7 @@ impl UnitTable {
   ///
   /// [`ViewError::Ir`] naming the broken invariant, [`ViewError::Store`] if a table has the wrong dtype.
   pub(super) fn open(dir: &Path, output: Key, recordings: usize) -> Result<Self, ViewError> {
-    let stimuli_ids = Npy::open(dir.join(STIMULI))?;
+    let ids: NpyTable<u64, 1> = open_flat(dir, STIMULI)?;
 
     let table = Self {
       output,
@@ -86,7 +89,8 @@ impl UnitTable {
       classes: open_flat(dir, CLASSES)?,
       near_offsets: open_flat(dir, NEAR_OFFSETS)?,
       near: open_flat(dir, NEAR)?,
-      stimuli: stimuli_ids.as_slice::<u64>()?.len(),
+      stimuli: flat(&ids).len(),
+      ids,
       names: read_json(dir, NAMES)?,
       qualified: Mutex::new([None, None]),
     };
@@ -102,7 +106,7 @@ impl UnitTable {
       return Err(invalid("the units' tables disagree in shape".into()));
     }
 
-    let (rows, columns, ids) = (table.rows(), table.columns(), stimuli_ids.as_slice::<u64>()?);
+    let (rows, columns, ids) = (table.rows(), table.columns(), table.stimuli_ids());
     let (subjects, tasks, stimuli) = (table.names.subjects.len(), table.names.tasks.len(), table.stimuli);
 
     let rows_ok = rows.par_windows(2).all(|pair| pair[0] < pair[1])
@@ -141,6 +145,11 @@ impl UnitTable {
   /// Every unit's columns.
   pub(super) fn columns(&self) -> &[[u32; unit_column::WIDTH]] {
     self.columns.rows()
+  }
+
+  /// Each stimulus's content id, sorted.
+  pub(super) fn stimuli_ids(&self) -> &[u64] {
+    flat(&self.ids)
   }
 
   /// Each stimulus's canonical class.
@@ -235,6 +244,8 @@ impl View {
   /// the store fail.
   pub(super) fn split_units(&self, unit: EventKind) -> Result<Arc<UnitTable>, ViewError> {
     self.split_units.get_or_open(&unit, || {
+      self.cancel().check()?;
+
       let index = self.dataset().index();
       let invalid = |reason: String| ViewError::Ir(IrError::invalid(self.dataset().dir(), reason));
       let read = [EVENTS, EVENT_TEXTS, EXTENTS];
@@ -278,11 +289,15 @@ impl View {
       )
       .params(&(unit, &described))?;
 
-      let (artifact, _) = self
-        .store()
-        .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-          write_units(&self.every_recording()?, unit, self.dataset().texts(), dir).map_err(Into::into)
-        })?;
+      let (artifact, _) = produce(self.store(), &recipe, |dir| {
+        write_units(
+          &self.every_recording()?,
+          unit,
+          self.dataset().texts(),
+          self.cancel(),
+          dir,
+        )
+      })?;
 
       UnitTable::open(&artifact.dir, artifact.manifest.output, index.recordings.len())
     })

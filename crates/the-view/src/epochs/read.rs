@@ -2,9 +2,11 @@
 //! a segment's samples as a slice of the mapped part, and a feature's value for each epoch.
 
 use std::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
-use the_ir::{IrError, Recording};
+use the_ir::layout::event;
+use the_ir::{EventKind, IrError, Recording};
 use the_store::Key;
 
 use super::spec::EpochReport;
@@ -71,6 +73,8 @@ pub struct RecordingEpochs<'a> {
   outside: &'a [i64],
   /// What building them saw.
   report: &'a EpochReport,
+  /// Where this recording's per-epoch word counts are kept once computed.
+  words: &'a Mutex<Option<Arc<[u32]>>>,
 }
 
 impl<'a> RecordingEpochs<'a> {
@@ -89,6 +93,7 @@ impl<'a> RecordingEpochs<'a> {
       segments: tables.segments(),
       outside: tables.outside(),
       report,
+      words: tables.words(position),
     }
   }
 
@@ -254,6 +259,105 @@ impl<'a> RecordingEpochs<'a> {
       .part(self.stream, part)?
       .get(start..end)
       .ok_or_else(invalid)
+  }
+
+  /// The number of words of each epoch's sentence: the Word events whose parent is the sentence at or above the
+  /// epoch's group event.
+  ///
+  /// A sentence, word or fixation epoch carries its sentence's count. It is 0 for an epoch with no sentence above
+  /// it (a trial). The counts come from one pass over the recording's events, made the first time and kept with the
+  /// epochs' tables; the pass is skipped when no epoch has a sentence.
+  ///
+  /// # Errors
+  ///
+  /// [`ViewError::Ir`] if the recording's events do not read.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_view::{Epoch, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::reading(&store, "reading")?;
+  ///
+  /// // The fixture's sentences are "the cat sat", "a dog ran far away" and "birds sing".
+  /// let epochs = View::open(&store, "reading")?.epochs(&Epoch::new(EventKind::Sentence, "eeg"))?;
+  /// let counts = epochs.recording(0).ok_or("a recording")?.word_counts()?;
+  /// assert_eq!(&counts[..3], &[3, 5, 2]);
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn word_counts(&self) -> Result<Arc<[u32]>, ViewError> {
+    // Held while computed: the pass runs once, and a thread asking meanwhile waits for its result.
+    let mut slot = self.words.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if let Some(counts) = slot.as_ref() {
+      return Ok(Arc::clone(counts));
+    }
+
+    let events = self.recording.events()?;
+
+    // Each epoch's sentence: its group event or the nearest ancestor of that. A fixation's group is its word, so it
+    // counts its sentence's words; a recording with no sentences (a trial) has none.
+    let sentences: Vec<Option<i64>> = self
+      .epochs
+      .par_iter()
+      .map(|row| {
+        ancestor(events, row[epoch::GROUP], EventKind::Sentence.code()).and_then(|found| i64::try_from(found).ok())
+      })
+      .collect();
+
+    let counts: Arc<[u32]> = if sentences.iter().all(Option::is_none) {
+      // Nothing to count: the pass over the events is skipped.
+      vec![0; self.epochs.len()].into()
+    } else {
+      let word = EventKind::Word.code();
+
+      // The parents of every word, sorted: a sentence's words are then a run, found by two binary searches, instead
+      // of a counter per event.
+      let mut parents: Vec<i64> = events
+        .par_iter()
+        .filter(|row| row[event::KIND] == word)
+        .map(|row| row[event::PARENT])
+        .collect();
+
+      parents.par_sort_unstable();
+
+      sentences
+        .par_iter()
+        .map(|sentence| {
+          let Some(sentence) = *sentence else {
+            return 0;
+          };
+
+          let (below, through) = (
+            parents.partition_point(|&parent| parent < sentence),
+            parents.partition_point(|&parent| parent <= sentence),
+          );
+
+          u32::try_from(through - below).unwrap_or(u32::MAX)
+        })
+        .collect::<Vec<_>>()
+        .into()
+    };
+
+    *slot = Some(Arc::clone(&counts));
+
+    Ok(counts)
+  }
+
+  /// The number of words of epoch `epoch`'s sentence; 0 for an epoch that does not exist or has no sentence above it.
+  ///
+  /// Each call after the first is a lookup: [`word_counts`](Self::word_counts) holds the pass.
+  ///
+  /// # Errors
+  ///
+  /// As [`word_counts`](Self::word_counts).
+  pub fn word_count(&self, epoch: usize) -> Result<u32, ViewError> {
+    Ok(self.word_counts()?.get(epoch).copied().unwrap_or(0))
   }
 
   // A per-epoch value from THE-IR's features; computed values (band power) will join as a source of their own.

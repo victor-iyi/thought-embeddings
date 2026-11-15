@@ -16,13 +16,14 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use the_ir::{IrError, Recording, layout::span};
-use the_store::{Determinism, FileEntry, Key, Npy, NpyTable, NpyWriter, Recipe, producer};
+use the_store::{Cancel, FileEntry, Key, Npy, NpyTable, NpyWriter, Recipe, producer};
 
 use filter::Polyphase;
 pub(crate) use filter::Ratio;
 
 use crate::batch::batches;
 use crate::error::ViewError;
+use crate::produce::produce;
 use crate::table::{at, code, open_rows};
 use crate::view::View;
 
@@ -184,8 +185,14 @@ struct Piece {
 /// Writes `recording`'s stream `stream` resampled by `ratio` into `dir`.
 ///
 /// Spans are cut into pieces of at most [`PIECE_ROWS`] output rows; a batch of pieces is computed on all cores and
-/// appended in order, so the bytes do not depend on the thread count.
-fn write(recording: &Recording, stream: usize, ratio: Ratio, dir: &Path) -> Result<Vec<FileEntry>, ViewError> {
+/// appended in order, so the bytes do not depend on the thread count. `cancel` is polled before each batch and piece.
+fn write(
+  recording: &Recording,
+  stream: usize,
+  ratio: Ratio,
+  cancel: &Cancel,
+  dir: &Path,
+) -> Result<Vec<FileEntry>, ViewError> {
   let filter = Polyphase::new(ratio);
   let channels = recording.streams()[stream].meta.montage.channels.len();
   let spans = recording.spans(stream)?;
@@ -219,9 +226,13 @@ fn write(recording: &Recording, stream: usize, ratio: Ratio, dir: &Path) -> Resu
   let weights: Vec<u64> = pieces.iter().map(|piece| piece.rows).collect();
 
   for range in batches(&weights, BATCH_OUT_ROWS) {
+    cancel.check()?;
+
     let computed = pieces[range]
       .par_iter()
       .map_init(Vec::new, |scratch, piece| -> Result<Vec<f32>, ViewError> {
+        cancel.check()?;
+
         let input = recording.span_samples(stream, piece.span)?;
         let mut out = vec![0.0; usize::try_from(piece.rows).unwrap_or(0) * channels];
         filter.apply(input, channels, piece.first, &mut out, scratch);
@@ -249,6 +260,8 @@ impl View {
   ///
   /// As the store and the IR fail.
   pub(crate) fn resampled(&self, position: usize, stream: usize, ratio: Ratio) -> Result<Arc<Resampled>, ViewError> {
+    self.cancel().check()?;
+
     let entry = &self.dataset().index().recordings[position];
     let recording = self.recording(position)?;
     let meta = &recording.streams()[stream].meta;
@@ -258,11 +271,9 @@ impl View {
       .input(entry.key)
       .params(&(&meta.name, ratio.up, ratio.down))?;
 
-    let (artifact, _) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        write(&recording, stream, ratio, dir).map_err(Into::into)
-      })?;
+    let (artifact, _) = produce(self.store(), &recipe, |dir| {
+      write(&recording, stream, ratio, self.cancel(), dir)
+    })?;
 
     let spans = recording.spans(stream)?.len();
 

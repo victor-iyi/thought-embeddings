@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use the_ir::layout::{NONE, event, extent, span};
 use the_ir::{EventKind, Recording};
-use the_store::{FileEntry, NpyWriter};
+use the_store::{Cancel, FileEntry, NpyWriter};
 
 use super::placement::{Placement, Placer};
 use super::spec::{Containment, Epoch, EpochReport, Policy, onset_window};
@@ -301,16 +301,18 @@ fn local(recording: &Recording, spec: &Epoch) -> Result<Local, ViewError> {
 /// * `recordings` - every recording of the dataset index, opened, in index order.
 /// * `anchors` - how many anchor events each of `recordings` has, as the dataset index counts them: what sizes a
 ///   batch.
+/// * `cancel` - polled before each batch and each recording.
 /// * `dir` - an empty directory (a store producer's staging directory).
 ///
 /// # Errors
 ///
-/// [`ViewError::Request`] for an empty window or one outside an epoched release's, and [`ViewError::Ir`] or
-/// [`ViewError::Store`] if a table cannot be read or written.
+/// [`ViewError::Request`] for an empty window or one outside an epoched release's, [`ViewError::Cancelled`] once
+/// `cancel` fires, and [`ViewError::Ir`] or [`ViewError::Store`] if a table cannot be read or written.
 pub(crate) fn write(
   recordings: &[Arc<Recording>],
   anchors: &[u64],
   spec: &Epoch,
+  cancel: &Cancel,
   dir: &Path,
 ) -> Result<Vec<FileEntry>, ViewError> {
   let mut epochs_out = NpyWriter::<i64>::create(dir, EPOCHS, &[epoch::WIDTH as u64])?;
@@ -324,6 +326,7 @@ pub(crate) fn write(
 
   in_batches(
     anchors,
+    cancel,
     |position| local(&recordings[position], spec),
     |position, (runs, report)| {
       let count: usize = runs.iter().map(|rows| rows.epochs.len()).sum();

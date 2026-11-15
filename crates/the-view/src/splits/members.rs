@@ -4,17 +4,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
-use the_store::{Determinism, Key, Outcome, Recipe, producer};
+use the_store::{Key, Outcome};
 
 use super::fold::{Marks, Plan, role};
-use super::plans::{read_plans, write_split};
-use super::spec::{Fold, Protocol, Role, Skipped, Split};
+use super::spec::{Fold, Role, Skipped, Split};
 use super::units::{Qualified, UnitTable};
-use super::{FOLDS, SKIPPED, SPLITS_VERSION, unit_column, unit_row};
-use crate::error::ViewError;
-use crate::json::read_json;
+use super::{unit_column, unit_row};
 use crate::table::at;
-use crate::view::View;
 
 /// One fold's members per role, as rows of [`Splits::unit_rows`], sorted.
 ///
@@ -129,35 +125,38 @@ impl Members {
 /// [`NEAR_OFFSETS`]: crate::NEAR_OFFSETS
 /// [`NEAR`]: crate::NEAR
 /// [`NAMES`]: crate::NAMES
+/// [`SKIPPED`]: crate::SKIPPED
+/// [`FOLDS`]: crate::FOLDS
+/// [`View::splits`]: crate::View::splits
 /// [`PLANS`]: crate::PLANS
 /// [`CHOSEN_OFFSETS`]: crate::CHOSEN_OFFSETS
 /// [`CHOSEN`]: crate::CHOSEN
 #[derive(Debug)]
 pub struct Splits {
   /// The spec.
-  split: Split,
+  pub(super) split: Split,
   /// The artifact's key.
-  key: Key,
+  pub(super) key: Key,
   /// Whether the artifact was built now or found.
-  outcome: Outcome,
+  pub(super) outcome: Outcome,
   /// The folds.
-  folds: Vec<Fold>,
+  pub(super) folds: Vec<Fold>,
   /// The folds that could not be built.
-  skipped: Vec<Skipped>,
+  pub(super) skipped: Vec<Skipped>,
   /// The units, shared with the view's other splits of the unit kind.
-  table: Arc<UnitTable>,
+  pub(super) table: Arc<UnitTable>,
   /// Each fold's plan.
-  plans: Vec<Plan>,
+  pub(super) plans: Vec<Plan>,
   /// The units the protocol can place, in order, and the others' exclusions; shared with the units table.
-  qualifying: Arc<Qualified>,
+  pub(super) qualifying: Arc<Qualified>,
   // One fold's members can be most of the units (a training role), so only the last fold asked for is kept: the
   // cache stays one fold however many are visited, and a fold costs one parallel pass to derive again.
   /// The last fold whose members were asked for, and its members.
-  last: Mutex<Option<(usize, Arc<Members>)>>,
+  pub(super) last: Mutex<Option<(usize, Arc<Members>)>>,
   /// Whether each recording of the index is selected.
-  selected: Vec<bool>,
+  pub(super) selected: Vec<bool>,
   /// Whether every recording is selected.
-  everything: bool,
+  pub(super) everything: bool,
 }
 
 impl Splits {
@@ -208,6 +207,59 @@ impl Splits {
   #[must_use]
   pub fn unit_columns(&self) -> &[[u32; unit_column::WIDTH]] {
     self.table.columns()
+  }
+
+  /// Every stimulus's content id, sorted: a stimulus is its row here, as in [`unit_column::STIMULUS`].
+  ///
+  /// A content id is the same for every reader of the same normalised text, so it is what joins readings across
+  /// subjects and datasets.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_view::{Protocol, Split, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::readers(&store, "readers")?;
+  ///
+  /// let splits = View::open(&store, "readers")?.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
+  ///
+  /// // Six stimuli, the first two near-duplicates; rows rise with the ids.
+  /// assert_eq!(splits.stimuli().len(), 6);
+  /// assert!(splits.stimuli().windows(2).all(|pair| pair[0] < pair[1]));
+  /// assert_eq!(splits.subject_names().len(), 6);
+  /// assert_eq!(splits.task_names(), ["listen", "read"]);
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn stimuli(&self) -> &[u64] {
+    self.table.stimuli_ids()
+  }
+
+  /// The names of the non-aggregate subjects, sorted: row `i` is subject `i` of [`unit_column::SUBJECT`] and of
+  /// [`Frame::subjects`](crate::Frame::subjects).
+  #[must_use]
+  pub fn subject_names(&self) -> &[String] {
+    &self.table.names.subjects
+  }
+
+  /// The names of every recording's tasks, sorted: row `i` is task `i` of [`unit_column::TASK`].
+  #[must_use]
+  pub fn task_names(&self) -> &[String] {
+    &self.table.names.tasks
+  }
+
+  /// The stimuli that are near-duplicates of `stimulus` (rows of [`stimuli`](Self::stimuli)), rising; empty for a
+  /// stimulus with none or one that does not exist.
+  ///
+  /// Two stimuli are near-duplicates when their word sets pass [`NEAR_DUPLICATE`](crate::NEAR_DUPLICATE).
+  #[must_use]
+  pub fn near(&self, stimulus: u32) -> &[u32] {
+    self.table.neighbours(stimulus)
   }
 
   /// The members of fold `fold`, over every recording of the dataset.
@@ -354,115 +406,5 @@ impl Splits {
       })
       .map(|row| (at(row[unit_row::RECORDING]), row[unit_row::EVENT]))
       .collect()
-  }
-}
-
-impl View {
-  /// The split `split` describes.
-  ///
-  /// It comes from one store artifact per (spec, units), built on all cores the first time and mapped after. Its
-  /// units are another artifact, shared by every split of the unit kind. Each fold's promises are checked as it is
-  /// built: [`Protocol`] lists them.
-  ///
-  /// # Errors
-  ///
-  /// Before any work: [`ViewError::Unmet`] if the dataset lacks `subjects.multi` (or `tasks.multi` for transfer), and
-  /// [`ViewError::Request`] for no event of the unit kind, fewer than four subjects, or a percent outside 1 to 99. In
-  /// the build: fewer than four subjects with qualifying units, no fold that could be built, or more than
-  /// [`MAX_NEAR_CANDIDATES`] candidates or [`MAX_NEAR_PAIRS`] near-duplicates. Then as the store and the IR fail.
-  ///
-  /// [`MAX_NEAR_CANDIDATES`]: super::MAX_NEAR_CANDIDATES
-  /// [`MAX_NEAR_PAIRS`]: super::MAX_NEAR_PAIRS
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-  /// use the_ir::EventKind;
-  /// use the_view::{Protocol, Role, Split, View, testing};
-  ///
-  /// let root = the_view::testing::tempdir()?;
-  /// let store = the_store::Store::open(root.path())?;
-  /// testing::readers(&store, "readers")?;
-  ///
-  /// let view = View::open(&store, "readers")?;
-  /// let splits = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
-  /// assert_eq!(splits.folds().len(), 6);
-  /// assert_eq!(splits.members(0).role(Role::Test).len(), 9, "S1's 9 sentences with EEG");
-  /// # Ok(())
-  /// # }
-  /// ```
-  pub fn splits(&self, split: &Split) -> Result<Splits, ViewError> {
-    let index = self.dataset().index();
-    let mut needed = vec![the_ir::Capability::SubjectsMulti];
-
-    if split.protocol == Protocol::TransferTask {
-      needed.push(the_ir::Capability::TasksMulti);
-    }
-
-    let missing = index.missing(&needed);
-
-    if !missing.is_empty() {
-      return Err(ViewError::Unmet {
-        dataset: index.card.id.clone(),
-        missing,
-      });
-    }
-
-    let unit = split.unit.name();
-
-    if !index
-      .recordings
-      .iter()
-      .any(|entry| entry.events.get(unit).is_some_and(|&n| n > 0))
-    {
-      return Err(ViewError::Request(format!(
-        "dataset {} has no {unit} events",
-        index.card.id
-      )));
-    }
-
-    if index.subjects.len() < 4 {
-      return Err(ViewError::Request(format!(
-        "{} subjects: a fold needs one held out, two validating and at least one training",
-        index.subjects.len()
-      )));
-    }
-
-    if let Protocol::LosoStimulus { percent } | Protocol::Enrollment { percent } = split.protocol
-      && !(1..=99).contains(&percent)
-    {
-      return Err(ViewError::Request(format!("a share of {percent}%: it must be 1 to 99")));
-    }
-
-    let table = self.split_units(split.unit)?;
-
-    let recipe = Recipe::new("view.splits", producer!("the-view/splits", SPLITS_VERSION))
-      .params(&(split, table.output.to_hex()))?;
-
-    let (artifact, outcome) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        write_split(&table, split, dir).map_err(Into::into)
-      })?;
-
-    let folds: Vec<Fold> = read_json(&artifact.dir, FOLDS)?;
-    let plans = read_plans(&artifact.dir, &table, folds.len())?;
-    let qualifying = table.qualifying(split.protocol);
-    let selected = self.selection();
-
-    Ok(Splits {
-      split: *split,
-      key: artifact.key(),
-      outcome,
-      skipped: read_json(&artifact.dir, SKIPPED)?,
-      last: Mutex::new(None),
-      folds,
-      table,
-      plans,
-      qualifying,
-      everything: selected.iter().all(|&s| s),
-      selected,
-    })
   }
 }

@@ -45,6 +45,7 @@ fn the_tables_are_the_same_bytes_however_the_recordings_are_batched() -> Result<
       epochs.tables(),
       &nan,
       (unit, eyes),
+      &the_store::Cancel::new(),
       dir.path(),
     )?;
 

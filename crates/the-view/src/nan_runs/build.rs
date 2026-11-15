@@ -7,13 +7,14 @@ use std::sync::{Mutex, PoisonError};
 
 use rayon::prelude::*;
 use the_ir::{IrError, RecordingEntry, layout};
-use the_store::{Determinism, FileEntry, NpyWriter, Recipe, producer};
+use the_store::{Cancel, FileEntry, NpyWriter, Recipe, producer};
 
 use super::scan::{Joined, RANGE_BYTES, RUN, Range, range_runs, ranges};
 use super::{NAN_RECORDING_VERSION, NanReport, RUNS, part_run, recording_run};
 use crate::epochs::REPORT;
 use crate::error::ViewError;
 use crate::json::{read_json, write_json};
+use crate::produce::produce;
 use crate::table::{at, code, open_rows};
 use crate::view::View;
 
@@ -49,9 +50,19 @@ pub(super) struct Scanner {
   closed: Vec<i64>,
   /// Read buffers not in use: a job takes one and gives it back, so at most one per thread is ever made.
   buffers: Mutex<Vec<Vec<u8>>>,
+  /// Polled before each batch of ranges and each range.
+  cancel: Cancel,
 }
 
 impl Scanner {
+  /// A scanner that stops, with [`ViewError::Cancelled`], once `cancel` fires.
+  pub(super) fn with_cancel(cancel: Cancel) -> Self {
+    Self {
+      cancel,
+      ..Self::default()
+    }
+  }
+
   /// Queues every range of `parts`, the part files of one stream in part order, to be listed under `owner`.
   ///
   /// Owners must be queued in rising order. Returns the elements the parts hold.
@@ -99,9 +110,10 @@ impl Scanner {
   ///
   /// # Errors
   ///
-  /// [`ViewError::Ir`] if a part cannot be read; the error of `sink`.
+  /// [`ViewError::Ir`] if a part cannot be read; [`ViewError::Cancelled`] once the scanner's token fires; the error of
+  /// `sink`.
   pub(super) fn scan(&mut self, sink: &mut dyn FnMut(&[i64]) -> Result<(), ViewError>) -> Result<(), ViewError> {
-    let (paths, buffers) = (&self.paths, &self.buffers);
+    let (paths, buffers, cancel) = (&self.paths, &self.buffers, &self.cancel);
 
     // A buffer outlives its batch and its `scan` call: it is zeroed once, when first made, and then lent from job
     // to job for as long as the scanner lives. The lock is held only to take a buffer and to give it back.
@@ -109,9 +121,13 @@ impl Scanner {
     let give_back = |buffer| buffers.lock().unwrap_or_else(PoisonError::into_inner).push(buffer);
 
     for jobs in self.queued.chunks(batch()) {
+      cancel.check()?;
+
       let scanned = jobs
         .par_iter()
         .map(|job| {
+          cancel.check()?;
+
           let mut buffer = lend().unwrap_or_default();
           let runs = range_runs(&paths[job.path], &job.range, &mut buffer);
           give_back(buffer);
@@ -174,19 +190,21 @@ fn count(report: &mut NanReport, rows: &[i64]) {
 ///
 /// * `parts` - the stream's part files, in part order.
 /// * `range_bytes` - the bytes of a part one job scans.
+/// * `cancel` - polled before each batch of ranges and each range.
 /// * `dir` - an empty directory (a store producer's staging directory).
 ///
 /// # Errors
 ///
 /// [`ViewError::Ir`] or [`ViewError::Store`] if a part cannot be read or does not hold f32, or the table cannot be
-/// written.
+/// written; [`ViewError::Cancelled`] once `cancel` fires.
 pub(super) fn scan_recording(
   parts: &[PathBuf],
   range_bytes: usize,
+  cancel: &Cancel,
   dir: &Path,
 ) -> Result<(FileEntry, NanReport), ViewError> {
   let mut out = NpyWriter::<i64>::create(dir, RUNS, &[recording_run::WIDTH as u64])?;
-  let mut scanner = Scanner::default();
+  let mut scanner = Scanner::with_cancel(cancel.clone());
 
   let mut report = NanReport {
     has_stream: true,
@@ -229,16 +247,14 @@ fn recording_runs(view: &View, stream: &str, position: usize, hashes: &[String])
   )
   .params(&hashes)?;
 
-  let (artifact, _) = view
-    .store()
-    .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-      // A miss reads the samples, so it needs the recording itself, verified; the key needed only its manifest.
-      let parts = part_files(&recording_dir(view, position)?, stream, hashes.len());
-      let (runs, report) = scan_recording(&parts, RANGE_BYTES, dir)?;
-      write_json(dir, REPORT, &report)?;
+  let (artifact, _) = produce(view.store(), &recipe, |dir| {
+    // A miss reads the samples, so it needs the recording itself, verified; the key needed only its manifest.
+    let parts = part_files(&recording_dir(view, position)?, stream, hashes.len());
+    let (runs, report) = scan_recording(&parts, RANGE_BYTES, view.cancel(), dir)?;
+    write_json(dir, REPORT, &report)?;
 
-      Ok(vec![runs])
-    })?;
+    Ok(vec![runs])
+  })?;
 
   Ok(artifact.dir)
 }
@@ -318,6 +334,8 @@ pub(super) fn prepared(
     .par_iter()
     .enumerate()
     .map(|(position, by)| {
+      view.cancel().check()?;
+
       let (entry, hashes) = (&index.recordings[position], &parts[position]);
 
       match by {
@@ -378,10 +396,12 @@ pub(super) fn write(
   let index = view.dataset().index();
   let mut out = NpyWriter::<i64>::create(dir, RUNS, &[part_run::WIDTH as u64])?;
   let mut reports = vec![NanReport::default(); index.recordings.len()];
-  let mut scanner = Scanner::default();
+  let mut scanner = Scanner::with_cancel(view.cancel().clone());
   let mut copied: Vec<i64> = Vec::new();
 
   for (position, ((entry, hashes), &own)) in index.recordings.iter().zip(parts).zip(own).enumerate() {
+    view.cancel().check()?;
+
     if !scanned(entry, stream, hashes) {
       reports[position].has_stream = entry.streams.iter().any(|summary| summary.name == stream);
 

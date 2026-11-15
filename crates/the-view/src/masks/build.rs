@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use the_ir::layout::event;
 use the_ir::{EventKind, Recording};
-use the_store::{FileEntry, NpyWriter};
+use the_store::{Cancel, FileEntry, NpyWriter};
 
 use super::{MaskReport, NAN, NAN_RUNS, NO_UNIT, OWNERS, UNIT_EPOCH_OFFSETS, UNIT_EPOCHS, UNITS, nan, run, unit};
 use crate::batch::in_batches;
@@ -267,17 +267,20 @@ fn local(
 /// * `tables` - the epochs view's tables, checked for every recording.
 /// * `nan` - the epochs' stream's NaN runs.
 /// * `eyes` - whether the dataset has fixation events.
+/// * `cancel` - polled before each batch and each recording.
 /// * `dir` - an empty directory (a store producer's staging directory).
 ///
 /// # Errors
 ///
-/// [`ViewError::Ir`] or [`ViewError::Store`] if a table cannot be read or written.
+/// [`ViewError::Cancelled`] once `cancel` fires; [`ViewError::Ir`] or [`ViewError::Store`] if a table cannot be read
+/// or written.
 pub(super) fn write(
   recordings: &[Arc<Recording>],
   weights: &[u64],
   tables: &Tables,
   nan: &Nan,
   (unit, eyes): (EventKind, bool),
+  cancel: &Cancel,
   dir: &Path,
 ) -> Result<Vec<FileEntry>, ViewError> {
   let mut units_out = NpyWriter::<i64>::create(dir, UNITS, &[unit::WIDTH as u64])?;
@@ -294,6 +297,7 @@ pub(super) fn write(
 
   in_batches(
     weights,
+    cancel,
     |position| {
       let recording = &recordings[position];
 

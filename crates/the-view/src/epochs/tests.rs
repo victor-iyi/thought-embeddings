@@ -359,7 +359,7 @@ fn the_tables_are_the_same_bytes_however_the_recordings_are_batched() -> Result<
   let written = |dataset: &str, spec: &Epoch, weights: &[u64]| -> Result<_, Box<dyn std::error::Error>> {
     let recordings = crate::View::open(&store, dataset)?.every_recording()?;
     let dir = crate::testing::tempdir()?;
-    let entries = write(&recordings, weights, spec, dir.path())?;
+    let entries = write(&recordings, weights, spec, &the_store::Cancel::new(), dir.path())?;
 
     Ok((entries, std::fs::read(dir.path().join(REPORT))?))
   };

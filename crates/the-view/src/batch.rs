@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use rayon::prelude::*;
+use the_store::Cancel;
 
 use crate::error::ViewError;
 
@@ -43,22 +44,30 @@ pub(crate) fn batches(weights: &[u64], limit: u64) -> Vec<Range<usize>> {
 /// Builds one item per entry of `weights` with `build`, and hands each to `append` in index order.
 ///
 /// A batch of items is built at a time, on all cores; it is closed as soon as its weights reach [`BATCH_ROWS`], so
-/// it can pass that by one item. `append` runs on the calling thread.
+/// it can pass that by one item. `append` runs on the calling thread. `cancel` is polled before each batch and each item.
 ///
 /// # Errors
 ///
-/// The first error `build` or `append` returns; later batches are then not built.
+/// The first error `build` or `append` returns, and [`ViewError::Cancelled`] once `cancel` fires; later batches are
+/// then not built.
 pub(crate) fn in_batches<T: Send>(
   weights: &[u64],
+  cancel: &Cancel,
   build: impl Fn(usize) -> Result<T, ViewError> + Sync,
   mut append: impl FnMut(usize, T) -> Result<(), ViewError>,
 ) -> Result<(), ViewError> {
   for range in batches(weights, BATCH_ROWS) {
+    cancel.check()?;
+
     let first = range.start;
 
     let items = range
       .into_par_iter()
-      .map(&build)
+      .map(|index| {
+        cancel.check()?;
+
+        build(index)
+      })
       .collect::<Result<Vec<T>, ViewError>>()?;
 
     for (offset, item) in items.into_iter().enumerate() {
@@ -103,6 +112,7 @@ mod tests {
 
     in_batches(
       &weights,
+      &Cancel::new(),
       |index| Ok(index * 2),
       |index, doubled| {
         seen.push((index, doubled));
@@ -115,6 +125,7 @@ mod tests {
 
     let refused = in_batches(
       &weights,
+      &Cancel::new(),
       |index| {
         if index == 4 {
           Err(ViewError::Request("four".into()))
@@ -128,5 +139,43 @@ mod tests {
     assert!(matches!(refused, Err(ViewError::Request(reason)) if reason == "four"));
 
     Ok(())
+  }
+
+  #[test]
+  fn a_fired_token_stops_the_build_before_any_item_and_between_batches() {
+    let weights = [BATCH_ROWS; 4];
+
+    let fired = Cancel::new();
+    fired.cancel();
+
+    let built = std::sync::atomic::AtomicUsize::new(0);
+
+    let refused = in_batches(
+      &weights,
+      &fired,
+      |_| {
+        built.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        Ok(())
+      },
+      |_, ()| Ok(()),
+    );
+
+    assert!(matches!(refused, Err(ViewError::Cancelled)));
+    assert_eq!(built.load(std::sync::atomic::Ordering::Relaxed), 0, "nothing built");
+
+    // Fired by the first append: the next batch is not started.
+    let cancel = Cancel::new();
+    let mut appended = 0;
+
+    let stopped = in_batches(&weights, &cancel, Ok, |_, _| {
+      appended += 1;
+      cancel.cancel();
+
+      Ok(())
+    });
+
+    assert!(matches!(stopped, Err(ViewError::Cancelled)));
+    assert_eq!(appended, 1, "one batch finished, the rest never started");
   }
 }

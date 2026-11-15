@@ -53,7 +53,7 @@ fn near_duplicates_ignore_case_compatibility_forms_and_punctuation_and_need_four
   .map(|text| canonical(text))
   .collect();
 
-  let (offsets, near) = near_graph(&texts)?;
+  let (offsets, near) = near_graph(&texts, &the_store::Cancel::new())?;
   let neighbours = |s: usize| near[at(offsets[s])..at(offsets[s + 1])].to_vec();
 
   // 0, 1 and 4 differ only by punctuation, case and full-width forms: the same six words. 2 shares 5 of 7 with them:
@@ -127,7 +127,7 @@ fn the_join_finds_exactly_the_pairs_a_brute_force_finds() -> Result<(), ViewErro
     })
     .collect();
 
-  let (offsets, near_ids) = near_graph(&texts)?;
+  let (offsets, near_ids) = near_graph(&texts, &the_store::Cancel::new())?;
   let (sets, _) = ranked_sets(&texts);
 
   for a in 0..texts.len() {

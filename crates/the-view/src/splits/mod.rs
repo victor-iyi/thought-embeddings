@@ -8,6 +8,7 @@
 mod fold;
 mod members;
 mod near;
+mod open;
 mod plans;
 mod seeded;
 mod spec;

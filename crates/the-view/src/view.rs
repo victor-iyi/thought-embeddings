@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
 use the_ir::{Dataset, EventKind, IrError, Recording, RecordingEntry, StreamKind};
-use the_store::{Key, Store, apart};
+use the_store::{Cancel, Key, Store, apart};
 
 use crate::epochs::Tables;
 use crate::error::ViewError;
@@ -127,6 +127,8 @@ pub struct View {
   pub(crate) nan: Opened<String, NanTable>,
   /// The split units of each unit kind, once opened and checked.
   pub(crate) split_units: Opened<EventKind, UnitTable>,
+  /// Polled by every build the view starts, and handed to the frames it makes.
+  cancel: Cancel,
 }
 
 impl View {
@@ -162,7 +164,49 @@ impl View {
       masks: Opened::new(),
       nan: Opened::new(),
       split_units: Opened::new(),
+      cancel: Cancel::new(),
     }
+  }
+
+  /// The same view whose builds stop when `cancel` fires.
+  ///
+  /// Every build the view starts (epochs, NaN runs, masks, splits, resampling) and every build of a [`Frame`](crate::Frame)
+  /// it makes (fits, band power) polls `cancel` between units of work and returns [`ViewError::Cancelled`]. The
+  /// artifacts that finished stay in the store, so asking again resumes from them. Without this, nothing is polled.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_store::Cancel;
+  /// use the_view::{Epoch, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::trials(&store, "trials")?;
+  ///
+  /// let cancel = Cancel::new();
+  /// let view = View::open(&store, "trials")?.with_cancel(cancel.clone());
+  ///
+  /// // A fired token stops a build before it makes anything; the error says so.
+  /// cancel.cancel();
+  /// let refused = view.epochs(&Epoch::new(EventKind::Trial, "eeg"));
+  /// assert!(refused.is_err_and(|error| error.is_cancelled()));
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn with_cancel(mut self, cancel: Cancel) -> Self {
+    self.cancel = cancel;
+
+    self
+  }
+
+  /// The token the view's builds poll.
+  #[must_use]
+  pub fn cancel(&self) -> &Cancel {
+    &self.cancel
   }
 
   /// The same view narrowed to recordings of `tasks`, named as the dataset's index lists them.
@@ -330,6 +374,8 @@ impl View {
     (0..index.recordings.len())
       .into_par_iter()
       .map(|position| {
+        self.cancel.check()?;
+
         if selected[position] {
           self.recording(position)
         } else {

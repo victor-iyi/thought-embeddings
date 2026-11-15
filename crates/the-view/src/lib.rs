@@ -32,8 +32,8 @@
 //! - [`Frame::band_power`]: every epoch's mean envelope per channel and frequency band ([`Bands`]), each span
 //!   band-passed whole and turned into its analytic signal, stored once per frame.
 //!
-//! **Status:** phase 2 of the implementation plan; every view is built. The phase's gate (its checks on the real
-//! corpus) has not run, so [`STATUS`] says not built.
+//! **Status:** built in phase 2. Its gate passed: the views ran on both real ZuCo corpora, and the scores built on
+//! them match the Python reference.
 //!
 //! # Examples
 //!
@@ -70,6 +70,7 @@ mod lineage;
 mod masks;
 mod nan_runs;
 mod pack;
+mod produce;
 mod resample;
 mod signal;
 mod splits;
@@ -110,7 +111,7 @@ pub use view::View;
 pub const STATUS: CrateStatus = CrateStatus {
   name: "the-view",
   phase: 2,
-  built: false,
+  built: true,
   summary: "Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed \
     batches",
 };

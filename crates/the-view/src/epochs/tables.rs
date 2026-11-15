@@ -2,6 +2,7 @@
 //! out each recording's rows.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use the_ir::IrError;
@@ -28,6 +29,8 @@ pub(crate) struct Tables {
   outside: NpyTable<i64, 1>,
   /// One report per recording.
   reports: Vec<EpochReport>,
+  /// Per recording, each epoch's word count once computed; a slot's lock is held while it is computed, so once.
+  words: Vec<Mutex<Option<Arc<[u32]>>>>,
 }
 
 impl Tables {
@@ -51,6 +54,12 @@ impl Tables {
       ranges: open_rows(dir, RECORDINGS)?,
       outside: open_flat(dir, OUTSIDE)?,
       reports: read_json(dir, REPORT)?,
+      words: Vec::new(),
+    };
+
+    let tables = Self {
+      words: (0..tables.ranges.rows().len()).map(|_| Mutex::new(None)).collect(),
+      ..tables
     };
 
     tables.check(dir, recordings)?;
@@ -182,6 +191,11 @@ impl Tables {
   /// Every recording's range.
   pub(crate) fn ranges(&self) -> &[[i64; recording::WIDTH]] {
     self.ranges.rows()
+  }
+
+  /// The slot holding the recording at `position`'s epoch word counts, once computed.
+  pub(crate) fn words(&self, position: usize) -> &Mutex<Option<Arc<[u32]>>> {
+    &self.words[position]
   }
 
   /// The epoch rows and the report of the recording at `position` in the dataset index.

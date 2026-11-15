@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use the_ir::{Capability, EventKind, Recording, StreamKind};
-use the_store::{Determinism, Key, Outcome, Recipe, producer};
+use the_store::{Key, Outcome, Recipe, producer};
 
 use super::build::write;
 use super::read::RecordingEpochs;
@@ -13,6 +13,7 @@ use super::spec::Epoch;
 use super::tables::Tables;
 use super::{EPOCHS_VERSION, epoch, recording, segment};
 use crate::error::ViewError;
+use crate::produce::produce;
 use crate::table::at;
 use crate::view::View;
 
@@ -30,12 +31,14 @@ impl View {
   ///
   /// Before any work: [`ViewError::Unmet`] if `spec` reads a neural stream and the dataset lacks the matching
   /// `neural.*` capability, and [`ViewError::NoStream`] listing the selected recordings without the stream. Then as
-  /// the store and the IR fail.
+  /// the store and the IR fail, and [`ViewError::Cancelled`] once the view's token fires.
   ///
   /// # Examples
   ///
   /// See [`View`].
   pub fn epochs(&self, spec: &Epoch) -> Result<Epochs, ViewError> {
+    self.cancel().check()?;
+
     let index = self.dataset().index();
 
     let lacking: Vec<String> = self
@@ -68,18 +71,16 @@ impl View {
       .inputs(index.recordings.iter().map(|entry| entry.key))
       .params(spec)?;
 
-    let (artifact, outcome) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        // The index counted each recording's events by kind, so a batch is sized before any recording is read.
-        let anchors: Vec<u64> = index
-          .recordings
-          .iter()
-          .map(|entry| entry.events.get(spec.anchor.name()).copied().unwrap_or(0))
-          .collect();
+    let (artifact, outcome) = produce(self.store(), &recipe, |dir| {
+      // The index counted each recording's events by kind, so a batch is sized before any recording is read.
+      let anchors: Vec<u64> = index
+        .recordings
+        .iter()
+        .map(|entry| entry.events.get(spec.anchor.name()).copied().unwrap_or(0))
+        .collect();
 
-        write(&self.every_recording()?, &anchors, spec, dir).map_err(Into::into)
-      })?;
+      write(&self.every_recording()?, &anchors, spec, self.cancel(), dir)
+    })?;
 
     let tables = self.epochs.get_or_open(&artifact.key(), || {
       Tables::open(&artifact.dir, artifact.key(), index.recordings.len(), self.selected())

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use the_ir::layout::{NO_TEXT, event, event_text};
 use the_ir::{ContentId, EventKind, IrError, Recording, TextTable};
-use the_store::{FileEntry, NpyWriter};
+use the_store::{Cancel, FileEntry, NpyWriter};
 
 use super::near::{canonical_normalized, near_graph};
 use super::unit_column::NONE;
@@ -27,11 +27,16 @@ type Gathered = ([i64; unit_row::WIDTH], u32, u32, u64, bool);
 /// # Arguments
 ///
 /// * `recordings` - every recording of the dataset index, opened, in index order.
+/// * `cancel` - polled before each recording.
 ///
 /// # Errors
 ///
-/// [`ViewError::Ir`] if a table does not read.
-fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gathered>>, Names), ViewError> {
+/// [`ViewError::Ir`] if a table does not read, [`ViewError::Cancelled`] once `cancel` fires.
+fn gather(
+  recordings: &[Arc<Recording>],
+  unit: EventKind,
+  cancel: &Cancel,
+) -> Result<(Vec<Vec<Gathered>>, Names), ViewError> {
   let sorted = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
 
   let names = Names {
@@ -57,6 +62,8 @@ fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gat
     .par_iter()
     .enumerate()
     .map(|(position, recording)| -> Result<Vec<Gathered>, ViewError> {
+      cancel.check()?;
+
       let id = &recording.meta().id;
 
       let subject = if id.aggregate {
@@ -102,19 +109,21 @@ fn gather(recordings: &[Arc<Recording>], unit: EventKind) -> Result<(Vec<Vec<Gat
 /// # Arguments
 ///
 /// * `recordings` - every recording of the dataset index, opened, in index order.
+/// * `cancel` - polled before each recording and each stimulus of the near-duplicate join.
 /// * `dir` - an empty directory (a store producer's staging directory).
 ///
 /// # Errors
 ///
-/// [`ViewError::Ir`] if a table does not read or a unit's text is not in the dataset's texts, [`near_graph`]'s, and
-/// [`ViewError::Store`] if a file cannot be written.
+/// [`ViewError::Ir`] if a table does not read or a unit's text is not in the dataset's texts, [`near_graph`]'s,
+/// [`ViewError::Cancelled`] once `cancel` fires, and [`ViewError::Store`] if a file cannot be written.
 pub(super) fn write_units(
   recordings: &[Arc<Recording>],
   unit: EventKind,
   texts: &TextTable,
+  cancel: &Cancel,
   dir: &Path,
 ) -> Result<Vec<FileEntry>, ViewError> {
-  let (gathered, names) = gather(recordings, unit)?;
+  let (gathered, names) = gather(recordings, unit, cancel)?;
 
   let mut stimuli: Vec<u64> = gathered
     .par_iter()
@@ -154,7 +163,7 @@ pub(super) fn write_units(
     classes[pair[1] as usize] = class;
   }
 
-  let (near_offsets, near) = near_graph(&canonical)?;
+  let (near_offsets, near) = near_graph(&canonical, cancel)?;
 
   let rows: Vec<[i64; unit_row::WIDTH]> = gathered
     .par_iter()

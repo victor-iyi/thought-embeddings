@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use the_ir::EventKind;
-use the_store::{Determinism, Key, Outcome, Recipe, producer};
+use the_store::{Key, Outcome, Recipe, producer};
 
 use super::build::write;
 use super::tables::MaskTables;
 use super::{MASKS_VERSION, MaskReport, NO_UNIT, nan, run, unit};
 use crate::epochs::{Epochs, RecordingEpochs, recording};
 use crate::error::ViewError;
+use crate::produce::produce;
 use crate::table::{at, code};
 use crate::view::View;
 
@@ -327,7 +328,7 @@ impl View {
   /// # Errors
   ///
   /// [`ViewError::Request`], before any work, if `epochs` was made over another dataset. Then as the store and the
-  /// IR fail.
+  /// IR fail, and [`ViewError::Cancelled`] once the view's token fires.
   ///
   /// # Examples
   ///
@@ -349,6 +350,8 @@ impl View {
   /// # }
   /// ```
   pub fn masks(&self, epochs: &Epochs, unit: EventKind) -> Result<Masks, ViewError> {
+    self.cancel().check()?;
+
     let index = self.dataset().index();
 
     // The tables are read by recording position: another dataset's would be read as this one's, with no error.
@@ -378,32 +381,38 @@ impl View {
 
     let tables = epochs.tables();
 
-    let (artifact, outcome) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        // The epochs view checked only its selected recordings; a build reads them all.
-        (0..index.recordings.len())
-          .into_par_iter()
-          .try_for_each(|position| tables.check_recording(dir, position))?;
+    let (artifact, outcome) = produce(self.store(), &recipe, |dir| {
+      // The epochs view checked only its selected recordings; a build reads them all.
+      (0..index.recordings.len())
+        .into_par_iter()
+        .try_for_each(|position| tables.check_recording(dir, position))?;
 
-        // What a recording holds while its masks are built, known before it is read: a row per unit event and, where
-        // fixations are counted, per fixation event (both from the index), and a row per epoch (the epochs table).
-        let weights: Vec<u64> = index
-          .recordings
-          .iter()
-          .zip(tables.ranges())
-          .map(|(entry, range)| {
-            let events = |kind: &str| entry.events.get(kind).copied().unwrap_or(0);
-            let fixations = if eyes { events(fixation) } else { 0 };
+      // What a recording holds while its masks are built, known before it is read: a row per unit event and, where
+      // fixations are counted, per fixation event (both from the index), and a row per epoch (the epochs table).
+      let weights: Vec<u64> = index
+        .recordings
+        .iter()
+        .zip(tables.ranges())
+        .map(|(entry, range)| {
+          let events = |kind: &str| entry.events.get(kind).copied().unwrap_or(0);
+          let fixations = if eyes { events(fixation) } else { 0 };
 
-            events(unit.name())
-              .saturating_add(fixations)
-              .saturating_add(range[recording::COUNT].cast_unsigned())
-          })
-          .collect();
+          events(unit.name())
+            .saturating_add(fixations)
+            .saturating_add(range[recording::COUNT].cast_unsigned())
+        })
+        .collect();
 
-        write(&self.every_recording()?, &weights, tables, &nan, (unit, eyes), dir).map_err(Into::into)
-      })?;
+      write(
+        &self.every_recording()?,
+        &weights,
+        tables,
+        &nan,
+        (unit, eyes),
+        self.cancel(),
+        dir,
+      )
+    })?;
 
     let opened = self
       .masks

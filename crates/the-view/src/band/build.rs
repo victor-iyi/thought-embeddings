@@ -3,12 +3,12 @@
 //!
 //! Sums are folded in a fixed order (span, then segment), so the bytes do not depend on the thread count.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use the_store::{Determinism, FileEntry, NpyWriter, Recipe, producer};
+use the_store::{FileEntry, NpyWriter, Recipe, producer};
 
 use super::kernel::{self, Plan, Plans, Scratch, fft_len, tail};
 use super::{BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, BandPower, BandReport, Bands};
@@ -17,6 +17,7 @@ use crate::epochs::{epoch, segment};
 use crate::error::ViewError;
 use crate::frame::{Frame, Source};
 use crate::json::write_json;
+use crate::produce::produce;
 use crate::table::{at, code};
 
 // A batch holds its spans' prepared rows (f32) and, per task, one channel padded to twice its length (f64); at 128
@@ -49,14 +50,56 @@ struct Prepared {
   valid: Vec<bool>,
 }
 
-/// One recording's running sums: per epoch, per channel and band, and its rows and whether it has a gap.
-struct Sums {
-  /// `epochs x channels x bands`.
+/// One epoch's running sums: per channel and band, its rows, and whether it has a gap.
+#[derive(Default)]
+struct EpochSums {
+  /// `channels x bands`; empty until the epoch's first piece.
   values: Vec<f64>,
-  /// Rows per epoch.
-  rows: Vec<u64>,
-  /// Whether an epoch has a row with a gap.
-  gap: Vec<bool>,
+  /// The epoch's rows.
+  rows: u64,
+  /// Whether the epoch has a row with a gap.
+  gap: bool,
+}
+
+// An epoch's sums exist from its first piece to its last, and are written and dropped as soon as every epoch before
+// it is written too: what a recording holds is its unfinished epochs, not all of them. Only `left`, four bytes an
+// epoch, spans the recording.
+/// One recording's epochs that are partly summed, and the order they are flushed in.
+struct Open {
+  /// The sums of the epochs started and not yet flushed.
+  sums: BTreeMap<usize, EpochSums>,
+  /// Pieces each epoch still waits for.
+  left: Vec<u32>,
+  /// The first epoch not flushed.
+  next: usize,
+  /// Values in one epoch's sums: channels times bands.
+  size: usize,
+}
+
+impl Open {
+  /// The sums of `epoch`, started if this is its first piece.
+  fn of(&mut self, epoch: usize) -> &mut EpochSums {
+    let size = self.size;
+
+    self.sums.entry(epoch).or_insert_with(|| EpochSums {
+      values: vec![0.0; size],
+      ..EpochSums::default()
+    })
+  }
+
+  /// Hands `emit` each epoch, in order, from the first not flushed while it waits for no piece, and drops its sums.
+  ///
+  /// # Errors
+  ///
+  /// The error of `emit`.
+  fn flush(&mut self, emit: &mut dyn FnMut(&EpochSums) -> Result<(), ViewError>) -> Result<(), ViewError> {
+    while self.left.get(self.next) == Some(&0) {
+      emit(&self.sums.remove(&self.next).unwrap_or_default())?;
+      self.next += 1;
+    }
+
+    Ok(())
+  }
 }
 
 impl Frame {
@@ -93,6 +136,8 @@ impl Frame {
   /// # }
   /// ```
   pub fn band_power(&self, bands: &Bands) -> Result<BandPower, ViewError> {
+    self.cancel().check()?;
+
     bands.check(self.rate_hz()).map_err(ViewError::Request)?;
 
     let recipe = Recipe::new("view.band_power", producer!("the-view/band_power", BAND_POWER_VERSION))
@@ -100,11 +145,7 @@ impl Frame {
       .input(self.epochs().key())
       .params(bands)?;
 
-    let (artifact, outcome) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        self.write_band_power(bands, dir).map_err(Into::into)
-      })?;
+    let (artifact, outcome) = produce(self.store(), &recipe, |dir| self.write_band_power(bands, dir))?;
 
     BandPower::open(&artifact.dir, artifact.key(), outcome)
   }
@@ -134,28 +175,34 @@ impl Frame {
 
       let end =
         start + all[start..].partition_point(|&row| self.source(row).is_some_and(|s| s.position == source.position));
-      let sums = self.recording_sums(source, &all[start..end], bands)?;
+      let good = source.kept.good();
 
-      for epoch in 0..end - start {
-        let empty = sums.gap[epoch] || sums.rows[epoch] == 0;
+      // Each epoch is written, in order, as soon as its last piece is summed.
+      let mut write_epoch = |sums: &EpochSums| -> Result<(), ViewError> {
+        let empty = sums.gap || sums.rows == 0;
         missing += u64::from(empty);
 
         // Rows are far below 2^53, so exact in f64.
         #[expect(clippy::cast_precision_loss, reason = "a row count, far below 2^53")]
-        let rows = sums.rows[epoch] as f64;
-        let good = source.kept.good();
+        let rows = sums.rows as f64;
 
         values.clear();
         values.extend((0..width * count).map(|at| {
+          if empty || !good[at / count] {
+            return f32::NAN;
+          }
+
           // A mean of f32 envelopes fits an f32.
           #[expect(clippy::cast_possible_truncation, reason = "a mean of f32 envelopes fits an f32")]
-          let mean = (sums.values[epoch * width * count + at] / rows) as f32;
+          let mean = (sums.values[at] / rows) as f32;
 
-          if empty || !good[at / count] { f32::NAN } else { mean }
+          mean
         }));
 
-        writer.write(&values)?;
-      }
+        Ok(writer.write(&values)?)
+      };
+
+      self.recording_sums(source, &all[start..end], bands, &mut write_epoch)?;
 
       start = end;
     }
@@ -178,8 +225,18 @@ impl Frame {
   }
 
   /// One recording's sums over `rows` (its epochs in the frame, rising): its spans a bounded batch at a time, each
-  /// (span, channel) on its own core.
-  fn recording_sums(&self, source: &Source, rows: &[u32], bands: &Bands) -> Result<Sums, ViewError> {
+  /// (span, channel) on its own core. `emit` gets each epoch's finished sums, in order.
+  ///
+  /// # Errors
+  ///
+  /// [`ViewError::Cancelled`] once the frame's token fires, the error of `emit`, and as the IR fails.
+  fn recording_sums(
+    &self,
+    source: &Source,
+    rows: &[u32],
+    bands: &Bands,
+    emit: &mut dyn FnMut(&EpochSums) -> Result<(), ViewError>,
+  ) -> Result<(), ViewError> {
     let (width, count) = (self.channels().len(), bands.bands().len());
     let spans = self.spans_of(source, rows)?;
 
@@ -189,11 +246,19 @@ impl Frame {
     // Bad channels read zero and are written NaN: they are never transformed.
     let good: Vec<usize> = (0..width).filter(|&c| source.kept.good()[c]).collect();
 
-    let mut sums = Sums {
-      values: vec![0.0; rows.len() * width * count],
-      rows: vec![0; rows.len()],
-      gap: vec![false; rows.len()],
+    let mut open = Open {
+      sums: BTreeMap::new(),
+      left: vec![0; rows.len()],
+      next: 0,
+      size: width * count,
     };
+
+    for &(epoch, _, _) in spans.iter().flat_map(|(_, pieces)| pieces) {
+      open.left[epoch] += 1;
+    }
+
+    // Epochs with no piece (none of their segments in a span) are complete from the start.
+    open.flush(emit)?;
 
     let weights: Vec<u64> = spans
       .iter()
@@ -205,29 +270,22 @@ impl Frame {
       .collect();
 
     for range in batches(&weights, BATCH_ROWS) {
+      self.cancel().check()?;
+
       let work = &spans[range];
 
       let prepared = work
         .par_iter()
-        .map(|(span, _)| prepare(source, *span, width))
+        .map(|(span, _)| {
+          self.cancel().check()?;
+
+          prepare(source, *span, width)
+        })
         .collect::<Result<Vec<Prepared>, ViewError>>()?;
 
       let (runs, holders) = layout(work, &prepared);
 
-      // Every plan the batch needs, made here once and shared by every task.
-      let plans: HashMap<usize, Arc<Plan>> = runs
-        .iter()
-        .flatten()
-        .map(|&(a, b)| fft_len(b - a, tail))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|len| {
-          (
-            len,
-            planner.plan(len, self.rate_hz(), bands.bands(), bands.transition_hz()),
-          )
-        })
-        .collect();
+      let plans = self.batch_plans(&mut planner, &runs, bands, tail);
 
       let (tasks, first) = tasks_of(&runs, &good);
 
@@ -236,6 +294,8 @@ impl Frame {
         .map_init(
           || (Scratch::default(), Vec::new(), Vec::new()),
           |(scratch, column, pieces), &(s, r, c)| -> Result<Vec<f64>, ViewError> {
+            self.cancel().check()?;
+
             let (a, b) = runs[s][r];
 
             column.clear();
@@ -270,10 +330,13 @@ impl Frame {
         let mut placed = vec![0_usize; runs[s].len()];
 
         for (piece, &(epoch, start, length)) in pieces.iter().enumerate() {
-          sums.rows[epoch] += length as u64;
+          open.left[epoch] -= 1;
+
+          let sums = open.of(epoch);
+          sums.rows += length as u64;
 
           let Some(r) = holders[s][piece] else {
-            sums.gap[epoch] = true;
+            sums.gap = true;
 
             continue;
           };
@@ -285,7 +348,7 @@ impl Frame {
 
           for (g, &c) in good.iter().enumerate() {
             let from = &computed[first[s][r] + g][k * count..(k + 1) * count];
-            let into = &mut sums.values[(epoch * width + c) * count..(epoch * width + c + 1) * count];
+            let into = &mut sums.values[c * count..(c + 1) * count];
 
             for (sum, &add) in into.iter_mut().zip(from) {
               *sum += add;
@@ -293,9 +356,28 @@ impl Frame {
           }
         }
       }
+
+      open.flush(emit)?;
     }
 
-    Ok(sums)
+    Ok(())
+  }
+
+  /// Every plan a batch whose valid runs are `runs` needs, made once and shared by every task.
+  fn batch_plans(&self, planner: &mut Plans, runs: &Runs, bands: &Bands, tail: usize) -> HashMap<usize, Arc<Plan>> {
+    runs
+      .iter()
+      .flatten()
+      .map(|&(a, b)| fft_len(b - a, tail))
+      .collect::<BTreeSet<_>>()
+      .into_iter()
+      .map(|len| {
+        (
+          len,
+          planner.plan(len, self.rate_hz(), bands.bands(), bands.transition_hz()),
+        )
+      })
+      .collect()
   }
 
   /// The spans `rows` (one recording's epochs, rising) lie in, each with its pieces, in span order.

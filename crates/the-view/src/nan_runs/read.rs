@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use the_ir::IrError;
-use the_store::{Determinism, Key, NpyTable, Outcome, Recipe, producer};
+use the_store::{Key, NpyTable, Outcome, Recipe, producer};
 
 use super::build::{prepared, write};
 use super::scan::OWN_SCAN_BYTES;
@@ -14,6 +14,7 @@ use super::{NAN_VERSION, NanReport, RUNS, part_run};
 use crate::epochs::REPORT;
 use crate::error::ViewError;
 use crate::json::read_json;
+use crate::produce::produce;
 use crate::table::{at, code, open_rows};
 use crate::view::View;
 
@@ -228,7 +229,8 @@ impl View {
   ///
   /// # Errors
   ///
-  /// [`ViewError::Ir`] if a recording is not in the store; then as the store and the IR fail.
+  /// [`ViewError::Ir`] if a recording is not in the store; then as the store and the IR fail, and
+  /// [`ViewError::Cancelled`] once the view's token fires.
   ///
   /// # Examples
   ///
@@ -261,6 +263,8 @@ impl View {
   ///
   /// As [`View::nan`].
   pub(crate) fn nan_scanned(&self, stream: &str, own_bytes: u64) -> Result<Nan, ViewError> {
+    self.cancel().check()?;
+
     // A table this `View` already holds was found, not built, by this call.
     let mut outcome = Outcome::Hit;
 
@@ -344,11 +348,9 @@ impl View {
       prepared(self, stream, &parts, &own)?
     };
 
-    let (artifact, outcome) = self
-      .store()
-      .get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
-        write(self, stream, &parts, &own, &ready, dir).map_err(Into::into)
-      })?;
+    let (artifact, outcome) = produce(self.store(), &recipe, |dir| {
+      write(self, stream, &parts, &own, &ready, dir)
+    })?;
 
     let table = NanTable::open(&artifact.dir, stream, artifact.key(), index.recordings.len())?;
 

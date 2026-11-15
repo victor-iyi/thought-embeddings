@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rayon::prelude::*;
 #[cfg(test)]
 use the_ir::normalize;
+use the_store::Cancel;
 use unicode_normalization::UnicodeNormalization;
 
 use super::unit_column::NONE;
@@ -149,12 +150,13 @@ pub(super) fn ranked_sets(texts: &[String]) -> (Vec<Vec<u32>>, usize) {
 /// # Arguments
 ///
 /// * `texts` - canonical texts, one per stimulus.
+/// * `cancel` - polled before each stimulus is joined.
 ///
 /// # Errors
 ///
 /// [`ViewError::Request`] if more than [`MAX_NEAR_CANDIDATES`] pairs are compared or [`MAX_NEAR_PAIRS`] are
-/// near-duplicates.
-pub(super) fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
+/// near-duplicates, [`ViewError::Cancelled`] once `cancel` fires.
+pub(super) fn near_graph(texts: &[String], cancel: &Cancel) -> Result<(Vec<i64>, Vec<u32>), ViewError> {
   let (sets, vocabulary) = ranked_sets(texts);
 
   // Postings flat, one run per word (a vector per word costs more than its contents in a large vocabulary).
@@ -192,6 +194,8 @@ pub(super) fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewE
   let lists = (0..sets.len())
     .into_par_iter()
     .map(|a| {
+      cancel.check()?;
+
       let n = sets[a].len();
       let mut candidates: Vec<u32> = Vec::new();
 
@@ -211,11 +215,11 @@ pub(super) fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewE
       candidates.dedup();
 
       if compared.fetch_add(candidates.len(), Ordering::Relaxed) + candidates.len() > MAX_NEAR_CANDIDATES {
-        return Err(format!(
+        return Err(ViewError::Request(format!(
           "more than {MAX_NEAR_CANDIDATES} near-duplicate candidates among {} stimuli: too many texts share their \
            rarest words for the join to finish in bounded time",
           texts.len()
-        ));
+        )));
       }
 
       candidates.retain(|&b| near(&sets[a], &sets[b as usize]));
@@ -223,17 +227,16 @@ pub(super) fn near_graph(texts: &[String]) -> Result<(Vec<i64>, Vec<u32>), ViewE
       candidates.shrink_to_fit();
 
       if found.fetch_add(candidates.len(), Ordering::Relaxed) + candidates.len() > MAX_NEAR_PAIRS {
-        return Err(format!(
+        return Err(ViewError::Request(format!(
           "more than {MAX_NEAR_PAIRS} near-duplicate pairs among {} stimuli: texts this alike (templated stimuli) \
            make the word-set rule meaningless",
           texts.len()
-        ));
+        )));
       }
 
       Ok(candidates)
     })
-    .collect::<Result<Vec<Vec<u32>>, String>>()
-    .map_err(ViewError::Request)?;
+    .collect::<Result<Vec<Vec<u32>>, ViewError>>()?;
 
   // Each pair is (a, b) with a < b, found in a's list, b ascending: filling a's slots in order of a puts every
   // stimulus's earlier neighbours (from their lists) before its later ones (its own), so each list comes out sorted.
