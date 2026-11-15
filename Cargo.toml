@@ -99,12 +99,12 @@ memmap2 = "0.9.12"
 # Dense f64 products for retrieval scores (a block of queries times the gallery); pure Rust, no BLAS to link.
 matrixmultiply = "0.3.11"
 # Downloads of a dataset's published files: blocking (each runs on its own job thread), rustls, no async runtime.
-ureq = "3.5.1"
+ureq = "3.5.2"
 # The checksum dataset hosts (OSF, Zenodo, OpenNeuro) publish for each file, checked as the file streams in.
 sha2 = "0.11.1"
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 # Only the streaming encoder and decoder are used: no legacy formats, array helpers or dictionary builder.
-zstd = { version = "0.14.3", default-features = false }
+zstd = { version = "0.14.4", default-features = false }
 proptest = "1.12.0"
 # Ctrl-C and SIGTERM set a cancellation flag the long jobs poll, so an interrupt leaves no staging behind.
 ctrlc = { version = "3.5", features = ["termination"] }
