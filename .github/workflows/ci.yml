@@ -1,42 +1,180 @@
-# Runs scripts/check.sh on Linux and on Apple silicon, so CI and a local run can never drift apart.
-# Nothing here publishes anything.
+# Runs scripts/check.sh on Linux and on Apple silicon, split into a Rust job and a Python job per OS, so CI and a local
+# run can never drift apart. A change that only touches docs or Markdown runs a cheap `docs` job instead (the portability
+# scan, the tests that read the docs, `cargo doc`), never nothing. On pushes to the default branch a memory canary runs
+# the Rust tests in a memory-capped cgroup smaller than the macOS runner (nightly runs it too); it is not a pull-request
+# gate. Nothing here publishes anything.
 #
 # GPU jobs (CUDA on Linux, Metal on a self-hosted Mac) join in phase 3, when the first GPU code exists;
 # GitHub-hosted runners have no GPU to test against.
 name: ci
 
 on:
+  # Only the default branch builds on push: a pull request branch is built once, by its pull request.
   push:
+    branches: [main]
   pull_request:
 
-# A newer push to the same branch or pull request cancels the run it replaces.
+# A newer push to a pull request cancels the run it replaces. A run on the default branch is never cancelled, so it
+# can save the caches and every commit there gets its verdict.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
-# The job only reads the repository.
+# The jobs only read the repository.
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental artifacts are never reused on a fresh runner, and they only cost disk.
+  CARGO_INCREMENTAL: '0'
+  # Line tables keep backtraces readable; full debuginfo makes links slower and their memory and the disk larger.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Where testguard keeps the binaries that passed, and its report (both under res/, which git ignores).
+  TESTGUARD_CACHE: res/tmp/testguard-cache
 
 jobs:
-  check:
-    # A hung test must not hold a runner for GitHub's six-hour default.
-    timeout-minutes: 60
+  # Decides whether the code changed. A change that only touches docs or Markdown runs the `docs` job in place of the
+  # build jobs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          # Every file counts as code except the ones named with a `!`.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!**/*.md'
+
+  # What a docs-only change gets: the portability scan, the tests that read README.md and docs/, and `cargo doc`.
+  docs:
+    needs: changes
+    if: needs.changes.outputs.code != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
+      - run: scripts/check.sh --docs-only
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    # A hung test must not hold a runner for GitHub's six-hour default; the limit is what a cold cache needs, plus room.
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            timeout: 30
+          - os: macos-latest
+            timeout: 45
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       # Installs the toolchain pinned in rust-toolchain.toml (recent rustup no longer does this on `rustup show`).
       - run: rustup toolchain install
+      # Only the default branch saves its build cache: a pull request would fill the quota with caches nobody reuses.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      # Test binaries that passed with the same bytes, arguments, environment and tracked data files are not run again.
+      - id: testguard-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.TESTGUARD_CACHE }}
+          key: testguard-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            testguard-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}-
+            testguard-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            testguard-${{ runner.os }}-
+      - run: scripts/check.sh --rust-only
+        env:
+          TESTGUARD_REPORT: res/tmp/testguard-report-${{ runner.os }}.json
+      # Saved even when a binary failed or timed out (testguard writes each pass as its binary ends), so the ones that
+      # passed stay skipped on the rerun. The attempt number is in the key because a saved cache is never overwritten.
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TESTGUARD_CACHE }}
+          key: testguard-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-${{ runner.os }}
+          path: res/tmp/testguard-report-${{ runner.os }}.json
+          if-no-files-found: ignore
+
+  python:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            timeout: 30
+          - os: macos-latest
+            timeout: 40
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # The package's own build (maturin) and the stub generator compile a different feature set from the Rust job's.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: python
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       # setup-uv publishes no moving major tag, so the release is named in full.
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: '3.14'
-      - run: scripts/check.sh
+      - run: scripts/check.sh --python-only
+
+  # The Rust tests in a 6 GB control group, on pushes to the default branch only (nightly runs it too). It is not a pull
+  # request gate and not part of `ci`: it depends on the runner image's systemd, and a pull request should not wait on it.
+  memory-canary:
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/canary.yml
+
+  # The one check to require in branch protection. It always runs and reads what ran: a change to code needs `rust` and
+  # `python` to succeed, a docs-only change needs `docs`. A skipped job is a pass only when it was meant to be skipped.
+  ci:
+    if: always()
+    needs: [changes, docs, rust, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          DOCS: ${{ needs.docs.result }}
+          RUST: ${{ needs.rust.result }}
+          PYTHON: ${{ needs.python.result }}
+        run: |
+          echo "changes=$CHANGES code=$CODE docs=$DOCS rust=$RUST python=$PYTHON"
+          [[ "$CHANGES" == success ]] || { echo 'the changes job did not succeed'; exit 1; }
+          if [[ "$CODE" == true ]]; then
+            [[ "$RUST" == success && "$PYTHON" == success ]] || { echo 'rust and python must both succeed'; exit 1; }
+          else
+            [[ "$DOCS" == success ]] || { echo 'the docs job must succeed'; exit 1; }
+          fi

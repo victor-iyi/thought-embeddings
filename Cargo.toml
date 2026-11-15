@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "bindings/python", "bindings/python/tools/stub-gen"]
+members = [
+  "crates/*",
+  "bindings/python",
+  "bindings/python/tools/stub-gen",
+  "tools/testguard",
+]
 default-members = [
   "crates/the-store",
   "crates/the-ir",
@@ -23,7 +28,10 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
-authors = ["Victor I. Afolabi <iyiola.afolabi@stu.mmu.ac.uk>", "Victor I. Afolabi <javafolabi@gmail.com>"]
+authors = [
+  "Victor I. Afolabi <iyiola.afolabi@stu.mmu.ac.uk>",
+  "Victor I. Afolabi <javafolabi@gmail.com>",
+]
 description = "thought-embeddings: thought embeddings from brain recordings, built natively in Rust."
 
 [workspace.dependencies]
@@ -61,20 +69,35 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
 # Manifests, the registry and the catalogue are only read, never written: no `display`.
-toml = { version = "1.2.1", default-features = false, features = ["std", "serde", "parse"] }
+toml = { version = "1.2.1", default-features = false, features = [
+  "std",
+  "serde",
+  "parse",
+] }
 # Text identity is defined on Unicode NFC, so precomposed and decomposed spellings of one word are one stimulus.
 unicode-normalization = "0.1.26"
 thiserror = "2.0.21"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "ansi", "fmt", "registry", "json"] }
+tracing-subscriber = { version = "0.3.23", features = [
+  "env-filter",
+  "ansi",
+  "fmt",
+  "registry",
+  "json",
+] }
 tracing-indicatif = "0.3.14"
 tracing-error = "0.2.1"
 tracing-chrome = "0.7.2"
 color-eyre = "0.6.5"
 # MAT v5 `miCOMPRESSED` elements are zlib streams; zlib-rs is the pure-Rust engine. `runtime_detection` lets it pick
 # its SIMD paths (AVX2, SSE4.2, PCLMULQDQ) on x86-64 at run time; without it a crate built alone inflates scalar.
-flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+flate2 = { version = "1.1.11", default-features = false, features = [
+  "zlib-rs",
+  "runtime_detection",
+] }
 memmap2 = "0.9.12"
+# Dense f64 products for retrieval scores (a block of queries times the gallery); pure Rust, no BLAS to link.
+matrixmultiply = "0.3.11"
 # Downloads of a dataset's published files: blocking (each runs on its own job thread), rustls, no async runtime.
 ureq = "3.5.1"
 # The checksum dataset hosts (OSF, Zenodo, OpenNeuro) publish for each file, checked as the file streams in.
@@ -88,7 +111,7 @@ ctrlc = { version = "3.5", features = ["termination"] }
 # On Unix the `the` binary takes SIGINT and SIGTERM alone, so SIGHUP keeps the disposition the process started with.
 signal-hook = "0.4.6"
 # Safe wrappers over libc; each crate names the features it uses (`resource`: `getrusage` for the benchmarks).
-nix = { version = "0.31.3", default-features = false }
+nix = { version = "0.32.0", default-features = false }
 # Coloured CLI output that degrades to plain text on a pipe or under NO_COLOR (clap already depends on both).
 anstream = "1.0.0"
 anstyle = "1.0.14"

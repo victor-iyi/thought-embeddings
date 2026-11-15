@@ -1,0 +1,99 @@
+# What a push does not need to prove every time: the release profile, results that must not depend on the thread count,
+# a second CPU architecture and the memory canary. Runs every night and on demand. Nothing here publishes anything.
+name: nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  # `cargo test --release`: no overflow checks, optimized code, and the thin LTO the shipped binary gets.
+  release:
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # A nightly job saves its own cache (no other workflow builds in release), so only the first night is cold.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      - name: Release-profile tests
+        run: |
+          cargo run --quiet --package the-testguard -- run --report res/tmp/testguard-report-release.json -- --release --workspace --exclude the-py
+          cargo test --quiet --release --doc --workspace --exclude the-py
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-release-${{ runner.os }}
+          path: res/tmp/testguard-report-release.json
+          if-no-files-found: ignore
+
+  # Results are specified not to depend on the thread count, so a run with every binary pinned to one thread
+  # (RAYON_NUM_THREADS=1) and a run with nothing pinned (rayon and libtest at all the cores) must both pass. One thread
+  # also finds tests that only pass because another test warmed something up.
+  threads:
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: threads
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      - name: One thread (RAYON_NUM_THREADS=1)
+        run: |
+          cargo run --quiet --package the-testguard -- run --threads 1 --report res/tmp/testguard-report-one-thread.json -- --workspace --exclude the-py
+      - name: All cores (nothing pinned)
+        run: |
+          cargo run --quiet --package the-testguard -- run --threads 0 --report res/tmp/testguard-report-all-cores.json -- --workspace --exclude the-py
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-threads
+          path: res/tmp/testguard-report-*.json
+          if-no-files-found: ignore
+
+  # The Rust tests in a 6 GB control group, as on every push to the default branch.
+  canary:
+    uses: ./.github/workflows/canary.yml
+
+  # aarch64 Linux: a different architecture from both hosted runners above (x86-64 Linux, arm64 macOS).
+  arm:
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: arm
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      - run: scripts/check.sh --rust-only
+        env:
+          TESTGUARD_REPORT: res/tmp/testguard-report-arm.json
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-arm
+          path: res/tmp/testguard-report-arm.json
+          if-no-files-found: ignore
