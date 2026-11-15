@@ -18,8 +18,8 @@ use serde::de::DeserializeOwned;
 use the::ir::{EventKind, StreamKind};
 use the::view::{Epoch, Policy, Protocol, Reference, Signal, Split, View, ViewError as Error, testing};
 
-pub(crate) use array::Exported;
 use array::Records;
+pub(crate) use array::{Exported, NdArray, Record, array};
 pub(crate) use band::PyBandPower;
 pub(crate) use frame::{PyBatch, PyFitted, PyFrame};
 use tables::record;
@@ -61,10 +61,12 @@ native_error! {
   str;
 }
 
-/// Maps a view error to its Python exception: store and IR failures keep their own classes.
+/// Maps a view error to its Python exception: store and IR failures and cancellations keep their own classes.
 pub(crate) fn to_py_view(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
+    // The store's own class, as before the view had a variant of its own for it.
+    Error::Cancelled => to_py(the::store::StoreError::Cancelled),
     Error::Ir(error) => to_py_ir(error),
     other => PyErr::new::<ViewError, _>(other.to_string()),
   }
@@ -136,7 +138,7 @@ impl PyView {
   ///     >>> View(store, 'zuco1').dataset
   ///     'zuco1'
   #[new]
-  #[pyo3(signature = (store, dataset, tasks = None))]
+  #[pyo3(signature = (store, dataset, *, tasks = None))]
   fn new(py: Python<'_>, store: &PyStore, dataset: &str, tasks: Option<Vec<String>>) -> PyResult<Self> {
     let store = store.inner.clone();
 
@@ -243,6 +245,7 @@ impl PyView {
   #[pyo3(signature = (
     anchor: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
     stream,
+    *,
     window = None,
     policy: "typing.Literal['all', 'first', 'largest', 'concat']" = "all",
     containment: "typing.Literal['exclude', 'keep']" = "exclude",
@@ -336,6 +339,7 @@ impl PyView {
   #[pyo3(signature = (
     protocol: "typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']",
     unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    *,
     seed = 0,
     percent = 20,
   ) -> "Splits")]
@@ -381,7 +385,7 @@ impl PyView {
   ///     >>> frame = view.frame(epochs, reference='average', rate=250)
   ///     >>> frame.rate_hz
   ///     250.0
-  #[pyo3(signature = (epochs, reference = "native", rate = None) -> "Frame")]
+  #[pyo3(signature = (epochs, *, reference = "native", rate = None) -> "Frame")]
   fn frame(&self, py: Python<'_>, epochs: &PyEpochs, reference: &str, rate: Option<f64>) -> PyResult<PyFrame> {
     let mut signal = Signal::default().reference(self::reference(reference));
 

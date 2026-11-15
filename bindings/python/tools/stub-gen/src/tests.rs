@@ -89,6 +89,20 @@ fn a_stub_that_imports_typing_or_never_uses_it_is_unchanged() {
 }
 
 #[test]
+fn numpy_typing_is_imported_beside_typing_and_does_not_count_as_typing() {
+  let body = "from os import PathLike\n\ndef f(a: numpy.typing.ArrayLike, b: typing.Literal['x']) -> None: ...\n";
+
+  assert_eq!(
+    with_typing_import(body.to_owned()),
+    "import typing\nimport numpy.typing\nfrom os import PathLike\n\ndef f(a: numpy.typing.ArrayLike, b: typing.Literal['x']) -> None: ...\n"
+  );
+  assert_eq!(
+    with_typing_import("def f(a: numpy.typing.ArrayLike) -> None: ...\n".to_owned()),
+    "import numpy.typing\ndef f(a: numpy.typing.ArrayLike) -> None: ...\n"
+  );
+}
+
+#[test]
 fn orphans_are_the_stubs_at_any_depth_this_run_did_not_write() {
   let dir = tempfile::tempdir().expect("temp dir");
   let stubs = dir.path();

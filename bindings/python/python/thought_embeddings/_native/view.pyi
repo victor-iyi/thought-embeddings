@@ -4,6 +4,7 @@
 """Views over THE-IR for any dataset: epochs, NaN runs, masks, splits, frames, fitted transforms and packed batches."""
 
 import typing
+from collections.abc import Iterator
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
 from _typeshed import SupportsGetItem
@@ -82,6 +83,12 @@ class BandPower:
         >>> power.values.shape == (len(frame.all), len(frame.channels), 5)
         True
     """
+    def __repr__(self, /) -> str:
+        """The band power as Python would describe it: the bands and which artifact.
+
+        Returns:
+            str: The text, with the first eight characters of the key.
+        """
     @property
     def bands(self, /) -> list[str]:
         """The bands' names, in order."""
@@ -210,6 +217,12 @@ class Epochs:
         Returns:
             int: The count.
         """
+    def __repr__(self, /) -> str:
+        """The epochs as Python would describe them: the dataset index, how many, and which artifact.
+
+        Returns:
+            str: The text, with the first eight characters of each key.
+        """
     @property
     def dataset(self, /) -> str:
         """The key of the dataset index the epochs were made over."""
@@ -271,6 +284,12 @@ class Fitted:
         >>> fit.basis
         'train_split'
     """
+    def __repr__(self, /) -> str:
+        """The fit as Python would describe it: what it saw, the frame it belongs to and which artifact.
+
+        Returns:
+            str: The text, with the first eight characters of each key.
+        """
     @property
     def basis(self, /) -> str:
         """What the fit saw, as Verdict names it: `train_split`, `enrollment` or `unsplit`.
@@ -327,6 +346,12 @@ class Frame:
         >>> batch.samples.shape[1] == len(frame.channels)
         True
     """
+    def __len__(self, /) -> int:
+        """The number of epochs the frame holds: `len(frame.all)`.
+
+        Returns:
+            int: The count.
+        """
     def __repr__(self, /) -> str:
         """The frame as Python would describe it.
 
@@ -369,7 +394,8 @@ class Frame:
         self,
         /,
         transform: typing.Literal['zscore', 'euclidean'],
-        roles: list[typing.Literal['train', 'validation', 'test', 'calibration']] | None = None,
+        *,
+        roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
         per: typing.Literal['pool', 'subject'] | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
     ) -> Fitted:
@@ -378,9 +404,9 @@ class Frame:
         Args:
             transform (Literal['zscore', 'euclidean']): `zscore` (per-channel mean and standard deviation) or
                 `euclidean` (alignment by the inverse square root of the mean epoch covariance).
-            roles (list[Literal['train', 'validation', 'test', 'calibration']] | None): The roles whose epochs the fit
-                sees; by default the training role for `zscore` and every role for `euclidean`. Outside a fold every
-                epoch is seen.
+            roles (Literal['train', 'validation', 'test', 'calibration'] | Iterable[str] | None): The roles whose epochs
+                the fit sees; by default the training role for `zscore` and every role for `euclidean`. Outside a fold
+                every epoch is seen.
             per (Literal['pool', 'subject'] | None): Pool every subject, or fit each on its own; by default `pool` for
                 `zscore`, `subject` for `euclidean`.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
@@ -465,6 +491,12 @@ class Masks:
         >>> masks.epochs_of(0)
         array([0])
     """
+    def __repr__(self, /) -> str:
+        """The masks as Python would describe them: the unit kind and which artifact.
+
+        Returns:
+            str: The text, with the first eight characters of the key.
+        """
     @property
     def epochs(self, /) -> str:
         """The key of the epochs artifact the masks are over."""
@@ -514,6 +546,12 @@ class Nan:
         >>> nan.runs.shape[1]
         4
     """
+    def __repr__(self, /) -> str:
+        """The NaN runs as Python would describe them: the stream and which artifact.
+
+        Returns:
+            str: The text, with the first eight characters of the key.
+        """
     @property
     def key(self, /) -> str:
         """The artifact's key, as 64 hex characters."""
@@ -539,6 +577,36 @@ class Splits:
         >>> splits.folds[0]['held_out']
         'P01'
     """
+    def __getitem__(self, fold: SupportsIndex, /) -> dict[str, object]:
+        """One fold's record: who is held out and validates, counts per role, exclusions, overlaps.
+
+        Args:
+            fold (SupportsIndex): The fold's index; negative counts from the end.
+
+        Returns:
+            dict[str, object]: The record, as `splits.folds[fold]` is.
+
+        Raises:
+            IndexError: There is no such fold.
+        """
+    def __iter__(self, /) -> Iterator:
+        """Iterates the folds' records, in order.
+
+        Returns:
+            Iterator: An iterator over `splits.folds`.
+        """
+    def __len__(self, /) -> int:
+        """The number of folds.
+
+        Returns:
+            int: The count: `len(splits.folds)`.
+        """
+    def __repr__(self, /) -> str:
+        """The splits as Python would describe them: how many folds, and which artifact.
+
+        Returns:
+            str: The text, with the first eight characters of the key.
+        """
     @property
     def folds(self, /) -> list[dict[str, object]]:
         """The folds, in order: who is held out and validates, counts per role, exclusions, overlaps."""
@@ -585,7 +653,7 @@ class View:
         >>> stream = view.stream('neural')
         >>> epochs = view.epochs('fixation', stream, policy='largest')
     """
-    def __new__(cls, /, store: Store, dataset: str, tasks: SupportsGetItem[int, str] | None = None) -> View:
+    def __new__(cls, /, store: Store, dataset: str, *, tasks: SupportsGetItem[int, str] | None = None) -> View:
         """Opens the dataset pinned under `dataset` in `store`, optionally narrowed to some tasks.
 
         Args:
@@ -616,6 +684,7 @@ class View:
         /,
         anchor: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
         stream: str,
+        *,
         window: tuple[SupportsIndex, SupportsIndex] | None = None,
         policy: typing.Literal['all', 'first', 'largest', 'concat'] = 'all',
         containment: typing.Literal['exclude', 'keep'] = 'exclude',
@@ -645,7 +714,7 @@ class View:
             'created'
         """
     def frame(
-        self, /, epochs: Epochs, reference: str = 'native', rate: SupportsFloat | SupportsIndex | None = None
+        self, /, epochs: Epochs, *, reference: str = 'native', rate: SupportsFloat | SupportsIndex | None = None
     ) -> Frame:
         """The frame that reads some epochs one way: kept channels, against a reference, at a rate.
 
@@ -715,6 +784,7 @@ class View:
         /,
         protocol: typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment'],
         unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        *,
         seed: SupportsIndex = 0,
         percent: SupportsIndex = 20,
     ) -> Splits:

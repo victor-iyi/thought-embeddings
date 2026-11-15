@@ -7,7 +7,8 @@ array over the mapped artifact or the Rust buffer, without a copy. The classes m
 - `View.epochs`, `View.nan`, `View.masks`, `View.splits`: the index views.
 - `View.frame`: the epochs read one way (kept channels, reference, rate); `Frame.fold` puts it in one fold of a split.
 - `Frame.fit`: a z-score or a Euclidean alignment fitted in the frame, typed by it and by its `basis`.
-- `Frame.pack`: chosen epochs gathered into a `Batch`, unpadded, ready for a model.
+- `Frame.pack`: chosen epochs gathered into a `Batch`, unpadded, ready for a model; `Batches` walks a frame's epochs
+  in steps of a size (optionally shuffled) and refills one batch each step.
 - `Frame.band_power`: every epoch's mean envelope per channel and frequency band, as a `BandPower`.
 
 `synthetic` builds small made-up datasets into a store, so all of it can be tried without data.
@@ -30,9 +31,37 @@ Example:
 from typing import Final, Literal, cast
 
 from .._native import view as _native
+from .batches import Batches
 
 type Role = Literal['train', 'validation', 'test', 'calibration']
 """A role in a fold, as `Frame.role`, `Frame.fit` and `Splits.members` take it."""
+
+type Anchor = Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']
+"""The event kind epochs are cut around, and the unit kind of masks and splits."""
+
+type Policy = Literal['all', 'first', 'largest', 'concat']
+"""Which of an anchor's segments an epoch keeps."""
+
+type Containment = Literal['exclude', 'keep']
+"""Whether epochs lying inside another anchor's are left out or kept."""
+
+type Protocol = Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']
+"""How a split holds subjects, stimuli or tasks out."""
+
+type Transform = Literal['zscore', 'euclidean']
+"""What `Frame.fit` fits."""
+
+type Per = Literal['pool', 'subject']
+"""Whether a fit pools epochs or fits each subject separately."""
+
+type StreamKind = Literal['neural', 'gaze', 'audio', 'auxiliary']
+"""What a stream carries, as `View.stream` takes it."""
+
+type Measure = Literal['amplitude', 'power']
+"""What `Frame.band_power` averages: the envelope or its square."""
+
+type SyntheticKind = Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts']
+"""Which synthetic dataset `synthetic` builds."""
 
 View = _native.View
 """One dataset in a store, narrowed to the recordings a study uses: every view is made from it."""
@@ -101,6 +130,15 @@ NO_ROLE = _native.NO_ROLE
 """Marks an epoch with no role in `Batch.roles`."""
 
 __all__ = [
+    'Anchor',
+    'Containment',
+    'Measure',
+    'Per',
+    'Policy',
+    'Protocol',
+    'StreamKind',
+    'SyntheticKind',
+    'Transform',
     'EPOCH_COLUMNS',
     'MASK_NAN_COLUMNS',
     'MASK_RUN_COLUMNS',
@@ -115,6 +153,7 @@ __all__ = [
     'UNSET',
     'BandPower',
     'Batch',
+    'Batches',
     'Epochs',
     'Fitted',
     'Frame',

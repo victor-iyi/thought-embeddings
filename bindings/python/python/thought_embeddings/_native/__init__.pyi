@@ -9,6 +9,7 @@ from typing import Final, final
 from . import ingest as ingest
 from . import ir as ir
 from . import store as store
+from . import verdict as verdict
 from . import view as view
 from . import zuco as zuco
 
@@ -21,6 +22,7 @@ __all__ = [
     'ingest',
     'ir',
     'store',
+    'verdict',
     'view',
     'zuco',
 ]

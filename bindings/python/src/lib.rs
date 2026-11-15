@@ -11,6 +11,9 @@
 //!   (`unmet`) and the layout constants the NumPy readers index by.
 //! - `view`: views over THE-IR for any dataset (`View`, `Epochs`, `Nan`, `Masks`, `Splits`, `Frame`, `Fitted`,
 //!   `Batch`), every table a read-only NumPy array without a copy, and `synthetic` datasets to try them on.
+//! - `verdict`: embeddings scored on a gallery (`Embeddings`, `Readings`, `score`, `loso`, `floors`), every metric a
+//!   `Metric` that carries its interval, chance level, basis and floors, and the statistics beneath (`bootstrap`,
+//!   `binomial_tail`).
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
 //! The root holds `crates`, `init_logging`, `__version__` and the private `_dotenv_values`.
@@ -49,6 +52,7 @@
   reason = "the doc comments here are Python docstrings in Google style, read by Python tools"
 )]
 
+mod arrays;
 mod cancel;
 mod convert;
 mod error;
@@ -56,6 +60,7 @@ mod ingest;
 mod ir;
 mod logging;
 mod store;
+mod verdict;
 mod view;
 
 use std::path::PathBuf;
@@ -276,6 +281,24 @@ mod _native {
     /// Marks an epoch with no role in `Batch.roles`.
     #[pymodule_export]
     const NO_ROLE: u8 = the::view::NO_ROLE;
+  }
+
+  /// Embeddings scored on a gallery, every metric carrying its interval, chance, basis and brain-free floors.
+  #[pymodule(gil_used = false)]
+  mod verdict {
+    #[pymodule_export]
+    use crate::verdict::{
+      PyBasis, PyEmbeddings, PyFloorOutcome, PyInterval, PyLoso, PyLosoSummary, PyMetric, PyQueries, PyReadings,
+      PyScorecard, PySpread, PySummary, VerdictError, binomial_tail, binomial_tail_python, bootstrap,
+      chance_rank_percentile, floors, loso, paired_bootstrap, score,
+    };
+
+    /// The galleries `score` takes: `cross-reader`, `cross-reader-band`, `text`, `text-band`.
+    #[pymodule_export]
+    const GALLERIES: [&str; 4] = crate::verdict::GALLERY_NAMES;
+    /// The metrics a scorecard holds, in order.
+    #[pymodule_export]
+    const METRICS: [&str; 5] = ["top-1", "top-5", "top-10", "mrr", "rank_percentile"];
   }
 
   /// THE-IR: every dataset, whatever its format, lowered into the same streams, events, extents, features and texts.

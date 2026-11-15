@@ -10,6 +10,7 @@ use super::array::{NdArray, Record, array};
 use super::frame::rows_of;
 use super::tables::{outcome, record};
 use super::{parse, to_py_view};
+use crate::convert::repr;
 
 /// A frame's band power: each epoch's mean envelope (or its square) per channel and band.
 ///
@@ -27,6 +28,21 @@ pub(crate) struct PyBandPower {
 
 #[pymethods]
 impl PyBandPower {
+  /// The band power as Python would describe it: the bands and which artifact.
+  ///
+  /// Returns:
+  ///     The text, with the first eight characters of the key.
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    let key = self.inner.key().to_hex();
+
+    Ok(format!(
+      "BandPower(bands={}, key={}, outcome={})",
+      repr(py, self.bands())?,
+      repr(py, key.get(..8).unwrap_or(&key))?,
+      repr(py, outcome(self.inner.outcome()))?
+    ))
+  }
+
   /// The artifact's key, as 64 hex characters.
   #[getter]
   fn key(&self) -> String {

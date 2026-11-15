@@ -17,6 +17,15 @@ flowchart LR
   store -. "the store push (CLI)" .-> remote
 ```
 
+## Scoring embeddings
+
+`verdict_scorecard.py` needs no data. It writes a synthetic `.npz` of embeddings, scores one held-out subject and then
+every subject, and prints each number with its interval, chance level, basis and floors:
+
+```sh
+uv run python examples/verdict_scorecard.py --noise 0.8 --resamples 500
+```
+
 ## On real data
 
 By default the scripts that read a dataset use the two-file synthetic fixture in `tests/fixtures`. Point them at the

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyOverflowError, PyValueError};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use the::view::{Bands, Basis, Batch, Fit, Fitted, Frame, Per, Role, Transform, ViewError};
 
@@ -12,6 +12,24 @@ use super::array::{NdArray, Record, array};
 use super::band::PyBandPower;
 use super::tables::{PyMasks, PySplits, ROLE_NAMES, outcome, record, role};
 use super::{parse, to_py_view};
+use crate::arrays::ints;
+use crate::convert::repr;
+
+/// Role names from one name or any iterable of names (a list, a tuple, a set).
+///
+/// # Errors
+///
+/// `TypeError` if `roles` is neither a string nor an iterable of strings.
+fn role_names(roles: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+  if let Ok(one) = roles.extract::<String>() {
+    return Ok(vec![one]);
+  }
+
+  roles
+    .try_iter()
+    .and_then(|names| names.map(|name| name?.extract::<String>()).collect())
+    .map_err(|_| PyTypeError::new_err("roles must be a role name or an iterable of role names"))
+}
 
 /// A basis as Verdict names it: `train_split`, `enrollment` or `unsplit`.
 fn basis(basis: Basis) -> String {
@@ -58,7 +76,7 @@ pub(crate) fn rows_of(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Vec<u
       .collect();
   }
 
-  rows.extract()
+  ints(py, "epoch rows", rows)
 }
 
 /// A view's epochs read one way: kept channels, reference and rate, optionally inside one fold of a split.
@@ -186,7 +204,8 @@ impl PyFrame {
   ///     ViewError: No role, a shrinkage outside 0 to 1, or no epoch to see.
   #[pyo3(signature = (
     transform: "typing.Literal['zscore', 'euclidean']",
-    roles: "list[typing.Literal['train', 'validation', 'test', 'calibration']] | None" = None,
+    *,
+    roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
     per: "typing.Literal['pool', 'subject'] | None" = None,
     shrinkage = 0.0,
   ) -> "Fitted")]
@@ -194,7 +213,7 @@ impl PyFrame {
     &self,
     py: Python<'_>,
     transform: &str,
-    roles: Option<Vec<String>>,
+    roles: Option<&Bound<'_, PyAny>>,
     per: Option<&str>,
     shrinkage: f64,
   ) -> PyResult<PyFitted> {
@@ -212,7 +231,10 @@ impl PyFrame {
     };
 
     if let Some(roles) = roles {
-      let roles: Vec<Role> = roles.iter().map(|name| role(name)).collect::<PyResult<_>>()?;
+      let roles: Vec<Role> = role_names(roles)?
+        .iter()
+        .map(|name| role(name))
+        .collect::<PyResult<_>>()?;
       fit = fit.roles_of(&roles);
     }
 
@@ -302,6 +324,14 @@ impl PyFrame {
     super::band::band_power(py, &self.inner, bands, measure, transition)
   }
 
+  /// The number of epochs the frame holds: `len(frame.all)`.
+  ///
+  /// Returns:
+  ///     The count.
+  fn __len__(&self) -> usize {
+    self.inner.all().len()
+  }
+
   /// The frame as Python would describe it.
   ///
   /// Returns:
@@ -331,6 +361,22 @@ pub(crate) struct PyFitted {
 
 #[pymethods]
 impl PyFitted {
+  /// The fit as Python would describe it: what it saw, the frame it belongs to and which artifact.
+  ///
+  /// Returns:
+  ///     The text, with the first eight characters of each key.
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    let (frame, key) = (self.inner.frame().to_hex(), self.inner.key().to_hex());
+
+    Ok(format!(
+      "Fitted(basis={}, frame={}, key={}, outcome={})",
+      repr(py, basis(self.inner.basis()))?,
+      repr(py, frame.get(..8).unwrap_or(&frame))?,
+      repr(py, key.get(..8).unwrap_or(&key))?,
+      repr(py, outcome(self.inner.outcome()))?
+    ))
+  }
+
   /// The artifact's key, as 64 hex characters.
   #[getter]
   fn key(&self) -> String {

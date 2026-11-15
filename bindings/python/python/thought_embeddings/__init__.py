@@ -11,6 +11,8 @@ line never diverge:
   without copying.
 - `thought_embeddings.view`: views over THE-IR for any dataset (epochs, masks, splits, frames, fitted transforms,
   packed batches), every table a NumPy array without a copy.
+- `thought_embeddings.verdict`: embeddings scored on a gallery, every metric carrying its interval, chance level,
+  basis and brain-free floors.
 - `thought_embeddings.data`: readers of what only one dataset, or one family of datasets, has: `zuco` reads the L2
   files ZuCo 1.0 and ZuCo 2.0 share, and `zuco1` and `zuco2` bind it to one corpus each.
 
@@ -36,7 +38,7 @@ for _name, _value in _dotenv_values():
     if _value and not os.environ.get(_name):
         os.environ[_name] = _value
 
-from . import data, ingest, ir, store, view  # noqa: E402
+from . import data, ingest, ir, store, verdict, view  # noqa: E402
 from .store import Artifact, Store, StoreError, StoreStatus
 
 __all__ = [
@@ -52,5 +54,6 @@ __all__ = [
     'init_logging',
     'ir',
     'store',
+    'verdict',
     'view',
 ]

@@ -11,8 +11,13 @@ use the::view::{Epochs, Masks, Nan, Role, Splits};
 
 use super::array::{NdArray, Record, Records, array, table};
 use super::{parse, to_py_view};
-use crate::convert::to_python;
+use crate::convert::{repr, to_python};
 use crate::store::to_py;
+
+/// The first eight characters of a hex key: enough to tell artifacts apart in a `repr`.
+fn short(key: &str) -> &str {
+  key.get(..8).unwrap_or(key)
+}
 
 /// The names of the roles, as `Splits.members` and `Frame.role` take them.
 pub(crate) const ROLE_NAMES: [&str; 4] = ["train", "validation", "test", "calibration"];
@@ -61,6 +66,20 @@ pub(crate) struct PyEpochs {
 
 #[pymethods]
 impl PyEpochs {
+  /// The epochs as Python would describe them: the dataset index, how many, and which artifact.
+  ///
+  /// Returns:
+  ///     The text, with the first eight characters of each key.
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    Ok(format!(
+      "Epochs(dataset={}, epochs={}, key={}, outcome={})",
+      repr(py, short(&self.inner.dataset().to_hex()))?,
+      self.inner.len(),
+      repr(py, short(&self.inner.key().to_hex()))?,
+      repr(py, outcome(self.inner.outcome()))?
+    ))
+  }
+
   /// The artifact's key, as 64 hex characters.
   #[getter]
   fn key(&self) -> String {
@@ -192,6 +211,19 @@ pub(crate) struct PyNan {
 
 #[pymethods]
 impl PyNan {
+  /// The NaN runs as Python would describe them: the stream and which artifact.
+  ///
+  /// Returns:
+  ///     The text, with the first eight characters of the key.
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    Ok(format!(
+      "Nan(stream={}, key={}, outcome={})",
+      repr(py, self.inner.stream())?,
+      repr(py, short(&self.inner.key().to_hex()))?,
+      repr(py, outcome(self.inner.outcome()))?
+    ))
+  }
+
   /// The stream's name.
   #[getter]
   fn stream(&self) -> &str {
@@ -241,6 +273,19 @@ pub(crate) struct PyMasks {
 
 #[pymethods]
 impl PyMasks {
+  /// The masks as Python would describe them: the unit kind and which artifact.
+  ///
+  /// Returns:
+  ///     The text, with the first eight characters of the key.
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    Ok(format!(
+      "Masks(unit={}, key={}, outcome={})",
+      repr(py, self.unit())?,
+      repr(py, short(&self.inner.key().to_hex()))?,
+      repr(py, outcome(self.inner.outcome()))?
+    ))
+  }
+
   /// The unit event kind.
   #[getter]
   fn unit(&self) -> &'static str {
@@ -328,6 +373,59 @@ pub(crate) struct PySplits {
 
 #[pymethods]
 impl PySplits {
+  /// The splits as Python would describe them: how many folds, and which artifact.
+  ///
+  /// Returns:
+  ///     The text, with the first eight characters of the key.
+  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+    Ok(format!(
+      "Splits(folds={}, key={}, outcome={})",
+      self.inner.folds().len(),
+      repr(py, short(&self.inner.key().to_hex()))?,
+      repr(py, outcome(self.inner.outcome()))?
+    ))
+  }
+
+  /// The number of folds.
+  ///
+  /// Returns:
+  ///     The count: `len(splits.folds)`.
+  fn __len__(&self) -> usize {
+    self.inner.folds().len()
+  }
+
+  /// One fold's record: who is held out and validates, counts per role, exclusions, overlaps.
+  ///
+  /// Args:
+  ///     fold: The fold's index; negative counts from the end.
+  ///
+  /// Returns:
+  ///     The record, as `splits.folds[fold]` is.
+  ///
+  /// Raises:
+  ///     IndexError: There is no such fold.
+  fn __getitem__<'py>(&self, py: Python<'py>, fold: isize) -> PyResult<Record<'py>> {
+    let folds = self.inner.folds();
+    let at = if fold < 0 {
+      fold.checked_add_unsigned(folds.len())
+    } else {
+      Some(fold)
+    }
+    .and_then(|at| usize::try_from(at).ok())
+    .filter(|&at| at < folds.len())
+    .ok_or_else(|| PyIndexError::new_err(format!("fold {fold} of {}", folds.len())))?;
+
+    record(py, &folds[at]).map(Record)
+  }
+
+  /// Iterates the folds' records, in order.
+  ///
+  /// Returns:
+  ///     An iterator over `splits.folds`.
+  fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
+    record(py, &self.inner.folds())?.try_iter()
+  }
+
   /// The artifact's key, as 64 hex characters.
   #[getter]
   fn key(&self) -> String {

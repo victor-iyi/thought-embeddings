@@ -231,12 +231,30 @@ where
   })
 }
 
-/// `body` with `import typing` added if it uses `typing.` without importing it.
+/// `body` with `import typing` and `import numpy.typing` added where it uses `typing.` or `numpy.typing.` without
+/// importing the module.
 ///
-/// Annotations written in `#[pyo3(signature = ... -> "typing.Literal[...]")]` arrive as text, without the import. It
-/// goes before the first import, else right after the module docstring, so the docstring stays the module's.
-fn with_typing_import(mut body: String) -> String {
-  if !body.contains("typing.") || body.contains("import typing\n") {
+/// Annotations written in `#[pyo3(signature = ... -> "typing.Literal[...]")]` arrive as text, without the import. Each
+/// import goes before the first import, else right after the module docstring, so the docstring stays the module's.
+fn with_typing_import(body: String) -> String {
+  ["typing", "numpy.typing"].into_iter().fold(body, with_module_import)
+}
+
+/// Whether `body` names an attribute of `module` (`module.x`) rather than of a longer dotted path ending in it.
+fn uses_module(body: &str, module: &str) -> bool {
+  let needle = format!("{module}.");
+
+  body.match_indices(&needle).any(|(at, _)| {
+    !body[..at]
+      .chars()
+      .next_back()
+      .is_some_and(|before| before == '.' || before == '_' || before.is_alphanumeric())
+  })
+}
+
+/// `body` with `import module` added if it uses `module.` without importing it.
+fn with_module_import(mut body: String, module: &str) -> String {
+  if !uses_module(&body, module) || body.contains(&format!("import {module}\n")) {
     return body;
   }
 
@@ -258,7 +276,7 @@ fn with_typing_import(mut body: String) -> String {
     body.push('\n');
   }
 
-  body.insert_str(at, "import typing\n");
+  body.insert_str(at, &format!("import {module}\n"));
 
   body
 }
