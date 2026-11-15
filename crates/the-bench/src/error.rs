@@ -18,6 +18,7 @@ use the::adapter::mat::MatError;
 use the::adapter::mat73::Mat73Error;
 use the::ir::IrError;
 use the::store::{BoxError, StoreError};
+use the::verdict::VerdictError;
 use the::view::ViewError;
 
 use crate::options::USAGE;
@@ -49,6 +50,9 @@ pub enum BenchError {
   /// A view could not be built or read: epochs, masks, a NaN scan or a split.
   #[error(transparent)]
   View(#[from] ViewError),
+  /// A score, a floor or an interval could not be computed.
+  #[error(transparent)]
+  Verdict(#[from] VerdictError),
   /// A scratch file or folder could not be made or read, or a child process could not be started.
   #[error("I/O error at {path}: {source}")]
   Io {

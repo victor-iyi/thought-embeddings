@@ -71,6 +71,10 @@ name = "view"
 harness = false
 
 [[bench]]
+name = "verdict"
+harness = false
+
+[[bench]]
 name = "corpus"
 harness = false
 

@@ -29,6 +29,7 @@
 //! | `ingest` | the engine on a whole synthetic dataset: a first build, a rerun, a verify |
 //! | `data` | each dataset adapter on a synthetic file, a stage at a time: parse, lowering, digest |
 //! | `view` | the views: epochs under every policy, the NaN scan, masks, splits; each built, then found again |
+//! | `verdict` | scoring and floors at ZuCo scale: blocked cosine against a plain loop, the tie kernel, the bootstrap, a floor from the store |
 //! | `corpus` | a real dataset built from its source folder, in a child process; only with `--corpus <id>` |
 //!
 //! Every input is synthetic and made by the suite itself, except in `corpus`. The page of each suite in [`suites`]

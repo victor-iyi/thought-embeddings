@@ -14,6 +14,7 @@
 //! | [`ingest`](mod@ingest) | the engine on a whole dataset: a first build, a rerun that does nothing, a verify |
 //! | [`data`](mod@data) | the dataset adapters, a stage at a time: the parse, the lowering, the digest |
 //! | [`view`](mod@view) | the views over THE-IR: epochs under every policy, the NaN scan, masks, splits; built and hit |
+//! | [`verdict`](mod@verdict) | scoring and floors at ZuCo scale: the blocked cosine against a plain loop, the tie kernel, the bootstrap, a floor from the store |
 //! | [`corpus`](mod@corpus) | a real dataset built from its source folder, in a child process; only with `--corpus <id>` |
 
 pub mod corpus;
@@ -27,6 +28,7 @@ mod script;
 mod signal;
 pub mod store;
 mod synthetic;
+pub mod verdict;
 pub mod view;
 
 pub use self::corpus::corpus;
@@ -37,6 +39,7 @@ pub use self::formats::formats;
 pub use self::ingest::ingest;
 pub use self::ir::ir;
 pub use self::store::store;
+pub use self::verdict::verdict;
 pub use self::view::view;
 use crate::error::BenchError;
 use crate::run::SuiteFn;
@@ -54,6 +57,7 @@ pub const ALL: &[(&str, SuiteFn)] = &[
   #[cfg(feature = "fixtures")]
   ("data", data),
   ("view", view),
+  ("verdict", verdict),
   ("corpus", corpus),
 ];
 
@@ -108,7 +112,7 @@ mod tests {
 
     assert_eq!(names.len(), ALL.len());
 
-    for name in ["store", "ir", "ingest", "view", "corpus"] {
+    for name in ["store", "ir", "ingest", "view", "verdict", "corpus"] {
       assert!(names.contains(name), "{name}");
     }
 
