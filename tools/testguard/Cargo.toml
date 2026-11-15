@@ -1,0 +1,38 @@
+[package]
+name = "the-testguard"
+description = "A memory-aware, budgeted, cached runner for the workspace's test binaries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+# A host like `the-bench`: nothing depends on it, and CI and `scripts/check.sh` run its binary.
+[lib]
+name = "testguard"
+
+[[bin]]
+name = "testguard"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+clap.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Budgets are rewritten by `--update-budgets`, so this crate alone asks for `display`.
+toml = { workspace = true, features = ["display"] }
+
+# `getrusage(RUSAGE_CHILDREN)` behind a safe wrapper: the peak resident memory of the test binary a `measure` child ran.
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["resource", "signal"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
