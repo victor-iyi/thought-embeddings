@@ -1,0 +1,273 @@
+//! `.npy` arrays from bytes: the header dictionary and C-order data of the dtypes numpy writes for metadata.
+
+use serde::{Deserialize, Serialize};
+
+use crate::NpzError;
+
+/// The magic string every `.npy` opens with.
+const MAGIC: &[u8] = b"\x93NUMPY";
+
+/// The values of an array, by dtype.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NpyData {
+  /// `<f4`.
+  F32(Vec<f32>),
+  /// `<f8`.
+  F64(Vec<f64>),
+  /// `|i1`, `<i2`, `<i4` or `<i8`, widened.
+  Int(Vec<i64>),
+  /// `|u1`, `<u2`, `<u4` or `<u8`, widened.
+  Uint(Vec<u64>),
+  /// `|b1`.
+  Bool(Vec<bool>),
+  /// `<U{n}`: fixed-width UTF-32 strings, trailing NULs removed.
+  Str(Vec<String>),
+}
+
+/// An array read from an `.npy` member.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NpyArray {
+  /// Its shape; empty for a scalar.
+  pub shape: Vec<usize>,
+  /// Its values in C order.
+  pub data: NpyData,
+}
+
+impl NpyArray {
+  /// The number of values.
+  #[must_use]
+  pub fn len(&self) -> usize {
+    self.shape.iter().product()
+  }
+
+  /// Whether it holds no values.
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.len() == 0
+  }
+
+  /// Its values as f64, for a numeric or boolean array; f64 data is moved, not copied.
+  #[must_use]
+  pub fn into_f64(self) -> Option<Vec<f64>> {
+    match self.data {
+      NpyData::F64(values) => Some(values),
+      data => Self {
+        shape: self.shape,
+        data,
+      }
+      .to_f64(),
+    }
+  }
+
+  /// Its values as f64, for a numeric or boolean array.
+  #[must_use]
+  pub fn to_f64(&self) -> Option<Vec<f64>> {
+    #[expect(clippy::cast_precision_loss, reason = "numpy's own widening of integers to float64")]
+    let values = match &self.data {
+      NpyData::F32(values) => values.iter().copied().map(f64::from).collect(),
+      NpyData::F64(values) => values.clone(),
+      NpyData::Int(values) => values.iter().map(|&value| value as f64).collect(),
+      NpyData::Uint(values) => values.iter().map(|&value| value as f64).collect(),
+      NpyData::Bool(values) => values.iter().map(|&value| f64::from(u8::from(value))).collect(),
+      NpyData::Str(_) => return None,
+    };
+
+    Some(values)
+  }
+
+  /// Its values as i64, for an integer or boolean array (unsigned values above `i64::MAX` refuse).
+  #[must_use]
+  pub fn to_i64(&self) -> Option<Vec<i64>> {
+    match &self.data {
+      NpyData::Int(values) => Some(values.clone()),
+      NpyData::Uint(values) => values.iter().map(|&value| i64::try_from(value).ok()).collect(),
+      NpyData::Bool(values) => Some(values.iter().map(|&value| i64::from(value)).collect()),
+      NpyData::F32(_) | NpyData::F64(_) | NpyData::Str(_) => None,
+    }
+  }
+
+  /// Its strings, for a unicode array; integers and booleans are written out in decimal.
+  #[must_use]
+  pub fn to_strings(&self) -> Option<Vec<String>> {
+    match &self.data {
+      NpyData::Str(values) => Some(values.clone()),
+      _ => Some(self.to_i64()?.iter().map(i64::to_string).collect()),
+    }
+  }
+}
+
+/// The text after `key` and its colon in the header dictionary.
+fn value_after<'h>(header: &'h str, key: &str) -> Option<&'h str> {
+  let at = header.find(&format!("'{key}'"))? + key.len() + 2;
+  let rest = header[at..].trim_start().strip_prefix(':')?;
+
+  Some(rest.trim_start())
+}
+
+/// Parses the header dictionary: the dtype descriptor, the order and the shape.
+fn parse_header(header: &str) -> Option<(String, bool, Vec<usize>)> {
+  let descr = value_after(header, "descr")?;
+  let quote = descr.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+  let descr = descr[1..].split(quote).next()?.to_owned();
+
+  let fortran = value_after(header, "fortran_order")?.starts_with("True");
+
+  let shape = value_after(header, "shape")?.strip_prefix('(')?;
+  let shape = shape.split(')').next()?;
+  let dims = shape
+    .split(',')
+    .map(str::trim)
+    .filter(|dim| !dim.is_empty())
+    .map(|dim| dim.trim_end_matches('L').parse().ok())
+    .collect::<Option<Vec<usize>>>()?;
+
+  Some((descr, fortran, dims))
+}
+
+/// Decodes little-endian values of `N` bytes each.
+fn decode<const N: usize, T>(data: &[u8], from: impl Fn([u8; N]) -> T) -> Vec<T> {
+  let (chunks, _) = data.as_chunks::<N>();
+
+  chunks.iter().map(|chunk| from(*chunk)).collect()
+}
+
+/// Where an `.npy`'s values are and what they are.
+struct Layout<'a> {
+  /// The dtype descriptor.
+  descr: String,
+  /// The shape.
+  shape: Vec<usize>,
+  /// Bytes per value (per string for `<U`).
+  width: usize,
+  /// The value bytes, exactly `count * width` of them.
+  data: &'a [u8],
+}
+
+/// Reads the header of an `.npy` member named `member` and locates its values.
+fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
+  let fail = |reason: &str| NpzError::Npy {
+    member: member.to_owned(),
+    reason: reason.to_owned(),
+  };
+
+  if !bytes.starts_with(MAGIC) || bytes.len() < 10 {
+    return Err(fail("no .npy magic"));
+  }
+
+  let (header_len, header_start) = match bytes[6] {
+    1 => (usize::from(u16::from_le_bytes([bytes[8], bytes[9]])), 10),
+    2 | 3 if bytes.len() >= 12 => (
+      u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
+      12,
+    ),
+    _ => return Err(fail("unknown .npy version")),
+  };
+
+  let header = bytes
+    .get(header_start..header_start + header_len)
+    .ok_or_else(|| fail("header cut short"))?;
+  let header = std::str::from_utf8(header).map_err(|_| fail("header is not text"))?;
+  let (descr, fortran, shape) = parse_header(header).ok_or_else(|| fail("unreadable header dictionary"))?;
+
+  if fortran && shape.len() > 1 {
+    return Err(fail("Fortran-order arrays are not read"));
+  }
+
+  let count: usize = shape.iter().product();
+  let data = &bytes[header_start + header_len..];
+  let unsupported = || NpzError::Dtype {
+    member: member.to_owned(),
+    descr: descr.clone(),
+  };
+
+  let width = match descr.as_str() {
+    "|b1" | "|i1" | "|u1" => 1,
+    "<i2" | "<u2" => 2,
+    "<f4" | "<i4" | "<u4" => 4,
+    "<f8" | "<i8" | "<u8" => 8,
+    text if text.starts_with("<U") => 4 * text[2..].parse::<usize>().map_err(|_| unsupported())?,
+    _ => return Err(unsupported()),
+  };
+
+  let data = data.get(..count * width).ok_or_else(|| fail("data cut short"))?;
+
+  Ok(Layout {
+    descr,
+    shape,
+    width,
+    data,
+  })
+}
+
+/// Reads a numeric or boolean `.npy` member named `member` straight into f64, without an intermediate typed copy.
+#[expect(clippy::cast_precision_loss, reason = "numpy's own widening of integers to float64")]
+pub(super) fn parse_f64(member: &str, bytes: &[u8]) -> Result<(Vec<usize>, Vec<f64>), NpzError> {
+  let Layout { descr, shape, data, .. } = layout(member, bytes)?;
+
+  let values = match descr.as_str() {
+    "|b1" => data.iter().map(|&byte| f64::from(u8::from(byte != 0))).collect(),
+    "|i1" => data.iter().map(|&byte| f64::from(i8::from_le_bytes([byte]))).collect(),
+    "|u1" => data.iter().map(|&byte| f64::from(byte)).collect(),
+    "<i2" => decode(data, |b| f64::from(i16::from_le_bytes(b))),
+    "<u2" => decode(data, |b| f64::from(u16::from_le_bytes(b))),
+    "<i4" => decode(data, |b| f64::from(i32::from_le_bytes(b))),
+    "<u4" => decode(data, |b| f64::from(u32::from_le_bytes(b))),
+    "<i8" => decode(data, |b| i64::from_le_bytes(b) as f64),
+    "<u8" => decode(data, |b| u64::from_le_bytes(b) as f64),
+    "<f4" => decode(data, |b| f64::from(f32::from_le_bytes(b))),
+    "<f8" => decode(data, f64::from_le_bytes),
+    _ => {
+      return Err(NpzError::Npy {
+        member: member.to_owned(),
+        reason: "is not numeric".to_owned(),
+      });
+    }
+  };
+
+  Ok((shape, values))
+}
+
+/// Reads an `.npy` member named `member` from its bytes.
+pub(super) fn parse(member: &str, bytes: &[u8]) -> Result<NpyArray, NpzError> {
+  let fail = |reason: &str| NpzError::Npy {
+    member: member.to_owned(),
+    reason: reason.to_owned(),
+  };
+  let Layout {
+    descr,
+    shape,
+    width,
+    data,
+  } = layout(member, bytes)?;
+  let count: usize = shape.iter().product();
+
+  let values = match descr.as_str() {
+    "|b1" => NpyData::Bool(data.iter().map(|&byte| byte != 0).collect()),
+    "|i1" => NpyData::Int(data.iter().map(|&byte| i64::from(i8::from_le_bytes([byte]))).collect()),
+    "|u1" => NpyData::Uint(data.iter().map(|&byte| u64::from(byte)).collect()),
+    "<i2" => NpyData::Int(decode(data, |b| i64::from(i16::from_le_bytes(b)))),
+    "<u2" => NpyData::Uint(decode(data, |b| u64::from(u16::from_le_bytes(b)))),
+    "<i4" => NpyData::Int(decode(data, |b| i64::from(i32::from_le_bytes(b)))),
+    "<u4" => NpyData::Uint(decode(data, |b| u64::from(u32::from_le_bytes(b)))),
+    "<i8" => NpyData::Int(decode(data, i64::from_le_bytes)),
+    "<u8" => NpyData::Uint(decode(data, u64::from_le_bytes)),
+    "<f4" => NpyData::F32(decode(data, f32::from_le_bytes)),
+    "<f8" => NpyData::F64(decode(data, f64::from_le_bytes)),
+    _ if width == 0 => NpyData::Str(vec![String::new(); count]),
+    _ => NpyData::Str(
+      data
+        .chunks_exact(width)
+        .map(|chars| {
+          decode(chars, u32::from_le_bytes)
+            .into_iter()
+            .take_while(|&code| code != 0)
+            .map(|code| char::from_u32(code).ok_or_else(|| fail("a string holds an invalid code point")))
+            .collect::<Result<String, _>>()
+        })
+        .collect::<Result<_, _>>()?,
+    ),
+  };
+
+  Ok(NpyArray { shape, data: values })
+}
