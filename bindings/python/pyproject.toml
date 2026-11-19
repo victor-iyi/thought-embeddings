@@ -1,6 +1,6 @@
 [build-system]
 # maturin tells pyo3 it is building an extension module (so libpython is not linked) from 1.9.4 on.
-requires = ['maturin>=1.9.4,<2']
+requires = ['maturin>=1.16.0,<2']
 build-backend = 'maturin'
 
 [project]
@@ -20,19 +20,16 @@ classifiers = [
   'Programming Language :: Python :: Free Threading',
 ]
 dynamic = ['version']
-dependencies = [
-  'numpy>=2.5.4',
-]
+dependencies = ['numpy>=2.5.5']
 
 [dependency-groups]
 dev = [
-  'maturin>=1.9.4,<2',
-  'pydoclint>=0.12',
-  "pyright[nodejs]>=1.1.414",
-  'pytest>=9.0',
-  "pytest-cov>=7.1.0",
+  'maturin>=1.16.0,<2',
+  'pydoclint>=0.12.0',
+  'pyright[nodejs]>=1.1.414',
+  'pytest>=9.2.0',
   'ruff>=0.17.5',
-  "scipy>=1.16",
+  'scipy>=1.18.1',
 ]
 
 [tool.uv]
@@ -43,6 +40,7 @@ cache-keys = [
   { file = 'src/**/*.rs' },
   { file = '../../Cargo.toml' },
   { file = '../../Cargo.lock' },
+  { file = '../../closures.lock' },
   { file = '../../crates/the/Cargo.toml' },
   { file = '../../crates/the/build.rs' },
   { file = '../../crates/the/src/**/*.rs' },
@@ -82,6 +80,29 @@ cache-keys = [
   { file = '../../crates/the-lens/Cargo.toml' },
   { file = '../../crates/the-lens/build.rs' },
   { file = '../../crates/the-lens/src/**/*.rs' },
+  { file = '../../crates/the-compute/Cargo.toml' },
+  { file = '../../crates/the-compute/build.rs' },
+  { file = '../../crates/the-compute/src/**/*.rs' },
+  { file = '../../crates/the-formats/Cargo.toml' },
+  { file = '../../crates/the-formats/build.rs' },
+  { file = '../../crates/the-formats/src/**/*.rs' },
+  { file = '../../crates/the-hub/Cargo.toml' },
+  { file = '../../crates/the-hub/build.rs' },
+  { file = '../../crates/the-hub/src/**/*.rs' },
+  { file = '../../crates/the-text/Cargo.toml' },
+  { file = '../../crates/the-text/build.rs' },
+  { file = '../../crates/the-text/src/**/*.rs' },
+  { file = '../../crates/the-runs/Cargo.toml' },
+  { file = '../../crates/the-runs/build.rs' },
+  { file = '../../crates/the-runs/src/**/*.rs' },
+  { file = '../../crates/the-dash/Cargo.toml' },
+  { file = '../../crates/the-dash/build.rs' },
+  { file = '../../crates/the-dash/src/**/*.rs' },
+  # The dashboard's pages, styles and scripts are embedded in the-dash, and so in the wheel.
+  { file = '../../crates/the-dash/assets/**' },
+  # Fixture files the facade embeds for the demo workspace: a change to one rebuilds the wheel.
+  { file = '../../crates/the-train/tests/fixtures/demo/**' },
+  { file = '../../crates/the-text/tests/fixtures/bert/*' },
 ]
 
 [tool.maturin]

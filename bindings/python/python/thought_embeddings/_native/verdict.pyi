@@ -695,6 +695,15 @@ class Scorecard:
         """Every metric as text, each with its interval, chance, binomial tail, basis and floors."""
     def __str__(self, /) -> str:
         """The same text as `repr`."""
+    def _repr_html_(self, /) -> str:
+        """The scorecard as HTML for a notebook: every metric as the dashboard's score bar.
+
+        The bars are drawn by the dashboard's own component, with its refusals; the printed card is there for a viewer
+        that runs no script.
+
+        Returns:
+            str: The HTML.
+        """
     @property
     def metrics(self, /) -> list[Metric]:
         """Every metric, in order: top-1, top-5, top-10, MRR, rank percentile."""

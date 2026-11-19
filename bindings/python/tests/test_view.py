@@ -1,14 +1,21 @@
 """Tests for `thought_embeddings.view`: the Rust views from Python, against the NumPy IR reader and SciPy."""
 
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import typing
 from math import ceil
-from typing import Literal
+from pathlib import Path
+from typing import Final, Literal
 
 import numpy as np
 import pytest
 from scipy.signal import resample_poly
 
 import thought_embeddings
-from thought_embeddings import ir, view
+from thought_embeddings import _native, ir, view
 
 
 @pytest.fixture(scope='module')
@@ -94,6 +101,145 @@ def test_a_view_is_built_once_and_its_tables_are_read_only_arrays_without_a_copy
 
     with pytest.raises(ValueError, match='read-only'):
         table[0, 0] = 1
+
+
+class _PyBuffer(ctypes.Structure):
+    """CPython's `Py_buffer`, as `PyObject_GetBuffer` fills it."""
+
+    _fields_: typing.ClassVar = [
+        ('buf', ctypes.c_void_p),
+        ('obj', ctypes.c_void_p),
+        ('len', ctypes.c_ssize_t),
+        ('itemsize', ctypes.c_ssize_t),
+        ('readonly', ctypes.c_int),
+        ('ndim', ctypes.c_int),
+        ('format', ctypes.c_char_p),
+        ('shape', ctypes.POINTER(ctypes.c_ssize_t)),
+        ('strides', ctypes.POINTER(ctypes.c_ssize_t)),
+        ('suboffsets', ctypes.POINTER(ctypes.c_ssize_t)),
+        ('internal', ctypes.c_void_p),
+    ]
+
+
+PYBUF_ND: Final[int] = 0x0008
+"""A request for the shape without the format: what a contiguous read-only consumer asks for."""
+
+PYBUF_STRIDES: Final[int] = 0x0010 | PYBUF_ND
+"""A request for the shape and the strides without the format."""
+
+
+def test_a_buffer_asked_for_its_shape_without_its_format_keeps_its_item_size(trials: view.View) -> None:
+    """Shape times item size is the length whatever the consumer asks for, as CPython's buffer contract says."""
+    table = trials.epochs('trial', 'eeg').table
+    exporter = table.base.obj if isinstance(table.base, memoryview) else table.base
+
+    assert type(exporter).__name__ == '_Buffer'
+
+    get, release = ctypes.pythonapi.PyObject_GetBuffer, ctypes.pythonapi.PyBuffer_Release
+    get.argtypes = [ctypes.py_object, ctypes.POINTER(_PyBuffer), ctypes.c_int]
+    release.argtypes = [ctypes.POINTER(_PyBuffer)]
+
+    for flags in (PYBUF_ND, PYBUF_STRIDES):
+        filled = _PyBuffer()
+
+        assert get(exporter, ctypes.byref(filled), flags) == 0
+
+        try:
+            shape = [filled.shape[at] for at in range(filled.ndim)]
+
+            assert filled.format is None, 'no format was asked for'
+            assert shape == list(table.shape)
+            assert filled.itemsize == table.itemsize == 8
+            assert filled.len == int(np.prod(shape)) * filled.itemsize
+        finally:
+            release(ctypes.byref(filled))
+
+
+# Run in a fresh process, which can ask for the store's TRACE events: a build logs one as the store hashes the files it
+# made, before they are published.
+CTRL_C_DURING_VIEW_BUILDS = """
+import _thread, json, logging, threading, time
+import thought_embeddings
+from thought_embeddings import view
+
+store = thought_embeddings.Store({store})
+view.synthetic(store, 'trial_cohort', 'trials')
+chosen = view.View(store, 'trials')
+caller = threading.get_ident()
+seen = {{'off_thread': [], 'finished': 0}}
+
+
+class InterruptOn(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.pressed = False
+
+    def emit(self, record):
+        message = record.getMessage()
+
+        if message.startswith('hashing a stored file') and not self.pressed:
+            self.pressed = True
+            seen['off_thread'].append(record.thread != caller)
+            # Ctrl-C now, then hold the build so the interrupt lands before it has published anything.
+            _thread.interrupt_main()
+            time.sleep({hold})
+        elif 'already finished' in message:
+            seen['finished'] += 1
+
+
+thought_embeddings.init_logging('TRACE')
+logger = logging.getLogger('thought_embeddings')
+logger.setLevel(1)
+
+
+def interrupted(build):
+    handler = InterruptOn()
+    logger.addHandler(handler)
+
+    try:
+        build()
+        outcome = 'returned'
+    except KeyboardInterrupt:
+        outcome = 'interrupted'
+    finally:
+        logger.removeHandler(handler)
+
+    return outcome
+
+
+outcomes, again = [], []
+outcomes.append(interrupted(lambda: chosen.epochs('trial', 'eeg')))
+epochs = chosen.epochs('trial', 'eeg')
+again.append(epochs.outcome)
+frame = chosen.frame(epochs)
+outcomes.append(interrupted(lambda: frame.fit('zscore')))
+again.append(frame.fit('zscore').outcome)
+outcomes.append(interrupted(lambda: frame.band_power()))
+again.append(frame.band_power().outcome)
+print(json.dumps({{'outcomes': outcomes, 'again': again, **seen}}))
+"""
+"""A script that presses Ctrl-C as each of three view builds publishes, and reports what happened, as one line."""
+
+
+def test_ctrl_c_stops_a_view_build_and_the_view_builds_again_after(tmp_path: Path) -> None:
+    """Epochs, a fit and band power each run off the calling thread, so Ctrl-C reaches them and the view goes on."""
+    script = CTRL_C_DURING_VIEW_BUILDS.format(store=repr(str(tmp_path / 'store')), hold=1.0)
+    environment = os.environ | {'THE_LOG': 'warn,the_store::reads=trace,the_py=info'}
+
+    done = subprocess.run(
+        [sys.executable, '-c', script], capture_output=True, text=True, check=False, env=environment, timeout=300
+    )
+
+    assert done.returncode == 0, done.stderr
+
+    report = json.loads(done.stdout.splitlines()[-1])
+
+    assert report['outcomes'] == ['interrupted', 'interrupted', 'interrupted'], 'Ctrl-C reached each call'
+    assert report['off_thread'] == [True, True, True], 'each build ran on a thread other than its caller'
+    # The interrupt lands as the store publishes, after the last point a build looks at its token: each build had
+    # finished, so its work stands and is found again, and the view goes on building.
+    assert report['finished'] == 3, 'each build is reported as already finished'
+    assert report['again'] == ['hit', 'hit', 'hit']
 
 
 def test_an_epochs_samples_are_the_rows_its_segments_name(trials: view.View, dataset: ir.Dataset) -> None:
@@ -209,10 +355,11 @@ def test_alignment_per_subject_sees_the_held_out_subject_and_whitens(trials: vie
 def test_resampling_matches_scipy_resample_poly_over_each_span(
     cohort_store: thought_embeddings.Store, dataset: str, rate: int, up: int, down: int
 ) -> None:
-    """Every epoch at the new rate is what SciPy's `resample_poly` makes of its span, cut at the epoch's instants.
+    """Every epoch at the new rate is what SciPy's `resample_poly` makes of its span, from its first row on.
 
-    `trials` is one continuous span per recording; `reading` has a span per sentence, starting part-way into its part,
-    with fixation epochs inside.
+    An epoch's first row is the first whose instant falls in it, and its row count follows from its length alone; on
+    these fixtures that is the slice between the instants of its two ends. `trials` is one continuous span per
+    recording; `reading` has a span per sentence, starting part-way into its part, with fixation epochs inside.
     """
     chosen = view.View(cohort_store, dataset)
     epochs = chosen.epochs('trial' if dataset == 'trials' else 'fixation', 'eeg')
@@ -454,3 +601,74 @@ def test_band_power_matches_a_numpy_hilbert_envelope_of_each_whole_span(
 
     np.testing.assert_array_equal(picked[0], power.of(int(frame.all[2])))
     np.testing.assert_array_equal(picked[1], power.values[0])
+
+
+# The positioned twin of each plain fixture, with the anchor whose epochs both read.
+TWINS = [
+    ('reading', 'cap_reading', 'fixation'),
+    ('readers', 'cap_readers', 'sentence'),
+    ('trial_cohort', 'cap_trial_cohort', 'trial'),
+]
+
+
+def test_the_synthetic_kinds_are_the_nine_the_native_code_lists_in_one_order() -> None:
+    """`SyntheticKind` names the kinds the native `synthetic` takes, and a refused kind lists the same nine."""
+    kinds = typing.get_args(view.SyntheticKind.__value__)
+
+    assert len(kinds) == 9
+    assert kinds[-3:] == ('cap_reading', 'cap_readers', 'cap_trial_cohort')
+
+    with pytest.raises(ValueError, match='choose one of') as refused:
+        view.synthetic(thought_embeddings.Store(), 'x', 'y')  # type: ignore[arg-type]
+
+    assert str(refused.value).rsplit('choose one of ', 1)[1].split(', ') == list(kinds)
+
+
+@pytest.mark.parametrize(('plain', 'positioned', 'anchor'), TWINS)
+def test_a_positioned_kind_gives_its_frame_channel_positions_and_the_plain_twin_gives_none(
+    tmp_path: Path, plain: str, positioned: str, anchor: str
+) -> None:
+    """Each `cap_` kind builds, its dataset has the positions capability and its channels have positions."""
+    store = thought_embeddings.Store(tmp_path / 'store')
+
+    assert len(view.synthetic(store, positioned, 'positioned')) == 64  # type: ignore[arg-type]
+    view.synthetic(store, plain, 'plain')  # type: ignore[arg-type]
+
+    for dataset, positions in (('positioned', True), ('plain', False)):
+        index = _native.ir.dataset_index(store, dataset)
+        found = ir.dataset(store, dataset)
+
+        assert index is not None
+        assert found is not None
+
+        capabilities = typing.cast('list[str]', index['capabilities'])
+        stream = next(stream for stream in found.recording(0).streams if stream.kind == 'neural')
+        channels = typing.cast('list[dict[str, object]]', stream.montage['channels'])
+
+        assert ('montage.positions' in capabilities) is positions, dataset
+        assert (_native.ir.unmet(capabilities, ['montage.positions']) == []) is positions, dataset
+        assert all((channel['position'] is not None) is positions for channel in channels), dataset
+        assert (stream.montage['positions_source'] != 'none') is positions, dataset
+
+
+@pytest.mark.parametrize(('plain', 'positioned', 'anchor'), TWINS)
+def test_a_positioned_twin_has_the_same_recordings_sample_for_sample(
+    tmp_path: Path, plain: str, positioned: str, anchor: str
+) -> None:
+    """The twin differs from the plain fixture by its montage alone: epochs and packed samples are equal."""
+    store = thought_embeddings.Store(tmp_path / 'store')
+    view.synthetic(store, positioned, 'positioned')  # type: ignore[arg-type]
+    view.synthetic(store, plain, 'plain')  # type: ignore[arg-type]
+
+    seen = []
+
+    for dataset in ('positioned', 'plain'):
+        reader = view.View(store, dataset)
+        epochs = reader.epochs(anchor, reader.stream('neural'))  # type: ignore[arg-type]
+        rows = np.arange(min(4, len(epochs)), dtype=np.uint32)
+
+        seen.append((np.asarray(epochs.table), np.asarray(reader.frame(epochs).pack(rows).samples)))
+
+    assert seen[0][0].shape[0] > 0
+    assert np.array_equal(seen[0][0], seen[1][0])
+    assert np.array_equal(seen[0][1], seen[1][1])

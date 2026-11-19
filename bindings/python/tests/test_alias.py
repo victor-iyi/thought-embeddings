@@ -200,3 +200,33 @@ def test_the_shims_own_examples_run() -> None:
 
     assert result.attempted > 0
     assert result.failed == 0
+
+
+@pytest.mark.parametrize('name', ['compute', 'models', 'text', 'nn', 'weights', 'train', 'runs', 'dash'])
+def test_each_model_module_is_one_module_under_both_names_with_a_typing_shell(name: str) -> None:
+    """`the.<name>` is `thought_embeddings.<name>`, loaded once, and its shell holds exactly the text a shell has."""
+    real = importlib.import_module(f'thought_embeddings.{name}')
+    alias = importlib.import_module(f'the.{name}')
+
+    assert alias is real
+    assert getattr(the, name) is real
+    assert real.__name__ == f'thought_embeddings.{name}'
+    assert (ALIAS / name / '__init__.py').read_text() == shell_text(real.__name__, hasattr(real, '__all__'))
+
+
+def test_the_training_classes_are_one_class_under_both_names() -> None:
+    """A run, a recipe and their errors are one class each, so `except the.train.TrainError` catches what is raised."""
+    from the.runs import Run, RunsError  # noqa: PLC0415
+    from the.train import Recipe, TrainError  # noqa: PLC0415
+
+    assert Run is thought_embeddings.runs.Run is thought_embeddings._native.runs.Run
+    assert RunsError is thought_embeddings.runs.RunsError
+    assert Recipe is thought_embeddings.train.Recipe
+    assert TrainError is thought_embeddings.train.TrainError
+    assert the.dash.serve is thought_embeddings.dash.serve
+
+
+def test_the_demo_workspace_is_the_same_function_under_both_names() -> None:
+    """`the.demo_workspace` and `thought_embeddings.demo_workspace` are one function, and its result one class."""
+    assert the.demo_workspace is thought_embeddings.demo_workspace
+    assert the.DemoWorkspace is thought_embeddings.DemoWorkspace

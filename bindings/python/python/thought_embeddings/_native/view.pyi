@@ -370,8 +370,8 @@ class Frame:
     ) -> BandPower:
         """Every epoch's band power in this frame, stored once per (frame without its fold, bands) and mapped after.
 
-        Each span is band-passed whole in the frequency domain (zero-phase, raised-cosine edges) and its analytic
-        envelope averaged over each epoch's rows.
+        Each run is band-passed whole, a long run in overlapping blocks, in the frequency domain (zero-phase,
+        raised-cosine edges) and its analytic envelope averaged over each epoch's rows.
 
         Args:
             bands (list[tuple[str, float, float]] | None): `(name, low_hz, high_hz)` per band; the classic delta, theta,
@@ -881,21 +881,29 @@ class _Buffer:
 
 def synthetic(
     store: Store,
-    kind: typing.Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts'],
+    kind: typing.Literal[
+        'trials',
+        'trial_cohort',
+        'reading',
+        'readers',
+        'blocks',
+        'dropouts',
+        'cap_reading',
+        'cap_readers',
+        'cap_trial_cohort',
+    ],
     dataset: str,
 ) -> str:
     """Builds a small synthetic dataset into a store and pins it under an id, for examples and tests.
 
-    It needs no data and names no real dataset.
+    It needs no data and names no real dataset. The kinds are `trials` (three subjects' cued trials with class labels,
+    64-channel EEG at 1 kHz, no gaze), `trial_cohort` (the same with five subjects, enough for a split), `reading` (two
+    subjects reading three sentences, EEG and gaze at 500 Hz), `readers` (six subjects in two tasks with shared
+    stimuli), `blocks` (trials nested in blocks, with NaN), `dropouts` (three subjects with NaN where samples dropped),
+    and the positioned twins `cap_reading`, `cap_readers` and `cap_trial_cohort`: the same recordings, sample for
+    sample, on a montage with channel positions, which a model needs and the plain fixtures lack.
 
-    Args:
-        store (Store): The store to build into.
-        kind (Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts']): `trials` (three subjects'
-            cued trials with class labels, 64-channel EEG at 1 kHz, no gaze), `trial_cohort` (the same with five
-            subjects, enough for a split), `reading` (two subjects reading three sentences, EEG and gaze at 500 Hz),
-            `readers` (six subjects in two tasks with shared stimuli), `blocks` (trials nested in blocks, with NaN) or
-            `dropouts` (three subjects with NaN where samples dropped).
-        dataset (str): The id to pin it under.
+    The dataset is built into `store` and pinned under the id `dataset`.
 
     Returns:
         str: The dataset index artifact's key, as 64 hex characters.

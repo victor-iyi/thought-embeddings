@@ -4,13 +4,22 @@
 """thought_embeddings: thought embeddings from brain recordings, built natively in Rust."""
 
 import typing
+from os import PathLike
 from typing import Final, final
 
+from . import compute as compute
+from . import dash as dash
 from . import ingest as ingest
 from . import ir as ir
+from . import models as models
+from . import nn as nn
+from . import runs as runs
 from . import store as store
+from . import text as text
+from . import train as train
 from . import verdict as verdict
 from . import view as view
+from . import weights as weights
 from . import zuco as zuco
 
 __all__ = [
@@ -18,12 +27,21 @@ __all__ = [
     'CrateStatus',
     '_dotenv_values',
     'crates',
+    'demo_workspace',
     'init_logging',
+    'compute',
+    'dash',
     'ingest',
     'ir',
+    'models',
+    'nn',
+    'runs',
     'store',
+    'text',
+    'train',
     'verdict',
     'view',
+    'weights',
     'zuco',
 ]
 
@@ -90,6 +108,32 @@ def crates() -> list[CrateStatus]:
     Example:
         >>> [crate.name for crate in thought_embeddings.crates()][:2]
         ['the-store', 'the-ir']
+    """
+
+def demo_workspace(root: str | PathLike[str]) -> dict[str, str]:
+    """Writes a small workspace of synthetic data in which a plan, a run and text targets work, with no download.
+
+    The folder gets a catalogue with the experiments `demo` and `demo-trials`, a registry with the tiny text encoder
+    `tiny-bert`, and a store holding the datasets `demo` and `demo-trials` and the model's files. The catalogue and the
+    registry are found from the working directory, so work inside it (`contextlib.chdir`) and pass its store.
+
+    Args:
+        root (str | PathLike[str]): The folder to make the workspace in; created if needed.
+
+    Returns:
+        dict[str, str]: A record: `root`, `store`, the `model`, the `experiment`, its `dataset` and the `trials`
+        experiment and dataset.
+
+    Raises:
+        OSError: A file or folder could not be written.
+        StoreError: The store failed.
+        IrError: A synthetic dataset could not be built.
+        ModelError: The registry or the model's files were refused.
+        KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> _native.demo_workspace(tempfile.mkdtemp())['model']
+        'tiny-bert'
     """
 
 def init_logging(

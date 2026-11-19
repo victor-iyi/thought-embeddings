@@ -14,14 +14,29 @@
 //! - `verdict`: embeddings scored on a gallery (`Embeddings`, `Readings`, `score`, `loso`, `floors`), every metric a
 //!   `Metric` that carries its interval, chance level, basis and floors, and the statistics beneath (`bootstrap`,
 //!   `binomial_tail`).
+//! - `compute`: the devices this build can open (`devices`, `resolve`), a device warmed for an experiment (`warm`), and
+//!   the backends and precisions by name.
+//! - `models`: the model registry and each model's Hub files as store artifacts (`registry`, `entry`, `status`,
+//!   `fetch`, `add`, `verify`, `pin`, `parity`).
+//! - `text`: text targets, piece counts, embeddings and token ids of a registry model (`targets`, `pieces`, `encode`,
+//!   `tokenize`).
+//! - `nn`: what a recipe's model costs in closed form (`describe`, `cost`), a run's held-out embeddings (`embed`), and
+//!   the tests' private `_train_demo`.
+//! - `weights`: the weight containers (`formats`, `inspect`, `load`, `export`).
+//! - `train`: the parts a recipe is made of (`parts`), recipes (`Recipe`), the catalogue (`catalog`), plans (`plan`),
+//!   scratch runs (`scratch`), one run (`run`) and the run matrix (`matrix`), training on a thread of the extension.
+//! - `runs`: the runs a store knows (`ls`, `open`, `verify`, `summary`), each a `Run` read afresh, steered by
+//!   requests, with its events, series, validation scorecards and held-out report.
+//! - `dash`: the dashboard served from this process (`serve`), a snapshot of it as one file (`snapshot`), and the kit
+//!   the notebook rendering of runs, plans and scorecards draws with.
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
-//! The root holds `crates`, `init_logging`, `__version__` and the private `_dotenv_values`.
+//! The root holds `crates`, `demo_workspace`, `init_logging`, `__version__` and the private `_dotenv_values`.
 //!
 //! Every function is a thin wrapper over a library crate, so the Python API and the `the` command line never diverge.
 //! Calls that touch the disk release the interpreter (`Python::detach`), so other Python threads keep running, and the
-//! module declares itself safe for free-threaded Python (`gil_used = false`). Long jobs (the engine calls and the
-//! index lookups) run on a worker thread and stop cleanly on Ctrl-C.
+//! module declares itself safe for free-threaded Python (`gil_used = false`). Long jobs (the engine calls, the
+//! index lookups and the view builds) run on a worker thread and stop cleanly on Ctrl-C.
 //!
 //! The crate is a `cdylib`, so rustdoc runs no doctests here; the examples are Python, and the package's pytest suite
 //! runs the same calls:
@@ -40,92 +55,17 @@
 //! Python docstrings, in Google style; `tools/stub-gen` copies them into the `.pyi` stubs and adds each argument's
 //! type. Private helpers use rustdoc.
 
-#![allow(
+#![expect(
   unsafe_code,
   reason = "PyO3's attribute macros expand to unsafe FFI glue inside this crate"
 )]
 // Doc comments here are Python docstrings in Google style (`Raises:` / `StoreError: ...`), read by Python tools, not
 // rustdoc; backticking every Python name, or every `record['files']` in an example, would break that format.
-#![allow(
+#![expect(
   clippy::doc_markdown,
   clippy::doc_link_with_quotes,
   reason = "the doc comments here are Python docstrings in Google style, read by Python tools"
 )]
-
-mod arrays;
-mod cancel;
-mod convert;
-mod error;
-mod ingest;
-mod ir;
-mod logging;
-mod store;
-mod verdict;
-mod view;
-
-use std::path::PathBuf;
-
-use pyo3::prelude::*;
-use the::CRATES;
-
-/// Where one crate stands against the implementation plan.
-///
-/// Example:
-///     >>> status = {crate.name: crate for crate in thought_embeddings.crates()}
-///     >>> status['the-store'].built
-///     True
-#[pyclass(module = "thought_embeddings", frozen, get_all)]
-struct CrateStatus {
-  /// The crate's name, for example `the-store`.
-  name: &'static str,
-  /// The implementation phase that builds it.
-  phase: u8,
-  /// Whether that phase's gate has passed.
-  built: bool,
-  /// One line on what the crate does.
-  summary: &'static str,
-}
-
-#[pymethods]
-impl CrateStatus {
-  /// The status as Python would spell its constructor call: name, phase and whether it is built.
-  ///
-  /// Returns:
-  ///     The text, with Python's quoting and `True`/`False`.
-  ///
-  /// Example:
-  ///     >>> thought_embeddings.crates()[0]
-  ///     CrateStatus(name='the-store', phase=0, built=True)
-  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-    Ok(format!(
-      "CrateStatus(name={}, phase={}, built={})",
-      convert::repr(py, self.name)?,
-      self.phase,
-      convert::repr(py, self.built)?,
-    ))
-  }
-}
-
-/// Lists where every crate stands against the implementation plan.
-///
-/// Returns:
-///     One `CrateStatus` per library crate, in phase order.
-///
-/// Example:
-///     >>> [crate.name for crate in thought_embeddings.crates()][:2]
-///     ['the-store', 'the-ir']
-#[pyfunction]
-fn crates() -> Vec<CrateStatus> {
-  CRATES
-    .iter()
-    .map(|status| CrateStatus {
-      name: status.name,
-      phase: status.phase,
-      built: status.built,
-      summary: status.summary,
-    })
-    .collect()
-}
 
 /// The names of every value of a closed enumeration, in code order, as a constant array.
 ///
@@ -144,30 +84,31 @@ macro_rules! names {
   }};
 }
 
-/// Reads the workspace's `.env` file without changing the environment; the package applies it at import.
-///
-/// The file sits at the root of the thought-embeddings workspace the package was built from (or the one enclosing the
-/// current directory). A non-empty `THE_NO_DOTENV` turns it off.
-///
-/// Returns:
-///     Each `THE_*` `(name, value)` pair in file order; empty when there is no file or it is turned off.
-///
-/// Raises:
-///     OSError: If the file exists but cannot be read, or a line is not `NAME=value`.
-///
-/// Example:
-///     >>> from thought_embeddings import _native
-///     >>> all(isinstance(name, str) for name, _ in _native._dotenv_values())
-///     True
-#[pyfunction(name = "_dotenv_values")]
-fn dotenv_values() -> PyResult<Vec<(String, String)>> {
-  anchor_workspace();
-
-  the::dotenv::values().map_err(|error| pyo3::exceptions::PyOSError::new_err(error.to_string()))
-}
-
-// Declared after `names!`, which its constants use.
+// Declared after `names!`, which their constants use.
+mod arrays;
+mod cancel;
+mod compute;
+mod convert;
+mod dash;
+mod error;
+mod ingest;
+mod ir;
+mod logging;
+mod models;
+mod nn;
+mod root;
+mod runs;
+mod store;
+mod text;
+mod train;
+mod verdict;
+mod view;
+mod weights;
 mod zuco;
+
+use std::path::PathBuf;
+
+use pyo3::prelude::*;
 
 // Python's executable is the interpreter, which may resolve outside the workspace (a uv or Homebrew Python), so the
 // current directory and the executable alone would miss the workspace's `res/` when Python starts elsewhere. Called at
@@ -210,7 +151,7 @@ mod _native {
   #[pymodule_export]
   use super::logging::init_logging;
   #[pymodule_export]
-  use super::{CrateStatus, crates, dotenv_values};
+  use super::root::{CrateStatus, crates, demo_workspace, dotenv_values};
 
   /// The package version.
   #[expect(non_upper_case_globals, reason = "Python's name for a module's version")]
@@ -233,6 +174,130 @@ mod _native {
     /// The ids of the implemented datasets.
     #[pymodule_export]
     const DATASETS: &[&str] = the::data::IMPLEMENTED;
+  }
+
+  /// Devices: which this build can open, one resolved by name, and a device warmed for an experiment.
+  #[pymodule(gil_used = false)]
+  mod compute {
+    #[pymodule_export]
+    use crate::compute::{ComputeError, devices, resolve, warm};
+    use the::compute::{Backend, Precision};
+
+    /// Every backend a device name can start with, compiled into this build or not.
+    #[pymodule_export]
+    const BACKENDS: [&str; Backend::ALL.len()] = names!(Backend);
+    /// The backends compiled into this build, in the order `auto` tries them.
+    #[pymodule_export]
+    const BUILT: [&str; the::compute::BUILT.len()] = {
+      const BUILT: &[Backend] = the::compute::BUILT;
+      let mut names = [""; BUILT.len()];
+      let mut at = 0;
+      while at < BUILT.len() {
+        names[at] = BUILT[at].name();
+        at += 1;
+      }
+      names
+    };
+    /// The precisions a recipe can ask for; `f32` is the one this phase runs.
+    #[pymodule_export]
+    const PRECISIONS: [&str; Precision::ALL.len()] = names!(Precision);
+  }
+
+  /// The model registry and each model's Hub files as store artifacts.
+  #[pymodule(gil_used = false)]
+  mod models {
+    #[pymodule_export]
+    use crate::models::{ModelError, add, entry, fetch, parity, pin, registry, status, verify};
+    use the::hub::source::{Role, Status};
+
+    /// How far an entry has been checked: `candidate`, `pinned`, `verified`.
+    #[pymodule_export]
+    const STATUSES: [&str; Status::ALL.len()] = names!(Status);
+    /// What an entry is used for: `text-encoder`, `static-embedding`, `tokenizer`, `language-model`.
+    #[pymodule_export]
+    const ROLES: [&str; Role::ALL.len()] = names!(Role);
+  }
+
+  /// Text targets, piece counts, embeddings and token ids of a registry model.
+  #[pymodule(gil_used = false)]
+  mod text {
+    #[pymodule_export]
+    use crate::text::{PyTextTargets, TextError, encode, pieces, targets, tokenize};
+
+    /// Which text of a unit is embedded: `sentence` or `label`.
+    #[pymodule_export]
+    const LEVELS: [&str; the::text::TEXT_LEVELS.len()] = crate::text::LEVEL_NAMES;
+  }
+
+  /// What a recipe's model costs in closed form, and a finished run's held-out embeddings.
+  #[pymodule(gil_used = false)]
+  mod nn {
+    #[pymodule_export]
+    use crate::nn::{NnError, PyEmbedded, cost, describe, embed, train_demo};
+
+    /// The models a recipe can name: `encoder` and `legacy`.
+    #[pymodule_export]
+    const KINDS: [&str; 2] = the::nn::config::ModelConfig::KINDS;
+    /// The roles `embed` takes: `train`, `validation`, `test` and `all`.
+    #[pymodule_export]
+    const ROLES: [&str; 4] = ["train", "validation", "test", "all"];
+  }
+
+  /// The weight containers: what each holds, a file's contents, a run's weights written out, tensors read back.
+  #[pymodule(gil_used = false)]
+  mod weights {
+    #[pymodule_export]
+    use crate::weights::{PyWeights, WeightsError, export, formats, inspect, load};
+    use the::nn::weights::{Format, Naming};
+
+    /// The containers: `bpk`, `safetensors`, `torch`, `onnx`.
+    #[pymodule_export]
+    const FORMATS: [&str; Format::ALL.len()] = names!(Format);
+    /// The tensor names a container can carry: `burn` or `torch`.
+    #[pymodule_export]
+    const NAMINGS: [&str; Naming::ALL.len()] = names!(Naming);
+  }
+
+  /// Training: the parts a recipe is made of, recipes, the catalogue, plans, one run and the run matrix.
+  #[pymodule(gil_used = false)]
+  mod train {
+    #[pymodule_export]
+    use crate::train::{
+      PyCatalog, PyPlan, PyPlannedRun, PyRecipe, PyRunSpec, TrainError, catalog, matrix, parts, plan, run, scratch,
+    };
+
+    use the::train::recipe::{FeedMode, Keep};
+
+    /// The slots a recipe fills, one part each.
+    #[pymodule_export]
+    const SLOTS: [&str; 11] = the::train::parts::SLOTS;
+    /// How the feed brings batches to the device: `auto`, `resident`, `stream`.
+    #[pymodule_export]
+    const FEED_MODES: [&str; FeedMode::ALL.len()] = names!(FeedMode);
+    /// Which checkpoints a run keeps: `best`, `last`, `all`.
+    #[pymodule_export]
+    const KEEPS: [&str; Keep::ALL.len()] = names!(Keep);
+  }
+
+  /// Runs on disk: listed, opened, read, steered, exported and checked.
+  #[pymodule(gil_used = false)]
+  mod runs {
+    #[pymodule_export]
+    use crate::runs::{PyEvent, PyEvents, PyRun, PySeries, PySummary, RunsError, ls, open, summary, verify};
+
+    /// The states a run can be in.
+    #[pymodule_export]
+    const STATES: [&str; crate::runs::STATES.len()] = crate::runs::STATES;
+    /// The kinds of event a run writes.
+    #[pymodule_export]
+    const EVENT_KINDS: [&str; crate::runs::EVENT_KINDS.len()] = crate::runs::EVENT_KINDS;
+  }
+
+  /// The dashboard served from this process, its snapshot, and the kit notebooks draw score bars with.
+  #[pymodule(gil_used = false)]
+  mod dash {
+    #[pymodule_export]
+    use crate::dash::{DashError, PyDashboard, kit, serve, snapshot};
   }
 
   #[pymodule_export]
@@ -274,7 +339,7 @@ mod _native {
     const UNIT_COLUMNS: [&str; unit_column::WIDTH] = unit_column::NAMES;
     /// The roles, by code: what `Batch.roles` holds an index of.
     #[pymodule_export]
-    const ROLES: [&str; 4] = ["train", "validation", "test", "calibration"];
+    const ROLES: [&str; 4] = crate::view::ROLE_NAMES;
     /// Marks an absent subject, unit, stimulus or recording in a batch.
     #[pymodule_export]
     const UNSET: u32 = the::view::UNSET;

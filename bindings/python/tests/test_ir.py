@@ -13,7 +13,7 @@ from types import MappingProxyType
 
 import numpy as np
 import pytest
-from conftest import CORPUS
+from conftest import CORPUS, all_recordings
 
 import thought_embeddings
 from thought_embeddings import ir
@@ -158,18 +158,6 @@ def test_epochs_reuse_one_map_per_file(zuco: ir.Dataset) -> None:
     parts = {id(samples.base) for _, samples in recording.epochs('sentence', 'eeg')}
 
     assert len(parts) == 1
-
-
-def all_recordings(dataset: ir.Dataset) -> list[ir.Recording]:
-    """Opens every recording of a dataset.
-
-    Args:
-        dataset (ir.Dataset): The dataset.
-
-    Returns:
-        list[ir.Recording]: Its recordings, in index order.
-    """
-    return [dataset.recording(index) for index in range(len(dataset.recordings))]
 
 
 def test_every_extent_lies_inside_its_span(zuco: ir.Dataset) -> None:

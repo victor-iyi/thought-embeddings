@@ -7,7 +7,19 @@
 use pyo3::BoundObject as _;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
+use serde::Serialize;
 use serde_json::Value;
+
+use crate::store::to_py;
+
+/// `value` as `None`, `bool`, `int`, `float`, `str`, `list` and `dict` objects.
+///
+/// # Errors
+///
+/// A `StoreError` carrying the serialiser's message if the value cannot be serialised.
+pub(crate) fn plain<'py>(py: Python<'py>, value: &impl Serialize) -> PyResult<Bound<'py, PyAny>> {
+  to_python(py, &serde_json::to_value(value).map_err(to_py)?)
+}
 
 /// Converts a JSON value to `None`, `bool`, `int`, `float`, `str`, `list` or `dict`, recursively.
 ///

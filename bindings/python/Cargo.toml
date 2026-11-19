@@ -11,8 +11,17 @@ authors.workspace = true
 name = "_native"
 crate-type = ["cdylib"]
 
+[features]
+# The GPU backends, forwarded to the facade; the default wheel builds Flex only.
+metal = ["the/metal"]
+cuda = ["the/cuda"]
+rocm = ["the/rocm"]
+vulkan = ["the/vulkan"]
+
 [dependencies]
-the.workspace = true
+# `thought_embeddings.demo_workspace` writes the facade's demo workspace, behind its `testing` feature. That feature
+# forwards only the view crate's `testing`, which this crate already links below, so no other helper enters the wheel.
+the = { workspace = true, features = ["testing"] }
 blake3.workspace = true
 # `experimental-inspect` embeds every signature and docstring in the library, for `tools/stub-gen`.
 pyo3 = { workspace = true, features = ["experimental-inspect"] }

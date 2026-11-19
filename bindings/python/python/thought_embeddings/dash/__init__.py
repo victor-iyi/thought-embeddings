@@ -1,0 +1,113 @@
+"""The dashboard: served from this process, written as one file that opens offline, and drawn in a notebook.
+
+`serve` starts the dashboard's server on threads of the extension and returns at once; the handle stops it, and is a
+context manager. `snapshot` writes the pages of some runs, or of a plan, with every answer they read, to one HTML
+file, kept as a store artifact. In a notebook, `train.Plan`, `runs.Run` and `verdict.Scorecard` draw the dashboard's
+own score bars, from the same component with the same refusals: a bar takes a whole Verdict metric, never a number.
+
+- `serve(store, port=)`: a running `Dashboard`, with its `url` and `stop()`.
+- `snapshot(store, path, plan=, runs=)`: the file written.
+
+Example:
+    >>> import tempfile
+    >>> import the
+    >>> with the.dash.serve(the.Store(tempfile.mkdtemp()), port=0) as served:
+    ...     served.url.startswith('http://127.0.0.1:')
+    True
+"""
+
+import webbrowser
+from collections.abc import Sequence
+from os import PathLike
+from pathlib import Path
+
+from .._native import dash as _native
+from ..store import Store
+
+DashError = _native.DashError
+"""Raised for an address that cannot be bound, a failed server thread, and a snapshot that names nothing."""
+
+Dashboard = _native.Dashboard
+"""A dashboard served from this process: its `url` and `stop()`; a context manager."""
+
+
+def serve(
+    store: Store,
+    *,
+    bind: str = '127.0.0.1',
+    port: int = 7878,
+    control: bool = True,
+    open: bool = False,
+) -> Dashboard:
+    """Serves the dashboard on a store from threads of this process, and returns at once.
+
+    Off loopback every request needs the token the URL carries, and pause, resume, stop and seal are refused. A
+    stopped run is resumed by starting the `the` binary found on `PATH`.
+
+    Args:
+        store (Store): The store.
+        bind (str): The address to bind.
+        port (int): The port; 0 for a free one.
+        control (bool): Whether pause, resume, stop and seal are served.
+        open (bool): Whether to open the URL in the system's browser.
+
+    Returns:
+        Dashboard: The running dashboard.
+
+    Raises:
+        ValueError: `bind` is not an IP address.
+        DashError: The address cannot be bound.
+
+    Example:
+        >>> import tempfile
+        >>> import the
+        >>> served = the.dash.serve(the.Store(tempfile.mkdtemp()), port=0)
+        >>> served.running
+        True
+        >>> served.stop()
+        >>> served.running
+        False
+    """
+    served = _native.serve(store, bind=bind, port=port, control=control)
+
+    if open:
+        webbrowser.open(served.url)
+
+    return served
+
+
+def snapshot(
+    store: Store,
+    path: str | PathLike[str],
+    *,
+    plan: str | None = None,
+    runs: Sequence[str] = (),
+) -> Path:
+    """Writes a snapshot of the dashboard to one HTML file that opens offline, and keeps it as a store artifact.
+
+    Args:
+        store (Store): The store.
+        path (str | PathLike[str]): The HTML file to write.
+        plan (str | None): Every run of this plan, by its pin's name or a prefix of its key.
+        runs (Sequence[str]): These runs, by key, unique prefix or name; used when no plan is named.
+
+    Returns:
+        Path: The file written.
+
+    Raises:
+        ValueError: Neither a plan nor a run is named, or both are.
+        DashError: The selection names nothing, or the file cannot be written.
+
+    Example:
+        >>> import tempfile
+        >>> import the
+        >>> try:
+        ...     the.dash.snapshot(the.Store(tempfile.mkdtemp()), 'page.html')
+        ... except ValueError as error:
+        ...     print(error)
+        name a plan, or at least one run
+    """
+    return Path(_native.snapshot(store, Path(path), plan=plan, runs=list(runs) or None))
+
+
+__all__ = ['DashError', 'Dashboard', 'serve', 'snapshot']

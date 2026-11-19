@@ -201,6 +201,18 @@ impl PyScorecard {
   fn to_json(&self, indent: Option<usize>) -> PyResult<String> {
     json(&*self.inner, indent)
   }
+
+  /// The scorecard as HTML for a notebook: every metric as the dashboard's score bar.
+  ///
+  /// The bars are drawn by the dashboard's own component, with its refusals; the printed card is there for a viewer
+  /// that runs no script.
+  ///
+  /// Returns:
+  ///     The HTML.
+  #[pyo3(name = "_repr_html_")]
+  fn repr_html(&self) -> String {
+    crate::dash::html::scorecard(&self.inner)
+  }
 }
 
 /// A leave-one-subject-out sweep: one scorecard per held-out subject and their summary.

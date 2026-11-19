@@ -5,14 +5,12 @@ use std::sync::Arc;
 
 use pyo3::exceptions::PyIndexError;
 use pyo3::prelude::*;
-use serde::Serialize;
 use the::store::Outcome;
 use the::view::{Epochs, Masks, Nan, Role, Splits};
 
 use super::array::{NdArray, Record, Records, array, table};
 use super::{parse, to_py_view};
-use crate::convert::{repr, to_python};
-use crate::store::to_py;
+use crate::convert::{plain, repr};
 
 /// The first eight characters of a hex key: enough to tell artifacts apart in a `repr`.
 fn short(key: &str) -> &str {
@@ -37,15 +35,6 @@ pub(crate) fn outcome(outcome: Outcome) -> String {
     .ok()
     .and_then(|value| value.as_str().map(str::to_owned))
     .unwrap_or_default()
-}
-
-/// A serialisable value as plain Python objects.
-///
-/// # Errors
-///
-/// A `StoreError` carrying the serialiser's message if it cannot be serialised.
-pub(crate) fn record<'py>(py: Python<'py>, value: &impl Serialize) -> PyResult<Bound<'py, PyAny>> {
-  to_python(py, &serde_json::to_value(value).map_err(to_py)?)
 }
 
 /// One dataset's epochs: which rows of a stream each anchor event contributes, as tables that index THE-IR.
@@ -101,7 +90,7 @@ impl PyEpochs {
   /// The spec the epochs were made from: anchor, stream, window, policy and containment.
   #[getter]
   fn spec<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    record(py, self.inner.spec()).map(Record)
+    plain(py, self.inner.spec()).map(Record)
   }
 
   /// Every recording's epoch rows, `(epochs, len(EPOCH_COLUMNS))` int64: recording, group, first, count, rows.
@@ -126,7 +115,7 @@ impl PyEpochs {
       .map(|recording| recording.report().clone())
       .collect();
 
-    record(py, &reports).map(Records)
+    plain(py, &reports).map(Records)
   }
 
   /// The row of `table` holding the view's epoch `index`.
@@ -251,7 +240,7 @@ impl PyNan {
   /// Each recording's report: whether it has the stream, its elements and NaN count, its runs.
   #[getter]
   fn reports<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
-    record(py, &self.inner.reports()).map(Records)
+    plain(py, &self.inner.reports()).map(Records)
   }
 }
 
@@ -355,7 +344,7 @@ impl PyMasks {
   /// Each selected recording's counts: units, fixated, with samples, epochs with NaN, NaN elements.
   #[getter]
   fn reports<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
-    record(py, &self.inner.reports()).map(Records)
+    plain(py, &self.inner.reports()).map(Records)
   }
 }
 
@@ -415,7 +404,7 @@ impl PySplits {
     .filter(|&at| at < folds.len())
     .ok_or_else(|| PyIndexError::new_err(format!("fold {fold} of {}", folds.len())))?;
 
-    record(py, &folds[at]).map(Record)
+    plain(py, &folds[at]).map(Record)
   }
 
   /// Iterates the folds' records, in order.
@@ -423,7 +412,7 @@ impl PySplits {
   /// Returns:
   ///     An iterator over `splits.folds`.
   fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyIterator>> {
-    record(py, &self.inner.folds())?.try_iter()
+    plain(py, &self.inner.folds())?.try_iter()
   }
 
   /// The artifact's key, as 64 hex characters.
@@ -441,19 +430,19 @@ impl PySplits {
   /// The spec: protocol, unit kind and seed.
   #[getter]
   fn spec<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    record(py, self.inner.spec()).map(Record)
+    plain(py, self.inner.spec()).map(Record)
   }
 
   /// The folds, in order: who is held out and validates, counts per role, exclusions, overlaps.
   #[getter]
   fn folds<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
-    record(py, &self.inner.folds()).map(Records)
+    plain(py, &self.inner.folds()).map(Records)
   }
 
   /// The folds the protocol asks for that could not be built, with why.
   #[getter]
   fn skipped<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
-    record(py, &self.inner.skipped()).map(Records)
+    plain(py, &self.inner.skipped()).map(Records)
   }
 
   /// Every unit, `(units, 2)` int64: recording, event; a row here is a row of `Masks.units`.

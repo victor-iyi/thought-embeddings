@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use the::store::Cancel;
-use the::verdict::{ReadingColumns, Readings};
+use the::verdict::{ReadingColumns, Readings, UnitReadings};
 use the::view::{NO_ROLE, Role};
 
 use super::to_py_verdict;
@@ -14,9 +14,6 @@ use crate::arrays::ints;
 use crate::cancel::run_cancellable;
 use crate::convert::repr;
 use crate::view::{NdArray, PyFrame, PyView, array};
-
-/// The roles by code, as `Frame.role` names them.
-const ROLE_NAMES: [&str; 4] = ["train", "validation", "test", "calibration"];
 
 /// What each reading's frame row is and what role its fold gives it: what a frame's readings remember.
 #[derive(PartialEq)]
@@ -46,6 +43,27 @@ pub(crate) struct PyReadings {
   pub(crate) inner: Arc<Readings>,
   /// Where the readings came from when they came from a frame.
   pub(super) frame: Option<Arc<FrameRows>>,
+}
+
+/// Each reading's role code, [`NO_ROLE`] for none: the codes `Frame.role` and `view.ROLES` use.
+fn role_codes(roles: &[Option<Role>]) -> Vec<u8> {
+  roles
+    .iter()
+    .map(|role| role.map_or(NO_ROLE, |role: Role| role as u8))
+    .collect()
+}
+
+impl PyReadings {
+  /// Readings that keep their unit rows and fold roles, as `Readings.from_frame` makes them.
+  pub(crate) fn from_units(held: UnitReadings) -> Self {
+    Self {
+      inner: Arc::new(held.readings),
+      frame: Some(Arc::new(FrameRows {
+        rows: held.units,
+        roles: role_codes(&held.roles),
+      })),
+    }
+  }
 }
 
 /// Sorted distinct names and each value's position among them.
@@ -214,11 +232,7 @@ impl PyReadings {
       Readings::from_frame(&view, &frame, &token)
     })?;
 
-    let roles = made
-      .roles
-      .iter()
-      .map(|role| role.map_or(NO_ROLE, |role: Role| role as u8))
-      .collect();
+    let roles = role_codes(&made.roles);
 
     Ok(Self {
       inner: Arc::new(made.readings),
@@ -328,12 +342,7 @@ impl PyReadings {
   ///     ValueError: Unknown role, or the readings did not come from a frame.
   #[pyo3(signature = (role: "typing.Literal['train', 'validation', 'test', 'calibration']"))]
   fn with_role<'py>(&self, py: Python<'py>, role: &str) -> PyResult<NdArray<'py, u32>> {
-    let code = ROLE_NAMES.iter().position(|known| *known == role).ok_or_else(|| {
-      PyValueError::new_err(format!(
-        "unknown role {role:?}; choose one of {}",
-        ROLE_NAMES.join(", ")
-      ))
-    })?;
+    let code = crate::view::role(role)? as u8;
 
     let frame = self
       .frame
@@ -344,7 +353,7 @@ impl PyReadings {
       .roles
       .iter()
       .enumerate()
-      .filter(|&(_, &held)| usize::from(held) == code)
+      .filter(|&(_, &held)| held == code)
       .filter_map(|(position, _)| u32::try_from(position).ok())
       .collect();
 

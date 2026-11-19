@@ -19,6 +19,10 @@ WRAPPED = {
     # The buffer every view array is a NumPy view of: never used directly.
     'view': {'_Buffer'},
     'ingest': {'source_index', 'require_verified'},
+    # Trains one demo run for the package's own tests; not part of the API.
+    'nn': {'_train_demo'},
+    # The kit a notebook's score bars are drawn with: read by the renderings and the tests.
+    'dash': {'_kit'},
     'ir': {
         'DATASET_JSON',
         'EVENTS_PATH',
@@ -45,6 +49,14 @@ def test_every_name_in_every_all_exists() -> None:
         thought_embeddings.ingest,
         thought_embeddings.ir,
         thought_embeddings.data,
+        thought_embeddings.compute,
+        thought_embeddings.models,
+        thought_embeddings.text,
+        thought_embeddings.nn,
+        thought_embeddings.weights,
+        thought_embeddings.train,
+        thought_embeddings.runs,
+        thought_embeddings.dash,
     ):
         missing = [name for name in package.__all__ if not hasattr(package, name)]
 
@@ -74,7 +86,9 @@ def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
     assert thought_embeddings.StoreError is thought_embeddings.store.StoreError
 
 
-@pytest.mark.parametrize('name', ['store', 'ingest', 'ir', 'view'])
+@pytest.mark.parametrize(
+    'name', ['store', 'ingest', 'ir', 'view', 'compute', 'models', 'text', 'nn', 'weights', 'train', 'runs', 'dash']
+)
 def test_each_subpackage_re_exports_its_native_module(name: str) -> None:
     """A subpackage exposes every export of its native submodule, apart from the few it wraps."""
     native = set(getattr(extension, name).__all__)
@@ -101,6 +115,34 @@ def test_classes_name_their_public_module() -> None:
     for name in ('View', 'Epochs', 'Nan', 'Masks', 'Splits', 'Frame', 'Fitted', 'Batch', 'BandPower', 'ViewError'):
         assert getattr(thought_embeddings.view, name).__module__ == 'thought_embeddings.view', name
 
+    for module, name in (
+        ('compute', 'ComputeError'),
+        ('models', 'ModelError'),
+        ('text', 'TextError'),
+        ('text', 'TextTargets'),
+        ('nn', 'NnError'),
+        ('nn', 'Embedded'),
+        ('weights', 'WeightsError'),
+        ('weights', 'Weights'),
+        ('train', 'TrainError'),
+        ('train', 'Recipe'),
+        ('train', 'Catalog'),
+        ('train', 'Plan'),
+        ('train', 'PlannedRun'),
+        ('train', 'RunSpec'),
+        ('runs', 'RunsError'),
+        ('runs', 'Run'),
+        ('runs', 'Event'),
+        ('runs', 'Events'),
+        ('runs', 'Series'),
+        ('runs', 'Summary'),
+        ('dash', 'DashError'),
+        ('dash', 'Dashboard'),
+    ):
+        owner = getattr(thought_embeddings, module)
+
+        assert getattr(owner, name).__module__ == f'thought_embeddings.{module}', (module, name)
+
 
 def test_native_errors_pickle_by_their_public_path() -> None:
     """Pickle finds `StoreError`, `IngestError` and `ViewError` where users import them from."""
@@ -109,6 +151,21 @@ def test_native_errors_pickle_by_their_public_path() -> None:
     assert pickle.loads(pickle.dumps(thought_embeddings.StoreError)) is thought_embeddings.StoreError
     assert pickle.loads(pickle.dumps(thought_embeddings.ingest.IngestError)) is thought_embeddings.ingest.IngestError
     assert pickle.loads(pickle.dumps(thought_embeddings.view.ViewError)) is thought_embeddings.view.ViewError
+
+    for module, name in (
+        ('compute', 'ComputeError'),
+        ('models', 'ModelError'),
+        ('text', 'TextError'),
+        ('nn', 'NnError'),
+        ('weights', 'WeightsError'),
+        ('train', 'TrainError'),
+        ('runs', 'RunsError'),
+        ('dash', 'DashError'),
+    ):
+        error = getattr(getattr(thought_embeddings, module), name)
+
+        assert issubclass(error, Exception)
+        assert pickle.loads(pickle.dumps(error)) is error
 
 
 def test_layout_constants_describe_the_l2_columns() -> None:

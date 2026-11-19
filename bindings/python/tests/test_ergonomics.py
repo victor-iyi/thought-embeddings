@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 import numpy
 import pytest
+from conftest import literal
 
 import thought_embeddings
 from thought_embeddings import view
@@ -155,17 +156,14 @@ def test_each_closed_set_alias_equals_the_choices_the_native_code_lists(
     """The `Literal` aliases users annotate with cannot drift from the names the library accepts."""
     stream, frame = cohort.stream('neural'), parts['frame']
 
-    def args(alias: typing.TypeAliasType) -> tuple[str, ...]:
-        return typing.get_args(alias.__value__)
-
-    assert parse_choices(lambda: cohort.epochs('trial', stream, policy='x')) == args(view.Policy)  # type: ignore[arg-type]
-    assert parse_choices(lambda: cohort.epochs('trial', stream, containment='x')) == args(view.Containment)  # type: ignore[arg-type]
-    assert parse_choices(lambda: cohort.epochs('x', stream)) == args(view.Anchor)  # type: ignore[arg-type]
-    assert parse_choices(lambda: cohort.splits('x', 'trial')) == args(view.Protocol)  # type: ignore[arg-type]
-    assert parse_choices(lambda: frame.fit('zscore', per='x')) == args(view.Per)  # type: ignore[arg-type]
-    assert parse_choices(lambda: frame.fit('zscore', roles='x')) == args(view.Role)  # type: ignore[arg-type]
-    assert parse_choices(lambda: frame.band_power(measure='x')) == args(view.Measure)  # type: ignore[arg-type]
-    assert tuple(view.ROLES) == args(view.Role)
+    assert parse_choices(lambda: cohort.epochs('trial', stream, policy='x')) == literal(view.Policy)  # type: ignore[arg-type]
+    assert parse_choices(lambda: cohort.epochs('trial', stream, containment='x')) == literal(view.Containment)  # type: ignore[arg-type]
+    assert parse_choices(lambda: cohort.epochs('x', stream)) == literal(view.Anchor)  # type: ignore[arg-type]
+    assert parse_choices(lambda: cohort.splits('x', 'trial')) == literal(view.Protocol)  # type: ignore[arg-type]
+    assert parse_choices(lambda: frame.fit('zscore', per='x')) == literal(view.Per)  # type: ignore[arg-type]
+    assert parse_choices(lambda: frame.fit('zscore', roles='x')) == literal(view.Role)  # type: ignore[arg-type]
+    assert parse_choices(lambda: frame.band_power(measure='x')) == literal(view.Measure)  # type: ignore[arg-type]
+    assert tuple(view.ROLES) == literal(view.Role)
 
 
 def test_the_other_closed_sets_name_their_values_in_the_error(cohort: view.View) -> None:

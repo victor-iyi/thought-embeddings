@@ -1,9 +1,13 @@
 """Shared fixtures: the tiny ZuCo-shaped corpus, the logging bridge, a network guard."""
 
+import contextlib
 import os
 import socket
 import threading
-from collections.abc import Iterator
+import time
+import typing
+from collections.abc import Callable, Generator, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -33,9 +37,14 @@ class RefusingProxy:
     request, permanently, and the request line shows where it was going.
     """
 
-    def __init__(self) -> None:
-        """Starts listening on a free local port, serving from a daemon thread."""
+    def __init__(self, delay: float = 0.0) -> None:
+        """Starts listening on a free local port, serving from a daemon thread.
+
+        Args:
+            delay (float): Seconds to wait before each answer, for a test of a call that must stay interruptible.
+        """
         self.requests: list[str] = []
+        self.delay = delay
         self._server = socket.create_server(('127.0.0.1', 0))
         self.url = f'http://127.0.0.1:{self._server.getsockname()[1]}'
         threading.Thread(target=self._serve, daemon=True).start()
@@ -57,6 +66,7 @@ class RefusingProxy:
                     head += chunk
 
                 self.requests.append(head.split(b'\r\n', 1)[0].decode(errors='replace'))
+                time.sleep(self.delay)
                 connection.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
 
     def close(self) -> None:
@@ -143,3 +153,130 @@ def zuco(zuco_store: thought_embeddings.Store) -> thought_embeddings.ir.Dataset:
     assert dataset is not None
 
     return dataset
+
+
+@pytest.fixture
+def demo(tmp_path: Path) -> thought_embeddings.DemoWorkspace:
+    """A fresh demo workspace: a catalogue, a registry with the tiny text encoder, and a store holding its datasets.
+
+    Args:
+        tmp_path (Path): pytest's per-test scratch directory.
+
+    Returns:
+        thought_embeddings.DemoWorkspace: The workspace; enter it with `inside` to read its catalogue and registry.
+    """
+    return thought_embeddings.demo_workspace(tmp_path / 'demo')
+
+
+@pytest.fixture(scope='session')
+def shared_demo(tmp_path_factory: pytest.TempPathFactory) -> thought_embeddings.DemoWorkspace:
+    """A demo workspace built once for the session: for tests that read it and make nothing new in its store.
+
+    Args:
+        tmp_path_factory (pytest.TempPathFactory): pytest's session-wide scratch directories.
+
+    Returns:
+        thought_embeddings.DemoWorkspace: The workspace.
+    """
+    return thought_embeddings.demo_workspace(tmp_path_factory.mktemp('shared-demo'))
+
+
+@dataclass(frozen=True, slots=True)
+class Trained:
+    """A demo workspace whose first planned run trained to its end.
+
+    Attributes:
+        demo: The workspace; enter it with `inside` to read its catalogue and registry.
+        store: Its store, which holds the run.
+        run: The finished run's key.
+    """
+
+    demo: thought_embeddings.DemoWorkspace
+    store: thought_embeddings.Store
+    run: str
+
+
+# Trained once for the session on the CPU: the tests that read a finished run share it, and add to its store only
+# what they are testing (embeddings, which a second call finds).
+@pytest.fixture(scope='session')
+def trained(tmp_path_factory: pytest.TempPathFactory) -> Trained:
+    """A demo workspace with the first run of its `demo` plan trained to its end, through the tests' own helper.
+
+    Args:
+        tmp_path_factory (pytest.TempPathFactory): pytest's session-wide scratch directories.
+
+    Returns:
+        Trained: The workspace, its store and the run's key.
+    """
+    demo = thought_embeddings.demo_workspace(tmp_path_factory.mktemp('trained'))
+    store = thought_embeddings.Store(demo.store)
+
+    with inside(demo):
+        run = thought_embeddings._native.nn._train_demo(store, demo.experiment, demo.dataset, device='flex')
+
+    return Trained(demo=demo, store=store, run=run)
+
+
+def inside(demo: thought_embeddings.DemoWorkspace) -> contextlib.AbstractContextManager[None]:
+    """Works inside the demo workspace, where the catalogue and the registry are found from the working directory.
+
+    Args:
+        demo (thought_embeddings.DemoWorkspace): The workspace.
+
+    Returns:
+        contextlib.AbstractContextManager[None]: A context that changes the working directory and restores it.
+    """
+    return contextlib.chdir(demo.root)
+
+
+@contextlib.contextmanager
+def ticking() -> Generator[Callable[[], int]]:
+    """Counts in a Python thread while the body runs: a call that holds the interpreter lock stops the count.
+
+    Yields:
+        Callable[[], int]: Reads how many times the thread has counted so far.
+    """
+    ticks = [0]
+    stop = threading.Event()
+
+    def count() -> None:
+        """Counts until stopped."""
+        while not stop.is_set():
+            ticks[0] += 1
+
+    thread = threading.Thread(target=count, daemon=True)
+    thread.start()
+
+    # The thread has started counting before the body begins, so a count that stops is the body's doing.
+    while ticks[0] == 0:
+        time.sleep(0.001)
+
+    try:
+        yield lambda: ticks[0]
+    finally:
+        stop.set()
+        thread.join()
+
+
+def literal(alias: object) -> tuple[str, ...]:
+    """The values of a `type X = Literal[...]` alias.
+
+    Args:
+        alias (object): The alias.
+
+    Returns:
+        tuple[str, ...]: Its values, in order.
+    """
+    return typing.get_args(typing.cast('typing.TypeAliasType', alias).__value__)
+
+
+def all_recordings(dataset: thought_embeddings.ir.Dataset) -> list[thought_embeddings.ir.Recording]:
+    """Opens every recording of a dataset.
+
+    Args:
+        dataset (thought_embeddings.ir.Dataset): The dataset.
+
+    Returns:
+        list[thought_embeddings.ir.Recording]: Its recordings, in index order.
+    """
+    return [dataset.recording(index) for index in range(len(dataset.recordings))]

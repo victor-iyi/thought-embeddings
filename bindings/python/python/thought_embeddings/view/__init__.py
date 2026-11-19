@@ -60,8 +60,19 @@ type StreamKind = Literal['neural', 'gaze', 'audio', 'auxiliary']
 type Measure = Literal['amplitude', 'power']
 """What `Frame.band_power` averages: the envelope or its square."""
 
-type SyntheticKind = Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts']
-"""Which synthetic dataset `synthetic` builds."""
+type SyntheticKind = Literal[
+    'trials',
+    'trial_cohort',
+    'reading',
+    'readers',
+    'blocks',
+    'dropouts',
+    'cap_reading',
+    'cap_readers',
+    'cap_trial_cohort',
+]
+"""Which synthetic dataset `synthetic` builds; the `cap_` kinds are the positioned twins of `reading`, `readers` and
+`trial_cohort`: the same recordings with channel positions, which a model needs."""
 
 View = _native.View
 """One dataset in a store, narrowed to the recordings a study uses: every view is made from it."""

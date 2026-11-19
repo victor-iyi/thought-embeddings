@@ -980,6 +980,15 @@ def test_piece_counts_must_agree_between_the_readings_of_a_text() -> None:
         verdict.Embeddings(vectors, readings, pieces=clashing)
 
 
+def test_a_piece_table_with_no_column_is_a_value_error() -> None:
+    """A table of piece counts with a row per reading but no column is refused as a `ValueError`, not a panic."""
+    readings = verdict.Readings.from_names(subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2])
+    vectors = numpy.eye(4, dtype=numpy.float32)
+
+    with pytest.raises(ValueError, match='pieces needs at least one column'):
+        verdict.Embeddings(vectors, readings, pieces=numpy.zeros((len(readings), 0), dtype=numpy.int64))
+
+
 def test_a_sweep_is_indexed_by_position_from_either_end_and_by_name() -> None:
     """Negative positions count from the end like a list; other key types are a TypeError."""
     embeddings, _ = toy()

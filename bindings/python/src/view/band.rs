@@ -7,10 +7,10 @@ use pyo3::prelude::*;
 use the::view::{Band, BandPower, Bands, Frame, Measure};
 
 use super::array::{NdArray, Record, array};
-use super::frame::rows_of;
-use super::tables::{outcome, record};
+use super::frame::{build, rows_of};
+use super::tables::outcome;
 use super::{parse, to_py_view};
-use crate::convert::repr;
+use crate::convert::{plain, repr};
 
 /// A frame's band power: each epoch's mean envelope (or its square) per channel and band.
 ///
@@ -71,7 +71,7 @@ impl PyBandPower {
   /// What it holds besides its values: bands, channels, rate, and epochs left NaN.
   #[getter]
   fn report<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    record(py, self.inner.report()).map(Record)
+    plain(py, self.inner.report()).map(Record)
   }
 
   /// The epochs measured, as rows of the epochs table, rising: the frame's epochs.
@@ -163,8 +163,7 @@ pub(crate) fn band_power(
   .measure(parse::<Measure>("measure", measure, &["amplitude", "power"])?)
   .transition(transition);
 
-  let frame = Arc::clone(frame);
-  let power = py.detach(move || frame.band_power(&spec)).map_err(to_py_view)?;
+  let power = build(py, frame, move |frame| frame.band_power(&spec))?;
 
   Ok(PyBandPower { inner: Arc::new(power) })
 }

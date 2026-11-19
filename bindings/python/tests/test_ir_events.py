@@ -14,22 +14,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import all_recordings
 
 import thought_embeddings
 from thought_embeddings import _native, ir
 from thought_embeddings.ir.layout import _group_rows
-
-
-def all_recordings(dataset: ir.Dataset) -> list[ir.Recording]:
-    """Opens every recording of a dataset.
-
-    Args:
-        dataset (ir.Dataset): The dataset.
-
-    Returns:
-        list[ir.Recording]: Its recordings, in index order.
-    """
-    return [dataset.recording(index) for index in range(len(dataset.recordings))]
 
 
 @pytest.mark.parametrize('kind', ir.EVENT_KINDS)

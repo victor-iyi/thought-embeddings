@@ -187,6 +187,11 @@ pub(crate) fn piece_table(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<(V
   }
 
   let shape: (usize, usize) = array.getattr("shape")?.extract()?;
+
+  if shape.1 == 0 {
+    return Err(PyValueError::new_err("pieces needs at least one column"));
+  }
+
   let flat = array.call_method1("reshape", (-1,))?;
 
   Ok((ints(py, "pieces", &flat)?, shape.0, shape.1))

@@ -63,17 +63,14 @@ def numbers(record: object, path: str = '') -> Iterator[tuple[str, object]]:
         yield path, record
 
 
-def remove_artifact(root: str | os.PathLike[str]) -> None:
+def remove_artifact(root: Path) -> None:
     """Deletes a published artifact's directory, making its read-only entries writable first.
 
     Args:
-        root (str | os.PathLike[str]): The artifact directory.
+        root (Path): The artifact directory.
     """
-    for folder, _, files in os.walk(root):
-        os.chmod(folder, 0o755)
-
-        for name in files:
-            os.chmod(os.path.join(folder, name), 0o644)
+    for path in [root, *root.rglob('*')]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
 
     shutil.rmtree(root)
 
@@ -136,7 +133,7 @@ def test_a_unit_whose_native_artifact_is_gone_is_an_ingest_error(
     assert index is not None
 
     unit = index['units'][0]  # type: ignore[index]
-    remove_artifact(unit['root'])
+    remove_artifact(Path(unit['root']))
 
     with pytest.raises(ingest.IngestError, match='is not in the store; build the dataset again'):
         ingest.source_index(store, 'zuco1')
@@ -169,7 +166,7 @@ def test_a_dataset_whose_recording_is_gone_is_an_ir_error(
 
     assert index is not None
 
-    remove_artifact(index['recordings'][1]['root'])
+    remove_artifact(Path(index['recordings'][1]['root']))
 
     with pytest.raises(ir.IrError, match='is not in the store'):
         ir.dataset_index(store, 'zuco1')
@@ -184,7 +181,7 @@ def test_the_first_recording_that_is_gone_is_the_one_named(
     assert index is not None
 
     for entry in index['recordings']:
-        remove_artifact(entry['root'])
+        remove_artifact(Path(entry['root']))
 
     with pytest.raises(ir.IrError, match=f'recording {index["recordings"][0]["key"]} is not in the store'):
         ir.dataset_index(store, 'zuco1')

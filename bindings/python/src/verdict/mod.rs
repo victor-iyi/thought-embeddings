@@ -144,6 +144,7 @@ pub(crate) fn floor_name(spec: &FloorSpec) -> String {
     FloorSpec::Length { tol } => format!("length:{tol}"),
     FloorSpec::Signature { kind } => format!("signature:{kind}"),
     FloorSpec::Features { name } => format!("features:{name}"),
+    FloorSpec::FeaturesToText { name, ridge } => format!("features_to_text:{name}:{ridge}"),
   }
 }
 
