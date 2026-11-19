@@ -3,8 +3,7 @@
 use std::path::Path;
 
 use super::*;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::test_support::TestResult;
 
 /// A `res` finder that must not be called.
 fn unreachable_res() -> Result<Option<PathBuf>, the_store::StoreError> {

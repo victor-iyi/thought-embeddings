@@ -24,6 +24,7 @@ use the_adapter::IngestError;
 
 use super::PARTIAL;
 use super::hashes::{BLOCK, CHUNK, Hashes, Saved};
+use super::lock::LOCK;
 
 /// The suffix of a partial download's saved hashes (`S1.mat.part.state`).
 const STATE: &str = ".state";
@@ -109,11 +110,14 @@ fn aside_path(state: &Path) -> PathBuf {
 /// Whether `name` is what a download leaves while it runs.
 ///
 /// That is a partial file (`x.part`), the hashes saved beside one (`x.part.state`), or a state a killed fetch left
-/// half written (`x.part.state.tmp`).
+/// half written (`x.part.state.tmp`), or the lock a fetch took on one (`x.part.lock`).
 pub(super) fn is_remains(name: &str) -> bool {
   let state = name.strip_suffix(ASIDE).unwrap_or(name).strip_suffix(STATE);
+  let lock = name.strip_suffix(LOCK);
 
-  name.ends_with(PARTIAL) || state.is_some_and(|partial| partial.ends_with(PARTIAL))
+  name.ends_with(PARTIAL)
+    || state.is_some_and(|partial| partial.ends_with(PARTIAL))
+    || lock.is_some_and(|partial| partial.ends_with(PARTIAL))
 }
 
 /// Saves the hashes of the whole blocks of `partial` with `file`, the partial file's metadata.

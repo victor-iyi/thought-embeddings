@@ -4,16 +4,10 @@
 
 #![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
-use std::path::PathBuf;
+mod corpus;
 
+use corpus::corpus_file;
 use the_adapter::mat::{MatFile, Value};
-
-/// Where the results file `name` lies in the ZuCo 1.0 source folder's `Matlab files`.
-fn corpus_file(name: &str) -> Option<PathBuf> {
-  let root = the_ingest::default_source("zuco1").ok()?;
-
-  Some(root.join("Matlab files").join(name))
-}
 
 #[test]
 #[ignore = "reads the real corpus: res/data/zuco1 or THE_DATA/zuco1"]

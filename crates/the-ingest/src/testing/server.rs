@@ -169,9 +169,12 @@ type Handler = dyn Fn(&Seen, usize) -> Reply + Send + Sync;
 pub struct Server {
   /// `http://127.0.0.1:<port>`.
   address: String,
-  /// Every request answered so far, in the order it arrived.
-  seen: Arc<Mutex<Vec<Seen>>>,
+  /// Every request answered so far, in the order it arrived, with its headers.
+  seen: Arc<Mutex<Vec<(Seen, Heads)>>>,
 }
+
+/// The headers of one request: lowercase name and value.
+type Heads = Vec<(String, String)>;
 
 impl Server {
   /// Starts a server that answers with `handler(request, n)`, `n` being how many requests came before this one.
@@ -263,22 +266,67 @@ impl Server {
     &self.address
   }
 
+  /// The value of header `name` on each request answered so far, in the order they arrived (`None` where absent).
+  ///
+  /// `name` is matched without regard to case.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_ingest::testing::Server;
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let server = Server::files([("a", "x")])?;
+  /// ureq::get(&format!("{}/a", server.address())).header("x-key", "k1").call()?;
+  /// ureq::get(&format!("{}/a", server.address())).call()?;
+  ///
+  /// assert_eq!(server.header("X-Key"), [Some("k1".to_owned()), None]);
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn header(&self, name: &str) -> Vec<Option<String>> {
+    let name = name.to_ascii_lowercase();
+
+    self
+      .seen
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .iter()
+      .map(|(_, heads)| {
+        heads
+          .iter()
+          .find(|(key, _)| *key == name)
+          .map(|(_, value)| value.clone())
+      })
+      .collect()
+  }
+
   /// Every request answered so far, in the order it arrived.
   #[must_use]
   pub fn seen(&self) -> Vec<Seen> {
-    self.seen.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    self
+      .seen
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .iter()
+      .map(|(request, _)| request.clone())
+      .collect()
   }
 }
 
-/// Answers the one request of a connection: reads it, records it in `seen`, and sends what `handler` returns.
-fn answer(mut stream: TcpStream, seen: &Mutex<Vec<Seen>>, handler: &Handler) {
-  let Ok(request) = read_request(&stream) else {
+/// What a [`Server`] remembers of each request: its summary and its headers.
+type Log = Mutex<Vec<(Seen, Heads)>>;
+
+/// Answers the one request of a connection: reads it, records it in `log`, and sends what `handler` returns.
+fn answer(mut stream: TcpStream, log: &Log, handler: &Handler) {
+  let Ok((request, heads)) = read_request(&stream) else {
     return;
   };
 
   let nth = {
-    let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
-    seen.push(request.clone());
+    let mut seen = log.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.push((request.clone(), heads));
 
     seen.len() - 1
   };
@@ -314,13 +362,13 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Vec<Seen>>, handler: &Handler) {
 /// # Errors
 ///
 /// The error of reading from the connection.
-fn read_request(stream: &TcpStream) -> io::Result<Seen> {
+fn read_request(stream: &TcpStream) -> io::Result<(Seen, Heads)> {
   let mut reader = BufReader::new(stream.try_clone()?);
   let mut line = String::new();
   reader.read_line(&mut line)?;
 
   let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
-  let (mut range, mut encoding) = (None, None);
+  let mut heads = Heads::new();
 
   loop {
     let mut header = String::new();
@@ -329,21 +377,28 @@ fn read_request(stream: &TcpStream) -> io::Result<Seen> {
       break;
     }
 
-    let header = header.to_ascii_lowercase();
-
-    if let Some(start) = header.strip_prefix("range: bytes=") {
-      range = start.trim().trim_end_matches('-').parse().ok();
-    }
-
-    if let Some(asked) = header.strip_prefix("accept-encoding:") {
-      encoding = Some(match encoding {
-        Some(earlier) => format!("{earlier}, {}", asked.trim()),
-        None => asked.trim().to_owned(),
-      });
+    if let Some((name, value)) = header.split_once(':') {
+      heads.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
     }
   }
 
-  Ok(Seen { path, range, encoding })
+  // The last range header counts; every encoding asked for is kept, joined, so none hides another.
+  let range = heads
+    .iter()
+    .rev()
+    .find(|(name, _)| name == "range")
+    .map(|(_, value)| value.to_ascii_lowercase())
+    .and_then(|value| value.strip_prefix("bytes=")?.trim_end_matches('-').parse().ok());
+
+  let encodings: Vec<&str> = heads
+    .iter()
+    .filter(|(name, _)| name == "accept-encoding")
+    .map(|(_, value)| value.as_str())
+    .collect();
+
+  let encoding = (!encodings.is_empty()).then(|| encodings.join(", ").to_ascii_lowercase());
+
+  Ok((Seen { path, range, encoding }, heads))
 }
 
 /// The SHA-256 of `bytes` as a host publishes it: lowercase hexadecimal.

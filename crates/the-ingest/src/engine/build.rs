@@ -246,6 +246,14 @@ fn previous_source(store: &Store, dataset: &str) -> Result<Option<SourceIndex>, 
   }
 }
 
+/// Records that `consumed` source bytes of a unit are done and returns how many are new since the last report.
+///
+/// Reports may come from several stages and arrive out of order; the count never goes back and never counts a byte
+/// twice.
+fn credit(consumed: &AtomicU64, to: u64) -> u64 {
+  to.saturating_sub(consumed.fetch_max(to, Ordering::Relaxed))
+}
+
 /// One unit, start to finish: its native artifact (if any), its recording, and its index record.
 ///
 /// # Arguments
@@ -274,9 +282,7 @@ fn run_unit(
 
   let progress = |bytes: u64| {
     span.pb_set_position(bytes);
-
-    let before = consumed.fetch_max(bytes, Ordering::Relaxed);
-    overall.pb_inc(bytes.saturating_sub(before));
+    overall.pb_inc(credit(&consumed, bytes));
   };
 
   let job = Job::new(cancel, &progress);
@@ -305,8 +311,6 @@ fn run_unit(
   } else {
     (bare_record(unit), None, None)
   };
-
-  overall.pb_inc(unit.bytes.saturating_sub(consumed.load(Ordering::Relaxed)));
 
   let stage = Instant::now();
 
@@ -340,6 +344,9 @@ fn run_unit(
 
   times.lower = stage.elapsed();
 
+  // Credit whatever the stages left unreported, so the bar ends at the unit's length and never past it.
+  overall.pb_inc(credit(&consumed, unit.bytes));
+
   if produced(lowered) {
     info!(target: TARGET, unit = %unit.name, ms = times.lower.as_millis(), "lowered");
   }
@@ -358,3 +365,6 @@ fn run_unit(
     recording,
   })
 }
+
+#[cfg(test)]
+mod tests;

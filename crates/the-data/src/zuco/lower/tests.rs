@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use the_adapter::IngestError;
-use the_adapter::mat::Value;
+use the_adapter::mat::{Dims, Struct, Value};
 use the_adapter::samples::RoundingLoss;
 use the_ir::Recording;
 use the_ir::layout::{NO_TEXT, event_text};
@@ -328,4 +328,64 @@ fn a_negative_count_or_offset_reads_as_zero() {
 
   assert_eq!(count(&row, segment::OWN_ROWS), 5);
   assert_eq!(count(&row, segment::OWN_START), 0);
+}
+
+#[test]
+fn a_word_struct_without_fields_gets_no_words_whatever_its_dims_claim() -> TestResult {
+  let work = tempfile::tempdir()?;
+
+  // A word struct array of three elements that holds no field to read them from.
+  let hollow = Value::Struct(Struct {
+    dims: Dims::from([1_u32, 3]),
+    fields: Vec::new(),
+    values: Vec::new(),
+  });
+
+  let sentences = structure(&["content", "word"], vec![vec![text("one"), hollow]]);
+  let dir = parsed(&ZUCO1, &sentences, work.path())?.dir().to_path_buf();
+
+  // Damage the dims column so every value claims `1 x (2^31 - 1)`: only a result file that lies reaches this far.
+  let dims = the_store::Npy::open(dir.join(layout::FIELDS_DIMS))?.len();
+  let damaged: Vec<u32> = (0..dims).map(|i| if i % 2 == 0 { 1 } else { u32::MAX >> 1 }).collect();
+  std::fs::remove_file(dir.join(layout::FIELDS_DIMS))?;
+  NpyWriter::write_array(&dir, layout::FIELDS_DIMS, &[dims as u64], &damaged)?;
+
+  let l2 = L2File::open(&dir)?;
+  let fields = read_fields(&l2, 1, &Cancel::new())?;
+
+  assert!(fields.sentences[0].words.is_empty(), "no word is allocated for a claim");
+  assert!(fields.sentences[0].word_struct);
+  assert_eq!(fields.fieldless_words, 1);
+
+  let ir = work.path().join("ir");
+  let (meta, _) = lower_file(&ZUCO1, &l2, &unit("resultsZAB_NR.mat"), &ir, &Cancel::new())?;
+
+  let counted = meta
+    .provenance
+    .omissions
+    .iter()
+    .find(|omission| omission.what == "word structs without fields: no word events")
+    .map(|omission| omission.count);
+
+  assert_eq!(counted, Some(1), "the omission is stated");
+
+  Ok(())
+}
+
+#[test]
+fn values_of_a_pattern_no_group_names_are_counted_once_per_value_under_its_pattern() -> TestResult {
+  let work = tempfile::tempdir()?;
+
+  let sentence = |content: &str| vec![text(content), text("x")];
+  let sentences = structure(&["content", "extra"], vec![sentence("one"), sentence("two")]);
+  let l2 = parsed(&ZUCO1, &sentences, work.path())?;
+
+  let fields = read_fields(&l2, 2, &Cancel::new())?;
+
+  assert_eq!(
+    fields.unnamed.iter().map(|(p, n)| (p.as_str(), *n)).collect::<Vec<_>>(),
+    [("sentenceData.extra", 2)]
+  );
+
+  Ok(())
 }

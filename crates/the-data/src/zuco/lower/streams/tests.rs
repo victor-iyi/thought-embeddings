@@ -347,14 +347,7 @@ fn a_segments_loss_is_the_loss_of_its_times_taken_one_by_one_whatever_its_length
 
 #[test]
 fn a_batch_is_sized_by_the_pool_that_converts_it_and_never_above_its_cap() -> TestResult {
-  let on = |threads: usize| -> Result<usize, rayon::ThreadPoolBuildError> {
-    Ok(
-      rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()?
-        .install(batch_values),
-    )
-  };
+  let on = |threads: usize| -> Result<usize, rayon::ThreadPoolBuildError> { Ok(pool(threads)?.install(batch_values)) };
 
   // One thread: a few tasks, an eighth of the cap, so a unit lowered on its own thread holds 1 MiB and not 8.
   assert_eq!(on(1)?, TASKS_PER_THREAD * TASK_VALUES);

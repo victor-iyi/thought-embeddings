@@ -9,9 +9,9 @@ use the_adapter::{IngestError, RemoteFile};
 
 use super::{BODY, Bench, FAST, Reply, TestResult, published, serve};
 use crate::fetch::Fetched;
-use crate::fetch::download::range_start;
 use crate::fetch::hashes::hex;
 use crate::fetch::partial::partial_path;
+use crate::fetch::request::range_start;
 use crate::testing::sha256;
 
 #[test]

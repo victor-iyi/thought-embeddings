@@ -8,9 +8,10 @@ license.workspace = true
 authors.workspace = true
 
 [features]
-# Exposes `testing` (a demo dataset and a local HTTP server, for tests, doctests and examples), and `mat::testing`
-# and `mat73::testing` from the-adapter (MAT v5 and v7.3 writers used to build edge-case files for tests).
-testing = ["the-adapter/testing"]
+# Exposes `testing` (a demo dataset and a local HTTP server, for tests, doctests and examples), `mat::testing` and
+# `mat73::testing` from the-adapter (MAT v5 and v7.3 writers used to build edge-case files for tests), and the-store's
+# read log.
+testing = ["the-adapter/testing", "the-store/testing"]
 
 [dependencies]
 blake3.workspace = true

@@ -7,8 +7,7 @@ use the_adapter::{Adapter, IngestError, Job, Lowering, Unit};
 use the_store::Cancel;
 
 use super::{CheckedDemo, Reply, Seen, Server, lower_text};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::test_support::TestResult;
 
 /// The unit `S1.csv` of subject `S1`.
 fn unit() -> Unit {

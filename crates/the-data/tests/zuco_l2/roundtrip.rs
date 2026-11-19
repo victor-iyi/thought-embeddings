@@ -4,10 +4,11 @@
 use proptest::prelude::*;
 use proptest::sample::subsequence;
 use the_adapter::mat::{Dims, Struct, Value};
+use the_adapter::testing::strategies;
 
 use crate::rebuild::rebuild;
 use crate::synthetic::{corpus_value, write_corpus_file};
-use crate::{parse_to, read_back, strategies};
+use crate::{parse_to, read_back};
 
 #[test]
 fn the_l2_tables_rebuild_exactly_the_value_the_reader_returns() {

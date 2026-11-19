@@ -14,6 +14,7 @@ use tracing::{Span, debug, info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt as _;
 
 use super::hashes::CHUNK;
+use super::lock::PartLock;
 use super::partial::Partial;
 use super::retry::{Failure, Retry};
 use super::state::{discard, forget, hash_partial};
@@ -24,22 +25,10 @@ use super::{Fetched, FetchedFile, TARGET, fetch_error};
 /// The longest a download gathers the bytes it receives before it writes, hashes and reports them.
 const WRITE_EVERY: Duration = Duration::from_millis(250);
 
-/// The start offset of a `Content-Range: bytes <start>-<end>/<total>` header, if it parses.
-pub(super) fn range_start(header: &str) -> Option<u64> {
-  header
-    .trim()
-    .strip_prefix("bytes ")?
-    .split_once('-')?
-    .0
-    .trim()
-    .parse()
-    .ok()
-}
-
 /// What one fetch shares across its files.
 pub(super) struct Fetcher<'a> {
-  /// Receives each download's fingerprint.
-  pub(super) store: &'a Store,
+  /// Receives each download's fingerprint; a fetch of plain files has no store and records none.
+  pub(super) store: Option<&'a Store>,
   /// The HTTP client.
   pub(super) agent: &'a ureq::Agent,
   /// The source folder.
@@ -50,6 +39,8 @@ pub(super) struct Fetcher<'a> {
   pub(super) retry: &'a Retry,
   /// The whole fetch's progress bar.
   pub(super) overall: &'a Span,
+  /// A header sent with every request (a token), never logged.
+  pub(super) header: Option<(&'a str, &'a str)>,
   /// Bytes every file has credited to `overall`, net of what restarts took back: the bar's true position.
   pub(super) credited: &'a AtomicU64,
   /// Bytes every file received from its host, those of a download that was started over included.
@@ -70,10 +61,20 @@ impl Fetcher<'_> {
   /// transient failure) or does not end at the published size; [`IngestError::Io`] on a filesystem error;
   /// [`IngestError::Cancelled`]; [`IngestError::Store`] if the fingerprint cannot be recorded.
   pub(super) fn fetch_file(&self, file: &RemoteFile) -> Result<FetchedFile, IngestError> {
+    self.obtain(file).map(|(fetched, _)| fetched)
+  }
+
+  /// As [`Fetcher::fetch_file`], and the BLAKE3 and SHA-256 of the bytes received, hashed as they streamed; `None`
+  /// for a file that was already in place (it is kept unread).
+  ///
+  /// # Errors
+  ///
+  /// As [`Fetcher::fetch_file`].
+  pub(super) fn obtain(&self, file: &RemoteFile) -> Result<(FetchedFile, Option<(Key, String)>), IngestError> {
     let target = self.root.join(&file.path);
 
     if let Ok(meta) = fs::metadata(&target) {
-      return self.keep(file, target, meta.len());
+      return Ok((self.keep(file, target, meta.len())?, None));
     }
 
     if let Some(parent) = target.parent() {
@@ -94,22 +95,27 @@ impl Fetcher<'_> {
 
     let _entered = span.enter();
 
+    // Held until the file is placed or the attempt fails: no other fetch writes this `.part` file meanwhile.
+    let _lock = PartLock::take(&target)?;
+
     // Bytes on disk from an interrupted run are hashed (only those their saved hashes do not cover), then the
     // download resumes after them.
     let mut partial = Partial::open(&target, file.bytes, self)?;
     let kept = partial.hashes.bytes > 0;
 
-    let blake3 = self.receive(file, &target, &mut partial, kept, &span)?;
+    let (blake3, sha256) = self.receive(file, &target, &mut partial, kept, &span)?;
     let resumed = kept && !partial.restarted;
 
     self.place(file, &target, &partial.path, partial.hashes.bytes, blake3)?;
     info!(target: TARGET, file = %file.path, bytes = partial.hashes.bytes, "downloaded");
 
-    Ok(FetchedFile {
+    let fetched = FetchedFile {
       path: file.path.clone(),
       bytes: partial.hashes.bytes,
       outcome: if resumed { Fetched::Resumed } else { Fetched::Downloaded },
-    })
+    };
+
+    Ok((fetched, Some((blake3, sha256))))
   }
 
   /// A file already in the source folder at `bytes` bytes: kept unread, unless another size is published for it.
@@ -135,7 +141,8 @@ impl Fetcher<'_> {
     })
   }
 
-  /// Downloads what `partial` lacks and checks the whole against the published checksum; returns the file's BLAKE3.
+  /// Downloads what `partial` lacks and checks the whole against the published checksum; returns the file's BLAKE3
+  /// and SHA-256.
   ///
   /// A failed attempt is retried as the fetch's policy says.
   ///
@@ -156,7 +163,7 @@ impl Fetcher<'_> {
     partial: &mut Partial<'_>,
     kept: bool,
     span: &Span,
-  ) -> Result<Key, IngestError> {
+  ) -> Result<(Key, String), IngestError> {
     loop {
       self.retry.run(self.cancel, &file.path, |attempt| {
         // Defensive, unreachable today: every path that writes bytes it then fails to keep fails permanently, so no
@@ -180,7 +187,7 @@ impl Fetcher<'_> {
         .as_ref()
         .filter(|expected| !expected.eq_ignore_ascii_case(&sha256))
       else {
-        return Ok(blake3);
+        return Ok((blake3, sha256));
       };
 
       if kept && !partial.restarted {
@@ -247,7 +254,11 @@ impl Fetcher<'_> {
 
     let meta = fs::metadata(target).map_err(|source| IngestError::io(target, source))?;
 
-    Ok(self.store.remember_fingerprint(target, &meta, blake3)?)
+    if let Some(store) = self.store {
+      store.remember_fingerprint(target, &meta, blake3)?;
+    }
+
+    Ok(())
   }
 
   /// One attempt at the rest of `file`, from byte `partial.hashes.bytes` on.
@@ -322,95 +333,6 @@ impl Fetcher<'_> {
       }
       _ => Ok(()),
     }
-  }
-
-  /// Asks the host for `file` from byte `partial.hashes.bytes` on.
-  ///
-  /// The file is asked for as it is stored (`Accept-Encoding: identity`), so the offset it resumes from, its size
-  /// and its checksum all count the same bytes.
-  ///
-  /// A host is not trusted to resume if it ignores the range, answers it from another offset, or cannot satisfy it
-  /// (`416`, as for a partial file that is already whole when no size is published). The partial file is then
-  /// dropped ([`Partial::restart`]) and the file comes again from its start.
-  ///
-  /// Returns the reply, and whether its body continues the partial file (`false`: it is the file from its first
-  /// byte).
-  ///
-  /// # Errors
-  ///
-  /// A [`Failure`], transient or permanent as [`Failure::request`] and [`Failure::status`] decide; a transient one
-  /// after a range the host answered wrongly or could not satisfy (the next attempt asks for the whole file); a
-  /// permanent one if the partial file cannot be dropped.
-  fn ask(
-    &self,
-    file: &RemoteFile,
-    partial: &mut Partial<'_>,
-  ) -> Result<(ureq::http::Response<ureq::Body>, bool), Failure> {
-    let have = partial.hashes.bytes;
-    let mut request = self.agent.get(&file.url).header("Accept-Encoding", "identity");
-
-    if have > 0 {
-      request = request.header("Range", format!("bytes={have}-"));
-    }
-
-    let reply = request
-      .config()
-      .http_status_as_error(false)
-      .build()
-      .call()
-      .map_err(|error| Failure::request(&file.url, &error))?;
-
-    let status = reply.status().as_u16();
-
-    if status == 416 && have > 0 {
-      warn!(
-        target: TARGET,
-        file = %file.path,
-        "the host cannot satisfy the resumed range; downloading from the start"
-      );
-
-      partial.restart()?;
-
-      return Err(Failure::transient(fetch_error(&file.url, &"range not satisfiable")));
-    }
-
-    if let Some(refused) = Failure::status(&file.url, &reply) {
-      return Err(refused);
-    }
-
-    if status != 206 {
-      if have > 0 {
-        warn!(target: TARGET, file = %file.path, status, "the host does not resume; downloading from the start");
-        partial.restart()?;
-      }
-
-      return Ok((reply, false));
-    }
-
-    let start = reply
-      .headers()
-      .get("content-range")
-      .and_then(|value| value.to_str().ok())
-      .and_then(range_start);
-
-    if start.is_some_and(|start| start != have) {
-      warn!(
-        target: TARGET,
-        file = %file.path,
-        ?start,
-        asked = have,
-        "the host answered another range; downloading from the start"
-      );
-
-      partial.restart()?;
-
-      return Err(Failure::transient(fetch_error(
-        &file.url,
-        &"the host answered another range",
-      )));
-    }
-
-    Ok((reply, true))
   }
 
   /// Streams `body` into `out`, a piece at a time.

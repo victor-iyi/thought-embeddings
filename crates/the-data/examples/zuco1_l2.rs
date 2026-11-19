@@ -255,7 +255,7 @@ fn value_tree(l2: &L2File) -> Result<Vec<String>> {
       .unwrap_or_default();
 
     let name = &pattern[split(pattern).1..];
-    let text = text.map(|t| format!("  {:?}", short(&t))).unwrap_or_default();
+    let text = text.map_or_default(|t| format!("  {:?}", short(&t)));
     lines.push(format!("{:indent$}{name}: {count}{text}", "", indent = 2 * depth));
 
     stack.extend(below(pattern, depth + 1));

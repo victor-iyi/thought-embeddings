@@ -2,6 +2,7 @@
 //! and a source folder), and a stream of bytes with its hashes.
 
 mod checks;
+mod files;
 mod hashes;
 mod listing;
 mod resume;
@@ -24,9 +25,8 @@ use super::partial::partial_path;
 use super::retry::Retry;
 use super::state::state_path;
 use super::{FetchedFile, agent};
+use crate::test_support::TestResult;
 use crate::testing::{Reply, Seen, Server, sha256};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// Retries fast: three attempts, a millisecond's pause. A silent host is waited for as long as a loaded machine may
 /// take to answer, and no attempt at a 20-byte file counts as progress.
@@ -189,11 +189,12 @@ impl Bench {
     let (agent, root, overall) = (agent(retry.stall), self.root(), Span::none());
 
     let fetcher = Fetcher {
-      store: &self.store,
+      store: Some(&self.store),
       agent: &agent,
       root: &root,
       cancel,
       retry,
+      header: None,
       overall: &overall,
       credited: &self.credited,
       transferred: &self.transferred,

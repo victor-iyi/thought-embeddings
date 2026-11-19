@@ -28,10 +28,10 @@ use crate::util::read_json;
 use the_adapter::IngestError;
 
 /// Artifact kind of a source index (`ingest.source`).
-pub const SOURCE_KIND: &str = "ingest.source";
+pub(crate) const SOURCE_KIND: &str = "ingest.source";
 
 /// The source index artifact's one file, the [`SourceIndex`] as pretty JSON.
-pub const SOURCE_FILE: &str = "source.json";
+pub(crate) const SOURCE_FILE: &str = "source.json";
 
 /// The pin naming dataset `dataset`'s current source index: `source.<dataset>`.
 ///

@@ -263,8 +263,15 @@ impl Hashes {
   }
 }
 
-/// `bytes` as lowercase hexadecimal, two digits per byte.
-pub(crate) fn hex(bytes: &[u8]) -> String {
+/// `bytes` as lowercase hexadecimal, two digits per byte: how a digest is written beside a published checksum.
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(the_ingest::fetch::hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+/// ```
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
   use std::fmt::Write as _;
 
   bytes

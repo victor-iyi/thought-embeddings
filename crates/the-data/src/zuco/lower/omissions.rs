@@ -76,6 +76,10 @@ pub(super) fn omissions(
        in L2",
     ),
     (
+      usize::try_from(fields.fieldless_words).unwrap_or(usize::MAX),
+      "word structs without fields: no word events",
+    ),
+    (
       empty_words,
       "words whose content is missing, empty or whitespace: their word and fixation events carry no word id",
     ),

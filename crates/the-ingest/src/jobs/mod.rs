@@ -38,7 +38,7 @@ pub const DEFAULT_JOBS: usize = 4;
 /// Memory budgeted per job when choosing [`default_jobs`] (half the machine's memory is given to jobs).
 ///
 /// It is one figure for every dataset: an adapter cannot yet state what its own parse needs.
-pub const JOB_MEMORY: u64 = 640 << 20;
+pub(crate) const JOB_MEMORY: u64 = 640 << 20;
 
 /// How to run the engine: [`build`](crate::build), [`verify`](crate::verify) and [`fetch`](crate::fetch()).
 ///
@@ -108,7 +108,7 @@ impl Default for Options {
 
 /// Units run at once by default: every core, unless memory says fewer.
 ///
-/// That is the available parallelism, capped by half the machine's memory at [`JOB_MEMORY`] per job.
+/// That is the available parallelism, capped by half the machine's memory at `JOB_MEMORY` per job.
 ///
 /// The memory is the machine's, or the limit of the control group the process runs in when that is smaller (a
 /// container, a batch job). When the parallelism cannot be read, [`DEFAULT_JOBS`] stands in for the cores. Where

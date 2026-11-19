@@ -74,19 +74,19 @@ pub use verify::{UnitParity, VerifySummary, verify};
 const TARGET: &str = module_path!();
 
 /// Artifact kind of one lowered recording.
-pub const RECORDING_KIND: &str = "ir.recording";
+pub(crate) const RECORDING_KIND: &str = "ir.recording";
 
 /// Artifact kind of a dataset index.
-pub const DATASET_KIND: &str = "ir.dataset";
+pub(crate) const DATASET_KIND: &str = "ir.dataset";
 
 /// Artifact kind of a native artifact's digest.
-pub const DIGEST_KIND: &str = "ingest.digest";
+pub(crate) const DIGEST_KIND: &str = "ingest.digest";
 
 /// Artifact kind of a digest's comparison with a reference digest.
-pub const PARITY_KIND: &str = "ingest.parity";
+pub(crate) const PARITY_KIND: &str = "ingest.parity";
 
 /// The digest artifact's file.
-pub const DIGEST_FILE: &str = "digest.json";
+pub(crate) const DIGEST_FILE: &str = "digest.json";
 
 /// The parity artifact's file.
-pub const PARITY_FILE: &str = "parity.json";
+pub(crate) const PARITY_FILE: &str = "parity.json";

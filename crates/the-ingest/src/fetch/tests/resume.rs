@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use the_adapter::{IngestError, RemoteFile};
 use the_store::{Cancel, Key};
 
-use super::{BODY, Bench, FAST, Reply, TestResult, honest, published, serve};
+use super::{BODY, Bench, FAST, Reply, TestResult, honest, published, serve, stream};
 use crate::fetch::Fetched;
 use crate::fetch::partial::partial_path;
 use crate::fetch::retry::Retry;
@@ -540,11 +540,7 @@ fn an_interrupted_download_saves_its_hashes_and_the_next_fetch_resumes_from_them
   // Two and a half blocks; the first attempt gets a little past two.
   let mib = 1_usize << 20;
 
-  let body: Arc<Vec<u8>> = Arc::new(
-    (0..2 * mib + mib / 2)
-      .map(|i| u8::try_from(i % 251).unwrap_or(0))
-      .collect(),
-  );
+  let body: Arc<Vec<u8>> = Arc::new(stream(2 * mib + mib / 2));
 
   let arrived = 2 * mib + 1000;
 
@@ -617,11 +613,7 @@ fn bytes_changed_on_disk_between_two_fetches_are_never_vouched_for_by_the_saved_
   // Two and a half blocks; the first fetch stops a little past two and saves the hashes of both.
   let mib = 1_usize << 20;
 
-  let body: Arc<Vec<u8>> = Arc::new(
-    (0..2 * mib + mib / 2)
-      .map(|i| u8::try_from(i % 251).unwrap_or(0))
-      .collect(),
-  );
+  let body: Arc<Vec<u8>> = Arc::new(stream(2 * mib + mib / 2));
 
   let arrived = 2 * mib + 1000;
 

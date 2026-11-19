@@ -61,11 +61,13 @@
 //! # }
 //! ```
 
-pub mod engine;
+mod engine;
 pub mod fetch;
-pub mod index;
-pub mod jobs;
+mod index;
+mod jobs;
 mod location;
+#[cfg(test)]
+mod test_support;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod util;
@@ -73,7 +75,7 @@ mod util;
 pub use engine::{
   BuildSummary, StageTimes, UnitOutcome, UnitParity, VerifySummary, build, pinned_dataset, pinned_index, verify,
 };
-pub use fetch::{FetchSummary, Fetched, FetchedFile, fetch};
+pub use fetch::{FetchOptions, FetchSummary, Fetched, FetchedFile, Obtained, fetch, fetch_files};
 pub use index::{
   ParityState, ParityStatus, SourceIndex, SourceRecord, UnitRecord, dataset_pin, pinned_source, require_verified,
   source_pin, verified_source,

@@ -8,7 +8,7 @@
 //!
 //! A failure that may pass is retried: a dropped connection, a host that goes silent, a timeout, a `5xx`, `408` or
 //! `429` reply, a body cut short. The retry resumes where the last attempt stopped, after a pause that doubles with
-//! each failure in a row, or the longer pause the host asks for. Such a failure is final after [`ATTEMPTS`] attempts
+//! each failure in a row, or the longer pause the host asks for. Such a failure is final after `ATTEMPTS` attempts
 //! in a row that each added less than a mebibyte past the most the file ever held. A failure that will not pass (a
 //! `404`, a local disk error) fails at once. A cancellation is honoured before every read of a reply and during a
 //! pause.
@@ -70,10 +70,14 @@
 //! # }
 //! ```
 
+mod digest;
 mod download;
+mod files;
 mod hashes;
 mod listing;
+mod lock;
 mod partial;
+mod request;
 mod retry;
 mod state;
 
@@ -91,10 +95,10 @@ use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt as _;
 
 use crate::jobs::{Options, run, settle};
+pub use digest::{sha256_file, sha256_hex};
 use download::Fetcher;
-// The test server publishes checksums in the form a download is checked against.
-#[cfg(feature = "testing")]
-pub(crate) use hashes::hex;
+pub use files::{FetchOptions, Obtained, fetch_files};
+pub use hashes::hex;
 use listing::{MAX_PAGES, OSF_API, list_osf, osf_listing};
 use retry::Retry;
 use state::is_remains;
@@ -113,7 +117,7 @@ pub const MAX_DOWNLOADS: usize = 6;
 ///
 /// Only failures that may pass are counted (a dropped connection, a `503`); one that will not pass is final at once.
 /// An attempt that added at least a mebibyte past the most its file ever held starts the count over.
-pub const ATTEMPTS: u32 = 4;
+pub(crate) const ATTEMPTS: u32 = 4;
 
 /// The suffix of a file being downloaded (`S1.mat.part`); it is renamed into place once complete and checked.
 pub const PARTIAL: &str = ".part";
@@ -226,11 +230,11 @@ pub struct FetchSummary {
 /// # Errors
 ///
 /// - [`IngestError::NoRemote`] if the adapter names no remote source.
-/// - [`IngestError::Fetch`] if the listing cannot be read after [`ATTEMPTS`] tries, or is malformed.
+/// - [`IngestError::Fetch`] if the listing cannot be read after `ATTEMPTS` tries, or is malformed.
 /// - [`IngestError::Unrecognised`] if two published files are placed at the same path.
 /// - [`IngestError::Files`] if any file failed, naming each with its error. The other files are kept. A file fails
 ///   when:
-///   - its download still fails after [`ATTEMPTS`] tries in a row that got no further, or fails for good;
+///   - its download still fails after `ATTEMPTS` tries in a row that got no further, or fails for good;
 ///   - it is already there at another size than the published one ([`IngestError::Unrecognised`]; the file is left
 ///     alone);
 ///   - its bytes do not match the published checksum ([`IngestError::Checksum`]; the partial file is removed, after
@@ -287,13 +291,7 @@ fn fetch_with(
   let agent = agent(retry.stall);
   let streams = options.downloads.clamp(1, MAX_DOWNLOADS);
 
-  // A download waits on the network, not on a core, and each one blocks its thread. On threads of their own, the
-  // downloads are as many as asked for however few threads the caller's pool has, and take none of its threads.
-  let pool = rayon::ThreadPoolBuilder::new()
-    .num_threads(streams)
-    .thread_name(|index| format!("the-ingest fetch {index}"))
-    .build()
-    .map_err(|error| IngestError::io(root, std::io::Error::other(error)))?;
+  let pool = download_pool(streams, "the-ingest fetch", root)?;
 
   let mut files = match remote {
     Remote::Osf { project } => pool.install(|| {
@@ -309,7 +307,7 @@ fn fetch_with(
     Remote::Files(files) => files,
   };
 
-  refuse_shared_paths(&mut files, root)?;
+  refuse_shared_paths(&files, root)?;
   // Largest first, so the longest download does not start last.
   files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
 
@@ -323,11 +321,12 @@ fn fetch_with(
   let (credited, transferred) = (AtomicU64::new(0), AtomicU64::new(0));
 
   let downloads = Fetcher {
-    store,
+    store: Some(store),
     agent: &agent,
     root,
     cancel: &options.cancel,
     retry,
+    header: None,
     overall: &overall,
     credited: &credited,
     transferred: &transferred,
@@ -434,18 +433,35 @@ fn fetch_error(url: &str, reason: &dyn std::fmt::Display) -> IngestError {
   }
 }
 
+// A download waits on the network, not on a core, and each one blocks its thread. On threads of their own, the
+// downloads are as many as asked for however few threads the caller's pool has, and take none of its threads.
+/// A pool of `streams` download threads named `name` and their index; `at` names the folder in the error.
+///
+/// # Errors
+///
+/// [`IngestError::Io`] at `at` if the threads cannot be started.
+fn download_pool(streams: usize, name: &'static str, at: &Path) -> Result<rayon::ThreadPool, IngestError> {
+  rayon::ThreadPoolBuilder::new()
+    .num_threads(streams)
+    .thread_name(move |index| format!("{name} {index}"))
+    .build()
+    .map_err(|error| IngestError::io(at, std::io::Error::other(error)))
+}
+
 // Two downloads placed at one path would write one `.part` file at once and interleave their bytes.
-/// Refuses a listing that places two files at the same local path; sorts `files` by path on the way.
+/// Refuses a listing that places two files at the same local path; `files` keeps its order.
 ///
 /// `root` is the source folder, used only to name the shared path in the error.
 ///
 /// # Errors
 ///
 /// [`IngestError::Unrecognised`] naming the first path two files share.
-fn refuse_shared_paths(files: &mut [RemoteFile], root: &Path) -> Result<(), IngestError> {
-  files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+fn refuse_shared_paths(files: &[RemoteFile], root: &Path) -> Result<(), IngestError> {
+  // Sorted references, so the caller's list keeps its order and no file is copied.
+  let mut sorted: Vec<&RemoteFile> = files.iter().collect();
+  sorted.sort_unstable_by(|a, b| a.path.cmp(&b.path));
 
-  match files.windows(2).find(|pair| pair[0].path == pair[1].path) {
+  match sorted.windows(2).find(|pair| pair[0].path == pair[1].path) {
     Some(pair) => Err(IngestError::Unrecognised {
       path: root.join(&pair[0].path),
       reason: format!(
