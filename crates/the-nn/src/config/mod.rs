@@ -1,0 +1,461 @@
+//! Model configurations: the `[model]` table of a recipe, read with defaults, refused when it names an unknown field,
+//! and checked before anything is built.
+
+mod shapes;
+
+use serde::{Deserialize, Serialize};
+
+pub use shapes::ParamShape;
+
+use crate::error::NnError;
+
+/// The errors of the `config` module.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+  /// A field holds a value no model can be built from; the message names the field and the rule.
+  #[error("model config: `{field}` {reason}")]
+  Invalid {
+    /// The field, as a recipe names it (`temporal.heads`).
+    field: String,
+    /// What is wrong with its value.
+    reason: String,
+  },
+}
+
+/// Every model a recipe can name, chosen by `kind`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModelConfig {
+  /// The thought encoder.
+  Encoder(EncoderConfig),
+  /// The Python-equivalent arm.
+  Legacy(LegacyConfig),
+}
+
+impl ModelConfig {
+  /// The `kind` of every model a recipe can name, in declaration order.
+  pub const KINDS: [&str; 2] = ["encoder", "legacy"];
+
+  /// This model's `kind`, as a recipe names it: one of [`ModelConfig::KINDS`].
+  #[must_use]
+  pub const fn kind(&self) -> &'static str {
+    match self {
+      Self::Encoder(_) => Self::KINDS[0],
+      Self::Legacy(_) => Self::KINDS[1],
+    }
+  }
+
+  /// Checks every field a model would be built from.
+  ///
+  /// # Errors
+  ///
+  /// [`ConfigError::Invalid`] naming the first field no model can be built from.
+  pub fn validate(&self) -> Result<(), NnError> {
+    match self {
+      Self::Encoder(config) => config.validate(),
+      Self::Legacy(config) => config.validate(),
+    }
+  }
+}
+
+impl Default for ModelConfig {
+  fn default() -> Self {
+    Self::Encoder(EncoderConfig::default())
+  }
+}
+
+/// The thought encoder's sizes: harmonic degree, spatial filters, the two rotary stacks, the head, dropout and the
+/// longest window it takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EncoderConfig {
+  /// The highest degree of the spherical-harmonic basis; `(degree + 1)^2` basis functions.
+  #[serde(default = "defaults::degree")]
+  pub degree: u32,
+  /// Spatial filters made from the basis.
+  #[serde(default = "defaults::filters")]
+  pub filters: u32,
+  /// The temporal stack over tokens of a window; its `kernel` and `stride` are the stem's.
+  #[serde(default = "StackConfig::temporal")]
+  pub temporal: StackConfig,
+  /// The word stack over the words of a reading; no `kernel` or `stride`.
+  #[serde(default = "StackConfig::words")]
+  pub words: StackConfig,
+  /// The head that maps a sentence vector into the text encoder's width.
+  #[serde(default)]
+  pub head: HeadConfig,
+  /// The dropout rate of every site.
+  #[serde(default = "defaults::dropout")]
+  pub dropout: f64,
+  /// The most tokens a window may have; a longer window is refused and counted.
+  #[serde(default = "defaults::max_tokens")]
+  pub max_tokens: u32,
+}
+
+impl EncoderConfig {
+  /// The version of the encoder's definition; bumped by hand when a field or its meaning changes.
+  pub const VERSION: u32 = 1;
+
+  /// The width of the harmonic basis, `(degree + 1)^2`.
+  #[must_use]
+  pub const fn harmonics(&self) -> usize {
+    let side = self.degree as usize + 1;
+
+    side * side
+  }
+
+  /// Checks every size the encoder is built from.
+  ///
+  /// # Errors
+  ///
+  /// [`ConfigError::Invalid`] naming the first field no encoder can be built from.
+  pub fn validate(&self) -> Result<(), NnError> {
+    check(
+      self.degree <= MAX_DEGREE,
+      "degree",
+      &format!("must be at most {MAX_DEGREE}"),
+    )?;
+    check(self.filters > 0, "filters", "must be at least 1")?;
+    self.temporal.validate("temporal")?;
+    self.words.validate("words")?;
+    check(
+      self.temporal.kernel.is_some_and(|kernel| kernel > 0),
+      "temporal.kernel",
+      "must be given and at least 1 (it is the stem's kernel)",
+    )?;
+    check(
+      self.temporal.stride.is_some_and(|stride| stride > 0),
+      "temporal.stride",
+      "must be given and at least 1 (it is the stem's stride)",
+    )?;
+    check(
+      self
+        .temporal
+        .stride
+        .zip(self.temporal.kernel)
+        .is_some_and(|(stride, kernel)| stride <= kernel),
+      "temporal.stride",
+      "must be at most temporal.kernel (the stem's tokens must cover every sample)",
+    )?;
+    check(
+      self.words.kernel.is_none() && self.words.stride.is_none(),
+      "words",
+      "takes no kernel or stride: the word stack has no stem",
+    )?;
+    self.head.validate()?;
+    check_rate(self.dropout, "dropout")?;
+
+    check(self.max_tokens > 0, "max_tokens", "must be at least 1")
+  }
+}
+
+impl Default for EncoderConfig {
+  fn default() -> Self {
+    Self {
+      degree: defaults::degree(),
+      filters: defaults::filters(),
+      temporal: StackConfig::temporal(),
+      words: StackConfig::words(),
+      head: HeadConfig::default(),
+      dropout: defaults::dropout(),
+      max_tokens: defaults::max_tokens(),
+    }
+  }
+}
+
+/// One stack of pre-norm rotary blocks; the feed-forward width is four times `width`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackConfig {
+  /// The model width of every block.
+  pub width: u32,
+  /// Attention heads; `width` must be a multiple of it.
+  pub heads: u32,
+  /// Blocks in the stack.
+  pub layers: u32,
+  /// The stem's kernel, for the temporal stack only.
+  #[serde(default)]
+  pub kernel: Option<u32>,
+  /// The stem's stride, for the temporal stack only.
+  #[serde(default)]
+  pub stride: Option<u32>,
+}
+
+impl StackConfig {
+  /// The version of a stack's definition; bumped by hand when a field or its meaning changes.
+  pub const VERSION: u32 = 1;
+
+  /// The default temporal stack: width 64, 8 heads, 2 layers, a stem of kernel 25 and stride 4.
+  #[must_use]
+  pub const fn temporal() -> Self {
+    Self {
+      width: 64,
+      heads: 8,
+      layers: 2,
+      kernel: Some(25),
+      stride: Some(4),
+    }
+  }
+
+  /// The default word stack: width 256, 8 heads, 4 layers.
+  #[must_use]
+  pub const fn words() -> Self {
+    Self {
+      width: 256,
+      heads: 8,
+      layers: 4,
+      kernel: None,
+      stride: None,
+    }
+  }
+
+  /// The feed-forward width of every block: four times the model width.
+  #[must_use]
+  pub const fn feed_forward(&self) -> usize {
+    4 * self.width as usize
+  }
+
+  /// The width of one attention head.
+  #[must_use]
+  pub const fn head_width(&self) -> usize {
+    match self.width.checked_div(self.heads) {
+      Some(width) => width as usize,
+      None => 0,
+    }
+  }
+
+  /// Checks the sizes of one stack; `name` is its field in the recipe.
+  ///
+  /// # Errors
+  ///
+  /// [`ConfigError::Invalid`] naming the first field no stack can be built from.
+  pub fn validate(&self, name: &str) -> Result<(), NnError> {
+    check(self.width > 0, &format!("{name}.width"), "must be at least 1")?;
+    check(self.heads > 0, &format!("{name}.heads"), "must be at least 1")?;
+    check(
+      self.width.is_multiple_of(self.heads),
+      &format!("{name}.width"),
+      &format!("must be a multiple of {name}.heads ({})", self.heads),
+    )?;
+
+    check(self.layers > 0, &format!("{name}.layers"), "must be at least 1")
+  }
+}
+
+/// The head that maps a sentence vector into the text encoder's width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HeadConfig {
+  /// `Linear`, GELU, `Linear`.
+  Plain {
+    /// The width between the two maps.
+    hidden: u32,
+  },
+}
+
+impl HeadConfig {
+  /// The version of the head's definition; bumped by hand when a field or its meaning changes.
+  pub const VERSION: u32 = 1;
+
+  /// Checks the head's sizes.
+  ///
+  /// # Errors
+  ///
+  /// [`ConfigError::Invalid`] when a width is zero.
+  pub fn validate(&self) -> Result<(), NnError> {
+    match self {
+      Self::Plain { hidden } => check(*hidden > 0, "head.hidden", "must be at least 1"),
+    }
+  }
+}
+
+impl Default for HeadConfig {
+  fn default() -> Self {
+    Self::Plain { hidden: 512 }
+  }
+}
+
+/// The Python-equivalent arm: the fixed sizes of the Python model, each with its value there as the default.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyConfig {
+  /// The fixed channel count the arm is tied to.
+  #[serde(default = "legacy::channels")]
+  pub channels: u32,
+  /// The fixed window, in samples, of every word slot.
+  #[serde(default = "legacy::window")]
+  pub window: u32,
+  /// The degree of the harmonic encoding on the electrode axis.
+  #[serde(default = "defaults::degree")]
+  pub degree: u32,
+  /// Heads of the spatial mixer's attention over the electrodes.
+  #[serde(default = "legacy::mixer_heads")]
+  pub mixer_heads: u32,
+  /// Filters of the raw conformer.
+  #[serde(default = "legacy::filters")]
+  pub filters: u32,
+  /// The temporal kernel of the conformer's first convolution.
+  #[serde(default = "legacy::kernel")]
+  pub kernel: u32,
+  /// Heads of the conformer's transformer layers.
+  #[serde(default = "legacy::conformer_heads")]
+  pub conformer_heads: u32,
+  /// The conformer's transformer layers.
+  #[serde(default = "legacy::conformer_layers")]
+  pub conformer_layers: u32,
+  /// The word transformer.
+  #[serde(default = "StackConfig::words")]
+  pub words: StackConfig,
+  /// The projection head.
+  #[serde(default)]
+  pub head: HeadConfig,
+  /// The dropout rate of every site.
+  #[serde(default = "defaults::dropout")]
+  pub dropout: f64,
+}
+
+impl LegacyConfig {
+  /// The version of the arm's definition; bumped by hand when a field or its meaning changes.
+  pub const VERSION: u32 = 1;
+
+  /// Checks every size the arm is built from.
+  ///
+  /// # Errors
+  ///
+  /// [`ConfigError::Invalid`] naming the first field no arm can be built from.
+  pub fn validate(&self) -> Result<(), NnError> {
+    for (value, field) in [
+      (self.channels, "channels"),
+      (self.window, "window"),
+      (self.mixer_heads, "mixer_heads"),
+      (self.filters, "filters"),
+      (self.kernel, "kernel"),
+      (self.conformer_heads, "conformer_heads"),
+      (self.conformer_layers, "conformer_layers"),
+    ] {
+      check(value > 0, field, "must be at least 1")?;
+    }
+
+    check(
+      self.degree <= MAX_DEGREE,
+      "degree",
+      &format!("must be at most {MAX_DEGREE}"),
+    )?;
+    check(
+      self.kernel <= self.window,
+      "kernel",
+      &format!("must fit the window ({})", self.window),
+    )?;
+    self.words.validate("words")?;
+    self.head.validate()?;
+
+    check_rate(self.dropout, "dropout")
+  }
+}
+
+impl Default for LegacyConfig {
+  fn default() -> Self {
+    Self {
+      channels: legacy::channels(),
+      window: legacy::window(),
+      degree: defaults::degree(),
+      mixer_heads: legacy::mixer_heads(),
+      filters: legacy::filters(),
+      kernel: legacy::kernel(),
+      conformer_heads: legacy::conformer_heads(),
+      conformer_layers: legacy::conformer_layers(),
+      words: StackConfig::words(),
+      head: HeadConfig::default(),
+      dropout: defaults::dropout(),
+    }
+  }
+}
+
+// The basis is evaluated by a recurrence whose factorial ratios stay finite far beyond this; the cap only refuses a
+// typo that would build a basis wider than any montage has channels to fit.
+/// The highest harmonic degree a config may name.
+pub const MAX_DEGREE: u32 = 20;
+
+/// The defaults the encoder and the arm share.
+mod defaults {
+  /// Degree 6: 49 basis functions.
+  pub(super) const fn degree() -> u32 {
+    6
+  }
+
+  /// 32 spatial filters.
+  pub(super) const fn filters() -> u32 {
+    32
+  }
+
+  /// Rate 0.1 at every site, as the Python system.
+  pub(super) const fn dropout() -> f64 {
+    0.1
+  }
+
+  /// 256 tokens: windows of up to 1,024 samples at stride 4.
+  pub(super) const fn max_tokens() -> u32 {
+    256
+  }
+}
+
+/// The Python model's fixed sizes.
+mod legacy {
+  /// The 105 channels of its montage.
+  pub(super) const fn channels() -> u32 {
+    105
+  }
+
+  /// 350 samples per word slot: 700 ms at 500 Hz.
+  pub(super) const fn window() -> u32 {
+    350
+  }
+
+  /// The heads it asks of the spatial mixer.
+  pub(super) const fn mixer_heads() -> u32 {
+    8
+  }
+
+  /// 40 conformer filters.
+  pub(super) const fn filters() -> u32 {
+    40
+  }
+
+  /// A temporal kernel of 25 samples.
+  pub(super) const fn kernel() -> u32 {
+    25
+  }
+
+  /// 8 heads in the conformer.
+  pub(super) const fn conformer_heads() -> u32 {
+    8
+  }
+
+  /// 2 conformer layers.
+  pub(super) const fn conformer_layers() -> u32 {
+    2
+  }
+}
+
+/// `Ok` when `holds`, else [`ConfigError::Invalid`] for `field`.
+fn check(holds: bool, field: &str, reason: &str) -> Result<(), NnError> {
+  if holds {
+    return Ok(());
+  }
+
+  Err(
+    ConfigError::Invalid {
+      field: field.to_owned(),
+      reason: reason.to_owned(),
+    }
+    .into(),
+  )
+}
+
+/// A dropout rate must be finite, at least 0 and below 1.
+fn check_rate(rate: f64, field: &str) -> Result<(), NnError> {
+  check((0.0..1.0).contains(&rate), field, "must be at least 0 and below 1")
+}
+
+#[cfg(test)]
+mod tests;

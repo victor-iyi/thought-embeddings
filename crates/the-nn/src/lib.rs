@@ -11,8 +11,8 @@
 //! Parameter counts and FLOPs come from a closed form per module.
 //!
 //! **Status:** not built yet; phase 3 builds it. The crate exists now so that the workspace's dependency graph, the
-//! CLI and the Python package are wired end to end from phase 0. Its only item is [`STATUS`], which `the::CRATES`
-//! lists and `the bench` prints.
+//! CLI and the Python package are wired end to end from phase 0. `the::CRATES` lists its [`STATUS`] and `the bench`
+//! prints it.
 //!
 //! # Examples
 //!
@@ -24,6 +24,21 @@
 //! ```
 
 use the_store::CrateStatus;
+
+pub mod batch;
+pub mod blocks;
+pub mod config;
+pub mod cost;
+pub mod dropout;
+pub mod encoder;
+pub mod error;
+pub mod harmonics;
+pub mod init;
+pub mod legacy;
+pub mod model;
+pub mod onnx;
+pub mod precision;
+pub mod weights;
 
 /// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
 pub const STATUS: CrateStatus = CrateStatus {

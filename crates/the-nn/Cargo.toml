@@ -7,9 +7,28 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# The backend features of `the-compute`, forwarded.
+metal = ["the-compute/metal"]
+cuda = ["the-compute/cuda"]
+rocm = ["the-compute/rocm"]
+vulkan = ["the-compute/vulkan"]
+# Runs an exported ONNX graph on the CPU; only tests turn it on.
+onnx-run = ["dep:tract-onnx"]
+
 [dependencies]
 the-store.workspace = true
+the-compute.workspace = true
 the-kernels.workspace = true
+the-formats.workspace = true
+burn.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tract-onnx = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
