@@ -4,8 +4,9 @@
 # the Rust tests in a memory-capped cgroup smaller than the macOS runner (nightly runs it too); it is not a pull-request
 # gate. Nothing here publishes anything.
 #
-# GPU jobs (CUDA on Linux, Metal on a self-hosted Mac) join in phase 3, when the first GPU code exists;
-# GitHub-hosted runners have no GPU to test against.
+# GitHub-hosted runners have no GPU, so every test here runs on the CPU backend. The one check of the GPU code that
+# needs no device, a clippy of `the-compute` with its `metal` feature, is the `metal` job; device tests are the manual
+# `gpu` workflow's.
 name: ci
 
 on:
@@ -30,6 +31,9 @@ env:
   CARGO_INCREMENTAL: '0'
   # Line tables keep backtraces readable; full debuginfo makes links slower and their memory and the disk larger.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Build scripts, macros and their dependencies follow: the variable above does not reach `build-override`, and a
+  # crate that both sides need would be built twice.
+  CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: line-tables-only
   # Where testguard keeps the binaries that passed, and its report (both under res/, which git ignores).
   TESTGUARD_CACHE: res/tmp/testguard-cache
 
@@ -44,6 +48,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      metal: ${{ steps.gpu.outputs.metal }}
     steps:
       - uses: actions/checkout@v7
       - id: filter
@@ -56,6 +61,14 @@ jobs:
               - '**'
               - '!docs/**'
               - '!**/*.md'
+      # The only code behind a device feature is in `the-compute`; the lock decides which Burn it is built against.
+      - id: gpu
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            metal:
+              - 'crates/the-compute/**'
+              - 'Cargo.lock'
 
   # What a docs-only change gets: the portability scan, the tests that read README.md and docs/, and `cargo doc`.
   docs:
@@ -82,9 +95,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            timeout: 30
-          - os: macos-latest
             timeout: 45
+          - os: macos-latest
+            timeout: 60
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -131,9 +144,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            timeout: 30
+            timeout: 45
           - os: macos-latest
-            timeout: 40
+            timeout: 60
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -148,6 +161,23 @@ jobs:
         with:
           python-version: '3.14'
       - run: scripts/check.sh --python-only
+
+  # Burn's GPU tree is type-checked, not built: clippy needs no link and no device, and nothing else sits behind the
+  # feature. It restores the macOS `rust` cache, which holds the default-features tree, and saves none, so the GPU tree
+  # is checked cold each time. Not required: it runs only when `the-compute` or the lock changed.
+  metal:
+    needs: changes
+    if: needs.changes.outputs.metal == 'true'
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
+      - run: cargo clippy --package the-compute --features metal -- -D warnings
 
   # The Rust tests in a 6 GB control group, on pushes to the default branch only (nightly runs it too). It is not a pull
   # request gate and not part of `ci`: it depends on the runner image's systemd, and a pull request should not wait on it.

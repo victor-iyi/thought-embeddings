@@ -1,0 +1,79 @@
+# The release profile on macOS, the dearest build there is (a macOS minute bills ten times): once a week, and only when
+# the default branch moved since this workflow's own last finished run, never the nightly's, which has usually seen
+# Saturday's head already. The required `rust` job on macOS still runs on every push. Nothing here publishes anything.
+name: weekly
+
+on:
+  schedule:
+    - cron: '17 4 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Build scripts, macros and their dependencies follow: the variable above does not reach `build-override`, and a
+  # crate that both sides need would be built twice.
+  CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: line-tables-only
+
+jobs:
+  # Finds the head of this workflow's newest earlier run that ended with a verdict and runs the other jobs only when
+  # the head moved since, or none exists, or the run was started by hand. A cancelled or skipped run does not count,
+  # and neither does the last *successful* run: a head that fails is tested once, not every night.
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CURRENT_RUN: ${{ github.run_id }}
+          CURRENT_SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          runs="$(gh run list --workflow weekly.yml --limit 30 --json databaseId,headSha,conclusion)"
+          run="$(ci/changed.sh "$runs" "$CURRENT_RUN" "$CURRENT_SHA" "$EVENT")"
+          echo "earlier runs: $runs"
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
+  # `cargo test --release`: the same steps and cache as the nightly's Linux release job, on macOS.
+  release-macos:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    timeout-minutes: 90
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # The macOS release cache: saved by this job alone, so only the first week is cold.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      # testguard is built once and its binary run, so the cargo it starts and the one the shell starts agree on the
+      # build script environment and nothing above `ring` is compiled again.
+      - name: Release-profile tests
+        run: |
+          cargo build --quiet --package the-testguard
+          target/debug/testguard run --report res/tmp/testguard-report-release.json -- --release --workspace --exclude the-py
+          cargo test --quiet --release --doc --workspace --exclude the-py
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-release-${{ runner.os }}
+          path: res/tmp/testguard-report-release.json
+          if-no-files-found: ignore

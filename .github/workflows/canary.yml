@@ -13,6 +13,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Build scripts, macros and their dependencies follow: the variable above does not reach `build-override`, and a
+  # crate that both sides need would be built twice.
+  CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: line-tables-only
   # Its own folder: a binary that passed outside the cap is no proof that it passes inside it.
   TESTGUARD_CACHE: res/tmp/testguard-canary-cache
 

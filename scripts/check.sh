@@ -31,12 +31,17 @@ case "${1:-}" in
     ;;
 esac
 
+echo '==> closures.lock'
+# First, and with no cargo call behind it: the file's `lock` and `manifests` lines must be the hashes of Cargo.lock and
+# the manifests. A stale file would stop every build below at the-store's build script; here it fails with the fix.
+cargo run --quiet --package the-testguard -- closures --check
+
 echo '==> portability'
 # The repository must work from any folder on any machine, so no file it holds may name one user's home directory.
 # Covers macOS, Linux, root and Windows homes, and `~/` (one user's layout, even when relative to their home).
 home_paths='((/Users|/home)/[A-Za-z0-9._-]+/|/root/|[A-Za-z]:\\Users\\|~/)'
 if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-  echo 'skipped: not a git checkout'
+  echo 'skipped: not inside a git work tree'
 # `--no-pager`: in a terminal git would page the (usually empty) result and wait for a key.
 elif git --no-pager grep --untracked -nIE "$home_paths" -- ':!*.lock' ':!scripts/check.sh'; then
   echo 'home paths above: derive them (the workspace root, $HOME, an environment variable) instead' >&2
@@ -102,34 +107,66 @@ if (( run_rust )); then
   [[ -n "${TESTGUARD_CACHE:-}" ]] && guard_args+=(--cache "$TESTGUARD_CACHE")
   [[ -n "${TESTGUARD_REPORT:-}" ]] && guard_args+=(--report "$TESTGUARD_REPORT")
   [[ -n "${TESTGUARD_THREADS:-}" ]] && guard_args+=(--threads "$TESTGUARD_THREADS")
+
+  # The folder cargo builds into, asked of cargo once: a `build.target-dir` setting moves it, as `CARGO_TARGET_DIR`
+  # does.
+  target_dir="$(cargo metadata --no-deps --format-version 1 | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+  if [[ -z "$target_dir" ]]; then
+    echo 'cargo metadata named no target directory' >&2
+    exit 1
+  fi
+
+  # testguard is built once and its binary is run, not `cargo run`. Under `cargo run` it would hand the cargo it
+  # starts its own `CARGO_MANIFEST_DIR` and `CARGO_PKG_*`. A build script that watches those variables (`ring`'s does)
+  # then runs again at every switch between a cargo started here and one testguard starts, and every crate above it
+  # is compiled again.
+  cargo build --quiet --package the-testguard
   testguard() {
-    cargo run --quiet --package the-testguard -- run --require-budgets ${guard_args[@]+"${guard_args[@]}"} -- "$@"
+    "$target_dir/debug/testguard" run --require-budgets ${guard_args[@]+"${guard_args[@]}"} -- "$@"
   }
   testguard --workspace --exclude the-py
   cargo test --quiet --doc --workspace --exclude the-py
   echo '==> benchmarks (every one runs once on tiny inputs; nothing is measured or saved)'
   # `cargo test --workspace` does not run bench targets. This runs each through its own `main`, with the counting
-  # allocator installed, as `cargo bench` would, and under the same budgets.
-  testguard --package the-bench --benches
+  # allocator installed, as `cargo bench` would, and under the same budgets. The packages are the ones the test build
+  # above selected, so every dependency keeps the features it was built with there and the pass compiles the bench
+  # targets alone; `--package the-bench` alone resolves other features and would build the tensor library's tree a
+  # second time.
+  testguard --workspace --exclude the-py --bench '*'
 
   echo '==> examples (the self-contained ones: synthetic or committed inputs, no res/data)'
   # `cargo test` above compiled every example in the dev profile, with the features of the whole workspace together.
-  # `cargo run --package X --example Y` takes X's features alone, so a dependency whose features then differ is
-  # compiled once more here; everything else is reused and only runs. Several assert what they print and
-  # zuco_parity exits non-zero when parity fails, so each one is a checked contract; a failure prints its output. Not
-  # run here: the examples and modes that need real data (ir_matches_l2, `--file`, `--dataset` of the view examples),
-  # the timing examples (open_throughput), and `progress`, which only sleeps to show a bar (telemetry has its own
-  # tests).
-  run_example() {
-    local package="$1" example="$2" log
-    shift 2
-    if ! log="$(cargo run --quiet --package "$package" --example "$example" -- "$@" 2>&1)"; then
+  # Several assert what they print and zuco_parity exits non-zero when parity fails, so each one is a checked
+  # contract; a failure prints its output. Not run here: the examples and modes that need real data (ir_matches_l2,
+  # `--file`, `--dataset` of the view examples), the timing examples (open_throughput), and `progress`, which only
+  # sleeps to show a bar (telemetry has its own tests).
+
+  # Runs one example and fails the check, with the example's output, when it fails. `how` is `cargo`
+  # (`cargo run --package X --example Y`) or `built` (the binary the test build above already made).
+  checked_example() {
+    local how="$1" package="$2" example="$3" log
+    shift 3
+
+    local -a program
+    case "$how" in
+      cargo) program=(cargo run --quiet --package "$package" --example "$example" --) ;;
+      built) program=("$target_dir/debug/examples/$example") ;;
+    esac
+
+    if ! log="$("${program[@]}" "$@" 2>&1)"; then
       echo "$log"
-      echo "example $example of $package failed: cargo run -p $package --example $example -- $*" >&2
+      echo "example $example of $package failed: ${program[*]} $*" >&2
       exit 1
     fi
     echo "ok: $package $example${*:+ $*}"
   }
+  # `cargo run --package X --example Y` takes X's features alone, so a dependency whose features then differ is
+  # compiled once more; everything else is reused and only runs. That is cheap below the tensor library and proves
+  # the example builds the way a reader would run it.
+  run_example() { checked_example cargo "$@"; }
+  # For any crate that reaches Burn, the facade `the` included: `cargo run` would compile Burn's tree again under
+  # that crate's features alone, so these run the binary the test build made.
+  run_built_example() { checked_example built "$@"; }
   run_example the-store walkthrough
   run_example the-store resume
   run_example the-store early_cutoff
@@ -150,12 +187,25 @@ if (( run_rust )); then
   run_example the-view train_batches
   run_example the-verdict trial_gallery
   run_example the-verdict reading_gallery
-  run_example the pipeline
+  run_built_example the-compute devices
+  run_built_example the-nn cost
+  run_built_example the-nn encoder_shapes
+  run_built_example the-nn weight_formats
+  run_built_example the-text tiny_text_targets
+  run_example the-formats inspect
+  run_example the-runs read_events
+  run_built_example the-train scratch_run
+  run_built_example the-train swap_a_part
+  run_built_example the-train pause_resume
+  run_built_example the-train bandit
+  run_example the-dash serve_synthetic
+  run_built_example the demo_workspace
+  run_built_example the pipeline
   # The view examples, each on the synthetic dataset it builds when given no `--dataset`.
-  run_example the epochs
-  run_example the masks
-  run_example the splits
-  run_example the sentence_eeg
+  run_built_example the epochs
+  run_built_example the masks
+  run_built_example the splits
+  run_built_example the sentence_eeg
   # zuco_fixture regenerates the Python tests' committed fixture, which must come out byte for byte.
   # Scratch stays under res/ (git-ignored), as everything thought-embeddings makes does.
   mkdir -p res/tmp
