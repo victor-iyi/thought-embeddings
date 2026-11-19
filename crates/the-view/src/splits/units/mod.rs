@@ -1,6 +1,8 @@
 //! The units of a (dataset, unit kind), mapped: [`UnitTable`] with its checks, its [`Names`] and the units a
 //! protocol can place, and `View::split_units`, which builds or finds the artifact once for each `View`.
 
+mod build;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -10,9 +12,9 @@ use the_ir::layout::{EVENT_TEXTS, EVENTS, EXTENTS};
 use the_ir::{EventKind, IrError, StreamKind};
 use the_store::{Key, NpyTable, Recipe, producer};
 
+use self::build::write_units;
 use super::spec::{Exclusion, Protocol};
 use super::unit_column::NONE;
-use super::units_build::write_units;
 use super::{
   CLASSES, NAMES, NEAR, NEAR_OFFSETS, SPLIT_UNITS_VERSION, STIMULI, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row,
 };

@@ -29,8 +29,16 @@
 //! - [`Frame::pack`]: chosen epochs gathered into a reusable [`Batch`], unpadded, every sample read and written once
 //!   (channels, rate, reference, fit, gaps to zero), with each epoch's subject, unit, stimulus, text and role.
 //!
-//! - [`Frame::band_power`]: every epoch's mean envelope per channel and frequency band ([`Bands`]), each span
-//!   band-passed whole and turned into its analytic signal, stored once per frame.
+//! - [`Frame::band_power`]: every epoch's mean envelope per channel and frequency band ([`Bands`]), each run of valid
+//!   rows band-passed whole (a long one in overlapping blocks) and turned into its analytic signal, stored once per
+//!   frame.
+//!
+//! A frame also answers, from the tables it already holds, what a model reading whole units needs:
+//!
+//! - [`Frame::unit_members`]: the [`UnitMembers`] of a fold, each unit's epochs in word order ([`Frame::word_index`],
+//!   [`Frame::ordinal`]), with [`Frame::unit_words`] and [`Frame::task`];
+//! - [`Frame::positions`]: where the kept channels sit ([`Positions`]), and [`Frame::good_channels`] per recording;
+//! - [`Frame::reads`]: every store artifact a batch's bytes come from ([`Read`]).
 //!
 //! **Status:** built in phase 2. Its gate passed: the views ran on both real ZuCo corpora, and the scores built on
 //! them match the Python reference.
@@ -86,7 +94,7 @@ pub use epochs::{
   RecordingEpochs, SEGMENTS, Window, epoch, recording, segment,
 };
 pub use error::ViewError;
-pub use frame::{FRAME_VERSION, Frame, UNSET};
+pub use frame::{FRAME_VERSION, Frame, Positions, Read, UNSET, UnitMembers};
 pub use masks::{
   MASKS_VERSION, MaskReport, Masks, NAN, NAN_RUNS, NO_UNIT, OWNERS, UNIT_EPOCH_OFFSETS, UNIT_EPOCHS, UNITS, nan, run,
   unit,

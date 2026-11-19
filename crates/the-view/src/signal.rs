@@ -180,6 +180,16 @@ impl Kept {
     &self.good
   }
 
+  /// Whether input row `input` is valid: every good kept value finite, as [`row`](Self::row) finds it.
+  #[inline]
+  pub(crate) fn valid(&self, input: &[f32]) -> bool {
+    self
+      .columns
+      .iter()
+      .zip(&self.good)
+      .all(|(&column, &good)| !good || input[column].is_finite())
+  }
+
   /// Reads one input row into `out`, one value per kept channel, re-referenced; bad channels read zero.
   ///
   /// Returns false, with `out` in an unspecified state, if any good kept value is not finite: such a row is
@@ -303,6 +313,15 @@ mod tests {
       kept.row(&[1.0, f32::NAN, 1.0, f32::NAN], &mut out),
       "EOG is not kept, Oz is bad"
     );
+
+    // Validity alone agrees with reading the row.
+    for input in [
+      [f32::NAN, 0.0, 1.0, 1.0],
+      [1.0, f32::NAN, 1.0, f32::NAN],
+      [1.0, 2.0, f32::INFINITY, 0.0],
+    ] {
+      assert_eq!(kept.valid(&input), kept.row(&input, &mut out), "{input:?}");
+    }
 
     Ok(())
   }

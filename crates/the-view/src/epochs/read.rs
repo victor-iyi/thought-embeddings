@@ -2,7 +2,7 @@
 //! a segment's samples as a slice of the mapped part, and a feature's value for each epoch.
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 use the_ir::layout::event;
@@ -74,7 +74,7 @@ pub struct RecordingEpochs<'a> {
   /// What building them saw.
   report: &'a EpochReport,
   /// Where this recording's per-epoch word counts are kept once computed.
-  words: &'a Mutex<Option<Arc<[u32]>>>,
+  words: &'a OnceLock<Arc<[u32]>>,
 }
 
 impl<'a> RecordingEpochs<'a> {
@@ -266,7 +266,8 @@ impl<'a> RecordingEpochs<'a> {
   ///
   /// A sentence, word or fixation epoch carries its sentence's count. It is 0 for an epoch with no sentence above
   /// it (a trial). The counts come from one pass over the recording's events, made the first time and kept with the
-  /// epochs' tables; the pass is skipped when no epoch has a sentence.
+  /// epochs' tables; the pass is skipped when no epoch has a sentence. No lock is held during the pass, so it may be
+  /// called from inside parallel work: two threads asking at once may both count, and the first result is kept.
   ///
   /// # Errors
   ///
@@ -291,10 +292,10 @@ impl<'a> RecordingEpochs<'a> {
   /// # }
   /// ```
   pub fn word_counts(&self) -> Result<Arc<[u32]>, ViewError> {
-    // Held while computed: the pass runs once, and a thread asking meanwhile waits for its result.
-    let mut slot = self.words.lock().unwrap_or_else(PoisonError::into_inner);
-
-    if let Some(counts) = slot.as_ref() {
+    // No lock is held across the pass below: it runs on the pool, where a thread waiting on a lock could take a
+    // caller's task that asks for these counts and wait on itself. Two threads may both count; the first result set
+    // is the one kept.
+    if let Some(counts) = self.words.get() {
       return Ok(Arc::clone(counts));
     }
 
@@ -344,9 +345,7 @@ impl<'a> RecordingEpochs<'a> {
         .into()
     };
 
-    *slot = Some(Arc::clone(&counts));
-
-    Ok(counts)
+    Ok(Arc::clone(self.words.get_or_init(|| counts)))
   }
 
   /// The number of words of epoch `epoch`'s sentence; 0 for an epoch that does not exist or has no sentence above it.

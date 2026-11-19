@@ -1,7 +1,8 @@
 //! Band power: for every epoch of a [`Frame`](crate::Frame), each channel's mean envelope in each frequency band.
 //!
-//! Each span is band-passed whole, in the frequency domain (zero-phase, raised-cosine edges), turned into its analytic
-//! signal (Hilbert) and its envelope averaged over each epoch's rows. Envelopes are never stored: only the per-epoch
+//! Each run of valid rows is band-passed in the frequency domain (zero-phase, raised-cosine edges), whole or, when
+//! longer than a block, in blocks that overlap by the filter's tail; turned into its analytic signal (Hilbert); and its
+//! envelope averaged over each epoch's rows. Envelopes are never stored: only the per-epoch
 //! values are, one artifact per (frame without its fold, [`Bands`]).
 //!
 //! | File | Shape, dtype | What |
@@ -10,6 +11,7 @@
 //! | [`BAND_ROWS`] | `(epochs,)` u32 | each epoch's row of the epochs table: the frame's epochs, rising |
 //! | [`BAND_REPORT`] | JSON | the [`BandReport`]: bands, channels, rate, and epochs left NaN |
 
+mod blocks;
 mod build;
 mod kernel;
 
@@ -36,7 +38,7 @@ pub const BAND_REPORT: &str = "bands.json";
 // Closures hash no source code, so a change to what band power computes for the same frame and bands must bump this;
 // the kernel's tests and the NumPy comparison pin it.
 /// The band power producer's version.
-pub const BAND_POWER_VERSION: u32 = 1;
+pub const BAND_POWER_VERSION: u32 = 2;
 
 /// One frequency band, in Hz.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -15,7 +15,6 @@ mod spec;
 #[cfg(test)]
 mod tests;
 mod units;
-mod units_build;
 
 pub use members::{Members, Splits};
 pub use near::{MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS, NEAR_DUPLICATE};

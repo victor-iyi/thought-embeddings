@@ -29,6 +29,10 @@ pub(crate) struct Folded {
   units: Vec<u32>,
   /// Each epoch row's stimulus, as a row of the split's stimuli, or [`UNSET`].
   stimuli: Vec<u32>,
+  /// The split's stimuli: each one's content id, by row.
+  stimulus_ids: Vec<u64>,
+  /// Each epoch row's task, as a row of the split's task names, or [`UNSET`].
+  tasks: Vec<u32>,
 }
 
 impl Folded {
@@ -58,6 +62,16 @@ impl Folded {
   /// Epoch `row`'s stimulus, or [`UNSET`].
   pub(crate) fn stimulus(&self, row: u32) -> u32 {
     self.stimuli.get(row as usize).copied().unwrap_or(UNSET)
+  }
+
+  /// The content id of epoch `row`'s stimulus: its unit's text as the split read it; `None` without one.
+  pub(crate) fn stimulus_id(&self, row: u32) -> Option<u64> {
+    self.stimulus_ids.get(self.stimulus(row) as usize).copied()
+  }
+
+  /// Epoch `row`'s task, or [`UNSET`].
+  pub(crate) fn task(&self, row: u32) -> u32 {
+    self.tasks.get(row as usize).copied().unwrap_or(UNSET)
   }
 }
 
@@ -126,16 +140,17 @@ impl Frame {
       }
     }
 
-    let placed: Vec<(u8, u32, u32)> = (0..self.lengths.len())
+    let placed: Vec<(u8, u32, u32, u32)> = (0..self.lengths.len())
       .into_par_iter()
       .map(|row| {
         let unit = (self.source_of[row] != UNSET).then(|| masks.owner(row)).flatten();
 
-        unit.map_or((NO_ROLE, UNSET, UNSET), |unit| {
+        unit.map_or((NO_ROLE, UNSET, UNSET, UNSET), |unit| {
           (
             unit_role[unit],
             u32::try_from(unit).unwrap_or(UNSET),
             columns[unit][unit_column::STIMULUS],
+            columns[unit][unit_column::TASK],
           )
         })
       })
@@ -159,6 +174,8 @@ impl Frame {
       role_of,
       units: placed.iter().map(|p| p.1).collect(),
       stimuli: placed.iter().map(|p| p.2).collect(),
+      stimulus_ids: splits.stimuli().to_vec(),
+      tasks: placed.iter().map(|p| p.3).collect(),
     });
 
     self.id = self.identity();

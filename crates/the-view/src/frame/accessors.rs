@@ -148,6 +148,16 @@ impl Frame {
       .filter(|&stimulus| stimulus != UNSET)
   }
 
+  /// The text of epoch `row`'s unit: the content id of the unit event's own text (a sentence's, or a trial's
+  /// label), as the split read it; `None` outside a fold or for an epoch whose unit has no text.
+  ///
+  /// Unlike [`text`](Self::text), this does not depend on what an anchor's group event carries: a fixation's group
+  /// is its word, and a word's text need not be its sentence's.
+  #[must_use]
+  pub fn unit_text(&self, row: u32) -> Option<u64> {
+    self.fold.as_ref()?.stimulus_id(row)
+  }
+
   /// Epoch `row`'s text: the content id of its group event's text (the anchors' parent, or the anchor), which
   /// [`Dataset::texts`](the_ir::Dataset::texts) turns into words; `None` when it has none.
   #[must_use]

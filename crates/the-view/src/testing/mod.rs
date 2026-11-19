@@ -3,10 +3,11 @@
 //!
 //! - [`trials`]: cued trials with class labels, one continuous 64-channel EEG stream at 1 kHz, no gaze, three subjects
 //!   sharing the labels (the shape of an imagined-speech dataset). [`trial_cohort`] is the same with five subjects,
-//!   enough for a split.
+//!   enough for a split, and [`long_trials`] one subject's trials over a span long enough to be cut into blocks.
 //! - [`reading`]: sentences of words, each word fixated zero to three times, segmented EEG (8 channels) and gaze at
 //!   500 Hz, a per-word feature, two subjects reading the same sentences, and one fixation whose EEG lies in the
-//!   previous sentence's buffer.
+//!   previous sentence's buffer. [`reading_cohort`] is the same with four subjects, enough for a fold, and one
+//!   regression: a word read after the word that follows it, its event written in reading order.
 //! - [`readers`]: six subjects in two tasks with shared and near-duplicate stimuli, one aggregate recording and a
 //!   sentence without text: what splits are tested on. Its variants each change one thing: [`partial_readers`],
 //!   [`shifted_readers`], [`odd_readers`] and [`sparse_readers`].
@@ -18,6 +19,12 @@
 //!   caller's to choose. Every count in it follows from the size, so a benchmark or a test of scale needs no dataset
 //!   of its own.
 //!
+//! - [`cap_reading`], [`cap_readers`] and [`cap_trial_cohort`]: the positioned twins of [`reading`], [`readers`] and
+//!   [`trial_cohort`], the same recordings sample for sample, with every EEG channel on a golden-angle spiral over the
+//!   upper half of a 9 cm sphere (a template, in head coordinates). The plain fixtures have no positions.
+//! - [`bad_channel`]: [`cap_reading`] with one EEG channel marked bad in its second recording.
+//! - [`cap_reading_cohort`]: the positioned twin of [`reading_cohort`].
+//!
 //! [`tempdir`] gives a scratch folder under the workspace's `res/tmp` to build them in.
 //!
 //! Every sample is a distinct function of (recording, row, channel), exact in f32, so a view that reads the wrong
@@ -27,7 +34,8 @@ mod build;
 mod fixtures;
 
 pub use fixtures::{
-  CohortSize, blocks, cohort, dropouts, odd_readers, partial_readers, readers, reading, shifted_readers,
+  CohortSize, LONG_GAP, LONG_ROWS, bad_channel, blocks, cap_readers, cap_reading, cap_reading_cohort, cap_trial_cohort,
+  cohort, dropouts, long_trials, odd_readers, partial_readers, readers, reading, reading_cohort, shifted_readers,
   sparse_readers, trial_cohort, trials,
 };
 

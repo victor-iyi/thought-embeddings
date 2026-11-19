@@ -429,6 +429,51 @@ fn resampling_maps_each_epoch_to_the_output_rows_its_instants_cover_and_is_built
 }
 
 #[test]
+fn every_onset_epoch_of_a_resampled_frame_has_one_length() -> TestResult {
+  let fixtures = shared(SHARED)?;
+
+  // Windows of 101 input rows whose starts fall at different phases of the ratio: trials at 1 kHz to 312.5 Hz (5 in
+  // 16), fixations at 500 Hz to 250 Hz (1 in 2).
+  for (id, anchor, (start_ns, end_ns), rate) in [
+    ("trials", EventKind::Trial, (-1_000_000, 100_000_000), 312.5),
+    ("reading", EventKind::Fixation, (-100_000_000, 102_000_000), 250.0),
+  ] {
+    let view = View::open(&fixtures.1, id)?;
+    let epochs = view.epochs(&Epoch::new(anchor, "eeg").onset(start_ns, end_ns))?;
+
+    let native = view.frame(&epochs, &Signal::default())?;
+    let frame = view.frame(&epochs, &Signal::default().rate(rate))?;
+
+    let lengths = |frame: &Frame| -> std::collections::BTreeSet<Option<usize>> {
+      frame.all().iter().map(|&row| frame.length(row)).collect()
+    };
+
+    assert_eq!(
+      lengths(&native),
+      [Some(101)].into(),
+      "{id}: one length at the native rate"
+    );
+    assert_eq!(
+      lengths(&frame).len(),
+      1,
+      "{id}: one length at {rate} Hz: {:?}",
+      lengths(&frame)
+    );
+    assert!(frame.all().len() > 2, "{id}: several epochs");
+
+    let mut batch = Batch::default();
+    frame.pack(frame.all(), None, &mut batch)?;
+
+    assert!(
+      batch.valid().iter().all(|&v| v == 1),
+      "{id}: every epoch reads its rows"
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
 fn a_gaze_frame_keeps_every_channel_of_its_stream() -> TestResult {
   let fixtures = shared(SHARED)?;
   let view = View::open(&fixtures.1, "reading")?;

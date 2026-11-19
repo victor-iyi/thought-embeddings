@@ -82,11 +82,14 @@ impl Resampled {
   }
 
   /// The output rows of input rows `[offset, offset + rows)` of span `span`, counted from the span's start, as the
-  /// first output row and the count.
+  /// first output row and the count; `None` if they pass the span's output.
+  ///
+  /// The count follows from `rows` alone, never from where the stretch starts, so stretches of one length (the
+  /// windows of an onset spec) have one length after resampling too.
   pub(crate) fn map(&self, span: usize, offset: u64, rows: u64) -> Option<(usize, usize)> {
     let row = self.spans.rows().get(span)?;
-    let (first, end) = (self.ratio.at(offset), self.ratio.at(offset + rows));
-    let count = end - first;
+    let (first, count) = (self.ratio.at(offset), self.ratio.at(rows));
+    let end = first.checked_add(count)?;
 
     // The mapped stretch lies inside the span's output, which the check at open proved lies in the samples.
     (end <= row[resampled_span::ROWS].cast_unsigned()).then(|| {

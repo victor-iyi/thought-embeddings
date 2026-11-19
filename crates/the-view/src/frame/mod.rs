@@ -8,8 +8,11 @@ mod accessors;
 mod build;
 mod fold;
 mod open;
+mod positions;
 mod read;
+mod reads;
 mod source;
+mod units;
 
 use std::sync::Arc;
 
@@ -19,14 +22,17 @@ use crate::epochs::Epochs;
 use crate::signal::Signal;
 
 pub(crate) use fold::Folded;
+pub use positions::Positions;
+pub use reads::Read;
 pub(crate) use source::Source;
+pub use units::UnitMembers;
 
 /// Marks an absent subject, unit, stimulus or recording in a frame's and a batch's per-epoch values.
 pub const UNSET: u32 = u32::MAX;
 
 // A frame stores nothing, but its id keys every fit made in it: a change to what a frame derives must bump this.
 /// The frame derivation's version.
-pub const FRAME_VERSION: u32 = 1;
+pub const FRAME_VERSION: u32 = 2;
 
 /// A view's epochs read one way, optionally inside one fold of a split: what fits are made in and batches packed from.
 ///

@@ -4,7 +4,7 @@
 use the_ir::{ChannelKind, Event, EventKind, IrError, Level, Paradigm, RecordingId, SignalForm, StreamKind, Unit};
 use the_store::{Key, Store};
 
-use crate::testing::build::{card, id, montage, publish, samples};
+use crate::testing::build::{Cap, card, id, publish, samples};
 use crate::testing::{STIMULI, TWINS};
 
 /// Builds and pins dataset `id`: six subjects in two tasks with shared and near-duplicate stimuli.
@@ -19,6 +19,23 @@ use crate::testing::{STIMULI, TWINS};
 /// [`IrError`] if anything cannot be written or published.
 pub fn readers(store: &Store, id: &str) -> Result<Key, IrError> {
   readers_shaped(store, id, Shape::default())
+}
+
+/// [`readers`] with every EEG channel placed (a template on a golden-angle spiral over a 9 cm half sphere): the same
+/// recordings, sample for sample, with channel positions.
+///
+/// # Errors
+///
+/// [`IrError`] if anything cannot be written or published.
+pub fn cap_readers(store: &Store, id: &str) -> Result<Key, IrError> {
+  readers_shaped(
+    store,
+    id,
+    Shape {
+      cap: Cap::Spiral,
+      ..Shape::default()
+    },
+  )
 }
 
 /// [`readers`] without S6's `listen` recording: a subject that never did one task.
@@ -101,6 +118,8 @@ struct Shape {
   odd: bool,
   /// Whether [`sparse_readers`]' subject is added.
   sparse: bool,
+  /// Whether the channels have positions.
+  cap: Cap,
 }
 
 /// [`readers`] with what `shape` leaves out, moves or adds; the default shape is [`readers`] itself.
@@ -143,7 +162,7 @@ fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError>
         StreamKind::Neural,
         250.0,
         "synthetic",
-        montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
+        shape.cap.montage("E", CHANNELS, ChannelKind::Eeg, Unit::Microvolt),
       )?;
 
       let (task, subject) = &tasks[ordinal];

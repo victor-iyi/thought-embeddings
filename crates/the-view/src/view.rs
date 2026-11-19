@@ -147,6 +147,23 @@ impl View {
     Ok(Self::new(store, key, dataset))
   }
 
+  /// The dataset whose index artifact is `key`, read from `store` or its tier, every recording selected: what a
+  /// worker opens a plan's dataset with on a machine that never built it, since only a local pin names a dataset.
+  ///
+  /// # Errors
+  ///
+  /// [`ViewError::NotBuilt`] naming the key when neither the store nor its tier holds it, and [`ViewError::Ir`] if
+  /// the index does not read.
+  pub fn of_index(store: &Store, key: Key) -> Result<Self, ViewError> {
+    let artifact = store
+      .get(&key)
+      .map_err(IrError::from)?
+      .ok_or_else(|| ViewError::NotBuilt(format!("with index {key}")))?;
+    let dataset = Dataset::open(&artifact.dir)?;
+
+    Ok(Self::new(store, key, dataset))
+  }
+
   /// A view of `dataset`, the index artifact `key` in `store`, every recording selected.
   ///
   /// [`View::open`] does the same for a dataset pinned under its id.

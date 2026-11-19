@@ -10,12 +10,12 @@ use the_ir::layout::{NO_TEXT, event, event_text};
 use the_ir::{ContentId, EventKind, IrError, Recording, TextTable};
 use the_store::{Cancel, FileEntry, NpyWriter};
 
-use super::near::{canonical_normalized, near_graph};
-use super::unit_column::NONE;
-use super::units::Names;
-use super::{CLASSES, NAMES, NEAR, NEAR_OFFSETS, STIMULI, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row};
+use super::Names;
 use crate::error::ViewError;
 use crate::json::write_json;
+use crate::splits::near::{canonical_normalized, near_graph};
+use crate::splits::unit_column::NONE;
+use crate::splits::{CLASSES, NAMES, NEAR, NEAR_OFFSETS, STIMULI, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row};
 use crate::table::code;
 
 /// One unit while the units are gathered: its row, subject, task, content id and whether it has neural samples.

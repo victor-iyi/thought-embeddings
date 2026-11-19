@@ -481,16 +481,58 @@ fn parameters(total: &Partial, transform: Transform, width: usize) -> (Vec<f64>,
         }
       }
 
-      let trace: f64 = (0..width).map(|i| mean[i * width + i]).sum::<f64>() / width.max(1) as f64;
+      // A channel no epoch saw has a zero row and column: it stays zero, so the inverse root gives it no weight, and
+      // stays out of the mean eigenvalue, which it would pull down.
+      let seen: Vec<bool> = (0..width).map(|i| total.count[i * width + i] > 0).collect();
+      let channels = seen.iter().filter(|&&seen| seen).count().max(1) as f64;
+      let trace = (0..width)
+        .filter(|&i| seen[i])
+        .map(|i| mean[i * width + i])
+        .sum::<f64>()
+        / channels;
 
       for i in 0..width {
         for j in 0..width {
-          let target = if i == j { trace } else { 0.0 };
+          let target = if i == j && seen[i] { trace } else { 0.0 };
           mean[i * width + j] = (1.0 - shrinkage) * mean[i * width + j] + shrinkage * target;
         }
       }
 
       (vec![0.0; width], inverse_sqrt(&mean, width))
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn shrinkage_pulls_toward_the_mean_eigenvalue_of_the_channels_with_data_and_leaves_the_others_zero() {
+    // Two channels with variances 1 and 3 and no covariance, and a third no epoch had data on.
+    let width = 3;
+    let mut total = Partial::empty(Transform::Euclidean { shrinkage: 0.5 }, width);
+
+    total.second[0] = 1.0;
+    total.second[4] = 3.0;
+    total.count[0] = 1;
+    total.count[4] = 1;
+    total.count[1] = 1;
+    total.count[3] = 1;
+
+    let (_, root) = parameters(&total, Transform::Euclidean { shrinkage: 0.5 }, width);
+
+    // Shrunk halfway toward 2, the mean of 1 and 3 (not toward 4 / 3, the mean over all three channels): 1.5 and 2.5.
+    let expected = [1.0 / 1.5_f64.sqrt(), 1.0 / 2.5_f64.sqrt()];
+
+    assert!((root[0] - expected[0]).abs() < 1e-12, "{root:?}");
+    assert!((root[4] - expected[1]).abs() < 1e-12, "{root:?}");
+    assert!(
+      root[2 * width..]
+        .iter()
+        .chain([&root[2], &root[5]])
+        .all(|&value| value == 0.0),
+      "the channel without data gets no weight: {root:?}"
+    );
   }
 }

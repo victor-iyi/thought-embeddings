@@ -41,7 +41,7 @@ pub const FIT_REPORT: &str = "fit.json";
 // Closures hash no source code, so a change to what a fit computes for the same frame and spec must bump this; the
 // tests pin each transform against an f64 reference.
 /// The fit producer's version.
-pub const FIT_VERSION: u32 = 2;
+pub const FIT_VERSION: u32 = 3;
 
 /// What a fit computes from the samples it sees.
 ///
@@ -62,9 +62,11 @@ pub enum Transform {
   ZScore,
   /// Euclidean alignment: each row multiplied by `R^(-1/2)`, `R` the mean over epochs of each epoch's covariance
   /// (its rows' outer products over their count), first shrunk toward its mean eigenvalue by `shrinkage` (0 to 1).
-  /// A group's aligned epochs then have identity mean covariance.
+  /// A group's aligned epochs then have identity mean covariance. A channel no epoch of the group has data on keeps a
+  /// zero row and column: it enters neither the mean eigenvalue nor the shrinkage, and reads zero once aligned.
   Euclidean {
-    /// How far `R` is pulled toward `trace(R) / channels` times the identity, from 0 (not at all) to 1.
+    /// How far `R` is pulled toward `trace(R) / channels` times the identity on the channels with data, from 0 (not
+    /// at all) to 1.
     shrinkage: f64,
   },
 }
