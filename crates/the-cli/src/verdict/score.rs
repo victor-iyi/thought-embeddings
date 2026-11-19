@@ -78,12 +78,15 @@ struct Document {
 /// # Errors
 ///
 /// An error naming the subjects when `--holdout` names none of them.
-fn scopes(readings: &Readings, args: &Args) -> Result<Vec<(String, Vec<usize>)>> {
-  let subject_rows = |subject: usize| -> Result<(String, Vec<usize>)> {
+///
+/// Note:
+///     The pooled set has no name (`None`), so a subject that is itself called `all` is still a held-out subject.
+fn scopes(readings: &Readings, args: &Args) -> Result<Vec<(Option<String>, Vec<usize>)>> {
+  let subject_rows = |subject: usize| -> Result<(Option<String>, Vec<usize>)> {
     let name = readings.subjects()[subject].clone();
     let row = u32::try_from(subject)?;
 
-    Ok((name, readings.rows_of(row)))
+    Ok((Some(name), readings.rows_of(row)))
   };
 
   if args.loso {
@@ -105,7 +108,7 @@ fn scopes(readings: &Readings, args: &Args) -> Result<Vec<(String, Vec<usize>)>>
 
       Ok(vec![subject_rows(subject)?])
     }
-    None => Ok(vec![("all".to_owned(), readings.all_rows())]),
+    None => Ok(vec![(None, readings.all_rows())]),
   }
 }
 
@@ -201,7 +204,7 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
   // One query set at a time: the ranking, each floor and each bootstrap already run on all cores, and a finished
   // scorecard is in the store, so a rerun of a stopped sweep does only the folds that are left.
   for (name, queries) in scopes {
-    let held_out = (name != "all").then_some(name.as_str());
+    let held_out = name.as_deref();
     let context = ScoringContext {
       model: model_fit(&readings, args, held_out)?,
       ..context.clone()
@@ -226,13 +229,13 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
     )?;
 
     if !json {
-      println!("queries: {name}");
+      println!("queries: {}", name.as_deref().unwrap_or("all"));
       println!("{}", cached.card);
       println!("{}", print::scorecard_line(&cached));
     }
 
     scored.push(Scored {
-      queries: name,
+      queries: name.unwrap_or_else(|| "all".to_owned()),
       scorecard: cached.card,
     });
   }
@@ -259,3 +262,6 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
 
   Ok(ExitCode::SUCCESS)
 }
+
+#[cfg(test)]
+mod tests;

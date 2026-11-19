@@ -7,10 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
-# Exposes `testing`: a scratch workspace for tests that run code from inside one. No producer crate depends on the
-# facade, so the feature's `tempfile` enters no artifact's key.
+# `testing` exposes a scratch workspace for tests that run code from inside one, and the demo workspace, which builds
+# a synthetic dataset with the view crate's `testing` feature; it turns on the text crate's too, so its tiny text
+# encoder is built and linted wherever the facade's tests are. No producer crate depends on the facade, so the
+# feature's `tempfile` enters no artifact's key. The GPU backends are forwarded down to `the-compute`.
 [features]
-testing = ["dep:tempfile"]
+testing = ["dep:tempfile", "the-view/testing", "the-text/testing"]
+metal = ["the-train/metal", "the-text/metal"]
+cuda = ["the-train/cuda", "the-text/cuda"]
+rocm = ["the-train/rocm", "the-text/rocm"]
+vulkan = ["the-train/vulkan", "the-text/vulkan"]
 
 [dependencies]
 the-store.workspace = true
@@ -19,11 +25,17 @@ the-adapter.workspace = true
 the-ingest.workspace = true
 the-data.workspace = true
 the-view.workspace = true
-the-kernels.workspace = true
-the-nn.workspace = true
-the-train.workspace = true
-the-telepath.workspace = true
 the-verdict.workspace = true
+the-compute.workspace = true
+the-kernels.workspace = true
+the-formats.workspace = true
+the-hub.workspace = true
+the-nn.workspace = true
+the-text.workspace = true
+the-runs.workspace = true
+the-train.workspace = true
+the-dash.workspace = true
+the-telepath.workspace = true
 the-lens.workspace = true
 dotenvy.workspace = true
 tempfile = { workspace = true, optional = true }

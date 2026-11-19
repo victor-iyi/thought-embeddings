@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use the::ir::{Capability, Requirement};
 use toml::{Table, Value};
 
-use crate::{TestResult, catalogue, registry, strings, tables, text};
+use crate::{TestResult, catalogue, registry, strings, tables, text, workspace};
 
 /// Basis fields a retrieval number must carry, or name in `unrecorded` when its source does not print them.
 const RETRIEVAL_BASIS: [&str; 4] = ["gallery_size", "queries", "positives", "chance"];
@@ -62,7 +62,7 @@ fn number(table: &Table, key: &str) -> Option<f64> {
 #[test]
 fn names_are_unique_and_honour_someone() -> TestResult {
   let catalogue = catalogue()?;
-  assert_eq!(catalogue["schema"].as_integer(), Some(2));
+  assert_eq!(catalogue["schema"].as_integer(), Some(3));
 
   let experiments = experiments(&catalogue);
 
@@ -375,6 +375,90 @@ fn every_scheduled_experiment_fits_its_datasets_and_protocols() -> TestResult {
         );
       }
     }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn recipes_arms_and_extensions_name_things_that_exist() -> TestResult {
+  let catalogue = catalogue()?;
+  let experiments = experiments(&catalogue);
+  let folder = workspace().join("experiments");
+
+  let names: HashSet<&str> = experiments.iter().filter_map(|e| text(e, "name")).collect();
+
+  for experiment in &experiments {
+    let name = text(experiment, "name").ok_or("every experiment has a name")?;
+
+    if let Some(recipe) = experiment.get("recipe") {
+      let path = recipe.as_str().ok_or_else(|| format!("{name}: `recipe` is a path"))?;
+
+      assert!(
+        folder.join(path).is_file(),
+        "{name}: recipe {path} is not a file under experiments/"
+      );
+
+      assert!(
+        experiment
+          .get("seeds")
+          .and_then(Value::as_array)
+          .is_some_and(|seeds| !seeds.is_empty() && seeds.iter().all(Value::is_integer)),
+        "{name}: a recipe runs on at least one integer seed"
+      );
+    }
+
+    let scheduled = strings(experiment, "datasets");
+
+    if let Some(tasks) = experiment.get("tasks") {
+      let tasks = tasks
+        .as_table()
+        .ok_or_else(|| format!("{name}: `tasks` maps datasets to tasks"))?;
+
+      for dataset in tasks.keys() {
+        assert!(
+          scheduled.contains(&dataset.as_str()),
+          "{name}: tasks are given for {dataset}, which the experiment is not scheduled on"
+        );
+      }
+    }
+
+    let mut arms = HashSet::new();
+
+    for arm in tables(experiment, "arm") {
+      let arm = text(arm, "name").ok_or_else(|| format!("{name}: every arm has a name"))?;
+
+      assert!(arms.insert(arm), "{name}: arm {arm} is listed twice");
+    }
+
+    if let Some(base) = experiment.get("extends") {
+      let base = base
+        .as_str()
+        .ok_or_else(|| format!("{name}: `extends` names an experiment"))?;
+
+      assert!(
+        base != name && names.contains(base),
+        "{name}: extends {base}, which is not another experiment of the catalogue"
+      );
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn an_experiment_is_unmeasured_exactly_when_it_has_no_evidence() -> TestResult {
+  let catalogue = catalogue()?;
+
+  for experiment in experiments(&catalogue) {
+    let name = text(experiment, "name").unwrap_or("?");
+    let unmeasured = text(experiment, "status") == Some("unmeasured");
+
+    assert_eq!(
+      unmeasured,
+      evidence(experiment).is_empty(),
+      "{name}: `status = \"unmeasured\"` holds exactly when the experiment has no evidence record"
+    );
   }
 
   Ok(())

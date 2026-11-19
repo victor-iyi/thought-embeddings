@@ -1,4 +1,5 @@
-//! The crate status tables in `README.md` and `docs/README.md` say exactly what `the::CRATES` says.
+//! The crate status tables in `README.md` and `docs/README.md` say exactly what `the::CRATES` says, and the two tables
+//! of `docs/training/parts.md` say what `the::train::parts::PARTS` and `RESERVED` say.
 //!
 //! Each table sits between two HTML comment markers, one row per crate in `the::CRATES` order:
 //! `` | `name` | phase | yes/no | summary | ``, its columns padded to line up or not.
@@ -40,12 +41,23 @@ fn table_rows(text: &str) -> Result<Vec<String>, Box<dyn Error>> {
   Ok(lines[2..].iter().map(|line| normalized(line)).collect())
 }
 
+/// The cells of the table row `row`, each trimmed.
+///
+/// A `\|` inside a cell is a pipe the author escaped, so it stays in the cell as a plain `|`.
+fn cells(row: &str) -> Vec<String> {
+  row
+    .replace("\\|", "\u{1}")
+    .trim()
+    .trim_matches('|')
+    .split('|')
+    .map(|cell| cell.trim().replace('\u{1}', "|"))
+    .collect()
+}
+
 /// The table row `row` with each cell trimmed and one space either side of every `|`, so column padding is not
 /// compared.
 fn normalized(row: &str) -> String {
-  let cells: Vec<&str> = row.trim().trim_matches('|').split('|').map(str::trim).collect();
-
-  format!("| {} |", cells.join(" | "))
+  format!("| {} |", cells(row).join(" | "))
 }
 
 /// The READMEs that carry the table, relative to the workspace root.
@@ -86,4 +98,88 @@ fn column_padding_is_not_compared() {
   );
 
   assert_eq!(normalized("| `the-ir` | 1 | yes | IR |"), "| `the-ir` | 1 | yes | IR |");
+}
+
+/// The body rows of the first table that follows the heading `heading` in `text`, each cut into its [`cells`].
+fn cells_under(text: &str, heading: &str) -> Vec<Vec<String>> {
+  let Some((_, after)) = text.split_once(heading) else {
+    return Vec::new();
+  };
+
+  let rows = after
+    .lines()
+    .skip_while(|line| !line.starts_with('|'))
+    .take_while(|line| line.starts_with('|'))
+    .skip(2);
+
+  rows.map(cells).collect()
+}
+
+/// What the parts page writes in its needs column for a part that needs `requires` (its escaped pipes read back as `|`).
+fn needs_cell(requires: &[&str]) -> String {
+  if requires.is_empty() {
+    return "nothing".to_owned();
+  }
+
+  requires
+    .iter()
+    .map(|need| format!("`{need}`"))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+#[test]
+fn the_parts_page_lists_exactly_the_built_and_the_reserved_parts() -> Result<(), Box<dyn Error>> {
+  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+  let page = std::fs::read_to_string(root.join("docs/training/parts.md"))?;
+
+  let built = cells_under(&page, "## The parts built today");
+  let reserved = cells_under(&page, "## Reserved parts");
+
+  let expected_built: Vec<Vec<String>> = the::train::parts::PARTS
+    .iter()
+    .map(|part| {
+      vec![
+        format!("`{}`", part.slot),
+        format!("`{}`", part.kind),
+        part.version.to_string(),
+        needs_cell(part.requires),
+        part.summary.to_owned(),
+      ]
+    })
+    .collect();
+
+  let expected_reserved: Vec<Vec<String>> = the::train::parts::RESERVED
+    .iter()
+    .map(|part| {
+      vec![
+        format!("`{}`", part.slot),
+        format!("`{}`", part.kind),
+        part.phase.to_owned(),
+      ]
+    })
+    .collect();
+
+  // Each table is compared whole and in code order, so a missing, extra or reworded row fails.
+  assert_eq!(
+    built, expected_built,
+    "docs/training/parts.md: the built parts drifted from the::train::parts::PARTS"
+  );
+
+  assert_eq!(
+    reserved, expected_reserved,
+    "docs/training/parts.md: the reserved parts drifted from the::train::parts::RESERVED"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_table_cell_keeps_an_escaped_pipe() {
+  let text = "## T\n\n| a | b |\n| - | - |\n| `x\\|y` | 2 |\n\nafter\n";
+
+  assert_eq!(
+    cells_under(text, "## T"),
+    vec![vec!["`x|y`".to_owned(), "2".to_owned()]]
+  );
 }

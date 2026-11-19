@@ -16,36 +16,63 @@
 //! | [`view`](mod@view) | the views over THE-IR: epochs under every policy, the NaN scan, masks, splits; built and hit |
 //! | [`verdict`](mod@verdict) | scoring and floors at ZuCo scale: the blocked cosine against a plain loop, the tie kernel, the bootstrap, a floor from the store |
 //! | [`corpus`](mod@corpus) | a real dataset built from its source folder, in a child process; only with `--corpus <id>` |
+//! | [`compute`](mod@compute) | what a device can do and what warm-up costs |
+//! | [`nn`](mod@nn) | the models, a stage at a time, and their cost |
+//! | [`feed`](mod@feed) | whether the device ever waits for a batch |
+//! | [`train`](mod@train) | a training step composed of parts against one written directly, GradCache, slots, resume |
+//! | [`weights`](mod@weights) | the cost of every weight format, written and read |
+//! | [`runs`](mod@runs) | the journal, segments, the reader and retention |
+//! | [`text`](mod@text) | tokenising, the BERT forward pass on a tiny fixture, and building targets |
 
+pub mod compute;
 pub mod corpus;
 #[cfg(feature = "fixtures")]
 pub mod data;
 #[cfg(feature = "fixtures")]
+pub mod feed;
+#[cfg(feature = "fixtures")]
 pub mod formats;
 pub mod ingest;
 pub mod ir;
+pub mod nn;
+#[cfg(feature = "fixtures")]
+pub mod runs;
 mod script;
 mod signal;
 pub mod store;
 mod synthetic;
+pub mod text;
+#[cfg(feature = "fixtures")]
+pub mod train;
 pub mod verdict;
 pub mod view;
+pub mod weights;
 
+pub use self::compute::compute;
 pub use self::corpus::corpus;
 #[cfg(feature = "fixtures")]
 pub use self::data::data;
 #[cfg(feature = "fixtures")]
+pub use self::feed::feed;
+#[cfg(feature = "fixtures")]
 pub use self::formats::formats;
 pub use self::ingest::ingest;
 pub use self::ir::ir;
+pub use self::nn::nn;
+#[cfg(feature = "fixtures")]
+pub use self::runs::runs;
 pub use self::store::store;
+pub use self::text::text;
+#[cfg(feature = "fixtures")]
+pub use self::train::train;
 pub use self::verdict::verdict;
 pub use self::view::view;
+pub use self::weights::weights;
 use crate::error::BenchError;
 use crate::run::SuiteFn;
 
-/// The suites that need the `fixtures` feature: they read files written by `the-adapter`'s test writers.
-pub const FIXTURES: &[&str] = &["formats", "data"];
+/// The suites that need the `fixtures` feature: they use test writers or test helpers.
+pub const FIXTURES: &[&str] = &["formats", "data", "feed", "train", "runs"];
 
 /// Every suite of this build, by name. Without the `fixtures` feature the suites of [`FIXTURES`] are left out.
 pub const ALL: &[(&str, SuiteFn)] = &[
@@ -59,6 +86,16 @@ pub const ALL: &[(&str, SuiteFn)] = &[
   ("view", view),
   ("verdict", verdict),
   ("corpus", corpus),
+  ("compute", compute),
+  ("nn", nn),
+  #[cfg(feature = "fixtures")]
+  ("feed", feed),
+  #[cfg(feature = "fixtures")]
+  ("train", train),
+  ("weights", weights),
+  #[cfg(feature = "fixtures")]
+  ("runs", runs),
+  ("text", text),
 ];
 
 // A filtered-out benchmark never runs its closure, so an input made inside the closure costs nothing then. An input
@@ -112,11 +149,13 @@ mod tests {
 
     assert_eq!(names.len(), ALL.len());
 
-    for name in ["store", "ir", "ingest", "view", "verdict", "corpus"] {
+    for name in [
+      "store", "ir", "ingest", "view", "verdict", "corpus", "compute", "nn", "weights", "text",
+    ] {
       assert!(names.contains(name), "{name}");
     }
 
-    // The two suites that read test-written files come and go with the feature that builds the writers.
+    // The suites that use test writers or helpers come and go with the feature that builds them.
     for name in FIXTURES {
       assert_eq!(names.contains(name), cfg!(feature = "fixtures"), "{name}");
     }
@@ -125,6 +164,11 @@ mod tests {
   // The smoke run of the bench targets covers this too; here it runs under `cargo test` with the workspace's tests.
   #[test]
   fn every_suite_runs_in_quick_mode_and_names_each_benchmark_once() -> TestResult {
+    // The suites that measure nothing here, and no other: the corpus suite without `--corpus`, and the suites that
+    // are registered before their benchmarks are written. A suite that gains a benchmark fails below until its name
+    // leaves this list.
+    const EMPTY: &[&str] = &["corpus"];
+
     let (_root, store) = crate::testing::store()?;
     let home = Home::in_store(store);
 
@@ -133,7 +177,11 @@ mod tests {
       let measured = &run.report.measurements;
 
       // Without `--corpus` the corpus suite measures nothing on purpose; its own tests cover that.
-      assert!(!measured.is_empty() || *name == "corpus", "{name}");
+      assert_eq!(
+        measured.is_empty(),
+        EMPTY.contains(name),
+        "{name}: a suite measures nothing exactly when `EMPTY` names it"
+      );
 
       assert!(
         measured.iter().all(|m| m.time.samples == 1 && m.iterations == 1),

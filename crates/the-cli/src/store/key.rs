@@ -80,9 +80,7 @@ fn only(prefix: &str, matching: &[Key]) -> Result<Key> {
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  /// What each test returns: its first error fails it.
-  type TestResult = Result<(), Box<dyn std::error::Error>>;
+  use crate::tests::TestResult;
 
   /// A key made of `digit` repeated, but for its last character.
   fn key(digit: char, last: char) -> Result<Key, Box<dyn std::error::Error>> {

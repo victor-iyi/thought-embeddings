@@ -26,7 +26,7 @@
 //! each block ranked on a rayon task. The two plain-loop rows score the same fold the obvious way, a dot product per
 //! candidate for each query, and check that they reach the same answer. Read the three together.
 
-mod data;
+pub(crate) mod data;
 mod floors;
 mod scoring;
 mod stats;

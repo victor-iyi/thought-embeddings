@@ -21,19 +21,11 @@
 //!
 //! # The suites
 //!
-//! | Suite | What it measures |
-//! |---|---|
-//! | `store` | the store: hashing, keys, publishing, verifying, the file writers and readers, upkeep |
-//! | `formats` | the source-format readers: MAT v5, MAT v7.3, HDF5 datasets, sample conversion |
-//! | `ir` | THE-IR: writing, opening and reading a recording, the dataset index, the text table |
-//! | `ingest` | the engine on a whole synthetic dataset: a first build, a rerun, a verify |
-//! | `data` | each dataset adapter on a synthetic file, a stage at a time: parse, lowering, digest |
-//! | `view` | the views: epochs under every policy, the NaN scan, masks, splits; each built, then found again |
-//! | `verdict` | scoring and floors at ZuCo scale: blocked cosine against a plain loop, the tie kernel, the bootstrap, a floor from the store |
-//! | `corpus` | a real dataset built from its source folder, in a child process; only with `--corpus <id>` |
+//! There is one suite per area of the system. [`suites`] lists every suite with what it measures, and the page of
+//! each suite lists its benchmarks and what each one's rate counts.
 //!
-//! Every input is synthetic and made by the suite itself, except in `corpus`. The page of each suite in [`suites`]
-//! lists its benchmarks and what each one's rate counts.
+//! Every input is synthetic and made by the suite itself, except in `corpus`: it builds a real dataset from its
+//! source folder, in a child process, and only with `--corpus <id>`.
 //!
 //! # From the `the` binary
 //!
@@ -41,9 +33,9 @@
 //! `the bench --suite store blake3`, `the bench --quick`, `the --json bench --no-save`. It is a full run unless
 //! `--quick` is given. Two things differ from the bench targets:
 //!
-//! - `formats` and `data` read files that test writers make. They sit behind this crate's `fixtures` feature, which
-//!   is on by default and which the binary leaves off, so a plain build of `the` holds no test writer
-//!   ([`suites::FIXTURES`]). `cargo run -p the-cli --features fixtures -- bench` has them.
+//! - The suites of [`suites::FIXTURES`] need test writers or test helpers. They sit behind this crate's `fixtures`
+//!   feature, which is on by default and which the binary leaves off, so a plain build of `the` holds no test code.
+//!   `cargo run -p the-cli --features fixtures -- bench` has them.
 //! - `corpus` runs its builds in children of its own bench target, so only `cargo bench` runs it.
 //!
 //! # What is measured
@@ -211,7 +203,7 @@ pub use machine::Machine;
 pub use measure::{Bencher, Stats, Throughput};
 pub use options::{Options, USAGE};
 pub use process::ProcessUsage;
-pub use report::{Baseline, Delta, HISTORY, PIN, Report, Saved, Verdict, baseline, compare};
+pub use report::{Baseline, Delta, HISTORY, PIN, Report, Saved, Verdict, baseline, baseline_for, compare};
 pub use run::{Home, Record, Run, SuiteFn, main, run, run_in};
 pub use scratch::{SCRATCH_PREFIX, Scratch, ScratchStore};
 pub use suite::{BodyResult, Measurement, Suite, random_bytes};

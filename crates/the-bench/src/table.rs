@@ -281,8 +281,13 @@ fn headline(machine: &Machine) -> String {
     bytes(machine.memory_bytes)
   };
 
+  let device = machine
+    .accelerator
+    .as_ref()
+    .map_or_default(|device| format!(" · {} {}", device.backend, device.name));
+
   format!(
-    "{} {} · {} · {} cores · {memory} · {} · the {}",
+    "{} {} · {} · {} cores{device} · {memory} · {} · the {}",
     machine.os, machine.arch, machine.cpu, machine.logical_cores, machine.profile, machine.version
   )
 }

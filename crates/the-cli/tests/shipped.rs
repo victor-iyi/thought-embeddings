@@ -1,10 +1,10 @@
 //! What the `the` binary links when it is built on its own, as `cargo install` or `cargo build -p the-cli` builds it.
 //!
-//! The binary links `the-bench` for `the bench`. Two suites of that crate need the test writers that the library
-//! crates keep behind their `testing` features, and Cargo builds one copy of a crate for a whole graph: a feature
-//! any dependent switches on is on for all of them. So `the-bench` puts those suites behind its own `fixtures`
-//! feature, and the binary asks for it only through its own `fixtures` feature. These tests ask Cargo what each
-//! choice resolves to.
+//! The binary links `the-bench` for `the bench`. Some suites of that crate (`the_bench::suites::FIXTURES`) need the
+//! test writers or test helpers that the library crates keep behind their `testing` features, and Cargo builds one
+//! copy of a crate for a whole graph: a feature any dependent switches on is on for all of them. So `the-bench` puts
+//! those suites behind its own `fixtures` feature, and the binary asks for it only through its own `fixtures`
+//! feature. These tests ask Cargo what each choice resolves to.
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -13,7 +13,17 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// The library crates that have a `testing` feature.
-const WITH_TEST_CODE: [&str; 5] = ["the-ir", "the-adapter", "the-ingest", "the-data", "the-view"];
+const WITH_TEST_CODE: [&str; 9] = [
+  "the-ir",
+  "the-adapter",
+  "the-ingest",
+  "the-data",
+  "the-view",
+  "the",
+  "the-hub",
+  "the-runs",
+  "the-train",
+];
 
 /// The features Cargo resolves for every workspace crate the binary links, given `flags` on the command line.
 ///
@@ -87,6 +97,10 @@ fn the_fixtures_feature_is_what_brings_the_test_writers_in() -> TestResult {
   assert_eq!(linked["the-bench"], ["fixtures"]);
   assert!(
     linked["the-adapter"].iter().any(|feature| feature == "testing"),
+    "{linked:?}"
+  );
+  assert!(
+    linked["the-train"].iter().any(|feature| feature == "testing"),
     "{linked:?}"
   );
 

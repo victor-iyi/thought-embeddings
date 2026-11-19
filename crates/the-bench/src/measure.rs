@@ -32,6 +32,9 @@ use std::time::{Duration, Instant};
 
 pub use self::stats::{Stats, Throughput};
 pub(crate) use self::stats::{heap_spread, one_sample, to_f64};
+// Only the fixture suites read a median of their own samples.
+#[cfg(feature = "fixtures")]
+pub(crate) use self::stats::median;
 use crate::alloc::{Heap, Tracking};
 use crate::error::BenchError;
 use crate::scratch::{Scratch, ScratchStore};

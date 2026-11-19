@@ -11,8 +11,18 @@
 //! - [`store`](mod@store): `the store status|ls|verify|pin|unpin|pins|gc|push`, the content-addressed store.
 //! - [`bench`](mod@bench): `the bench`, the benchmark suites and where every crate stands.
 //! - [`verdict`](mod@verdict): `the verdict score|floors|parity`, embeddings scored with their basis and floors.
-//! - `train`, `embed`, `transfer`, `decode` and `lens` name the phases still to come; each exits with status 2 and
-//!   says which phase brings it.
+//! - [`train`](mod@train): `the train plan|run|matrix|worker|resume`, plans and training runs of the catalogue.
+//! - [`runs`](mod@runs): `the runs ls|show|events|diff|summary|verify|pause|resume|stop|seal|export|pin|unpin|rm|
+//!   prune`, the runs this store knows.
+//! - [`devices`](mod@devices): `the devices ls|warm`, the compiled-in backends' devices and the warm-up of an epoch's
+//!   shapes.
+//! - [`models`](mod@models): `the models ls|show|pin|fetch|add|verify|parity|targets|pieces`, the text models.
+//! - [`parts`](mod@parts): `the parts ls|show`, the parts a recipe is made of.
+//! - [`weights`](mod@weights): `the weights formats|inspect|export|import`, weight containers and a run's weights.
+//! - [`embed`](mod@embed): `the embed RUN`, the thought embeddings of a finished run.
+//! - [`dash`](mod@dash): `the dash`, the dashboard, and `the dash snapshot`.
+//! - `transfer`, `decode` and `lens` name the phases still to come: each exits with status 2 and says which phase
+//!   brings it.
 //!
 //! Three more modules serve every command:
 //!
@@ -25,7 +35,7 @@
 //!
 //! - **Ctrl-C (SIGINT) or SIGTERM, once.** The run finishes at its next checkpoint and exits with status 130.
 //!   `ingest`, `verdict`, `store verify` and `store gc` have checkpoints (they start no further unit, artifact,
-//!   floor or removal),
+//!   floor or removal); a training run finishes its update, publishes a state and a segment, and leaves,
 //!   and `bench` starts no further suite. The other `store` actions and `datasets` run to their end, then exit with
 //!   status 130.
 //! - **A second interrupt.** The process exits at once, after flushing the log files (it waits at most two seconds
@@ -33,7 +43,8 @@
 //! - **SIGHUP.** It is left as the process was started with it, so a run under `nohup` survives a hangup. Without
 //!   `nohup` a hangup ends the process at once.
 //!
-//! However an `ingest` run is stopped, what it finished stays in the store: a rerun does only the rest.
+//! However an `ingest` run is stopped, what it finished stays in the store: a rerun does only the rest. A training
+//! run stopped by a request (`the runs stop`) exits with status 3; the same command continues it.
 //!
 //! # Examples
 //!
@@ -43,16 +54,26 @@
 //! the verdict floors --dataset zuco1 --gallery cross-reader-band:1 --loso   # the floors a score must beat
 //! the --json store verify                             # verify every artifact, as JSON
 //! the -v --log-json run.jsonl --trace-chrome trace.json bench --suite store
+//! the train plan demo --dataset demo --arms base --seeds 1   # keys and states of a plan; nothing trains
+//! the runs ls                                         # every run this store knows
 //! ```
 
 mod bench;
+mod dash;
 mod datasets;
+mod devices;
+mod embed;
 mod host;
 mod ingest;
 mod ir;
+mod models;
 mod output;
+mod parts;
+mod runs;
 mod store;
+mod train;
 mod verdict;
+mod weights;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -85,9 +106,22 @@ struct Cli {
   store: Option<PathBuf>,
 
   /// An existing directory, by absolute path, used as the persistent remote tier (a mounted Google Drive folder, say)
-  /// [default: `$THE_STORE_REMOTE`, from the shell or the workspace's `.env`].
-  #[arg(long, global = true)]
+  /// [default: `$THE_STORE_REMOTE`, from the shell or the workspace's `.env`]. Training attaches a tier only when
+  /// this flag is given; bare (`--remote`, after the subcommand) it names the default tier.
+  #[arg(long = "remote", global = true, num_args = 0..=1, value_name = "DIR")]
+  #[expect(
+    clippy::option_option,
+    reason = "clap's form of a flag whose value is optional: absent, bare, or a folder"
+  )]
+  remote_flag: Option<Option<PathBuf>>,
+
+  /// The remote tier every command but training opens: `--remote DIR`, else `$THE_STORE_REMOTE`.
+  #[arg(skip)]
   remote: Option<PathBuf>,
+
+  /// Whether `--remote` was given, with or without a folder: what makes training work through the tier.
+  #[arg(skip)]
+  remote_asked: bool,
 
   /// Print machine-readable JSON instead of text.
   #[arg(long, global = true)]
@@ -153,6 +187,12 @@ impl From<ColorArg> for anstream::ColorChoice {
 /// Every `the` subcommand; the phase placeholders take no arguments.
 #[derive(Debug, Subcommand)]
 enum Command {
+  /// The devices of every compiled-in backend, and the warm-up of one epoch's shapes.
+  Devices(devices::Args),
+  /// The text models of the workspace's registry: list, pin, fetch, add, verify, and what they make for a dataset.
+  Models(models::Args),
+  /// The parts a recipe is made of, by slot and kind.
+  Parts(parts::Args),
   /// List every dataset the registry knows: implemented, planned and candidates, and which are built here.
   Datasets(datasets::Args),
   /// Build a dataset into the store (native parse, lowering to THE-IR), check it against an oracle, inspect it.
@@ -167,10 +207,24 @@ enum Command {
     #[command(subcommand)]
     action: store::Action,
   },
-  /// Train the thought encoder or Telepath; one run or a fold x seed x arm matrix (phase 4).
-  Train,
-  /// Compute thought embeddings for a checkpoint and a view (phase 4).
-  Embed,
+  /// Plan and train: one run, a fold x seed x arm matrix, or a worker on a published plan.
+  Train {
+    /// What to plan or train.
+    #[command(subcommand)]
+    action: train::Action,
+  },
+  /// The runs this store knows: list, read, compare, steer, export, keep and forget them.
+  Runs {
+    /// What to do with the runs.
+    #[command(subcommand)]
+    action: runs::Action,
+  },
+  /// The thought embeddings of a finished run, for one role of its fold or all of them.
+  Embed(embed::Args),
+  /// Weights: formats, inspection, export and import.
+  Weights(weights::Args),
+  /// The dashboard, and snapshots of runs or a plan as one HTML file.
+  Dash(dash::Args),
   /// Score embeddings: metrics with their basis, brain-free floors, LOSO summaries.
   Verdict {
     /// What to score or rank.
@@ -224,8 +278,14 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
       store::run(&open_store(cli)?, action, cli.json, cancel)?
     }
     Command::Datasets(args) => datasets::run(&open_store(cli)?, args, cli.json)?,
-    Command::Train => not_built(&the::train::STATUS, "train"),
-    Command::Embed => not_built(&the::train::STATUS, "embed"),
+    Command::Train { action } => train::run(cli, action, cancel)?,
+    Command::Runs { action } => runs::run(cli, action, cancel)?,
+    Command::Devices(args) => devices::run(cli, args, cancel)?,
+    Command::Models(args) => models::run(cli, args, cancel)?,
+    Command::Parts(args) => parts::run(cli, args, cancel)?,
+    Command::Embed(args) => embed::run(cli, args, cancel)?,
+    Command::Weights(args) => weights::run(cli, args, cancel)?,
+    Command::Dash(args) => dash::run(cli, args, cancel)?,
     Command::Verdict { action } => verdict::run(|| open_local_store(cli), action, cli.json, cancel)?,
     Command::Transfer => not_built(&the::train::STATUS, "transfer"),
     Command::Decode => not_built(&the::telepath::STATUS, "decode"),
@@ -237,6 +297,26 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
       ExitCode::SUCCESS
     }
   })
+}
+
+/// The exit status of a finished command: [`INTERRUPTED`] whenever the interrupt was taken, whatever the command
+/// returned, else its own status or error.
+///
+/// # Errors
+///
+/// The command's error, unless the interrupt was taken: then whichever library raised it, the run ends as an
+/// interrupted one with status 130.
+fn settle(result: Result<ExitCode>, cancel: &Cancel) -> Result<ExitCode> {
+  match result {
+    // A command that stopped on the interrupt, whichever library raised the error, leaves with the same status.
+    Err(_) if cancel.is_cancelled() => {
+      anstream::eprintln!("interrupted: whatever was finished is in the store; run the same command to continue");
+
+      Ok(ExitCode::from(INTERRUPTED))
+    }
+    Ok(_) if cancel.is_cancelled() => Ok(ExitCode::from(INTERRUPTED)),
+    other => other,
+  }
 }
 
 /// Parses the command line, installs telemetry and the interrupt handler, and runs the subcommand.
@@ -257,9 +337,12 @@ fn main() -> Result<ExitCode> {
 
   let mut cli = Cli::parse();
 
-  if cli.remote.is_none() {
-    cli.remote = the::store::env_var(REMOTE_ENV).map(PathBuf::from);
-  }
+  cli.remote_asked = cli.remote_flag.is_some();
+  cli.remote = cli
+    .remote_flag
+    .clone()
+    .flatten()
+    .or_else(|| the::store::env_var(REMOTE_ENV).map(PathBuf::from));
 
   install_error_report(cli.color)?;
   anstream::ColorChoice::from(cli.color).write_global();
@@ -279,92 +362,8 @@ fn main() -> Result<ExitCode> {
   let cancel = Cancel::default();
   install_interrupt(&cancel)?;
 
-  let code = run(&cli, &cancel)?;
-
-  Ok(if cancel.is_cancelled() {
-    ExitCode::from(INTERRUPTED)
-  } else {
-    code
-  })
+  settle(run(&cli, &cancel), &cancel)
 }
 
 #[cfg(test)]
-mod tests {
-  use clap::CommandFactory as _;
-
-  use super::*;
-
-  #[test]
-  fn cli_definition_is_valid() {
-    Cli::command().debug_assert();
-  }
-
-  #[test]
-  fn global_flags_parse_after_the_subcommand() -> Result<(), clap::Error> {
-    let cli = Cli::try_parse_from([
-      "the",
-      "store",
-      "status",
-      "-vv",
-      "--color",
-      "never",
-      "--log-json",
-      "run.jsonl",
-      "--trace-chrome",
-      "trace.json",
-    ])?;
-
-    assert_eq!(cli.verbose, 2);
-    assert_eq!(cli.color, ColorArg::Never);
-    assert_eq!(cli.log_json, Some(PathBuf::from("run.jsonl")));
-    assert_eq!(cli.trace_chrome, Some(PathBuf::from("trace.json")));
-
-    Ok(())
-  }
-
-  #[test]
-  fn downloads_is_read_by_fetch_and_by_a_build_that_fetches_and_refused_by_one_that_does_not() -> Result<(), clap::Error>
-  {
-    /// The ingest action a command line names.
-    fn action(line: &[&str]) -> Result<ingest::Action, clap::Error> {
-      match Cli::try_parse_from(line)?.command {
-        Command::Ingest { action } => Ok(action),
-        other => panic!("an ingest command line parsed as {other:?}"),
-      }
-    }
-
-    // `--jobs` is the hidden old name of `--downloads` on a fetch.
-    for flag in ["--downloads", "--jobs"] {
-      assert!(matches!(
-        action(&["the", "ingest", "fetch", flag, "2"])?,
-        ingest::Action::Fetch { downloads: Some(2), .. }
-      ));
-    }
-
-    assert!(matches!(
-      action(&["the", "ingest", "build", "--fetch", "--jobs", "3", "--downloads", "2"])?,
-      ingest::Action::Build {
-        fetch: true,
-        jobs: Some(3),
-        downloads: Some(2),
-        ..
-      }
-    ));
-
-    let alone = action(&["the", "ingest", "build", "--downloads", "2"]).err();
-
-    assert_eq!(
-      alone.map(|error| error.kind()),
-      Some(clap::error::ErrorKind::MissingRequiredArgument)
-    );
-
-    Ok(())
-  }
-
-  #[test]
-  fn quiet_and_verbose_are_refused_together() {
-    let error = Cli::try_parse_from(["the", "-q", "-v", "store", "status"]).err();
-
-    assert_eq!(error.map(|e| e.kind()), Some(clap::error::ErrorKind::ArgumentConflict));
-  }
-}
+mod tests;

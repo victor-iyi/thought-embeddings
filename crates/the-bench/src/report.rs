@@ -193,17 +193,34 @@ pub enum Baseline {
   },
 }
 
-/// Finds what a run of `suite` on `machine` is compared with: the newest report in the chain from [`HISTORY`] with
-/// the same suite, hardware and build profile.
+/// Finds what a full run of `suite` on `machine` is compared with: the newest report in the chain from [`HISTORY`]
+/// with the same suite, hardware and build profile that ran every benchmark.
+///
+/// See [`baseline_for`] for a run that named a filter.
+///
+/// # Errors
+///
+/// [`BenchError::Store`] if the pin or the store cannot be read.
+pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baseline, BenchError> {
+  baseline_for(store, machine, suite, &[])
+}
+
+/// Finds what a run of `suite` on `machine` that kept the benchmarks matching `filters` is compared with: the newest
+/// report in the chain from [`HISTORY`] with the same suite, hardware and build profile that ran every benchmark or
+/// ran the same `filters`.
+///
+/// A report of a filtered run holds only some benchmarks, so it is not a baseline for a run of others: every row it
+/// lacks would show no comparison, and the full report behind it would be passed over.
 ///
 /// The walk follows at most 256 links and ends early at a key the store does not hold or cannot read as a report.
 ///
 /// # Errors
 ///
 /// [`BenchError::Store`] if the pin or the store cannot be read.
-pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baseline, BenchError> {
+pub fn baseline_for(store: &Store, machine: &Machine, suite: &str, filters: &[String]) -> Result<Baseline, BenchError> {
   let mut next = store.pinned(HISTORY)?;
   let mut mismatch = None;
+  let mut partial = false;
 
   for _ in 0..MAX_LINKS {
     let Some(key) = next else { break };
@@ -213,16 +230,20 @@ pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baselin
     };
 
     if report.suite == suite {
-      match machine.differs_from(&report.machine) {
-        None => {
-          return Ok(Baseline::Found {
-            key,
-            report: Box::new(report),
-          });
-        }
-        // Only the newest report that does not compare is worth explaining.
-        Some(why) => {
-          mismatch.get_or_insert(why);
+      if !report.options.filters.is_empty() && report.options.filters != filters {
+        partial = true;
+      } else {
+        match machine.differs_from(&report.machine) {
+          None => {
+            return Ok(Baseline::Found {
+              key,
+              report: Box::new(report),
+            });
+          }
+          // Only the newest report that does not compare is worth explaining.
+          Some(why) => {
+            mismatch.get_or_insert(why);
+          }
         }
       }
     }
@@ -232,6 +253,7 @@ pub fn baseline(store: &Store, machine: &Machine, suite: &str) -> Result<Baselin
 
   let why = match mismatch {
     Some(why) => format!("the last {suite} report does not compare: {why}"),
+    None if partial => format!("the earlier {suite} reports ran only some benchmarks, not these"),
     None => format!("there is no earlier {suite} report"),
   };
 

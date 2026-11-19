@@ -28,6 +28,22 @@ const ID_CONTEXT: &str = "thought-embeddings 2026-11 bench machine id v2";
 /// One gibibyte: the unit memory is rounded to before it names a machine.
 const GIB: u64 = 1 << 30;
 
+/// The GPU or other device a report was measured on, when it was not the host's CPU.
+///
+/// A report that names none was measured on the CPU backend, so every report saved before this field existed still
+/// loads and compares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accelerator {
+  /// The backend that drove it: `metal`, `cuda`, `rocm` or `vulkan`.
+  pub backend: String,
+  /// The device's own name.
+  pub name: String,
+  /// The device's memory in bytes, or 0 when its backend does not say.
+  pub memory_bytes: u64,
+  /// The driver or compilation target the backend reports, when it does.
+  pub driver: Option<String>,
+}
+
 /// Where and how a report was measured: the hardware, the build and the code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Machine {
@@ -55,6 +71,11 @@ pub struct Machine {
   pub commit: String,
   /// Whether the workspace held uncommitted changes.
   pub dirty: bool,
+  /// The device the suite ran on, when it is not the CPU backend: part of what names the machine. Detection leaves it
+  /// `None`; a run sets it from the device its suite resolved, so a quick run (always on Flex) and a suite that opens
+  /// no device name none.
+  #[serde(default)]
+  pub accelerator: Option<Accelerator>,
 }
 
 impl Machine {
@@ -102,12 +123,14 @@ impl Machine {
       lock: the::store::LOCK_HASH.to_owned(),
       commit: commit.unwrap_or_else(|| UNKNOWN.to_owned()),
       dirty,
+      accelerator: None,
     }
   }
 
   // Never the host name: it is personal, and it changes without the hardware changing.
   /// A short stable name for the hardware: 16 hex characters hashed from the operating system, the architecture,
-  /// the CPU, the core count and the memory in whole GiB. The build and the code are not part of it.
+  /// the CPU, the core count and the memory in whole GiB, and, when there is one, the accelerator's backend, name
+  /// and memory. The build and the code are not part of it.
   #[must_use]
   pub fn id(&self) -> String {
     let mut hasher = blake3::Hasher::new_derive_key(ID_CONTEXT);
@@ -122,6 +145,25 @@ impl Machine {
     // To the nearest GiB: the total a kernel reports moves by a few MiB with its version and what it reserves at boot.
     hasher.update(&self.memory_bytes.saturating_add(GIB / 2).div_euclid(GIB).to_le_bytes());
 
+    // Only a device other than the CPU adds to the id, so the id of a CPU report is what it always was. Its driver
+    // does not: a driver update is a change in the build, said beside the comparison.
+    if let Some(device) = &self.accelerator {
+      hasher.update(b"accelerator");
+
+      for text in [&device.backend, &device.name] {
+        hasher.update(&(text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+      }
+
+      hasher.update(
+        &device
+          .memory_bytes
+          .saturating_add(GIB / 2)
+          .div_euclid(GIB)
+          .to_le_bytes(),
+      );
+    }
+
     hasher.finalize().to_hex()[..16].to_owned()
   }
 
@@ -130,8 +172,13 @@ impl Machine {
   #[must_use]
   pub fn differs_from(&self, other: &Self) -> Option<String> {
     if self.id() != other.id() {
+      let device = other
+        .accelerator
+        .as_ref()
+        .map_or_else(String::new, |device| format!(", {} {}", device.backend, device.name));
+
       return Some(format!(
-        "it was measured on another machine ({}, {} cores)",
+        "it was measured on another machine ({}, {} cores{device})",
         other.cpu, other.logical_cores
       ));
     }
@@ -166,6 +213,12 @@ impl Machine {
 
     if self.rustc != previous.rustc {
       changes.push(format!("{} -> {}", previous.rustc, self.rustc));
+    }
+
+    if self.accelerator.as_ref().and_then(|device| device.driver.as_ref())
+      != previous.accelerator.as_ref().and_then(|device| device.driver.as_ref())
+    {
+      changes.push("device driver changed".to_owned());
     }
 
     if self.rayon_threads != previous.rayon_threads {
@@ -227,8 +280,7 @@ fn hardware() -> Hardware {
       .output()
       .ok()
       .filter(|output| output.status.success())
-      .map(|output| sysctl(&String::from_utf8_lossy(&output.stdout)))
-      .unwrap_or_default(),
+      .map_or_default(|output| sysctl(&String::from_utf8_lossy(&output.stdout))),
     "linux" => {
       let cpuinfo_text = std::fs::read_to_string("/proc/cpuinfo").ok();
 
@@ -286,220 +338,4 @@ fn meminfo(text: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::testing::machine;
-
-  #[test]
-  fn the_id_is_stable_and_names_the_hardware_only() {
-    let base = machine();
-
-    // Pinned: a report saved today must still find its machine after any later change to this crate.
-    assert_eq!(base.id(), "07dd0e902357ccf3");
-
-    let rebuilt = Machine {
-      rayon_threads: 4,
-      profile: "debug".to_owned(),
-      rustc: "rustc 2.0.0".to_owned(),
-      version: "9.9.9".to_owned(),
-      lock: "b".repeat(64),
-      commit: "fedcba9876543210".to_owned(),
-      dirty: true,
-      ..machine()
-    };
-
-    assert_eq!(rebuilt.id(), base.id(), "the build and the code are not the hardware");
-  }
-
-  #[test]
-  fn each_hardware_field_changes_the_id() {
-    let base = machine().id();
-
-    let others = [
-      Machine {
-        os: "linux".to_owned(),
-        ..machine()
-      },
-      Machine {
-        arch: "x86_64".to_owned(),
-        ..machine()
-      },
-      Machine {
-        cpu: "Apple M4".to_owned(),
-        ..machine()
-      },
-      Machine {
-        logical_cores: 12,
-        ..machine()
-      },
-      Machine {
-        memory_bytes: 32 << 30,
-        ..machine()
-      },
-    ];
-
-    for other in others {
-      assert_ne!(other.id(), base, "{other:?}");
-    }
-
-    // The fields are length-prefixed: moving a character between two of them is another machine.
-    let shifted = Machine {
-      os: "maco".to_owned(),
-      arch: "saarch64".to_owned(),
-      ..machine()
-    };
-
-    assert_ne!(shifted.id(), base);
-  }
-
-  #[test]
-  fn reports_compare_only_on_the_same_hardware_and_profile() {
-    let here = machine();
-
-    let newer_code = Machine {
-      commit: "ffffffffffff".to_owned(),
-      lock: "c".repeat(64),
-      ..machine()
-    };
-
-    assert_eq!(here.differs_from(&newer_code), None, "new code is the normal case");
-
-    let elsewhere = Machine {
-      cpu: "Xeon".to_owned(),
-      logical_cores: 64,
-      ..machine()
-    };
-
-    let why = here.differs_from(&elsewhere).unwrap_or_default();
-    assert!(why.contains("another machine (Xeon, 64 cores)"), "{why}");
-
-    let debug = Machine {
-      profile: "debug".to_owned(),
-      ..machine()
-    };
-
-    let why = here.differs_from(&debug).unwrap_or_default();
-    assert!(why.contains("a debug build and this is a release build"), "{why}");
-  }
-
-  #[test]
-  fn what_changed_since_the_previous_report_is_said_in_words() {
-    let previous = machine();
-    assert_eq!(machine().changes_since(&previous), Vec::<String>::new());
-
-    let now = Machine {
-      commit: "fedcba9876543210".to_owned(),
-      dirty: true,
-      lock: "b".repeat(64),
-      rustc: "rustc 2.0.0".to_owned(),
-      rayon_threads: 4,
-      ..machine()
-    };
-
-    assert_eq!(
-      now.changes_since(&previous),
-      [
-        "commit 0123456 -> fedcba9",
-        "uncommitted changes",
-        "dependencies changed",
-        "rustc 1.99.1 -> rustc 2.0.0",
-        "rayon threads 10 -> 4",
-      ]
-    );
-
-    let unknown = Machine {
-      commit: UNKNOWN.to_owned(),
-      ..machine()
-    };
-
-    assert_eq!(unknown.changes_since(&previous), ["commit 0123456 -> unknown"]);
-  }
-
-  #[test]
-  fn memory_names_the_machine_to_the_nearest_gibibyte() {
-    let base = machine();
-
-    // What a kernel update or a boot reservation does to the reported total: a few MiB either way.
-    for memory_bytes in [base.memory_bytes - (40 << 20), base.memory_bytes + (300 << 20)] {
-      let shifted = Machine {
-        memory_bytes,
-        ..machine()
-      };
-
-      assert_eq!(shifted.id(), base.id(), "{memory_bytes}");
-    }
-
-    let more = Machine {
-      memory_bytes: base.memory_bytes + (1 << 30),
-      ..machine()
-    };
-
-    assert_ne!(more.id(), base.id());
-  }
-
-  #[test]
-  fn sysctl_output_gives_the_cpu_and_the_memory() {
-    assert_eq!(
-      sysctl("Apple M5\n25769803776\n10\n"),
-      Hardware {
-        cpu: Some("Apple M5".to_owned()),
-        cores: Some(10),
-        memory: Some(25_769_803_776),
-      }
-    );
-
-    assert_eq!(
-      sysctl("Apple M5\n"),
-      Hardware {
-        cpu: Some("Apple M5".to_owned()),
-        ..Hardware::default()
-      }
-    );
-
-    assert_eq!(sysctl(""), Hardware::default());
-    assert_eq!(sysctl("\nnot a number\n0\n"), Hardware::default());
-  }
-
-  #[test]
-  fn proc_files_give_the_first_model_name_and_the_total_memory_in_bytes() {
-    let cpu =
-      "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Xeon(R) CPU @ 2.20GHz\nmodel name\t: other\n";
-
-    assert_eq!(cpuinfo(cpu), Some("Intel(R) Xeon(R) CPU @ 2.20GHz".to_owned()));
-    assert_eq!(processors(cpu), Some(1));
-    assert_eq!(
-      processors("processor\t: 0\nprocessor\t: 1\nprocessors : x\nmodel name\t: y\n"),
-      Some(2)
-    );
-    assert_eq!(processors("model name\t: y\n"), None);
-
-    assert_eq!(
-      cpuinfo("processor\t: 0\nBogoMIPS\t: 50.00\n"),
-      None,
-      "some ARM kernels print no model name"
-    );
-
-    let memory = "MemTotal:       16384256 kB\nMemFree:         1024000 kB\n";
-    assert_eq!(meminfo(memory), Some(16_384_256 * 1024));
-    assert_eq!(meminfo("MemFree: 1 kB\n"), None);
-    assert_eq!(meminfo("MemTotal: lots kB\n"), None);
-  }
-
-  #[test]
-  fn this_machine_is_detected_without_failing() {
-    let machine = Machine::detect();
-
-    assert_eq!(machine.os, std::env::consts::OS);
-    assert_eq!(machine.arch, std::env::consts::ARCH);
-    assert!(machine.logical_cores >= 1 && machine.rayon_threads >= 1);
-
-    assert_eq!(
-      machine.profile,
-      if cfg!(debug_assertions) { "debug" } else { "release" }
-    );
-
-    assert_eq!(machine.lock, the::store::LOCK_HASH);
-    assert!(machine.rustc.starts_with("rustc "), "{}", machine.rustc);
-    assert!(!machine.cpu.is_empty() && !machine.commit.is_empty());
-  }
-}
+mod tests;

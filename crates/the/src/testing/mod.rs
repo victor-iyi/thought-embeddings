@@ -1,10 +1,15 @@
 //! Helpers for tests that run code from inside a thought-embeddings workspace, behind the `testing` feature.
 //!
-//! The facade's tests and the `the` binary's tests share them, so a scratch workspace is made one way.
+//! The facade's tests and the `the` binary's tests share them, so a scratch workspace is made one way. The demo
+//! workspace ([`demo_workspace`]) is the one small workspace of synthetic data the hosts plan and train in.
+
+mod demo;
 
 use std::path::PathBuf;
 
 use the_store::WORKSPACE_MARKER;
+
+pub use demo::{DemoError, DemoWorkspace, demo_workspace};
 
 // Assumes the system temporary directory is not inside a thought-embeddings workspace.
 /// A scratch thought-embeddings workspace (just its marker file), and its canonical root.

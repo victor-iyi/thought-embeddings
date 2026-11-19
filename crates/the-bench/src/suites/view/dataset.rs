@@ -29,13 +29,13 @@ use crate::suites::signal::signal;
 use crate::suites::synthetic::{self, provenance, subject_name};
 
 /// The dataset's id.
-pub(super) const DATASET: &str = "bench-readers";
+pub(crate) const DATASET: &str = "bench-readers";
 
 /// The name of the one stream of every recording.
 pub(super) const STREAM: &str = "eeg";
 
 /// The tasks every subject does, one recording each.
-pub(super) const TASKS: [&str; 2] = ["read", "listen"];
+pub(crate) const TASKS: [&str; 2] = ["read", "listen"];
 
 /// Samples per second of the stream.
 const RATE_HZ: f64 = 500.0;
@@ -104,20 +104,20 @@ fn has_nan(position: usize) -> bool {
 
 /// The size of the dataset.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Shape {
+pub(crate) struct Shape {
   /// Subjects: each does both tasks, so each has two recordings. A split needs four of them.
-  pub(super) subjects: usize,
+  pub(crate) subjects: usize,
   /// Sentences a subject reads in one task. At least two, so the tasks share some and differ in some.
-  pub(super) sentences: usize,
+  pub(crate) sentences: usize,
   /// Words in each sentence. At least two: the NaN rows lie on the second.
-  pub(super) words: usize,
+  pub(crate) words: usize,
   /// Channels of the stream.
-  pub(super) channels: usize,
+  pub(crate) channels: usize,
 }
 
 impl Shape {
   /// A full run: sixteen recordings of about ten megabytes of samples and ten thousand events each.
-  pub(super) const FULL: Self = Self {
+  pub(crate) const FULL: Self = Self {
     subjects: 8,
     sentences: 240,
     words: 16,
@@ -125,7 +125,7 @@ impl Shape {
   };
 
   /// A quick run: the fewest subjects a split takes, with a handful of short sentences.
-  pub(super) const QUICK: Self = Self {
+  pub(crate) const QUICK: Self = Self {
     subjects: 4,
     sentences: 4,
     words: 5,
@@ -229,7 +229,7 @@ impl Shape {
 }
 
 /// The dataset, built and pinned in a store of its own.
-pub(super) struct Readers {
+pub(crate) struct Readers {
   /// The store: the recordings, the dataset index, and whatever views the benchmarks make.
   store: ScratchStore,
   /// What the dataset holds.
@@ -239,7 +239,7 @@ pub(super) struct Readers {
 impl Readers {
   // Written and published on all cores: each publication waits on the disk, not on a core.
   /// Writes every recording of `shape` into a scratch store, then indexes and pins the dataset.
-  pub(super) fn write(scratch: &Scratch, shape: Shape) -> Result<Self, BenchError> {
+  pub(crate) fn write(scratch: &Scratch, shape: Shape) -> Result<Self, BenchError> {
     let store = scratch.store()?;
     let script = Script::new(shape.stimuli(), shape.words);
 
@@ -279,8 +279,8 @@ impl Readers {
   }
 
   /// The store that holds the dataset and its views.
-  #[cfg(test)]
-  fn store(&self) -> &the::store::Store {
+  #[cfg(any(test, feature = "fixtures"))]
+  pub(crate) fn store(&self) -> &the::store::Store {
     &self.store
   }
 
@@ -301,7 +301,7 @@ impl Readers {
   // A view opens a recording when it first needs it. Asking for the sentence epochs needs them all, so what a
   // benchmark then measures is its own view, and not the opening of the recordings.
   /// A view of the dataset with every recording already open.
-  pub(super) fn opened(&self) -> Result<View, BenchError> {
+  pub(crate) fn opened(&self) -> Result<View, BenchError> {
     let view = View::open(&self.store, DATASET)?;
     let sentences = view.epochs(&Epoch::new(EventKind::Sentence, STREAM))?;
 

@@ -44,6 +44,7 @@ pub(crate) fn machine() -> Machine {
     lock: "a".repeat(64),
     commit: "0123456789abcdef".to_owned(),
     dirty: false,
+    accelerator: None,
   }
 }
 

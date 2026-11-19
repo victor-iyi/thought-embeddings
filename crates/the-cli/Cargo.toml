@@ -1,6 +1,6 @@
 [package]
 name = "the-cli"
-description = "The thought-embeddings command: one binary, ten subcommands."
+description = "The thought-embeddings command line."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,10 +14,15 @@ name = "the"
 path = "src/main.rs"
 doc = false
 
-# `the bench` with the two suites that read files made by `the-adapter`'s test writers (`formats`, `data`). Off by
-# default, so the binary that is shipped holds no test writer.
+# `the bench` with the suites of `the_bench::suites::FIXTURES`, which need test writers or test helpers. Off by
+# default, so the binary that is shipped holds no test code.
 [features]
 fixtures = ["the-bench/fixtures"]
+# The GPU backends, forwarded to the facade; none is on by default.
+metal = ["the/metal"]
+cuda = ["the/cuda"]
+rocm = ["the/rocm"]
+vulkan = ["the/vulkan"]
 
 [dependencies]
 the.workspace = true
@@ -53,4 +58,8 @@ the = { workspace = true, features = ["testing"] }
 the-adapter = { workspace = true, features = ["testing"] }
 # The unit tests read the indexes of a synthetic dataset built behind `testing`.
 the-view = { workspace = true, features = ["testing"] }
+# The tests list, show and serve synthetic runs written behind `testing`.
+the-runs = { workspace = true, features = ["testing"] }
+# The model commands' tests read a fixture registry and replayed Hub answers behind `testing`.
+the-hub = { workspace = true, features = ["testing"] }
 toml.workspace = true

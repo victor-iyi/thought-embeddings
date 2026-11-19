@@ -2,7 +2,8 @@
 //!
 //! The pages are `README.md`, `datasets/README.md`, the Python package's `README.md`, the index `docs/README.md`
 //! and every Markdown page the index reaches by following links. A file under `docs/` that no page links is not
-//! part of the documentation and is not read.
+//! part of the documentation and is not read. A page under `notebooks/` is not read either: a link to one must
+//! resolve, but what that page says and links is the notebooks' own business.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -19,13 +20,16 @@ const ROOTS: [&str; 7] = [
   "docs/",
 ];
 
+/// The folder whose pages this test links to but never reads.
+const NOTEBOOKS: &str = "notebooks";
+
 /// The workspace root: two folders above this crate.
 fn workspace() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// The documentation pages, as paths under the workspace root: the four entry pages and every Markdown page they
-/// reach by links, sorted.
+/// reach by links, sorted. The walk stops at the notebooks folder.
 ///
 /// # Errors
 ///
@@ -40,6 +44,7 @@ fn pages() -> std::io::Result<Vec<PathBuf>> {
     root.join("docs/README.md"),
   ];
 
+  let notebooks = root.join(NOTEBOOKS);
   let mut pages = BTreeSet::new();
 
   while let Some(page) = waiting.pop() {
@@ -59,7 +64,9 @@ fn pages() -> std::io::Result<Vec<PathBuf>> {
 
       for target in local_links(line).into_iter().filter(markdown) {
         // A link that leads nowhere is reported by its own test; here it only ends the walk.
-        if let Ok(linked) = folder.join(target).canonicalize() {
+        if let Ok(linked) = folder.join(target).canonicalize()
+          && !linked.starts_with(&notebooks)
+        {
           waiting.push(linked);
         }
       }
@@ -188,6 +195,20 @@ fn every_link_between_pages_resolves() -> Result<(), Box<dyn Error>> {
   }
 
   assert!(broken.is_empty(), "these links lead nowhere:\n{}", broken.join("\n"));
+
+  Ok(())
+}
+
+#[test]
+fn no_page_under_the_notebooks_folder_is_read() -> Result<(), Box<dyn Error>> {
+  let notebooks = workspace().canonicalize()?.join(NOTEBOOKS);
+
+  let read: Vec<PathBuf> = pages()?
+    .into_iter()
+    .filter(|page| page.starts_with(&notebooks))
+    .collect();
+
+  assert!(read.is_empty(), "these pages belong to the notebooks: {read:?}");
 
   Ok(())
 }

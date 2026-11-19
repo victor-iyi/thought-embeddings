@@ -221,7 +221,7 @@ mod tests {
   #[test]
   fn an_unknown_option_or_a_missing_value_is_a_usage_error_that_shows_the_usage() {
     for words in [&["--nope"][..], &["--corpus"], &["--bench", "--child"]] {
-      let error = parse(words).err().map(|error| error.to_string()).unwrap_or_default();
+      let error = parse(words).err().map_or_default(|error| error.to_string());
 
       assert!(error.contains("usage: cargo bench"), "{words:?}: {error}");
     }

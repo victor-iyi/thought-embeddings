@@ -64,9 +64,7 @@ mod tests {
   use the::store::{BoxError, Cancel, Determinism, Key, Recipe, Store};
 
   use super::verify_all;
-
-  /// What each test returns: its first error fails it.
-  type TestResult = Result<(), Box<dyn std::error::Error>>;
+  use crate::tests::TestResult;
 
   /// A store holding `count` one-file artifacts, the first one tampered with, and their keys in the order made.
   fn store_with_a_corrupt_artifact(
@@ -145,7 +143,7 @@ mod tests {
   }
 
   #[test]
-  fn verifying_everything_quarantines_a_torn_manifest_and_reports_the_rest() -> Result<(), Box<dyn std::error::Error>> {
+  fn verifying_everything_quarantines_a_torn_manifest_and_reports_the_rest() -> TestResult {
     let root = tempfile::tempdir()?;
     let store = Store::open(root.path())?;
     let mut made = Vec::new();

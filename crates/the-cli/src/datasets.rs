@@ -173,9 +173,10 @@ mod tests {
   use the::data::registry;
 
   use super::TIERS;
+  use crate::tests::TestResult;
 
   #[test]
-  fn every_registry_tier_is_one_the_tier_flag_accepts() -> Result<(), Box<dyn std::error::Error>> {
+  fn every_registry_tier_is_one_the_tier_flag_accepts() -> TestResult {
     for entry in registry::entries()? {
       assert!(
         TIERS.contains(&i64::from(entry.tier)),

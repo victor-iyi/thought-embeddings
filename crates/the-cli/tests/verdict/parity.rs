@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Output;
 
 use serde_json::Value;
-use the::verdict::{Cosine, Gallery, GallerySpec, Normalised, Npz, NpzReadings, ScoreSource};
+use the::verdict::{Cosine, Gallery, GallerySpec, Normalised, Npz, NpzReadings, NpzWriter, ScoreSource};
 
 use crate::common::{TestResult, text, the};
 use crate::{fixtures, json, utf8};
@@ -158,75 +158,12 @@ fn a_case_the_reference_lacks_is_refused_naming_the_cases_it_has() -> TestResult
   Ok(())
 }
 
-/// One `.npy` member of a synthetic `.npz`: its name, dtype, shape and bytes.
-type Member = (String, &'static str, [usize; 2], Vec<u8>);
-
-/// Writes a stored (uncompressed) `.npz` of `members`; the reader does not check CRCs, so they are left at 0.
-fn write_npz(path: &Path, members: &[Member]) -> TestResult {
-  let mut archive = Vec::new();
-  let mut directory = Vec::new();
-
-  for (name, descr, shape, data) in members {
-    let name = format!("{name}.npy");
-    let header = format!(
-      "{{'descr': '{descr}', 'fortran_order': False, 'shape': ({}, {}), }}",
-      shape[0], shape[1]
-    );
-
-    // The header, with its length field, pads to a multiple of 64 bytes and ends in a newline.
-    let padding = (64 - (10 + header.len() + 1) % 64) % 64;
-    let header = format!("{header}{}\n", " ".repeat(padding));
-    let mut npy = b"\x93NUMPY\x01\x00".to_vec();
-
-    npy.extend(u16::try_from(header.len())?.to_le_bytes());
-    npy.extend(header.as_bytes());
-    npy.extend(data);
-
-    let local = u32::try_from(archive.len())?;
-    let size = u32::try_from(npy.len())?;
-    let name_len = u16::try_from(name.len())?;
-
-    archive.extend(0x0403_4b50_u32.to_le_bytes());
-    archive.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    archive.extend(size.to_le_bytes());
-    archive.extend(size.to_le_bytes());
-    archive.extend(name_len.to_le_bytes());
-    archive.extend(0_u16.to_le_bytes());
-    archive.extend(name.as_bytes());
-    archive.extend(&npy);
-
-    directory.extend(0x0201_4b50_u32.to_le_bytes());
-    directory.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    directory.extend(size.to_le_bytes());
-    directory.extend(size.to_le_bytes());
-    directory.extend(name_len.to_le_bytes());
-    directory.extend([0; 12]);
-    directory.extend(local.to_le_bytes());
-    directory.extend(name.as_bytes());
-  }
-
-  let at = u32::try_from(archive.len())?;
-  let count = u16::try_from(members.len())?;
-
-  archive.extend(&directory);
-  archive.extend(0x0605_4b50_u32.to_le_bytes());
-  archive.extend([0; 4]);
-  archive.extend(count.to_le_bytes());
-  archive.extend(count.to_le_bytes());
-  archive.extend(u32::try_from(directory.len())?.to_le_bytes());
-  archive.extend(at.to_le_bytes());
-  archive.extend(0_u16.to_le_bytes());
-  fs::write(path, archive)?;
-
-  Ok(())
-}
-
 /// Writes the float32 cosine scores of every subject's readings against all readings, as `--scores` reads them.
 fn write_scores(path: &Path, npz: &Path) -> TestResult {
   let extract = NpzReadings::from_npz(&Npz::open(npz)?)?;
   let readings = &extract.readings;
   let vectors = Normalised::new(extract.embeddings.clone());
-  let mut members: Vec<Member> = Vec::new();
+  let mut writer = NpzWriter::new();
 
   for name in readings.subjects() {
     let queries = readings.rows_of(readings.subject_index(name).ok_or("a subject")?);
@@ -240,23 +177,23 @@ fn write_scores(path: &Path, npz: &Path) -> TestResult {
       clippy::cast_possible_truncation,
       reason = "the scores are float32, as zte ranks them"
     )]
-    let floats: Vec<u8> = rows.iter().flat_map(|&value| (value as f32).to_le_bytes()).collect();
+    let floats: Vec<f32> = rows.iter().map(|&value| value as f32).collect();
     let ids = queries
       .iter()
-      .map(|&row| i64::try_from(row).map(i64::to_le_bytes))
-      .collect::<Result<Vec<_>, _>>()?
-      .concat();
+      .map(|&row| i64::try_from(row))
+      .collect::<Result<Vec<_>, _>>()?;
 
-    members.push((format!("queries__{name}"), "<i8", [queries.len(), 1], ids));
-    members.push((
-      format!("scores__{name}"),
-      "<f4",
-      [queries.len(), gallery.universe_len()],
-      floats,
-    ));
+    writer.array(&format!("queries__{name}"), &[queries.len() as u64, 1], &ids)?;
+    writer.array(
+      &format!("scores__{name}"),
+      &[queries.len() as u64, gallery.universe_len() as u64],
+      &floats,
+    )?;
   }
 
-  write_npz(path, &members)
+  writer.write(path)?;
+
+  Ok(())
 }
 
 #[test]

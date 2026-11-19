@@ -17,17 +17,26 @@ bench = false
 
 [features]
 default = ["fixtures"]
-# The `formats` and `data` suites, which read MAT files they write themselves with `the-adapter`'s test writers.
-# Cargo builds one `the-adapter` for a whole graph, so this feature puts those writers into every crate built with
-# it. The bench targets want that. The `the` binary links this crate without the feature, so the build that is
-# shipped holds no test writer; `the bench` then runs the other suites.
-fixtures = ["dep:the-adapter"]
+# The `formats` and `data` suites, which read MAT files they write themselves with `the-adapter`'s test writers, and
+# the `feed`, `train` and `runs` suites, which use `the-train`'s test helpers. Cargo builds one copy of a crate for a
+# whole graph, so this feature puts those helpers into every crate built with it. The bench targets want that. The
+# `the` binary links this crate without the feature, so the build that is shipped holds no test code; `the bench`
+# then runs the other suites.
+fixtures = ["dep:the-adapter", "dep:the-train"]
+# The GPU backends, forwarded to the facade; none is on by default.
+metal = ["the/metal"]
+cuda = ["the/cuda"]
+rocm = ["the/rocm"]
+vulkan = ["the/vulkan"]
 
 [dependencies]
 the.workspace = true
 # Named only to switch on `testing`: its MAT v5 and v7.3 writers make the files the `formats` and `data` suites read.
 # The suites still reach it through `the`.
 the-adapter = { workspace = true, features = ["testing"], optional = true }
+# Named only to switch on `testing`: `Counter` and `HashedText` drive the `feed`, `train` and `runs` suites. The
+# suites still reach the crate through `the`.
+the-train = { workspace = true, features = ["testing"], optional = true }
 blake3.workspace = true
 # The `formats` suite inflates a MAT v5 file to nowhere: the work its parser cannot avoid, to read the parser against.
 flate2.workspace = true
@@ -76,6 +85,37 @@ harness = false
 
 [[bench]]
 name = "corpus"
+harness = false
+
+[[bench]]
+name = "compute"
+harness = false
+
+[[bench]]
+name = "nn"
+harness = false
+
+[[bench]]
+name = "feed"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "train"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "weights"
+harness = false
+
+[[bench]]
+name = "runs"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "text"
 harness = false
 
 # Exact allocation counts need a process with one thread and the counting allocator installed, so this test has its

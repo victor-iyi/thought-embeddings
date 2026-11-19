@@ -299,6 +299,57 @@ fn the_baseline_is_the_newest_report_of_the_same_suite_machine_and_profile() -> 
 }
 
 #[test]
+fn a_filtered_report_is_no_baseline_for_a_run_of_other_benchmarks_but_is_for_the_same_filter() -> TestResult {
+  let (_root, store) = crate::testing::store()?;
+  let here = machine();
+
+  let mut full = report(
+    "store",
+    1,
+    vec![
+      measurement("blake3/a", 100.0, 1.0),
+      measurement("publish/b", 100.0, 1.0),
+    ],
+  );
+  let full_key = full.save(&store)?.key;
+
+  // A later run kept only the blake3 rows, and was saved.
+  let mut filtered = report("store", 2, vec![measurement("blake3/a", 100.0, 1.0)]);
+  filtered.options.filters = vec!["blake3".to_owned()];
+  let filtered_key = filtered.save(&store)?.key;
+
+  // A full run passes the newer partial report over and reaches the full one behind it.
+  assert!(matches!(baseline(&store, &here, "store")?, Baseline::Found { key, .. } if key == full_key));
+
+  // So does a run of another filter; the same filter is compared with the partial report.
+  let other = vec!["publish".to_owned()];
+  let same = vec!["blake3".to_owned()];
+
+  assert!(matches!(baseline_for(&store, &here, "store", &other)?, Baseline::Found { key, .. } if key == full_key));
+  assert!(matches!(baseline_for(&store, &here, "store", &same)?, Baseline::Found { key, .. } if key == filtered_key));
+
+  Ok(())
+}
+
+#[test]
+fn a_suite_with_only_filtered_reports_says_so_instead_of_claiming_there_is_none() -> TestResult {
+  let (_root, store) = crate::testing::store()?;
+
+  let mut filtered = report("store", 1, vec![measurement("blake3/a", 100.0, 1.0)]);
+  filtered.options.filters = vec!["blake3".to_owned()];
+  filtered.save(&store)?;
+
+  assert_eq!(
+    baseline(&store, &machine(), "store")?,
+    Baseline::Missing {
+      why: "the earlier store reports ran only some benchmarks, not these".to_owned()
+    }
+  );
+
+  Ok(())
+}
+
+#[test]
 fn a_report_from_another_machine_or_profile_is_not_compared_and_the_reason_is_given() -> TestResult {
   let (_root, store) = crate::testing::store()?;
 

@@ -29,11 +29,15 @@ pub fn catalogue() -> Result<Table, Box<dyn std::error::Error>> {
   read("experiments/catalog.toml")
 }
 
+/// The workspace root, two folders above this crate.
+#[must_use]
+pub fn workspace() -> std::path::PathBuf {
+  std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 /// The TOML file at `path`, a path from the workspace root.
 fn read(path: &str) -> Result<Table, Box<dyn std::error::Error>> {
-  let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-
-  Ok(std::fs::read_to_string(root.join(path))?.parse()?)
+  Ok(std::fs::read_to_string(workspace().join(path))?.parse()?)
 }
 
 /// The string `key` holds in `table`; `None` if it is missing, not a string, or blank.

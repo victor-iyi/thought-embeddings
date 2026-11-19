@@ -32,9 +32,7 @@ mod tests {
   use the::view::testing;
 
   use super::*;
-
-  /// What each test returns: its first error fails it.
-  type TestResult = Result<(), Box<dyn std::error::Error>>;
+  use crate::tests::TestResult;
 
   /// A scratch store holding the synthetic `reading` dataset, pinned.
   fn reading() -> Result<(tempfile::TempDir, Store), Box<dyn std::error::Error>> {

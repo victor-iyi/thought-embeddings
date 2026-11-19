@@ -208,6 +208,28 @@ fn the_table_has_a_machine_line_a_header_and_one_aligned_row_per_benchmark() {
 }
 
 #[test]
+fn the_machine_line_names_the_accelerator_after_the_cores_and_only_when_there_is_one() {
+  let cpu = crate::testing::machine();
+  let mut gpu = cpu.clone();
+  gpu.accelerator = Some(crate::machine::Accelerator {
+    backend: "metal".to_owned(),
+    name: "Apple M5".to_owned(),
+    memory_bytes: 0,
+    driver: None,
+  });
+
+  assert_eq!(
+    headline(&cpu),
+    "macos aarch64 · Apple M5 · 10 cores · 24.0 GiB · release · the 0.1.0",
+    "a report without a device prints the line it always did"
+  );
+  assert_eq!(
+    headline(&gpu),
+    "macos aarch64 · Apple M5 · 10 cores · metal Apple M5 · 24.0 GiB · release · the 0.1.0"
+  );
+}
+
+#[test]
 fn what_changed_since_the_previous_report_follows_its_date() {
   let previous = report("store", 1_794_268_800_000, vec![measurement("a/b", 100.0, 1.0)]);
   let mut current = report("store", 1_794_355_200_000, vec![measurement("a/b", 100.0, 1.0)]);
