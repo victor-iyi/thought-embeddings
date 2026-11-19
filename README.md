@@ -84,20 +84,26 @@ is a join on that id, not a guess.
 
 <!-- crates:begin -->
 
-| Crate          | Phase | Built | Summary                                                                                                       |
-| -------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------- |
-| `the-store`    | 0     | yes   | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                 |
-| `the-ir`       | 1     | yes   | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities             |
-| `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)           |
-| `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity              |
-| `the-data`     | 1     | yes   | Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry                    |
-| `the-view`     | 2     | yes   | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches |
-| `the-verdict`  | 2     | yes   | Evaluation: metrics that carry their basis, brain-free floors and statistics                                  |
-| `the-kernels`  | 3     | no    | Custom CubeCL kernels, written only where a profile shows stock operations dominate                           |
-| `the-nn`       | 3     | no    | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                 |
-| `the-train`    | 4     | no    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                       |
-| `the-telepath` | 6     | no    | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls                    |
-| `the-lens`     | 7     | no    | Lens: saliency, attention and latency read-outs for one reading                                               |
+| Crate          | Phase | Built | Summary                                                                                                             |
+| -------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------- |
+| `the-store`    | 0     | yes   | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                       |
+| `the-ir`       | 1     | yes   | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities                   |
+| `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)                 |
+| `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity                    |
+| `the-data`     | 1     | yes   | Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry                          |
+| `the-view`     | 2     | yes   | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches       |
+| `the-verdict`  | 2     | yes   | Evaluation: metrics that carry their basis, brain-free floors and statistics                                        |
+| `the-compute`  | 3     | no    | Devices, backend settings, precision, counters and measurement: the one place that names a Burn backend             |
+| `the-kernels`  | 3     | no    | Custom CubeCL kernels, written only where a profile shows stock operations dominate                                 |
+| `the-formats`  | 3     | no    | Weight containers without a tensor library: safetensors, PyTorch state dicts, ONNX, burnpack headers, digests       |
+| `the-hub`      | 3     | no    | The model registry, pinned Hub files as store artifacts, and the licence of each model                              |
+| `the-nn`       | 3     | no    | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                       |
+| `the-text`     | 3     | no    | Text targets: native BERT-family and static encoders, tokenisers and the text artifacts a run reads                 |
+| `the-runs`     | 4     | no    | Runs on disk: events, journal, segments, control, listing, retention, upload, claims and plans                      |
+| `the-train`    | 4     | no    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                             |
+| `the-dash`     | 4     | no    | The live dashboard: an HTTP server, its API, stream and control, embedded assets and device readings                |
+| `the-telepath` | 6     | no    | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls                          |
+| `the-lens`     | 7     | no    | Lens: saliency, attention and latency read-outs for one reading                                                     |
 
 <!-- crates:end -->
 
@@ -144,12 +150,17 @@ the ingest probe FILE | fetch | build [--fetch] | status | verify
 the store status | ls | verify [KEY] [--force] | pin NAME KEY | unpin NAME | pins | gc [--apply] | push
 the bench [--suite NAME] [--quick] [--no-save] [FILTER ...]
 the verdict score --embeddings FILE.npz | floors --dataset ID | parity --npz FILE.npz --expected FILE.json
+the train plan | run | matrix | worker | resume
+the runs ls | show | events | diff | summary | verify | pause | resume | stop | seal | export | pin | unpin | rm | prune
+the dash [--bind ADDR] [--port P] [--no-control] | snapshot (--run RUN... | --plan PLAN) --out FILE
+the devices | models | parts | embed | weights
 ```
 
 - `KEY` may be the first 4 or more characters of a key.
 - `--json` makes any command print JSON. `--store DIR` and `--remote DIR` choose the store and its remote tier.
-- Ctrl-C stops a run at its next safe point. What it finished stays in the store, and a rerun does only the rest.
-- `train`, `embed`, `transfer`, `decode` and `lens` name later phases. They exit with status 2.
+- Ctrl-C stops a run at its next safe point. What it finished stays in the store, and a rerun does only the rest. A
+  training run publishes a state first, and the same command continues it.
+- `transfer`, `decode` and `lens` name later phases. They exit with status 2.
 
 ## Datasets
 
@@ -190,32 +201,25 @@ the variables. [Configuration](docs/guide/configuration.md) has the rules.
 
 ```sh
 cargo bench -p the-bench                 # every suite: time, throughput, heap, compared with the previous run
-cargo bench -p the-bench --bench store   # one suite: store, formats, ir, ingest, data, view, corpus
+cargo bench -p the-bench --bench store   # one suite, by its name
 the bench --quick                        # a smoke run from the binary: every benchmark once, nothing saved
 ```
 
 [Performance](docs/design/performance.md) says how to read the table.
 [Speed and memory](docs/design/speed-and-memory.md) says what the design does to be fast.
 
-To compare with the Python `zte`, measure it on the same machine:
-
-```sh
-uv run --project ../zte python tools/baseline/profile_python.py --probe all --mat <results*.mat>
-# writes res/baseline/python-all-<system>-<arch>.json unless --out says otherwise
-```
-
-The `zte` repository is found by `--zte-root`, else `THE_ZTE_ROOT`, else `../zte`.
+[Benchmarks](docs/guide/benchmarks.md) has every suite, the device they run on, and how to measure the Python `zte`.
 
 ## Experiments
 
-[`experiments/catalog.toml`](experiments/catalog.toml) will hold the experiments: recipes that name no dataset, the
-way each is scored, and the datasets it runs on. It is **empty for now**. Its header describes the format. The file
-also marks the workspace root.
+[`experiments/catalog.toml`](experiments/catalog.toml) holds the experiments: recipes that name no dataset, the way each
+is scored, and the datasets it runs on. Only what it lists is run. Its header describes the format, and the file also
+marks the workspace root. [Training](docs/training/README.md) says how a plan and a run are made from it.
 
 ## Examples
 
 **[Examples](docs/guide/examples.md)** lists every example, Rust and Python. Almost all run with no data and no
-arguments. Five to start with:
+arguments. Six to start with:
 
 ```sh
 cargo run -p the --example pipeline               # the whole system on a made-up dataset, stage by stage
@@ -223,7 +227,11 @@ cargo run -p the-ingest --example csv_dataset     # the smallest complete adapte
 cargo run -p the-view --example fold_to_samples   # from a dataset to the samples a fold trains on
 cargo run -p the-view --example train_batches     # a frame, a fitted transform and packed batches for a model
 cargo run -p the-data --example zuco_walkthrough  # a made-up ZuCo file through the engine
+cargo run -p the-train --features testing --example scratch_run   # one run, trained and scored on synthetic data
 ```
+
+To try training with no data and no download, [First run](docs/guide/first-run.md) walks through a demo workspace:
+plan, train, pause, resume and export a run.
 
 ## Documentation
 

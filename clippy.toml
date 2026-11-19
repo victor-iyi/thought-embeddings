@@ -1,2 +1,12 @@
 # Proper nouns that appear in doc comments and are not code.
-doc-valid-idents = ["..", "CubeCL", "ROCm", "ZuCo", "BLAKE3", "PyO3", "InfoNCE", "StableHLO", "Qwen2", "Qwen2.5", "PJRT", "MAT", "LOSO", "fp64", "bf16", "N400"]
+doc-valid-idents = ["..", "CubeCL", "ROCm", "ZuCo", "BLAKE3", "PyO3", "InfoNCE", "StableHLO", "Qwen2", "Qwen2.5", "PJRT", "MAT", "LOSO", "fp64", "bf16", "N400", "PyTorch"]
+
+# Calls that would make a run's numbers depend on the backend. Clippy cannot name a trait method of a type, so
+# `Device::default` is refused by a test of `the-compute` that searches every crate's sources instead.
+disallowed-methods = [
+  { path = "burn::tensor::Tensor::sum", reason = "a full sum's order differs by backend; reduce along an axis" },
+]
+
+# `unwrap` and `expect` are refused in library code only: a failing test should panic with the reason.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

@@ -13,11 +13,17 @@ default-members = [
   "crates/the-ingest",
   "crates/the-data",
   "crates/the-view",
-  "crates/the-kernels",
-  "crates/the-nn",
-  "crates/the-train",
-  "crates/the-telepath",
   "crates/the-verdict",
+  "crates/the-compute",
+  "crates/the-kernels",
+  "crates/the-formats",
+  "crates/the-hub",
+  "crates/the-nn",
+  "crates/the-text",
+  "crates/the-runs",
+  "crates/the-train",
+  "crates/the-dash",
+  "crates/the-telepath",
   "crates/the-lens",
   "crates/the",
   "crates/the-cli",
@@ -26,13 +32,12 @@ default-members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 license = "MIT"
 authors = [
   "Victor I. Afolabi <iyiola.afolabi@stu.mmu.ac.uk>",
   "Victor I. Afolabi <javafolabi@gmail.com>",
 ]
-description = "thought-embeddings: thought embeddings from brain recordings, built natively in Rust."
 
 [workspace.dependencies]
 # Internal crates.
@@ -42,9 +47,15 @@ the-adapter = { path = "crates/the-adapter" }
 the-ingest = { path = "crates/the-ingest" }
 the-data = { path = "crates/the-data" }
 the-view = { path = "crates/the-view" }
+the-compute = { path = "crates/the-compute" }
 the-kernels = { path = "crates/the-kernels" }
+the-formats = { path = "crates/the-formats" }
+the-hub = { path = "crates/the-hub" }
 the-nn = { path = "crates/the-nn" }
+the-text = { path = "crates/the-text" }
+the-runs = { path = "crates/the-runs" }
 the-train = { path = "crates/the-train" }
+the-dash = { path = "crates/the-dash" }
 the-telepath = { path = "crates/the-telepath" }
 the-verdict = { path = "crates/the-verdict" }
 the-lens = { path = "crates/the-lens" }
@@ -56,7 +67,7 @@ the-bench = { path = "crates/the-bench", default-features = false }
 # External crates.
 anyhow = "1.0.104"
 blake3 = { version = "1.8.7", features = ["rayon"] }
-clap = { version = "4.6.7", features = ["derive", "wrap_help"] }
+clap = { version = "4.6.8", features = ["derive", "wrap_help"] }
 pyo3 = "0.30.1"
 pyo3-build-config = "0.30.1"
 pyo3-introspection = "0.30.1"
@@ -107,7 +118,7 @@ bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 zstd = { version = "0.14.4", default-features = false }
 proptest = "1.12.0"
 # Ctrl-C and SIGTERM set a cancellation flag the long jobs poll, so an interrupt leaves no staging behind.
-ctrlc = { version = "3.5", features = ["termination"] }
+ctrlc = { version = "3.5.3", features = ["termination"] }
 # On Unix the `the` binary takes SIGINT and SIGTERM alone, so SIGHUP keeps the disposition the process started with.
 signal-hook = "0.4.6"
 # Safe wrappers over libc; each crate names the features it uses (`resource`: `getrusage` for the benchmarks).
@@ -117,6 +128,33 @@ anstream = "1.0.0"
 anstyle = "1.0.14"
 # The workspace's `.env`, read by the hosts (the CLI, the Python package) for defaults the shell did not set.
 dotenvy = "0.15.7"
+# The tensor library. Flex is the pure-Rust CPU backend CI uses; autodiff and optim train; store brings burnpack,
+# safetensors and the PyTorch reader. GPU backends are added by `the-compute`'s features.
+burn = { version = "=0.22.1", default-features = false, features = [
+  "std",
+  "flex",
+  "autodiff",
+  "optim",
+  "store",
+  "safetensors",
+  "pytorch",
+] }
+# Names CubeCL's `RuntimeConfig` trait, so `the-compute` sets Burn's own settings from code in every build. `burn-std`
+# already depends on it, so no closure gains a package.
+cubecl-environment = { version = "=0.11.4", default-features = false }
+# Tokenisers without Oniguruma or C++: the crate refuses to build unless one regex engine is on.
+tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"] }
+# The CBOR header of a burnpack file, read without Burn.
+ciborium = "0.2.2"
+# The CRC-32 of a zip entry in a PyTorch archive.
+crc32fast = "1.5.5"
+# Host and GPU readings for the dashboard. `nvml-wrapper` loads NVIDIA's library at run time and fails softly
+# without it, so it is a dependency on every target and every machine type-checks the probe; `macmon` is macOS only.
+sysinfo = { version = "0.40.4", default-features = false, features = ["system", "gpu"] }
+macmon = { version = "0.12.0", default-features = false }
+nvml-wrapper = "0.13.0"
+# Runs our exported ONNX graph on the CPU in a test; optional in `the-nn`, behind `onnx-run`.
+tract-onnx = "=0.23.10"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -125,14 +163,16 @@ missing_docs = "warn"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
-module_name_repetitions = "allow"
+# No `unwrap` or `expect` in library code; `clippy.toml` lets tests through.
 unwrap_used = "warn"
+expect_used = "warn"
 # Every item, public or private, carries a doc comment.
 missing_docs_in_private_items = "warn"
 # Every `unsafe` block says why it is sound.
 undocumented_unsafe_blocks = "warn"
-# A silenced lint says why, in the attribute.
+# A silenced lint says why, in the attribute, and is an `expect` that fails once the lint stops firing.
 allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
 
 [profile.release]
 lto = "thin"
@@ -149,6 +189,91 @@ strip = "none"
 [profile.release.package.the-py]
 strip = "none"
 
+# Build scripts, macros and what they depend on carry the same debug information as everything else. Left to its
+# default, cargo drops it from such a crate unless the build at hand also needs that crate at run time; the crate
+# then hashes differently from one selection of targets to the next, every crate above a macro follows, and the
+# tensor library is built once per selection. Keep this equal to the profile's own `debug`. A `debug` set outside this
+# file does not reach this table: whoever sets `CARGO_PROFILE_DEV_DEBUG`, or `profile.dev.debug` in a cargo
+# configuration, sets `CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG` (`profile.dev.build-override.debug`) to the same value.
+# Otherwise the two sides differ again, and a crate both need is built twice.
+[profile.dev.build-override]
+debug = true
+
 # Tests and benchmarks hash real buffers; keep them fast in debug builds.
 [profile.dev.package.blake3]
 opt-level = 3
+
+# A debug build of Burn's numeric kernels is tens of times slower; only these crates are optimised, at the lowest
+# level that keeps a short training test well inside its budget. Optimising every dependency, or these at level 3,
+# costs more to build than it saves.
+[profile.dev.package.burn]
+opt-level = 1
+
+[profile.dev.package.burn-autodiff]
+opt-level = 1
+
+[profile.dev.package.burn-backend]
+opt-level = 1
+
+[profile.dev.package.burn-core]
+opt-level = 1
+
+[profile.dev.package.burn-dispatch]
+opt-level = 1
+
+[profile.dev.package.burn-einsum]
+opt-level = 1
+
+[profile.dev.package.burn-flex]
+opt-level = 1
+
+[profile.dev.package.burn-ir]
+opt-level = 1
+
+[profile.dev.package.burn-linalg]
+opt-level = 1
+
+[profile.dev.package.burn-nn]
+opt-level = 1
+
+[profile.dev.package.burn-optim]
+opt-level = 1
+
+[profile.dev.package.burn-pack]
+opt-level = 1
+
+[profile.dev.package.burn-std]
+opt-level = 1
+
+[profile.dev.package.burn-store]
+opt-level = 1
+
+[profile.dev.package.burn-tensor]
+opt-level = 1
+
+[profile.dev.package.gemm]
+opt-level = 1
+
+[profile.dev.package.gemm-common]
+opt-level = 1
+
+[profile.dev.package.gemm-f32]
+opt-level = 1
+
+[profile.dev.package.gemm-f16]
+opt-level = 1
+
+[profile.dev.package.gemm-f64]
+opt-level = 1
+
+[profile.dev.package.gemm-c32]
+opt-level = 1
+
+[profile.dev.package.gemm-c64]
+opt-level = 1
+
+[profile.dev.package.pulp]
+opt-level = 1
+
+[profile.dev.package.half]
+opt-level = 1
