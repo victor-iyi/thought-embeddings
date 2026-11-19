@@ -196,7 +196,7 @@ impl FitOp {
     })
   }
 
-  /// The fitted samples of `tile`, `[W, 4 n + 21, C]` in f32: bad channels and invalid samples read zero.
+  /// The fitted samples of `tile`, `[W, s n + k - s, C]` in f32: bad channels and invalid samples read zero.
   #[must_use]
   pub fn forward(&self, tile: &Tile) -> Tensor<3> {
     let class = tile.class.clone();

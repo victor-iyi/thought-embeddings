@@ -11,6 +11,7 @@
 )]
 #![expect(clippy::cast_precision_loss, reason = "test shapes and indices are far below 2^53")]
 
+#[path = "../common/mod.rs"]
 mod common;
 mod counts;
 mod fit_and_harmonics;

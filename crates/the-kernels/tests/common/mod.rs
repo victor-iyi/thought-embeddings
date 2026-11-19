@@ -1,4 +1,9 @@
-//! Helpers every oracle test module shares: seeded values and a tolerance comparison.
+//! Helpers the kernel test binaries share: seeded values and a tolerance comparison.
+
+#![allow(
+  dead_code,
+  reason = "each test binary uses a subset, so `expect` cannot hold in all of them"
+)]
 
 use the_store::counter::draw;
 

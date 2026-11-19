@@ -93,8 +93,8 @@ pub enum WeightsError {
     reason: String,
   },
 
-  /// `export.json` could not be serialised.
-  #[error("export.json: {reason}")]
+  /// An export card could not be serialised.
+  #[error("export card: {reason}")]
   Sidecar {
     /// What the serialiser said.
     reason: String,
@@ -107,6 +107,15 @@ pub enum WeightsError {
     path: PathBuf,
     /// What the operating system said.
     source: std::io::Error,
+  },
+
+  /// A staged save could not put its files in place; whatever stood at their names before is back.
+  #[error("cannot write {}: {reason}", path.display())]
+  Stage {
+    /// The weight file.
+    path: PathBuf,
+    /// What went wrong.
+    reason: String,
   },
 
   /// A path that does not name a file.

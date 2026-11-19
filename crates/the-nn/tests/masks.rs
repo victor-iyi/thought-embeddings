@@ -3,8 +3,7 @@
 //! by a constant leaves rotary attention unchanged; permuting channels with their positions changes nothing; 28, 64
 //! and 105 channels run the same weights. Each within 1e-6 of the largest value, unless a test says otherwise.
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 use burn::store::ModuleSnapshot;
 use burn::tensor::{DType, Device, FloatDType, Tensor};
@@ -14,7 +13,7 @@ use the_nn::config::EncoderConfig;
 use the_nn::dropout::Mode;
 use the_nn::harmonics::MontageBasis;
 
-use support::{
+use common::{
   Evaluate, Oracle, RATE_HZ, SEED, Window, encoder, fit_op, fitted_tile, flags, ints, montage, names, oracle_windows,
   positions, read, relative, tables, tensor, tile, uniform,
 };
@@ -134,7 +133,7 @@ fn an_all_masked_window_pools_to_zeros_whatever_its_rows_hold() {
 
 /// A word table of `rows` random rows of `width`, then the zero row.
 fn table(rows: usize, width: usize) -> Vec<f64> {
-  let mut table = support::rounded(&uniform(SEED, 34, rows * width, 2.0));
+  let mut table = common::rounded(&uniform(SEED, 34, rows * width, 2.0));
   table.extend(vec![0.0; width]);
 
   table
@@ -338,7 +337,7 @@ fn montages_of_28_64_and_105_channels_run_the_same_weights() {
   let config = EncoderConfig::default();
   let encoder = encoder(&config, CHANNELS, 26, &device);
   let weights = |encoder: &the_nn::encoder::Encoder| -> Vec<(String, Vec<f64>)> {
-    let mut params: Vec<(String, Vec<f64>)> = support::params(encoder).into_iter().collect();
+    let mut params: Vec<(String, Vec<f64>)> = common::params(encoder).into_iter().collect();
     params.sort_by(|a, b| a.0.cmp(&b.0));
 
     params

@@ -104,7 +104,7 @@ pub const OUTPUT: &str = "embeddings";
 /// The dynamic axes: windows `N`, samples per window `T`, readings `B`, word slots per reading `L`.
 pub const AXES: [&str; 4] = ["windows", "samples", "batch", "words"];
 
-/// The metadata property that carries the export's card, the content of `export.json`.
+/// The metadata property that carries the export's card, the content of the card file beside the graph.
 pub const CARD_KEY: &str = "the.card";
 
 /// What an export records beyond the graph.
@@ -121,7 +121,8 @@ pub struct OnnxOptions {
   pub montage: Option<MontageBasis>,
 }
 
-/// Writes the inference graph of `model`, with the fit `fit` baked in, to `path`, and `export.json` beside it.
+/// Writes the inference graph of `model`, with the fit `fit` baked in, to `path`, and its card beside it
+/// ([`sidecar_name`](crate::weights::sidecar_name)).
 ///
 /// The graph takes **one tile per call; the caller pads**: `windows [N, T, C]` raw samples (the fit not applied)
 /// whose valid rows are `window_lengths [N]` rows after the stem's lead (`(k - s) / 2` rows), zero elsewhere, with `T
@@ -131,9 +132,10 @@ pub struct OnnxOptions {
 /// count, fixed; `N`, `T`, `B` and `L` are dynamic. A window longer than the encoder's `max_tokens` is not refused by
 /// the graph: the caller refuses it, as the feed does.
 ///
-/// The card (`export.json`, also the metadata property [`CARD_KEY`]) holds the weights digest, the caller's
-/// metadata, the format's limits and this contract, with the training montage: the channel names in the order of the
-/// `C` axis, their positions, the harmonic degree and the digest of the basis `Y [C, H]` the filters were made from.
+/// The card (the file beside the graph, also the metadata property [`CARD_KEY`]) holds the weights digest, the
+/// caller's metadata, the format's limits and this contract, with the training montage: the channel names in the
+/// order of the `C` axis, their positions, the harmonic degree and the digest of the basis `Y [C, H]` the filters
+/// were made from.
 ///
 /// # Errors
 ///
@@ -216,7 +218,7 @@ pub fn export(model: &Model, fit: &FitTables, path: &Path, options: &OnnxOptions
     return Err(error);
   }
 
-  let files = vec![file.finish()?, weights::write_card(dir, &card)?];
+  let files = vec![file.finish()?, weights::write_card(dir, name, &card)?];
 
   Ok(Saved {
     files,

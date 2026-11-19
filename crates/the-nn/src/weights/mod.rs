@@ -2,8 +2,9 @@
 //!
 //! Reads go through Burn's stores (`BurnpackStore`, `SafetensorsStore`, `PytorchStore`) with their adapters, which
 //! transpose linear weights and rename norm `gamma`/`beta` against `weight`/`bias`. Safetensors and `PyTorch` files
-//! are written by `the_formats`, so their bytes depend only on the weights. Every save writes `export.json` beside
-//! the file, and every load returns a [`LoadReport`].
+//! are written by `the_formats`, so their bytes depend only on the weights. Every save writes its card beside the
+//! file, named after it (`<file name>.export.json`), and every load returns a [`LoadReport`]. [`save`] writes in
+//! place; [`save_staged`] writes into a folder beside the file and puts the whole set in place, or none of it.
 //!
 //! A parameter's id is a function of its path, so an optimiser state follows the weights through a container that
 //! stores no ids: with a [`TrainState`], a safetensors file gains the optimiser's tensors under `optim/<path>/<field>`
@@ -17,6 +18,7 @@ mod host;
 mod ids;
 mod read;
 mod sidecar;
+mod staged;
 mod state;
 
 pub(crate) use read::place;
@@ -38,7 +40,8 @@ pub use describe::describe;
 pub use error::WeightsError;
 pub use host::{OwnedTensor, tensors};
 pub(crate) use sidecar::write_card;
-pub use sidecar::{EXPORT_SCHEMA, Export};
+pub use sidecar::{EXPORT_SCHEMA, Export, sidecar_name};
+pub use staged::save_staged;
 pub use state::{LoadedState, load_state};
 
 /// A weight container.
@@ -59,7 +62,7 @@ impl Format {
   /// Every container, in declaration order.
   pub const ALL: [Self; 4] = [Self::Bpk, Self::Safetensors, Self::Torch, Self::Onnx];
 
-  /// The container's lowercase name, as `export.json` writes it.
+  /// The container's lowercase name, as the export card writes it.
   #[must_use]
   pub const fn name(self) -> &'static str {
     match self {
@@ -137,7 +140,7 @@ pub struct SaveOptions {
   /// Whether the optimiser state rides along; [`save`] refuses a [`TrainState`] when this is false, and asks for
   /// one when it is true.
   pub state: bool,
-  /// String metadata written into the container's own map (none for `.pt`) and into `export.json`.
+  /// String metadata written into the container's own map (none for `.pt`) and into the export card.
   pub metadata: BTreeMap<String, String>,
 }
 
@@ -179,11 +182,11 @@ pub struct TrainState<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saved {
   /// Every file written, relative to the folder of the weight file: the weight file, the optimiser's file of a
-  /// `.bpk` with state, and `export.json`.
+  /// `.bpk` with state, and the export card.
   pub files: Vec<FileEntry>,
   /// The weights digest of the module.
   pub digest: Key,
-  /// The content of `export.json`.
+  /// The content of the export card.
   pub sidecar: serde_json::Value,
 }
 
@@ -199,8 +202,12 @@ pub const OPTIM_KEY: &str = "the.optim";
 /// The prefix of the optimiser state's tensors in a safetensors file: `optim/<path>/<field>`.
 pub const OPTIM_PREFIX: &str = "optim/";
 
-/// The name of the sidecar every save writes beside the weight file.
-pub const SIDECAR: &str = "export.json";
+/// The metadata key of a `.bpk`'s digest of the optimiser record it was saved with, in `<stem>.optim.bpk`.
+pub const OPTIM_DIGEST_KEY: &str = "the.optim_digest";
+
+/// The suffix of the export card every save writes beside the weight file: the card of `model.bpk` is
+/// `model.bpk.export.json` ([`sidecar_name`]).
+pub const SIDECAR: &str = ".export.json";
 
 /// The weights digest of `model`: BLAKE3 over its tensors' sorted (Burn path, type, shape, bytes).
 ///
@@ -215,11 +222,14 @@ pub fn digest<M: Module>(model: &M) -> Result<Key, NnError> {
   Ok(host::digest(&tensors(model)?))
 }
 
-/// Writes `model` to `path` as `format`, with `export.json` beside it.
+/// Writes `model` to `path` as `format`, with its export card beside it ([`sidecar_name`]).
+///
+/// The files are written in place: a file already at `path` is truncated first, so a failure can leave it partial.
+/// [`save_staged`] around this call writes them whole or not at all.
 ///
 /// A `.bpk` keeps parameter ids, each the [`init::param_id`](crate::init::param_id) of its path; with a
-/// [`TrainState`] its cursor goes into the file's metadata and the optimiser's record into `<stem>.optim.bpk` beside
-/// it. A safetensors file with a [`TrainState`] holds the optimiser
+/// [`TrainState`] its cursor and the digest of the optimiser's record go into the file's metadata, and the record
+/// into `<stem>.optim.bpk` beside it. A safetensors file with a [`TrainState`] holds the optimiser
 /// state by tensor path. A `.pt` is a state dict with `PyTorch` names that `torch.load(weights_only=True)` reads.
 /// The bytes of a safetensors file and of a `.pt` depend only on the weights and the options.
 ///
@@ -253,9 +263,14 @@ pub fn save<M: Module>(
   // A `.bpk`'s digest is read from the bytes it writes; the other containers read the module's tensors for it.
   let (digest, count) = match format {
     Format::Bpk => {
-      // The record is checked first, so a refused state leaves no weight file behind.
+      // The record is checked first, so a refused state leaves no weight file behind; its digest ties the record
+      // beside the file to the weights and cursor inside it.
       if let Some(state) = state {
         optimizer_tensors = state::count(model, state.optimizer)?;
+        metadata.insert(
+          OPTIM_DIGEST_KEY.to_owned(),
+          state::record_digest(state.optimizer).to_hex(),
+        );
       }
 
       let bytes = bpk::bytes(model, &metadata)?;
@@ -358,7 +373,7 @@ fn check_save(state: Option<&TrainState<'_>>, format: Format, options: &SaveOpti
   if let Some(key) = options
     .metadata
     .keys()
-    .find(|key| [NAMING_KEY, CURSOR_KEY, OPTIM_KEY].contains(&key.as_str()))
+    .find(|key| [NAMING_KEY, CURSOR_KEY, OPTIM_KEY, OPTIM_DIGEST_KEY].contains(&key.as_str()))
   {
     return Err(WeightsError::Reserved { key: key.clone() }.into());
   }

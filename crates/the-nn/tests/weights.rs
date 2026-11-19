@@ -1,8 +1,7 @@
 //! Weight files: `.bpk` keeps ids, safetensors in both namings, `PyTorch` state dicts load with nothing missing, and
 //! the optimiser follows the weights.
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,7 +25,7 @@ use the_nn::weights::{
   load, load_state, save, tensors, to_bpk, to_bpk_with_digest,
 };
 
-use support::compute;
+use common::compute;
 
 // Printed by `our_pt_equals_the_committed_golden_bytes_and_reads_back_with_nothing_missing` (with `--nocapture`)
 // when it was set. The bytes are a function of the archive writer, of the module's paths and of its initial weights
@@ -339,7 +338,10 @@ fn the_digest_is_the_same_in_every_container() {
     assert_eq!(saved.digest, want, "{name}: the saved digest");
     assert_eq!(saved.sidecar["weights_digest"], want.to_hex(), "{name}: export.json");
     assert_eq!(saved.sidecar["resumable"], false, "{name}: no state rode along");
-    assert!(dir.join(SIDECAR).is_file(), "{name}: export.json beside the file");
+    assert!(
+      dir.join(format!("{name}{SIDECAR}")).is_file(),
+      "{name}: the card beside the file"
+    );
 
     let (loaded, report) =
       load(Tiny::new(compute().device()), &path, &LoadOptions::default(), compute()).expect("the file loads");
@@ -574,11 +576,46 @@ fn a_bpk_export_with_state_keeps_the_optimiser_record_beside_it() {
   .expect("the save writes");
 
   let names: Vec<&str> = saved.files.iter().map(|file| file.path.as_str()).collect();
-  assert_eq!(names, ["tiny.bpk", "tiny.optim.bpk", SIDECAR]);
+  assert_eq!(names, ["tiny.bpk", "tiny.optim.bpk", "tiny.bpk.export.json"]);
 
   let loaded = load_state(&model, &path).expect("the state reads").expect("a state");
   assert_eq!(&*loaded.optimizer, &*record, "the record as it was given");
   assert_eq!(loaded.cursor, cursor);
+}
+
+#[test]
+fn a_bpk_beside_another_saves_optimiser_record_is_refused() {
+  let scratch = tempfile::tempdir().expect("a scratch folder");
+  let device = compute().training();
+  let options = SaveOptions {
+    state: true,
+    ..SaveOptions::default()
+  };
+  let path = scratch.path().join("tiny.bpk");
+  let cursor = json!({ "units": { "done": 2 } });
+
+  let mut optimizer = AdamWConfig::new().init();
+  let model = train(Tiny::filled(4, &device), &mut optimizer, 0..2, &device);
+  let record = optimizer.into_bytes().expect("the optimiser's record");
+  let state = TrainState {
+    optimizer: &record,
+    cursor: &cursor,
+  };
+  save(&model, Some(&state), &path, Format::Bpk, &options).expect("the save writes");
+
+  // A later save's record lands beside the earlier weights and cursor, as a move cut short between the two leaves it.
+  let mut later = AdamWConfig::new().init();
+  let _ = train(Tiny::filled(4, &device), &mut later, 0..3, &device);
+  let other = later.into_bytes().expect("the later record");
+  assert_ne!(&*other, &*record, "the two saves' records differ");
+  std::fs::write(scratch.path().join("tiny.optim.bpk"), &*other).expect("the later record is written");
+
+  let refused = load_state(&model, &path);
+
+  assert!(
+    matches!(refused, Err(NnError::Weights(WeightsError::State { .. }))),
+    "a record that is not the save's own is refused: {refused:?}"
+  );
 }
 
 #[test]

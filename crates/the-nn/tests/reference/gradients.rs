@@ -7,7 +7,7 @@ use the_compute::ops::sum_all;
 use the_nn::dropout::Mode;
 use the_nn::init::param_id;
 
-use super::support::{
+use super::common::{
   Evaluate, Oracle, RATE_HZ, SEED, TEXT_DIM, basis, encoder, flags, ints, montage, read, relative, small, tensor,
   training, uniform,
 };

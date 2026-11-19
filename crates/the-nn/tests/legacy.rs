@@ -7,8 +7,7 @@
 //! of 21 samples, word width 16, every head count asked as 4), plain and with `torch.compile`'s key prefix, and its
 //! outputs in `zte_tiny_io.safetensors`.
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +24,7 @@ use the_nn::legacy::{LegacyBatch, LegacyEncoder, LegacyError, UNUSED_BUFFERS, im
 use the_nn::model::Model;
 use the_nn::weights::{self, Format, LoadOptions, SaveOptions};
 
-use support::{RATE_HZ, compute, flags, ints, montage, names, params, read};
+use common::{RATE_HZ, compute, flags, ints, montage, names, params, read};
 
 /// The fixture model's channels, window and text width.
 const CHANNELS: usize = 6;

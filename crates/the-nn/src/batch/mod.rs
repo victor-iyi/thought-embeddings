@@ -102,9 +102,9 @@ impl DeviceBatch {
 /// The windows of one ladder shape.
 #[derive(Clone, Debug)]
 pub struct Tile {
-  /// `[W, 4 n + 21, C]` f32 samples, the fit not applied, zero padded.
+  /// `[W, s n + k - s, C]` f32 samples for a stem of kernel `k` and stride `s`, the fit not applied, zero padded.
   pub samples: Tensor<3>,
-  /// `[W, 4 n + 21]`: sample validity, false in padding.
+  /// `[W, s n + k - s]`: sample validity, false in padding.
   pub valid: Tensor<2, Bool>,
   /// `[W]`: each window's row of the fit and good-channel tables (its class).
   pub class: Tensor<1, Int>,
@@ -117,10 +117,33 @@ pub struct Tile {
 }
 
 impl Tile {
-  /// Samples per window for `tokens` tokens: `4 n + 21`, the stem's padding included.
+  /// The kernel of the default stem, in samples.
+  pub const DEFAULT_KERNEL: usize = 25;
+
+  /// The stride of the default stem, in samples.
+  pub const DEFAULT_STRIDE: usize = 4;
+
+  /// Samples per window for `tokens` tokens under the default stem (kernel 25, stride 4): `4 n + 21`, the stem's
+  /// padding included. [`samples_with`](Self::samples_with) gives any other stem's.
   #[must_use]
   pub const fn samples_for(tokens: usize) -> usize {
-    4 * tokens + 21
+    Self::samples_with(tokens, Self::DEFAULT_KERNEL, Self::DEFAULT_STRIDE)
+  }
+
+  /// Samples per window for `tokens` tokens under a stem of kernel `kernel` and stride `stride`: `s n + k - s`, the
+  /// stem's padding included, as [`Stem::rows_for`](crate::encoder::Stem::rows_for) gives it.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_nn::batch::Tile;
+  ///
+  /// assert_eq!(Tile::samples_with(8, 25, 4), Tile::samples_for(8));
+  /// assert_eq!(Tile::samples_with(8, 21, 4), 4 * 8 + 17);
+  /// ```
+  #[must_use]
+  pub const fn samples_with(tokens: usize, kernel: usize, stride: usize) -> usize {
+    (stride * tokens + kernel).saturating_sub(stride)
   }
 }
 

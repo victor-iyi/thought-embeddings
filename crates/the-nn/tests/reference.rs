@@ -3,8 +3,7 @@
 //! (windows of 121, 318 and 770 samples; readings of 11, 28 and 37 words). The `gradients` module holds autodiff to
 //! central differences.
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 #[path = "reference/gradients.rs"]
 mod gradients;
@@ -17,7 +16,7 @@ use the_nn::config::{EncoderConfig, ModelConfig};
 use the_nn::dropout::{MaskSource, Mode};
 use the_nn::model::Model;
 
-use support::{
+use common::{
   Evaluate, Oracle, RATE_HZ, SEED, TEXT_DIM, Window, ZUCO_READINGS, ZUCO_WINDOWS, basis, compute, device, encoder,
   fit_op, fitted_tile, flags, ints, montage, oracle_windows, read, relative, rounded, tables, tensor, tile, uniform,
 };

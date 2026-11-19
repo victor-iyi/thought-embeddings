@@ -2,8 +2,7 @@
 //! configs, 3,855,145 at the defaults, the oracle's counters exactly, and the worked rows of a median, a 99th
 //! percentile and a longest window and reading; and the Python-equivalent arm's 4,351,680 and its worked rows.
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 use burn::module::Module;
 use burn::store::ModuleSnapshot;
@@ -16,7 +15,7 @@ use the_nn::init;
 use the_nn::legacy::{LegacyEncoder, LegacyParams};
 use the_nn::model::Model;
 
-use support::{Oracle, RATE_HZ, SEED, TEXT_DIM, basis, compute, encoder, montage, real, uniform};
+use common::{Oracle, RATE_HZ, SEED, TEXT_DIM, basis, compute, encoder, montage, real, uniform};
 
 /// The default encoder's parameters at a text width of 768.
 const DEFAULT_PARAMS: u64 = 3_855_145;

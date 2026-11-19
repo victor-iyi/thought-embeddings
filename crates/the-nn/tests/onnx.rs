@@ -2,8 +2,7 @@
 //! weights and its card; two exports are byte-identical; the legacy arm is refused; and under `onnx-run`, `tract`
 //! computes what the Flex forward does on tiles of two shapes through one plan.
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,7 +17,7 @@ use the_nn::model::Model;
 use the_nn::onnx::{AXES, CARD_KEY, INPUTS, OUTPUT, OnnxError, OnnxOptions, export};
 use the_nn::weights::{self, Saved};
 
-use support::{RATE_HZ, SEED, TEXT_DIM, compute, montage, small, tables, uniform};
+use common::{RATE_HZ, SEED, TEXT_DIM, compute, montage, small, tables, uniform};
 
 /// The channels of the small model's montage.
 const CHANNELS: usize = 28;
@@ -154,7 +153,8 @@ fn the_graph_passes_check_with_the_documented_inputs_output_operators_weights_an
   let contents = the_formats::inspect(&dir.path().join("encoder.onnx")).expect("inspect reads the export");
   let card: serde_json::Value = serde_json::from_str(&contents.metadata[CARD_KEY]).expect("the card is JSON");
   let beside: serde_json::Value =
-    serde_json::from_slice(&std::fs::read(dir.path().join("export.json")).expect("export.json")).expect("JSON");
+    serde_json::from_slice(&std::fs::read(dir.path().join("encoder.onnx.export.json")).expect("the card"))
+      .expect("JSON");
 
   assert_eq!(card, saved.sidecar);
   assert_eq!(beside, saved.sidecar);
@@ -189,7 +189,7 @@ fn the_graph_passes_check_with_the_documented_inputs_output_operators_weights_an
   assert_eq!(saved.digest, weights::digest(&model).expect("a digest"));
   assert_eq!(
     saved.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
-    ["encoder.onnx", "export.json"]
+    ["encoder.onnx", "encoder.onnx.export.json"]
   );
 }
 
@@ -344,7 +344,7 @@ fn tract_against_flex(model: &Model, trained: &MontageBasis, fit: &FitTables, ch
   use the_nn::dropout::{MaskSource, Mode};
   use tract_onnx::prelude::{Framework, InferenceModelExt, IntoRunnable, TValue, Tensor as Value, tvec};
 
-  use support::{Window, fit_op, flags, ints, read, tile};
+  use common::{Window, fit_op, flags, ints, read, tile};
 
   let dir = tempfile::tempdir().expect("a temporary folder");
   let (_, bytes) = export_into(dir.path(), model, trained, fit);

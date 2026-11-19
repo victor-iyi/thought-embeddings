@@ -1,4 +1,4 @@
-//! `export.json`: what an exported weight file is, written beside it.
+//! The export card: what an exported weight file is, written beside it as `<file name>.export.json`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,10 +9,10 @@ use the_store::{FileEntry, Key, write_file};
 use super::{Format, Naming, SIDECAR, WeightsError};
 use crate::error::NnError;
 
-/// The schema of `export.json`.
+/// The schema of an export card.
 pub const EXPORT_SCHEMA: &str = "the.export/1";
 
-/// What the `export.json` of one weight file says.
+/// What the export card of one weight file says.
 #[derive(Clone, Copy, Debug)]
 pub struct Export<'a> {
   /// The weight file's name, in the same folder.
@@ -32,7 +32,7 @@ pub struct Export<'a> {
 }
 
 impl Export<'_> {
-  /// The content of `export.json`.
+  /// The content of the card.
   ///
   /// `resumable` is true only when the optimiser state rode along, which only `.bpk` and safetensors can carry.
   #[must_use]
@@ -58,7 +58,7 @@ impl Export<'_> {
     })
   }
 
-  /// Writes `export.json` into `dir`, and returns its entry and its content.
+  /// Writes the card into `dir` as [`sidecar_name`] of its file, and returns its entry and its content.
   ///
   /// # Errors
   ///
@@ -67,20 +67,33 @@ impl Export<'_> {
   pub fn write(&self, dir: &Path) -> Result<(FileEntry, Value), NnError> {
     let json = self.json();
 
-    Ok((write_card(dir, &json)?, json))
+    Ok((write_card(dir, self.file, &json)?, json))
   }
 }
 
-/// Writes a finished card as `export.json` into `dir`, indented, and returns its entry.
+/// The name of the card of the weight file `file`: `<file>.export.json`, so two exports in one folder keep a card
+/// each.
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(the_nn::weights::sidecar_name("model.bpk"), "model.bpk.export.json");
+/// ```
+#[must_use]
+pub fn sidecar_name(file: &str) -> String {
+  format!("{file}{SIDECAR}")
+}
+
+/// Writes a finished card of the weight file `file` into `dir` as [`sidecar_name`], indented, and returns its entry.
 ///
 /// # Errors
 ///
 /// [`WeightsError::Sidecar`] when the card cannot be serialised, and
 /// [`StoreError::Io`](the_store::StoreError::Io) when the file cannot be written.
-pub(crate) fn write_card(dir: &Path, card: &Value) -> Result<FileEntry, NnError> {
+pub(crate) fn write_card(dir: &Path, file: &str, card: &Value) -> Result<FileEntry, NnError> {
   let text = serde_json::to_string_pretty(card).map_err(|error| WeightsError::Sidecar {
     reason: error.to_string(),
   })?;
 
-  Ok(write_file(dir, SIDECAR, text.as_bytes())?)
+  Ok(write_file(dir, &sidecar_name(file), text.as_bytes())?)
 }

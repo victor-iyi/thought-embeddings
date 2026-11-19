@@ -1,23 +1,12 @@
 //! The harness rejecting a deliberately wrong op, forward and gradient.
 
+mod common;
+
 use std::f64::consts::PI;
 
+use common::values;
 use the_kernels::harness::{HarnessError, Op, Tolerance, check_forward, check_gradient};
 use the_kernels::oracle::{Counter, gelu, linear, normal_cdf};
-use the_store::counter::draw;
-
-/// `len` values in `[-1, 1)`, a pure function of `seed`.
-fn values(seed: u64, len: usize) -> Vec<f64> {
-  (0..len as u64)
-    .map(|index| unit_draw(seed, index) * 2.0 - 1.0)
-    .collect()
-}
-
-/// A draw in `[0, 1)` from the top 53 bits.
-#[expect(clippy::cast_precision_loss, reason = "53 bits convert to f64 exactly")]
-fn unit_draw(seed: u64, index: u64) -> f64 {
-  (draw(seed, 0, index) >> 11) as f64 / (1_u64 << 53) as f64
-}
 
 /// The standard normal density.
 fn density(x: f64) -> f64 {

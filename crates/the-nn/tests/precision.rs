@@ -8,13 +8,12 @@ use the_compute::ops::sum_all;
 use the_nn::init::{Scheme, fill};
 use the_nn::precision::{lin, linear_layer, ln, matmul, norm_layer};
 
-#[path = "reference/support.rs"]
-mod support;
+mod common;
 
 #[path = "precision/blocks.rs"]
 mod blocks;
 
-use support::uniform;
+use common::uniform;
 
 /// A map and a norm, as a block holds them.
 #[derive(Module, Debug)]

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use the_formats::{Contents, Dtype, FormatKind};
 
 use super::host::{self, OwnedTensor};
-use super::{CURSOR_KEY, OPTIM_KEY, OPTIM_PREFIX, WeightsError, bpk};
+use super::{CURSOR_KEY, OPTIM_DIGEST_KEY, OPTIM_KEY, OPTIM_PREFIX, WeightsError, bpk};
 use crate::error::NnError;
 use crate::init::path_hash;
 
@@ -59,14 +59,16 @@ struct Entry {
 ///
 /// A safetensors file's optimiser tensors are read alone, by their byte ranges. A `.bpk` export's record is read
 /// from `<stem>.optim.bpk` beside it as it is: its save checked that it is keyed by the paths' ids, which a module
-/// loaded from any container carries.
+/// loaded from any container carries, and recorded its digest in the `.bpk`, so a record that is not the one saved
+/// with these weights and this cursor is refused.
 ///
 /// The record is not handed to an optimiser here: `ModuleOptimizer::from_bytes` builds its tensors on Burn's default
 /// device, and the caller moves them to the run's device.
 ///
 /// # Errors
 ///
-/// [`WeightsError::State`] for a state that names a path the module lacks or is malformed, [`WeightsError::Read`]
+/// [`WeightsError::State`] for a state that names a path the module lacks or is malformed, and for a `.bpk` whose
+/// record beside it is not the one it was saved with; [`WeightsError::Read`]
 /// when the file cannot be read, and the errors of [`the_formats::inspect()`].
 pub fn load_state<M: Module>(model: &M, path: &Path) -> Result<Option<LoadedState>, NnError> {
   let contents = the_formats::inspect(path)?;
@@ -82,6 +84,22 @@ pub fn load_state<M: Module>(model: &M, path: &Path) -> Result<Option<LoadedStat
       let (dir, name) = super::split(path)?;
       let beside = dir.join(bpk::optimizer_name(&name));
       let bytes = std::fs::read(&beside).map_err(|source| WeightsError::Read { path: beside, source })?;
+      let recorded = contents.metadata.get(OPTIM_DIGEST_KEY).ok_or_else(|| {
+        state(format!(
+          "{} names no digest of its optimiser record (`{OPTIM_DIGEST_KEY}`), so the record beside it cannot be \
+           told apart from another save's",
+          path.display()
+        ))
+      })?;
+      let found = record_digest(&bytes).to_hex();
+
+      if found != *recorded {
+        return Err(state(format!(
+          "{} was saved with the optimiser record {recorded}, but the one beside it is {found}: the weights, the \
+           cursor and the record are not one save's",
+          path.display()
+        )));
+      }
 
       Bytes::from_bytes_vec(bytes)
     }
@@ -90,6 +108,19 @@ pub fn load_state<M: Module>(model: &M, path: &Path) -> Result<Option<LoadedStat
   };
 
   Ok(Some(LoadedState { optimizer, cursor }))
+}
+
+/// The digest of an optimiser record's bytes, which a `.bpk` saved with it records: the formats crate's BLAKE3
+/// tensor digest of the whole record taken as one byte tensor, so every byte counts, scalars and metadata too.
+pub(super) fn record_digest(optimizer: &[u8]) -> the_store::Key {
+  let shape = [optimizer.len() as u64];
+
+  the_formats::digest::tensors([the_formats::TensorView {
+    name: "optimizer",
+    dtype: Dtype::U8,
+    shape: &shape,
+    bytes: optimizer,
+  }])
 }
 
 /// The optimiser record `optimizer` keyed by `model`'s paths: its tensors as `optim/<path>/<field>`, sorted, and the

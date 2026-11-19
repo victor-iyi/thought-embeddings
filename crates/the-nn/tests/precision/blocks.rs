@@ -11,7 +11,7 @@ use the_nn::dropout::{DropCx, Group, MaskSource, Mode};
 use the_nn::init::fill;
 use the_nn::precision::LN_EPSILON;
 
-use super::support::{add, params, read, relative, uniform};
+use super::common::{add, params, read, relative, uniform};
 use super::{SEED, scheme};
 
 /// Model width of the test blocks.
