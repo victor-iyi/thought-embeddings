@@ -3,8 +3,7 @@
 
 mod common;
 
-use std::error::Error;
-
+use common::fold::TestResult;
 use common::{reading_cohort, trial_cohort};
 use the_store::Cancel;
 use the_verdict::{
@@ -12,9 +11,6 @@ use the_verdict::{
   MetricName, ModelFit, NamedFeatures, Scorecard, ScoringContext, VerdictError, bootstrap_interval, evaluate,
   floor_ranking, paired_bootstrap_interval, rank, scorecard,
 };
-
-/// The result type of these tests.
-type TestResult = Result<(), Box<dyn Error>>;
 
 /// Scores `subject` of `cohort` against everyone on `spec` with the default floors, under `context`.
 fn held_out(
@@ -156,6 +152,7 @@ fn a_features_floor_fitted_on_the_queries_is_refused_and_its_fit_is_recorded() -
     features: vec![NamedFeatures {
       name: "gaze".into(),
       values: &cohort.embeddings,
+      targets: None,
     }],
   };
   let spec = FloorSpec::Features { name: "gaze".into() };

@@ -50,6 +50,8 @@ pub struct CachedScorecard {
   pub floors_found: usize,
   /// Floors ranked and stored while making it; 0 when the scorecard itself was found.
   pub floors_made: usize,
+  /// The `verdict.scorecard` artifact's key: what a run's events, cursor and report name the card by.
+  pub key: Key,
 }
 
 /// The scorecard of `request`: the stored one, else ranked with the source `source` builds (not built when the
@@ -143,7 +145,7 @@ pub fn cached_scorecard<S: ScoreSource>(
     gallery_extras(gallery),
     request.query_vectors,
     request.universe_vectors,
-    floor_inputs,
+    &floor_inputs,
     fit_digest(&context.fit),
     &context.dataset,
     &context.model,
@@ -155,7 +157,7 @@ pub fn cached_scorecard<S: ScoreSource>(
   let mut made: Option<(Scorecard, usize, usize)> = None;
   let (artifact, outcome) = produce(store, &recipe, |dir| {
     let source = source()?;
-    let cached = FloorCache::new(store).rankings(floors, gallery, inputs, &context.fit, cancel)?;
+    let cached = FloorCache::new(store).keyed_rankings(&floor_inputs, gallery, inputs, &context.fit, cancel)?;
     let ranking = rank(gallery, &source, &KS, cancel)?;
     let card = scorecard(gallery, readings, &ranking, &cached.rankings, context, cancel)?;
 
@@ -171,12 +173,14 @@ pub fn cached_scorecard<S: ScoreSource>(
       outcome,
       floors_found,
       floors_made,
+      key: artifact.key(),
     }),
     None => Ok(CachedScorecard {
       card: read_json(&artifact, FILE)?,
       outcome,
       floors_found: 0,
       floors_made: 0,
+      key: artifact.key(),
     }),
   }
 }

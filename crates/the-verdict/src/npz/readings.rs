@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::{NpyArray, NpyData, Npz};
+use super::{NpyArray, NpyData, Npz, NpzWriter};
 use crate::{Embeddings, NpzError, PieceCounts, ReadingColumns, Readings, VerdictError};
 
 /// The task name given to every reading when the archive has no task column.
@@ -44,6 +44,30 @@ pub struct TextVectors {
 }
 
 impl NpzReadings {
+  /// The column of the embedding matrix, one row per reading.
+  pub const EMBEDDINGS: &str = "embeddings";
+
+  /// The column of each reading's subject name.
+  pub const SUBJECT: &str = "subject";
+
+  /// The column of each reading's task name.
+  pub const TASK: &str = "task";
+
+  /// The column of each reading's stimulus content id.
+  pub const CONTENT_ID: &str = "content_id";
+
+  /// The column of each reading's word count.
+  pub const N_WORDS: &str = "n_words";
+
+  /// The column of each reading's sub-word pieces per word.
+  pub const WORD_PIECES: &str = "word_pieces";
+
+  /// The column of a text gallery's stimulus ids.
+  pub const TEXT_CONTENT_ID: &str = "text_content_id";
+
+  /// The column of a text gallery's vectors.
+  pub const TEXT_VECTORS: &str = "text_vectors";
+
   /// Reads the readings of the archive at `path`.
   ///
   /// # Errors
@@ -61,10 +85,17 @@ impl NpzReadings {
   /// As [`NpzReadings::open`].
   pub fn from_npz(npz: &Npz) -> Result<Self, VerdictError> {
     // Decoded straight to f64 and moved in: the matrix is the biggest thing here, and is held once.
-    let (shape, values) = npz.floats("embeddings")?;
-    let rows = shape.first().copied().unwrap_or(0);
-    let dim = shape.get(1).copied().unwrap_or(0);
+    let (shape, values) = npz.floats(NpzReadings::EMBEDDINGS)?;
+    let [rows, dim] = table_shape(npz, NpzReadings::EMBEDDINGS, &shape)?;
     let embeddings = Embeddings::new(values, dim)?;
+
+    if embeddings.len() != rows {
+      return Err(VerdictError::Shape(format!(
+        "`{}` holds {} rows of {dim}, its shape says {rows}",
+        NpzReadings::EMBEDDINGS,
+        embeddings.len()
+      )));
+    }
 
     let column = |name: &str| -> Result<Option<NpyArray>, VerdictError> {
       let meta = format!("meta__{name}");
@@ -90,16 +121,19 @@ impl NpzReadings {
       }
     };
 
-    let subject_names = column("subject")?.ok_or_else(|| npz.error(NpzError::Missing("meta__subject".into())))?;
-    length_of("subject", &subject_names)?;
+    let subject_names =
+      column(NpzReadings::SUBJECT)?.ok_or_else(|| npz.error(NpzError::Missing("meta__subject".into())))?;
+    length_of(NpzReadings::SUBJECT, &subject_names)?;
     let subject_names = subject_names
       .to_strings()
-      .ok_or_else(|| bad(npz, "subject", "is not text"))?;
+      .ok_or_else(|| bad(npz, NpzReadings::SUBJECT, "is not text"))?;
 
-    let task_names = match column("task")? {
+    let task_names = match column(NpzReadings::TASK)? {
       Some(array) => {
-        length_of("task", &array)?;
-        array.to_strings().ok_or_else(|| bad(npz, "task", "is not text"))?
+        length_of(NpzReadings::TASK, &array)?;
+        array
+          .to_strings()
+          .ok_or_else(|| bad(npz, NpzReadings::TASK, "is not text"))?
       }
       None => vec![NO_TASK.to_owned(); rows],
     };
@@ -108,14 +142,16 @@ impl NpzReadings {
     let (tasks, task) = intern(&task_names);
 
     // Which readings share a text decides the positives, so it is read, never derived from a task and an index.
-    let stimulus = column("content_id")?.ok_or_else(|| npz.error(NpzError::NoContentId))?;
-    length_of("content_id", &stimulus)?;
+    let stimulus = column(NpzReadings::CONTENT_ID)?.ok_or_else(|| npz.error(NpzError::NoContentId))?;
+    length_of(NpzReadings::CONTENT_ID, &stimulus)?;
     let stimulus = stimuli(npz, &stimulus)?;
 
-    let length = match column("n_words")? {
+    let length = match column(NpzReadings::N_WORDS)? {
       Some(array) => {
-        length_of("n_words", &array)?;
-        let counts = array.to_i64().ok_or_else(|| bad(npz, "n_words", "is not integer"))?;
+        length_of(NpzReadings::N_WORDS, &array)?;
+        let counts = array
+          .to_i64()
+          .ok_or_else(|| bad(npz, NpzReadings::N_WORDS, "is not integer"))?;
 
         counts
           .iter()
@@ -125,13 +161,13 @@ impl NpzReadings {
       None => vec![0; rows],
     };
 
-    let pieces = match column("word_pieces")? {
+    let pieces = match column(NpzReadings::WORD_PIECES)? {
       Some(array) => {
-        length_of("word_pieces", &array)?;
-        let width = array.shape.get(1).copied().unwrap_or(0);
+        length_of(NpzReadings::WORD_PIECES, &array)?;
+        let [_, width] = table_shape(npz, NpzReadings::WORD_PIECES, &array.shape)?;
         let counts = array
           .to_i64()
-          .ok_or_else(|| bad(npz, "word_pieces", "is not integer"))?;
+          .ok_or_else(|| bad(npz, NpzReadings::WORD_PIECES, "is not integer"))?;
         let counts: Vec<u16> = counts
           .iter()
           .map(|&count| u16::try_from(count.max(0)).unwrap_or(u16::MAX))
@@ -161,21 +197,147 @@ impl NpzReadings {
       texts,
     })
   }
+
+  /// These readings as archive columns, in the names [`NpzReadings::open`] reads: `embeddings` (`<f8`), the reading
+  /// columns of [`NpzWriter::readings`], `word_pieces` (`<u2`, zero-padded to the longest stimulus) when there are
+  /// piece counts, and `text_content_id` with `text_vectors` when there is a text gallery.
+  ///
+  /// # Errors
+  ///
+  /// [`NpzError::Npy`] when a column cannot be encoded.
+  pub fn to_writer(&self) -> Result<NpzWriter, NpzError> {
+    let rows = self.readings.len();
+    let mut writer = NpzWriter::new();
+
+    writer.array(
+      Self::EMBEDDINGS,
+      &[rows as u64, self.embeddings.dim() as u64],
+      self.embeddings.as_slice(),
+    )?;
+    writer.readings(&self.readings)?;
+
+    if let Some(pieces) = &self.pieces {
+      let stimulus = &self.readings.columns().stimulus;
+      let width = stimulus
+        .iter()
+        .filter_map(|&id| pieces.counts(id).map(<[u16]>::len))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+      let mut table = vec![0_u16; rows * width];
+
+      for (row, &id) in table.chunks_exact_mut(width).zip(stimulus) {
+        if let Some(counts) = pieces.counts(id) {
+          row[..counts.len()].copy_from_slice(counts);
+        }
+      }
+
+      writer.array(Self::WORD_PIECES, &[rows as u64, width as u64], &table)?;
+    }
+
+    if let Some(texts) = &self.texts {
+      writer.array(Self::TEXT_CONTENT_ID, &[texts.ids.len() as u64], &texts.ids)?;
+      writer.array(
+        Self::TEXT_VECTORS,
+        &[texts.ids.len() as u64, texts.vectors.dim() as u64],
+        texts.vectors.as_slice(),
+      )?;
+    }
+
+    Ok(writer)
+  }
+
+  /// Writes these readings to `path` as an `.npz` that [`NpzReadings::open`] reads back equal, staged and renamed
+  /// into place.
+  ///
+  /// # Errors
+  ///
+  /// [`VerdictError::Npz`] when a column cannot be encoded, the archive passes the plain zip format's 4 GiB, or the
+  /// file cannot be written.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{Embeddings, NpzReadings, ReadingColumns, Readings};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["read".into()],
+  ///   subject: vec![0, 1],
+  ///   task: vec![0, 0],
+  ///   stimulus: vec![11, 11],
+  ///   length: vec![4, 4],
+  ///   recording: None,
+  /// })?;
+  /// let written = NpzReadings {
+  ///   readings,
+  ///   embeddings: Embeddings::new(vec![1.0, 0.0, 0.0, 1.0], 2)?,
+  ///   pieces: None,
+  ///   texts: None,
+  /// };
+  ///
+  /// let dir = tempfile::tempdir()?;
+  /// written.write(dir.path().join("readings.npz"))?;
+  ///
+  /// let read = NpzReadings::open(dir.path().join("readings.npz"))?;
+  /// assert_eq!(read.readings, written.readings);
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn write(&self, path: impl AsRef<Path>) -> Result<(), VerdictError> {
+    let path = path.as_ref();
+
+    self
+      .to_writer()
+      .map_err(|error| super::npz_error(path, error))?
+      .write(path)
+  }
+}
+
+impl NpzWriter {
+  /// Adds the reading columns [`NpzReadings::open`] reads, one entry per reading: `subject` and `task` (names),
+  /// `content_id` (`<u8`) and `n_words` (`<i8`, 0 for unknown).
+  ///
+  /// # Errors
+  ///
+  /// [`NpzError::Npy`] when a column cannot be encoded.
+  pub fn readings(&mut self, readings: &Readings) -> Result<&mut Self, NpzError> {
+    let columns = readings.columns();
+    let rows = [readings.len() as u64];
+    let name_of = |table: &[String], row: u32| table.get(row as usize).cloned().unwrap_or_default();
+
+    let subjects: Vec<String> = columns
+      .subject
+      .iter()
+      .map(|&row| name_of(&columns.subjects, row))
+      .collect();
+    let tasks: Vec<String> = columns.task.iter().map(|&row| name_of(&columns.tasks, row)).collect();
+    let words: Vec<i64> = columns.length.iter().map(|&count| i64::from(count)).collect();
+
+    self.strings(NpzReadings::SUBJECT, &subjects)?;
+    self.strings(NpzReadings::TASK, &tasks)?;
+    self.array(NpzReadings::CONTENT_ID, &rows, &columns.stimulus)?;
+    self.array(NpzReadings::N_WORDS, &rows, &words)
+  }
 }
 
 /// The archive's text table, or `None` when it has neither array.
 fn text_vectors(npz: &Npz) -> Result<Option<TextVectors>, VerdictError> {
-  match (npz.contains("text_content_id"), npz.contains("text_vectors")) {
+  match (
+    npz.contains(NpzReadings::TEXT_CONTENT_ID),
+    npz.contains(NpzReadings::TEXT_VECTORS),
+  ) {
     (false, false) => Ok(None),
     (true, true) => {
-      let ids = stimuli(npz, &npz.array("text_content_id")?)?;
-      let (shape, values) = npz.floats("text_vectors")?;
-      let (rows, dim) = (shape.first().copied().unwrap_or(0), shape.get(1).copied().unwrap_or(0));
+      let ids = stimuli(npz, &npz.array(NpzReadings::TEXT_CONTENT_ID)?)?;
+      let (shape, values) = npz.floats(NpzReadings::TEXT_VECTORS)?;
+      let [rows, dim] = table_shape(npz, NpzReadings::TEXT_VECTORS, &shape)?;
 
       if rows != ids.len() {
         return Err(bad(
           npz,
-          "text_vectors",
+          NpzReadings::TEXT_VECTORS,
           &format!("has {rows} rows, `text_content_id` {}", ids.len()),
         ));
       }
@@ -185,8 +347,16 @@ fn text_vectors(npz: &Npz) -> Result<Option<TextVectors>, VerdictError> {
         vectors: Embeddings::new(values, dim)?,
       }))
     }
-    (true, false) => Err(npz.error(NpzError::Missing("text_vectors".into()))),
-    (false, true) => Err(npz.error(NpzError::Missing("text_content_id".into()))),
+    (true, false) => Err(npz.error(NpzError::Missing(NpzReadings::TEXT_VECTORS.into()))),
+    (false, true) => Err(npz.error(NpzError::Missing(NpzReadings::TEXT_CONTENT_ID.into()))),
+  }
+}
+
+/// The rows and columns of a column that must be a 2-D table.
+fn table_shape(npz: &Npz, column: &str, shape: &[usize]) -> Result<[usize; 2], VerdictError> {
+  match *shape {
+    [rows, columns] => Ok([rows, columns]),
+    _ => Err(bad(npz, column, "is not a 2-D table")),
   }
 }
 
@@ -221,9 +391,9 @@ fn stimuli(npz: &Npz, array: &NpyArray) -> Result<Vec<u64>, VerdictError> {
     NpyData::Uint(values) => Ok(values.clone()),
     _ => array
       .to_i64()
-      .ok_or_else(|| bad(npz, "content_id", "is not integer"))?
+      .ok_or_else(|| bad(npz, NpzReadings::CONTENT_ID, "is not integer"))?
       .iter()
-      .map(|&id| u64::try_from(id).map_err(|_| bad(npz, "content_id", "holds a negative id")))
+      .map(|&id| u64::try_from(id).map_err(|_| bad(npz, NpzReadings::CONTENT_ID, "holds a negative id")))
       .collect(),
   }
 }

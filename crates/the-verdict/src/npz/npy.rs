@@ -138,6 +138,8 @@ struct Layout<'a> {
   descr: String,
   /// The shape.
   shape: Vec<usize>,
+  /// The number of values: the shape's product, checked not to overflow.
+  count: usize,
   /// Bytes per value (per string for `<U`).
   width: usize,
   /// The value bytes, exactly `count * width` of them.
@@ -174,7 +176,11 @@ fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
     return Err(fail("Fortran-order arrays are not read"));
   }
 
-  let count: usize = shape.iter().product();
+  // The header is untrusted: a product or a width that overflows is refused, never wrapped.
+  let count = shape
+    .iter()
+    .try_fold(1_usize, |acc, &dim| acc.checked_mul(dim))
+    .ok_or_else(|| fail("shape overflows"))?;
   let data = &bytes[header_start + header_len..];
   let unsupported = || NpzError::Dtype {
     member: member.to_owned(),
@@ -186,15 +192,26 @@ fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
     "<i2" | "<u2" => 2,
     "<f4" | "<i4" | "<u4" => 4,
     "<f8" | "<i8" | "<u8" => 8,
-    text if text.starts_with("<U") => 4 * text[2..].parse::<usize>().map_err(|_| unsupported())?,
+    text if text.starts_with("<U") => text[2..]
+      .parse::<usize>()
+      .map_err(|_| unsupported())?
+      .checked_mul(4)
+      .ok_or_else(|| fail("shape overflows"))?,
     _ => return Err(unsupported()),
   };
 
-  let data = data.get(..count * width).ok_or_else(|| fail("data cut short"))?;
+  // Zero-width strings hold no bytes, so their count is bounded by nothing in the member: only an empty one is read.
+  if width == 0 && count > 0 {
+    return Err(fail("zero-width strings with a nonzero count"));
+  }
+
+  let length = count.checked_mul(width).ok_or_else(|| fail("shape overflows"))?;
+  let data = data.get(..length).ok_or_else(|| fail("data cut short"))?;
 
   Ok(Layout {
     descr,
     shape,
+    count,
     width,
     data,
   })
@@ -228,6 +245,48 @@ pub(super) fn parse_f64(member: &str, bytes: &[u8]) -> Result<(Vec<usize>, Vec<f
   Ok((shape, values))
 }
 
+/// A one-dimensional `.npy` of fixed-width UTF-32 strings (`<U{n}`, `n` the longest string's characters, at least
+/// 1), version 1.0, its header padded to a multiple of 64 bytes as numpy writes it.
+pub(super) fn unicode(member: &str, values: &[String]) -> Result<Vec<u8>, NpzError> {
+  let width = values
+    .iter()
+    .map(|value| value.chars().count())
+    .max()
+    .unwrap_or(1)
+    .max(1);
+  let dictionary = format!(
+    "{{'descr': '<U{width}', 'fortran_order': False, 'shape': ({},), }}",
+    values.len()
+  );
+
+  // The magic, version, length field, dictionary and closing newline fill a multiple of 64 bytes.
+  let total = (MAGIC.len() + 4 + dictionary.len() + 1).next_multiple_of(64);
+  let header_len = u16::try_from(total - MAGIC.len() - 4).map_err(|_| NpzError::Npy {
+    member: member.to_owned(),
+    reason: "header too long".to_owned(),
+  })?;
+
+  let mut bytes = Vec::with_capacity(total + 4 * width * values.len());
+  bytes.extend_from_slice(MAGIC);
+  bytes.extend_from_slice(&[1, 0]);
+  bytes.extend_from_slice(&header_len.to_le_bytes());
+  bytes.extend_from_slice(dictionary.as_bytes());
+  bytes.resize(total - 1, b' ');
+  bytes.push(b'\n');
+
+  for value in values {
+    let start = bytes.len();
+
+    for character in value.chars() {
+      bytes.extend_from_slice(&u32::from(character).to_le_bytes());
+    }
+
+    bytes.resize(start + 4 * width, 0);
+  }
+
+  Ok(bytes)
+}
+
 /// Reads an `.npy` member named `member` from its bytes.
 pub(super) fn parse(member: &str, bytes: &[u8]) -> Result<NpyArray, NpzError> {
   let fail = |reason: &str| NpzError::Npy {
@@ -237,10 +296,10 @@ pub(super) fn parse(member: &str, bytes: &[u8]) -> Result<NpyArray, NpzError> {
   let Layout {
     descr,
     shape,
+    count,
     width,
     data,
   } = layout(member, bytes)?;
-  let count: usize = shape.iter().product();
 
   let values = match descr.as_str() {
     "|b1" => NpyData::Bool(data.iter().map(|&byte| byte != 0).collect()),

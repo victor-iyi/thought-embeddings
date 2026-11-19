@@ -238,6 +238,7 @@ fn the_feature_floor_needs_a_train_split_and_a_reader_gallery() -> Result<(), Ve
     features: vec![NamedFeatures {
       name: "gaze".into(),
       values: &values,
+      targets: None,
     }],
   };
   let spec = FloorSpec::Features { name: "gaze".into() };
@@ -261,18 +262,69 @@ fn the_feature_floor_needs_a_train_split_and_a_reader_gallery() -> Result<(), Ve
 fn defaults_add_signatures_and_features_when_given() -> Result<(), VerdictError> {
   let pieces = PieceCounts::default();
   let values = Embeddings::new(vec![0.0; 2], 2)?;
-  let inputs = FloorInputs {
-    pieces: Some(&pieces),
-    features: vec![NamedFeatures {
-      name: "gaze".into(),
-      values: &values,
-    }],
+  let readings = one_reading_per_text(&[3]);
+  let texts = TextVectors {
+    ids: vec![1],
+    vectors: Embeddings::new(vec![1.0, 0.0], 2)?,
+  };
+  let gaze = |targets| NamedFeatures {
+    name: "gaze".into(),
+    values: &values,
+    targets,
   };
 
-  let floors = FloorSpec::defaults(&inputs);
+  // Without text targets a feature set cannot be mapped to texts: only its features floor is listed.
+  let untargeted = FloorSpec::defaults(&FloorInputs {
+    pieces: Some(&pieces),
+    features: vec![gaze(None)],
+  });
 
-  assert_eq!(floors.len(), 3 + 3 + 1);
-  assert_eq!(floors.last(), Some(&FloorSpec::Features { name: "gaze".into() }));
+  assert_eq!(untargeted.len(), 3 + 3 + 1);
+  assert_eq!(untargeted[6..], [FloorSpec::Features { name: "gaze".into() }]);
+
+  let floors = FloorSpec::defaults(&FloorInputs {
+    pieces: Some(&pieces),
+    features: vec![gaze(Some(TextTargets {
+      readings: &readings,
+      texts: &texts,
+    }))],
+  });
+
+  // With them, each feature set gives its features floor and its features-to-text floor; `defaults_for` keeps the one
+  // that runs on a gallery.
+  assert_eq!(floors.len(), 3 + 3 + 2);
+  assert_eq!(
+    floors[6..],
+    [
+      FloorSpec::Features { name: "gaze".into() },
+      FloorSpec::FeaturesToText {
+        name: "gaze".into(),
+        ridge: DEFAULT_RIDGE,
+      },
+    ]
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_features_to_text_map_fits_on_the_train_readings_with_a_text_and_refuses_fewer_than_its_features()
+-> Result<(), VerdictError> {
+  let readings = Readings::new(ReadingColumns {
+    subjects: vec!["S".into()],
+    tasks: vec!["read".into()],
+    subject: vec![0; 5],
+    task: vec![0; 5],
+    stimulus: vec![1, 0, 2, 3, 0],
+    length: vec![4; 5],
+    recording: None,
+  })?;
+
+  assert_eq!(features_to_text_rows(&readings, &[0, 1, 2, 4], 2), Ok(vec![0, 2]));
+  assert_eq!(
+    features_to_text_rows(&readings, &[0, 1, 2, 4], 3),
+    Err(TooFewTexts { fitted: 2, dim: 3 })
+  );
 
   Ok(())
 }

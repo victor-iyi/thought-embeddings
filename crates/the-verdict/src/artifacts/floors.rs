@@ -98,13 +98,28 @@ impl<'a> FloorCache<'a> {
     fit: &Fit,
     cancel: &Cancel,
   ) -> Result<CachedFloor, VerdictError> {
-    // The fit is read only by a features floor; hashing it for a length or a signature would rank them again.
-    let fit_key = matches!(spec, FloorSpec::Features { .. }).then(|| fit_digest(fit));
+    self.keyed_ranking(spec, inputs_digest(spec, gallery, inputs), gallery, inputs, fit, cancel)
+  }
+
+  /// [`FloorCache::ranking`] with the digest of `spec`'s inputs ([`inputs_digest`]) already made by the caller.
+  fn keyed_ranking(
+    self,
+    spec: &FloorSpec,
+    digest: Option<String>,
+    gallery: &Gallery,
+    inputs: &FloorInputs<'_>,
+    fit: &Fit,
+    cancel: &Cancel,
+  ) -> Result<CachedFloor, VerdictError> {
+    // The fit is read only by the floors fitted on features; hashing it for a length or a signature would rank them
+    // again.
+    let fitted = matches!(spec, FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. });
+    let fit_key = fitted.then(|| fit_digest(fit));
     let recipe = Recipe::new("verdict.floor", producer!("the-verdict/floor", FLOOR_VERSION)).params(&(
       gallery.key(),
       gallery_extras(gallery),
       spec,
-      inputs_digest(spec, gallery, inputs),
+      digest,
       fit_key,
     ))?;
 
@@ -133,6 +148,24 @@ impl FloorCache<'_> {
     fit: &Fit,
     cancel: &Cancel,
   ) -> Result<CachedFloors, VerdictError> {
+    let keyed: Vec<(&FloorSpec, Option<String>)> = specs
+      .iter()
+      .map(|spec| (spec, inputs_digest(spec, gallery, inputs)))
+      .collect();
+
+    self.keyed_rankings(&keyed, gallery, inputs, fit, cancel)
+  }
+
+  /// [`FloorCache::rankings`] with each floor's input digest ([`inputs_digest`]) already made by the caller, so a
+  /// scorecard that keyed itself on them does not hash the same tables again.
+  pub(super) fn keyed_rankings(
+    self,
+    specs: &[(&FloorSpec, Option<String>)],
+    gallery: &Gallery,
+    inputs: &FloorInputs<'_>,
+    fit: &Fit,
+    cancel: &Cancel,
+  ) -> Result<CachedFloors, VerdictError> {
     let mut found = CachedFloors {
       rankings: Vec::with_capacity(specs.len()),
       outcomes: Vec::with_capacity(specs.len()),
@@ -141,8 +174,8 @@ impl FloorCache<'_> {
     };
 
     // One floor at a time: each ranking already runs on all cores, and a floor that fails stops the rest.
-    for spec in specs {
-      let cached = self.ranking(spec, gallery, inputs, fit, cancel)?;
+    for &(spec, ref digest) in specs {
+      let cached = self.keyed_ranking(spec, digest.clone(), gallery, inputs, fit, cancel)?;
 
       if cached.outcome == Outcome::Hit {
         found.hits += 1;
@@ -168,7 +201,8 @@ pub(super) fn gallery_extras(gallery: &Gallery) -> (usize, usize, usize) {
 }
 
 /// A digest of what `spec` reads besides the gallery: the piece counts of the gallery's stimuli for a signature, the
-/// feature table for a feature floor, nothing for a length.
+/// feature table for a feature floor, the feature table with each reading's stimulus and every text vector for a
+/// features-to-text floor, nothing for a length.
 pub(super) fn inputs_digest(spec: &FloorSpec, gallery: &Gallery, inputs: &FloorInputs<'_>) -> Option<String> {
   let mut hasher = blake3::Hasher::new();
 
@@ -195,11 +229,31 @@ pub(super) fn inputs_digest(spec: &FloorSpec, gallery: &Gallery, inputs: &FloorI
     FloorSpec::Features { name } => {
       let features = inputs.features.iter().find(|features| &features.name == name)?;
 
-      hasher.update(&(features.values.dim() as u64).to_le_bytes());
+      features.values.hash_into(&mut hasher);
+    }
+    FloorSpec::FeaturesToText { name, .. } => {
+      let features = inputs.features.iter().find(|features| &features.name == name)?;
 
-      for value in features.values.as_slice() {
-        hasher.update(&value.to_bits().to_le_bytes());
+      features.values.hash_into(&mut hasher);
+
+      // Without targets the floor is refused; the marker keeps that key apart from any with targets.
+      let Some(targets) = features.targets else {
+        hasher.update(b"no targets");
+
+        return Some(hasher.finalize().to_hex().to_string());
+      };
+
+      for &stimulus in &targets.readings.columns().stimulus {
+        hasher.update(&stimulus.to_le_bytes());
       }
+
+      hasher.update(&(targets.texts.ids.len() as u64).to_le_bytes());
+
+      for &id in &targets.texts.ids {
+        hasher.update(&id.to_le_bytes());
+      }
+
+      targets.texts.vectors.hash_into(&mut hasher);
     }
   }
 

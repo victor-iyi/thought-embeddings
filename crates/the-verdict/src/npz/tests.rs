@@ -29,9 +29,13 @@ fn stored_zip(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let offset = u32::try_from(bytes.len()).unwrap_or(0);
     let size = u32::try_from(data.len()).unwrap_or(0);
     let name_len = u16::try_from(name.len()).unwrap_or(0);
+    let mut crc = flate2::Crc::new();
+    crc.update(data);
+    let crc = crc.sum().to_le_bytes();
 
     bytes.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
-    bytes.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&crc);
     bytes.extend_from_slice(&size.to_le_bytes());
     bytes.extend_from_slice(&size.to_le_bytes());
     bytes.extend_from_slice(&name_len.to_le_bytes());
@@ -40,7 +44,8 @@ fn stored_zip(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
     bytes.extend_from_slice(data);
 
     directory.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
-    directory.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    directory.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    directory.extend_from_slice(&crc);
     directory.extend_from_slice(&size.to_le_bytes());
     directory.extend_from_slice(&size.to_le_bytes());
     directory.extend_from_slice(&name_len.to_le_bytes());
@@ -251,6 +256,97 @@ fn floats_decode_straight_to_the_values_array_gives_widened() -> Result<(), Verd
       ..
     })
   ));
+
+  Ok(())
+}
+
+#[test]
+fn a_member_whose_bytes_fail_their_crc_is_refused() -> Result<(), VerdictError> {
+  let floats: Vec<u8> = [1.5_f64, -2.0].iter().flat_map(|x| x.to_le_bytes()).collect();
+  let mut archive = stored_zip(&[(
+    "x.npy",
+    npy("{'descr': '<f8', 'fortran_order': False, 'shape': (2,), }", &floats),
+  )]);
+
+  // The last byte of the second float, inside the stored member: the value changes, the shape does not.
+  let at = 30 + "x.npy".len() + 64 + 15;
+  archive[at] ^= 0x01;
+  let npz = Npz::from_bytes("memory.npz", archive)?;
+
+  let read = npz.array("x");
+
+  assert!(
+    matches!(&read, Err(VerdictError::Npz { source: NpzError::Zip(reason), .. }) if reason.contains("CRC-32")),
+    "{read:?}"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_header_whose_shape_overflows_is_refused() -> Result<(), VerdictError> {
+  let archive = stored_zip(&[
+    (
+      "huge.npy",
+      npy(
+        "{'descr': '<f8', 'fortran_order': False, 'shape': (4294967296, 4294967296), }",
+        &[0; 8],
+      ),
+    ),
+    (
+      "wide.npy",
+      npy(
+        "{'descr': '<f8', 'fortran_order': False, 'shape': (2305843009213693952,), }",
+        &[0; 8],
+      ),
+    ),
+    (
+      "letters.npy",
+      npy(
+        "{'descr': '<U4611686018427387904', 'fortran_order': False, 'shape': (1,), }",
+        &[0; 8],
+      ),
+    ),
+  ]);
+  let npz = Npz::from_bytes("memory.npz", archive)?;
+
+  for name in ["huge", "wide", "letters"] {
+    let read = npz.array(name);
+
+    assert!(
+      matches!(&read, Err(VerdictError::Npz { source: NpzError::Npy { reason, .. }, .. }) if reason == "shape overflows"),
+      "{name}: {read:?}"
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn zero_width_strings_with_a_count_are_refused_and_without_one_read_empty() -> Result<(), VerdictError> {
+  let archive = stored_zip(&[
+    (
+      "many.npy",
+      npy(
+        "{'descr': '<U0', 'fortran_order': False, 'shape': (1000000000000,), }",
+        &[],
+      ),
+    ),
+    (
+      "none.npy",
+      npy("{'descr': '<U0', 'fortran_order': False, 'shape': (0,), }", &[]),
+    ),
+  ]);
+  let npz = Npz::from_bytes("memory.npz", archive)?;
+
+  assert!(matches!(
+    npz.array("many"),
+    Err(VerdictError::Npz {
+      source: NpzError::Npy { .. },
+      ..
+    })
+  ));
+  assert_eq!(npz.array("none")?.data, NpyData::Str(Vec::new()));
 
   Ok(())
 }

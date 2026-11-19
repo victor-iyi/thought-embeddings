@@ -1,10 +1,14 @@
 //! Synthetic cohorts for the integration tests: a trial cohort (class labels as stimuli, no lengths) and a reading
-//! cohort (sentences with word counts), with embeddings that carry a planted signal.
+//! cohort (sentences with word counts), with embeddings that carry a planted signal; a dataset folded once
+//! and a text case.
 
 #![allow(
   dead_code,
   reason = "a module compiled into several test binaries, where `expect` cannot hold for all"
 )]
+
+pub mod fold;
+pub mod text;
 
 use the_verdict::{Embeddings, ReadingColumns, Readings, Stream, VerdictError};
 
@@ -23,6 +27,11 @@ pub fn on_pool<T: Send>(threads: usize, work: impl FnOnce() -> T + Send) -> T {
     .build()
     .unwrap_or_else(|error| panic!("a pool of {threads}: {error}"))
     .install(work)
+}
+
+/// Asserts two floats agree within `tolerance`.
+pub fn close(found: f64, want: f64, tolerance: f64, what: &str) {
+  assert!((found - want).abs() <= tolerance, "{what}: {found} against {want}");
 }
 
 /// One embedding per (subject, stimulus) row: the stimulus's direction plus uniform noise of width `noise`.

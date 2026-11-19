@@ -2,6 +2,7 @@
 //! same gallery, positives and queries as the score they bound.
 
 mod pieces;
+mod ridge;
 mod sources;
 
 #[cfg(test)]
@@ -13,9 +14,16 @@ use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
 pub use pieces::{PieceCounts, SignatureKind};
+pub use ridge::ridge_map;
+pub(crate) use ridge::{ridge_solve, transposed};
+pub(crate) use sources::Standard;
 
 use crate::rank::{KS, Ranking, rank};
-use crate::{Embeddings, Fit, Gallery, GallerySpec, VerdictError};
+use crate::{Embeddings, Fit, Gallery, GallerySpec, Readings, TextVectors, VerdictError};
+
+// Thousandths, so a spec stays `Eq` and `Hash`: 1000 is a ridge of 1 on standardised features.
+/// The ridge [`FloorSpec::defaults`] gives a features-to-text floor, in thousandths.
+pub const DEFAULT_RIDGE: u32 = 1000;
 
 /// A floor: a brain-free score function fed through the same kernel and exclusion rules as the score.
 ///
@@ -52,11 +60,27 @@ pub enum FloorSpec {
     /// The feature set's name in [`FloorInputs::features`].
     name: String,
   },
+  /// A ridge map from a brain-free per-reading vector to the text vectors, fitted on the train split, then scored
+  /// against a text gallery exactly as the model is.
+  ///
+  /// The features are standardised as [`FloorSpec::Features`] does; the map
+  /// `W = (F^T F + ridge I)^-1 F^T T` takes the train readings' features `F` to their texts' vectors `T`, and each
+  /// query's `F W` is ranked by cosine against the gallery's texts.
+  FeaturesToText {
+    /// The feature set's name in [`FloorInputs::features`].
+    name: String,
+    /// The ridge, in thousandths.
+    ridge: u32,
+  },
 }
 
 impl FloorSpec {
   /// The floors every scorecard lists: length at tolerance 0, 1 and 2, each piece signature when piece counts are
-  /// given, and each named feature set.
+  /// given, and for each named feature set its features floor and, when it carries text targets, its features-to-text
+  /// floor (ridge [`DEFAULT_RIDGE`]); [`defaults_for`](Self::defaults_for) keeps the one that runs on a gallery.
+  ///
+  /// A feature set without targets cannot be mapped to texts, so its features-to-text floor is left out rather than
+  /// listed and refused, which would fail the whole card; a report names it among its missing floors.
   #[must_use]
   pub fn defaults(inputs: &FloorInputs<'_>) -> Vec<Self> {
     let mut floors: Vec<Self> = [0, 1, 2].into_iter().map(|tol| Self::Length { tol }).collect();
@@ -65,9 +89,18 @@ impl FloorSpec {
       floors.extend(SignatureKind::ALL.into_iter().map(|kind| Self::Signature { kind }));
     }
 
-    floors.extend(inputs.features.iter().map(|features| Self::Features {
-      name: features.name.clone(),
-    }));
+    for features in &inputs.features {
+      floors.push(Self::Features {
+        name: features.name.clone(),
+      });
+
+      if features.targets.is_some() {
+        floors.push(Self::FeaturesToText {
+          name: features.name.clone(),
+          ridge: DEFAULT_RIDGE,
+        });
+      }
+    }
 
     floors
   }
@@ -95,11 +128,15 @@ impl FloorSpec {
   }
 
   /// Whether this floor cannot tell candidates apart on `gallery`: a length floor whose tolerance reaches the
-  /// gallery's own length band scores every candidate 1, so it ties them all and equals chance.
+  /// gallery's own length band scores every candidate 1, so it ties them all and equals chance. A features floor on
+  /// a text gallery (its candidates are texts, not readings) and a features-to-text floor on a reader gallery (its
+  /// candidates are readings, not texts) have no candidate to score at all.
   #[must_use]
   pub fn is_vacuous_on(&self, gallery: GallerySpec) -> bool {
     match (self, gallery.band()) {
       (Self::Length { tol }, Some(band)) => *tol >= band,
+      (Self::Features { .. }, _) => gallery.is_text(),
+      (Self::FeaturesToText { .. }, _) => !gallery.is_text(),
       _ => false,
     }
   }
@@ -111,18 +148,73 @@ impl fmt::Display for FloorSpec {
       Self::Length { tol } => write!(f, "length +-{tol}"),
       Self::Signature { kind } => write!(f, "piece signature ({kind})"),
       Self::Features { name } => write!(f, "features `{name}`"),
+      Self::FeaturesToText { name, ridge } => {
+        write!(
+          f,
+          "features `{name}` mapped to text (ridge {}.{:03})",
+          ridge / 1000,
+          ridge % 1000
+        )
+      }
     }
   }
 }
 
-/// A brain-free per-reading feature set: one row per reading of the [`Readings`](crate::Readings) the gallery was
-/// built from, NaN where a value is missing.
+/// A brain-free per-reading feature set: one row per reading of the [`Readings`] the gallery was built from, NaN
+/// where a value is missing.
 #[derive(Clone, Debug)]
 pub struct NamedFeatures<'a> {
-  /// The name a [`FloorSpec::Features`] refers to.
+  /// The name a [`FloorSpec::Features`] or [`FloorSpec::FeaturesToText`] refers to.
   pub name: String,
   /// The values, one row per reading.
   pub values: &'a Embeddings,
+  /// The texts a features-to-text floor maps the values to; `None` refuses that floor.
+  pub targets: Option<TextTargets<'a>>,
+}
+
+/// The text side of a features-to-text floor: which text each reading read, and every text's vector.
+#[derive(Clone, Copy, Debug)]
+pub struct TextTargets<'a> {
+  /// The readings the features' rows are: a train reading's target is its stimulus's vector.
+  pub readings: &'a Readings,
+  /// One vector per text, found by content id: the train readings' texts and the gallery's.
+  pub texts: &'a TextVectors,
+}
+
+/// Too few train readings read a text for a features-to-text map to fit its features.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{fitted} train readings with a text cannot fit {dim} features")]
+pub struct TooFewTexts {
+  /// The train readings that read a text.
+  pub fitted: usize,
+  /// The features the map would fit.
+  pub dim: usize,
+}
+
+/// The train readings a features-to-text floor fits its map on: those of `train` that read a text.
+///
+/// A caller that lists the floor can ask this first, so a fold too small for the map leaves it out instead of
+/// failing every card.
+///
+/// # Errors
+///
+/// [`TooFewTexts`] when fewer of them read a text than there are features (`dim`).
+pub fn features_to_text_rows(readings: &Readings, train: &[usize], dim: usize) -> Result<Vec<usize>, TooFewTexts> {
+  // A train reading without a stimulus has no target.
+  let fitted: Vec<usize> = train
+    .iter()
+    .copied()
+    .filter(|&row| readings.stimulus(row) != 0)
+    .collect();
+
+  if fitted.len() < dim {
+    return Err(TooFewTexts {
+      fitted: fitted.len(),
+      dim,
+    });
+  }
+
+  Ok(fitted)
 }
 
 /// What the floors beyond length need.
@@ -139,9 +231,10 @@ pub struct FloorInputs<'a> {
 /// # Errors
 ///
 /// [`VerdictError::Floor`] when the floor cannot run here: a signature floor without piece counts, a feature floor
-/// whose features are missing, misshapen, on a text gallery, or without a train-split fit;
-/// [`VerdictError::FitSawQueries`] when a feature floor's train split holds a query or a gallery reading of a query
-/// subject. Otherwise the errors of [`rank`].
+/// whose features are missing, misshapen, on a text gallery, or without a train-split fit, a features-to-text floor
+/// on a reader gallery, without a train-split fit or text targets, with fewer train readings than features or a text
+/// without a vector; [`VerdictError::FitSawQueries`] when a feature floor's train split holds a query or a gallery
+/// reading of a query subject. Otherwise the errors of [`rank`].
 ///
 /// # Examples
 ///
@@ -209,6 +302,36 @@ pub fn floor_ranking(
         .find(|features| &features.name == name)
         .ok_or_else(|| refuse("no feature set of that name was given"))?;
       let source = sources::features(gallery, features.values, rows).map_err(|error| refuse(&error.to_string()))?;
+
+      rank(gallery, &source, &KS, cancel)
+    }
+    FloorSpec::FeaturesToText { name, ridge } => {
+      if !gallery.spec().is_text() {
+        return Err(refuse(
+          "the map's candidates are texts, and the candidates of a reader gallery are readings",
+        ));
+      }
+
+      let Fit::TrainSplit { rows } = fit else {
+        return Err(refuse(
+          "features are standardised on a train split, and the fit is not one",
+        ));
+      };
+
+      // Neither the standardisation nor the map may have seen what it ranks.
+      fit.check_gallery(gallery)?;
+
+      let features = inputs
+        .features
+        .iter()
+        .find(|features| &features.name == name)
+        .ok_or_else(|| refuse("no feature set of that name was given"))?;
+      let targets = features
+        .targets
+        .ok_or_else(|| refuse("no text targets were given with the features"))?;
+      let ridge = f64::from(*ridge) / 1000.0;
+      let source = sources::features_to_text(gallery, features.values, &targets, rows, ridge)
+        .map_err(|error| refuse(&error.to_string()))?;
 
       rank(gallery, &source, &KS, cancel)
     }

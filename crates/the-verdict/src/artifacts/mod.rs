@@ -1,16 +1,17 @@
 //! The verdict's artifacts in the store: readings, per-query floor rankings and scorecards, each found again on a
-//! rerun.
+//! rerun; and the layouts other crates' artifacts share with Verdict: the text vectors and piece counts
+//! ([`text`]), and a held-out report ([`report`]).
 
 mod floors;
 mod readings;
+pub mod report;
 mod scorecards;
+pub mod text;
 
 pub use floors::{CachedFloor, CachedFloors, FloorCache};
-pub use readings::{StoredReadings, column_readings, frame_readings};
+pub use readings::{StoredReadings, StoredUnitReadings, column_readings, frame_readings, unit_readings};
 pub use scorecards::{CachedScorecard, SCORECARD_VERSION, ScorecardRequest, cached_scorecard};
 
-use std::fs::File;
-use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
 use serde::Serialize;
@@ -60,23 +61,57 @@ fn produce(
 }
 
 /// Writes `value` as compact JSON to `dir/name`.
+///
+/// The bytes are made whole first and written by one call that reports every failure, so a full disk never leaves a
+/// truncated file to be published under the key.
 fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), VerdictError> {
   let path = dir.join(name);
-  let file = File::create(&path).map_err(|source| VerdictError::Io {
+  let bytes = serde_json::to_vec(value).map_err(|source| VerdictError::Json {
     path: path.clone(),
     source,
   })?;
 
-  serde_json::to_writer(BufWriter::new(file), value).map_err(|source| VerdictError::Json { path, source })
+  std::fs::write(&path, bytes).map_err(|source| VerdictError::Io { path, source })
 }
 
-/// Reads `name` of `artifact` as JSON.
+/// Reads `name` of `artifact` as JSON, whole: parsing a slice is faster than parsing a stream.
 fn read_json<T: DeserializeOwned>(artifact: &Artifact, name: &str) -> Result<T, VerdictError> {
   let path = artifact.path(name)?;
-  let file = File::open(&path).map_err(|source| VerdictError::Io {
+  let bytes = std::fs::read(&path).map_err(|source| VerdictError::Io {
     path: path.clone(),
     source,
   })?;
 
-  serde_json::from_reader(BufReader::new(file)).map_err(|source| VerdictError::Json { path, source })
+  serde_json::from_slice(&bytes).map_err(|source| VerdictError::Json { path, source })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn write_json_writes_the_compact_bytes_serde_makes() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let value = (vec![1.5_f64, -0.25], "floor", Some(3_u32));
+
+    write_json(dir.path(), "value.json", &value)?;
+
+    assert_eq!(
+      std::fs::read(dir.path().join("value.json"))?,
+      serde_json::to_vec(&value)?
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn write_json_reports_a_file_it_cannot_write() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+
+    let error = write_json(&dir.path().join("missing"), "value.json", &1_u8);
+
+    assert!(matches!(error, Err(VerdictError::Io { .. })), "{error:?}");
+
+    Ok(())
+  }
 }

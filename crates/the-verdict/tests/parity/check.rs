@@ -168,30 +168,25 @@ pub fn number(value: &Value) -> f64 {
 pub fn numbers(value: &Value) -> Vec<f64> {
   value
     .as_array()
-    .map(|items| items.iter().map(number).collect())
-    .unwrap_or_default()
+    .map_or_default(|items| items.iter().map(number).collect())
 }
 
 /// A JSON array of non-negative integers.
 pub fn indexes(value: &Value) -> Vec<usize> {
-  value
-    .as_array()
-    .map(|items| {
-      items
-        .iter()
-        .filter_map(Value::as_u64)
-        .filter_map(|i| usize::try_from(i).ok())
-        .collect()
-    })
-    .unwrap_or_default()
+  value.as_array().map_or_default(|items| {
+    items
+      .iter()
+      .filter_map(Value::as_u64)
+      .filter_map(|i| usize::try_from(i).ok())
+      .collect()
+  })
 }
 
 /// A JSON array of content ids.
 pub fn ids(value: &Value) -> Vec<u64> {
   value
     .as_array()
-    .map(|items| items.iter().filter_map(Value::as_u64).collect())
-    .unwrap_or_default()
+    .map_or_default(|items| items.iter().filter_map(Value::as_u64).collect())
 }
 
 /// The mean of a column.

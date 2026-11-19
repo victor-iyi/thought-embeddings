@@ -1,10 +1,18 @@
-//! [`FrameReadings`]: the readings of a view's frame, and the queries and gallery a fold of it selects.
+//! [`FrameReadings`]: the readings of a view's frame, and the queries and gallery a fold of it selects; one reading
+//! per unit ([`UnitReadings`]) and what gaze alone says about each ([`GazeFeatures`]).
+
+mod gaze;
+mod units;
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 use the_view::{Frame, Role, View};
+
+pub use gaze::{GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, gaze_features, gaze_features_from, has_gaze_route};
+pub use units::UnitReadings;
+pub(crate) use units::unit_readings_of;
 
 use crate::{ReadingColumns, Readings, VerdictError};
 
@@ -76,23 +84,11 @@ impl Readings {
   pub fn from_frame(view: &View, frame: &Frame, cancel: &Cancel) -> Result<FrameReadings, VerdictError> {
     let epochs = frame.epochs();
 
-    if epochs.dataset() != view.key() {
-      return Err(VerdictError::Readings(format!(
-        "the frame was made over dataset index {}, not {}",
-        epochs.dataset(),
-        view.key()
-      )));
-    }
+    check_dataset(view, frame)?;
 
     let index = view.dataset().index();
     let recordings = epochs.recordings();
-
-    let tasks: Vec<String> = recordings
-      .iter()
-      .map(|recording| index.recordings[recording.position()].id.task.clone())
-      .collect::<BTreeSet<_>>()
-      .into_iter()
-      .collect();
+    let tasks = task_names(view, frame);
 
     let mut columns = ReadingColumns {
       subjects: frame.subjects().to_vec(),
@@ -113,12 +109,7 @@ impl Readings {
       let task = &index.recordings[recording.position()].id.task;
       let position = to_u32(recording.position(), "a recording position")?;
 
-      // Sorted and found in `tasks` by construction; a miss is a corrupt index, never a reading to skip.
-      let task = columns
-        .tasks
-        .binary_search(task)
-        .map_err(|_| VerdictError::Readings(format!("the task `{task}` is missing from the frame's tasks")))
-        .and_then(|at| to_u32(at, "a task row"))?;
+      let task = task_row(&columns.tasks, task)?;
 
       for epoch in 0..recording.len() {
         let row = to_u32(recording.row(epoch), "an epoch row")?;
@@ -152,6 +143,59 @@ impl Readings {
 /// `value` as a u32, or an error naming `what`: a reading is never skipped because its row does not fit.
 fn to_u32(value: usize, what: &str) -> Result<u32, VerdictError> {
   u32::try_from(value).map_err(|_| VerdictError::Readings(format!("{what} ({value}) does not fit a 32-bit row")))
+}
+
+/// Refuses a frame made over another dataset than `view`'s.
+fn check_dataset(view: &View, frame: &Frame) -> Result<(), VerdictError> {
+  let epochs = frame.epochs();
+
+  if epochs.dataset() == view.key() {
+    return Ok(());
+  }
+
+  Err(VerdictError::Readings(format!(
+    "the frame was made over dataset index {}, not {}",
+    epochs.dataset(),
+    view.key()
+  )))
+}
+
+/// The tasks of the recordings `frame` reads, sorted, without repeats: a reading's task is a row of this list.
+fn task_names(view: &View, frame: &Frame) -> Vec<String> {
+  let index = view.dataset().index();
+
+  frame
+    .epochs()
+    .recordings()
+    .iter()
+    .map(|recording| index.recordings[recording.position()].id.task.clone())
+    .collect::<BTreeSet<_>>()
+    .into_iter()
+    .collect()
+}
+
+/// Computes each recording's word counts once, one recording at a time, before a parallel pass reads them.
+///
+/// A recording's counts are made by a parallel pass of their own and then kept; asked for first from inside a
+/// parallel pass over units, several threads could each make the same recording's counts before one is kept. A
+/// recording whose counts are already kept costs one lookup here.
+fn count_words(frame: &Frame, cancel: &Cancel) -> Result<(), VerdictError> {
+  for recording in frame.epochs().recordings() {
+    cancel.check()?;
+    recording.word_counts()?;
+  }
+
+  Ok(())
+}
+
+/// The row of `task` in the sorted `tasks`.
+///
+/// Every task is found by construction; a miss is a corrupt index, never a reading to skip.
+fn task_row(tasks: &[String], task: &str) -> Result<u32, VerdictError> {
+  tasks
+    .binary_search_by(|known| known.as_str().cmp(task))
+    .map_err(|_| VerdictError::Readings(format!("the task `{task}` is missing from the frame's tasks")))
+    .and_then(|at| to_u32(at, "a task row"))
 }
 
 impl FrameReadings {

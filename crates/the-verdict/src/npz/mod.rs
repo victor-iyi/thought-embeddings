@@ -1,7 +1,9 @@
-//! `.npz` archives as `np.savez` and `np.savez_compressed` write them, and the readings an extract file holds.
+//! `.npz` archives as `np.savez` and `np.savez_compressed` write them, the readings an extract file holds, and a
+//! writer whose archives numpy and this reader both read.
 
 mod npy;
 mod readings;
+mod write;
 mod zip;
 
 #[cfg(test)]
@@ -11,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub use npy::{NpyArray, NpyData};
 pub use readings::{NpzReadings, TextVectors};
+pub use write::NpzWriter;
 
 use crate::{NpzError, VerdictError};
 

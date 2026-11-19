@@ -5,7 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
-use crate::metric::pooled;
+use crate::metric::{nan_f64_lists, nan_f64s, pooled};
 use crate::rank::{KS, Ranking, rank};
 use crate::stats::binomial::rate_tail;
 use crate::stats::interval_table;
@@ -35,12 +35,15 @@ pub struct PerQuery {
   /// The reading row of each scored query.
   pub rows: Vec<u32>,
   /// Each query's rank percentile.
+  #[serde(deserialize_with = "nan_f64s")]
   pub rank_percentile: Vec<f64>,
   /// Each query's expected reciprocal rank.
+  #[serde(deserialize_with = "nan_f64s")]
   pub reciprocal: Vec<f64>,
   /// The cut-offs of `hit_at`.
   pub ks: Vec<u32>,
   /// Per cut-off, each query's hit probability.
+  #[serde(deserialize_with = "nan_f64_lists")]
   pub hit_at: Vec<Vec<f64>>,
 }
 
@@ -222,11 +225,11 @@ pub fn scorecard(
 }
 
 /// What floor `spec` was fitted on when its ranking was made with `fit`: a features floor is standardised on a
-/// train split, the others fit nothing.
+/// train split, a features-to-text floor standardised and mapped on one, the others fit nothing.
 fn floor_fit(spec: &FloorSpec, fit: &Fit) -> Result<FitBasis, VerdictError> {
   match (spec, fit) {
-    (FloorSpec::Features { .. }, Fit::TrainSplit { .. }) => Ok(fit.basis()),
-    (FloorSpec::Features { .. }, _) => Err(VerdictError::Floor {
+    (FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. }, Fit::TrainSplit { .. }) => Ok(fit.basis()),
+    (FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. }, _) => Err(VerdictError::Floor {
       floor: spec.to_string(),
       reason: "a features floor is standardised on a train split, and the scoring's fit is not one".into(),
     }),

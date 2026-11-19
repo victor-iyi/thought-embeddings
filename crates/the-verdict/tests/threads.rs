@@ -1,4 +1,5 @@
-//! Results do not depend on the thread count, and blocked cosine ranking equals a plain per-query computation.
+//! Results do not depend on the thread count, blocked cosine ranking equals a plain per-query computation, and the
+//! seeded draw is the store's.
 
 mod common;
 
@@ -130,4 +131,40 @@ fn blocked_cosine_ranking_equals_plain_per_query_ranking_across_many_blocks() ->
   }
 
   Ok(())
+}
+
+/// `SplitMix64`'s increment, as the old draw had it.
+const GOLDEN_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// The old draw's stream constant.
+const STREAM_GAMMA: u64 = 0xd1b5_4a32_d192_ed03;
+
+/// The old draw's finaliser.
+const fn mix(mut z: u64) -> u64 {
+  z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+  z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+
+  z ^ (z >> 31)
+}
+
+/// A private copy of the draw as this crate defined it before it became the store's.
+const fn old_draw(seed: u64, stream: u64, index: u64) -> u64 {
+  let key = mix(mix(seed.wrapping_add(GOLDEN_GAMMA)) ^ stream.wrapping_mul(STREAM_GAMMA));
+
+  mix(key.wrapping_add(index.wrapping_mul(GOLDEN_GAMMA)))
+}
+
+#[test]
+fn the_draw_is_the_stores() {
+  let mut inputs = the_verdict::Stream::new(2_026, 11);
+
+  for _ in 0..1_000 {
+    let (seed, stream, index) = (inputs.next_u64(), inputs.next_u64() % 4_096, inputs.next_u64());
+
+    assert_eq!(the_verdict::draw(seed, stream, index), old_draw(seed, stream, index));
+    assert_eq!(
+      the_verdict::draw(seed, stream, index),
+      the_store::counter::draw(seed, stream, index)
+    );
+  }
 }

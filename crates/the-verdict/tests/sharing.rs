@@ -3,17 +3,13 @@
 
 mod common;
 
-use std::error::Error;
-
+use common::fold::TestResult;
 use common::{on_pool, reading_cohort};
 use the_store::Cancel;
 use the_verdict::{
   Cosine, Embeddings, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, KS, Normalised, Precomputed, ReadingColumns,
   Readings, VerdictError, floor_ranking, rank, rank_with_budget,
 };
-
-/// What each test returns: its first error fails it.
-type TestResult = Result<(), Box<dyn Error>>;
 
 /// Subject A reads texts 1 and 2 and one unlabelled row; subject B reads texts 1 and 2.
 fn readers() -> Result<Readings, VerdictError> {

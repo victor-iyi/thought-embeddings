@@ -21,6 +21,13 @@
 //! - [`Readings::from_frame`] ([`FrameReadings`], [`Selection`]): the readings of a view's folded frame and the queries
 //!   a fold selects, and [`frame_readings`] and [`FloorCache`]: the readings and each floor's ranking kept in the store
 //!   once, keyed on what they were made from, so a rerun finds them.
+//! - [`Readings::from_units`] ([`UnitReadings`], [`unit_readings`]): one reading per unit (a subject's reading of a
+//!   sentence, or a trial), named by its unit row; [`gaze_features`]: what gaze alone says about each, the input of
+//!   the gaze floor ([`FloorSpec::Features`] on reader galleries, [`FloorSpec::FeaturesToText`] on text galleries).
+//! - [`length_probe`]: how much of the word count an embedding carries, beside a permuted control.
+//! - [`artifacts::text`] and [`artifacts::report`]: the layouts of the text vectors, the piece counts and a held-out
+//!   report, written and read in one place; [`plan_summary`]: a plan's leave-one-subject-out summary per arm and
+//!   seed, read from its reports.
 //!
 //! **Status:** built in phase 2. Its gate passed: on a real checkpoint's embeddings of ZuCo 1.0, every number the
 //! Python reference computes is reproduced exactly when both rank the same scores.
@@ -65,7 +72,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-mod artifacts;
+pub mod artifacts;
 mod error;
 mod fit;
 mod floor;
@@ -75,6 +82,7 @@ mod kernel;
 mod loso;
 mod metric;
 mod npz;
+mod probe;
 mod rank;
 mod readings;
 mod score;
@@ -83,17 +91,28 @@ mod stats;
 
 pub use artifacts::{
   CachedFloor, CachedFloors, CachedScorecard, FLOOR_VERSION, FloorCache, READINGS_VERSION, SCORECARD_VERSION,
-  ScorecardRequest, StoredReadings, cached_scorecard, column_readings, frame_readings,
+  ScorecardRequest, StoredReadings, StoredUnitReadings, cached_scorecard, column_readings, frame_readings,
+  unit_readings,
 };
 pub use error::{NpzError, VerdictError};
 pub use fit::{Fit, FitBasis, ModelFit};
-pub use floor::{FloorInputs, FloorSpec, NamedFeatures, PieceCounts, SignatureKind, floor_ranking};
-pub use frames::{FrameReadings, Selection};
+pub use floor::{
+  DEFAULT_RIDGE, FloorInputs, FloorSpec, NamedFeatures, PieceCounts, SignatureKind, TextTargets, TooFewTexts,
+  features_to_text_rows, floor_ranking, ridge_map,
+};
+pub use frames::{
+  FrameReadings, GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, Selection, UnitReadings, gaze_features, gaze_features_from,
+  has_gaze_route,
+};
 pub use gallery::{Gallery, GallerySpec, Positives};
 pub use kernel::{FirstHit, TIE_TOLERANCE, chance_rank_percentile, first_hit_under_ties, rank_percentile};
-pub use loso::{FOLD_ALPHA, FoldBasis, LosoSummary, Spread};
+pub use loso::{
+  FOLD_ALPHA, FoldBasis, LosoSummary, MissingCell, MissingReason, PlanCell, PlanGroup, PlanSummary, Spread,
+  plan_summary,
+};
 pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Summary};
-pub use npz::{NpyArray, NpyData, Npz, NpzReadings, TextVectors};
+pub use npz::{NpyArray, NpyData, Npz, NpzReadings, NpzWriter, TextVectors};
+pub use probe::{PROBE_RIDGE, PROBE_SEED, ProbeResult, length_probe};
 pub use rank::{Chance, KS, Ranking, rank, rank_with_budget};
 pub use readings::{ReadingColumns, Readings};
 pub use score::{Cosine, Embeddings, NORM_EPSILON, Normalised, Precomputed, ScoreSource};

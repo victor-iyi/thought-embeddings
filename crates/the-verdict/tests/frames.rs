@@ -1,65 +1,23 @@
 //! Readings from a view's frame, on a KaraOne-shaped trial cohort (class labels, no words) and a ZuCo-shaped reading
 //! cohort (sentences with word counts), and their artifacts in the store.
 
+mod common;
+
 use std::error::Error;
 
-use the_ir::{ContentId, EventKind, StreamKind};
+use common::fold::{Fold, TestResult, fold};
+use the_ir::{ContentId, EventKind};
 use the_store::{Cancel, Outcome, Store};
 use the_verdict::{
   Fit, FloorCache, FloorInputs, FloorSpec, Gallery, GallerySpec, StoredReadings, VerdictError, column_readings,
   floor_ranking, frame_readings,
 };
 use the_view::testing::CohortSize;
-use the_view::{Epoch, Frame, Masks, Protocol, Role, Signal, Split, Splits, View, testing};
-
-/// What each test returns: its first error fails it.
-type TestResult = Result<(), Box<dyn Error>>;
-
-/// A view and everything a folded frame is made from.
-struct Fold {
-  /// The scratch directory holding the store.
-  _root: tempfile::TempDir,
-  /// The store.
-  store: Store,
-  /// The view.
-  view: View,
-  /// The masks.
-  masks: Masks,
-  /// The splits.
-  splits: Splits,
-  /// The frame of fold 0.
-  frame: Frame,
-}
-
-/// A function that builds a synthetic dataset into a store under an id.
-type Build = fn(&Store, &str) -> Result<the_store::Key, Box<dyn Error>>;
-
-/// Builds the dataset `name` with `build`, then its sentence or trial epochs, masks, a LOSO split and fold 0.
-fn fold(name: &str, anchor: EventKind, build: Build) -> Result<Fold, Box<dyn Error>> {
-  let root = testing::tempdir()?;
-  let store = Store::open(root.path())?;
-  build(&store, name)?;
-
-  let view = View::open(&store, name)?;
-  let stream = view.stream(StreamKind::Neural)?.to_owned();
-  let epochs = view.epochs(&Epoch::new(anchor, stream))?;
-  let masks = view.masks(&epochs, anchor)?;
-  let splits = view.splits(&Split::new(Protocol::Loso, anchor))?;
-  let frame = view.frame(&epochs, &Signal::default())?.fold(&masks, &splits, 0)?;
-
-  Ok(Fold {
-    _root: root,
-    store,
-    view,
-    masks,
-    splits,
-    frame,
-  })
-}
+use the_view::{Role, Signal, testing};
 
 /// The KaraOne-shaped cohort of five subjects in one task.
 fn trials() -> Result<Fold, Box<dyn Error>> {
-  fold("trials", EventKind::Trial, |store, name| {
+  fold("trials", EventKind::Trial, EventKind::Trial, |store, name| {
     Ok(testing::trial_cohort(store, name)?)
   })
 }
@@ -74,14 +32,14 @@ const SIZE: CohortSize = CohortSize {
 
 /// The ZuCo-shaped cohort: sentences with words, every sentence of four words.
 fn cohort() -> Result<Fold, Box<dyn Error>> {
-  fold("cohort", EventKind::Sentence, |store, name| {
+  fold("cohort", EventKind::Sentence, EventKind::Sentence, |store, name| {
     Ok(testing::cohort(store, name, SIZE)?)
   })
 }
 
 /// The six readers: a sentence per stimulus without word events, and an aggregate recording.
 fn readers() -> Result<Fold, Box<dyn Error>> {
-  fold("readers", EventKind::Sentence, |store, name| {
+  fold("readers", EventKind::Sentence, EventKind::Sentence, |store, name| {
     Ok(testing::readers(store, name)?)
   })
 }

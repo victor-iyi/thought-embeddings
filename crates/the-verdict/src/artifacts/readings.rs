@@ -1,11 +1,12 @@
-//! The `verdict.readings` artifact: a frame's readings, or any readings given as columns.
+//! The `verdict.readings` artifact: a frame's readings per epoch or per unit, or any readings given as columns.
 
 use serde::{Deserialize, Serialize};
 use the_store::{Cancel, Key, Outcome, Recipe, Store, producer};
-use the_view::{Frame, View};
+use the_view::{Frame, Read, View};
 
 use super::{READINGS_VERSION, produce, read_json, write_json};
-use crate::{FrameReadings, Readings, VerdictError};
+use crate::frames::unit_readings_of;
+use crate::{FrameReadings, Readings, UnitReadings, VerdictError};
 
 /// The file of a stored readings artifact.
 const FILE: &str = "readings.json";
@@ -106,4 +107,88 @@ pub fn column_readings(store: &Store, readings: &Readings) -> Result<(Key, Outco
   })?;
 
   Ok((artifact.key(), outcome))
+}
+
+/// A unit readings artifact found or made: its key, whether this run made it, and the readings with the roles of the
+/// frame's fold.
+#[derive(Clone, Debug)]
+pub struct StoredUnitReadings {
+  /// The artifact's key.
+  pub key: Key,
+  /// [`Outcome::Hit`] when the store already held it.
+  pub outcome: Outcome,
+  /// The readings, with their unit rows and roles.
+  pub readings: UnitReadings,
+}
+
+/// The columns of a frame's unit readings that no fold changes: what the artifact stores.
+#[derive(Serialize, Deserialize)]
+struct UnitColumns {
+  /// The readings.
+  readings: Readings,
+  /// The unit row of each reading, rising.
+  units: Vec<u32>,
+  /// The first member of each reading's unit, as an epoch row: where its role in a fold is read.
+  firsts: Vec<u32>,
+}
+
+/// The unit readings of `frame` ([`Readings::from_units`]) as a store artifact, keyed on the frame without its fold
+/// and on the masks that name its units, with the form `"unit"` so it shares nothing with [`frame_readings`].
+///
+/// Every fold of one frame and split shares one artifact; each reading's role is then read from the frame in memory.
+///
+/// # Errors
+///
+/// [`VerdictError::NotApplicable`] outside a fold, as [`Readings::from_units`] otherwise, plus
+/// [`VerdictError::Store`] when the store fails.
+pub fn unit_readings(
+  store: &Store,
+  view: &View,
+  frame: &Frame,
+  cancel: &Cancel,
+) -> Result<StoredUnitReadings, VerdictError> {
+  // The units are rows of the masks' units table: two unit kinds over one frame are two sets of readings.
+  let masks = frame
+    .reads()
+    .into_iter()
+    .find(|read| read.role == Read::MASKS)
+    .ok_or_else(|| VerdictError::NotApplicable("a frame has units only inside a fold: fold it first".into()))?;
+
+  let recipe = Recipe::new("verdict.readings", producer!("the-verdict/readings", READINGS_VERSION))
+    .input(frame.base_id())
+    .input(frame.epochs().key())
+    .input(masks.key)
+    .params(&"unit")?;
+
+  // A made artifact hands its value back, so it is not parsed again from the file just written.
+  let mut made = None;
+  let (artifact, outcome) = produce(store, &recipe, |dir| {
+    let (found, firsts) = unit_readings_of(view, frame, cancel)?;
+    let columns = UnitColumns {
+      readings: found.readings,
+      units: found.units,
+      firsts,
+    };
+
+    write_json(dir, FILE, &columns)?;
+    made = Some(columns);
+
+    Ok(())
+  })?;
+
+  let columns: UnitColumns = match made {
+    Some(columns) => columns,
+    None => read_json(&artifact, FILE)?,
+  };
+  let roles = columns.firsts.iter().map(|&row| frame.role_of(row)).collect();
+
+  Ok(StoredUnitReadings {
+    key: artifact.key(),
+    outcome,
+    readings: UnitReadings {
+      readings: columns.readings,
+      units: columns.units,
+      roles,
+    },
+  })
 }

@@ -3,17 +3,13 @@
 
 mod common;
 
-use std::error::Error;
-
+use common::fold::TestResult;
 use common::{reading_cohort, trial_cohort};
 use the_store::Cancel;
 use the_verdict::{
   Cosine, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, LosoSummary, MetricName, Precomputed, ReadingColumns,
   Readings, ScoreSource, Scorecard, ScoringContext, VerdictError, evaluate, rank, scorecard,
 };
-
-/// The result type of these tests.
-type TestResult = Result<(), Box<dyn Error>>;
 
 /// Scores the readings of `subject` against everyone else's on a cross-reader gallery with the default floors.
 fn held_out(cohort: &common::Cohort, subject: &str, spec: GallerySpec, fit: Fit) -> Result<Scorecard, VerdictError> {

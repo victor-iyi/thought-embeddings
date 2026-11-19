@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::stats::as_f64;
 use crate::{FitBasis, FloorSpec, GallerySpec, Interval, ModelFit, Positives};
@@ -33,12 +33,16 @@ impl fmt::Display for MetricName {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
   /// The mean.
+  #[serde(deserialize_with = "nan_f64")]
   pub mean: f64,
   /// The median (numpy's).
+  #[serde(deserialize_with = "nan_f64")]
   pub median: f64,
   /// The smallest value.
+  #[serde(deserialize_with = "nan_f64")]
   pub min: f64,
   /// The largest value.
+  #[serde(deserialize_with = "nan_f64")]
   pub max: f64,
 }
 
@@ -150,8 +154,10 @@ pub struct FloorOutcome {
   /// The floor.
   pub floor: FloorSpec,
   /// The floor's value of the metric.
+  #[serde(deserialize_with = "nan_f64")]
   pub value: f64,
   /// The paired bootstrap interval of the per-query difference, score minus floor.
+  #[serde(deserialize_with = "nan_interval")]
   pub difference: Interval,
   /// Whether the difference's interval lies wholly above 0.
   pub cleared: bool,
@@ -188,10 +194,13 @@ pub struct Metric {
   /// Which metric.
   pub name: MetricName,
   /// The mean over scored queries.
+  #[serde(deserialize_with = "nan_f64")]
   pub value: f64,
   /// Its percentile bootstrap interval over queries.
+  #[serde(deserialize_with = "nan_interval")]
   pub ci: Interval,
   /// The mean over scored queries of each query's chance level.
+  #[serde(deserialize_with = "nan_f64")]
   pub chance: f64,
   /// For top-K, the exact binomial probability of at least the observed hits at the chance level.
   pub p: Option<f64>,
@@ -246,4 +255,52 @@ impl fmt::Display for Metric {
 /// The mean of a per-query column, for pooled values.
 pub(crate) fn pooled(values: &[f64]) -> f64 {
   values.iter().sum::<f64>() / as_f64(values.len().max(1))
+}
+
+// JSON has no NaN: serde writes it as `null`, which a plain `f64` refuses to read. An unknown interval and a spread
+// of fewer than two folds are NaN, so every float that can be NaN reads `null` back as NaN, and a card rewritten
+// after reading is the same bytes.
+/// Reads a float written as a number, or as `null` for NaN.
+pub(crate) fn nan_f64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+  Ok(Option::<f64>::deserialize(deserializer)?.unwrap_or(f64::NAN))
+}
+
+/// Reads a list of floats, each a number or `null` for NaN.
+pub(crate) fn nan_f64s<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<f64>, D::Error> {
+  let values = Vec::<Option<f64>>::deserialize(deserializer)?;
+
+  Ok(values.into_iter().map(|value| value.unwrap_or(f64::NAN)).collect())
+}
+
+/// Reads lists of floats, each a number or `null` for NaN.
+pub(crate) fn nan_f64_lists<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<f64>>, D::Error> {
+  let lists = Vec::<Vec<Option<f64>>>::deserialize(deserializer)?;
+
+  Ok(
+    lists
+      .into_iter()
+      .map(|values| values.into_iter().map(|value| value.unwrap_or(f64::NAN)).collect())
+      .collect(),
+  )
+}
+
+/// Reads an [`Interval`] whose bounds may be `null` (an unknown interval).
+pub(crate) fn nan_interval<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Interval, D::Error> {
+  /// The interval's fields as written.
+  #[derive(Deserialize)]
+  struct Written {
+    /// The lower bound, `null` when unknown.
+    #[serde(deserialize_with = "nan_f64")]
+    low: f64,
+    /// The upper bound, `null` when unknown.
+    #[serde(deserialize_with = "nan_f64")]
+    high: f64,
+    /// The confidence level.
+    #[serde(deserialize_with = "nan_f64")]
+    level: f64,
+  }
+
+  let Written { low, high, level } = Written::deserialize(deserializer)?;
+
+  Ok(Interval { low, high, level })
 }

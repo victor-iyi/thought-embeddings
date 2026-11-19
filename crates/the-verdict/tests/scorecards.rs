@@ -1,21 +1,20 @@
-//! Scorecards in the store: a sweep that stops resumes fold by fold, every input of a scoring is in its key, and floors
-//! are shared by everything that ranks the same gallery.
+//! Scorecards in the store: a sweep that stops resumes fold by fold, every input of a scoring is in its key, floors
+//! are shared by everything that ranks the same gallery, the key is the artifact's, and cards read back.
 
 mod common;
 
 use std::error::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use common::fold::TestResult;
 use common::{Cohort, reading_cohort};
 use the_store::{Cancel, Outcome, Store};
 use the_verdict::{
   Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorCache, FloorInputs, FloorSpec, Gallery, GallerySpec,
-  ModelFit, NamedFeatures, Normalised, ReadingColumns, Readings, ScorecardRequest, ScoringContext, VerdictError,
-  cached_scorecard, column_readings,
+  MetricName, ModelFit, NamedFeatures, Normalised, ReadingColumns, Readings, Scorecard, ScorecardRequest,
+  ScoringContext, VerdictError, cached_scorecard, column_readings, evaluate,
 };
-
-/// What each test returns: its first error fails it.
-type TestResult = Result<(), Box<dyn Error>>;
+use the_view::testing;
 
 /// A store, a cohort of five subjects and its archive normalised once.
 struct Setup {
@@ -280,6 +279,7 @@ fn a_floor_is_shared_by_every_fit_that_does_not_change_it() -> TestResult {
     features: vec![NamedFeatures {
       name: "gaze".into(),
       values: &features,
+      targets: None,
     }],
   };
   let floor = FloorSpec::Features { name: "gaze".into() };
@@ -327,6 +327,133 @@ fn a_floor_remembers_the_rows_its_gallery_dropped() -> TestResult {
 
   assert_eq!((first.ranking.unlabelled, second.ranking.unlabelled), (0, 1));
   assert_eq!(second.outcome, Outcome::Created, "the dropped row is part of the basis");
+
+  Ok(())
+}
+
+#[test]
+fn the_cached_scorecards_key_is_its_artifacts_key() -> TestResult {
+  let root = testing::tempdir()?;
+  let store = Store::open(root.path())?;
+  let cohort = common::reading_cohort(3, 6, 0.4)?;
+  let readings = &cohort.readings;
+  let vectors = Normalised::new(cohort.embeddings.clone());
+  let gallery = Gallery::cross_reader(
+    GallerySpec::CrossReader,
+    readings,
+    &readings.rows_of(0),
+    &readings.all_rows(),
+  )?;
+  let (readings_key, _) = column_readings(&store, readings)?;
+  let floors = [FloorSpec::Length { tol: 0 }];
+  let inputs = FloorInputs::default();
+  let context = ScoringContext::default();
+  let request = ScorecardRequest {
+    readings_key,
+    gallery: &gallery,
+    readings,
+    query_vectors: vectors.digest(),
+    universe_vectors: vectors.digest(),
+    floors: &floors,
+    inputs: &inputs,
+    context: &context,
+  };
+  let source = || Cosine::from_normalised(&gallery, &vectors, &vectors);
+
+  let made = cached_scorecard(&store, &request, source, &Cancel::new())?;
+  let found = cached_scorecard(&store, &request, source, &Cancel::new())?;
+
+  assert_eq!((made.outcome, found.outcome), (Outcome::Created, Outcome::Hit));
+  assert_eq!(made.key, found.key);
+
+  let artifact = store.get(&made.key)?.ok_or("the key names a stored artifact")?;
+  assert_eq!(artifact.manifest.recipe.kind, "verdict.scorecard");
+
+  let stored: Scorecard = serde_json::from_slice(&std::fs::read(artifact.path("scorecard.json")?)?)?;
+  assert_eq!(stored, made.card);
+
+  Ok(())
+}
+
+/// A text gallery scored with no resamples, so every interval of the card is unknown (NaN, written `null`).
+fn unknown_interval_card() -> Result<Scorecard, Box<dyn Error>> {
+  let cohort = common::reading_cohort(3, 4, 0.2)?;
+  let readings = &cohort.readings;
+  let queries = readings.rows_of(0);
+  let texts: Vec<u64> = (1_000..1_004).collect();
+  let lengths = Gallery::text_lengths(readings, &texts);
+  let gallery = Gallery::text(GallerySpec::Text, readings, &queries, &texts, &lengths)?;
+  let text_vectors = Embeddings::new(
+    (0..4)
+      .flat_map(|text| (0..16).map(move |d| if d == text { 1.0 } else { 0.1 }))
+      .collect(),
+    16,
+  )?;
+  let cosine = Cosine::new(&gallery, &cohort.embeddings, &text_vectors)?;
+  let inputs = FloorInputs::default();
+  let floors = FloorSpec::defaults_for(gallery.spec(), &inputs);
+  let context = ScoringContext {
+    dataset: "synthetic".into(),
+    fit: Fit::None,
+    model: ModelFit::declared(["Z01", "Z02"]),
+    bootstrap: Bootstrap {
+      resamples: 0,
+      level: 0.95,
+      seed: 0,
+    },
+  };
+
+  Ok(evaluate(
+    &gallery,
+    readings,
+    &cosine,
+    &floors,
+    &inputs,
+    &context,
+    &Cancel::new(),
+  )?)
+}
+
+// The blake3 of `unknown_interval_card` as JSON, printed by the code before NaN fields could be read back.
+/// The bytes the card was written as before this crate could read them.
+const UNKNOWN_INTERVAL_CARD: &str = "1d61267e300e973a54b45260c59ab96dc9f70e4c42a0b021a8b04d4710437663";
+
+#[test]
+fn a_scorecard_with_an_unknown_interval_reads_back() -> TestResult {
+  let card = unknown_interval_card()?;
+  let top1 = card.metric(MetricName::Top(1)).ok_or("top-1")?;
+
+  assert!(
+    top1.ci.low.is_nan() && top1.ci.high.is_nan(),
+    "no resamples, no interval"
+  );
+
+  let json = serde_json::to_string(&card)?;
+  assert!(json.contains(r#""low":null"#));
+
+  let read: Scorecard = serde_json::from_str(&json)?;
+  let read_top1 = read.metric(MetricName::Top(1)).ok_or("top-1")?;
+
+  assert!(read_top1.ci.low.is_nan() && read_top1.ci.high.is_nan());
+  assert!(read.metrics[0].floors.iter().all(|floor| floor.difference.low.is_nan()));
+  assert_eq!(read_top1.value.to_bits(), top1.value.to_bits());
+
+  Ok(())
+}
+
+#[test]
+fn a_scorecard_written_before_this_change_reads_back_byte_identical_when_rewritten() -> TestResult {
+  let json = serde_json::to_string(&unknown_interval_card()?)?;
+
+  assert_eq!(
+    blake3::hash(json.as_bytes()).to_hex().as_str(),
+    UNKNOWN_INTERVAL_CARD,
+    "the card is written as it was"
+  );
+
+  let read: Scorecard = serde_json::from_str(&json)?;
+
+  assert_eq!(serde_json::to_string(&read)?, json);
 
   Ok(())
 }
