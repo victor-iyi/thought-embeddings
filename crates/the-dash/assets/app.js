@@ -1,0 +1,278 @@
+// The page shell: the rail, the top bar (title, counts, the live pill, control, the theme switch), routing by the
+// address's fragment, and the one event stream every page shares. Pages are the modules under `views/`; each exports
+// `mount(root, context)` and may return `{ update(route), unmount() }`.
+
+import { ApiError, Stream, control, controlToken, get, sourced, sourcedItems } from './api.js';
+import { ColumnStore } from './columns.js';
+import { livePill, stateChip, STATES } from './parts/chips.js';
+import { applyTheme, count, cutParts, el, icon, pathIcon, storedTheme, themeSwitch } from './parts/dom.js';
+
+/** The pages of the rail, in order: route, label, view module, and the icon's path data. */
+const PAGES = [
+  { route: 'now', label: 'Now', view: 'now', path: 'M1.5 8.5h3l2-5 3 9 2-4h3' },
+  { route: 'runs', label: 'Runs', view: 'runs', path: 'M2 3.5h12M2 8h12M2 12.5h12' },
+  { route: 'matrix', label: 'Matrix', view: 'matrix', path: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z' },
+  { route: 'compare', label: 'Compare', view: 'compare', path: 'M1.5 12l4-5 3 3 6-7M1.5 13.5h13' },
+  { route: 'devices', label: 'Devices', view: 'devices', path: 'M4 4h8v8H4zM6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5' },
+  { route: 'models', label: 'Models', view: 'models', path: 'M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5' },
+  { route: 'library', label: 'Library', view: 'library', path: 'M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12' },
+  { route: 'store', label: 'Store', view: 'store', path: 'M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5' },
+];
+
+/** Routes that are not in the rail, and the rail entry each highlights. */
+const INNER = { run: { view: 'run', within: 'runs', label: 'Run' } };
+
+/** The states the top bar counts, in the order it shows them. */
+const COUNTED = ['running', 'paused', 'preparing', 'finishing', 'stale', 'failed', 'stopped'];
+
+/** The route the address's fragment names: `#/page/part/part?key=value`. */
+export function route(hash = location.hash) {
+  const text = hash.replace(/^#\/?/, '');
+  const [path, query = ''] = text.split('?');
+  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  const page = parts.shift() ?? 'now';
+  const known = PAGES.find((entry) => entry.route === page) ?? (INNER[page] ? { route: page, ...INNER[page] } : null);
+
+  return { page: known ? page : 'now', entry: known ?? PAGES[0], parts, query: new URLSearchParams(query) };
+}
+
+/** The shell's state shared with every page. */
+const shell = {
+  meta: null,
+  now: null,
+  stream: new Stream(),
+  columns: new ColumnStore(),
+  view: null,
+  mounted: null,
+};
+
+/** The elements of the shell that change. */
+const parts = {
+  title: el('h1', { class: 'title cut', title: 'Now' }, cutParts('Now')),
+  counts: el('div', { class: 'counts', 'aria-label': 'Runs by state' }),
+  pill: el('span'),
+  control: el('span', { class: 'control' }),
+  banner: el('div', { class: 'banner', role: 'status', hidden: true }),
+  main: el('main', { class: 'main', id: 'main', tabindex: -1 }),
+  rail: el('nav', { class: 'rail', id: 'pages', 'aria-label': 'Pages', dataset: { open: 'false' } }),
+  menu: el('button', {
+    type: 'button',
+    class: 'button menu-button',
+    'aria-controls': 'pages',
+    'aria-expanded': 'false',
+    onclick: () => openMenu(parts.menu.getAttribute('aria-expanded') !== 'true'),
+    text: 'Pages',
+  }),
+  version: el('span', { class: 'muted' }),
+  theme: themeSwitch(),
+};
+
+/** Builds the shell into `root`. */
+function build(root) {
+  for (const page of PAGES) {
+    parts.rail.append(
+      el(
+        'a',
+        { href: `#/${page.route}`, title: page.label, dataset: { route: page.route }, onclick: () => openMenu(false) },
+        pathIcon({ d: page.path, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+        el('span', { class: 'rail-label', text: page.label }),
+      ),
+    );
+  }
+
+  parts.rail.append(el('div', { class: 'rail-foot' }, parts.version, el('a', { href: 'assets/kit.html', text: 'Component kit' })));
+
+  // A button, not a link: the fragment is the router's, so a link to `#main` would change page.
+  const skip = el('button', { type: 'button', class: 'skip', text: 'Skip to the page', onclick: () => parts.main.focus() });
+
+  root.replaceChildren(
+    skip,
+    el(
+      'div',
+      { class: 'shell' },
+      el('div', { class: 'brand' }, el('span', { class: 'mark', 'aria-hidden': 'true', text: 'the' }), el('span', { class: 'brand-name', text: 'thought-embeddings' })),
+      el('header', { class: 'topbar' }, parts.menu, parts.title, parts.counts, parts.pill, parts.control, parts.theme),
+      parts.rail,
+      el('div', { class: 'shell-main' }, parts.banner, parts.main),
+    ),
+  );
+
+  // On a phone the theme switch moves into the pages menu, so the top bar keeps two short lines.
+  const phone = matchMedia('(max-width: 760px)');
+  const placeTheme = () => (phone.matches ? parts.rail.querySelector('.rail-foot') : parts.control).after(parts.theme);
+  phone.addEventListener('change', placeTheme);
+  placeTheme();
+
+  // On a phone the rail is a menu: Escape or a click outside it closes it.
+  addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      openMenu(false);
+    }
+  });
+  addEventListener('click', (event) => {
+    if (!parts.rail.contains(event.target) && !parts.menu.contains(event.target)) {
+      openMenu(false);
+    }
+  });
+}
+
+/** Opens or closes the pages menu that stands in for the rail on a phone. */
+function openMenu(open) {
+  const top = parts.menu.closest('.topbar')?.getBoundingClientRect().bottom ?? 0;
+  parts.rail.style.setProperty('--menu-top', `${Math.round(top + 4)}px`);
+  parts.rail.dataset.open = String(open);
+  parts.menu.setAttribute('aria-expanded', String(open));
+}
+
+/** Rewrites the top bar's counts from a `now` message. */
+function showCounts(now) {
+  const counts = now?.counts ?? {};
+  const chips = COUNTED.filter((state) => counts[state] > 0).map((state) => {
+    const chip = stateChip(state);
+    chip.title = `${counts[state]} ${STATES[state].word}`;
+    chip.lastChild.replaceWith(el('span', { text: count(counts[state]) }), el('span', { class: 'count-word', text: ` ${STATES[state].word}` }));
+    return chip;
+  });
+
+  parts.counts.replaceChildren(...chips);
+}
+
+/** Rewrites the live pill from the newest heartbeat. */
+function showPill() {
+  parts.pill.replaceChildren(livePill(shell.now?.heartbeat_unix_ms ?? null));
+}
+
+/** Shows whether this page can control runs, and how to do it when it cannot. */
+function showControl() {
+  const on = shell.meta?.control === true && controlToken() !== null;
+  const node = el(
+    'span',
+    { class: 'chip', title: on ? 'pause, resume, stop and seal are on for this page' : 'control is off: the run pages show the command to copy' },
+    icon(on ? 'play' : 'slashed'),
+    el('span', { class: 'control-word', text: on ? 'control on' : 'control off' }),
+  );
+  node.classList.add('plain');
+  parts.control.replaceChildren(node);
+}
+
+/**
+ * Shows the banner that says the live stream is down, and empties it while the stream is open, so nothing that reads
+ * the page's text (a screen reader, a text extraction) hears "closed" while the stream is up.
+ */
+function showStream(status) {
+  if (status === 'open') {
+    parts.banner.hidden = true;
+    parts.banner.replaceChildren();
+
+    return;
+  }
+
+  parts.banner.hidden = false;
+  parts.banner.replaceChildren(icon('warning'), status === 'connecting' ? 'The live stream is reconnecting; what you see may be behind.' : 'The live stream is closed.');
+}
+
+/** Writes `text` as the top bar's title, cut in the middle when the bar is short of room, and as the tab's title. */
+function showTitle(text) {
+  parts.title.replaceChildren(...cutParts(text));
+  parts.title.title = text;
+  document.title = `${text} · thought-embeddings`;
+}
+
+/** What every page receives. */
+function context(current) {
+  return {
+    route: current,
+    meta: shell.meta,
+    now: shell.now,
+    stream: shell.stream,
+    columns: shell.columns,
+    api: { get, control, sourced, sourcedItems, ApiError },
+    navigate: (hash) => (location.hash = hash),
+    setTitle: (text) => showTitle(text),
+  };
+}
+
+/** Shows the page the address names, reusing a mounted page of the same view. */
+async function navigate() {
+  const current = route();
+  const view = current.entry.view;
+  const label = current.entry.label;
+
+  for (const link of parts.rail.querySelectorAll('a[data-route]')) {
+    const active = link.dataset.route === (current.entry.within ?? current.page);
+    link.toggleAttribute('aria-current', false);
+
+    if (active) {
+      link.setAttribute('aria-current', 'page');
+    }
+  }
+
+  showTitle(label);
+
+  if (shell.view === view && shell.mounted?.update) {
+    shell.mounted.update(current);
+    return;
+  }
+
+  shell.mounted?.unmount?.();
+  shell.mounted = null;
+  shell.view = view;
+  parts.main.replaceChildren();
+
+  try {
+    const module = await import(`./views/${view}.js`);
+
+    if (shell.view !== view) {
+      return;
+    }
+
+    if (typeof module.mount !== 'function') {
+      parts.main.replaceChildren(el('div', { class: 'empty' }, el('h2', { text: label }), el('p', { text: 'This page has nothing to show yet.' })));
+      return;
+    }
+
+    shell.mounted = (await module.mount(parts.main, context(current))) ?? null;
+  } catch (error) {
+    console.error(error);
+    parts.main.replaceChildren(
+      el('div', { class: 'empty', role: 'alert' }, el('h2', { text: `${label} could not open` }), el('p', { class: 'mono', text: String(error?.message ?? error) })),
+    );
+  }
+}
+
+/** Starts the page: the theme, the shell, the three first reads, the stream, and the router. */
+async function start() {
+  applyTheme(storedTheme());
+  build(document.getElementById('app'));
+
+  shell.stream.addEventListener('now', (event) => {
+    shell.now = event.detail;
+    showCounts(shell.now);
+    showPill();
+  });
+  shell.stream.addEventListener('status', (event) => showStream(event.detail));
+  shell.stream.addEventListener('line', (event) => shell.columns.add(event.detail));
+
+  // The page reads these once when it opens; from then on the stream's `runs` and `now` messages keep them current.
+  const [meta, now, runs] = await Promise.allSettled([get('meta'), get('now'), get('runs')]);
+  shell.meta = meta.status === 'fulfilled' ? meta.value : null;
+  shell.now = now.status === 'fulfilled' ? now.value : null;
+
+  if (runs.status === 'fulfilled') {
+    shell.stream.seed(Array.isArray(runs.value) ? runs.value : (runs.value?.runs ?? []));
+  }
+
+  parts.version.textContent = shell.meta ? `version ${shell.meta.version}` : 'offline';
+  showCounts(shell.now);
+  showPill();
+  showControl();
+  shell.stream.open();
+
+  // The pill's age is the only thing a clock moves; it reads nothing from the server.
+  setInterval(showPill, 1000);
+
+  addEventListener('hashchange', navigate);
+  await navigate();
+}
+
+start();

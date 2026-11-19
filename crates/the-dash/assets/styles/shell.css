@@ -1,0 +1,340 @@
+/* Shell: the brand, the top bar (title, counts, the pages menu button), the rail, the main area, page heads,
+   banners and empty states, at each width. */
+
+/* ---------------------------------------------------------------- shell */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+  grid-template-areas: 'brand bar' 'rail main';
+  min-height: 100vh;
+}
+
+.shell-main {
+  grid-area: main;
+  min-width: 0;
+}
+
+.brand {
+  grid-area: brand;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--gutter);
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+
+.brand .mark,
+.brand-inline .mark {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--role-model);
+  color: var(--surface);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.topbar {
+  grid-area: bar;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.topbar .title {
+  flex: 1 1 auto;
+  min-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-lg);
+}
+
+.topbar .counts {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-1);
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.topbar .menu-button {
+  display: none;
+}
+
+.rail {
+  grid-area: rail;
+  position: sticky;
+  top: var(--bar);
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: calc(100vh - var(--bar));
+  padding: var(--space-3) var(--space-2);
+  border-right: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.rail a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  color: var(--text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.rail a:hover {
+  background: var(--surface-sunk);
+  color: var(--text);
+}
+
+.rail a[aria-current='page'] {
+  background: var(--tint-model);
+  color: var(--text);
+  font-weight: var(--weight-strong);
+  box-shadow: inset 3px 0 0 var(--role-model);
+}
+
+.rail .icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.rail .rail-foot {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: auto;
+  padding: var(--space-3);
+  font-size: var(--text-xs);
+}
+
+.rail .rail-foot a {
+  padding: 0;
+  color: var(--role-evaluation);
+}
+
+main.main {
+  min-width: 0;
+  max-width: 1680px;
+  padding: var(--space-5) var(--space-5) var(--space-7);
+}
+
+main.main:focus {
+  outline: none;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-4) var(--space-5) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--role-caution);
+  border-radius: var(--radius-small);
+  background: var(--tint-caution);
+  /* A banner may quote a key or a path; it breaks anywhere rather than widen a phone's page. */
+  overflow-wrap: anywhere;
+}
+
+.banner .icon {
+  color: var(--role-caution);
+}
+
+.empty {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: center;
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  text-align: center;
+  /* An empty state may quote a 64-character key; it breaks anywhere rather than widen a phone's page. */
+  overflow-wrap: anywhere;
+}
+
+.empty h2 {
+  color: var(--text);
+}
+
+/* Middle widths: the rail keeps its icons, each named in its tooltip; the counts keep glyph and number. */
+@media (max-width: 1099px) and (min-width: 761px) {
+  .shell {
+    --bar: 90px;
+    grid-template-columns: var(--rail-narrow) minmax(0, 1fr);
+  }
+
+  .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .brand .brand-name {
+    display: none;
+  }
+
+  .rail {
+    align-items: center;
+    padding: var(--space-3) var(--space-1);
+  }
+
+  .rail a {
+    justify-content: center;
+    width: 44px;
+    height: 40px;
+    padding: 0;
+  }
+
+  .rail a .rail-label {
+    display: none;
+  }
+
+  .rail .rail-foot {
+    display: none;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    padding-top: var(--space-2);
+    padding-bottom: var(--space-2);
+  }
+
+  .topbar .counts {
+    order: 10;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-height: 22px;
+  }
+
+  .topbar .control .chip .control-word {
+    display: none;
+  }
+}
+
+/* Phone and narrow tablet: no rail; a Pages button opens the pages as a menu, and the counts take a second line. */
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: 'bar' 'rail' 'main';
+  }
+
+  .brand {
+    display: none;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-2);
+    padding: var(--space-2) var(--gutter);
+  }
+
+  .topbar .menu-button {
+    display: inline-flex;
+    order: -1;
+  }
+
+  .topbar .title {
+    flex: 1 1 0;
+  }
+
+  .topbar .counts {
+    order: 10;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-height: 22px;
+  }
+
+  .rail > .segmented {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .topbar .counts .chip .count-word,
+  .topbar .control {
+    display: none;
+  }
+
+  .topbar .segmented button {
+    padding: var(--space-1) 7px;
+  }
+
+  .rail {
+    position: fixed;
+    top: var(--menu-top, var(--bar));
+    left: var(--space-2);
+    right: var(--space-2);
+    z-index: 7;
+    display: none;
+    height: auto;
+    padding: var(--space-2);
+    border: 1px solid var(--rule-strong);
+    border-radius: var(--radius);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow);
+  }
+
+  .rail[data-open='true'] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rail a {
+    padding: var(--space-3);
+  }
+
+  .rail a[aria-current='page'] {
+    box-shadow: inset 3px 0 0 var(--role-model);
+  }
+
+  .rail .rail-foot {
+    grid-column: 1 / -1;
+    padding: var(--space-2) var(--space-3) 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  .banner {
+    margin: var(--space-3) var(--gutter) 0;
+  }
+
+  main.main {
+    padding: var(--space-4) var(--gutter) var(--space-6);
+  }
+}
+

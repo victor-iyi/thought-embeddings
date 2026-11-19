@@ -1,0 +1,94 @@
+//! Every asset of the dashboard, embedded in the binary: one named constant for each file under `assets/`, and
+//! [`FILES`], the table the server answers from, both written by one list; and how a page names its stylesheets.
+
+/// How a page opens the link to a stylesheet, up to the stylesheet's path.
+pub const STYLESHEET_LINK: &str = "<link rel=\"stylesheet\" href=\"";
+
+/// The paths `page` links as stylesheets under `folder` (`"assets/"` for `index.html`, `""` for the kit), in
+/// document order and without the folder; a link whose path is not closed by a quote is not listed.
+///
+/// # Examples
+///
+/// ```
+/// let page = concat!(
+///   r#"<link rel="stylesheet" href="assets/styles/tokens.css">"#,
+///   r#"<link rel="stylesheet" href="assets/styles/pages.css">"#,
+/// );
+///
+/// assert_eq!(the_dash::assets::stylesheets(page, "assets/"), ["styles/tokens.css", "styles/pages.css"]);
+/// ```
+#[must_use]
+pub fn stylesheets<'a>(page: &'a str, folder: &str) -> Vec<&'a str> {
+  let opening = format!("{STYLESHEET_LINK}{folder}");
+
+  page
+    .split(opening.as_str())
+    .skip(1)
+    .filter_map(|rest| rest.split_once('"').map(|(path, _)| path))
+    .collect()
+}
+
+/// Declares one constant per `(name, path)` pair and [`FILES`] over all of them, in the list's order.
+macro_rules! embed {
+  ($($name:ident => $path:literal,)+) => {
+    $(
+      #[doc = concat!("The bytes of `assets/", $path, "`.")]
+      pub const $name: &[u8] = include_bytes!(concat!("../assets/", $path));
+    )+
+
+    /// Every embedded file: its path under `assets/` (and under `/assets/` on the server) and its bytes.
+    pub const FILES: &[(&str, &[u8])] = &[$(($path, $name)),+];
+  };
+}
+
+embed! {
+  INDEX_HTML => "index.html",
+  KIT_HTML => "kit.html",
+  STYLES_TOKENS_CSS => "styles/tokens.css",
+  STYLES_BASE_CSS => "styles/base.css",
+  STYLES_SHELL_CSS => "styles/shell.css",
+  STYLES_PARTS_CONTROLS_CSS => "styles/parts/controls.css",
+  STYLES_PARTS_CHIPS_CSS => "styles/parts/chips.css",
+  STYLES_PARTS_SCORES_CSS => "styles/parts/scores.css",
+  STYLES_PARTS_TABLES_CSS => "styles/parts/tables.css",
+  STYLES_PARTS_CARDS_CSS => "styles/parts/cards.css",
+  STYLES_PAGES_CSS => "styles/pages.css",
+  APP_JS => "app.js",
+  API_JS => "api.js",
+  COLUMNS_JS => "columns.js",
+  SNAPSHOT_JS => "snapshot.js",
+  PARTS_SCOREBAR_JS => "parts/scorebar.js",
+  PARTS_WORDS_JS => "parts/words.js",
+  PARTS_SERIES_JS => "parts/series.js",
+  PARTS_CURVE_JS => "parts/curve.js",
+  PARTS_PLOTTED_JS => "parts/plotted.js",
+  PARTS_MATRIX_JS => "parts/matrix.js",
+  PARTS_STRIP_JS => "parts/strip.js",
+  PARTS_LINEAGE_JS => "parts/lineage.js",
+  PARTS_TABLE_JS => "parts/table.js",
+  PARTS_CHIPS_JS => "parts/chips.js",
+  PARTS_DOM_JS => "parts/dom.js",
+  VIEWS_NOW_JS => "views/now.js",
+  VIEWS_RUNS_JS => "views/runs.js",
+  VIEWS_RUN_JS => "views/run.js",
+  VIEWS_RUN_DATA_JS => "views/run/data.js",
+  VIEWS_RUN_HEADER_JS => "views/run/header.js",
+  VIEWS_RUN_OVERVIEW_JS => "views/run/overview.js",
+  VIEWS_RUN_CURVES_JS => "views/run/curves.js",
+  VIEWS_RUN_SCORES_JS => "views/run/scores.js",
+  VIEWS_RUN_SYSTEM_JS => "views/run/system.js",
+  VIEWS_RUN_CHECKPOINTS_JS => "views/run/checkpoints.js",
+  VIEWS_RUN_RECIPE_JS => "views/run/recipe.js",
+  VIEWS_RUN_LOG_JS => "views/run/log.js",
+  VIEWS_COMMON_JS => "views/common.js",
+  VIEWS_MATRIX_JS => "views/matrix.js",
+  VIEWS_COMPARE_JS => "views/compare.js",
+  VIEWS_COMPARE_PICKER_JS => "views/compare/picker.js",
+  VIEWS_DEVICES_JS => "views/devices.js",
+  VIEWS_MODELS_JS => "views/models.js",
+  VIEWS_LIBRARY_JS => "views/library.js",
+  VIEWS_STORE_JS => "views/store.js",
+  VENDOR_VENDOR_MD => "vendor/VENDOR.md",
+  VENDOR_UPLOT_IIFE_MIN_JS => "vendor/uPlot.iife.min.js",
+  VENDOR_UPLOT_MIN_CSS => "vendor/uPlot.min.css",
+}

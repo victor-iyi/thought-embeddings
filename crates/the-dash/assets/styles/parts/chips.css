@@ -1,0 +1,209 @@
+/* Parts: chips, badges, pills, state squares, provenance chips and refusals. */
+
+/* ---------------------------------------------------------------- chips, badges, pills */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.chip .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.chip.plain {
+  border-color: var(--rule-strong);
+}
+
+.chip.state {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.chip.state .icon {
+  color: var(--state-colour, var(--text-muted));
+}
+
+.chip.state[data-state='running'],
+.chip.state[data-state='preparing'],
+.chip.state[data-state='finishing'] {
+  --state-colour: var(--role-model);
+}
+
+.chip.state[data-state='finished'] {
+  --state-colour: var(--role-evaluation);
+}
+
+.chip.state[data-state='paused'],
+.chip.state[data-state='stopped'],
+.chip.state[data-state='stale'],
+.chip.state[data-state='failed'],
+.chip.state[data-state='foreign'] {
+  --state-colour: var(--role-caution);
+}
+
+.chip.state[data-state='failed'] {
+  border-color: var(--role-caution);
+}
+
+/* A state as a square: the glyph alone, its word in the name. */
+.chip.square {
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+}
+
+.chip.role-train {
+  border-color: var(--rule-strong);
+  color: var(--text-muted);
+}
+
+.chip.role-validation {
+  background: var(--tint-caution);
+  border-color: var(--role-caution);
+  color: var(--text);
+}
+
+.chip.role-validation .icon {
+  color: var(--role-caution);
+}
+
+.chip.role-held-out {
+  border: 1.5px solid var(--role-held-out);
+  background: transparent;
+  color: var(--text);
+}
+
+.chip.role-held-out .icon {
+  color: var(--role-held-out);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 7px;
+  border: 1px solid var(--role-caution);
+  border-radius: 4px;
+  background: var(--tint-caution);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.badge .icon {
+  width: 11px;
+  height: 11px;
+  color: var(--role-caution);
+}
+
+.badge.stale {
+  border-style: dashed;
+}
+
+.provenance {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface-sunk);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.provenance:hover {
+  border-color: var(--role-evaluation);
+  color: var(--text);
+}
+
+.provenance .icon {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px var(--space-2);
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.pill .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--role-model);
+}
+
+.pill[data-age='amber'] {
+  border-color: var(--role-caution);
+  background: var(--tint-caution);
+}
+
+.pill[data-age='amber'] .dot {
+  background: var(--role-caution);
+  border-radius: 1px;
+}
+
+.pill[data-age='red'] {
+  border-color: var(--role-held-out);
+  background: var(--tint-held-out);
+}
+
+.pill[data-age='red'] .dot {
+  background: transparent;
+  border: 2px solid var(--role-held-out);
+}
+
+.pill[data-age='none'] .dot {
+  background: transparent;
+  border: 1.5px dashed var(--text-muted);
+}
+
+.refusal {
+  display: inline-flex;
+  justify-self: start;
+  white-space: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed var(--role-caution);
+  border-radius: var(--radius-small);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+
+.refusal .icon {
+  color: var(--role-caution);
+}
+

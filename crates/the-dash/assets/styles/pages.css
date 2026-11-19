@@ -1,0 +1,105 @@
+/* Pages: the rules one page needs (commands, the Run header, recipe lines, the histogram, share rows). */
+
+/* ---------------------------------------------------------------- page parts */
+
+/* A command and its copy button. */
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command code {
+  min-width: 0;
+  padding: 3px var(--space-2);
+  border-radius: 4px;
+  background: var(--surface-sunk);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.commands {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* The Run page's header: state and name, then the coordinates, then the run's facts. */
+.run-head {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.run-head .run-name {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.recipe-lines {
+  margin: 0;
+  overflow: auto;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.recipe-lines > div[data-marked='true'] {
+  background: var(--tint-caution);
+}
+
+.histogram {
+  width: 100%;
+  height: auto;
+  max-height: 170px;
+}
+
+.histogram rect {
+  fill: var(--role-model);
+}
+
+.share-row {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.share-row > .row {
+  justify-content: space-between;
+  font-size: var(--text-sm);
+}
+
+/* The Runs page's controls: the filter, how the rows are shown beside it, and Compare at the right. On a phone the
+   filter and Compare share the first line and the view controls take one line under them, so the table starts high. */
+.runs-head > input[type='search'] {
+  width: min(100%, 320px);
+}
+
+.runs-head > .runs-view {
+  margin-right: auto;
+}
+
+@media (max-width: 760px) {
+  .runs-head {
+    gap: var(--space-2);
+  }
+
+  .runs-head > input[type='search'] {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .runs-head > .runs-view {
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    margin-right: 0;
+  }
+
+  .runs-head > .runs-view > select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .runs-head .runs-wide {
+    display: none;
+  }
+}

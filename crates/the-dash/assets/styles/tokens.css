@@ -1,0 +1,95 @@
+/* Tokens: every custom property (surfaces, colour roles, series, ramps, the spacing and type scales), each colour
+   with its light and its dark value. The system picks the theme; `data-theme` on the root element overrides it. */
+
+/* ---------------------------------------------------------------- tokens */
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces: the page, and the panels on it. */
+  --page: light-dark(#F7F8FB, #0F1218);
+  --surface: light-dark(#FFFFFF, #171B24);
+  --surface-sunk: light-dark(#F0F2F7, #131720);
+  --surface-raised: light-dark(#FFFFFF, #1D2230);
+  --rule: light-dark(#E4E8F0, #262C3A);
+  --rule-strong: light-dark(#C9D0DD, #3A4254);
+  --text: light-dark(#161A26, #E8ECF4);
+  --text-muted: light-dark(#5A6478, #9AA3B5);
+  --header: light-dark(#1E2536, #E8ECF4);
+
+  /* Roles: colour is meaning, and every role is also carried by a glyph, a word or a shape. */
+  --role-model: light-dark(#0E9488, #2DD4A7);
+  --role-held-out: light-dark(#D9455F, #FB7185);
+  --role-chance: light-dark(#5D6871, #667183);
+  --role-floor: light-dark(#49505D, #BAC4D6);
+  --role-caution: light-dark(#BB8005, #D99A2B);
+  --role-content: light-dark(#5F51C7, #A69AF5);
+  --role-evaluation: light-dark(#3B7DD8, #4486CE);
+
+  /* Series: arms in Matrix, runs in Compare, in this order; each also has its own dash and marker. */
+  --series-1: light-dark(#0B74B5, #3286C8);
+  --series-2: light-dark(#B94700, #D55E00);
+  --series-3: light-dark(#009369, #009E73);
+  --series-4: light-dark(#C3719F, #DA86B5);
+  --series-5: light-dark(#B57600, #E69F00);
+  --series-6: light-dark(#2994C7, #56B4E9);
+  --series-7: light-dark(#70478A, #82589D);
+  --series-8: light-dark(#B94D8D, #CD60A0);
+
+  /* The one sequential ramp (Matrix), each step with the ink that reads on it. */
+  --ramp-1: light-dark(#EAF5F3, #132A28);
+  --ramp-2: light-dark(#BFE3DD, #17433D);
+  --ramp-3: light-dark(#86CABF, #1D6457);
+  --ramp-4: light-dark(#3FA393, #26957F);
+  --ramp-5: light-dark(#127A70, #2DD4A7);
+  --ramp-ink-1: light-dark(#161A26, #E8ECF4);
+  --ramp-ink-2: light-dark(#161A26, #E8ECF4);
+  --ramp-ink-3: light-dark(#161A26, #E8ECF4);
+  --ramp-ink-4: light-dark(#161A26, #0F1218);
+  --ramp-ink-5: light-dark(#FFFFFF, #0F1218);
+
+  /* Tints for fills behind marks; never the carrier of a number. */
+  --tint-model: color-mix(in srgb, var(--role-model) 14%, transparent);
+  --tint-held-out: color-mix(in srgb, var(--role-held-out) 12%, transparent);
+  --tint-caution: color-mix(in srgb, var(--role-caution) 14%, transparent);
+  --tint-floor: color-mix(in srgb, var(--role-floor) 10%, transparent);
+  --tint-evaluation: color-mix(in srgb, var(--role-evaluation) 12%, transparent);
+  --shadow: 0 6px 24px color-mix(in srgb, #000 16%, transparent);
+
+  /* The one spacing scale: every gap, padding and margin is one of these. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* The one type scale. */
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --weight-strong: 600;
+
+  --font: Poppins, system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace;
+  --radius: 10px;
+  --radius-small: 6px;
+  --gutter: var(--space-4);
+  --rail: 208px;
+  --rail-narrow: 60px;
+  --bar: 56px;
+  --focus: var(--role-evaluation);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+

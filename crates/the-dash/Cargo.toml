@@ -1,0 +1,41 @@
+[package]
+name = "the-dash"
+description = "The live dashboard: a hand-written HTTP server, its API, stream and control, and device readings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+the-store.workspace = true
+the-runs.workspace = true
+the-verdict.workspace = true
+the-hub.workspace = true
+serde.workspace = true
+# `raw_value`: scorecards and events are served as the JSON they were stored as (`Box<RawValue>`).
+serde_json = { workspace = true, features = ["raw_value"] }
+blake3.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sysinfo.workspace = true
+# Loads NVIDIA's library at run time and fails softly without it, so it is here on every target.
+nvml-wrapper.workspace = true
+
+# `statvfs`: the free space of the file system that holds the store, for the disk warning.
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs"] }
+
+# Apple silicon's power and GPU readings.
+[target.'cfg(target_os = "macos")'.dependencies]
+macmon.workspace = true
+
+[dev-dependencies]
+# The tests serve synthetic runs and the fixture registry behind the two crates' `testing` features.
+the-runs = { workspace = true, features = ["testing"] }
+the-hub = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
