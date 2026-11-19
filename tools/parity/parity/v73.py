@@ -12,6 +12,7 @@ Example:
 
 import os
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Final
 
 import h5py
@@ -63,7 +64,7 @@ def is_v73(path: os.PathLike[str] | str) -> bool:
         >>> is_v73('resultsYAC_NR.mat')  # doctest: +SKIP
         True
     """
-    with open(path, 'rb') as file:
+    with Path(path).open('rb') as file:
         return file.read(len(V73_MAGIC)) == V73_MAGIC
 
 

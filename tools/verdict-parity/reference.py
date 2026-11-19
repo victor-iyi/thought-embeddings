@@ -40,22 +40,21 @@ import platform
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import numpy as np
-from generate import (
+from cases import Readings, TextTable
+from generate import git_state, zte_root
+from oracle import (
     KS,
     LENGTH_TOLS,
     Json,
-    Readings,
-    TextTable,
+    ZteModule,
     call,
-    git_state,
     jsonable,
     oracle_blocks,
     rescore_blocks,
     retrieval_blocks,
-    zte_root,
 )
 
 TEXT_COLUMNS: Final[frozenset[str]] = frozenset(
@@ -186,11 +185,11 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def bootstrap_block(sb: Any, cross: dict[str, Json]) -> dict[str, Json]:
+def bootstrap_block(sb: ZteModule, cross: dict[str, Json]) -> dict[str, Json]:
     """Runs `_bootstrap_ci` on the held-out top-1 hits `zte` itself reports for each holdout.
 
     Args:
-        sb (Any): The imported scoreboard module.
+        sb (ZteModule): The imported scoreboard module.
         cross (dict[str, Json]): `cross_subject_holdout_retrieval` per holdout, as written.
 
     Returns:
@@ -250,7 +249,7 @@ def run_comparison(metrics: Path, holdout: str, cross: Json, stratified: Json) -
     }
 
 
-def dump_scores(rb: Any, archive: Archive, path: Path) -> None:
+def dump_scores(rb: ZteModule, archive: Archive, path: Path) -> None:
     """Writes the float32 similarity rows `stratified_retrieval` ranks, one holdout at a time.
 
     `stratified_retrieval` normalises in float32 and ranks `emb[q_idx] @ emb.T` whatever the length tolerance, so one
@@ -259,7 +258,7 @@ def dump_scores(rb: Any, archive: Archive, path: Path) -> None:
     this copy and `zte` stops the dump instead of passing silently.
 
     Args:
-        rb (Any): The imported `zte.evaluation.audit.rebaseline` module.
+        rb (ZteModule): The imported `zte.evaluation.audit.rebaseline` module.
         archive (Archive): The archive scored.
         path (Path): The `.npz` to write: `queries__<subject>` (int64 rows) and `scores__<subject>` (float32).
 
@@ -274,10 +273,15 @@ def dump_scores(rb: Any, archive: Archive, path: Path) -> None:
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_STORED, allowZip64=True) as bundle:
         for holdout in subjects:
             queries = np.where(archive.subjects == holdout)[0].astype(np.int64)
+
+            # Every query of a holdout shares its subject, so the other subjects' rows and ids are found once.
+            cross = np.flatnonzero(archive.subjects != holdout)
+            cross_ids = set(archive.content_id[cross].tolist())
+
             scores = emb[queries] @ emb.T
             seen: list[np.ndarray] = []
 
-            def capture(sims: np.ndarray, same_mask: np.ndarray, ks: tuple[int, ...]) -> Any:
+            def capture(sims: np.ndarray, same_mask: np.ndarray, ks: tuple[int, ...]) -> object:
                 seen.append(np.array(sims, copy=True))
 
                 return original(sims, same_mask, ks)
@@ -291,16 +295,11 @@ def dump_scores(rb: Any, archive: Archive, path: Path) -> None:
                 rb.first_hit_under_ties = original
 
             # Answerable queries only reach the rank function, in query order; the others have no positive.
-            answerable = [
-                row
-                for row, i in enumerate(queries)
-                if (archive.content_id[archive.subjects != archive.subjects[i]] == archive.content_id[i]).any()
-            ]
+            answerable = [row for row, i in enumerate(queries) if archive.content_id[i] in cross_ids]
             if len(answerable) != len(seen):
                 raise SystemExit(f'{holdout}: zte ranked {len(seen)} queries, expected {len(answerable)}.')
 
             for row, sims in zip(answerable, seen, strict=True):
-                cross = np.where(archive.subjects != archive.subjects[queries[row]])[0]
                 if not np.array_equal(scores[row, cross], sims):
                     raise SystemExit(f'{holdout}: row {row} differs from the scores zte ranked.')
 

@@ -9,6 +9,7 @@ pub mod budgets;
 pub mod cache;
 pub mod discover;
 pub mod error;
+pub mod fsio;
 pub mod measure;
 pub mod memory;
 pub mod report;

@@ -36,7 +36,9 @@ import platform
 import random
 import resource
 import statistics
+import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -208,6 +210,10 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
 
     args = parser.parse_args(argv)
+
+    if args.steps < 1 or args.sentences < 1 or args.warmup < 0:
+        parser.error('--steps and --sentences must be at least 1, and --warmup at least 0')
+
     args.zte_root = (args.zte_root or default_zte_root()).expanduser()
 
     # Only the frontend probe reads the repository; the ingest probe needs just `--mat`.
@@ -395,16 +401,13 @@ def probe_frontend(args: argparse.Namespace, config_path: Path, lengths: list[in
     }
 
 
-def main(argv: list[str] | None = None) -> None:
-    """Runs the requested probes and prints (and optionally writes) the report.
+def machine_report() -> dict[str, object]:
+    """Describes the machine and the moment of the measurement.
 
-    Args:
-        argv (list[str] | None): The arguments, without the program name; `None` reads `sys.argv`.
+    Returns:
+        dict[str, object]: The platform fields and the Unix time in milliseconds.
     """
-    args = parse_arguments(argv)
-    zte_root: Path = args.zte_root
-
-    report: dict[str, object] = {
+    return {
         'machine': {
             'platform': platform.platform(),
             'machine': platform.machine(),
@@ -414,15 +417,97 @@ def main(argv: list[str] | None = None) -> None:
         'measured_unix_ms': int(time.time() * 1e3),
     }
 
+
+def child_command(args: argparse.Namespace, probe: Probe, out: Path) -> list[str]:
+    """Builds the command line that runs one probe alone, in a process of its own.
+
+    Args:
+        args (argparse.Namespace): The parsed arguments of the parent run.
+        probe (Probe): The one probe the child runs.
+        out (Path): Where the child writes its report.
+
+    Returns:
+        list[str]: The interpreter, this script and every option the probes read.
+    """
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        '--probe',
+        probe,
+        '--zte-root',
+        str(args.zte_root),
+        '--device',
+        args.device,
+        '--sentences',
+        str(args.sentences),
+        '--steps',
+        str(args.steps),
+        '--warmup',
+        str(args.warmup),
+        '--seed',
+        str(args.seed),
+        '--out',
+        str(out),
+    ]
+
+    for flag, value in (('--config', args.config), ('--mat', args.mat), ('--lengths', args.lengths)):
+        if value is not None:
+            command += [flag, str(value)]
+
+    return command
+
+
+def run_probes_apart(args: argparse.Namespace) -> dict[str, object]:
+    """Runs the ingest and frontend probes each in a fresh process and merges their reports.
+
+    The peak resident memory a process reports covers its whole life, so probes that shared a process would each
+    report the largest peak of them all.
+
+    Args:
+        args (argparse.Namespace): The parsed arguments, with `probe` set to `all`.
+
+    Returns:
+        dict[str, object]: The first child's machine fields, then each probe's section.
+
+    Raises:
+        subprocess.CalledProcessError: A child probe failed.
+    """
+    report: dict[str, object] = {}
+
+    with tempfile.TemporaryDirectory() as folder:
+        for probe in get_args(Probe.__value__):
+            if probe == 'all':
+                continue
+
+            out = Path(folder) / f'{probe}.json'
+
+            subprocess.run(child_command(args, probe, out), check=True, stdout=subprocess.DEVNULL)
+
+            report = json.loads(out.read_text(encoding='utf-8')) | report
+
+    return report
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Runs the requested probes and prints (and optionally writes) the report.
+
+    Args:
+        argv (list[str] | None): The arguments, without the program name; `None` reads `sys.argv`.
+    """
+    args = parse_arguments(argv)
+    zte_root: Path = args.zte_root
     probe: Probe = args.probe
 
-    if probe in ('ingest', 'all'):
+    # Under `all` each probe measures in its own process, so one probe's peak memory never lands in another's.
+    report = run_probes_apart(args) if probe == 'all' else machine_report()
+
+    if probe == 'ingest':
         if args.mat is None:
             report['ingest'] = {'skipped': 'pass --mat <results*.mat> to time the loader'}
         else:
             report['ingest'] = probe_ingest(args.mat.expanduser())
 
-    if probe in ('frontend', 'all'):
+    if probe == 'frontend':
         words_csv = args.lengths or zte_root / ZAB_SR_WORDS
 
         if words_csv.is_file():

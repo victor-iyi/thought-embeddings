@@ -1,113 +1,14 @@
-//! The `testguard` binary end to end, on a tiny fixture package whose one test binary it builds, runs and measures.
+//! `testguard run` end to end: budgets, the result cache, thread counts and the kill limit.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
 use testguard::budgets::Budgets;
-use testguard::report::{Outcome, Report};
+use testguard::report::Outcome;
 
-/// A budget key of the fixture's one test binary.
-const PROBE: &str = "guard-fixture:probe";
-
-/// The fixture package's manifest.
-fn manifest() -> PathBuf {
-  Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/Cargo.toml")
-}
-
-/// A scratch folder for one test, under cargo's target scratch space, emptied first.
-fn scratch(name: &str) -> PathBuf {
-  let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-
-  drop(std::fs::remove_dir_all(&dir));
-
-  std::fs::create_dir_all(&dir).expect("a scratch folder");
-
-  dir
-}
-
-/// A git repository holding one tracked non-Rust file, to key the cache on.
-fn tracked_tree(dir: &Path) -> PathBuf {
-  let root = dir.join("tree");
-
-  std::fs::create_dir_all(&root).expect("the tree folder");
-  std::fs::write(root.join("fixture.toml"), "value = 1\n").expect("the tracked file");
-
-  for arguments in [vec!["init", "--quiet"], vec!["add", "fixture.toml"]] {
-    let status = Command::new("git")
-      .arg("-C")
-      .arg(&root)
-      .args(arguments)
-      .status()
-      .expect("git runs");
-
-    assert!(status.success());
-  }
-
-  root
-}
-
-/// The build folder the tests over the shared fixture use, so the fixture compiles once.
-fn shared_target() -> PathBuf {
-  Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixture-target")
-}
-
-/// A `testguard run` command over the package at `manifest`, built in `target`, with `extra` options and the
-/// environment `env`.
-fn command(manifest: &Path, target: &Path, report: &Path, extra: &[&str], env: &[(&str, &str)]) -> Command {
-  let mut command = Command::new(env!("CARGO_BIN_EXE_testguard"));
-
-  command
-    .arg("run")
-    .args(["--report"])
-    .arg(report)
-    .args(extra)
-    .args(["--", "--manifest-path"])
-    .arg(manifest)
-    .env("CARGO_TARGET_DIR", target)
-    .env("THE_NO_DOTENV", "1")
-    .envs(env.iter().copied());
-
-  command
-}
-
-/// Runs `testguard run` over the fixture with `extra` options and the environment `env`.
-fn guard(dir: &Path, extra: &[&str], env: &[(&str, &str)]) -> (Output, Report) {
-  guard_at(&manifest(), &shared_target(), dir, extra, env)
-}
-
-/// Runs `testguard run` over the package at `manifest`, and returns its output and the report it wrote.
-fn guard_at(manifest: &Path, target: &Path, dir: &Path, extra: &[&str], env: &[(&str, &str)]) -> (Output, Report) {
-  let report = dir.join("report.json");
-
-  let output = command(manifest, target, &report, extra, env)
-    .output()
-    .expect("testguard runs");
-
-  let text = std::fs::read_to_string(&report).unwrap_or_else(|_| {
-    panic!("no report was written:\n{}", String::from_utf8_lossy(&output.stderr));
-  });
-
-  (output, serde_json::from_str(&text).expect("the report parses"))
-}
-
-/// The entry of the binary called `key` in a report.
-fn entry_of<'a>(report: &'a Report, key: &str) -> &'a testguard::report::Entry {
-  report
-    .entries
-    .iter()
-    .find(|entry| entry.key == key)
-    .expect("the binary is in the report")
-}
-
-/// The probe's entry in a report.
-fn probe(report: &Report) -> &testguard::report::Entry {
-  entry_of(report, PROBE)
-}
-
-/// A path as text, for an argument.
-fn text(path: &Path) -> &str {
-  path.to_str().expect("a UTF-8 path")
-}
+use crate::fixture::{
+  PROBE, command, entry_of, guard, guard_at, manifest, probe, scratch, shared_target, text, tracked_tree,
+};
 
 #[test]
 fn the_fixture_binary_is_found_run_and_measured() {
@@ -519,4 +420,60 @@ fn requiring_budgets_names_every_binary_without_one_and_runs_nothing() {
     "the probe has an entry: {stderr}"
   );
   assert!(!stderr.contains("start:"), "nothing ran: {stderr}");
+}
+
+#[test]
+fn a_run_of_ignored_tests_is_never_served_from_the_cache() {
+  let dir = scratch("ignored");
+  let root = tracked_tree(&dir);
+  let cache = dir.join("cache");
+  let report = dir.join("report.json");
+
+  let run = || {
+    let output = command(
+      &manifest(),
+      &shared_target(),
+      &report,
+      &["--cache", text(&cache), "--root", text(&root)],
+      &[],
+    )
+    .args(["--", "--include-ignored"])
+    .output()
+    .expect("testguard runs");
+
+    let body = std::fs::read_to_string(&report).expect("a report");
+
+    (
+      output,
+      serde_json::from_str::<testguard::report::Report>(&body).expect("the report parses"),
+    )
+  };
+
+  assert_eq!(probe(&run().1).outcome, Outcome::Passed);
+  assert_eq!(
+    probe(&run().1).outcome,
+    Outcome::Passed,
+    "the corpora those tests read are not in the key, so the second run measures again"
+  );
+}
+
+#[test]
+fn a_changed_dotenv_runs_a_passed_binary_again() {
+  let dir = scratch("dotenv");
+  let root = tracked_tree(&dir);
+  let cache = dir.join("cache");
+  let options = ["--cache", text(&cache), "--root", text(&root)];
+
+  std::fs::write(root.join(".env"), "THE_DATA=/one\n").expect("the file");
+
+  assert_eq!(probe(&guard(&dir, &options, &[]).1).outcome, Outcome::Passed);
+  assert_eq!(probe(&guard(&dir, &options, &[]).1).outcome, Outcome::Cached);
+
+  std::fs::write(root.join(".env"), "THE_DATA=/two\n").expect("the file changes");
+
+  assert_eq!(
+    probe(&guard(&dir, &options, &[]).1).outcome,
+    Outcome::Passed,
+    "the untracked file that fills THE_* variables changed"
+  );
 }

@@ -1,4 +1,5 @@
-//! The `testguard` binary: `run` the tests under budgets, or `measure` one executable (used by `run` itself).
+//! The `testguard` binary: `run` the tests under budgets, `measure` one executable (used by `run` itself), or keep
+//! `closures.lock` current with `closures`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -7,6 +8,8 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use testguard::run::{Options, run};
+
+mod closures;
 
 /// The command line.
 #[derive(Parser)]
@@ -25,6 +28,9 @@ struct Cli {
 enum Command {
   /// Builds the tests, runs every test binary under the memory and time budgets, and reports.
   Run(RunArguments),
+  /// Writes closures.lock; with `--check`, compares it with the files it fingerprints, without cargo; with
+  /// `--verify`, computes every closure again and compares.
+  Closures(ClosuresArguments),
   /// Runs one executable and prints its exit status, wall time and peak memory as one JSON line (used by `run`).
   #[command(hide = true)]
   Measure {
@@ -32,6 +38,21 @@ enum Command {
     #[arg(last = true, allow_hyphen_values = true, value_name = "COMMAND")]
     command: Vec<OsString>,
   },
+}
+
+/// The arguments of `closures`.
+#[derive(Parser)]
+struct ClosuresArguments {
+  /// Only compares the file's `lock` and `manifests` lines with hashes of `Cargo.lock` and the manifests; never
+  /// starts cargo.
+  #[arg(long, conflicts_with = "verify")]
+  check: bool,
+  /// Checks, then computes every closure with `cargo tree` and fails with a diff by package if one differs.
+  #[arg(long)]
+  verify: bool,
+  /// The workspace [default: the one this binary was built in].
+  #[arg(long, value_name = "DIR")]
+  root: Option<PathBuf>,
 }
 
 /// The arguments of `run`.
@@ -75,7 +96,7 @@ fn workspace() -> PathBuf {
   let built_in = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
 
   if built_in.join("Cargo.toml").is_file() {
-    built_in
+    built_in.canonicalize().unwrap_or(built_in)
   } else {
     PathBuf::from(".")
   }
@@ -88,6 +109,15 @@ fn main_inner() -> anyhow::Result<ExitCode> {
       testguard::measure::print(&command)?;
 
       Ok(ExitCode::SUCCESS)
+    }
+    Command::Closures(arguments) => {
+      let mode = match (arguments.check, arguments.verify) {
+        (true, _) => closures::Mode::Check,
+        (_, true) => closures::Mode::Verify,
+        _ => closures::Mode::Write,
+      };
+
+      closures::run(&arguments.root.unwrap_or_else(workspace), mode)
     }
     Command::Run(arguments) => {
       let workspace = workspace();

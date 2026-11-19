@@ -47,6 +47,10 @@ from typing import Any, Final
 
 import numpy as np
 
+# The `zte` dataset object is untyped upstream; named so the one signature that returns it stays honest.
+type ZteDataset = Any
+"""A built `zte` dataset (`ZuCoDataset`)."""
+
 ZTE_ROOT_ENV: Final[str] = 'THE_ZTE_ROOT'
 """The environment variable naming the Python `zte` repository."""
 
@@ -175,14 +179,14 @@ def reading_text_rows(texts: Sequence[str], readable: dict[str, str], vocab: dic
     return np.array([row_of[text] for text in texts], dtype=np.int64)
 
 
-def build_dataset(args: argparse.Namespace) -> Any:
+def build_dataset(args: argparse.Namespace) -> ZteDataset:
     """Builds the dataset from the checkpoint's whole `DatasetConfig`, with the cache kept local.
 
     Args:
         args (argparse.Namespace): The parsed arguments (`ckpt`, the data source, `cache_dir`).
 
     Returns:
-        Any: The built `zte` dataset (`ZuCoDataset`).
+        ZteDataset: The built `zte` dataset (`ZuCoDataset`).
     """
     sources = importlib.import_module('zte.cli.support.sources')
     config_module = importlib.import_module('zte.config')
@@ -192,7 +196,7 @@ def build_dataset(args: argparse.Namespace) -> Any:
     config = config_module.ZTEConfig.from_dict(payload['config'])
 
     # The run's `cache_remote` is a Drive mount that does not exist here; never read or write it.
-    changes: dict[str, Any] = {'cache_remote': None}
+    changes: dict[str, str | None] = {'cache_remote': None}
     if args.cache_dir is not None:
         changes['cache_dir'] = str(args.cache_dir)
 
@@ -238,7 +242,7 @@ def export(args: argparse.Namespace) -> Path:
     rows = reading_text_rows(texts, torch_ds.stimulus_texts, torch_ds.text_vocab)
     word_pieces = pad_pieces(alignment.word_pieces[rows], alignment.max_words)
 
-    columns: dict[str, Any] = {
+    columns: dict[str, np.ndarray] = {
         # Fixed-width Unicode, not pandas' object arrays: an object array is pickled, and neither `np.load` (safely)
         # nor the Rust reader loads a pickle.
         'subject': np.asarray(merged['subject'].astype(str).to_numpy(), dtype=np.str_),

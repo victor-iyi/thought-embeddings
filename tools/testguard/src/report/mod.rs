@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::budgets::{MIB, Verdict};
 use crate::error::{GuardError, io_at};
+use crate::fsio::write_atomic;
 
 /// What happened to one binary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,7 +172,7 @@ impl Report {
 
     let text = serde_json::to_string_pretty(self).map_err(|error| GuardError::Measure(error.to_string()))?;
 
-    std::fs::write(path, text + "\n").map_err(io_at(path.display()))
+    write_atomic(path, text + "\n")
   }
 
   /// How many entries have this outcome.

@@ -6,11 +6,16 @@
 //! * the bytes of every other executable the build made (binaries and examples), since a test may start one,
 //! * the arguments it runs with,
 //! * the environment it can read (`THE_*`, `RUST_*` except the test thread count, `PROPTEST_*`),
-//! * the sorted list of git-tracked paths, and
+//! * the sorted list of git-tracked paths,
 //! * the contents of every git-tracked file that is not a `.rs` file: docs, tomls, fixtures and Python are data a
-//!   test may read at run time, and no compiled code carries them.
+//!   test may read at run time, and no compiled code carries them, and
+//! * the bytes of the workspace's untracked `.env`, which fills the `THE_*` variables a test reads.
 //!
 //! The rule is conservative on purpose: any tracked non-Rust file changing re-runs every binary.
+//!
+//! A run that asks for ignored tests (`--ignored`, `--include-ignored`) is never cached: those tests read the
+//! untracked corpora under `res/data` and `res/parity` (or wherever `THE_DATA` and `THE_PARITY` point), which no key
+//! can cover, so every such run measures again.
 
 use std::fs::File;
 use std::io;
@@ -148,6 +153,31 @@ pub fn tree_digest(root: &Path, files: &[PathBuf]) -> Result<blake3::Hash, Guard
   }
 
   Ok(hasher.finalize())
+}
+
+/// `tree` combined with the bytes of the `.env` file at the top of `root`, or with its absence.
+///
+/// The file is git-ignored, yet it fills `THE_DATA`, `THE_STORE` and the like for every test that reads them.
+#[must_use]
+pub fn with_dotenv(root: &Path, tree: &blake3::Hash) -> blake3::Hash {
+  let mut hasher = blake3::Hasher::new();
+
+  hasher.update(tree.as_bytes());
+
+  match File::open(root.join(".env")).and_then(|mut handle| copy_into(&mut hasher, &mut handle)) {
+    Ok(length) => hasher.update(&length.to_le_bytes()),
+    Err(_) => hasher.update(b"no .env"),
+  };
+
+  hasher.finalize()
+}
+
+/// Whether a run with these test-binary `arguments` includes tests that read data no cache key covers.
+#[must_use]
+pub fn reads_untracked_data(arguments: &[String]) -> bool {
+  arguments
+    .iter()
+    .any(|argument| argument == "--ignored" || argument == "--include-ignored")
 }
 
 /// Streams `reader` into `hasher` and returns how many bytes it held.

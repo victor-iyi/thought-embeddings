@@ -160,8 +160,7 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
 
     let manifest_dir = PathBuf::from(&message.manifest_path)
       .parent()
-      .map(PathBuf::from)
-      .unwrap_or_default();
+      .map_or_default(PathBuf::from);
 
     binaries.push(TestBinary {
       package: package_name(&message.package_id),

@@ -14,6 +14,7 @@ use crate::budgets::{Budgets, MIB, Os, Verdict, judge};
 use crate::cache::{self, Cache};
 use crate::discover::{TestBinary, discover, split_arguments};
 use crate::error::{GuardError, io_at};
+use crate::fsio::write_atomic;
 use crate::memory::usable_memory;
 use crate::report::{Entry, Outcome, Report};
 use crate::schedule::{Item, Scheduler};
@@ -238,7 +239,7 @@ fn plan_jobs(
   let keys: Vec<Option<String>> = match cache {
     Some(cache) => binaries
       .par_iter()
-      .map(|binary| cache.key_for(binary, binary_arguments).map(Some))
+      .map(|binary| cache.key_for(binary, binary_arguments))
       .collect::<Result<_, _>>()?,
     None => vec![None; binaries.len()],
   };
@@ -361,7 +362,7 @@ fn write_budgets(path: &Path, budgets: &Budgets) -> Result<(), GuardError> {
     message,
   })?;
 
-  std::fs::write(path, text).map_err(io_at(path.display()))
+  write_atomic(path, text)
 }
 
 /// The cache and the digests of the tracked tree and of the programs the build made; `None` (with a note) if there is
@@ -371,7 +372,7 @@ fn open_cache(options: &Options, programs: &[PathBuf]) -> Option<RunCache> {
 
   let opened = Cache::open(dir).and_then(|store| {
     let files = cache::tracked_files(&options.root)?;
-    let tree = cache::tree_digest(&options.root, &files)?;
+    let tree = cache::with_dotenv(&options.root, &cache::tree_digest(&options.root, &files)?);
     let programs = cache::programs_digest(programs)?;
 
     Ok(RunCache { store, tree, programs })
@@ -398,11 +399,16 @@ struct RunCache {
 }
 
 impl RunCache {
-  /// The key of `binary` run with `arguments` in this process's environment.
-  fn key_for(&self, binary: &TestBinary, arguments: &[String]) -> Result<String, GuardError> {
+  /// The key of `binary` run with `arguments` in this process's environment; `None` when the run reads data no key
+  /// covers, so it is never cached.
+  fn key_for(&self, binary: &TestBinary, arguments: &[String]) -> Result<Option<String>, GuardError> {
+    if cache::reads_untracked_data(arguments) {
+      return Ok(None);
+    }
+
     let environment = cache::relevant_environment(std::env::vars());
 
-    cache::key(&binary.executable, &self.programs, arguments, &environment, &self.tree)
+    cache::key(&binary.executable, &self.programs, arguments, &environment, &self.tree).map(Some)
   }
 }
 

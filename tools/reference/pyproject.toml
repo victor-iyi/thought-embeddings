@@ -1,0 +1,22 @@
+[project]
+name = 'the-reference'
+version = '0.1.0'
+description = 'PyTorch-side references for the native text encoders: the tiny test fixtures and the parity gate of a real model'
+requires-python = '>=3.14'
+dependencies = ['numpy>=2.5.5']
+
+# Nothing heavy is installed by default: `uv sync --group text` for the text scripts, `--group formats` for ONNX.
+# `transformers` brings `tokenizers` and `safetensors`, which the scripts also import.
+[dependency-groups]
+text = ['torch>=2.15.0', 'transformers>=5.23.0']
+formats = ['torch>=2.15.0', 'onnx>=1.23.2', 'onnxruntime>=1.32.0']
+legacy = ['torch>=2.15.0', 'numpy>=2.5.5', 'scipy>=1.18.1', 'pyyaml>=6.0.3', 'safetensors>=0.8.0']
+dev = ['ruff>=0.17.5']
+
+# Scripts, not a package.
+[tool.uv]
+package = false
+
+# The rules are the repository's, in the root ruff.toml; only what is local to this tool is set here.
+[tool.ruff]
+extend = '../../ruff.toml'

@@ -65,6 +65,37 @@ fn a_changed_rust_file_leaves_the_tree_digest_alone() -> io::Result<()> {
 }
 
 #[test]
+fn the_dotenv_file_is_part_of_the_key_and_so_is_its_absence() -> io::Result<()> {
+  let (dir, names) = tree(&[("a.toml", "")])?;
+  let tree = digest(dir.path(), &names);
+
+  let without = with_dotenv(dir.path(), &tree);
+
+  std::fs::write(dir.path().join(".env"), "THE_DATA=/one")?;
+
+  let one = with_dotenv(dir.path(), &tree);
+
+  std::fs::write(dir.path().join(".env"), "THE_DATA=/two")?;
+
+  let two = with_dotenv(dir.path(), &tree);
+
+  assert_ne!(without, one);
+  assert_ne!(one, two);
+
+  Ok(())
+}
+
+#[test]
+fn only_a_run_of_ignored_tests_reads_data_outside_the_key() {
+  let arguments = |list: &[&str]| list.iter().map(|argument| (*argument).to_owned()).collect::<Vec<_>>();
+
+  assert!(reads_untracked_data(&arguments(&["--include-ignored"])));
+  assert!(reads_untracked_data(&arguments(&["--quiet", "--ignored"])));
+  assert!(!reads_untracked_data(&arguments(&["--quiet", "--test-threads=2"])));
+  assert!(!reads_untracked_data(&[]));
+}
+
+#[test]
 fn a_new_or_renamed_tracked_path_changes_the_tree_digest() -> io::Result<()> {
   let (dir, names) = tree(&[("a.rs", ""), ("b.rs", "")])?;
   let before = digest(dir.path(), &names);
