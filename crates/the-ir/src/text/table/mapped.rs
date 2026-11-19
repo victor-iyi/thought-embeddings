@@ -95,6 +95,15 @@ impl Mapped {
     Some((level, text))
   }
 
+  /// The bytes of every unit's text in all, from the stored lengths; no text is decoded.
+  pub(super) fn text_bytes(&self) -> usize {
+    self
+      .rows()
+      .iter()
+      .map(|row| usize::try_from(row[unit::LEN]).unwrap_or(0))
+      .sum()
+  }
+
   /// The row holding `id`, found by binary search over the id column.
   fn find(&self, id: ContentId) -> Option<&[u64; unit::WIDTH]> {
     let rows = self.rows();
