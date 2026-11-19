@@ -172,7 +172,7 @@ fn string_field(table: &toml::Table, field: &str, owner: &str) -> Result<String,
     .get(field)
     .and_then(toml::Value::as_str)
     .map(str::to_owned)
-    .ok_or(format!("{CLOSURES_LOCK}: {owner} has no string `{field}`"))
+    .ok_or_else(|| format!("{CLOSURES_LOCK}: {owner} has no string `{field}`"))
 }
 
 /// Parses the text of `closures.lock`.
@@ -199,7 +199,7 @@ pub fn parse_locked(text: &str) -> Result<Locked, String> {
   for (name, entry) in tables {
     let entry = entry
       .as_table()
-      .ok_or(format!("{CLOSURES_LOCK}: closure.{name} is not a table"))?;
+      .ok_or_else(|| format!("{CLOSURES_LOCK}: closure.{name} is not a table"))?;
 
     let owner = format!("closure.{name}");
     let hash = string_field(entry, "hash", &owner)?;
@@ -208,16 +208,16 @@ pub fn parse_locked(text: &str) -> Result<Locked, String> {
       .get("packages")
       .and_then(toml::Value::as_integer)
       .and_then(|count| usize::try_from(count).ok())
-      .ok_or(format!("{CLOSURES_LOCK}: {owner} has no `packages` count"))?;
+      .ok_or_else(|| format!("{CLOSURES_LOCK}: {owner} has no `packages` count"))?;
 
     let list: Vec<String> = entry
       .get("list")
       .and_then(toml::Value::as_array)
-      .ok_or(format!("{CLOSURES_LOCK}: {owner} has no `list`"))?
+      .ok_or_else(|| format!("{CLOSURES_LOCK}: {owner} has no `list`"))?
       .iter()
       .map(|row| row.as_str().map(str::to_owned))
       .collect::<Option<_>>()
-      .ok_or(format!("{CLOSURES_LOCK}: {owner} lists something that is not a string"))?;
+      .ok_or_else(|| format!("{CLOSURES_LOCK}: {owner} lists something that is not a string"))?;
 
     let entry = Entry { packages, hash, list };
 

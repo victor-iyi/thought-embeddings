@@ -415,10 +415,10 @@ fn prepare(source: &Source, block: &Block, width: usize) -> Result<Vec<f32>, Vie
 
   let mut rows = vec![0.0; block.rows.len() * width];
 
+  // A block lies inside a run of valid rows, so its rows are copied without looking at their validity again.
   for (input, out) in input.chunks_exact(channels).zip(rows.chunks_exact_mut(width.max(1))) {
-    let valid = source.kept.row(input, out);
-
-    debug_assert!(valid, "a block lies inside a run of valid rows");
+    debug_assert!(source.kept.valid(input), "a block lies inside a run of valid rows");
+    source.kept.fill(input, out);
   }
 
   Ok(rows)

@@ -17,9 +17,9 @@ strategies = ["dep:proptest"]
 [dependencies]
 bytemuck.workspace = true
 flate2.workspace = true
-# Already in this crate's locked closure through `the-store`, so naming it here adds no package to any producer's key.
 # Optional, behind `strategies`, so no producer's closure holds it.
 proptest = { workspace = true, optional = true }
+# Already in this crate's locked closure through `the-store`, so naming it here adds no package to any producer's key.
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

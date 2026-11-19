@@ -538,3 +538,53 @@ fn a_renewal_never_writes_over_a_claim_another_worker_took_over() -> TestResult 
 
   Ok(())
 }
+
+// The holder releases a claim that has already lapsed while a taker takes it over: the release may move the taker's
+// claim aside before the taker has written it, and what it puts back must be the taker's claim, never a part of it.
+#[test]
+fn a_release_never_leaves_a_part_of_a_claim_another_worker_took_over() -> TestResult {
+  let drive = tempfile::tempdir()?;
+  let tier = DirTier::open(drive.path())?;
+  let lapsed = claim("holder", 1, b"");
+  let rival = claim("taker", LIVE, b"");
+
+  for round in 0..100 {
+    let name = format!("run.{round}");
+    assert_eq!(tier.claim(&name, &lapsed)?, the_store::Claimed::Mine);
+
+    let start = Barrier::new(2);
+
+    let (released, claimed) = std::thread::scope(|scope| {
+      let releasing = scope.spawn(|| {
+        start.wait();
+        tier.release(&name, "holder")
+      });
+
+      let taking = scope.spawn(|| {
+        start.wait();
+        tier.claim(&name, &rival)
+      });
+
+      (releasing.join(), taking.join())
+    });
+
+    released.map_err(|_| "the release panicked")??;
+    let claimed = claimed.map_err(|_| "the claim panicked")??;
+
+    let holder = tier
+      .claims()?
+      .into_iter()
+      .find(|(held, _)| *held == name)
+      .map(|(_, held)| held.owner);
+
+    if matches!(claimed, the_store::Claimed::Mine | the_store::Claimed::TakenOver { .. }) {
+      assert_eq!(
+        holder.as_deref(),
+        Some("taker"),
+        "round {round}: the taker's claim was left as a part of itself"
+      );
+    }
+  }
+
+  Ok(())
+}

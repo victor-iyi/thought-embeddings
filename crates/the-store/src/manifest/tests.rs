@@ -1,6 +1,8 @@
 //! Unit tests of the manifest: what is written is what is read, a manifest is checked against its key, and the output
 //! hash covers every entry.
 
+use std::fs;
+
 use super::*;
 use crate::testing::TestResult;
 

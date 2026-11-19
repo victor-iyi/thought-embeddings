@@ -1,3 +1,3 @@
-//! Test support behind the `testing` feature: proptest strategies for MAT values.
+//! Test support behind the `strategies` feature: proptest strategies for MAT values.
 
 pub mod strategies;

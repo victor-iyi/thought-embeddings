@@ -113,20 +113,20 @@ pub struct View {
   store: Store,
   /// The dataset index artifact's key.
   key: Key,
-  /// The dataset, opened.
-  dataset: Dataset,
+  /// The dataset, opened; shared with the views [`View::cancelled_by`] makes.
+  dataset: Arc<Dataset>,
   /// The selected recordings, as positions in the dataset index.
   selected: Vec<usize>,
   /// Each recording of the index, once opened; a slot's lock is held while it opens, so it opens once.
-  opened: Vec<Mutex<Option<Arc<Recording>>>>,
+  opened: Arc<[Mutex<Option<Arc<Recording>>>]>,
   /// The epochs tables opened last, by artifact key, checked for the selected recordings.
-  pub(crate) epochs: Opened<Key, Tables>,
+  pub(crate) epochs: Arc<Opened<Key, Tables>>,
   /// The masks tables opened last, by artifact key.
-  pub(crate) masks: Opened<Key, MaskTables>,
+  pub(crate) masks: Arc<Opened<Key, MaskTables>>,
   /// The NaN runs opened last, by stream name.
-  pub(crate) nan: Opened<String, NanTable>,
+  pub(crate) nan: Arc<Opened<String, NanTable>>,
   /// The split units of each unit kind, once opened and checked.
-  pub(crate) split_units: Opened<EventKind, UnitTable>,
+  pub(crate) split_units: Arc<Opened<EventKind, UnitTable>>,
   /// Polled by every build the view starts, and handed to the frames it makes.
   cancel: Cancel,
 }
@@ -174,13 +174,13 @@ impl View {
     Self {
       store: store.clone(),
       key,
-      dataset,
+      dataset: Arc::new(dataset),
       selected: (0..count).collect(),
       opened: (0..count).map(|_| Mutex::new(None)).collect(),
-      epochs: Opened::new(),
-      masks: Opened::new(),
-      nan: Opened::new(),
-      split_units: Opened::new(),
+      epochs: Arc::new(Opened::new()),
+      masks: Arc::new(Opened::new()),
+      nan: Arc::new(Opened::new()),
+      split_units: Arc::new(Opened::new()),
       cancel: Cancel::new(),
     }
   }
@@ -224,6 +224,52 @@ impl View {
   #[must_use]
   pub fn cancel(&self) -> &Cancel {
     &self.cancel
+  }
+
+  // A fired token stays fired, so a caller that stops one build and goes on (a notebook after Ctrl-C) needs a token
+  // per build; opening the dataset again for each would walk its recordings and tables again.
+  /// The same view, sharing everything it has opened, whose builds poll `cancel` instead of the view's token.
+  ///
+  /// Recordings and tables either view opens are kept for both, and the selection is the same.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_store::Cancel;
+  /// use the_view::{Epoch, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::trials(&store, "trials")?;
+  /// let view = View::open(&store, "trials")?;
+  ///
+  /// // A build under a fired token stops; the view's own token, and so the next build, is untouched.
+  /// let fired = Cancel::new();
+  /// fired.cancel();
+  /// let spec = Epoch::new(EventKind::Trial, "eeg");
+  ///
+  /// assert!(view.cancelled_by(&fired).epochs(&spec).is_err_and(|error| error.is_cancelled()));
+  /// assert!(view.cancelled_by(&Cancel::new()).epochs(&spec).is_ok());
+  /// assert!(!view.cancel().is_cancelled());
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn cancelled_by(&self, cancel: &Cancel) -> Self {
+    Self {
+      store: self.store.clone(),
+      key: self.key,
+      dataset: Arc::clone(&self.dataset),
+      selected: self.selected.clone(),
+      opened: Arc::clone(&self.opened),
+      epochs: Arc::clone(&self.epochs),
+      masks: Arc::clone(&self.masks),
+      nan: Arc::clone(&self.nan),
+      split_units: Arc::clone(&self.split_units),
+      cancel: cancel.clone(),
+    }
   }
 
   /// The same view narrowed to recordings of `tasks`, named as the dataset's index lists them.

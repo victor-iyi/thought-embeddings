@@ -98,6 +98,36 @@ pub(super) fn wait_for_claim(path: &Path) -> Result<Option<Claim>, StoreError> {
   Ok(None)
 }
 
+// A claim moved aside while its creator is still writing it holds a part of its bytes, and the creator goes on writing
+// into the file it moved. Copying that part back would leave a claim that never parses.
+/// The bytes of the claim file at `path`, read again for a moment while they do not parse; the last read when none
+/// does.
+///
+/// # Errors
+///
+/// [`StoreError::Io`] if the file cannot be read.
+pub(super) fn read_settled(path: &Path) -> Result<Vec<u8>, StoreError> {
+  let (reads, pause) = UNWRITTEN_READS;
+  let mut bytes = Vec::new();
+
+  for read in 0..reads {
+    bytes = fs::read(path).map_err(|source| StoreError::Io {
+      path: path.to_owned(),
+      source,
+    })?;
+
+    if parse_claim(&bytes).is_some() {
+      break;
+    }
+
+    if read + 1 < reads {
+      std::thread::sleep(pause);
+    }
+  }
+
+  Ok(bytes)
+}
+
 /// The claim `bytes` hold, if they parse as one.
 pub(super) fn parse_claim(bytes: &[u8]) -> Option<Claim> {
   serde_json::from_slice(bytes).ok()

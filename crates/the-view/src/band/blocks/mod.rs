@@ -70,6 +70,8 @@ pub(super) fn valid_runs(valid: impl IntoIterator<Item = bool>) -> Vec<(usize, u
   runs
 }
 
+// The runs are known before a block is cut, so a span's rows are read twice: here, for their validity alone, and
+// then, only those inside a block that credits a piece, to be copied. One read would hold the whole span prepared.
 /// Span `span`'s runs of valid rows at the frame's rate, scanned a block of rows at a time on all cores and joined
 /// where a run crosses from one block into the next.
 ///
@@ -110,8 +112,10 @@ pub(super) fn span_runs(source: &Source, span: usize) -> Result<Vec<(usize, usiz
   Ok(runs)
 }
 
-/// Each kept channel's mean over rows `rows` of span `span`, read as the frame reads them (`width` values a row):
-/// summed a block of rows at a time on all cores, the blocks' sums added in order.
+// Every block of a long run removes the run's mean, so the run is read once for it before any block is transformed:
+// a third read of those rows, and only of runs longer than a block, in exchange for a heap that holds a block.
+/// Each kept channel's mean over rows `rows` of span `span`, a run of valid rows, read as the frame reads them (`width`
+/// values a row): summed a block of rows at a time on all cores, the blocks' sums added in order.
 ///
 /// # Errors
 ///
@@ -135,7 +139,7 @@ pub(super) fn run_means(
       let (mut sums, mut row) = (vec![0.0; width], vec![0.0; width]);
 
       for input in chunk.chunks_exact(channels) {
-        source.kept.row(input, &mut row);
+        source.kept.fill(input, &mut row);
 
         for (sum, &value) in sums.iter_mut().zip(&row) {
           *sum += f64::from(value);

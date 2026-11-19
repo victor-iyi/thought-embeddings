@@ -11,6 +11,7 @@
 
 mod build;
 mod eigen;
+mod moments;
 
 use std::path::Path;
 

@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) use file::exclusive_create_works;
-use file::{claim_in, create_new, parse_claim, put_back, read_claim, request_path, wait_for_claim};
+use file::{claim_in, create_new, parse_claim, put_back, read_claim, read_settled, request_path, wait_for_claim};
 
 use super::{Claim, Claimed, DirTier};
 use crate::error::{StoreError, io, json};
@@ -174,17 +174,14 @@ impl DirTier {
       );
     };
 
-    let created = create_new(path, bytes);
-    let moved = fs::read(&aside).map_err(io(&aside));
-
-    match created {
+    match create_new(path, bytes) {
       Ok(()) => {}
       // A claimer that found the name free in between holds it now. The moved claim stays aside: that claimer
       // adopts it as the claim it replaced, note included.
       Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
       Err(source) => {
-        if let Ok(moved) = &moved {
-          put_back(path, &aside, moved)?;
+        if let Ok(moved) = read_settled(&aside) {
+          put_back(path, &aside, &moved)?;
         }
 
         return Err(StoreError::Io {
@@ -194,7 +191,8 @@ impl DirTier {
       }
     }
 
-    let moved = moved?;
+    // What was moved may be a claim another claimer created after the stale one went and has not written yet.
+    let moved = read_settled(&aside)?;
 
     if claim_in(&aside, &moved) != *seen {
       // A live claim was moved by mistake: it goes back, and this claimer's own claim makes way for it.
@@ -348,7 +346,7 @@ impl DirTier {
       return Err(lost(None));
     };
 
-    let moved = fs::read(&aside).map_err(io(&aside))?;
+    let moved = read_settled(&aside)?;
     let moved_owner = parse_claim(&moved).map(|held| held.owner);
 
     if moved_owner.as_deref() != Some(mine.owner.as_str()) {
@@ -398,7 +396,8 @@ impl DirTier {
       return Ok(());
     };
 
-    let moved = fs::read(&aside).map_err(io(&aside))?;
+    // A claim another claimer has created and not yet written is waited for, so the one put back is whole.
+    let moved = read_settled(&aside)?;
 
     if parse_claim(&moved).is_none_or(|held| held.owner != owner) {
       return put_back(&path, &aside, &moved);

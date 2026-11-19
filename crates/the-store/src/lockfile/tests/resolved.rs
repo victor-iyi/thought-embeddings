@@ -65,7 +65,7 @@ fn locked_edges(root: &Path, package: &str) -> Fallible<Vec<String>> {
     .into_iter()
     .flatten()
     .find(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(package))
-    .ok_or(format!("no {package} in the lock"))?;
+    .ok_or_else(|| format!("no {package} in the lock"))?;
 
   Ok(
     entry
@@ -294,7 +294,7 @@ fn every_workspace_package_has_a_closure_and_each_hash_is_its_list() -> TestResu
           let package = lock
             .iter()
             .find(|package| package.name == *row && package.source.is_none())
-            .ok_or(format!("{name} lists {row}, which is no path package of the lock"))?;
+            .ok_or_else(|| format!("{name} lists {row}, which is no path package of the lock"))?;
 
           format!("{row} v{} (/{row})", package.version)
         }
