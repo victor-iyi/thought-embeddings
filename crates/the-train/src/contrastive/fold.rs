@@ -1,0 +1,132 @@
+//! [`FoldEmbedder`]: a model with fixed weights over every unit of a fold, embedding a batch of the recipe's size at a
+//! time through a feed that only plans: what a finished run's loaded model and a plain model both embed with.
+
+use std::sync::Arc;
+
+use the_compute::Compute;
+use the_nn::batch::{FitOp, FitTables};
+use the_nn::model::Model;
+use the_store::Cancel;
+use the_view::Fitted;
+
+use super::embed::{Layout, embed_units};
+use super::{ContrastiveError, legacy_layout};
+use crate::error::TrainError;
+use crate::feed::legacy::LegacyHost;
+use crate::feed::{Feed, FeedMode, FeedOptions, FeedSource};
+use crate::guard::TrainFrame;
+use crate::keys::RunSpec;
+use crate::sampler::{Sampler, sampler};
+
+/// A model over a fold's units, with the fit of that fold on the device and a feed started by the first embedding.
+pub(crate) struct FoldEmbedder {
+  /// The model, recording no graph.
+  model: Model,
+  /// The fit's tables, one row per class.
+  tables: FitTables,
+  /// The fit on the device.
+  fit: FitOp,
+  /// What a feed reads, and how.
+  source: FeedSource,
+  /// The sampler a feed is started with; nothing here trains, so its plan is never read past one step.
+  sampler: Arc<dyn Sampler>,
+  /// The feed's options.
+  options: FeedOptions,
+  /// The feed, started by the first embedding.
+  feed: Option<Feed>,
+  /// The Python-equivalent arm's window and buffers.
+  legacy: Option<(usize, LegacyHost)>,
+  /// The seed the arm's windows are laid out with.
+  seed: u64,
+  /// The rows of one batch: the recipe's batch size.
+  rows: usize,
+  /// The device.
+  compute: Compute,
+}
+
+impl FoldEmbedder {
+  /// `model` over `frame` (a fold, every unit readable) with `fitted`, batched and laid out as `spec`'s recipe and
+  /// seed say, on `compute`.
+  ///
+  /// # Errors
+  ///
+  /// The errors of the feed's source, the sampler and the fit on the device.
+  pub(crate) fn new(
+    model: Model,
+    frame: &Arc<TrainFrame>,
+    fitted: Option<&Fitted>,
+    spec: &RunSpec,
+    compute: &Compute,
+  ) -> Result<Self, TrainError> {
+    let recipe = &spec.recipe;
+    let source = FeedSource::new(Arc::clone(frame), fitted)?;
+    let sampler = sampler(frame, &recipe.sampler, spec.seed)?;
+    // Nothing trains here: the worker plans one step at most and packs none; the feed packs only the units an
+    // embedding asks for.
+    let options = FeedOptions {
+      mode: FeedMode::Stream,
+      prefetch: 0,
+      plan_only: true,
+      cancel: Cancel::new(),
+      ..FeedOptions::from_recipe(recipe, spec.seed)
+    };
+
+    let tables = source.fit_tables().clone();
+    let fit = FitOp::new(&tables, compute)?;
+
+    Ok(Self {
+      model,
+      tables,
+      fit,
+      source,
+      sampler,
+      options,
+      feed: None,
+      legacy: legacy_layout(&recipe.model.config()),
+      seed: spec.seed,
+      rows: recipe.sampler.batch() as usize,
+      compute: compute.clone(),
+    })
+  }
+
+  /// The vectors of `units` (rows of the fold's units table), dropout off, `units.len()` rows of f32 in that order,
+  /// a batch of the recipe's size at a time.
+  ///
+  /// # Errors
+  ///
+  /// [`TrainError::Cancelled`] when `cancel` fires between two batches; the feed's errors for a unit the fold does
+  /// not hold; [`ContrastiveError::Read`] when a vector cannot be read back.
+  pub(crate) fn embed(&mut self, units: &[u32], cancel: &Cancel) -> Result<Vec<f32>, TrainError> {
+    if self.feed.is_none() {
+      let feed = Feed::start(
+        self.source.clone(),
+        Arc::clone(&self.sampler),
+        (0, 0),
+        &self.options,
+        &self.compute,
+      )?;
+
+      self.feed = Some(feed);
+    }
+
+    let feed = self.feed.as_mut().ok_or(ContrastiveError::Taken)?;
+    let mut layout = Layout {
+      legacy: self.legacy.as_mut(),
+      ladder: &self.options.ladder,
+      seed: self.seed,
+      compute: &self.compute,
+    };
+
+    embed_units(&self.model, feed, &self.fit, &mut layout, units, self.rows, cancel)
+  }
+
+  /// The model, recording no graph.
+  pub(crate) const fn model(&self) -> &Model {
+    &self.model
+  }
+
+  /// The fit's tables.
+  pub(crate) const fn fit_tables(&self) -> &FitTables {
+    &self.tables
+  }
+}

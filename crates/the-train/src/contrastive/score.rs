@@ -1,0 +1,386 @@
+//! Scoring a run's embeddings through Verdict: one gallery, its default floors (the gaze floor among them when the
+//! frame has a gaze route), the run's model fit, as a stored `verdict.scorecard` with its key.
+
+use the_store::{Cancel, Key, Store};
+use the_verdict::artifacts::StoredUnitReadings;
+use the_verdict::artifacts::report::GazeNote;
+use the_verdict::artifacts::text::{read_pieces, read_text_vectors};
+use the_verdict::{
+  Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, GAZE_WIDTH, Gallery, GallerySpec,
+  GazeFeatures, ModelFit, NamedFeatures, Normalised, PieceCounts, ScorecardRequest, ScoringContext, TextTargets,
+  TextVectors, TooFewTexts, UnitReadings, cached_scorecard, features_to_text_rows, gaze_features, has_gaze_route,
+};
+use the_view::Role;
+
+use super::ContrastiveError;
+use super::inputs::Inputs;
+use crate::error::TrainError;
+use crate::parts::FitPart;
+
+/// The name the gaze features go by in every floor that reads them.
+pub(crate) const GAZE: &str = "gaze";
+
+/// What scoring reads beside the embeddings: the readings and their stored key, the text vectors, the piece counts,
+/// the gaze features, and how the fit was made.
+#[derive(Debug)]
+pub(crate) struct Scorer {
+  /// The dataset, as every card names it.
+  pub dataset: String,
+  /// One reading per unit of the frame, every role.
+  pub readings: UnitReadings,
+  /// The stored readings' key.
+  pub readings_key: Key,
+  /// The text vectors, by content id.
+  pub vectors: TextVectors,
+  /// The piece counts, when there are any.
+  pub pieces: Option<PieceCounts>,
+  /// The gaze features, when the frame has a gaze route.
+  pub gaze: Option<GazeFeatures>,
+  /// Why a gaze floor is not asked for though the frame has a gaze route: a fit that is not on the train split (no
+  /// gaze floor at all), or too few training readings with a text (no map from gaze to texts).
+  pub unfloored: Option<String>,
+  /// What every card declares was fitted before scoring.
+  pub fit: Fit,
+}
+
+/// One gallery to score: which, its queries and the readings its candidates come from, and how.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ask<'a> {
+  /// The gallery.
+  pub spec: GallerySpec,
+  /// The query rows.
+  pub queries: &'a [usize],
+  /// The readings whose texts (a text gallery) or selves (a reader gallery) are the candidates.
+  pub candidates: &'a [usize],
+  /// Who the model was trained on.
+  pub model: &'a ModelFit,
+  /// Bootstrap resamples.
+  pub resamples: u32,
+}
+
+/// A gallery built once and scored as often as asked: the gallery, and for a text gallery its candidates' vectors.
+#[derive(Clone, Debug)]
+pub(crate) struct Built {
+  /// The gallery's spec.
+  pub spec: GallerySpec,
+  /// The gallery.
+  pub gallery: Gallery,
+  /// The candidate texts' vectors, for a text gallery; a reader gallery ranks the embeddings themselves.
+  pub universe: Option<Normalised>,
+}
+
+impl Scorer {
+  /// The scorer of `inputs`' run over `stored`, the readings of its frame: its text vectors and piece counts read
+  /// from the store, and the gaze features of the frame (made here: they are not stored).
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Missing`] when the store lacks the text targets or the piece counts; the errors of reading
+  /// them and Verdict's.
+  pub(crate) fn load(
+    store: &Store,
+    inputs: &Inputs,
+    stored: StoredUnitReadings,
+    cancel: &Cancel,
+  ) -> Result<Self, TrainError> {
+    let handle = &inputs.text;
+    let targets = store.get(&handle.targets)?.ok_or(ContrastiveError::Missing {
+      what: "text targets",
+      key: handle.targets,
+    })?;
+    let vectors = read_text_vectors(&targets)?;
+    let pieces = match handle.pieces {
+      Some(key) => {
+        let artifact = store.get(&key)?.ok_or(ContrastiveError::Missing {
+          what: "piece counts",
+          key,
+        })?;
+
+        Some(read_pieces(&artifact)?)
+      }
+      None => None,
+    };
+
+    let readings = stored.readings;
+    let routed = has_gaze_route(&inputs.frame);
+    let rows = |role: Role| readings.with_role(role);
+
+    // A z-score is fitted on the training readings; so is the gaze floor. Euclidean alignment reads each subject's
+    // own epochs, the held-out subject's calibration units included.
+    let fit = match (&inputs.spec.recipe.fit, routed) {
+      (FitPart::Euclidean(_), _) => Fit::Enrollment {
+        rows: rows(Role::Calibration),
+      },
+      (FitPart::ZScore(_), _) | (FitPart::NoFit(_), true) => Fit::TrainSplit {
+        rows: rows(Role::Train),
+      },
+      (FitPart::NoFit(_), false) => Fit::None,
+    };
+
+    // A floor is compared on the score's basis, and Verdict fits every gaze floor on the train split: a run whose
+    // cards declare another fit cannot list one, so none is asked for, its features are never built, and the report
+    // says why.
+    let floored = routed && matches!(fit, Fit::TrainSplit { .. });
+    let gaze = if floored {
+      gaze_features(&inputs.view, &inputs.frame, &readings, cancel)?
+    } else {
+      None
+    };
+    let unfloored = if routed && !floored {
+      Some(format!(
+        "{GAZE}: the gaze floors need a fit on the train split; this run's fit is {}",
+        fit_name(&fit)
+      ))
+    } else {
+      // Verdict says whether its map from gaze to texts can fit on this fold's training readings. When it cannot,
+      // listing it would fail every card, so it is left out and the report says why.
+      gaze
+        .as_ref()
+        .and_then(|_| features_to_text_rows(&readings.readings, &rows(Role::Train), GAZE_WIDTH).err())
+        .map(|TooFewTexts { fitted, dim }| {
+          format!("features_to_text:{GAZE}: {fitted} training readings with a text cannot fit {dim} gaze features")
+        })
+    };
+
+    Ok(Self {
+      dataset: inputs.spec.dataset.clone(),
+      readings,
+      readings_key: stored.key,
+      vectors,
+      pieces,
+      gaze,
+      unfloored,
+      fit,
+    })
+  }
+
+  /// What the report says of the gaze floor.
+  ///
+  /// `unfloored` with no gaze left means the gaze route was dropped for the fit; any other missing gaze is a frame
+  /// without a gaze route.
+  pub(crate) fn gaze_note(&self) -> GazeNote {
+    match (&self.gaze, &self.unfloored) {
+      (Some(_), _) => GazeNote::Floored,
+      (None, Some(_)) => GazeNote::FitNotOnTrain,
+      (None, None) => GazeNote::NoGazeRoute,
+    }
+  }
+
+  /// The subjects of the readings of `role`, sorted, each once.
+  pub(crate) fn subjects(&self, roles: &[Role]) -> Vec<String> {
+    let readings = &self.readings.readings;
+    let mut names: Vec<String> = roles
+      .iter()
+      .flat_map(|&role| self.readings.with_role(role))
+      .map(|row| readings.subjects()[readings.subject(row) as usize].clone())
+      .collect();
+    names.sort();
+    names.dedup();
+
+    names
+  }
+
+  /// The gallery `spec` over `queries` and the readings `candidates` come from: their texts for a text gallery (with
+  /// those texts' vectors), the readings themselves for a reader gallery.
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Text`] for a candidate text without a vector; Verdict's for a gallery it cannot build.
+  pub(crate) fn build(&self, spec: GallerySpec, queries: &[usize], candidates: &[usize]) -> Result<Built, TrainError> {
+    let readings = &self.readings.readings;
+
+    if spec.is_text() {
+      let texts = texts_of(&self.readings, candidates);
+      let lengths = Gallery::text_lengths(readings, &texts);
+      let gallery = Gallery::text(spec, readings, queries, &texts, &lengths)?;
+
+      return Ok(Built {
+        spec,
+        gallery,
+        universe: Some(Normalised::new(self.text_rows(&texts)?)),
+      });
+    }
+
+    Ok(Built {
+      spec,
+      gallery: Gallery::cross_reader(spec, readings, queries, candidates)?,
+      universe: None,
+    })
+  }
+
+  /// Scores `embeddings` (one row per reading, every role; rows no query or candidate reads may be zero) on `ask`'s
+  /// gallery, beside its default floors, found in the store or made and stored.
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Text`] for a candidate text without a vector; Verdict's errors, a model fit that saw a query
+  /// among them.
+  pub(crate) fn card(
+    &self,
+    store: &Store,
+    ask: Ask<'_>,
+    embeddings: &Normalised,
+    cancel: &Cancel,
+  ) -> Result<CachedScorecard, TrainError> {
+    let built = self.build(ask.spec, ask.queries, ask.candidates)?;
+
+    self.score(store, &built, (ask.model, ask.resamples), embeddings, cancel)
+  }
+
+  /// Scores `embeddings` on a gallery already `built`, under `(model, resamples)`, beside its default floors.
+  ///
+  /// # Errors
+  ///
+  /// As [`card`](Self::card).
+  pub(crate) fn score(
+    &self,
+    store: &Store,
+    built: &Built,
+    (model, resamples): (&ModelFit, u32),
+    embeddings: &Normalised,
+    cancel: &Cancel,
+  ) -> Result<CachedScorecard, TrainError> {
+    let readings = &self.readings.readings;
+    let features: Vec<NamedFeatures<'_>> = self
+      .gaze
+      .iter()
+      .map(|gaze| NamedFeatures {
+        name: GAZE.to_owned(),
+        values: &gaze.values,
+        targets: self.unfloored.is_none().then_some(TextTargets {
+          readings,
+          texts: &self.vectors,
+        }),
+      })
+      .collect();
+    let inputs = FloorInputs {
+      pieces: self.pieces.as_ref(),
+      features,
+    };
+    let floors = FloorSpec::defaults_for(built.spec, &inputs);
+    let context = ScoringContext {
+      dataset: self.dataset.clone(),
+      fit: self.fit.clone(),
+      model: model.clone(),
+      bootstrap: Bootstrap {
+        resamples,
+        ..Bootstrap::default()
+      },
+    };
+
+    let gallery = &built.gallery;
+    let universe = built.universe.as_ref().unwrap_or(embeddings);
+
+    let request = ScorecardRequest {
+      readings_key: self.readings_key,
+      gallery,
+      readings,
+      query_vectors: embeddings.digest(),
+      universe_vectors: universe.digest(),
+      floors: &floors,
+      inputs: &inputs,
+      context: &context,
+    };
+
+    Ok(cached_scorecard(
+      store,
+      &request,
+      || Cosine::from_normalised(gallery, embeddings, universe),
+      cancel,
+    )?)
+  }
+
+  /// The floors of a gallery that could not be computed, with why: a missing control is a printed line.
+  pub(crate) fn missing(&self) -> Vec<String> {
+    let mut missing = Vec::new();
+
+    if self.pieces.is_none() {
+      missing
+        .push("signature: no piece counts (the text encoder's piece-count tokeniser has not been fetched)".to_owned());
+    }
+
+    missing.extend(self.unfloored.clone());
+
+    missing
+  }
+
+  /// The vectors of `texts` (content ids), in that order.
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Text`] for a text without a vector.
+  fn text_rows(&self, texts: &[u64]) -> Result<Embeddings, TrainError> {
+    let rows = texts
+      .iter()
+      .map(|id| self.text_row(*id))
+      .collect::<Result<Vec<usize>, _>>()?;
+
+    Ok(self.vectors.vectors.gather(rows)?)
+  }
+
+  /// The row of text `id` in the text vectors.
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Text`] for a text without a vector.
+  pub(crate) fn text_row(&self, id: u64) -> Result<usize, TrainError> {
+    self
+      .vectors
+      .ids
+      .binary_search(&id)
+      .map_err(|_| ContrastiveError::Text(format!("text {id:016x} has no vector among the run's text targets")).into())
+  }
+}
+
+/// How a card declares `fit` was made, in a report's words.
+fn fit_name(fit: &Fit) -> &'static str {
+  match fit {
+    Fit::None => "none",
+    Fit::TrainSplit { .. } => "on the train split",
+    Fit::Enrollment { .. } => "by enrollment",
+  }
+}
+
+/// The distinct non-zero stimuli of `rows`, rising: the candidate texts of a text gallery.
+fn texts_of(readings: &UnitReadings, rows: &[usize]) -> Vec<u64> {
+  let mut texts: Vec<u64> = rows
+    .iter()
+    .map(|&row| readings.readings.stimulus(row))
+    .filter(|&stimulus| stimulus != 0)
+    .collect();
+  texts.sort_unstable();
+  texts.dedup();
+
+  texts
+}
+
+/// The label a gallery's card goes by: its kind, and its band after a colon (`text_length_band:1`).
+#[must_use]
+pub(crate) fn label(spec: GallerySpec) -> String {
+  let kind = serde_json::to_value(spec)
+    .ok()
+    .and_then(|value| value.get("kind").and_then(|kind| kind.as_str().map(str::to_owned)))
+    .unwrap_or_else(|| spec.to_string());
+
+  match spec.band() {
+    Some(tol) => format!("{kind}:{tol}"),
+    None => kind,
+  }
+}
+
+/// `values` (`rows` of `dim` f32, row `i` reading `at[i]`) placed in a zero matrix of one row per reading.
+///
+/// # Errors
+///
+/// Verdict's error for a matrix that is not whole rows.
+pub(crate) fn placed(readings: usize, dim: usize, at: &[usize], values: &[f32]) -> Result<Normalised, TrainError> {
+  let mut data = vec![0.0_f64; readings * dim];
+
+  for (&row, chunk) in at.iter().zip(values.chunks_exact(dim)) {
+    for (into, &value) in data[row * dim..(row + 1) * dim].iter_mut().zip(chunk) {
+      *into = f64::from(value);
+    }
+  }
+
+  Ok(Normalised::new(Embeddings::new(data, dim)?))
+}

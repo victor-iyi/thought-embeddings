@@ -1,0 +1,76 @@
+# The demo recipe on cued trials: the same path with no words and no gaze. Each trial is one epoch, its class label
+# the text, and batches are drawn without regard to length (a trial has none).
+schema = 1
+program = "contrastive"
+precision = "f32"
+replicate = ""
+
+[view]
+kind = "trial"
+window = "extent"
+unit = "trial"
+reference = "native"
+rate_hz = 0
+
+[fit]
+kind = "zscore"
+
+[model]
+kind = "encoder"
+degree = 2
+filters = 4                    # K
+temporal = { width = 8, heads = 2, layers = 1, kernel = 25, stride = 4 }
+words = { width = 16, heads = 2, layers = 1 }
+head = { kind = "plain", hidden = 16 }
+dropout = 0.1
+max_tokens = 256
+
+[text]
+kind = "registry"
+model = "tiny-bert"
+level = "label"
+
+[sampler]
+kind = "uniform"
+batch = 8
+
+[loss]
+kind = "info_nce"
+temperature = 0.07
+max_scale = 100.0
+band = 1
+same_task = true
+min_candidates = 2
+vicreg = { variance = 1.0, covariance = 1.0 }
+
+[optim]
+kind = "adamw"
+lr = 1e-3
+weight_decay = 0.01
+decay = "all"
+betas = [0.9, 0.999]
+eps = 1e-8
+clip_norm = 1.0
+accumulate = 1
+grad_cache = { chunk = 0 }
+
+[schedule]
+kind = "warmup_cosine"
+warmup = 0.1
+floor = 0.01
+
+[budget]
+epochs = 3
+patience = 0
+
+[select]
+kind = "rank_percentile"
+gallery = { kind = "text" }
+every = 1
+
+[eval]
+galleries = [{ kind = "text" }, { kind = "cross_reader" }]
+floors = "defaults"
+probes = []
+resamples = 200
+monitor_resamples = 50

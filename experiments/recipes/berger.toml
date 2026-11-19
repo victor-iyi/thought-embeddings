@@ -1,0 +1,92 @@
+schema = 1
+program = "contrastive"
+precision = "f32"              # f32 | f16 | bf16; there is no auto
+replicate = ""                 # a keyed label that gives the same recipe a second key, for a deliberate repeat
+
+[view]
+kind = "fixation"              # one epoch per fixated word
+policy = "largest"             # largest | first | concat | all
+window = "extent"              # extent: the recorded fixation | { onset_ms = [0, 100] }: a fixed span from its start
+unit = "sentence"
+reference = "native"
+rate_hz = 0                    # 0 keeps the native rate
+
+[fit]
+kind = "zscore"                # fitted on the training role only
+
+[model]
+kind = "encoder"
+degree = 6
+filters = 32
+temporal = { width = 64, heads = 8, layers = 2, kernel = 25, stride = 4 }
+words = { width = 256, heads = 8, layers = 4 }
+head = { kind = "plain", hidden = 512 }
+dropout = 0.1
+max_tokens = 256
+
+[text]
+kind = "registry"
+model = "e5-base-v2"
+level = "sentence"             # sentence | label
+
+[sampler]
+kind = "length_bands"
+batch = 128
+readers = 4
+jitter = 1.0
+
+[loss]
+kind = "info_nce"
+temperature = 0.07
+max_scale = 100.0
+band = 1
+same_task = true
+min_candidates = 8
+vicreg = { variance = 1.0, covariance = 1.0 }
+
+[optim]
+kind = "adamw"
+lr = 3e-4
+weight_decay = 0.01
+decay = "all"                  # Python's rule: every parameter
+betas = [0.9, 0.999]
+eps = 1e-8
+clip_norm = 1.0
+accumulate = 1
+grad_cache = { chunk = 0 }     # readings per chunk; 0 is off
+
+[schedule]
+kind = "warmup_cosine"
+warmup = 0.1
+floor = 0.01
+
+[budget]
+epochs = 40
+patience = 0                   # evaluations without improvement before stopping; 0 never stops early
+
+[select]
+kind = "rank_percentile"
+gallery = { kind = "text_length_band", tol = 1 }
+every = 1                      # epochs
+
+[eval]
+galleries = [{ kind = "text_length_band", tol = 1 }, { kind = "text" },
+             { kind = "cross_reader_length_band", tol = 1 }, { kind = "cross_reader" }]
+floors = "defaults"            # with the gaze floor on every gallery when the view has a gaze route
+probes = ["length"]
+resamples = 2000
+monitor_resamples = 200
+
+[exec]                         # how to run it; never part of a key; recorded in every card
+device = "auto"
+feed = "auto"                  # auto | resident | stream
+feed_threads = 0               # 0: max(2, cores / 4)
+prefetch = 2
+ladder = { token_step = 16, windows = "pow2", word_step = 8 }
+masks = "host"                 # host | device: the same bits from either; host measured faster at the real size
+checkpoint = { secs = 600, keep = "best" }     # keep: best | last | all
+log_every = 10
+autotune = "minimal"
+tier_every = 0                 # 0: only stop, pause and end states reach a tier; N: also every N-th cadence state
+slots = 1
+eval_device = "same"           # same | flex

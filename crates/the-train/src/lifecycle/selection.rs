@@ -1,0 +1,287 @@
+//! Selection bookkeeping: every evaluation with its scorecard's key, the earliest best, patience.
+
+use serde::{Deserialize, Serialize};
+use the_runs::artifacts::{Evaluation, HistoryEntry, SelectionRecord};
+use the_store::Key;
+
+use super::LifecycleError;
+
+/// The rule a run selects by, as its recipe states it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionRule {
+  /// The card's metric the selection value is (`rank_percentile`).
+  pub metric: String,
+  /// Evaluations without improvement before the run stops early; 0 never stops early.
+  pub patience: u32,
+}
+
+impl Default for SelectionRule {
+  fn default() -> Self {
+    Self {
+      metric: "rank_percentile".to_owned(),
+      patience: 0,
+    }
+  }
+}
+
+/// What selection has seen: the rule, every evaluation, and the earliest best.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Selection {
+  /// The rule.
+  rule: SelectionRule,
+  /// Every evaluation, in order: (unit, value, scorecard key).
+  history: Vec<HistoryEntry>,
+  /// The index of the best evaluation in `history`.
+  best: Option<usize>,
+  /// The `Weights` state that holds the best, once published.
+  best_state: Option<Key>,
+  /// The card's metric the best value was read from, as Verdict wrote it.
+  best_metric: Option<serde_json::Value>,
+  /// Evaluations since the best that did not beat it.
+  since_best: u32,
+}
+
+/// How a cursor holds the selection.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+  /// The rule's metric.
+  metric: String,
+  /// The best evaluation's unit.
+  best_unit: Option<u64>,
+  /// The state holding the best.
+  best_state: Option<Key>,
+  /// The best evaluation's metric, as Verdict wrote it.
+  #[serde(default)]
+  best_metric: Option<serde_json::Value>,
+  /// Every evaluation.
+  history: Vec<HistoryEntry>,
+  /// Evaluations since the best that did not beat it.
+  since_best: u32,
+}
+
+impl Selection {
+  /// A selection that has seen nothing.
+  #[must_use]
+  pub fn new(rule: SelectionRule) -> Self {
+    Self {
+      rule,
+      history: Vec::new(),
+      best: None,
+      best_state: None,
+      best_metric: None,
+      since_best: 0,
+    }
+  }
+
+  /// Offers an evaluation; `true` when it is the new best. Higher wins and a tie keeps the earlier state; a value
+  /// that is not finite never wins.
+  pub fn offer(&mut self, unit: u64, value: f64, scorecard: Key) -> bool {
+    let better = value.is_finite() && self.best.is_none_or(|best| value > self.history[best].1);
+
+    self.history.push(HistoryEntry(unit, value, scorecard));
+
+    if better {
+      self.best = Some(self.history.len() - 1);
+      self.best_state = None;
+      self.best_metric = None;
+      self.since_best = 0;
+    } else {
+      self.since_best += 1;
+    }
+
+    better
+  }
+
+  /// Whether patience is spent: the run stops early.
+  #[must_use]
+  pub fn exhausted(&self) -> bool {
+    self.rule.patience > 0 && self.best.is_some() && self.since_best >= self.rule.patience
+  }
+
+  /// The rule.
+  #[must_use]
+  pub fn rule(&self) -> &SelectionRule {
+    &self.rule
+  }
+
+  /// Every evaluation, in order.
+  #[must_use]
+  pub fn history(&self) -> &[HistoryEntry] {
+    &self.history
+  }
+
+  /// The best evaluation so far.
+  #[must_use]
+  pub fn best(&self) -> Option<Evaluation> {
+    self.best.map(|best| {
+      let HistoryEntry(unit, value, scorecard) = self.history[best];
+
+      Evaluation { unit, value, scorecard }
+    })
+  }
+
+  /// The `Weights` state that holds the best, once published.
+  #[must_use]
+  pub fn best_state(&self) -> Option<Key> {
+    self.best_state
+  }
+
+  /// The best's metric as Verdict wrote it, when the card held it.
+  #[must_use]
+  pub fn best_metric(&self) -> Option<&serde_json::Value> {
+    self.best_metric.as_ref()
+  }
+
+  /// Evaluations since the best that did not beat it.
+  #[must_use]
+  pub fn since_best(&self) -> u32 {
+    self.since_best
+  }
+
+  /// The best was published as `state`.
+  pub(super) fn published(&mut self, state: Key) {
+    self.best_state = Some(state);
+  }
+
+  /// Keeps the best's metric, read from its card.
+  pub(super) fn keep_metric(&mut self, metric: Option<serde_json::Value>) {
+    self.best_metric = metric;
+  }
+
+  /// The selection as a cursor holds it.
+  ///
+  /// # Errors
+  ///
+  /// [`LifecycleError::Cursor`] if it does not serialise.
+  pub fn cursor(&self) -> Result<serde_json::Value, LifecycleError> {
+    let stored = Stored {
+      metric: self.rule.metric.clone(),
+      best_unit: self.best().map(|best| best.unit),
+      best_state: self.best_state,
+      best_metric: self.best_metric.clone(),
+      history: self.history.clone(),
+      since_best: self.since_best,
+    };
+
+    serde_json::to_value(stored).map_err(|error| LifecycleError::Cursor(error.to_string()))
+  }
+
+  /// The selection a cursor held, under `rule`.
+  ///
+  /// # Errors
+  ///
+  /// [`LifecycleError::Cursor`] when it does not read, or names a best that is not in its history.
+  pub fn from_cursor(rule: SelectionRule, cursor: &serde_json::Value) -> Result<Self, LifecycleError> {
+    let stored: Stored =
+      serde_json::from_value(cursor.clone()).map_err(|error| LifecycleError::Cursor(error.to_string()))?;
+
+    // The earliest entry holding the best unit: a later tie never became the best.
+    let best = match stored.best_unit {
+      None => None,
+      Some(unit) => Some(
+        stored
+          .history
+          .iter()
+          .position(|entry| entry.0 == unit)
+          .ok_or_else(|| LifecycleError::Cursor(format!("the best unit {unit} is not in the history")))?,
+      ),
+    };
+
+    Ok(Self {
+      rule,
+      history: stored.history,
+      best,
+      best_state: stored.best_state,
+      best_metric: stored.best_metric,
+      since_best: stored.since_best,
+    })
+  }
+
+  /// `selection.json`: the rule, every evaluation and the winner.
+  ///
+  /// # Errors
+  ///
+  /// [`LifecycleError::Cursor`] if the rule does not serialise.
+  pub fn record(&self) -> Result<SelectionRecord, LifecycleError> {
+    let rule = serde_json::to_value(&self.rule).map_err(|error| LifecycleError::Cursor(error.to_string()))?;
+
+    Ok(SelectionRecord {
+      rule,
+      evaluations: self
+        .history
+        .iter()
+        .map(|&HistoryEntry(unit, value, scorecard)| Evaluation { unit, value, scorecard })
+        .collect(),
+      winner: self.best(),
+    })
+  }
+}
+
+/// The metric of `card` named `metric`, as Verdict tags names (`{"metric": "rank_percentile"}`); `None` when the
+/// card does not read or holds no such metric.
+pub(super) fn metric_of(card: &str, metric: &str) -> Option<serde_json::Value> {
+  let card: serde_json::Value = serde_json::from_str(card).ok()?;
+  let wanted = serde_json::json!({ "metric": metric });
+
+  card
+    .get("metrics")?
+    .as_array()?
+    .iter()
+    .find(|entry| entry.get("name") == Some(&wanted))
+    .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A key for the `n`-th evaluation.
+  fn key(n: u8) -> Key {
+    blake3::hash(&[n]).into()
+  }
+
+  #[test]
+  fn a_tie_keeps_the_earliest_best_and_patience_counts_from_it() {
+    let mut selection = Selection::new(SelectionRule {
+      metric: "rank_percentile".to_owned(),
+      patience: 2,
+    });
+
+    assert!(selection.offer(10, 0.6, key(0)));
+    assert!(!selection.offer(20, 0.6, key(1)), "a tie is not a new best");
+    assert!(!selection.exhausted());
+    assert!(!selection.offer(30, 0.5, key(2)));
+
+    assert!(selection.exhausted(), "two evaluations without improvement");
+    assert_eq!(selection.best().map(|best| best.unit), Some(10));
+  }
+
+  #[test]
+  fn a_value_that_is_not_finite_never_wins() {
+    let mut selection = Selection::new(SelectionRule::default());
+
+    assert!(!selection.offer(1, f64::NAN, key(0)));
+    assert!(selection.offer(2, 0.1, key(1)));
+    assert!(!selection.offer(3, f64::INFINITY, key(2)));
+  }
+
+  #[test]
+  fn the_cursor_reads_back_to_the_same_selection() -> Result<(), LifecycleError> {
+    let mut selection = Selection::new(SelectionRule::default());
+    selection.offer(4, 0.2, key(0));
+    selection.offer(8, 0.7, key(1));
+    selection.published(key(9));
+    selection.offer(12, 0.7, key(2));
+
+    let back = Selection::from_cursor(SelectionRule::default(), &selection.cursor()?)?;
+
+    assert_eq!(back, selection);
+    assert_eq!(
+      back.best().map(|best| best.scorecard),
+      Some(key(1)),
+      "the value is stored with its key"
+    );
+
+    Ok(())
+  }
+}
