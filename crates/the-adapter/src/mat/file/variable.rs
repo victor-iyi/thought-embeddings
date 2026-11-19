@@ -184,12 +184,12 @@ impl<'a, R: BufRead + Seek> Variable<'a, R> {
       Some(stream.read_matrix_header(end, true)?)
     };
 
-    stream.name = matrix.as_ref().map(|m| m.name.clone()).unwrap_or_default();
+    stream.name = matrix.as_ref().map_or_default(|m| m.name.clone());
 
     let header = VariableHeader {
       name: stream.name.clone(),
       class: matrix.as_ref().map(|m| m.class),
-      flags: matrix.as_ref().map(|m| m.flags).unwrap_or_default(),
+      flags: matrix.as_ref().map_or_default(|m| m.flags),
       dims: matrix.as_ref().map_or_else(|| Dims::new(&[0, 0]), |m| m.dims.clone()),
       offset,
       stored_len,

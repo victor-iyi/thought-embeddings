@@ -6,13 +6,13 @@ use std::io::{Read, Seek};
 
 use super::MAX_DATASET_BYTES;
 use super::inflate::inflate_batch;
-use super::unfilter::{Pipeline, decode_chunk, pipeline};
+use super::unfilter::{Pipeline, check_ratio, decode_chunk, decode_tiles, pipeline, stride};
 use crate::hdf5::error::{Hdf5Error, Result};
 use crate::hdf5::file::{Hdf5File, absolute};
 use crate::hdf5::io::{Reader, to_usize};
 use crate::hdf5::message::Shape;
 use crate::hdf5::object::Dataset;
-use crate::hdf5::scratch::{Chunks, Pending, RAW_BATCH};
+use crate::hdf5::scratch::{Chunks, Pending, RAW_BATCH, Tile};
 
 /// One chunk of a dataset, as its B-tree lists it.
 pub(in crate::hdf5) struct ChunkEntry {
@@ -68,8 +68,8 @@ impl<R: Read + Seek> Hdf5File<R> {
   ///
   /// The chunks must tile the dataset: this is checked before any of them is read. They are then read in the order
   /// the B-tree lists them. A chunk that is a run of whole rows of the dataset and needs only inflating is inflated
-  /// straight into its rows, several chunks at once on the current rayon pool; any other chunk (shuffled, or
-  /// narrower than a row) is decoded alone and copied into place.
+  /// straight into its rows, several chunks at once on the current rayon pool. A deflated chunk narrower than a row
+  /// (shuffled or not) is inflated whole, several at once, then copied into place. Any other chunk is decoded alone.
   pub(super) fn read_chunked(
     &mut self,
     dataset: &Dataset,
@@ -137,7 +137,7 @@ fn place_chunks<R: Read + Seek>(
   let at = dataset.at;
   let chunk_bytes = to_usize(grid.chunk_bytes);
 
-  for leaf in leaves {
+  for (index, leaf) in leaves.iter().enumerate() {
     let from = absolute(base, leaf.address, at)?;
 
     // The stored chunk lies inside the file, so a forged size is refused before a buffer of that size is made.
@@ -188,6 +188,37 @@ fn place_chunks<R: Read + Seek>(
       continue;
     }
 
+    if matches!(pipeline, Pipeline::Deflate | Pipeline::DeflateShuffle(_)) {
+      let len = to_usize(leaf.bytes);
+
+      // Refused before anything of that size is made, as a chunk decoded alone would be.
+      check_ratio(len, grid.chunk_bytes, from)?;
+
+      // A batch holds at most one batch of stored bytes, and as many decoded (twice over, to unshuffle from).
+      let decoded = (chunks.tiles.len() + 1).saturating_mul(chunk_bytes).saturating_mul(2);
+
+      if !chunks.tiles.is_empty() && (chunks.raw.len().saturating_add(len) > RAW_BATCH || decoded > RAW_BATCH) {
+        flush_tiles(chunks, leaves, grid, out)?;
+      }
+
+      let start = chunks.raw.len();
+      chunks.raw.resize(start + len, 0);
+      reader.read_into(from, &mut chunks.raw[start..])?;
+
+      chunks.tiles.push(Tile {
+        leaf: index,
+        raw: start,
+        len,
+        at: from,
+        shuffle: match pipeline {
+          Pipeline::DeflateShuffle(size) => Some(size),
+          _ => None,
+        },
+      });
+
+      continue;
+    }
+
     chunks.chunk_raw.clear();
     chunks.chunk_raw.resize(to_usize(leaf.bytes), 0);
     reader.read_into(from, &mut chunks.chunk_raw)?;
@@ -200,7 +231,38 @@ fn place_chunks<R: Read + Seek>(
     inflate_batch(chunks, chunk_bytes, out)?;
   }
 
+  if !chunks.tiles.is_empty() {
+    flush_tiles(chunks, leaves, grid, out)?;
+  }
+
   Ok(())
+}
+
+/// Decodes the chunks queued in `chunks.tiles` together, copies each into its place in `out`, and empties the queue.
+fn flush_tiles(chunks: &mut Chunks, leaves: &[ChunkEntry], grid: &Grid<'_>, out: &mut [u8]) -> Result<()> {
+  let chunk_bytes = to_usize(grid.chunk_bytes);
+  let stride = stride(chunks, chunk_bytes);
+
+  let decoded = decode_tiles(chunks, chunk_bytes);
+
+  // One after another: each copy is a few memcpy runs, far cheaper than the inflating, and the chunks share `out`.
+  if decoded.is_ok() {
+    for (tile, data) in chunks.tiles.iter().zip(chunks.decoded.chunks(stride.max(1))) {
+      place_chunk(
+        out,
+        &data[..chunk_bytes],
+        grid.shape,
+        grid.chunk,
+        &leaves[tile.leaf].offsets,
+        grid.esize,
+      );
+    }
+  }
+
+  chunks.raw.clear();
+  chunks.tiles.clear();
+
+  decoded
 }
 
 /// Checks the chunks `leaves` tile the dataset of `grid`.

@@ -351,3 +351,69 @@ fn a_dataset_with_a_missing_or_repeated_chunk_is_refused_before_any_chunk_is_rea
     "{result:?}"
   );
 }
+
+/// Chunks narrower than a row: 16 rows by 52 of the 105 columns, MATLAB's own shape for a small file.
+fn narrow(shuffle: bool) -> WriteOptions {
+  WriteOptions {
+    compact_up_to: 0,
+    chunk: Some([16, 52]),
+    shuffle,
+    ..WriteOptions::default()
+  }
+}
+
+#[test]
+fn a_large_matrix_of_chunks_narrower_than_a_row_reads_back_on_a_pool_of_any_size() {
+  // 4760 x 105 doubles in 894 chunks, with edge chunks in both directions.
+  let value = noisy(4760);
+
+  for shuffle in [false, true] {
+    let bytes = write_mat73(&[("v", &value)], narrow(shuffle)).unwrap();
+
+    for threads in [1, 2, 7] {
+      let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+
+      for in_order in [true, false] {
+        let read = pool.install(|| {
+          let mut file = Mat73File::open_with(Cursor::new(&bytes), in_order).unwrap();
+          file.read("v").unwrap().unwrap()
+        });
+
+        assert!(
+          read == value,
+          "shuffle {shuffle}, {threads} threads, in order {in_order}"
+        );
+      }
+    }
+  }
+}
+
+#[test]
+fn a_damaged_chunk_narrower_than_a_row_is_an_error_naming_the_first_one_in_the_dataset_on_any_pool() {
+  let value = noisy(1200);
+
+  for shuffle in [false, true] {
+    let bytes = write_mat73(&[("v", &value)], narrow(shuffle)).unwrap();
+    let chunks = chunks_of(&bytes);
+
+    assert!(chunks.len() > 200, "{} chunks", chunks.len());
+
+    let mut damaged = bytes.clone();
+
+    for &(at, len) in [&chunks[6], &chunks[200]] {
+      damaged[at + len / 2] ^= 0xff;
+    }
+
+    for threads in [1, 2, 7] {
+      let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+
+      let result = pool.install(|| Mat73File::open(Cursor::new(&damaged)).unwrap().read("v"));
+      let first = chunks[6].0 as u64;
+
+      assert!(
+        matches!(&result, Err(Mat73Error::Hdf5(Hdf5Error::Malformed { offset, .. })) if *offset == first),
+        "shuffle {shuffle}, {threads} threads: {result:?}"
+      );
+    }
+  }
+}

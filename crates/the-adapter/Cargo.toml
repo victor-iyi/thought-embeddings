@@ -10,11 +10,16 @@ authors.workspace = true
 [features]
 # Exposes `mat::testing` and `mat73::testing`, MAT v5 and v7.3 writers used to build edge-case files for tests.
 testing = []
+# Exposes `testing::strategies`, proptest strategies for MAT values. Apart from `testing` so a host that only needs the
+# writers (the benchmarks) does not pull proptest into its closure.
+strategies = ["dep:proptest"]
 
 [dependencies]
 bytemuck.workspace = true
 flate2.workspace = true
 # Already in this crate's locked closure through `the-store`, so naming it here adds no package to any producer's key.
+# Optional, behind `strategies`, so no producer's closure holds it.
+proptest = { workspace = true, optional = true }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,7 +32,7 @@ anyhow.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 # The crate's own tests use the writer behind the `testing` feature.
-the-adapter = { workspace = true, features = ["testing"] }
+the-adapter = { workspace = true, features = ["testing", "strategies"] }
 
 [lints]
 workspace = true

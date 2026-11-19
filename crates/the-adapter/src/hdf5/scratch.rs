@@ -45,6 +45,10 @@ pub(super) struct Chunks {
   pub(super) raw: Vec<u8>,
   /// The chunks waiting in `raw`.
   pub(super) pending: Vec<Pending>,
+  /// The chunks waiting in `raw` to be decoded whole and copied into place (chunks narrower than a row).
+  pub(super) tiles: Vec<Tile>,
+  /// The decoded chunks of `tiles`, one stride each.
+  pub(super) decoded: Vec<u8>,
   /// One stored chunk that is placed by copying.
   pub(super) chunk_raw: Vec<u8>,
   /// One decoded chunk that is placed by copying.
@@ -64,10 +68,18 @@ impl Chunks {
     // list is cut back to `KEPT_LEAVES` after each read.
     self.pending.clear();
     self.pending.shrink_to(KEPT_LEAVES);
+    self.tiles.clear();
+    self.tiles.shrink_to(KEPT_LEAVES);
     self.claimed.clear();
     self.claimed.shrink_to(KEPT_LEAVES.div_ceil(64));
 
-    for buffer in [&mut self.raw, &mut self.chunk_raw, &mut self.chunk, &mut self.shuffled] {
+    for buffer in [
+      &mut self.raw,
+      &mut self.decoded,
+      &mut self.chunk_raw,
+      &mut self.chunk,
+      &mut self.shuffled,
+    ] {
       buffer.clear();
       buffer.shrink_to(RAW_BATCH);
     }
@@ -87,6 +99,21 @@ pub(super) struct Pending {
   pub(super) len: usize,
   /// Its absolute file offset, for errors.
   pub(super) at: u64,
+}
+
+/// A stored chunk waiting to be inflated whole, then copied into place.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Tile {
+  /// Which of the dataset's chunks it is, by position in the B-tree's list.
+  pub(super) leaf: usize,
+  /// Where its stored bytes start in [`Chunks::raw`].
+  pub(super) raw: usize,
+  /// How many stored bytes it has.
+  pub(super) len: usize,
+  /// Its absolute file offset, for errors.
+  pub(super) at: u64,
+  /// The element size to unshuffle with once inflated, if its filters shuffle.
+  pub(super) shuffle: Option<usize>,
 }
 
 #[cfg(test)]

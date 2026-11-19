@@ -155,7 +155,10 @@ impl<R: Read + Seek> Mat73File<R> {
         Ok(Value::Logical(Logical {
           dims,
           storage: DataType::UInt8,
-          data: self.h5.read(dataset)?.into_iter().map(|b| b != 0).collect(),
+          // The v5 reader refuses any byte but 0 and 1, so the same data is an error in both formats.
+          data: Data::U8(self.h5.read(dataset)?)
+            .to_logical()
+            .ok_or_else(|| malformed("a logical holding a value other than 0 or 1"))?,
         }))
       }
       Class::Cell => {

@@ -101,7 +101,7 @@ pub(super) fn inflate_batch(chunks: &mut Chunks, chunk_bytes: usize, out: &mut [
 ///
 /// That is the current rayon pool, unless it has one thread: then [`shared_pool`], which every such caller in the
 /// process shares. Where there is no such pool, `work` runs on the calling thread, with the same result.
-fn on_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+pub(super) fn on_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
   if rayon::current_num_threads() > 1 {
     return work();
   }
@@ -115,7 +115,7 @@ fn on_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
 /// How many chunks one task inflates, in a batch of `chunks` chunks that each inflate to `chunk_bytes` bytes.
 ///
 /// It is the whole batch when it is too small to share, else as many as inflate to at least [`TASK_BYTES`].
-fn per_task(chunks: usize, chunk_bytes: usize) -> usize {
+pub(super) fn per_task(chunks: usize, chunk_bytes: usize) -> usize {
   if chunks.saturating_mul(chunk_bytes) < PARALLEL_FROM {
     return chunks;
   }

@@ -5,15 +5,14 @@
 #![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
 
 mod common;
-mod strategies;
 
 use std::io::{BufReader, Cursor};
 
 use common::{open, round_trip};
 use proptest::prelude::*;
-use strategies::value;
 use the_adapter::mat::testing::{WriteOptions, write_mat};
 use the_adapter::mat::{ByteOrder, MatFile, Value};
+use the_adapter::testing::strategies::value;
 
 /// Any layout the writer supports: either byte order, compressed or not, small elements or not.
 fn layout() -> impl Strategy<Value = WriteOptions> {

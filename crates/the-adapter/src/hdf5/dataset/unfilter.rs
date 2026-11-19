@@ -2,12 +2,14 @@
 
 use std::io::Read;
 
+use rayon::prelude::*;
+
 use super::DEFLATE_MAX_RATIO;
-use super::inflate::inflate;
+use super::inflate::{inflate, on_threads, per_task};
 use crate::hdf5::error::{Hdf5Error, Result};
 use crate::hdf5::io::to_usize;
 use crate::hdf5::message::Filter;
-use crate::hdf5::scratch::Chunks;
+use crate::hdf5::scratch::{Chunks, Tile};
 
 /// What undoing one chunk's filters takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,12 +77,8 @@ pub(super) fn decode_chunk<'a>(
   let want_len = to_usize(want);
   let deflated = matches!(pipeline, Pipeline::Deflate | Pipeline::DeflateShuffle(_));
 
-  // A chunk shape forged larger than its stored bytes can inflate to is refused before its buffer is made.
-  if deflated && want > (chunk_raw.len() as u64).saturating_mul(DEFLATE_MAX_RATIO) {
-    return Err(Hdf5Error::malformed(
-      at,
-      format!("{} stored bytes cannot inflate to a chunk of {want}", chunk_raw.len()),
-    ));
+  if deflated {
+    check_ratio(chunk_raw.len(), want, at)?;
   }
 
   match pipeline {
@@ -112,6 +110,87 @@ pub(super) fn decode_chunk<'a>(
   }
 }
 
+/// Refuses a chunk shape forged larger than `stored` bytes can inflate to, before its buffer is made.
+///
+/// # Errors
+///
+/// [`Hdf5Error::Malformed`] if `want` exceeds what the deflate format can expand `stored` bytes to.
+pub(super) fn check_ratio(stored: usize, want: u64, at: u64) -> Result<()> {
+  if want > (stored as u64).saturating_mul(DEFLATE_MAX_RATIO) {
+    return Err(Hdf5Error::malformed(
+      at,
+      format!("{stored} stored bytes cannot inflate to a chunk of {want}"),
+    ));
+  }
+
+  Ok(())
+}
+
+/// The bytes one queued chunk takes in [`Chunks::decoded`]: its own, and room to unshuffle from when any chunk shuffles.
+pub(super) fn stride(chunks: &Chunks, chunk_bytes: usize) -> usize {
+  if chunks.tiles.iter().any(|tile| tile.shuffle.is_some()) {
+    chunk_bytes.saturating_mul(2)
+  } else {
+    chunk_bytes
+  }
+}
+
+/// Decodes every queued tile of `chunks` into its stride of [`Chunks::decoded`], then empties the stored bytes.
+///
+/// Tile `i` is decoded, whole, into the first `chunk_bytes` bytes of stride `i`; a shuffled one is inflated into the
+/// second half of its stride first. A batch that decodes to at least as many bytes as [`per_task`] shares out is
+/// decoded on the current rayon pool; the bytes are the same either way.
+///
+/// # Errors
+///
+/// The error of the failing chunk nearest the dataset's start in the tile list, whichever thread met it.
+pub(super) fn decode_tiles(chunks: &mut Chunks, chunk_bytes: usize) -> Result<()> {
+  let stride = stride(chunks, chunk_bytes);
+  let Chunks {
+    raw, tiles, decoded, ..
+  } = chunks;
+
+  decoded.clear();
+  decoded.resize(tiles.len().saturating_mul(stride), 0);
+
+  let raw: &[u8] = raw;
+  let per = per_task(tiles.len(), chunk_bytes);
+
+  let failed = if per < tiles.len() {
+    // Each tile owns its stride, so the tasks never touch the same bytes; the leftmost failure is the one reported.
+    on_threads(|| {
+      decoded
+        .par_chunks_mut(stride.max(1))
+        .zip(tiles.par_iter())
+        .with_min_len(per.max(1))
+        .find_map_first(|(slot, tile)| decode_tile(tile, raw, slot, chunk_bytes).err())
+    })
+  } else {
+    decoded
+      .chunks_mut(stride.max(1))
+      .zip(tiles.iter())
+      .find_map(|(slot, tile)| decode_tile(tile, raw, slot, chunk_bytes).err())
+  };
+
+  failed.map_or(Ok(()), Err)
+}
+
+/// Inflates (and unshuffles) one queued chunk into the first `chunk_bytes` bytes of `slot`.
+fn decode_tile(tile: &Tile, raw: &[u8], slot: &mut [u8], chunk_bytes: usize) -> Result<()> {
+  let stored = &raw[tile.raw..tile.raw + tile.len];
+  let (out, stage) = slot.split_at_mut(chunk_bytes);
+
+  match tile.shuffle {
+    None => inflate(stored, out, 0, tile.at),
+    Some(size) => {
+      inflate(stored, stage, 0, tile.at)?;
+      unshuffle_into(stage, size, out);
+
+      Ok(())
+    }
+  }
+}
+
 /// Undoes HDF5's byte shuffle of `size`-byte elements.
 ///
 /// `data` holds every element's first byte, then every second byte, ...; any bytes past the last whole element are
@@ -120,6 +199,11 @@ fn unshuffle(data: &[u8], size: usize, out: &mut Vec<u8>) {
   out.clear();
   out.resize(data.len(), 0);
 
+  unshuffle_into(data, size, out);
+}
+
+/// [`unshuffle`] into `out`, which is as long as `data`.
+fn unshuffle_into(data: &[u8], size: usize, out: &mut [u8]) {
   let n = data.len() / size;
 
   if n > 0 {
@@ -178,85 +262,4 @@ fn unfilter(mut data: Vec<u8>, filters: &[Filter], mask: u32, want: u64, at: u64
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_pipeline_is_named_by_the_filters_its_chunk_does_not_skip() {
-    let matlab = [Filter::Shuffle(8), Filter::Deflate];
-    assert_eq!(pipeline(&matlab, 0), Pipeline::DeflateShuffle(8));
-    assert_eq!(pipeline(&matlab, 0b01), Pipeline::Deflate);
-    assert_eq!(pipeline(&matlab, 0b10), Pipeline::Shuffle(8));
-    assert_eq!(pipeline(&matlab, 0b11), Pipeline::Plain);
-    assert_eq!(pipeline(&[Filter::Shuffle(1), Filter::Deflate], 0), Pipeline::Deflate);
-    assert_eq!(pipeline(&[Filter::Deflate, Filter::Deflate], 0), Pipeline::Other);
-    assert_eq!(pipeline(&[Filter::Deflate, Filter::Shuffle(4)], 0), Pipeline::Other);
-    assert!(!masked(u32::MAX, 40), "a mask has no bit for a 41st filter");
-  }
-
-  #[test]
-  fn a_shuffled_chunk_shorter_than_one_element_is_kept_as_it_is() {
-    let mut out = Vec::new();
-    unshuffle(&[1, 2, 3], 8, &mut out);
-
-    assert_eq!(out, [1, 2, 3]);
-
-    unshuffle(&[1, 3, 2, 4, 9], 2, &mut out);
-    assert_eq!(out, [1, 2, 3, 4, 9]);
-  }
-
-  #[test]
-  fn shuffled_deflated_data_unfilters_to_its_elements() {
-    use std::io::Write as _;
-
-    let values: Vec<u8> = [1_u32, 2, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
-    let mut shuffled = vec![0; values.len()];
-
-    for (element, bytes) in values.as_chunks::<4>().0.iter().enumerate() {
-      for (byte, &b) in bytes.iter().enumerate() {
-        shuffled[byte * 3 + element] = b;
-      }
-    }
-
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(&shuffled).unwrap_or_default();
-
-    let packed = encoder.finish().unwrap_or_default();
-
-    let filters = [Filter::Shuffle(4), Filter::Deflate];
-    assert_eq!(unfilter(packed.clone(), &filters, 0, 12, 0).ok(), Some(values));
-
-    assert!(
-      unfilter(packed, &filters, 0, 16, 0).is_err(),
-      "a chunk of the wrong size"
-    );
-  }
-
-  #[test]
-  fn a_chunk_shape_its_stored_bytes_cannot_inflate_to_is_refused_before_its_buffer_is_made() {
-    let mut chunks = Chunks::default();
-    chunks
-      .chunk_raw
-      .extend_from_slice(&[0x78, 0x9c, 0, 0, 0, 0, 0, 0, 0, 0]);
-
-    // Ten stored bytes inflate to 10,320 at the very most; a forged chunk shape claims a gigabyte.
-    for pipeline in [Pipeline::Deflate, Pipeline::DeflateShuffle(8)] {
-      let forged = decode_chunk(&mut chunks, pipeline, &[], 0, 1 << 30, 7).map(<[u8]>::len);
-
-      assert!(
-        matches!(&forged, Err(Hdf5Error::Malformed { offset: 7, what }) if what.contains("cannot inflate")),
-        "{forged:?}"
-      );
-
-      assert_eq!((chunks.chunk.capacity(), chunks.shuffled.capacity()), (0, 0));
-    }
-
-    // At the bound the chunk is inflated, and refused for what it is: no zlib stream of that size.
-    let within = decode_chunk(&mut chunks, Pipeline::Deflate, &[], 0, 10 * DEFLATE_MAX_RATIO, 7).map(<[u8]>::len);
-
-    assert!(
-      matches!(&within, Err(Hdf5Error::Malformed { what, .. }) if !what.contains("cannot inflate")),
-      "{within:?}"
-    );
-  }
-}
+mod tests;

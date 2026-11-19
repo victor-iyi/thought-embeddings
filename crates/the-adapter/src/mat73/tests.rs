@@ -2,9 +2,9 @@
 
 use std::io::Cursor;
 
-use super::Mat73File;
 use super::testing::{WriteOptions, write_mat73};
-use crate::mat::{Cell, Data, Dims, Numeric, Struct, Value};
+use super::{Mat73Error, Mat73File};
+use crate::mat::{Cell, Data, DataType, Dims, Logical, Numeric, Struct, Value};
 
 /// A `1 x 1` double.
 fn scalar(value: f64) -> Value {
@@ -117,4 +117,38 @@ fn a_variable_that_is_the_empty_value_itself_still_reads_as_empty() {
   assert_eq!(file.read("f").ok(), Some(Some(Value::Empty)));
   assert_eq!(file.read("e").ok(), Some(Some(Value::Empty)));
   assert_eq!(file.h5.headers, 1 + 1, "both names lead to one object, read once");
+}
+
+#[test]
+fn a_logical_holding_a_byte_other_than_zero_or_one_is_refused_as_the_v5_reader_refuses_it() {
+  let flags = vec![true, false, true, true, false, true, false, false, true];
+  let value = Value::Logical(Logical {
+    dims: Dims::row(9),
+    storage: DataType::UInt8,
+    data: flags,
+  });
+
+  let bytes = write_mat73(&[("l", &value)], WriteOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+
+  // The unpatched file reads back as written.
+  let mut file = Mat73File::open(Cursor::new(bytes.clone())).unwrap_or_else(|e| panic!("{e}"));
+
+  assert_eq!(file.read("l").ok(), Some(Some(value)));
+
+  // The nine stored bytes, found by their pattern, with the third turned into a 2.
+  let stored = [1_u8, 0, 1, 1, 0, 1, 0, 0, 1];
+  let at = bytes
+    .windows(stored.len())
+    .position(|window| window == stored)
+    .unwrap_or_else(|| panic!("the logical's bytes are in the file"));
+  let mut patched = bytes;
+
+  patched[at + 2] = 2;
+
+  let mut file = Mat73File::open(Cursor::new(patched)).unwrap_or_else(|e| panic!("{e}"));
+
+  assert!(
+    matches!(file.read("l"), Err(Mat73Error::Malformed { what, .. }) if what.contains("other than 0 or 1")),
+    "a stored 2 is not silently true"
+  );
 }

@@ -1,16 +1,14 @@
 //! Proptest strategies for MAT values, shared by the reader's property tests and those of any adapter's native parse.
-//!
-//! `the-data` includes this file by path, so proptest stays a dev-dependency, outside every producer's closure.
 
-#![allow(dead_code, reason = "each test binary uses a different subset")]
-#![allow(
+#![expect(
   clippy::unwrap_used,
-  reason = "test support: every length is a handful, far below u32::MAX"
+  clippy::missing_panics_doc,
+  reason = "strategy code: every length is a handful, far below u32::MAX"
 )]
 
+use crate::mat::{Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
 use proptest::prelude::*;
 use proptest::sample::subsequence;
-use the_adapter::mat::{Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value};
 
 /// (class, storage) pairs where every storage value is exactly representable in the class.
 const EXACT_PAIRS: &[(NumericClass, DataType)] = &[
