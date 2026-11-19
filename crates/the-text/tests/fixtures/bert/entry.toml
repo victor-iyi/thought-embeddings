@@ -1,0 +1,21 @@
+# The registry entry of the tiny BERT beside this file, without its `[[model.file]]` lines: whoever uses it measures
+# `model.safetensors`, `config.json` and `tokenizer.json` from their bytes and appends one line per file. The weights
+# are random numbers `tools/reference/tiny_text.py` made, so the licence is the workspace's own. The source names no
+# real host. The pooling, the prefix and the maximum length are the ones its reference outputs were made with.
+[[model]]
+name = "tiny-bert"
+status = "candidate"
+role = "text-encoder"
+family = "bert"
+endpoint = "https://example.invalid"
+repo = "fixtures/tiny-bert"
+revision = "0000000000000000000000000000000000000000"
+license = "MIT"
+license_class = "permissive"
+gated = false
+languages = ["en"]
+dim = 64
+max_length = 32
+pooling = { kind = "masked_mean", normalize = true }
+prefixes = { query = "query: " }
+use_prefix = "query"

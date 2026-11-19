@@ -1,0 +1,33 @@
+[package]
+name = "the-hub"
+description = "The model registry and pinned Hugging Face files as store artifacts, with their licences"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# Exposes `testing`: a fixture registry and replayed Hub answers, served by the local HTTP server of the-ingest's own
+# `testing` feature, and the-store's read log.
+testing = ["the-ingest/testing", "the-store/testing"]
+
+[dependencies]
+the-store.workspace = true
+the-ingest.workspace = true
+the-formats.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# `display`: `the models pin --write` writes the registry back; the workspace line keeps `toml` read-only for the rest.
+toml = { workspace = true, features = ["display"] }
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The crate's own tests use the fixture registry and the replayed answers behind `testing`.
+the-hub = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

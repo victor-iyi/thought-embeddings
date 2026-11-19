@@ -1,0 +1,43 @@
+[package]
+name = "the-text"
+description = "Text targets: native BERT-family and static encoders, tokenisers, and the text artifacts a run reads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# The backend features of `the-compute`, forwarded.
+[features]
+metal = ["the-compute/metal"]
+cuda = ["the-compute/cuda"]
+rocm = ["the-compute/rocm"]
+vulkan = ["the-compute/vulkan"]
+# Exposes `testing`: the tiny BERT's registry entry, and a scratch store holding its files.
+testing = ["dep:tempfile", "the-view/testing"]
+
+[dependencies]
+the-store.workspace = true
+the-view.workspace = true
+the-verdict.workspace = true
+the-compute.workspace = true
+the-formats.workspace = true
+the-hub.workspace = true
+burn.workspace = true
+tokenizers.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The crate's own tests and example use the helpers behind `testing`.
+the-text = { workspace = true, features = ["testing"] }
+# The tests read the texts of the synthetic datasets behind the view crate's `testing` feature.
+the-view = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
