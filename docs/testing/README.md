@@ -169,6 +169,7 @@ The key is a BLAKE3 hash of:
 | the environment it can read          | `THE_*`, `PROPTEST_*` and `RUST_*`, except the test thread count       |
 | the sorted list of tracked paths     | a file added, removed or renamed changes what a test can find          |
 | every tracked file that is not `.rs` | docs, tomls, fixtures and Python are data a test may read when it runs |
+| the workspace `.env`, or its absence | `THE_*` variables a test may read come from it                         |
 
 **The rule is conservative on purpose.** Any change to a tracked file that is not Rust re-runs every binary. A new
 line in a doc is enough. A change that rebuilds any program of the build (the `the` binary depends on every crate)
@@ -176,8 +177,9 @@ does too. That wastes some runs and never skips a needed one.
 
 **Its limits.** The key cannot see:
 
-- a file outside git (an untracked fixture, or a dataset under `res/`): a test that reads one can pass from the cache
-  after the file changed;
+- a file outside git other than `.env` (an untracked fixture, or a dataset under `res/`): a test that reads one can
+  pass from the cache after the file changed. A run with `--ignored` or `--include-ignored` is for that reason never
+  cached (`tools/testguard/src/cache/mod.rs`, `reads_untracked_data`);
 - the machine: a binary that passed on a Mac is not proof for Linux, so the cache key does not cross operating
   systems (CI keys the cache folder on the OS and the toolchain);
 - time and randomness a test reads from the clock, the network or an unseeded generator.
@@ -186,6 +188,9 @@ If `git ls-files` fails, the cache turns itself off with a warning. It is never 
 most 4,096 entries and drops the oldest.
 
 Pass nothing to run without a cache. A local run does exactly that.
+
+Budgets, the report and `closures.lock` are written by staging a file beside the target and renaming it, so a run
+that stops half way never leaves a torn file (`tools/testguard/src/fsio/mod.rs`, `write_atomic`).
 
 ## Run it
 
@@ -209,4 +214,4 @@ the-view:cancel        passed       21.5        69.5         114  ok
 
 A second run with `--cache res/tmp/guard-cache` says `cached` for every binary that passed and did not change.
 The testguard's own tests build a tiny package and check the budgets, the cache and the thread counts on it
-(`tools/testguard/tests/guard.rs`).
+(`tools/testguard/tests/guard/main.rs`).

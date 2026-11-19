@@ -4,8 +4,8 @@ A [frame](../glossary.md#frame) is what a model asks the views for. It reads a v
 one way, can sit inside one [fold](../glossary.md#fold), and gives two things: a
 [fitted transform](../glossary.md#fitted-transform) and [packed batches](../glossary.md#packed-batch).
 
-The code is in `crates/the-view/src/frame/`, `crates/the-view/src/transform/`, `crates/the-view/src/pack/`,
-`crates/the-view/src/signal/` and `crates/the-view/src/resample/`. Python mirrors it in `thought_embeddings.view`.
+The code is in `crates/the-view/src/frame/`, `crates/the-view/src/transform/`, `crates/the-view/src/pack.rs`,
+`crates/the-view/src/signal/mod.rs` and `crates/the-view/src/resample/`. Python mirrors it in `thought_embeddings.view`.
 
 On this page:
 
@@ -99,7 +99,9 @@ A `Fit` says what to fit and on what (`crates/the-view/src/transform/mod.rs`, `F
 | `ZScore`    | each channel's mean and standard deviation                       | train         | pooled         |
 | `Euclidean` | `R^(-1/2)`, `R` the mean of the epochs' covariances, per subject | every role    | per subject    |
 
-A fit is one store artifact per (frame, spec), kind `view.fit`. It is computed in f64 and read back as f32.
+A fit is one store artifact per (frame, spec), kind `view.fit`. It is computed in f64 and read back as f32. Euclidean
+shrinkage pulls toward the mean eigenvalue of the channels that have data, and only on their diagonal; a channel no
+epoch of the group saw stays zero.
 
 Three rules make a fit honest:
 
@@ -125,7 +127,7 @@ the roles in the fit's report tell them apart.
 
 ## Batches
 
-A `Batch` holds packed epochs (`crates/the-view/src/pack/mod.rs`, `Batch`):
+A `Batch` holds packed epochs (`crates/the-view/src/pack.rs`, `Batch`):
 
 | Field                  | Shape           | What                                                            |
 | ---------------------- | --------------- | --------------------------------------------------------------- |
@@ -150,7 +152,9 @@ leaves the batch empty.
 - The ratio is reduced to whole numbers, such as 1/2 for 500 Hz to 250 Hz. Rates must be whole millihertz.
 - The filter is the one SciPy's `resample_poly` designs by default: a Kaiser window of beta 5. A Python test checks
   the output against SciPy (`bindings/python/tests/test_view.py`).
-- Each span is resampled on its own. An epoch's rows map to the output rows whose instants fall inside them.
+- Each span is resampled on its own. An epoch's first output row is the first whose instant falls in it, and its row
+  count follows from its length alone (`ceil(rows * up / down)`), so an onset spec's windows keep one length after
+  resampling (`crates/the-view/src/resample/mod.rs`, `Resampled::map`).
 - As in SciPy, the signal is taken as zero past each span's ends, so about `10 x max(up, down) / down` output rows at
   each end are damped. An epoch there is packed as valid.
 - An epoch shorter than one output step can map to no row. It is packed as an empty epoch.
@@ -167,10 +171,11 @@ let alpha = power.of(row)?;                         // channels x bands for one 
 power.gather(batch.epochs(), &mut features)?;       // a batch's epochs, in its order
 ```
 
-How a value is made (`crates/the-view/src/band/kernel.rs`):
+How a value is made (`crates/the-view/src/band/kernel/mod.rs`):
 
 1. Each span is read as the frame reads it (channels, rate, reference) and split at its gaps into runs of valid rows.
-   Each run is filtered on its own, so a gap never spreads into a neighbouring epoch.
+   Each run is filtered on its own, so a gap never spreads into a neighbouring epoch. A run that holds no epoch is not
+   transformed.
 2. A run's mean is removed, so the step from its level to the padding makes no power, and it is padded with zeros to
    at least twice its length and past the filter's tail (four edge periods, `4 / transition_hz` seconds), so the
    filter does not wrap the run's end onto its start.
@@ -181,9 +186,12 @@ How a value is made (`crates/the-view/src/band/kernel.rs`):
    magnitude is the envelope (the Hilbert transform's).
 5. The envelope (`Measure::Amplitude`) or its square (`Measure::Power`) is averaged over the epoch's rows.
 
-The whole span is filtered, not the epoch alone, so a short epoch (a fixation of 100 ms) is not limited to a 10 Hz
-resolution by its own length. Envelopes are never stored: only the per-epoch values. Memory does not grow with the number of epochs of a
-recording. An epoch's sums are written, in epoch order, as soon as it has no span left to read, and are then dropped.
+The whole run is filtered, not the epoch alone, so a short epoch (a fixation of 100 ms) is not limited to a 10 Hz
+resolution by its own length. A run longer than 2^16 rows is filtered in overlapping blocks of about equal centres. Each block reads up to the
+filter's tail on each side, inside the run, and removes the run's mean, not its own; a piece of the run is credited to
+the blocks whose centres hold its rows (`crates/the-view/src/band/blocks/mod.rs`, `layout`). On a drifting noise run
+the blocked sums stay within 1e-3 of the whole-run transform. Envelopes are never stored: only the per-epoch values.
+Memory does not grow with the number of epochs of a recording, nor with the length of a run. An epoch's sums are written, in epoch order, as soon as it has no span left to read, and are then dropped.
 
 A value is NaN for an epoch with a gap in any row, an epoch with no row, and a channel marked bad. The report counts
 the NaN epochs. A Python test compares every epoch with a NumPy version of the same steps, native and resampled, with
@@ -226,7 +234,8 @@ cargo bench -p the-bench --bench view -- frame/ fit/ pack/ resample/ band/
 ```
 
 It prints time, throughput, peak heap and allocations for `frame/fold`, `fit/zscore/build`,
-`fit/euclidean/build`, `fit/hit`, `pack/train`, `pack/step`, `pack/step/euclidean`, `resample/build`, `band/build`
-and `band/hit`. Its dataset
-has 16 channels and fixations of 8 to 10 rows, so costs that grow with the square of the channels (alignment) are
+`fit/euclidean/build`, `fit/hit`, `pack/train`, `pack/step`, `pack/step/euclidean`, `resample/build`, `band/build`,
+`band/hit`, `band/long` (every trial's classic bands over one span of 2^20 rows by 16 channels) and
+`band/long/half` (the same over 2^19 rows: the two peak heaps show that the heap does not grow with the span). Its
+dataset has 16 channels and fixations of 8 to 10 rows, so costs that grow with the square of the channels (alignment) are
 smaller there than on a dataset of a hundred channels.

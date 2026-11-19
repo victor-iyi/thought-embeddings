@@ -8,12 +8,13 @@ THE-IR once. After that, nothing reads the source format again. Views, training 
 THE-IR is plain NPY and JSON. NumPy, Polars or any other language can open the files without this crate
 (`crates/the-ir/src/layout/mod.rs`, the module docs).
 
-This page gives the ideas. Three more pages give the details:
+This page gives the ideas. Four more pages give the details:
 
 | Page                                        | What it covers                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------ |
 | [THE-IR: the files](files.md)               | every file of a recording and a dataset, its columns and its codes |
-| [THE-IR: writing and reading](api.md)       | writing a recording and reading one back, in Rust and in Python    |
+| [THE-IR: writing and reading](api.md)       | the code that writes a recording and reads one back                |
+| [THE-IR: a complete reader](reader.md)      | a whole reader, what an open costs, the same in Python, examples   |
 | [THE-IR: rules and versions](invariants.md) | the rules every artifact keeps, the IR version, and the errors     |
 
 On this page:
@@ -246,8 +247,9 @@ with `IrError::Collision` (`crates/the-ir/src/text/table/mod.rs`, `TextTable`, m
 ## Where to go next
 
 - The files and their columns: [THE-IR: the files](files.md).
-- Code that writes and reads: [THE-IR: writing and reading](api.md).
+- Code that writes and reads: [THE-IR: writing and reading](api.md), and a whole reader in
+  [THE-IR: a complete reader](reader.md).
 - The rules and the version: [THE-IR: rules and versions](invariants.md).
 - How ZuCo is lowered: [ZuCo pipeline](../datasets/zuco/pipeline.md). How to lower a new dataset:
   [Adding a dataset](../datasets/adding-a-dataset.md).
-- What is computed on top of THE-IR: [Views](../views/README.md).
+- What is computed on top of THE-IR: [Views](../views/README.md). From Python: [Datasets in THE-IR from Python](python.md).

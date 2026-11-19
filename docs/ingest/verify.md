@@ -1,7 +1,7 @@
 # Verify: checking a parse
 
 `verify` is the third call of the [ingest engine](README.md). It runs after a build. The command is
-`the ingest verify --dataset <id>` ([Usage](../guide/usage.md)).
+`the ingest verify --dataset <id>` ([Data and the store](../guide/data-and-store.md)).
 
 ## Why
 

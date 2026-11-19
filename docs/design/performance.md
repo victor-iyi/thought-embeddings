@@ -10,7 +10,6 @@ on your machine. The exception, [Measured before and after](#measured-before-and
 method.
 
 - [Measure with the benchmarks](#measure-with-the-benchmarks)
-- [The suites](#the-suites)
 - [Reading the table](#reading-the-table)
 - [Reading "vs previous"](#reading-vs-previous)
 - [Heap and max RSS](#heap-and-max-rss)
@@ -20,17 +19,9 @@ method.
 
 ## Measure with the benchmarks
 
-```sh
-cargo bench -p the-bench                    # every suite
-cargo bench -p the-bench --bench store      # one suite
-cargo bench -p the-bench -- blake3          # only benchmarks whose name contains "blake3"
-cargo bench -p the-bench -- --no-save       # measure and print; save nothing
-cargo bench -p the-bench -- --json          # the report as JSON
-cargo test  -p the-bench --benches          # a smoke run: every benchmark once, on tiny inputs
-```
-
-The same suites run from the binary: `the bench`, `the bench --suite store blake3`, `the bench --quick`. See
-[Usage](../guide/usage.md#benchmarks) for which suites the binary leaves out.
+The commands, from the binary and from Cargo, and the table of every suite are in [Benchmarks](../guide/benchmarks.md).
+The options are in `crates/the-bench/src/options.rs` (`USAGE`), and the whole description is in the crate's own page,
+`crates/the-bench/src/lib.rs`.
 
 A run is one of two kinds:
 
@@ -43,24 +34,6 @@ A quick run proves that the benchmarks still work. It is not a measurement.
 
 The inputs are made by the suites themselves, the same every time. Files a benchmark reads were written a moment
 before, so reads come from the operating system's cache. These are warm-cache figures.
-
-The whole description is in the crate's own page, `crates/the-bench/src/lib.rs`. The options are in
-`crates/the-bench/src/options.rs` (`USAGE`).
-
-## The suites
-
-| Suite     | What it measures                                                                           |
-| --------- | ------------------------------------------------------------------------------------------ |
-| `store`   | hashing, keys, publishing, verifying, the file writers and readers, upkeep                 |
-| `formats` | the readers of source formats: MAT v5, MAT v7.3, HDF5 datasets, sample conversion          |
-| `ir`      | THE-IR: writing, opening and reading a recording, the dataset index, the text table        |
-| `ingest`  | the engine on a whole made-up dataset: a first build, a rerun, a verify                    |
-| `data`    | each dataset adapter on a made-up file, one stage at a time: parse, lowering, digest       |
-| `view`    | the views: epochs under every policy, the NaN scan, masks, splits; built, then found again |
-| `corpus`  | a real dataset built from its source folder, in a child process; only with `--corpus <id>` |
-
-The list is `ALL` in `crates/the-bench/src/suites/mod.rs`. Each suite's own file lists its benchmarks and says what
-each rate counts, for example `crates/the-bench/src/suites/store/mod.rs`.
 
 ## Reading the table
 

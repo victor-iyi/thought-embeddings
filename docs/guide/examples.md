@@ -1,6 +1,6 @@
 # Examples
 
-Every runnable example in the workspace: 28 Rust programs under `crates/*/examples` and 11 Python scripts under
+Every runnable example in the workspace: 41 Rust programs under `crates/*/examples` and 21 Python scripts under
 `bindings/python/examples`. Each file starts with a comment that says what it does and how to run it. The lines below
 are short forms of those comments.
 
@@ -23,12 +23,16 @@ flowchart LR
   q -->|"understand ZuCo's parse"| w["the-data: zuco_walkthrough"]
   q -->|"read a file format"| f["the-adapter: mat_tree, hdf5_walk"]
   q -->|"use Python"| py["read_ir.py"]
+  q -->|"train a run"| tr["the-train: scratch_run"]
+  q -->|"try the commands"| dw["the: demo_workspace"]
+  q -->|"see the dashboard"| ds["the-dash: serve_synthetic"]
 ```
 
 ## How to read the tables
 
-**Every example runs with no arguments, except one.** `ir_matches_l2` needs a dataset you have built. All the others
-make their own small input, or read a small file that is committed to the repository. So they need no dataset:
+**Every example runs with no arguments, except one, and ends by itself.** `ir_matches_l2` needs a dataset you have
+built. All the others make their own small input, or read a small file that is committed to the repository. So they
+need no dataset and no download:
 
 ```sh
 cargo run -p <crate> --example <name>
@@ -215,6 +219,69 @@ cargo run --release -p the-adapter --example mat73_read -- <file.mat> --variable
 cargo run --release -p the-adapter --example hdf5_walk -- <file> --members 20 --depth 6
 ```
 
+### Compute, models and text
+
+How a device is picked, what the encoder costs, how weights are written, and how a text encoder is used. None needs
+a dataset or a download.
+
+| Example             | Crate         | What it shows                                                                                         | Check |
+| ------------------- | ------------- | ----------------------------------------------------------------------------------------------------- | ----- |
+| `devices`           | `the-compute` | the devices this build can use, which one `auto` picks, and which precisions each accepts or refuses  | yes   |
+| `cost`              | `the-nn`      | the default encoder's parameters by module and its multiply-adds over a length histogram, from closed forms alone | yes |
+| `encoder_shapes`    | `the-nn`      | the shape after every stage of the encoder for one synthetic tile on Flex                             | yes   |
+| `weight_formats`    | `the-nn`      | one module's weights written in every container, read back, with size and whether the weights digest survived | yes |
+| `tiny_text_targets` | `the-text`    | text targets for a synthetic dataset's sentences with the tiny test encoder, as a host does: registry entry, files added to a scratch store, then the provider | yes |
+| `inspect`           | `the-formats` | a weight file of any container inspected without a tensor library; with no path it writes a small safetensors file and inspects that | yes |
+
+```sh
+cargo run -p the-compute --example devices
+cargo run -p the-nn --example cost
+cargo run -p the-nn --example encoder_shapes
+cargo run -p the-nn --example weight_formats
+cargo run -p the-text --example tiny_text_targets
+cargo run -p the-formats --example inspect [-- PATH]
+```
+
+### The trainer
+
+Training, runs and the dashboard. Each one makes a scratch store under the workspace's `res/tmp` and removes it when it
+ends. [Training](../training/README.md), [Runs](../runs/README.md) and [The dashboard](../dashboard/README.md) explain them.
+
+| Example          | Crate        | What it shows                                                                                                  | Check |
+| ---------------- | ------------ | -------------------------------------------------------------------------------------------------------------- | ----- |
+| `scratch_run`    | `the-train`  | one scratch recipe trained on synthetic data, its held-out report with basis and floors, then both calls again as store hits | yes |
+| `swap_a_part`    | `the-train`  | one recipe change at a time: which run key and which input keys move, and which stay                           | yes   |
+| `pause_resume`   | `the-train`  | a run paused at its third update and resumed; it ends on the same weights and selection as an uninterrupted run | yes  |
+| `bandit`         | `the-train`  | a two-armed bandit with an epsilon-greedy policy through the same lifecycle (states, evaluations, the record), then its events read back | yes |
+| `read_events`    | `the-runs`   | a synthetic run whose first attempt crashes: where each line came from and which lines were done again         | yes   |
+| `serve_synthetic` | `the-dash`   | synthetic runs of every state served on the dashboard; with no argument it asks itself one question and leaves | yes   |
+
+```sh
+cargo run -p the-train --features testing --example scratch_run
+cargo run -p the-train --features testing --example swap_a_part
+cargo run -p the-train --features testing --example pause_resume
+cargo run -p the-train --features testing --example bandit
+cargo run -p the-runs --example read_events
+cargo run -p the-dash --example serve_synthetic
+```
+
+`serve_synthetic` also takes `--serve` (stay up on port 7878; `--port N`, or `THE_DASH_BIND`), `--crash-after SECONDS`
+(the live run crashes once and its next attempt resumes it) and `--snapshot FILE` (write the finished plan `berger`
+as one offline HTML file and leave).
+
+### The demo workspace
+
+| Example          | Crate | What it shows                                                                                                      | Check |
+| ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------ | ----- |
+| `demo_workspace` | `the` | writes the [demo workspace](../glossary.md#demo-workspace) (catalogue, two recipes, the tiny text encoder's registry and files, the synthetic datasets `demo` and `demo-trials`) and prints the commands to try in it | yes |
+
+```sh
+cargo run -p the --example demo_workspace -- res/demo
+```
+
+With no argument it writes into a temporary folder, prints the same and removes it. It warns when the shell exports
+`THE_STORE`. [First run](first-run.md) uses the workspace it writes.
+
 ### Tools and timing
 
 These are not lessons. One times a stage, one makes a test file, one shows a progress bar. `scripts/check.sh` runs
@@ -255,6 +322,16 @@ real data: [`bindings/python/examples/README.md`](../../bindings/python/examples
 | `crate_status.py`    | the version, and where every crate stands                                  | none                        |
 | `train_batches.py`   | a frame in one fold, a z-score and an alignment, batches as NumPy views    | none                        |
 | `verdict_scorecard.py` | an `.npz` of embeddings scored: interval, chance, basis and floors, LOSO | `--noise X --resamples N`   |
+| `devices.py` | which devices this build can open, how a device is named, what a refused name says | `--device NAME` |
+| `encoder_cost.py` | a recipe's parameters module by module and a batch's multiply-adds, from closed forms | none |
+| `weight_formats.py` | the weight containers as data, a safetensors file inspected and read back as arrays | none |
+| `train_scratch.py` | a recipe outside the catalogue trained on one fold, its held-out score printed with its basis | `--held-out S` |
+| `swap_a_part.py` | one recipe field swapped (`loss.band`): a second run with its own key, both scored | none |
+| `watch_a_run.py` | a run started without waiting, its loss followed as it trains, then paused, resumed and stopped | `--lines N` |
+| `read_a_run.py` | a finished run read back: listing, events by kind, a curve, validation and held-out cards, lineage | none |
+| `log_to_tensorboard.py` | a run's events written as a TensorBoard event file, CSV and JSON from the store | `--out DIR` |
+| `dashboard_snapshot.py` | the dashboard served from Python and stopped, and a plan's snapshot as one offline HTML file | `--serve`, `--out FILE` |
+| `text_targets.py` | text targets of a demo dataset: built once, found after, a text embedded by hand | none |
 | `ingest_corpus.py`   | build ZuCo 1.0 once (a rerun hits), read its L2 EEG without copying        | `--corpus DIR --root DIR`   |
 | `read_ir.py`         | any dataset as THE-IR: card, capabilities, streams, epochs, texts          | `--dataset ID --source DIR` |
 | `sentence_eeg.py`    | one sentence: its text, its signal, each word's fixation samples           | `--real --dataset ID`       |

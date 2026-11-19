@@ -20,12 +20,12 @@ Related pages:
 | [ZuCo pipeline](pipeline.md)  | one file through a build, step by step, and what keys its artifacts          |
 | [ZuCo L2](l2.md)              | the L2 layout: the files and tables one results file is parsed into          |
 | [ZuCo parity](parity.md)      | the digest that checks the parse, and what rounding doubles to singles loses |
-| [Usage](../../guide/usage.md) | the commands that fetch, build and verify a dataset                          |
+| [Data and the store](../../guide/data-and-store.md) | the commands that fetch, build and verify a dataset                          |
 
 ## The two corpora side by side
 
-A bare symbol in the last column is in both `crates/the-data/src/zuco1/mod.rs` and
-`crates/the-data/src/zuco2/mod.rs`.
+A bare symbol in the last column is in both `crates/the-data/src/zuco1.rs` and
+`crates/the-data/src/zuco2.rs`.
 
 |                        | ZuCo 1.0 (`zuco1`)                 | ZuCo 2.0 (`zuco2`)                            | Where it is stated                                           |
 | ---------------------- | ---------------------------------- | --------------------------------------------- | ------------------------------------------------------------ |
@@ -125,8 +125,8 @@ crates/the-data/src/
 │   ├── montage.rs    table_hash(), channels()
 │   ├── chanlocs.csv  the 105 channels
 │   └── testing.rs    small ZuCo-shaped values and files (feature `testing`)
-├── zuco1/mod.rs      identity, card, montage, the MAT v5 reader
-└── zuco2/mod.rs      identity, card, montage, the MAT v7.3 reader
+├── zuco1.rs          identity, card, montage, the MAT v5 reader
+└── zuco2.rs          identity, card, montage, the MAT v7.3 reader
 ```
 
 ## Code
@@ -242,3 +242,5 @@ for level in ('sentence', 'word'):
     ids = [{id for id, (unit_level, _) in d.texts().items() if unit_level == level} for d in (zuco1, zuco2)]
     print(level, len(ids[0] & ids[1]))
 ```
+
+The native L2 artifacts of both corpora, read from Python: [ZuCo from Python](python.md).

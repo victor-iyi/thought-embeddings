@@ -73,7 +73,7 @@ once are how the engine still keeps the cores busy.
 - ZuCo's lowering converts doubles in batches sized by the thread pool: 2^18 values for each thread, and at most
   2^21 (`crates/the-data/src/zuco/lower/streams/mod.rs`, `batch_values`, `BATCH_VALUES`).
 - A long span is written block by block (`crates/the-ir/src/recording/writer/written.rs`, `begin_span`).
-- A view is built in batches of 2^18 rows, whatever the machine (`crates/the-view/src/batch.rs`, `BATCH_ROWS`).
+- A view is built in batches of 2^18 rows, whatever the machine (`crates/the-view/src/batch/mod.rs`, `BATCH_ROWS`).
 
 ## Bounds
 
@@ -98,5 +98,5 @@ How the job count is chosen: the number of cores, but no more jobs than half the
 `JOB_MEMORY` each. On Linux a smaller control-group limit counts as the machine's memory
 (`crates/the-ingest/src/jobs/mod.rs`, `default_jobs`).
 
-The pages on each part list the rest of their constants: [the store](../store/internals.md#constants),
+The pages on each part list the rest of their constants: [the store](../store/writers.md#constants),
 [the engine](../ingest/README.md), and the format readers under [formats/](../formats/).

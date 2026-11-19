@@ -1,18 +1,20 @@
 # Architecture
 
-thought-embeddings is one Cargo workspace with eighteen members (`Cargo.toml`, `members`):
+thought-embeddings is one Cargo workspace with twenty-four members (`Cargo.toml`, `members`):
 
 | Kind            | Members                                                                               |
 | --------------- | ------------------------------------------------------------------------------------- |
-| library crates  | twelve; six are built or in progress, six wait for later phases                       |
+| library crates  | eighteen; sixteen have code, two (`the-telepath`, `the-lens`) wait for later phases   |
 | the Rust facade | `the`: one dependency that re-exports every library crate                             |
 | hosts           | `the-cli` (the `the` binary), `the-bench` (the benchmarks), `the-py` (Python package) |
 | a build tool    | `the-stub-gen`: writes the Python package's type stubs                                |
 | a test tool     | `the-testguard`: runs the test binaries under memory and time budgets ([Testing](../testing/README.md)) |
 
 A [phase](../glossary.md#phase) is a step of the plan. Phases 0 and 1 are built: the store, THE-IR, the adapter
-contract, the engine and the two ZuCo adapters. Phase 2 is under way: the views work today, and scoring
-(`the-verdict`) works too ([Verdict](../verdict/README.md)); the phase's gate on real embeddings has not run. The status table is in [documentation index](../README.md#crate-status).
+contract, the engine and the two ZuCo adapters. Phase 2 has views and scoring ([Verdict](../verdict/README.md)).
+Phases 3 and 4 have code: devices, models, text targets, training, runs and the dashboard. A crate's `built` flag turns
+on only when its phase's gate has passed. The status table is in the
+[documentation index](../README.md#crate-status).
 
 - [Dependency graph](#dependency-graph)
 - [The rules that shape it](#the-rules-that-shape-it)
@@ -23,8 +25,8 @@ contract, the engine and the two ZuCo adapters. Phase 2 is under way: the views 
 
 ## Dependency graph
 
-An arrow points from a crate to a crate it depends on. Solid boxes are built or in progress. Dashed boxes are
-placeholders for later phases.
+An arrow points from a crate to a crate it depends on. Solid boxes have code. Dashed boxes are placeholders for
+later phases: they export only their `STATUS`.
 
 Every library crate also depends on `the-store`. Those arrows are left out to keep the picture readable.
 
@@ -46,16 +48,28 @@ flowchart BT
     verdict["the-verdict"]
   end
 
-  subgraph later["phases 3 to 7"]
+  subgraph p3["phase 3"]
+    compute["the-compute"]
+    formats["the-formats"]
+    hub["the-hub"]
+    text["the-text"]
     kernels["the-kernels"]
     nn["the-nn"]
+  end
+
+  subgraph p4["phase 4"]
+    runs["the-runs"]
     train["the-train"]
+    dash["the-dash"]
+  end
+
+  subgraph later["phases 6 and 7"]
     telepath["the-telepath"]
     lens["the-lens"]
   end
 
   subgraph hosts["facade and hosts"]
-    facade["the<br/>re-exports all twelve library crates"]
+    facade["the<br/>re-exports every library crate"]
     cli["the-cli<br/>binary: the"]
     bench["the-bench<br/>benchmarks"]
     py["the-py<br/>Python: thought_embeddings"]
@@ -70,9 +84,25 @@ flowchart BT
   data -. "tests only" .-> ingest
   view --> ir
   verdict --> view
+  hub --> ingest
+  hub --> formats
+  text --> view
+  text --> verdict
+  text --> compute
+  text --> formats
+  text --> hub
+  kernels --> compute
+  nn --> compute
   nn --> kernels
+  nn --> formats
   train --> view
+  train --> verdict
+  train --> compute
   train --> nn
+  train --> runs
+  dash --> runs
+  dash --> verdict
+  dash --> hub
   telepath --> nn
   telepath --> train
   telepath --> verdict
@@ -84,7 +114,7 @@ flowchart BT
   py --> facade
 
   classDef planned stroke-dasharray: 4 3
-  class kernels,nn,train,telepath,lens planned
+  class telepath,lens planned
 ```
 
 Where this comes from: the `[dependencies]` table of each `crates/*/Cargo.toml` and of
@@ -123,7 +153,8 @@ is in that dataset's module under `crates/the-data/src`.
 | `the-data`     | everything about one dataset: the two ZuCo adapters, and the registry    | [datasets/](../datasets/)                               |
 | `the-view`     | views over THE-IR: epochs, NaN runs, masks, splits                       | [Views](../views/README.md)                             |
 | `the-verdict`  | scoring: metrics with their basis, brain-free floors, statistics         | [Verdict](../verdict/README.md)                         |
-| five more      | phases 3 to 7; each exports only its `STATUS` today                      | [documentation index](../README.md#crate-status)        |
+| nine more      | phases 3 and 4: devices and kernels, weights, the hub, models, text, runs, training, the dashboard | [documentation index](../README.md#crate-status) |
+| two more       | phases 6 and 7; each exports only its `STATUS` today                     | [documentation index](../README.md#crate-status)        |
 | `the`          | the Rust API in one dependency                                           | `crates/the/src/lib.rs`                                 |
 | `the-cli`      | the `the` binary                                                         | [Usage](../guide/usage.md)                              |
 | `the-bench`    | the benchmark suites and their reports                                   | [Performance](performance.md)                           |
@@ -151,9 +182,11 @@ A little more on each:
   phase's checks on the real corpus have run.
 - **`the`** adds five things of its own: `the::CRATES`, `the::telemetry`, `the::dotenv`, `the::open_store` and
   `the::testing`. The last one is behind the `testing` feature. It makes a scratch workspace for tests
-  (`crates/the/src/testing.rs`, `scratch_workspace`).
-- **`the-cli`** has four working commands (`datasets`, `ingest`, `store`, `bench`) and six placeholders for later
-  phases (`crates/the-cli/src/main.rs`, `Command`).
+  (`crates/the/src/testing/mod.rs`, `scratch_workspace`) and the demo workspace
+  (`crates/the/src/testing/demo.rs`, `demo_workspace`).
+- **`the-cli`** has thirteen working commands (`devices`, `models`, `parts`, `datasets`, `ingest`, `store`, `train`,
+  `runs`, `embed`, `weights`, `dash`, `verdict`, `bench`) and three placeholders for later phases (`transfer`,
+  `decode`, `lens`) (`crates/the-cli/src/main.rs`, `Command`). `the --help` lists them.
 - **`the-bench`** is a host like `the-cli`: it reaches the system only through `the`. It has no `STATUS` and is not
   in `the::CRATES`. The binary links it to run `the bench`.
 
@@ -163,9 +196,9 @@ Abridged to the folders the table names. A name that ends in `/` is a folder of 
 
 ```text
 crates/
-  the-store/     src: store/ key/ manifest/ hashing/ npy/ blob/ sources/ lockfile/ finite/
+  the-store/     src: store/ key/ manifest/ hashing/ npy/ blob/ sources/ lockfile/ finite/ error/ tier/
                       tier.rs producer.rs file.rs mmap.rs apart.rs cancel.rs durable.rs location.rs
-                      environment.rs error.rs testing.rs        (+ build.rs)
+                      environment.rs counter.rs testing.rs        (+ build.rs)
   the-ir/        src: layout/ recording/ dataset/ text/ montage/
                       card.rs coded.rs json.rs tables.rs error.rs testing.rs
   the-adapter/   src: adapter/ mat/ mat73/ hdf5/ parity/ samples/
@@ -174,7 +207,7 @@ crates/
   the-data/      src: zuco/ zuco1/ zuco2/ registry/ support.rs
   the-view/      src: epochs/ masks/ nan_runs/ splits/ testing/
                       view.rs batch.rs table.rs lineage.rs json.rs error.rs
-  the-verdict/ the-kernels/ the-nn/ the-train/ the-telepath/ the-lens/     src: lib.rs
+  the-telepath/ the-lens/     src: lib.rs (the other crates of phases 3 and 4 have their own folders of source)
   the/           src: lib.rs dotenv.rs testing.rs telemetry/        examples/: common/ pipeline/ and five more
   the-cli/       src: main.rs host.rs output.rs datasets.rs ir.rs bench.rs ingest/ store/
   the-bench/     src: suites/ measure.rs suite.rs run.rs report.rs table.rs alloc.rs process.rs
@@ -184,52 +217,8 @@ bindings/python/ src/ (the-py)   python/thought_embeddings/   python/the/   tool
 
 ## How they work together
 
-A dataset enters once, through its [adapter](../glossary.md#adapter). It leaves as THE-IR in the store. Everything
-after that reads THE-IR.
-
-```mermaid
-flowchart LR
-  src["res/data/&lt;id&gt;<br/>source files"]
-  subgraph engine["the-ingest (same for every dataset)"]
-    build["build: one unit per recording,<br/>largest first, every core"]
-  end
-  subgraph data["the-data (the adapter)"]
-    native["Native::parse<br/>(lossless, optional)"]
-    lower["Adapter::lower"]
-  end
-  subgraph store["the-store (res/store)"]
-    l2[("native artifact<br/>e.g. zuco1.l2")]
-    rec[("ir.recording<br/>one per unit")]
-    idx[("ir.dataset + ingest.source<br/>pinned dataset.&lt;id&gt;, source.&lt;id&gt;")]
-    views[("view.epochs, view.masks,<br/>view.splits, ...")]
-  end
-  view["the-view"]
-  hosts["the-cli, the-py,<br/>later phases"]
-
-  src --> build
-  build --> native --> l2
-  l2 --> lower --> rec
-  rec --> idx
-  idx --> view --> views
-  idx --> hosts
-  views --> hosts
-```
-
-Step by step:
-
-1. The engine finds the dataset's [units](../glossary.md#unit-source). A unit is the files of one recording.
-2. For each unit it runs the adapter's [native parse](../glossary.md#native-parse), if the adapter has one. The result
-   is an artifact.
-3. It runs the adapter's [lowering](../glossary.md#lowering). The result is one `ir.recording` artifact.
-4. It writes two indexes and pins them: `source.<id>` and `dataset.<id>`.
-5. A reader opens the pinned dataset index and maps recordings when it needs them.
-6. A view reads the recordings and stores small tables of rows that point into them.
-
-Every step asks the store first ([`get_or_create`](../glossary.md#get-or-create)). So a second run on unchanged files
-does no work.
-
-More detail: the build in [The ingest engine](../ingest/README.md), reading in [THE-IR: writing and
-reading](../ir/api.md#reading), and the views in [Views](../views/README.md).
+A dataset enters once, through its [adapter](../glossary.md#adapter), and leaves as THE-IR in the store. Everything
+after that reads THE-IR. [How the crates work together](data-flow.md) follows it step by step, with a figure.
 
 ## What re-keys the store
 

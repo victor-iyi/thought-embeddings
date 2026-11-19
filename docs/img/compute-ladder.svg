@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="compute-ladder-title compute-ladder-desc">
+  <title id="compute-ladder-title">The ladder turns ragged lengths into a few tile shapes</title>
+  <desc id="compute-ladder-desc">Three windows of 121, 318 and 770 samples are 31, 80 and 193 tokens long, since the stem makes one token of every 4 samples. The ladder rounds each token count up to a multiple of 16, giving token classes 32, 80 and 208, drawn as bars that grow by padding. The number of windows in a tile is rounded up to the next power of two, at least 8, so 5 windows fill a tile of 8 and 9 windows a tile of 16. The word slots of a reading are rounded up to a multiple of 8. A tile never holds more than 65536 padded tokens. Padding is masked, so the rounding changes how a step is laid out and not what it computes.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .real { fill: #ddf4ff; stroke: #54aeff; }
+    .pad { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
+    .shape { fill: #dafbe1; stroke: #1a7f37; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .accent { fill: #4493f8; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .real { fill: #121d2f; stroke: #1f6feb; }
+      .pad { stroke: #656c76; }
+      .shape { fill: #12261e; stroke: #3fb950; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="compute-ladder-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="419" rx="14"/>
+
+  <text class="row sans" x="40" y="40">THREE WINDOWS, AS THEY ARE</text>
+  <text class="row sans" x="520" y="40">ROUNDED UP THE LADDER: TOKEN CLASSES</text>
+
+  <!-- Scale: 3 px per token. 31 tokens = 93; 80 = 240; 193 = 579 would overflow, so the longest is drawn at 1.25 px per token in its own row. -->
+
+  <!-- Row 1: 121 samples -> 31 tokens -> class 32 -->
+  <text class="cell sans" x="40" y="72">121 samples = 31 tokens</text>
+  <rect class="real" x="40" y="82" width="93" height="26" rx="4"/>
+  <path class="wire" d="M250 95 L508 95" marker-end="url(#compute-ladder-arrow)"/>
+  <rect class="real" x="520" y="82" width="93" height="26" rx="4"/>
+  <rect class="pad" x="613" y="82" width="3" height="26"/>
+  <text class="accent mono" x="640" y="100">n = 32</text>
+
+  <!-- Row 2: 318 samples -> 80 tokens -> class 80 -->
+  <text class="cell sans" x="40" y="146">318 samples = 80 tokens</text>
+  <rect class="real" x="40" y="156" width="240" height="26" rx="4"/>
+  <path class="wire" d="M300 169 L508 169" marker-end="url(#compute-ladder-arrow)"/>
+  <rect class="real" x="520" y="156" width="240" height="26" rx="4"/>
+  <text class="accent mono" x="780" y="174">n = 80</text>
+
+  <!-- Row 3: 770 samples -> 193 tokens -> class 208 -->
+  <text class="cell sans" x="40" y="220">770 samples = 193 tokens (longest, drawn at half scale)</text>
+  <rect class="real" x="40" y="230" width="290" height="26" rx="4"/>
+  <path class="wire" d="M346 243 L508 243" marker-end="url(#compute-ladder-arrow)"/>
+  <rect class="real" x="520" y="230" width="290" height="26" rx="4"/>
+  <rect class="pad" x="810" y="230" width="22" height="26"/>
+  <text class="accent mono" x="846" y="248">n = 208</text>
+
+  <text class="muted sans" x="520" y="276">dashed: padding, masked, so the maths never sees it</text>
+  <text class="muted sans" x="40" y="276">token_step = 16: tokens up to a multiple of 16</text>
+
+  <!-- Rules -->
+  <rect class="chip" x="40" y="298" width="270" height="94" rx="8"/>
+  <text class="name sans" x="56" y="322">windows in a tile</text>
+  <text class="cell sans" x="56" y="342">next power of two, at least 8</text>
+  <text class="cell mono" x="56" y="362">5 -> 8     9 -> 16</text>
+  <text class="muted sans" x="56" y="380">or, with step64, a multiple of 64</text>
+
+  <rect class="chip" x="345" y="298" width="270" height="94" rx="8"/>
+  <text class="name sans" x="361" y="322">word slots in a reading</text>
+  <text class="cell sans" x="361" y="342">up to a multiple of word_step = 8</text>
+  <text class="muted sans" x="361" y="366">a reading of 11 words has 16 slots</text>
+
+  <rect class="shape" x="650" y="298" width="270" height="94" rx="8"/>
+  <text class="name sans" x="666" y="322">the guard</text>
+  <text class="cell sans" x="666" y="342">a tile holds at most 65,536 padded</text>
+  <text class="cell sans" x="666" y="358">tokens; a fuller batch is cut into</text>
+  <text class="cell sans" x="666" y="374">full tiles, then one for the rest</text>
+</svg>

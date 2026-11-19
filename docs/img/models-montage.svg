@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="models-montage-title models-montage-desc">
+  <title id="models-montage-title">How a montage becomes spatial filters</title>
+  <desc id="models-montage-desc">A head seen from above with a few electrodes. Each electrode's direction gives one row of the real spherical harmonics up to degree 6, a matrix Y of C rows and 49 columns, made on the host in f64 and held fixed. The columns come in groups of 1, 3, 5, 7, 9, 11 and 13 for degrees 0 to 6. A learned log-gain per degree scales each group. A learned mix P of 49 by K turns the scaled basis into K filters, so A is C by K. A recording with another montage replaces only Y; the gains and the mix keep their values, so one set of weights runs on any cap.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .fixed { fill: #ddf4ff; stroke: #54aeff; }
+    .learned { fill: #dafbe1; stroke: #1a7f37; }
+    .made { fill: #fff8c5; stroke: #9a6700; }
+    .headline { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .dot { fill: #0969da; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .arrowhead { fill: #8c959f; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .accent { fill: #4493f8; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .fixed { fill: #121d2f; stroke: #1f6feb; }
+      .learned { fill: #12261e; stroke: #3fb950; }
+      .made { fill: #272115; stroke: #d29922; }
+      .headline { stroke: #656c76; }
+      .dot { fill: #4493f8; }
+      .wire { stroke: #656c76; }
+      .arrowhead { fill: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="models-montage-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrowhead" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="419" rx="14"/>
+
+  <text class="row sans" x="30" y="34">THE MONTAGE</text>
+  <circle class="headline" cx="110" cy="130" r="64"/>
+  <path class="headline" d="M100 64 L110 54 L120 64"/>
+  <circle class="dot" cx="110" cy="96" r="5"/>
+  <circle class="dot" cx="110" cy="130" r="5"/>
+  <circle class="dot" cx="70" cy="118" r="5"/>
+  <circle class="dot" cx="150" cy="118" r="5"/>
+  <circle class="dot" cx="82" cy="164" r="5"/>
+  <circle class="dot" cx="138" cy="164" r="5"/>
+  <text class="muted sans" x="30" y="222">C channels, each a position;</text>
+  <text class="muted sans" x="30" y="238">only its direction counts</text>
+
+  <path class="wire" d="M184 130 L226 130" marker-end="url(#models-montage-arrow)"/>
+
+  <!-- Y -->
+  <text class="row sans" x="240" y="34">Y: REAL HARMONICS (HOST, f64)</text>
+  <rect class="fixed" x="240" y="50" width="250" height="150" rx="6"/>
+  <path class="wire" d="M245 50 L245 200"/>
+  <path class="wire" d="M260 50 L260 200"/>
+  <path class="wire" d="M286 50 L286 200"/>
+  <path class="wire" d="M321 50 L321 200"/>
+  <path class="wire" d="M367 50 L367 200"/>
+  <path class="wire" d="M423 50 L423 200"/>
+  <text class="muted sans" x="244" y="216">degree l = 0, 1, 2 ... 6, left to right</text>
+  <text class="cell mono" x="300" y="124">Y [C, 49]</text>
+  <text class="muted sans" x="240" y="248">columns come in groups of 2l + 1:</text>
+  <text class="muted sans" x="240" y="264">1, 3, 5, 7, 9, 11, 13 = 49 at degree 6</text>
+  <text class="muted sans" x="240" y="280">fixed, not a parameter, same bits everywhere</text>
+
+  <path class="wire" d="M492 126 L534 126" marker-end="url(#models-montage-arrow)"/>
+
+  <!-- gains -->
+  <text class="row sans" x="548" y="34">LEARNED</text>
+  <rect class="learned" x="548" y="50" width="160" height="70" rx="6"/>
+  <text class="name sans" x="560" y="72">gain per degree</text>
+  <text class="cell mono" x="560" y="92">diag(exp g)</text>
+  <text class="muted sans" x="560" y="110">7 numbers, shared within a degree</text>
+
+  <rect class="learned" x="548" y="140" width="160" height="60" rx="6"/>
+  <text class="name sans" x="560" y="162">mix P</text>
+  <text class="cell mono" x="560" y="182">[49, K]   K = 32</text>
+
+  <path class="wire" d="M628 120 L628 138" marker-end="url(#models-montage-arrow)"/>
+  <path class="wire" d="M708 170 L756 170" marker-end="url(#models-montage-arrow)"/>
+
+  <!-- A -->
+  <rect class="made" x="760" y="124" width="170" height="92" rx="8"/>
+  <text class="name sans" x="774" y="148">filters A</text>
+  <text class="cell mono" x="774" y="168">A = (Y diag(exp g)) P</text>
+  <text class="cell mono" x="774" y="188">[C, K]</text>
+  <text class="muted sans" x="774" y="206">made once per step</text>
+
+  <!-- Another montage -->
+  <rect class="chip" x="30" y="300" width="900" height="96" rx="8"/>
+  <text class="name sans" x="46" y="324">Another cap</text>
+  <text class="cell sans" x="46" y="346">A recording with another montage gives another Y. Only Y is replaced (MontageProjection::rebase);</text>
+  <text class="cell sans" x="46" y="364">the gains g and the mix P keep their values. The window's samples are multiplied by A and scaled by C / good,</text>
+  <text class="cell sans" x="46" y="382">so a recording with bad channels keeps its total power.</text>
+</svg>

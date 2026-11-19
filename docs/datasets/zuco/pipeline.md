@@ -71,7 +71,8 @@ with the digest `tools/parity` made from the same `.mat` file with another reade
 - `double` ones (ZuCo 2.0) are rounded to `f32` in batches of at most 2,097,152 values, on the pool. The rounding is
   counted among the recording's omissions ([ZuCo parity](parity.md#double-to-single-the-rounding-bound)).
 - Texts and word measures come from the small frame of value blocks alone. The bulk frame is never decompressed.
-- Everything left out of the recording is counted, with a reason, in its provenance.
+- Everything left out of the recording is counted, with a reason, in its provenance. A word struct without fields
+  gives no word events and is counted as "word structs without fields: no word events".
 
 **6. Check.** `check_recording` in `crates/the-data/src/zuco/check.rs` compares every sample of a recording with the
 value L2 holds for it. It shares no code with the lowering. A single must match bit for bit; a double must match

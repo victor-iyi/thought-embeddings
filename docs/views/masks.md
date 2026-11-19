@@ -183,7 +183,7 @@ The tables list every recording of the dataset, whatever the view selects. So:
 
 - A unit is named by its row in `masks.units()`.
 - An epoch is named by its row in the epochs table. `Epochs::at_row` turns that row back into a recording's epochs
-  and an epoch within them ([Epochs](epochs.md#three-numbers-for-one-epoch)).
+  and an epoch within them ([Epochs](epoch-artifact.md#three-numbers-for-one-epoch)).
 
 `masks.units()` lists the same units in the same order as `Splits::unit_rows` for the same unit kind. That is how a
 fold's units become epochs ([Views](README.md#how-the-views-join)).

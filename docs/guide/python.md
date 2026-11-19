@@ -15,6 +15,7 @@ On this page:
 - [What comes back as an array](#what-comes-back-as-an-array)
 - [The ZuCo readers: data.zuco, zuco1, zuco2](#the-zuco-readers-datazuco-zuco1-zuco2)
 - [A session that runs](#a-session-that-runs)
+- [Training, runs and the dashboard](#training-runs-and-the-dashboard)
 - [What is not in Python](#what-is-not-in-python)
 
 ## One package, two names
@@ -69,6 +70,14 @@ unset or empty, and nothing else.
 | survey a MAT v5 file         | `the.ingest.probe(path)`       | `the_ingest::probe`          | `the ingest probe <file>`          |
 | check artifacts on disk      | `store.verify_many(keys)`      | `Store::verify_many`         | `the store verify`                 |
 | see where every crate stands | `the.crates()`                 | `the::CRATES`                | `the bench`                        |
+| plan an experiment           | `the.train.plan(store, exp, dataset)` | `the_train::plan`        | `the train plan <exp> --dataset <id>` |
+| train one run                | `the.train.run(store, spec)`   | `the_train::run`             | `the train run ...`                |
+| pause a live run             | `run.pause()`                  | `the_runs::request`          | `the runs pause <run>`             |
+| read a run's events          | `run.events()`                 | `the_runs::RunReader`        | `the runs events <run>`            |
+| write a snapshot             | `the.dash.snapshot(store, path, plan=p)` | `the_dash::snapshot` | `the dash snapshot --plan <p> --out <file>` |
+| warm a device for a dataset  | `the.compute.warm(store, 'demo', 'demo')` | `the_train::warm`     | `the devices warm demo --dataset demo` |
+| embed with a finished run    | `the.nn.embed(store, run)`     | `the_train::embed`           | `the embed <run>`                  |
+| export a run's weights       | `the.weights.export(store, run, 'm.onnx', format='onnx')` | `the_train::export` | `the weights export <run> --format onnx --out m.onnx` |
 
 `id` is a dataset id. `the.ingest.DATASETS` lists the ids that have an adapter.
 
@@ -193,6 +202,18 @@ array over the mapped artifact or a Rust buffer, with no copy. Closed choices ar
 stubs. [Frames, fits and batches](../views/frames.md#python) shows the path from epochs to a batch.
 
 `the.view.synthetic(store, kind, id)` builds a small made-up dataset, so the views run without any data.
+
+## Training, runs and the dashboard
+
+Three modules train and read runs: `the.train` (`parts`, `Recipe`, `catalog`, `plan`, `scratch`, `run`, `matrix`,
+`Exec`), `the.runs` (`ls`, `open` with `Run`, `Event` and `Series`, `summary`, `verify`) and `the.dash` (`serve`,
+`snapshot`). They need no tensor library of your own and no download: `the.demo_workspace(root)` writes a
+[demo workspace](../glossary.md#demo-workspace) of synthetic data. The catalogue and the registry are found from the
+working directory, so a call that reads them runs inside `contextlib.chdir(demo.root)`. The store is always passed.
+
+[Training from Python](python-training.md) walks through them, with the six scripts that show each one
+(`train_scratch.py`, `swap_a_part.py`, `watch_a_run.py`, `read_a_run.py`, `log_to_tensorboard.py`,
+`dashboard_snapshot.py`).
 
 ## What is not in Python
 

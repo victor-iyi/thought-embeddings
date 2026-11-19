@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="weights-matrix-title weights-matrix-desc">
+  <title id="weights-matrix-title">The four weight containers: what each reads, writes and carries</title>
+  <desc id="weights-matrix-desc">A table of four containers. Burnpack, extension bpk, reads yes and writes yes, with Burn names; it carries tensors with parameter ids, the optimiser record and metadata, and it is the only container a run resumes from. Safetensors reads yes and writes yes, with Burn or PyTorch names; it carries tensors and a metadata map, and with a train state the optimiser moments by tensor path and the cursor. PyTorch, extension pt, reads yes and writes yes, as a state dict with PyTorch names only; it carries tensors, never a pickled module, optimiser or scheduler, is little-endian, and is at most 4 GiB. ONNX reads no, an inspection only, and writes yes, with Burn names, the thought encoder's inference graph only. The matrix is the output of the weights formats command.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .yes { fill: #dafbe1; stroke: #1a7f37; }
+    .yesink { fill: #1a7f37; font-size: 11.5px; font-weight: 600; }
+    .no { fill: #fff8c5; stroke: #9a6700; }
+    .noink { fill: #9a6700; font-size: 11.5px; font-weight: 600; }
+    .rule { stroke: #d1d9e0; stroke-width: 1; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .yes { fill: #12261e; stroke: #3fb950; }
+      .yesink { fill: #3fb950; }
+      .no { fill: #272115; stroke: #d29922; }
+      .noink { fill: #d29922; }
+      .rule { stroke: #3d444d; }
+    }
+  </style>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="399" rx="14"/>
+
+  <!-- Header -->
+  <text class="row sans" x="30" y="36">CONTAINER</text>
+  <text class="row sans" x="190" y="36">READ</text>
+  <text class="row sans" x="262" y="36">WRITE</text>
+  <text class="row sans" x="344" y="36">NAMES</text>
+  <text class="row sans" x="440" y="36">WHAT RIDES ALONG</text>
+  <text class="row sans" x="700" y="36">LIMITS</text>
+  <path class="rule" d="M20 46 L940 46"/>
+
+  <!-- bpk -->
+  <text class="name sans" x="30" y="82">.bpk</text>
+  <text class="muted sans" x="30" y="100">Burnpack, native</text>
+  <rect class="yes" x="186" y="66" width="52" height="26" rx="5"/><text class="yesink sans" x="198" y="84">yes</text>
+  <rect class="yes" x="258" y="66" width="52" height="26" rx="5"/><text class="yesink sans" x="270" y="84">yes</text>
+  <text class="cell mono" x="344" y="84">burn</text>
+  <text class="cell sans" x="440" y="76">tensors with parameter ids,</text>
+  <text class="cell sans" x="440" y="92">the optimiser record, metadata</text>
+  <text class="cell sans" x="700" y="76">the only container a run resumes from;</text>
+  <text class="cell sans" x="700" y="92">written from memory, not streamed</text>
+  <path class="rule" d="M20 114 L940 114"/>
+
+  <!-- safetensors -->
+  <text class="name sans" x="30" y="150">safetensors</text>
+  <text class="muted sans" x="30" y="168">memory-mapped on read</text>
+  <rect class="yes" x="186" y="134" width="52" height="26" rx="5"/><text class="yesink sans" x="198" y="152">yes</text>
+  <rect class="yes" x="258" y="134" width="52" height="26" rx="5"/><text class="yesink sans" x="270" y="152">yes</text>
+  <text class="cell mono" x="344" y="152">burn, torch</text>
+  <text class="cell sans" x="440" y="144">tensors and a metadata map; with</text>
+  <text class="cell sans" x="440" y="160">--state, the optimiser by tensor path</text>
+  <text class="cell sans" x="440" y="176">and the cursor</text>
+  <text class="cell sans" x="700" y="144">no graph; no parameter ids,</text>
+  <text class="cell sans" x="700" y="160">and none needed: ids follow the path</text>
+  <path class="rule" d="M20 190 L940 190"/>
+
+  <!-- torch -->
+  <text class="name sans" x="30" y="226">PyTorch</text>
+  <text class="muted sans" x="30" y="244">.pt, .pth, .bin</text>
+  <rect class="yes" x="186" y="210" width="52" height="26" rx="5"/><text class="yesink sans" x="198" y="228">yes</text>
+  <rect class="yes" x="258" y="210" width="52" height="26" rx="5"/><text class="yesink sans" x="270" y="228">yes</text>
+  <text class="cell mono" x="344" y="228">torch</text>
+  <text class="cell sans" x="440" y="220">tensors; a checkpoint holds plain</text>
+  <text class="cell sans" x="440" y="236">numbers and strings beside them</text>
+  <text class="cell sans" x="700" y="220">a state dict only, never a pickled module;</text>
+  <text class="cell sans" x="700" y="236">little-endian; at most 4 GiB; no code runs</text>
+  <path class="rule" d="M20 262 L940 262"/>
+
+  <!-- onnx -->
+  <text class="name sans" x="30" y="298">ONNX</text>
+  <text class="muted sans" x="30" y="316">inference graph</text>
+  <rect class="no" x="186" y="282" width="52" height="26" rx="5"/><text class="noink sans" x="204" y="300">no</text>
+  <rect class="yes" x="258" y="282" width="52" height="26" rx="5"/><text class="yesink sans" x="270" y="300">yes</text>
+  <text class="cell mono" x="344" y="300">burn</text>
+  <text class="cell sans" x="440" y="292">the graph, the weights as</text>
+  <text class="cell sans" x="440" y="308">initialisers, a metadata card</text>
+  <text class="cell sans" x="700" y="292">the thought encoder only; the fit and</text>
+  <text class="cell sans" x="700" y="308">the montage baked in; never read back</text>
+
+  <rect class="chip" x="20" y="338" width="920" height="46" rx="8"/>
+  <text class="cell sans" x="36" y="358">The same weights have the same digest in every container: BLAKE3 over the tensors sorted by Burn path.</text>
+  <text class="muted sans" x="36" y="374">This is the weights formats command, drawn. The program's own output is on the page beside it.</text>
+</svg>

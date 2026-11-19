@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 530" width="960" height="530" role="img" aria-labelledby="training-keys-title training-keys-desc">
+  <title id="training-keys-title">What moves a run key</title>
+  <desc id="training-keys-desc">A run key is made from the keyed recipe and its parts with their versions, the feed version and the run version, the run&#x27;s place in the matrix (experiment, arm, scratch, dataset, tasks, protocol and split seed, held-out and validation subjects, seed), the text encoder&#x27;s keyed spec, each input by content hash or by key, and the numerics epoch. The exec table and the machine are never in the key. In the demo recipe, loss.band 2 and model.filters 8 move the run key and no input; view.window moves the epochs, the fit and the masks; fit.kind none moves the fit; exec.log_every moves nothing.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .pos { fill: #dafbe1; stroke: #1a7f37; }
+    .posink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
+    .warn { fill: #fff8c5; stroke: #9a6700; }
+    .warnink { fill: #9a6700; font-size: 11px; font-weight: 600; }
+    .bad { fill: #ffebe9; stroke: #cf222e; }
+    .badink { fill: #cf222e; font-size: 11px; font-weight: 600; }
+    .out { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .wiredash { stroke: #8c959f; stroke-width: 1.25; fill: none; stroke-dasharray: 4 3; }
+    .head { fill: #8c959f; }
+    .bar { fill: #54aeff; }
+    .ghost { fill: none; stroke: #cf222e; stroke-width: 1.5; stroke-dasharray: 4 3; }
+    .line { fill: none; stroke: #1a7f37; stroke-width: 2; }
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .accent { fill: #4493f8; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .pos { fill: #12261e; stroke: #3fb950; }
+      .posink { fill: #3fb950; }
+      .warn { fill: #272115; stroke: #d29922; }
+      .warnink { fill: #d29922; }
+      .bad { fill: #2d1517; stroke: #f85149; }
+      .badink { fill: #f85149; }
+      .out { stroke: #656c76; }
+      .wire, .wiredash { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .bar { fill: #1f6feb; }
+      .ghost { stroke: #f85149; }
+      .line { stroke: #3fb950; }
+    }
+  </style>
+  <defs>
+    <marker id="training-keys-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="959" height="529" rx="14"/>
+  <text class="row sans" x="40" y="40">IN THE KEY</text>
+  <rect class="keybox" x="40" y="52" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="68">keyed recipe</text>
+  <text class="muted sans" x="54" y="82">every slot, plain field, part version</text>
+  <rect class="keybox" x="40" y="94" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="110">place in the matrix</text>
+  <text class="muted sans" x="54" y="124">experiment, arm, scratch, dataset, tasks</text>
+  <rect class="keybox" x="40" y="136" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="152">fold and seed</text>
+  <text class="muted sans" x="54" y="166">protocol, split seed, held-out, validation, seed</text>
+  <rect class="keybox" x="40" y="178" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="194">text encoder spec</text>
+  <text class="muted sans" x="54" y="208">family, pooling, prefix, max length</text>
+  <rect class="keybox" x="40" y="220" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="236">exact inputs</text>
+  <text class="muted sans" x="54" y="250">by content hash: epochs, samples, masks, splits, fit, piece counts</text>
+  <rect class="keybox" x="40" y="262" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="278">inexact inputs</text>
+  <text class="muted sans" x="54" y="292">by key: the text targets</text>
+  <rect class="keybox" x="40" y="304" width="420" height="36" rx="8"/>
+  <text class="name sans" x="54" y="320">versions</text>
+  <text class="muted sans" x="54" y="334">feed, run record, numerics epoch</text>
+  <text class="row sans" x="500" y="40">NOT IN THE KEY</text>
+  <rect class="warn" x="500" y="52" width="420" height="60" rx="8"/>
+  <text class="name mono" x="514" y="74">[exec]</text>
+  <text class="cell sans" x="514" y="94">device, feed, checkpoint cadence, log_every, slots</text>
+  <rect class="warn" x="500" y="120" width="420" height="36" rx="8"/>
+  <text class="cell sans" x="514" y="142">the machine, the thread count, the time</text>
+  <text class="row sans" x="500" y="196">ONE CHANGE AT A TIME (swap_a_part, the demo recipe)</text>
+  <rect class="chip" x="500" y="210" width="420" height="32" rx="8"/>
+  <text class="cell mono" x="512" y="230">loss.band = 2</text>
+  <text class="cell sans" x="700" y="230">run key moves</text>
+  <text class="muted sans" x="810" y="230">inputs: none</text>
+  <rect class="chip" x="500" y="248" width="420" height="32" rx="8"/>
+  <text class="cell mono" x="512" y="268">model.filters = 8</text>
+  <text class="cell sans" x="700" y="268">run key moves</text>
+  <text class="muted sans" x="810" y="268">inputs: none</text>
+  <rect class="chip" x="500" y="286" width="420" height="32" rx="8"/>
+  <text class="cell mono" x="512" y="306">view.window = [0, 200] ms</text>
+  <text class="cell sans" x="700" y="306">run key moves</text>
+  <text class="muted sans" x="810" y="306">epochs, fit, masks</text>
+  <rect class="chip" x="500" y="324" width="420" height="32" rx="8"/>
+  <text class="cell mono" x="512" y="344">fit.kind = &quot;none&quot;</text>
+  <text class="cell sans" x="700" y="344">run key moves</text>
+  <text class="muted sans" x="810" y="344">fit</text>
+  <rect class="pos" x="500" y="362" width="420" height="32" rx="8"/>
+  <text class="cell mono" x="512" y="382">exec.log_every = 1</text>
+  <text class="cell sans" x="700" y="382">run key the same</text>
+  <text class="muted sans" x="810" y="382">inputs: none</text>
+  <text class="muted sans" x="40" y="366">Arms that move no input share every input artifact:</text>
+  <text class="muted sans" x="40" y="382">the store finds them by key and builds nothing twice.</text>
+  <rect class="chip" x="40" y="420" width="880" height="84" rx="8"/>
+  <text class="name mono" x="56" y="444">key = hash( keyed recipe + parts + place + text spec + inputs by content or key + numerics epoch )</text>
+  <text class="cell sans" x="56" y="468">The numerics epoch names the Burn and CubeCL minor versions a trained artifact belongs to. A patch release</text>
+  <text class="cell sans" x="56" y="488">of any package under them moves nothing; a minor release bumps the epoch by hand and every run key moves.</text>
+</svg>

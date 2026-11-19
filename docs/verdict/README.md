@@ -131,6 +131,8 @@ the gallery key changes when anything was dropped, so a number scored without th
 scored with them.
 
 The same rule holds for an `.npz` archive: one without a `content_id` column is refused (`NpzError::NoContentId`).
+`NpzReadings` also refuses an `embeddings`, `word_pieces` or `text_vectors` column that is not a 2-D table. The reader
+checks each member's CRC-32 and refuses a header whose shape overflows.
 Verdict does not guess which readings share a text.
 
 ## Where the readings come from
@@ -146,7 +148,7 @@ query or a positive. A length of 0 means "unknown".
 | a `.npz` archive      | `NpzReadings` (`crates/the-verdict/src/npz/readings.rs`): reads `np.savez` files without Python       |
 
 From a frame, the subject is the epoch's subject and the stimulus is its text's content id. The length is the
-epoch's word count ([Views: epochs](../views/epochs.md#word-counts)). A trial dataset such as KaraOne has class
+epoch's word count ([Views: epochs](../views/epoch-artifact.md#word-counts)). A trial dataset such as KaraOne has class
 labels for stimuli and no lengths, so its length floors sit at chance.
 
 ## What is stored
@@ -195,3 +197,5 @@ warning. The bootstrap reads `--seed` and `--resamples`. Scorecards go through t
 same command finds every fold there.
 
 `Ctrl-C` stops a run with status 130. Floors and readings that finished stay in the store.
+
+See also: [Units](units.md), unit readings and the text layout of a scorecard.

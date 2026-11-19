@@ -226,7 +226,7 @@ Two things help with these readers:
 
 - Both MAT readers hand out a struct array as an iterator of elements, which is what `ahead` takes.
 - The `testing` feature adds writers (`mat::testing`, `mat73::testing`), so a test can build a tiny source file in
-  memory.
+  memory. The `strategies` feature adds `testing::strategies`, the shared proptest strategies for MAT values.
 
 ## Where code goes
 

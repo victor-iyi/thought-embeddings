@@ -1,8 +1,9 @@
 # Inside the store
 
-How the [store](README.md) keeps its promises under the hood: the exact steps of `get_or_create`, the locks, the
-remote tier, and the writers that hash a file while they write it. Read [The store](README.md) first, then
-[The store on disk](layout.md) for the folders this page names.
+How the [store](README.md) keeps its promises under the hood: the exact steps of `get_or_create`, the locks and the
+remote tier. Read [The store](README.md) first, then [The store on disk](layout.md) for the folders this page names.
+The writers that hash a file while they write it, and the constants, are on
+[Writers, readers and constants](writers.md).
 
 - [get_or_create, step by step](#get_or_create-step-by-step)
 - [Locks](#locks)
@@ -10,9 +11,6 @@ remote tier, and the writers that hash a file while they write it. Read [The sto
 - [Keyed after](#keyed-after)
 - [Stopping a producer](#stopping-a-producer)
 - [The remote tier](#the-remote-tier)
-- [Writers that hash as they write](#writers-that-hash-as-they-write)
-- [Reading files back](#reading-files-back)
-- [Constants](#constants)
 
 ## get_or_create, step by step
 
@@ -74,7 +72,11 @@ Each key has one lock file, `locks/<key>.lock` ([per-key lock](../glossary.md#pe
 - It is a lock of the operating system on an open file. If the program dies, the system releases it. A crashed
   producer never leaves a key locked.
 - A waiting caller blocks; it does not poll.
-- The lock file is never deleted. Deleting it would let two programs lock two different files of the same name.
+- Garbage collection deletes a collected key's lock file while it holds the lock. A locker that then finds the file it
+  locked is no longer the one at the path (another device or inode) locks the one there now, so two programs never
+  hold one key's lock through two files. Elsewhere than Unix the file stays.
+- `locks/gc.lock` keeps pins and a collection that removes apart: a pin takes it shared, `gc --apply` takes it
+  exclusive (`crates/the-store/src/store/lock.rs`, `Store::gc_lock`).
 - A lock can be exclusive (one holder) or shared (many holders). Producers take it exclusive. Only a keyed-after
   producer takes a shared lock, on its temporary key.
 
@@ -172,11 +174,13 @@ sequenceDiagram
 
 **What exists today** (`crates/the-store/src/tier.rs`):
 
-- `Tier` is the trait: `describe`, `has`, `manifest`, `fetch`, `publish`. Each works on one whole artifact.
+- `Tier` is the trait: `describe`, `has`, `manifest`, `fetch`, `publish`, `replace`. Each works on one whole artifact.
+  `replace` swaps a copy that fails its check for the copy produced next; its default is `publish`, and `DirTier`
+  overrides it.
 - `DirTier` is the one tier that ships. It is a folder laid out like a store: `objects/<shard>/<key>/` for artifacts
   and `tmp/` for uploads in progress. A mounted Drive folder, a network share or a second disk will do.
 - `DirTier::open` needs an absolute path to a folder that already exists. A drive that is not mounted is an error,
-  never a new empty folder on the local disk.
+  never a new empty folder on the local disk. A tier also keeps claims ([Local areas](local-areas.md)).
 
 **How a store uses it** (`crates/the-store/src/store/mod.rs`, `Store::with_remote`):
 
@@ -184,16 +188,19 @@ sequenceDiagram
 | ----------------------------------- | ------------------------------------------------------------------------------------------ |
 | a miss, in `get` or `get_or_create` | the tier is asked; a copy it holds is fetched, checked in full, then installed             |
 | a fetched copy fails its check      | it is dropped, a warning is logged, and the call goes on as a miss                         |
+| the copy made after that miss       | it replaces the bad copy on the tier (`Tier::replace`)                                     |
 | an artifact was just made           | it is copied to the tier before the call returns, after the key's lock is released         |
 | that copy fails                     | a warning is logged; the call still succeeds, because the local copy is complete           |
 | `Store::push`, or `the store push`  | every local artifact the tier lacks is copied, oldest first; it stops at the first failure |
+| `push` meets a corrupt local copy   | it is quarantined and never uploaded                                                       |
 | an `Exact` producer finishes        | its output hash is compared with the tier's copy; a difference is an error                 |
 
 Nothing fetched is trusted. The tier itself only checks that a manifest names the right key, that its recipe hashes
-to that key, and that its paths are allowed (`crates/the-store/src/manifest/mod.rs`, `Manifest::read_tier_copy`).
+to that key, and that its paths are allowed (`crates/the-store/src/manifest/file.rs`, `Manifest::read_tier_copy`).
 The full check happens on the machine that fetches.
 
-An upload goes to a temporary name, with the manifest last, and is then renamed. On a file system where a rename is
+An upload goes to a temporary name, with the manifest last, and is then renamed. An upload that fails leaves nothing
+in the tier's `tmp/`. On a file system where a rename is
 not one step (a Drive mount, for one), a reader can still meet half a copy. That copy fails its check and is fetched
 again later, so a wrong result is never served.
 
@@ -210,114 +217,3 @@ again later, so a wrong result is never served.
 - Nothing downloads a whole tier at once. An artifact is fetched when something asks for its key.
 - Garbage collection works on the local store only. Nothing removes an artifact from a tier.
 - `DirTier` is the only kind of tier in the code.
-
-## Writers that hash as they write
-
-Normally the store hashes each file after the producer has written it. That reads every byte a second time. Four
-writers avoid that: they hash the bytes on their way to disk and hand back the file's entry
-([file entry](../glossary.md#file-entry)).
-
-| Writer       | For                                                 | Where                                             |
-| ------------ | --------------------------------------------------- | ------------------------------------------------- |
-| `NpyWriter`  | an array, as an [NPY file](../glossary.md#npy-file) | `crates/the-store/src/npy/writer.rs`, `NpyWriter` |
-| `BlobWriter` | compressed data, as a [blob](../glossary.md#blob)   | `crates/the-store/src/blob/mod.rs`, `BlobWriter`  |
-| `FileWriter` | any other file that arrives in pieces               | `crates/the-store/src/file.rs`, `FileWriter`      |
-| `write_file` | any other file whose bytes are already whole        | `crates/the-store/src/file.rs`, `write_file`      |
-
-A producer returns those entries from `Store::get_or_create_prehashed`. The store then checks only the size of each
-such file and does not read it back ([prehashed](../glossary.md#prehashed)). Files with no entry are hashed by the
-store as usual. A forced verify reads every file again.
-
-What they share:
-
-- **Steps of 1 MiB.** A streaming writer holds at most one step of bytes (`STEP`). Each full step is hashed on every
-  core while it is written to the file.
-- **Any piece sizes.** You may call `write` with pieces of any size. The hash and the file depend only on the bytes,
-  in order.
-- **No sync.** `finish` hands the file to the operating system. The store flushes it to disk when it publishes.
-- **Finish or nothing.** A writer dropped without `finish` leaves a broken file. That is harmless: it sits in
-  staging, and staging that is not published is removed.
-
-### NPY arrays
-
-An [NPY file](../glossary.md#npy-file) is NumPy's array format. The store writes version 1.0, little-endian, in row
-order, with the data starting at byte 4,096 (`crates/the-store/src/npy/mod.rs`, module docs). Python opens one with
-`numpy.load(path, mmap_mode='r')`.
-
-| Call                     | Use it for                                              |
-| ------------------------ | ------------------------------------------------------- |
-| `NpyWriter::create`      | rows that arrive over time: call `write`, then `finish` |
-| `NpyWriter::write_array` | a whole array of a known shape, in one call             |
-| `NpyWriter::write_rows`  | a whole table of fixed-width rows, in one call          |
-| `NpyWriter::write_vec`   | a whole one-dimensional array, in one call              |
-
-A streaming writer does not know the number of rows until the end. But the header, which holds that number, sits at
-the start of the file. So the writer leaves the first 4,096 bytes empty, streams the data after them, and writes the
-header last, in `finish`.
-
-The hash still comes out right, with no second read. BLAKE3 hashes a file as a tree of 1 KiB chunks. The first four
-chunks, which are exactly the header, form one complete branch of that tree. So the body can be hashed as it
-streams, and the header's branch is joined in at the end. The result equals the hash of the finished file
-(`crates/the-store/src/hashing/header_last.rs`, `HeaderLastHasher`).
-
-The element types are 32- and 64-bit floats, the eight fixed-width integers, and a one-byte boolean
-(`crates/the-store/src/npy/dtype.rs`, `Dtype`).
-
-### Blobs
-
-A [blob](../glossary.md#blob) is one zstd frame in one file: a single compressed stream. It is for data that is read
-rarely. `BlobWriter` compresses what it is given and hashes the *compressed* bytes, the ones on disk.
-
-The compression level is fixed (`BLOB_LEVEL`). It is part of a blob's bytes, and so of its hash: changing it would
-change the hash of every blob.
-
-### Plain files
-
-`write_file` and `FileWriter` cover everything else: a JSON card, a text log. Use them when the file is large enough
-that reading it back to hash it would cost something. For a tiny file, plain `std::fs::write` is fine: the store
-hashes what it finds.
-
-## Reading files back
-
-| Type       | What it gives                                                           | Where                                            |
-| ---------- | ----------------------------------------------------------------------- | ------------------------------------------------ |
-| `Npy`      | a [memory-mapped](../glossary.md#mmap) array: its elements with no copy | `crates/the-store/src/npy/reader.rs`, `Npy`      |
-| `NpyTable` | the same, with its row width and element type checked once              | `crates/the-store/src/npy/reader.rs`, `NpyTable` |
-| `Blob`     | a reader that decompresses a blob as you read it                        | `crates/the-store/src/blob/mod.rs`, `Blob`       |
-
-- `Artifact::npy` maps one of an artifact's arrays. `Npy::as_slice` gives the elements, and `Npy::rows` gives rows
-  of a fixed width. Both check the element type; neither copies.
-- A map is safe because a published file is never rewritten. Quarantine and garbage collection rename or unlink,
-  which leaves open files and maps intact (`crates/the-store/src/store/artifact.rs`, `Artifact`).
-- `Npy` also opens files that NumPy wrote: versions 1.0 to 3.0, little-endian, of a supported type.
-- `Blob::read_exact_len` reads a whole blob of a known size into one buffer.
-- `Artifact::path` gives the path of any other file. Read it any way you like.
-
-## Constants
-
-| Constant             | Value                                            | What it sets                                                           | Where                                   |
-| -------------------- | ------------------------------------------------ | ---------------------------------------------------------------------- | --------------------------------------- |
-| `KEY_CONTEXT`        | `thought-embeddings 2026-11 artifact key v1`     | the context of a key                                                   | `crates/the-store/src/key/mod.rs`       |
-| `EXACT_F64`          | 2^53                                             | floats below it that are whole are written as integers                 | `crates/the-store/src/key/mod.rs`       |
-| `CLOSURE_CONTEXT`    | `thought-embeddings 2026-11 producer closure v1` | the context of a closure                                               | `crates/the-store/src/lockfile/mod.rs`  |
-| `OUTPUT_CONTEXT`     | `thought-embeddings 2026-11 artifact output v1`  | the context of an output hash                                          | `crates/the-store/src/manifest/mod.rs`  |
-| `GROUP_CONTEXT`      | `thought-embeddings 2026-11 artifact group v1`   | the context of a group hash                                            | `crates/the-store/src/manifest/mod.rs`  |
-| `MANIFEST`           | `manifest.json`                                  | the manifest's name; no artifact file may use it                       | `crates/the-store/src/manifest/mod.rs`  |
-| `FORMAT`             | 1                                                | the manifest format written, and the only one read                     | `crates/the-store/src/manifest/mod.rs`  |
-| `HEADER_LEN`         | 4,096 bytes (four BLAKE3 chunks)                 | the size of an NPY header, written last                                | `crates/the-store/src/hashing/mod.rs`   |
-| `STEP`               | 1 MiB                                            | bytes hashed and written per step, by every writer                     | `crates/the-store/src/hashing/steps.rs` |
-| `PARALLEL_MIN`       | 128 KiB                                          | the shortest input hashed on every core                                | `crates/the-store/src/hashing/mod.rs`   |
-| `OVERLAP_MIN`        | 256 KiB                                          | the shortest run hashed and written at the same time                   | `crates/the-store/src/hashing/mod.rs`   |
-| `SOURCE_STEP`        | 1 MiB                                            | bytes read per step when hashing a source file; two buffers take turns | `crates/the-store/src/hashing/files.rs` |
-| `SOURCE_STEP_MIN`    | 64 KiB                                           | the smallest read buffer, for a short source file                      | `crates/the-store/src/hashing/files.rs` |
-| `BLOB_LEVEL`         | 3                                                | the zstd level of every blob                                           | `crates/the-store/src/blob/mod.rs`      |
-| `STORE_ENV`          | `THE_STORE`                                      | the variable that names the store's folder                             | `crates/the-store/src/location.rs`      |
-| `WORKSPACE_MARKER`   | `experiments/catalog.toml`                       | the file that marks the workspace root                                 | `crates/the-store/src/location.rs`      |
-| `RES_DIR`            | `res`                                            | the folder under the workspace that holds the store                    | `crates/the-store/src/location.rs`      |
-| `GcOptions::default` | report only; staging 24 hours; artifacts 1 hour  | what garbage collection does when not told otherwise                   | `crates/the-store/src/store/gc.rs`      |
-
-A [context](../glossary.md#context) is a fixed line of text mixed into a hash. Changing one changes every hash made
-with it, so these four never change.
-
-Measured costs are not quoted here. The `store` suite prints them for your machine:
-`cargo bench -p the-bench --bench store`.

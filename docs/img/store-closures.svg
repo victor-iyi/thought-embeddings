@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="store-closures-title store-closures-desc">
+  <title id="store-closures-title">A closure is what one crate alone compiles</title>
+  <desc id="store-closures-desc">Three crates, the-ingest, the-data and the-view, each with its own closure, drawn as boxes of packages. All three compile the-store, and the-data and the-view also compile the-ir. The-data compiles the-adapter and flate2 and not the-ingest. The-ingest compiles the download stack: ureq, rustls and sha2. The-view compiles the-ir and the-store and none of the adapter or engine packages. An upgrade of rustls changes the closure of the-ingest only, so only the artifacts the-ingest makes get new keys; the-data and the-view keep their keys. Test-only dependencies and features that another crate turns on are in no closure, and a workspace package counts by name, not version. The closures live in closures.lock.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .crate { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .shared { fill: #ddf4ff; stroke: #54aeff; }
+    .moved { fill: #fff8c5; stroke: #9a6700; }
+    .movedink { fill: #9a6700; font-size: 11px; font-weight: 600; }
+    .kept { fill: #dafbe1; stroke: #1a7f37; }
+    .keptink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .accent { fill: #4493f8; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .crate { stroke: #656c76; }
+      .shared { fill: #121d2f; stroke: #1f6feb; }
+      .moved { fill: #272115; stroke: #d29922; }
+      .movedink { fill: #d29922; }
+      .kept { fill: #12261e; stroke: #3fb950; }
+      .keptink { fill: #3fb950; }
+    }
+  </style>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+
+  <text class="row sans" x="30" y="34">EACH CRATE'S CLOSURE: WHAT IT ALONE COMPILES, ON EVERY TARGET</text>
+
+  <!-- the-ingest -->
+  <rect class="crate" x="30" y="50" width="280" height="190" rx="10"/>
+  <text class="name sans" x="46" y="74">the-ingest</text>
+  <text class="muted sans" x="46" y="92">the engine</text>
+  <rect class="moved" x="46" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="58" y="126">rustls</text>
+  <rect class="chip" x="176" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="188" y="126">ureq</text>
+  <rect class="chip" x="46" y="142" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="58" y="160">sha2</text>
+  <rect class="shared" x="176" y="142" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="188" y="160">the-store</text>
+  <text class="muted sans" x="46" y="196">and the rest of the download stack</text>
+  <text class="movedink sans" x="46" y="222">upgrade rustls: new keys</text>
+
+  <!-- the-data -->
+  <rect class="crate" x="340" y="50" width="280" height="190" rx="10"/>
+  <text class="name sans" x="356" y="74">the-data</text>
+  <text class="muted sans" x="356" y="92">the adapters</text>
+  <rect class="chip" x="356" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="368" y="126">the-adapter</text>
+  <rect class="chip" x="486" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="498" y="126">flate2</text>
+  <rect class="shared" x="356" y="142" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="368" y="160">the-ir</text>
+  <rect class="shared" x="486" y="142" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="498" y="160">the-store</text>
+  <text class="muted sans" x="356" y="196">not the-ingest, ureq, rustls, sha2</text>
+  <text class="keptink sans" x="356" y="222">upgrade rustls: keys kept</text>
+
+  <!-- the-view -->
+  <rect class="crate" x="650" y="50" width="280" height="190" rx="10"/>
+  <text class="name sans" x="666" y="74">the-view</text>
+  <text class="muted sans" x="666" y="92">epochs, masks, splits, frames</text>
+  <rect class="shared" x="666" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="678" y="126">the-ir</text>
+  <rect class="shared" x="796" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="808" y="126">the-store</text>
+  <rect class="chip" x="666" y="142" width="250" height="26" rx="5"/>
+  <text class="cell sans" x="678" y="160">view-only packages: nobody else's</text>
+  <text class="muted sans" x="666" y="196">not the-data, the-adapter, flate2, rustls</text>
+  <text class="keptink sans" x="666" y="222">upgrade rustls: keys kept</text>
+
+  <!-- Rules -->
+  <rect class="chip" x="30" y="266" width="440" height="142" rx="8"/>
+  <text class="name sans" x="46" y="290">What a closure holds</text>
+  <text class="cell sans" x="46" y="312">a registry package: its name, version, source and checksum</text>
+  <text class="cell sans" x="46" y="330">a workspace package: its name only, so a workspace</text>
+  <text class="cell sans" x="46" y="346">version bump re-keys nothing</text>
+  <text class="muted sans" x="46" y="372">left out: test-only dependencies; features another</text>
+  <text class="muted sans" x="46" y="388">crate turns on; source code (bump the version for that)</text>
+
+  <rect class="chip" x="490" y="266" width="440" height="142" rx="8"/>
+  <text class="name sans" x="506" y="290">Where it lives</text>
+  <text class="cell mono" x="506" y="312">closures.lock</text>
+  <text class="cell sans" x="506" y="330">written by the-testguard closures, never by hand;</text>
+  <text class="cell sans" x="506" y="346">one hash per workspace package</text>
+  <text class="muted sans" x="506" y="372">a stale file stops the build: its lock line must be the</text>
+  <text class="muted sans" x="506" y="388">hash of Cargo.lock, its manifests line the hash of the manifests</text>
+</svg>

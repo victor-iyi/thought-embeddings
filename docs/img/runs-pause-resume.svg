@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-labelledby="runs-pause-resume-title runs-pause-resume-desc">
+  <title id="runs-pause-resume-title">A run through a pause, a crash and a resume</title>
+  <desc id="runs-pause-resume-desc">A time line of one run. It runs, then a pause request is answered after the update in flight: a state and a segment are published and the run parks with nothing lost. A resume request continues it. Later the process crashes: the updates since the last state are lost, shown as a faint dashed ghost. The next attempt restores the last state, moves the journal&#x27;s tail into its first segment as lost work, and redoes those updates. The curve the dashboard draws follows the redone work, with the lost work as a ghost behind it.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .keybox { fill: #ddf4ff; stroke: #54aeff; }
+    .pos { fill: #dafbe1; stroke: #1a7f37; }
+    .posink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
+    .warn { fill: #fff8c5; stroke: #9a6700; }
+    .warnink { fill: #9a6700; font-size: 11px; font-weight: 600; }
+    .bad { fill: #ffebe9; stroke: #cf222e; }
+    .badink { fill: #cf222e; font-size: 11px; font-weight: 600; }
+    .out { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .wiredash { stroke: #8c959f; stroke-width: 1.25; fill: none; stroke-dasharray: 4 3; }
+    .head { fill: #8c959f; }
+    .bar { fill: #54aeff; }
+    .ghost { fill: none; stroke: #cf222e; stroke-width: 1.5; stroke-dasharray: 4 3; }
+    .line { fill: none; stroke: #1a7f37; stroke-width: 2; }
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .accent { fill: #4493f8; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .keybox { fill: #121d2f; stroke: #1f6feb; }
+      .pos { fill: #12261e; stroke: #3fb950; }
+      .posink { fill: #3fb950; }
+      .warn { fill: #272115; stroke: #d29922; }
+      .warnink { fill: #d29922; }
+      .bad { fill: #2d1517; stroke: #f85149; }
+      .badink { fill: #f85149; }
+      .out { stroke: #656c76; }
+      .wire, .wiredash { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .bar { fill: #1f6feb; }
+      .ghost { stroke: #f85149; }
+      .line { stroke: #3fb950; }
+    }
+  </style>
+  <defs>
+    <marker id="runs-pause-resume-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="959" height="459" rx="14"/>
+  <text class="row sans" x="40" y="40">STATE OF THE RUN</text>
+  <rect class="pos" x="40" y="52" width="200" height="34" rx="6"/>
+  <text class="name sans" x="50" y="74">running</text>
+  <rect class="warn" x="240" y="52" width="120" height="34" rx="6"/>
+  <text class="name sans" x="250" y="74">paused</text>
+  <rect class="pos" x="360" y="52" width="160" height="34" rx="6"/>
+  <text class="name sans" x="370" y="74">running</text>
+  <rect class="bad" x="520" y="52" width="60" height="34" rx="6"/>
+  <text class="name sans" x="530" y="74">stale</text>
+  <rect class="pos" x="580" y="52" width="320" height="34" rx="6"/>
+  <text class="name sans" x="590" y="74">attempt 2: running</text>
+  <text class="row sans" x="40" y="116">UPDATES DONE</text>
+  <line class="wire" x1="40" y1="130" x2="40" y2="300"/>
+  <line class="wire" x1="40" y1="300" x2="920" y2="300"/>
+  <path class="line" d="M40 300 L240 220"/>
+  <path class="line" d="M240 220 L360 220"/>
+  <path class="line" d="M360 220 L520 150"/>
+  <path class="wiredash" d="M520 150 L520 300"/>
+  <path class="wiredash" d="M580 300 L580 190"/>
+  <path class="line" d="M580 190 L920 135"/>
+  <path class="ghost" d="M580 190 L650 170"/>
+  <path class="ghost" d="M520 150 L580 190"/>
+  <text class="muted sans" x="60" y="320">unit 0</text>
+  <rect class="warn" x="250" y="160" width="100" height="34" rx="8"/>
+  <text class="cell sans" x="260" y="175">pause: state</text>
+  <text class="cell sans" x="260" y="189">and segment</text>
+  <rect class="bad" x="530" y="96" width="170" height="40" rx="8"/>
+  <text class="cell sans" x="540" y="112">crash: the updates since</text>
+  <text class="cell sans" x="540" y="128">the last state are lost</text>
+  <rect class="chip" x="700" y="198" width="210" height="52" rx="8"/>
+  <text class="cell sans" x="710" y="218">redone work: the old lines</text>
+  <text class="cell sans" x="710" y="236">stay as a dashed ghost</text>
+  <text class="row sans" x="40" y="350">WHAT IS KEPT</text>
+  <text class="name sans" x="40" y="376">pause</text>
+  <text class="cell sans" x="180" y="376">Nothing is lost. The process and its device memory stay; resume is immediate.</text>
+  <text class="name sans" x="40" y="400">stop</text>
+  <text class="cell sans" x="180" y="400">Nothing is lost. The device is free; the next start reloads the weights.</text>
+  <text class="name sans" x="40" y="424">crash or kill -9</text>
+  <text class="cell sans" x="180" y="424">At most one checkpoint interval (600 s by default) and the last second of events.</text>
+  <text class="name sans" x="40" y="448">second Ctrl-C</text>
+  <text class="cell sans" x="180" y="448">The same as a crash: every segment and the journal tail are kept.</text>
+</svg>

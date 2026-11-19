@@ -136,7 +136,7 @@ too.
 
 ## The same on one thread as on many
 
-Large tables are checked and counted on every core ([THE-IR: writing and reading](api.md#what-an-open-costs)). The
+Large tables are checked and counted on every core ([THE-IR: writing and reading](reader.md#what-an-open-costs)). The
 answer does not depend on the number of threads:
 
 - A check reports the lowest failing row, whichever core found it first

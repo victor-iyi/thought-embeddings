@@ -85,5 +85,9 @@ so a developer's file never reaches them.
 | ------------------ | ---------------------------------- | --------------------------------------------------------------- |
 | `THE_LOG`          | the binary, the Python package     | log filter, such as `the_ingest=trace`; wins over `-v` and `-q` |
 | `THE_NO_DOTENV`    | the binary, the Python package     | turns the `.env` file off                                       |
+| `THE_DEVICE`       | the binary, the Python package     | the device a run uses when no `--device` or `exec.device` names one (`auto`, `flex`, `metal`, `cuda:1`) |
+| `THE_HF_TOKEN`     | `the models fetch`, `the.models`   | the access token for a gated model on the model hub                 |
+| `THE_HF_ENDPOINT`  | `the models fetch`, `the.models`   | another hub address, such as a mirror or a local test server    |
+| `THE_DASH_BIND`    | `the dash`, `the.dash.serve`       | the address the dashboard binds, when `--bind` is not given     |
 | `THE_ZTE_ROOT`     | `tools/baseline/profile_python.py` | where the Python `zte` repository is                            |
 | `THE_NUMPY_PYTHON` | one ignored test of `the-store`    | a Python with NumPy, to check the NPY files                     |

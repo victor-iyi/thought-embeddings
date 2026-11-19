@@ -2,7 +2,7 @@
 
 `fetch` downloads the files a dataset publishes into its [source folder](../glossary.md#source-folder). It is the
 optional first step of the [ingest engine](README.md). The command is `the ingest fetch --dataset <id>`
-([Usage](../guide/usage.md)).
+([Data and the store](../guide/data-and-store.md)).
 
 A fetch that is stopped loses almost nothing: the next fetch carries on from the partial files.
 
@@ -64,12 +64,16 @@ because a download waits on the network, not on a core. `Options::jobs` plays no
 
 ## Resuming
 
-An interrupted fetch leaves two files beside each unfinished download:
+A fetch keeps these files beside each unfinished download (an interrupted one leaves the first two):
 
 | File                | Holds                                                                   |
 | ------------------- | ----------------------------------------------------------------------- |
 | `<file>.part`       | the bytes received so far                                               |
 | `<file>.part.state` | the hashes of those bytes, and the `.part` file's size, times and inode |
+| `<file>.part.lock`  | an advisory lock, held while a fetch runs; removed when it ends         |
+
+A second fetch of the same file, while the first holds `<file>.part.lock`, fails with `Unrecognised` ("another fetch
+is downloading it") and leaves the partial file alone. A file system without locks logs a warning once and goes on.
 
 The state is small JSON: `{"hashes": {...}, "file": {...}}` (`State` in `crates/the-ingest/src/fetch/state.rs`). It
 is saved when an attempt stops: the body ends, the connection breaks, or the fetch is cancelled. The `.part` file is

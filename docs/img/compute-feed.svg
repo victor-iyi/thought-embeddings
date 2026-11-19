@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="compute-feed-title compute-feed-desc">
+  <title id="compute-feed-title">How a batch reaches the device</title>
+  <desc id="compute-feed-desc">On the host, a sampler gives a step plan of integers only. A worker thread with its own pool turns the plan into a step in one of two ways: in stream mode it packs zero-padded f32 tiles, in resident mode it keeps only each window's first row and length. Finished steps wait in a bounded ring of prefetch plus two reusable slots. On the device thread, Feed next uploads a streamed step, or gathers a resident step from the arena that holds every training and validation sample once, into one device batch. The device applies the fit from small tables, so both modes give the same bits.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .host { fill: #ddf4ff; stroke: #54aeff; }
+    .dev { fill: #dafbe1; stroke: #1a7f37; }
+    .ring { fill: #fff8c5; stroke: #9a6700; }
+    .zone { fill: none; stroke: #8c959f; stroke-dasharray: 4 4; }
+    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .head { fill: #8c959f; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .accent { fill: #4493f8; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .host { fill: #121d2f; stroke: #1f6feb; }
+      .dev { fill: #12261e; stroke: #3fb950; }
+      .ring { fill: #272115; stroke: #d29922; }
+      .zone { stroke: #656c76; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="compute-feed-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+
+  <!-- Zones -->
+  <rect class="zone" x="20" y="36" width="610" height="384" rx="10"/>
+  <text class="row sans" x="34" y="30">HOST: INTEGERS FIRST, BYTES ON THE WORKER</text>
+  <rect class="zone" x="650" y="36" width="290" height="384" rx="10"/>
+  <text class="row sans" x="664" y="30">DEVICE THREAD</text>
+
+  <!-- Sampler and plan -->
+  <rect class="host" x="38" y="60" width="170" height="78" rx="8"/>
+  <text class="name sans" x="52" y="84">sampler</text>
+  <text class="cell sans" x="52" y="104">a pure function of</text>
+  <text class="cell sans" x="52" y="120">(seed, epoch)</text>
+
+  <rect class="host" x="38" y="170" width="170" height="108" rx="8"/>
+  <text class="name sans" x="52" y="194">StepPlan</text>
+  <text class="cell sans" x="52" y="214">reading rows</text>
+  <text class="cell sans" x="52" y="230">tiles by ladder shape</text>
+  <text class="cell sans" x="52" y="246">word places</text>
+  <text class="cell sans" x="52" y="262">loss masks</text>
+
+  <path class="wire" d="M123 138 L123 168" marker-end="url(#compute-feed-arrow)"/>
+
+  <!-- Worker -->
+  <rect class="chip" x="248" y="60" width="200" height="330" rx="8"/>
+  <text class="name sans" x="262" y="84">feed worker</text>
+  <text class="muted sans" x="262" y="102">one thread, its own</text>
+  <text class="muted sans" x="262" y="116">bounded rayon pool</text>
+
+  <rect class="host" x="262" y="136" width="172" height="96" rx="6"/>
+  <text class="accent sans" x="274" y="158">stream</text>
+  <text class="cell sans" x="274" y="178">pack each tile on the host</text>
+  <text class="cell sans" x="274" y="194">f32, zero padded</text>
+  <text class="cell sans" x="274" y="210">no fit applied</text>
+
+  <rect class="host" x="262" y="246" width="172" height="76" rx="6"/>
+  <text class="accent sans" x="274" y="268">resident</text>
+  <text class="cell sans" x="274" y="288">keep integers only:</text>
+  <text class="cell sans" x="274" y="304">each window's start, length</text>
+
+  <rect class="chip" x="262" y="336" width="172" height="40" rx="6"/>
+  <text class="cell sans" x="274" y="352">dropout masks on the host</text>
+  <text class="muted sans" x="274" y="368">unless the device builds them</text>
+
+  <path class="wire" d="M208 224 L246 224" marker-end="url(#compute-feed-arrow)"/>
+
+  <!-- Ring -->
+  <text class="row sans" x="478" y="76">THE RING</text>
+  <rect class="ring" x="478" y="90" width="132" height="34" rx="6"/>
+  <rect class="ring" x="478" y="130" width="132" height="34" rx="6"/>
+  <rect class="ring" x="478" y="170" width="132" height="34" rx="6"/>
+  <rect class="ring" x="478" y="210" width="132" height="34" rx="6"/>
+  <text class="cell mono" x="494" y="112">slot: tiles, masks</text>
+  <text class="cell mono" x="494" y="152">slot: tiles, masks</text>
+  <text class="cell mono" x="494" y="192">slot: tiles, masks</text>
+  <text class="cell mono" x="494" y="232">slot: tiles, masks</text>
+  <text class="muted sans" x="478" y="270">prefetch + 2 reusable slots;</text>
+  <text class="muted sans" x="478" y="286">a bounded channel holds</text>
+  <text class="muted sans" x="478" y="302">prefetch (default 2) steps</text>
+
+  <path class="wire" d="M434 160 L476 160" marker-end="url(#compute-feed-arrow)"/>
+  <path class="wire" d="M610 160 L668 160" marker-end="url(#compute-feed-arrow)"/>
+
+  <!-- Device -->
+  <rect class="dev" x="668" y="60" width="254" height="96" rx="8"/>
+  <text class="name sans" x="684" y="84">Feed::next</text>
+  <text class="cell sans" x="684" y="104">stream: upload the step's tiles</text>
+  <text class="cell sans" x="684" y="120">resident: gather from the arena</text>
+  <text class="cell sans" x="684" y="136">through each window's rows</text>
+
+  <rect class="dev" x="668" y="186" width="254" height="90" rx="8"/>
+  <text class="name sans" x="684" y="210">arena (resident only)</text>
+  <text class="cell mono" x="684" y="230">samples [R + 1, C] f32</text>
+  <text class="cell mono" x="684" y="246">valid   [R + 1]</text>
+  <text class="muted sans" x="684" y="264">last row zero: every padding target</text>
+
+  <path class="wire" d="M795 186 L795 158" marker-end="url(#compute-feed-arrow)"/>
+
+  <rect class="dev" x="668" y="306" width="254" height="86" rx="8"/>
+  <text class="name sans" x="684" y="330">DeviceBatch</text>
+  <text class="cell sans" x="684" y="350">tiles, place, word mask, keys</text>
+  <text class="muted sans" x="684" y="370">FitOp applies the fit from tables</text>
+
+  <path class="wire" d="M922 108 C 940 108 940 349 924 349" marker-end="url(#compute-feed-arrow)"/>
+</svg>
