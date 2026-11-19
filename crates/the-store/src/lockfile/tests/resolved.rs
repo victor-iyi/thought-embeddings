@@ -1,0 +1,453 @@
+//! Closures cargo resolves for real: small workspaces of path packages (nothing to download, so they run offline on
+//! any machine), and the workspace's own `closures.lock`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+
+use super::super::closure::{entry, fresh, parse, tree};
+use super::super::manifests::{Entry, check, manifests};
+use super::{workspace, workspace_at};
+use crate::testing::TestResult;
+
+/// What a test returns when it builds a fixture.
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// The cargo that runs these tests.
+fn cargo() -> &'static OsStr {
+  OsStr::new(env!("CARGO"))
+}
+
+/// A package manifest for `name`, then `rest` (its dependency tables).
+fn package(name: &str, rest: &str) -> String {
+  format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{rest}")
+}
+
+// Packages under `vendor/` are excluded from the workspace: cargo resolves them like registry packages, so the lock
+// records only the features some member turns on, as it does for a crate from crates.io.
+/// A workspace of members under `crates/` and outside packages under `vendor/`, with its lock written offline.
+fn resolved(crates: &[(&str, String)]) -> Fallible<tempfile::TempDir> {
+  let crates: Vec<(&str, &str)> = crates.iter().map(|(dir, manifest)| (*dir, manifest.as_str())).collect();
+  let root = workspace_at("[\"crates/*\"]\nexclude = [\"vendor\"]", &crates)?;
+
+  relock(root.path())?;
+
+  Ok(root)
+}
+
+/// Writes the lock of the workspace at `root` again, offline.
+fn relock(root: &Path) -> TestResult {
+  let output = Command::new(cargo())
+    .args(["generate-lockfile", "--offline", "--color", "never"])
+    .current_dir(root)
+    .output()?;
+
+  if !output.status.success() {
+    return Err(format!("cargo generate-lockfile: {}", String::from_utf8_lossy(&output.stderr)).into());
+  }
+
+  Ok(())
+}
+
+/// Every closure of the workspace at `root`, as `closures` would write them.
+fn closures_of(root: &Path) -> Fallible<BTreeMap<String, Entry>> {
+  Ok(fresh(cargo(), root)?.closures)
+}
+
+/// The dependencies a lock entry of `package` records, by name.
+fn locked_edges(root: &Path, package: &str) -> Fallible<Vec<String>> {
+  let lock: toml::Table = std::fs::read_to_string(root.join("Cargo.lock"))?.parse()?;
+
+  let entry = lock
+    .get("package")
+    .and_then(toml::Value::as_array)
+    .into_iter()
+    .flatten()
+    .find(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(package))
+    .ok_or(format!("no {package} in the lock"))?;
+
+  Ok(
+    entry
+      .get("dependencies")
+      .and_then(toml::Value::as_array)
+      .into_iter()
+      .flatten()
+      .filter_map(toml::Value::as_str)
+      .map(str::to_owned)
+      .collect(),
+  )
+}
+
+/// The models, a view and a data crate over one outside crate, `shared`, whose `fast` feature pulls `heavy`.
+fn three_sides(models: &str) -> Vec<(&'static str, String)> {
+  let shared = "shared = { path = \"../../vendor/shared\" }";
+
+  vec![
+    ("crates/view", package("view", &format!("[dependencies]\n{shared}\n"))),
+    ("crates/data", package("data", &format!("[dependencies]\n{shared}\n"))),
+    ("crates/models", package("models", models)),
+    (
+      "vendor/shared",
+      package(
+        "shared",
+        "[dependencies]\nheavy = { path = \"../heavy\", optional = true }\n\n[features]\nfast = [\"dep:heavy\"]\n",
+      ),
+    ),
+    ("vendor/heavy", package("heavy", "")),
+    ("crates/tensor", package("tensor", "")),
+  ]
+}
+
+#[test]
+fn a_new_dependency_of_the_models_leaves_the_view_and_the_data_closures_alone() -> TestResult {
+  let root = resolved(&three_sides(
+    "[dependencies]\nshared = { path = \"../../vendor/shared\" }\n",
+  ))?;
+
+  let before = closures_of(root.path())?;
+  assert_eq!(locked_edges(root.path(), "shared")?, [] as [String; 0]);
+
+  // The models take a new dependency and turn on a feature of the crate all three share, as Burn does to `hashbrown`.
+  std::fs::write(
+    root.path().join("crates/models/Cargo.toml"),
+    package(
+      "models",
+      "[dependencies]\nshared = { path = \"../../vendor/shared\", features = [\"fast\"] }\ntensor = { path = \
+       \"../tensor\" }\n",
+    ),
+  )?;
+
+  relock(root.path())?;
+
+  let after = closures_of(root.path())?;
+
+  // The lock entry of the shared crate gained an edge: a walk of the lock would re-key the view and the data.
+  assert_eq!(locked_edges(root.path(), "shared")?, ["heavy"]);
+
+  assert_eq!(before["view"], after["view"]);
+  assert_eq!(before["data"], after["data"]);
+  assert_eq!(after["view"].list, ["shared", "view"]);
+
+  assert_ne!(before["models"].hash, after["models"].hash);
+  assert_eq!(after["models"].list, ["heavy", "models", "shared", "tensor"]);
+
+  // In the workspace's own file: what Burn turns on in crates the others share stays in the model crates.
+  let real = real_closures()?;
+  let turned_on = [
+    "libm",
+    "foldhash",
+    "allocator-api2",
+    "portable-atomic",
+    "critical-section",
+    "js-sys",
+  ];
+
+  for package in turned_on {
+    assert!(real["the-nn"].contains(package), "the-nn compiles {package}");
+
+    for side in ["the-view", "the-data"] {
+      assert!(!real[side].contains(package), "{side} compiles {package}");
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_feature_another_crate_turns_on_does_not_enter_a_closure() -> TestResult {
+  let plain = "[dependencies]\nshared = { path = \"../../vendor/shared\" }\n";
+  let fast = "[dependencies]\nshared = { path = \"../../vendor/shared\", features = [\"fast\"] }\n";
+
+  let (off, on) = (resolved(&three_sides(plain))?, resolved(&three_sides(fast))?);
+  let (off, on) = (closures_of(off.path())?, closures_of(on.path())?);
+
+  assert_eq!(
+    off["view"], on["view"],
+    "the view compiles `shared` without `fast` either way"
+  );
+  assert_eq!(on["models"].list, ["heavy", "models", "shared"]);
+
+  // In the workspace's own file: Burn turns on `libm` in `num-traits`, which the view compiles without it.
+  let real = real_closures()?;
+
+  assert!(real["the-view"].contains("num-traits") && !real["the-view"].contains("libm"));
+  assert!(real["the-nn"].contains("num-traits") && real["the-nn"].contains("libm"));
+
+  Ok(())
+}
+
+#[test]
+fn a_closure_is_the_same_on_every_target() -> TestResult {
+  let target = |cfg: &str, name: &str| format!("[target.'{cfg}'.dependencies]\n{name} = {{ path = \"../{name}\" }}\n");
+
+  let view = [
+    target("cfg(windows)", "windows-only"),
+    target("cfg(target_os = \"macos\")", "macos-only"),
+    target("cfg(target_arch = \"wasm32\")", "wasm-only"),
+  ]
+  .join("\n");
+
+  let root = resolved(&[
+    ("crates/view", package("view", &view)),
+    ("crates/windows-only", package("windows-only", "")),
+    ("crates/macos-only", package("macos-only", "")),
+    ("crates/wasm-only", package("wasm-only", "")),
+  ])?;
+
+  // Whatever this machine is, at least two of the three are foreign to it, and all three are in the closure.
+  assert_eq!(
+    closures_of(root.path())?["view"].list,
+    ["macos-only", "view", "wasm-only", "windows-only"]
+  );
+
+  // In the workspace's own file: the dashboard reads the Apple sensors on macOS only, and Windows crates elsewhere.
+  let real = real_closures()?;
+
+  assert!(real["the-dash"].contains("macmon"));
+  assert!(real["the-dash"].iter().any(|name| name.starts_with("windows")));
+
+  Ok(())
+}
+
+#[test]
+fn a_dev_dependency_never_enters_a_closure_and_a_build_dependency_does() -> TestResult {
+  let root = resolved(&[
+    (
+      "crates/view",
+      package(
+        "view",
+        "[build-dependencies]\nbuild-tool = { path = \"../build-tool\" }\n\n[dev-dependencies]\ntest-tool = { \
+         path = \"../test-tool\" }\n",
+      ),
+    ),
+    ("crates/build-tool", package("build-tool", "")),
+    ("crates/test-tool", package("test-tool", "")),
+  ])?;
+
+  assert_eq!(closures_of(root.path())?["view"].list, ["build-tool", "view"]);
+
+  // In the workspace's own file: test tools of the engine and the store stay out.
+  let real = real_closures()?;
+
+  for tool in ["proptest", "tempfile"] {
+    assert!(!real["the-ingest"].contains(tool), "the-ingest compiles {tool}");
+    assert!(!real["the-store"].contains(tool), "the-store compiles {tool}");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_missing_package_or_lock_stops_the_write() -> TestResult {
+  let root = resolved(&[("crates/view", package("view", ""))])?;
+
+  assert!(tree(cargo(), root.path(), "nothing-here").is_err_and(|error| error.contains("nothing-here")));
+
+  std::fs::remove_file(root.path().join("Cargo.lock"))?;
+  assert!(fresh(cargo(), root.path()).is_err_and(|error| error.contains("Cargo.lock")));
+
+  Ok(())
+}
+
+/// The package names in each closure of the workspace's own `closures.lock`, which must be current.
+fn real_closures() -> Fallible<BTreeMap<String, BTreeSet<String>>> {
+  let (locked, _) = check(&workspace())?;
+
+  Ok(
+    locked
+      .closures
+      .into_iter()
+      .map(|(name, entry)| {
+        let names = entry
+          .list
+          .iter()
+          .map(|row| row.split(' ').next().unwrap_or_default().to_owned())
+          .collect();
+
+        (name, names)
+      })
+      .collect(),
+  )
+}
+
+#[test]
+fn every_workspace_package_has_a_closure_and_each_hash_is_its_list() -> TestResult {
+  let root = workspace();
+  let (locked, watched) = check(&root)?;
+  let lock = parse(&std::fs::read_to_string(root.join("Cargo.lock"))?)?;
+
+  assert_eq!(watched, manifests(&root)?);
+  assert_eq!(
+    locked.closures.len() + 1,
+    watched.len(),
+    "one closure per member; the root manifest is virtual"
+  );
+
+  for (name, recorded) in &locked.closures {
+    // The list, written back as `cargo tree` lines, hashes to the recorded hash.
+    let mut listing = String::new();
+
+    for row in &recorded.list {
+      let line = match row.split_once(' ') {
+        None => {
+          let package = lock
+            .iter()
+            .find(|package| package.name == *row && package.source.is_none())
+            .ok_or(format!("{name} lists {row}, which is no path package of the lock"))?;
+
+          format!("{row} v{} (/{row})", package.version)
+        }
+        Some((package, rest)) => format!("{package} v{rest}"),
+      };
+
+      listing.push_str(&line);
+      listing.push('\n');
+    }
+
+    assert_eq!(&entry(&listing, &lock)?, recorded, "{name}");
+    assert!(recorded.list.contains(name), "{name} is in its own closure");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_real_ingest_closure_reaches_what_it_links_but_not_its_test_tools() -> TestResult {
+  let real = real_closures()?;
+
+  assert!(real["the-ingest"].contains("blake3") && real["the-ingest"].contains("the-store"));
+
+  // A dataset's artifacts are keyed on its adapter crate's closure, which must not reach the engine's download or
+  // progress stack: an upgrade there would otherwise re-parse every source.
+  assert!(real["the-data"].contains("the-adapter") && real["the-data"].contains("flate2"));
+
+  for engine_only in ["the-ingest", "ureq", "sha2", "tracing-indicatif", "rustls"] {
+    assert!(
+      !real["the-data"].contains(engine_only),
+      "the-data reaches {engine_only}"
+    );
+  }
+
+  Ok(())
+}
+
+// Views and adapter artifacts are keyed on different closures. Kept disjoint beyond the IR and the store they both
+// read, a view-only dependency (DSP, resampling) never re-parses a dataset, and an adapter or engine upgrade never
+// recomputes a view. The set check covers dependencies not yet added, without naming them.
+#[test]
+fn the_real_view_closure_shares_nothing_with_the_adapters_beyond_the_ir_and_the_store() -> TestResult {
+  let real = real_closures()?;
+  let (view, data) = (&real["the-view"], &real["the-data"]);
+  let shared: BTreeSet<&String> = real["the-ir"].union(&real["the-store"]).collect();
+
+  assert!(view.contains("the-ir") && view.contains("the-store"));
+
+  for upstream in ["the-data", "the-adapter", "the-ingest", "flate2", "ureq", "rustls"] {
+    assert!(!view.contains(upstream), "the-view reaches {upstream}");
+  }
+
+  assert!(!data.contains("the-view"), "the-data reaches the-view");
+
+  let overlap: Vec<&String> = view
+    .iter()
+    .filter(|name| !shared.contains(name) && data.contains(*name))
+    .collect();
+
+  assert!(
+    overlap.is_empty(),
+    "the-view and the-data both reach {overlap:?} beyond the IR and the store"
+  );
+
+  Ok(())
+}
+
+/// The packages of `closure` whose name starts with one of `prefixes`.
+fn reached<'a>(closure: &'a BTreeSet<String>, prefixes: &[&str]) -> Vec<&'a String> {
+  closure
+    .iter()
+    .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+    .collect()
+}
+
+/// The tensor stack: Burn, CubeCL, wgpu, the tokeniser and the ONNX runtime.
+const TENSOR_STACK: [&str; 5] = ["burn", "cubecl", "wgpu", "tokenizers", "tract"];
+
+#[test]
+fn no_data_view_or_verdict_closure_reaches_the_tensor_stack() -> TestResult {
+  let real = real_closures()?;
+
+  for side in [
+    "the-store",
+    "the-ir",
+    "the-adapter",
+    "the-ingest",
+    "the-data",
+    "the-view",
+    "the-verdict",
+  ] {
+    assert_eq!(reached(&real[side], &TENSOR_STACK), [] as [&String; 0], "{side}");
+  }
+
+  assert!(
+    !reached(&real["the-nn"], &["burn"]).is_empty(),
+    "the stack is in the workspace"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn the_dashboard_side_reaches_no_tensor_library() -> TestResult {
+  let real = real_closures()?;
+
+  for side in ["the-dash", "the-runs", "the-hub", "the-formats"] {
+    assert_eq!(reached(&real[side], &TENSOR_STACK), [] as [&String; 0], "{side}");
+    assert!(
+      !real[side].contains("the-compute") && !real[side].contains("the-nn"),
+      "{side}"
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_train_closure_reaches_no_tokeniser_no_network_and_no_probe() -> TestResult {
+  let real = real_closures()?;
+  let train = &real["the-train"];
+
+  let banned = [
+    "tokenizers",
+    "the-text",
+    "ureq",
+    "rustls",
+    "the-hub",
+    "the-ingest",
+    "sysinfo",
+    "macmon",
+    "nvml-wrapper",
+    "the-dash",
+  ];
+
+  assert_eq!(reached(train, &banned), [] as [&String; 0]);
+  assert!(train.contains("burn") && train.contains("the-nn"));
+
+  Ok(())
+}
+
+#[test]
+fn the_kernels_are_plain_rust_by_default() -> TestResult {
+  let real = real_closures()?;
+  let kernels = &real["the-kernels"];
+
+  assert_eq!(reached(kernels, &["burn", "cubecl", "the-compute"]), [] as [&String; 0]);
+  let beyond_the_store: Vec<&String> = kernels.difference(&real["the-store"]).collect();
+  assert_eq!(
+    beyond_the_store,
+    ["the-kernels"],
+    "nothing the store does not already compile"
+  );
+
+  Ok(())
+}

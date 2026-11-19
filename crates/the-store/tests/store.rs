@@ -1,4 +1,5 @@
-//! Behavioural tests for the store: each one exercises a promise the store makes.
+//! Behavioural tests of the local store: keys, producing once, stamps, quarantine, manifests rewritten or in another
+//! format, and copies another store installs first.
 
 mod common;
 
@@ -7,20 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use common::{COLLECT_ALL, REPORT_ALL, TestResult, object_dir, recipe, tmp_entries};
+use common::{TestResult, object_dir, recipe, tmp_entries, write};
 use serde_json::json;
-use the_store::{Determinism, DirTier, GcOptions, Outcome, Producer, Recipe, Store, StoreError, Verification};
-
-/// A producer that writes a small tree: `a.txt` holding `text`, and a file one directory down.
-fn write(text: &'static str) -> impl FnOnce(&std::path::Path) -> Result<(), the_store::BoxError> {
-  move |dir| {
-    fs::create_dir_all(dir.join("nested"))?;
-    fs::write(dir.join("a.txt"), text)?;
-    fs::write(dir.join("nested/b.bin"), [1_u8, 2, 3])?;
-
-    Ok(())
-  }
-}
+use the_store::{Determinism, GcOptions, Outcome, Producer, Recipe, Store, StoreError, Verification};
 
 #[test]
 fn key_ignores_parameter_order_but_not_values_or_versions() -> TestResult {
@@ -161,108 +151,6 @@ fn concurrent_callers_run_the_producer_once() -> TestResult {
 }
 
 #[test]
-fn a_second_machine_fetches_instead_of_recomputing() -> TestResult {
-  let remote = tempfile::tempdir()?;
-  let first = tempfile::tempdir()?;
-  let second = tempfile::tempdir()?;
-  let r = recipe("shared", &json!({ "subject": "ZAB" }))?;
-
-  let a = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
-  a.get_or_create(&r, Determinism::Exact, write("from machine one"))?;
-
-  let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
-
-  let (artifact, outcome) = b.get_or_create(&r, Determinism::Exact, |_| -> Result<(), the_store::BoxError> {
-    panic!("must fetch")
-  })?;
-
-  assert_eq!(outcome, Outcome::Fetched);
-  assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "from machine one");
-
-  assert_eq!(
-    b.verify(&r.key(), false)?,
-    Verification::Stamped,
-    "a fetched copy is stamped once"
-  );
-
-  Ok(())
-}
-
-#[test]
-fn a_torn_remote_copy_is_a_miss_not_a_result() -> TestResult {
-  let remote = tempfile::tempdir()?;
-  let first = tempfile::tempdir()?;
-  let second = tempfile::tempdir()?;
-  let r = recipe("torn", &json!({}))?;
-
-  let a = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
-  a.get_or_create(&r, Determinism::Exact, write("good"))?;
-
-  fs::write(object_dir(remote.path(), &r.key()).join("a.txt"), "bad")?;
-
-  let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
-  let (artifact, outcome) = b.get_or_create(&r, Determinism::Exact, write("good"))?;
-
-  assert_eq!(outcome, Outcome::Created);
-  assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "good");
-
-  Ok(())
-}
-
-#[test]
-fn gc_keeps_what_pins_reach_and_removes_the_rest() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-
-  // An input, an artifact derived from it and pinned, and an artifact nothing names.
-  let (input, _) = store.get_or_create(&recipe("input", &json!({}))?, Determinism::Exact, write("in"))?;
-  let derived = recipe("derived", &json!({}))?.input(input.key());
-  let (derived, _) = store.get_or_create(&derived, Determinism::Exact, write("out"))?;
-  let (orphan, _) = store.get_or_create(&recipe("orphan", &json!({}))?, Determinism::Exact, write("x"))?;
-
-  store.pin("berger-zab", &derived.key())?;
-  fs::create_dir_all(root.path().join("tmp/abandoned"))?;
-
-  let dry = store.gc(REPORT_ALL)?;
-
-  assert_eq!(dry.kept, 2);
-  assert_eq!(dry.unreachable, vec![orphan.key()]);
-  assert!(store.contains(&orphan.key()));
-
-  store.gc(COLLECT_ALL)?;
-
-  assert!(!store.contains(&orphan.key()));
-  assert!(store.contains(&input.key()) && store.contains(&derived.key()));
-  assert_eq!(store.status()?.stale_staging, 0);
-
-  assert!(matches!(
-    store.pin("bad name", &derived.key()),
-    Err(StoreError::InvalidPinName(_))
-  ));
-
-  Ok(())
-}
-
-#[test]
-fn push_uploads_only_what_the_remote_lacks() -> TestResult {
-  let remote = tempfile::tempdir()?;
-  let root = tempfile::tempdir()?;
-  let local = Store::open(root.path())?;
-
-  local.get_or_create(
-    &recipe("offline", &json!({}))?,
-    Determinism::Exact,
-    write("made offline"),
-  )?;
-
-  let connected = Store::open(root.path())?.with_remote(DirTier::open(remote.path())?);
-  assert_eq!(connected.push()?, 1);
-  assert_eq!(connected.push()?, 0);
-
-  Ok(())
-}
-
-#[test]
 fn numbers_are_canonical_across_languages() -> TestResult {
   assert_eq!(
     recipe("k", &json!({ "window": 350 }))?.key(),
@@ -273,33 +161,6 @@ fn numbers_are_canonical_across_languages() -> TestResult {
     recipe("k", &json!({ "lr": 0.1 }))?.key(),
     recipe("k", &json!({ "lr": 0.100_000_01 }))?.key()
   );
-
-  Ok(())
-}
-
-#[test]
-fn a_remote_manifest_for_another_key_is_never_served() -> TestResult {
-  let remote = tempfile::tempdir()?;
-  let first = tempfile::tempdir()?;
-  let a = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
-  let (one, _) = a.get_or_create(&recipe("one", &json!({}))?, Determinism::Exact, write("one"))?;
-  let two = recipe("two", &json!({}))?;
-
-  // Put artifact one's directory where artifact two belongs on the remote.
-  let (from, to) = (
-    object_dir(remote.path(), &one.key()),
-    object_dir(remote.path(), &two.key()),
-  );
-
-  fs::create_dir_all(to.parent().ok_or("no parent")?)?;
-  fs::rename(from, to)?;
-
-  let second = tempfile::tempdir()?;
-  let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
-  let (artifact, outcome) = b.get_or_create(&two, Determinism::Exact, write("two"))?;
-
-  assert_eq!(outcome, Outcome::Created, "the misplaced copy is a miss, not a fetch");
-  assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "two");
 
   Ok(())
 }
@@ -383,44 +244,6 @@ fn a_truncated_manifest_is_quarantined_and_recomputed() -> TestResult {
 
   let (_, outcome) = store.get_or_create(&r, Determinism::Exact, write("hello"))?;
   assert_eq!(outcome, Outcome::Created);
-
-  Ok(())
-}
-
-#[test]
-fn gc_spares_young_artifacts_and_live_staging() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-
-  // Staging of any age goes; an artifact goes only once it is an hour old.
-  let spare_young = GcOptions {
-    min_age: Duration::from_hours(1),
-    ..COLLECT_ALL
-  };
-
-  let (young, _) = store.get_or_create(&recipe("young", &json!({}))?, Determinism::Exact, |dir| {
-    fs::write(dir.join("a.txt"), "y")?;
-
-    // A producer holds its key's lock: its staging is neither counted as stale nor removed.
-    let report = store.gc(spare_young)?;
-
-    assert_eq!(report.stale_staging, 0);
-    assert!(dir.join("a.txt").is_file());
-
-    Ok(())
-  })?;
-
-  let report = store.gc(spare_young)?;
-
-  assert_eq!(report.spared, 1);
-  assert!(store.contains(&young.key()));
-
-  // The same kind of entry with no producer behind it is stale, and goes.
-  let abandoned = store.root().join("tmp").join(format!("{}-abandoned", young.key()));
-  fs::create_dir(&abandoned)?;
-
-  assert_eq!(store.gc(spare_young)?.stale_staging, 1);
-  assert!(!abandoned.exists());
 
   Ok(())
 }

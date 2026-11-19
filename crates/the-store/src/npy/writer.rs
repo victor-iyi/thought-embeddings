@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use super::dtype::NpyDtype;
-use super::header::header;
+use super::header::{compact_header, header};
 use super::npy_error;
 use crate::error::{StoreError, io};
 use crate::hashing::{HEADER_LEN, HeaderLastHasher, create_file, write_parts};
@@ -277,4 +277,54 @@ impl<T: NpyDtype> NpyWriter<T> {
       blake3,
     })
   }
+}
+
+/// A whole array as the bytes of an NPY file, with a header padded to a multiple of 64 bytes as numpy writes it.
+///
+/// Use it for a small array that travels inside a larger artifact, where the 4,096-byte header of [`NpyWriter`]
+/// would dwarf the data. Use [`NpyWriter`] for a file of its own, or one too big to hold in memory twice: its
+/// header is fixed so the store can hash the file without a second pass.
+///
+/// # Errors
+///
+/// [`StoreError::Npy`] if `shape` is empty, does not hold `data.len()` elements, or has too many dimensions for a
+/// header.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let bytes = the_store::npy_bytes(&[2, 3], &[1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0])?;
+/// assert_eq!(bytes.len(), 128 + 48, "a 128-byte header, then six f64");
+///
+/// let dir = tempfile::tempdir()?;
+/// std::fs::write(dir.path().join("small.npy"), &bytes)?;
+///
+/// let npy = the_store::Npy::open(dir.path().join("small.npy"))?;
+/// assert_eq!(npy.shape(), [2, 3]);
+/// assert_eq!(npy.as_slice::<f64>()?, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+/// # Ok(())
+/// # }
+/// ```
+pub fn npy_bytes<T: NpyDtype>(shape: &[u64], data: &[T]) -> Result<Vec<u8>, StoreError> {
+  // There is no file: the error names the array instead.
+  let place = Path::new("<in memory>");
+
+  if shape.is_empty() {
+    return Err(npy_error(place, "a zero-dimensional array is not supported"));
+  }
+
+  let held = shape.iter().try_fold(1_u64, |acc, &dim| acc.checked_mul(dim));
+
+  if held != Some(data.len() as u64) {
+    return Err(npy_error(
+      place,
+      format!("shape {shape:?} does not hold {} elements", data.len()),
+    ));
+  }
+
+  let mut bytes = compact_header(T::DTYPE, shape).ok_or_else(|| npy_error(place, "too many dimensions"))?;
+  bytes.extend_from_slice(bytemuck::cast_slice(data));
+
+  Ok(bytes)
 }

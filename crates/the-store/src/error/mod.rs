@@ -188,6 +188,40 @@ pub enum StoreError {
   /// A source file changed while it was being fingerprinted.
   #[error("source {0} changed while it was being hashed")]
   SourceChanged(PathBuf),
+  /// A claim on a tier was renewed by an owner that no longer holds it: it lapsed and another owner took it over, or
+  /// it was released. Not an I/O failure: the tier answered, and the answer is that the name is someone else's.
+  #[error("{owner} no longer holds the claim on {name:?}: {} does", holder_name(holder.as_deref()))]
+  ClaimLost {
+    /// The name the claim was on.
+    name: String,
+    /// The owner that tried to renew it.
+    owner: String,
+    /// Who holds the name now: `None` when no one does, an empty name for a claim whose file does not read yet.
+    holder: Option<String>,
+  },
+  /// A claim was made, renewed or released for an empty owner. An owner is a name unique to one worker; the empty
+  /// one is how a tier reads a claim file whose owner is not written yet, so no claimer may use it.
+  #[error("the claim on {name:?} names no owner: an owner is a name unique to one worker, never empty")]
+  EmptyClaimOwner {
+    /// The name the claim was to be on.
+    name: String,
+  },
+  /// A push was asked for a key the store holds no verified local copy of (a corrupt one has been quarantined).
+  /// Nothing went to the tier, and trying again changes nothing until the key is produced or fetched.
+  #[error("no verified local copy of {key} to push")]
+  NothingToPush {
+    /// The key that was to be pushed.
+    key: Key,
+  },
+}
+
+/// Who a lost claim's name belongs to now, for the message of [`StoreError::ClaimLost`].
+fn holder_name(holder: Option<&str>) -> &str {
+  match holder {
+    None => "no one",
+    Some("") => "an owner not yet written",
+    Some(owner) => owner,
+  }
 }
 
 // `map_err` builds its argument on every call, also when nothing failed, and these two sit on every read and write
@@ -209,84 +243,4 @@ pub(crate) fn json<P: AsRef<Path>>(path: P) -> impl FnOnce(serde_json::Error) ->
 }
 
 #[cfg(test)]
-mod tests {
-  use std::error::Error as _;
-
-  use super::*;
-
-  #[test]
-  fn io_and_json_errors_name_their_path_and_keep_their_source() {
-    let error = io("/some/file")(std::io::Error::new(std::io::ErrorKind::NotFound, "gone"));
-    assert_eq!(error.to_string(), "I/O error at /some/file: gone");
-    assert!(error.source().is_some_and(|source| source.to_string() == "gone"));
-
-    let parse = serde_json::from_str::<u32>("x").map(|_| ()).map_err(json("/m.json"));
-    let Err(error) = parse else { panic!("x is not JSON") };
-
-    assert!(error.to_string().starts_with("JSON error at /m.json: "), "{error}");
-    assert!(error.source().is_some());
-  }
-
-  /// A path that counts how often it is looked at.
-  struct Watched<'a>(&'a std::cell::Cell<usize>);
-
-  impl AsRef<Path> for Watched<'_> {
-    fn as_ref(&self) -> &Path {
-      self.0.set(self.0.get() + 1);
-
-      Path::new("/watched")
-    }
-  }
-
-  #[test]
-  fn the_path_is_not_touched_until_there_is_an_error_to_carry_it() {
-    let looks = std::cell::Cell::new(0);
-
-    let fine: Result<u8, StoreError> = Ok::<u8, std::io::Error>(1).map_err(io(Watched(&looks)));
-    assert!(fine.is_ok());
-
-    let parsed: Result<u8, StoreError> = serde_json::from_str::<u8>("1").map_err(json(Watched(&looks)));
-    assert!(parsed.is_ok());
-
-    assert_eq!(looks.get(), 0, "success costs no path");
-
-    let failed: Result<u8, StoreError> = Err(std::io::Error::other("no")).map_err(io(Watched(&looks)));
-
-    assert!(matches!(failed, Err(StoreError::Io { path, .. }) if path == Path::new("/watched")));
-    assert_eq!(looks.get(), 1, "an error copies it once");
-  }
-
-  #[test]
-  fn a_store_error_crosses_threads_and_boxes_into_a_producer_error() {
-    fn send_sync<T: Send + Sync + 'static>() {}
-    send_sync::<StoreError>();
-
-    let boxed: BoxError = StoreError::Cancelled.into();
-    assert_eq!(boxed.to_string(), "cancelled");
-    assert!(boxed.downcast::<StoreError>().is_ok());
-  }
-
-  #[test]
-  fn another_manifest_format_is_named_beside_the_one_this_build_reads() {
-    let key = Key::from_bytes([0xab; 32]);
-    let error = StoreError::ManifestFormat { key, found: 2 };
-
-    assert_eq!(
-      error.to_string(),
-      format!("artifact {key} has a manifest in format 2, and this build reads format {FORMAT}")
-    );
-
-    assert!(error.to_string().ends_with("reads format 1"), "{error}");
-  }
-
-  #[test]
-  fn a_message_wrapped_in_the_source_reads_as_one_sentence() {
-    assert_eq!(
-      StoreError::NoDefaultRoot.to_string(),
-      concat!(
-        "no store root given: run inside a thought-embeddings workspace (its res/store is the default), ",
-        "name a root, or set THE_STORE"
-      )
-    );
-  }
-}
+mod tests;

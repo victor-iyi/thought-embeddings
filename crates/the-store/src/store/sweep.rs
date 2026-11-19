@@ -223,7 +223,7 @@ fn remove_entry(path: &Path) -> Result<bool, StoreError> {
 /// The key a staging or quarantine entry is named after: the first 64 characters of its name, when they are one.
 ///
 /// `name` is the entry's file name: one made by [`unique_name`](super::unique_name), or anything else found there.
-fn entry_key(name: &str) -> Option<Key> {
+pub(super) fn entry_key(name: &str) -> Option<Key> {
   name.get(..64).and_then(|hex| hex.parse().ok())
 }
 

@@ -17,7 +17,7 @@ use std::path::Path;
 
 pub use dtype::{Bool, Dtype, NpyDtype};
 pub use reader::{Npy, NpyTable};
-pub use writer::NpyWriter;
+pub use writer::{NpyWriter, npy_bytes};
 
 use crate::error::StoreError;
 

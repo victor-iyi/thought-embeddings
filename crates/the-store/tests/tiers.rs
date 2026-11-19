@@ -1,66 +1,21 @@
-//! The remote tier under concurrency: one fetch per key per machine, uploads off the key lock, roots that must exist.
+//! The remote tier: one fetch per key per machine, uploads off the key lock, roots that must exist, what a directory
+//! tier fetches and publishes, and a second machine fetching rather than recomputing, never a torn or misplaced copy.
 
 mod common;
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 
-use common::{TestResult, lock_path, named, object_dir};
-use the_store::{BoxError, Determinism, DirTier, Key, Manifest, Outcome, Store, StoreError, Tier};
+use common::{TestResult, Watched, lock_path, named, object_dir, recipe, write};
+use serde_json::json;
+use the_store::{BoxError, Determinism, DirTier, Manifest, Outcome, Store, StoreError, Tier, Verification};
 
 /// A producer that writes one binary file of 4096 bytes, `a.bin`: big enough to tell a copy from a marker.
 fn write_one(dir: &Path) -> Result<(), BoxError> {
   fs::write(dir.join("a.bin"), [7_u8; 4096])?;
   Ok(())
-}
-
-/// A [`DirTier`] that counts fetches and can hold an upload until it is released.
-struct Watched {
-  inner: DirTier,
-  fetches: Arc<AtomicUsize>,
-  hold_publish: Option<Mutex<mpsc::Receiver<()>>>,
-  publishing: Option<Mutex<mpsc::Sender<()>>>,
-}
-
-impl Watched {
-  fn new(inner: DirTier) -> Self {
-    Self {
-      inner,
-      fetches: Arc::new(AtomicUsize::new(0)),
-      hold_publish: None,
-      publishing: None,
-    }
-  }
-}
-
-impl Tier for Watched {
-  fn describe(&self) -> String {
-    self.inner.describe()
-  }
-
-  fn has(&self, key: &Key) -> Result<bool, StoreError> {
-    self.inner.has(key)
-  }
-
-  fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError> {
-    self.inner.manifest(key)
-  }
-
-  fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError> {
-    self.fetches.fetch_add(1, Ordering::SeqCst);
-    self.inner.fetch(key, dest)
-  }
-
-  fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
-    if let (Some(started), Some(hold)) = (&self.publishing, &self.hold_publish) {
-      let _ = started.lock().map(|sender| sender.send(()));
-      let _ = hold.lock().map(|receiver| receiver.recv());
-    }
-
-    self.inner.publish(manifest, dir)
-  }
 }
 
 #[test]
@@ -202,7 +157,9 @@ fn a_tier_copy_in_a_later_format_counts_as_complete_and_is_never_replaced() -> T
     b"kept",
     "the newer build's copy is left alone"
   );
+
   assert_eq!(Manifest::read(&held)?.format, 2);
+
   assert_eq!(
     fs::read_dir(remote.path().join("tmp"))?.count(),
     0,
@@ -353,6 +310,173 @@ fn a_fetch_of_a_remote_manifest_for_another_key_copies_nothing() -> TestResult {
     0,
     "copied before the manifest was checked"
   );
+
+  Ok(())
+}
+
+#[test]
+fn a_second_machine_fetches_instead_of_recomputing() -> TestResult {
+  let remote = tempfile::tempdir()?;
+  let first = tempfile::tempdir()?;
+  let second = tempfile::tempdir()?;
+  let r = recipe("shared", &json!({ "subject": "ZAB" }))?;
+
+  let a = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
+  a.get_or_create(&r, Determinism::Exact, write("from machine one"))?;
+
+  let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
+
+  let (artifact, outcome) = b.get_or_create(&r, Determinism::Exact, |_| -> Result<(), the_store::BoxError> {
+    panic!("must fetch")
+  })?;
+
+  assert_eq!(outcome, Outcome::Fetched);
+  assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "from machine one");
+
+  assert_eq!(
+    b.verify(&r.key(), false)?,
+    Verification::Stamped,
+    "a fetched copy is stamped once"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_torn_remote_copy_is_a_miss_not_a_result() -> TestResult {
+  let remote = tempfile::tempdir()?;
+  let first = tempfile::tempdir()?;
+  let second = tempfile::tempdir()?;
+  let r = recipe("torn", &json!({}))?;
+
+  let a = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
+  a.get_or_create(&r, Determinism::Exact, write("good"))?;
+
+  fs::write(object_dir(remote.path(), &r.key()).join("a.txt"), "bad")?;
+
+  let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
+  let (artifact, outcome) = b.get_or_create(&r, Determinism::Exact, write("good"))?;
+
+  assert_eq!(outcome, Outcome::Created);
+  assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "good");
+
+  Ok(())
+}
+
+#[test]
+fn push_uploads_only_what_the_remote_lacks() -> TestResult {
+  let remote = tempfile::tempdir()?;
+  let root = tempfile::tempdir()?;
+  let local = Store::open(root.path())?;
+
+  local.get_or_create(
+    &recipe("offline", &json!({}))?,
+    Determinism::Exact,
+    write("made offline"),
+  )?;
+
+  let connected = Store::open(root.path())?.with_remote(DirTier::open(remote.path())?);
+  assert_eq!(connected.push()?, 1);
+  assert_eq!(connected.push()?, 0);
+
+  Ok(())
+}
+
+#[test]
+fn a_remote_manifest_for_another_key_is_never_served() -> TestResult {
+  let remote = tempfile::tempdir()?;
+  let first = tempfile::tempdir()?;
+  let a = Store::open(first.path())?.with_remote(DirTier::open(remote.path())?);
+  let (one, _) = a.get_or_create(&recipe("one", &json!({}))?, Determinism::Exact, write("one"))?;
+  let two = recipe("two", &json!({}))?;
+
+  // Put artifact one's directory where artifact two belongs on the remote.
+  let (from, to) = (
+    object_dir(remote.path(), &one.key()),
+    object_dir(remote.path(), &two.key()),
+  );
+
+  fs::create_dir_all(to.parent().ok_or("no parent")?)?;
+  fs::rename(from, to)?;
+
+  let second = tempfile::tempdir()?;
+  let b = Store::open(second.path())?.with_remote(DirTier::open(remote.path())?);
+  let (artifact, outcome) = b.get_or_create(&two, Determinism::Exact, write("two"))?;
+
+  assert_eq!(outcome, Outcome::Created, "the misplaced copy is a miss, not a fetch");
+  assert_eq!(fs::read_to_string(artifact.path("a.txt")?)?, "two");
+
+  Ok(())
+}
+
+#[test]
+fn a_tier_copy_that_fails_verification_is_replaced_by_the_copy_produced_next() -> TestResult {
+  let (drive, first, second, third) = (
+    tempfile::tempdir()?,
+    tempfile::tempdir()?,
+    tempfile::tempdir()?,
+    tempfile::tempdir()?,
+  );
+
+  let machine =
+    |root: &Path| -> Result<Store, StoreError> { Ok(Store::open(root)?.with_remote(DirTier::open(drive.path())?)) };
+
+  let recipe = named("tiers.replaced")?;
+  let (made, _) = machine(first.path())?.get_or_create(&recipe, Determinism::Exact, write("one"))?;
+
+  // The tier's copy loses its bytes, its manifest intact: every fetch of it now fails verification.
+  let damaged = object_dir(drive.path(), &made.key()).join("a.txt");
+  fs::write(&damaged, "two")?;
+
+  let (_, outcome) = machine(second.path())?.get_or_create(&recipe, Determinism::Exact, write("one"))?;
+  assert_eq!(outcome, Outcome::Created, "the damaged copy is a miss");
+
+  assert_eq!(
+    fs::read_to_string(&damaged)?,
+    "one",
+    "and the copy produced next took its place"
+  );
+
+  assert_eq!(
+    fs::read_dir(drive.path().join("tmp"))?.count(),
+    0,
+    "the replaced copy left nothing behind"
+  );
+
+  // A third machine fetches the sound copy rather than produce the key once more.
+  let (_, outcome) =
+    machine(third.path())?.get_or_create(&recipe, Determinism::Exact, |_| Err("must not run".into()))?;
+
+  assert_eq!(outcome, Outcome::Fetched);
+
+  Ok(())
+}
+
+#[test]
+fn a_failed_upload_leaves_nothing_in_the_tiers_staging() -> TestResult {
+  let (elsewhere, local, drive, empty) = (
+    tempfile::tempdir()?,
+    tempfile::tempdir()?,
+    tempfile::tempdir()?,
+    tempfile::tempdir()?,
+  );
+
+  let (_, artifact) = published(elsewhere.path(), local.path())?;
+  let tier = DirTier::open(drive.path())?;
+
+  // The manifest names a file the directory does not hold: the copy fails part-way, for a publish and a replace.
+  assert!(matches!(
+    tier.publish(&artifact.manifest, empty.path()),
+    Err(StoreError::Io { .. })
+  ));
+
+  assert!(matches!(
+    tier.replace(&artifact.manifest, empty.path()),
+    Err(StoreError::Io { .. })
+  ));
+
+  assert_eq!(fs::read_dir(drive.path().join("tmp"))?.count(), 0);
+  assert!(!tier.has(&artifact.key())?, "nothing was published");
 
   Ok(())
 }

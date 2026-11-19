@@ -1,11 +1,13 @@
 //! Listings of what the store holds: its keys, its manifests, and the counts behind `the store status`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use serde::Serialize;
 
+use super::aside::is_set_aside;
 use super::sweep::is_older;
 use super::verify::unreadable;
 use super::{GcOptions, Store};
@@ -36,6 +38,10 @@ pub struct StoreStatus {
   pub stale_staging: usize,
   /// Quarantined (corrupt) artifacts.
   pub quarantined: usize,
+  /// Local copies moved to `quarantine/` by [`Store::set_aside`]: not corrupt, but no longer the key's copy.
+  pub set_aside: usize,
+  /// The bytes each local area ([`Store::local`]) holds, by area name.
+  pub local: BTreeMap<String, u64>,
   /// The remote tier, if any.
   pub remote: Option<String>,
 }
@@ -165,6 +171,7 @@ impl Store {
     keep: impl Fn(Manifest) -> T + Sync,
   ) -> Result<(Vec<T>, Vec<Key>), StoreError> {
     let keys = self.keys()?;
+    tracing::trace!(target: crate::READS, root = %self.root.display(), manifests = keys.len(), "reading every manifest");
 
     let read: Vec<Result<T, StoreError>> = keys
       .par_iter()
@@ -247,7 +254,8 @@ impl Store {
   ///
   /// let status = store.status()?;
   /// assert_eq!((status.artifacts, status.bytes, status.pins), (1, 10, 1));
-  /// assert_eq!((status.unreadable, status.stale_staging, status.quarantined), (0, 0, 0));
+  /// assert_eq!((status.unreadable, status.stale_staging, status.quarantined, status.set_aside), (0, 0, 0, 0));
+  /// assert!(status.local.is_empty(), "no local area is used");
   /// assert_eq!(status.remote, None, "no tier is attached");
   /// # Ok(())
   /// # }
@@ -255,9 +263,9 @@ impl Store {
   pub fn status(&self) -> Result<StoreStatus, StoreError> {
     // Only each artifact's size is kept: a sum needs no manifest once it is read.
     let (sizes, unreadable) = self.read_manifests(|manifest| manifest.total_bytes())?;
-    let quarantine = self.root.join("quarantine");
     let staging_age = GcOptions::default().staging_older_than;
     let old = |path: &Path, _named: bool| is_older(path, staging_age);
+    let (quarantined, set_aside) = self.quarantined()?;
 
     Ok(StoreStatus {
       root: self.root.clone(),
@@ -266,9 +274,56 @@ impl Store {
       bytes: sizes.iter().sum(),
       pins: self.pins()?.len(),
       stale_staging: self.sweep_entries("tmp", old, false, &Cancel::new())?.stale,
-      quarantined: fs::read_dir(&quarantine).map_err(io(&quarantine))?.count(),
+      quarantined,
+      set_aside,
+      local: self.local_sizes()?,
       remote: self.remote.as_ref().map(|tier| tier.describe()),
     })
+  }
+}
+
+impl Store {
+  /// The entries of `quarantine/`: how many are corrupt artifacts moved there by a failed verification, and how many
+  /// are local copies [`Store::set_aside`] moved there, in that order.
+  ///
+  /// What [`Store::status`] reports as `quarantined` and `set_aside`, without reading a manifest.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if `quarantine/` cannot be listed.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{Determinism, Producer, Recipe, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let recipe = Recipe::new("demo.mine", Producer::built_in("doc-example", "1"));
+  /// let (artifact, _) =
+  ///   store.get_or_create(&recipe, Determinism::Recipe, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
+  /// assert_eq!(store.quarantined()?, (0, 0));
+  ///
+  /// store.set_aside(&artifact.key(), &artifact.manifest.output)?;
+  /// assert_eq!(store.quarantined()?, (0, 1), "set aside, not corrupt");
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn quarantined(&self) -> Result<(usize, usize), StoreError> {
+    let quarantine = self.root.join("quarantine");
+    let mut listed = 0;
+    let mut set_aside = 0;
+
+    for entry in fs::read_dir(&quarantine).map_err(io(&quarantine))? {
+      listed += 1;
+
+      if is_set_aside(&entry.map_err(io(&quarantine))?.file_name().to_string_lossy()) {
+        set_aside += 1;
+      }
+    }
+
+    Ok((listed - set_aside, set_aside))
   }
 }
 

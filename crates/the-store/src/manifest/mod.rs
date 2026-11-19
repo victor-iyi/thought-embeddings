@@ -224,7 +224,7 @@ impl Manifest {
   /// # Errors
   ///
   /// [`StoreError::Io`] if the file cannot be read.
-  fn read_bytes(dir: &Path) -> Result<(PathBuf, Vec<u8>), StoreError> {
+  pub(crate) fn read_bytes(dir: &Path) -> Result<(PathBuf, Vec<u8>), StoreError> {
     let path = dir.join(MANIFEST);
     let text = fs::read(&path).map_err(io(&path))?;
 
@@ -288,23 +288,32 @@ impl Manifest {
   pub(crate) fn read_hashed_for(dir: &Path, key: &Key) -> Result<(Self, Key), StoreError> {
     let (path, text) = Self::read_bytes(dir)?;
 
-    let manifest: Self = match serde_json::from_slice(&text) {
+    Self::parse_hashed_for(&path, &text, key)
+  }
+
+  /// [`Manifest::read_hashed_for`] of `text`, the bytes read from the manifest at `path` (named in errors).
+  ///
+  /// # Errors
+  ///
+  /// As [`Manifest::read_for`], except that nothing is read.
+  pub(crate) fn parse_hashed_for(path: &Path, text: &[u8], key: &Key) -> Result<(Self, Key), StoreError> {
+    let manifest: Self = match serde_json::from_slice(text) {
       Ok(manifest) => manifest,
       // A later format may not have this build's fields at all: say which format it is, rather than "unparseable".
       Err(error) => {
-        return Err(match serde_json::from_slice::<FormatOnly>(&text) {
+        return Err(match serde_json::from_slice::<FormatOnly>(text) {
           Ok(FormatOnly { format }) if format != FORMAT => StoreError::ManifestFormat {
             key: *key,
             found: format,
           },
-          _ => json(&path)(error),
+          _ => json(path)(error),
         });
       }
     };
 
     manifest.validate(key)?;
 
-    Ok((manifest, blake3::hash(&text).into()))
+    Ok((manifest, blake3::hash(text).into()))
   }
 
   // A remote tier keeps the acceptance rule it was built with until the tier itself is reworked: a copy there is
@@ -403,7 +412,7 @@ impl Manifest {
     self.check_identity(key)?;
 
     // Strictly rising, so a path listed twice fails too.
-    let sorted = self.files.windows(2).all(|pair| pair[0].path < pair[1].path);
+    let sorted = self.files.is_sorted_by(|a, b| a.path < b.path);
 
     if !sorted || output_hash(&self.files) != self.output {
       return Err(corrupt(key));

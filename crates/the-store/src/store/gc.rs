@@ -10,10 +10,11 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use super::sweep::is_older;
-use super::{Store, now_unix_ms};
+use super::{Store, now_unix_ms, unique_name};
 use crate::cancel::Cancel;
 use crate::error::{StoreError, io};
 use crate::key::Key;
+use crate::manifest::Manifest;
 
 /// Options for garbage collection, for [`Store::gc`].
 ///
@@ -91,6 +92,18 @@ struct Summary {
   created_unix_ms: u64,
 }
 
+impl Summary {
+  /// What garbage collection keeps of `manifest`.
+  fn of(manifest: &Manifest) -> Self {
+    Self {
+      key: manifest.key,
+      bytes: manifest.total_bytes(),
+      created_unix_ms: manifest.created_unix_ms,
+      inputs: manifest.recipe.inputs.clone(),
+    }
+  }
+}
+
 /// What became of one unreachable artifact when garbage collection was applied.
 enum Collected {
   /// Its directory and stamp are gone.
@@ -113,6 +126,9 @@ impl Store {
   /// [`StoreError::GcRefused`] if any manifest or pin is unreadable (a manifest in another format included), since
   /// reachability cannot then be known, and [`StoreError::Io`] if the store cannot be listed or an entry cannot be
   /// removed. A forced [`Store::verify`] quarantines the unreadable artifacts.
+  ///
+  /// A collection that removes (`options.apply`) and [`Store::pin`] exclude each other: a pin waits for the
+  /// collection to end, or the collection waits for the pin and then reads it.
   ///
   /// # Examples
   ///
@@ -176,60 +192,12 @@ impl Store {
   pub fn gc_cancellable(&self, options: GcOptions, cancel: &Cancel) -> Result<GcReport, StoreError> {
     cancel.check()?;
 
-    // An unreadable manifest hides the inputs it would keep alive, so nothing can be called unreachable past one.
-    let (mut artifacts, unreadable) = self.read_manifests(|manifest| Summary {
-      key: manifest.key,
-      bytes: manifest.total_bytes(),
-      created_unix_ms: manifest.created_unix_ms,
-      inputs: manifest.recipe.inputs,
-    })?;
+    // Held from before the pins are read until the last removal: a pin written meanwhile would name an artifact this
+    // collection already judged unreachable. A report removes nothing, so it leaves pins free.
+    let _exclusive = if options.apply { Some(self.gc_lock(true)?) } else { None };
 
-    if !unreadable.is_empty() {
-      let keys: Vec<String> = unreadable.iter().map(Key::to_hex).collect();
-
-      return Err(StoreError::GcRefused(format!(
-        "unreadable manifest for {}",
-        keys.join(", ")
-      )));
-    }
-
-    // Oldest first, and in key order within one millisecond: the order the report lists artifacts in.
-    artifacts.sort_by_key(|artifact| artifact.created_unix_ms);
-
-    let by_key: HashMap<Key, &[Key]> = artifacts
-      .iter()
-      .map(|artifact| (artifact.key, artifact.inputs.as_slice()))
-      .collect();
-
-    let mut reachable = HashSet::new();
-    let mut stack: Vec<Key> = self.read_pins(true)?.into_iter().map(|(_, key)| key).collect();
-
-    while let Some(key) = stack.pop() {
-      if reachable.insert(key)
-        && let Some(inputs) = by_key.get(&key)
-      {
-        stack.extend(inputs.iter().copied());
-      }
-    }
-
-    let mut report = GcReport {
-      applied: options.apply,
-      ..GcReport::default()
-    };
-
-    let now = now_unix_ms();
-    let min_age_ms = u64::try_from(options.min_age.as_millis()).unwrap_or(u64::MAX);
-    let mut unreachable = Vec::new();
-
-    for artifact in &artifacts {
-      if reachable.contains(&artifact.key) {
-        report.kept += 1;
-      } else if now.saturating_sub(artifact.created_unix_ms) < min_age_ms {
-        report.spared += 1;
-      } else {
-        unreachable.push((artifact.key, artifact.bytes));
-      }
-    }
+    let (artifacts, unreadable) = self.read_manifests(|manifest| Summary::of(&manifest))?;
+    let (mut report, unreachable) = self.judge(artifacts, &unreadable, options)?;
 
     if options.apply {
       let collected: Vec<Result<Collected, StoreError>> = unreachable
@@ -258,35 +226,184 @@ impl Store {
       report.unreachable = unreachable.into_iter().map(|(key, _)| key).collect();
     }
 
-    // After the artifacts, not beside them: a quarantined copy is named after its artifact's key, and a sweep that
-    // met that key locked by the removal above would spare the copy.
+    self.sweep_leftovers(&mut report, options, cancel)?;
+
+    Ok(report)
+  }
+
+  // Only a report is safe from manifests read earlier: an artifact published since, with a pin that reaches inputs
+  // this list calls unreachable, would lose them to a removal, so nothing is removed here whatever `apply` says.
+  /// What [`Store::gc`] would find, from the manifests a [`Store::scan`] already returned: no manifest is read again,
+  /// and nothing is removed.
+  ///
+  /// `manifests` and `unreadable` are the scan's two lists. `options.apply` is ignored, and the report says
+  /// `applied: false`; its ages are used as [`Store::gc`] uses them. Pins, staging, quarantine and the source records
+  /// are read now.
+  ///
+  /// # Errors
+  ///
+  /// As [`Store::gc`]: [`StoreError::GcRefused`] if `unreadable` is not empty or a pin is unreadable, and
+  /// [`StoreError::Io`] if the store cannot be listed.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::time::Duration;
+  ///
+  /// use the_store::{Determinism, GcOptions, Producer, Recipe, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let recipe = Recipe::new("demo.unpinned", Producer::built_in("doc-example", "1"));
+  /// store.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
+  ///
+  /// let (manifests, unreadable) = store.scan()?;
+  /// let options = GcOptions { apply: true, min_age: Duration::ZERO, ..GcOptions::default() };
+  /// let report = store.gc_report(&manifests, &unreadable, options)?;
+  ///
+  /// assert_eq!(report.unreachable, [recipe.key()]);
+  /// assert!(!report.applied && store.contains(&recipe.key()), "a report only");
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn gc_report(
+    &self,
+    manifests: &[Manifest],
+    unreadable: &[Key],
+    options: GcOptions,
+  ) -> Result<GcReport, StoreError> {
+    let options = GcOptions {
+      apply: false,
+      ..options
+    };
+    let artifacts = manifests.iter().map(Summary::of).collect();
+    let (mut report, unreachable) = self.judge(artifacts, unreadable, options)?;
+
+    report.unreachable_bytes = unreachable.iter().map(|(_, bytes)| bytes).sum();
+    report.unreachable = unreachable.into_iter().map(|(key, _)| key).collect();
+    self.sweep_leftovers(&mut report, options, &Cancel::new())?;
+
+    Ok(report)
+  }
+
+  /// Sorts the artifacts into kept, spared and unreachable: the report with `kept` and `spared` counted, and the
+  /// unreachable artifacts with their bytes, oldest first.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::GcRefused`] if `unreadable` is not empty or a pin is unreadable, [`StoreError::Io`] if the pins
+  /// cannot be listed.
+  fn judge(
+    &self,
+    mut artifacts: Vec<Summary>,
+    unreadable: &[Key],
+    options: GcOptions,
+  ) -> Result<(GcReport, Vec<(Key, u64)>), StoreError> {
+    // An unreadable manifest hides the inputs it would keep alive, so nothing can be called unreachable past one.
+    if !unreadable.is_empty() {
+      let keys: Vec<String> = unreadable.iter().map(Key::to_hex).collect();
+
+      return Err(StoreError::GcRefused(format!(
+        "unreadable manifest for {}",
+        keys.join(", ")
+      )));
+    }
+
+    // Oldest first, and in key order within one millisecond: the order the report lists artifacts in.
+    artifacts.sort_by_key(|artifact| artifact.created_unix_ms);
+
+    let by_key: HashMap<Key, &[Key]> = artifacts
+      .iter()
+      .map(|artifact| (artifact.key, artifact.inputs.as_slice()))
+      .collect();
+
+    let mut reachable = HashSet::new();
+    let mut stack: Vec<Key> = self.read_pins(true, "")?.into_iter().map(|(_, key)| key).collect();
+
+    while let Some(key) = stack.pop() {
+      if reachable.insert(key)
+        && let Some(inputs) = by_key.get(&key)
+      {
+        stack.extend(inputs.iter().copied());
+      }
+    }
+
+    let mut report = GcReport {
+      applied: options.apply,
+      ..GcReport::default()
+    };
+
+    let now = now_unix_ms();
+    let min_age_ms = u64::try_from(options.min_age.as_millis()).unwrap_or(u64::MAX);
+    let mut unreachable = Vec::new();
+
+    for artifact in &artifacts {
+      if reachable.contains(&artifact.key) {
+        report.kept += 1;
+      } else if now.saturating_sub(artifact.created_unix_ms) < min_age_ms {
+        report.spared += 1;
+      } else {
+        unreachable.push((artifact.key, artifact.bytes));
+      }
+    }
+
+    Ok((report, unreachable))
+  }
+
+  // After the artifacts, not beside them: a quarantined copy is named after its artifact's key, and a sweep that met
+  // that key locked by a removal would spare the copy.
+  /// Counts (and, when `options.apply` is set, removes) stale staging, old quarantine entries and the source records
+  /// that can never answer again, into `report`.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if an entry cannot be listed or removed, [`StoreError::Cancelled`] if `cancel` is set.
+  fn sweep_leftovers(&self, report: &mut GcReport, options: GcOptions, cancel: &Cancel) -> Result<(), StoreError> {
     let old = |path: &Path, _named: bool| is_older(path, options.staging_older_than);
     report.stale_staging = self.sweep_entries("tmp", old, options.apply, cancel)?.stale;
     report.old_quarantine = self.sweep_entries("quarantine", old, options.apply, cancel)?.stale;
     report.gone_sources = self.prune_sources(options.apply, options.staging_older_than, cancel)?;
 
-    Ok(report)
+    Ok(())
   }
 
-  /// Removes one unreachable artifact and its stamp, unless `cancel` is set or its key is locked.
+  // The directory leaves the objects by one rename, which unpublishes it whole: a crash during the removal that
+  // follows leaves a key-named entry in `tmp/`, which a sweep removes, never a manifest over half its files. The lock
+  // file goes last, while it is still held, after which the next locker of the key makes a new one.
+  /// Removes one unreachable artifact, its stamp and its lock file, unless `cancel` is set or its key is locked.
   ///
   /// # Errors
   ///
-  /// [`StoreError::Io`] if the key's lock file cannot be opened or the artifact's directory cannot be removed.
+  /// [`StoreError::Io`] if the key's lock file cannot be opened or removed, or the artifact's directory cannot be
+  /// moved out of the objects or removed.
   fn collect(&self, key: &Key, cancel: &Cancel) -> Result<Collected, StoreError> {
     if cancel.is_cancelled() {
       return Ok(Collected::Cancelled);
     }
 
     // Holding the key's lock keeps a producer from re-creating this key while it is being removed.
-    let Some(_lock) = self.try_lock(key)? else {
+    let Some(lock) = self.try_lock(key)? else {
       return Ok(Collected::Locked);
     };
 
     let dir = self.object_dir(key);
-    fs::remove_dir_all(&dir).map_err(io(&dir))?;
+    let doomed = self.root.join("tmp").join(unique_name(key));
+
+    match fs::rename(&dir, &doomed) {
+      Ok(()) => {}
+      // Quarantined by a reader since it was listed: nothing is published to remove.
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+      Err(source) => return Err(StoreError::Io { path: dir, source }),
+    }
 
     let _ = fs::remove_file(self.stamp_path(key));
+
+    if doomed.exists() {
+      fs::remove_dir_all(&doomed).map_err(io(&doomed))?;
+    }
+
+    self.unlink_lock(key, lock)?;
 
     Ok(Collected::Removed)
   }

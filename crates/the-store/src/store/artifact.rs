@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::error::StoreError;
 use crate::key::Key;
 use crate::manifest::{Manifest, safe_path};
+use crate::mmap::Mapped;
 use crate::npy::Npy;
 
 /// How an artifact was obtained. Serialised in `snake_case` (`"hit"`, `"fetched"`, ...).
@@ -113,5 +114,37 @@ impl Artifact {
   /// As [`Artifact::path`] and [`Npy::open`].
   pub fn npy(&self, relative: &str) -> Result<Npy, StoreError> {
     Npy::open(self.path(relative)?)
+  }
+
+  // A store file is written once in staging, renamed into place and never opened for writing again, which is what
+  // makes a map of it sound; that is why only an artifact's own files can be mapped through this.
+  /// A read-only map of one of the artifact's files, for zero-copy reads of large files (weights, say).
+  ///
+  /// `relative` is checked as [`Artifact::path`] checks it. The map stays valid after the artifact is quarantined or
+  /// collected, since both rename or unlink and never rewrite.
+  ///
+  /// # Errors
+  ///
+  /// As [`Artifact::path`], and [`StoreError::Io`] if the file cannot be opened or mapped.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{Determinism, Producer, Recipe, Store, StoreError};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let recipe = Recipe::new("demo.blob", Producer::built_in("doc-example", "1"));
+  /// let (artifact, _) =
+  ///   store.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("b.bin"), b"bytes")?))?;
+  ///
+  /// assert_eq!(&*artifact.map("b.bin")?, b"bytes");
+  /// assert!(matches!(artifact.map("../b.bin"), Err(StoreError::InvalidPath(_))));
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn map(&self, relative: &str) -> Result<Mapped, StoreError> {
+    Mapped::open(&self.path(relative)?)
   }
 }

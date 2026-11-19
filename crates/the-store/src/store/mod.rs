@@ -1,12 +1,16 @@
 //! The local store: content-addressed artifacts on disk, verified on read, produced at most once.
 //!
 //! [`Store`] is the entry point: [`Store::get_or_create`] (and its prehashed and keyed-after variants) for producers,
-//! [`Store::get`] and [`Store::verify`] for readers, and pins, [`Store::verify_many`], [`Store::gc`],
-//! [`Store::push`] and [`Store::sweep_staging`] for maintenance. An [`Artifact`] is what a read hands back.
+//! [`Store::get`], [`Store::verify`] and [`Store::verify_feeding`] for readers, and pins, [`Store::verify_many`], [`Store::gc`],
+//! [`Store::push`] and [`Store::sweep_staging`] for maintenance, [`Store::push_one`] and [`Store::set_aside`] for
+//! sharing with other machines, and [`Store::local`] for machine-local state. An [`Artifact`] is what a read hands back.
 
 mod artifact;
+mod aside;
+mod feed;
 mod gc;
 mod list;
+mod local;
 mod lock;
 mod pins;
 mod produce;
@@ -18,15 +22,18 @@ mod verify;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use artifact::{Artifact, Outcome};
 pub use gc::{GcOptions, GcReport};
 pub use list::StoreStatus;
-pub(crate) use staging::unique_name;
+pub(crate) use pins::is_pin_name;
+pub use staging::write_replacing;
+pub(crate) use staging::{unique_name, unique_suffix, write_aside};
+pub use transfer::Pushed;
 pub use verify::Verification;
 
 use crate::apart::apart;
+pub(crate) use crate::clock::now_unix_ms;
 use crate::durable::sync_staging;
 use crate::error::{StoreError, io};
 use crate::key::Key;
@@ -38,8 +45,9 @@ use crate::tier::Tier;
 ///
 /// Layout under the root: `objects/<shard>/<key>/` (files + `manifest.json`; the shard is the key's first two
 /// hexadecimal characters), `tmp/` (staging), `locks/`, `pins/`, `stamps/` (verification stamps), `quarantine/`
-/// (artifacts that failed verification) and `sources/` (local-only fingerprints of source files, see
-/// [`Store::fingerprint`]).
+/// (artifacts that failed verification, and local copies set aside by [`Store::set_aside`]), `sources/`
+/// (local-only fingerprints of source files, see [`Store::fingerprint`]) and, once one is asked for, `local/`
+/// (machine-local areas, see [`Store::local`]).
 ///
 /// Cheap to clone (a path and a shared tier); clones share the directory, the locks and the remote tier, and may be
 /// used from several threads and processes at once.
@@ -149,6 +157,38 @@ impl Store {
     self.remote.is_some()
   }
 
+  /// The remote tier attached with [`Store::with_remote`], shared with every clone; `None` without one.
+  ///
+  /// A caller that also talks to the tier directly (claims, say) takes it from here, so it is the very tier the
+  /// store fetches from and publishes to.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::sync::Arc;
+  ///
+  /// use the_store::{DirTier, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let work = tempfile::tempdir()?;
+  /// let store = Store::open(work.path().join("local"))?;
+  /// assert!(store.remote().is_none());
+  ///
+  /// std::fs::create_dir(work.path().join("remote"))?;
+  /// let store = store.with_remote(DirTier::open(work.path().join("remote"))?);
+  /// let tier = store.remote().ok_or("a tier")?;
+  ///
+  /// assert!(tier.describe().starts_with("dir:"));
+  /// assert!(store.clone().remote().is_some_and(|shared| Arc::ptr_eq(shared, tier)));
+  /// assert!(store.without_tier().remote().is_none());
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn remote(&self) -> Option<&Arc<dyn Tier>> {
+    self.remote.as_ref()
+  }
+
   /// The store's root directory.
   #[must_use]
   pub fn root(&self) -> &Path {
@@ -208,7 +248,7 @@ impl Store {
   /// # }
   /// ```
   pub fn get(&self, key: &Key) -> Result<Option<Artifact>, StoreError> {
-    if let Some(artifact) = self.local(key)? {
+    if let Some(artifact) = self.local_copy(key)? {
       return Ok(Some(artifact));
     }
 
@@ -223,7 +263,7 @@ impl Store {
     self.apart(|| {
       let _lock = self.lock(key)?;
 
-      Ok(self.lookup_held(key)?.map(|(artifact, _)| artifact))
+      Ok(self.lookup_held(key)?.found().map(|(artifact, _)| artifact))
     })
   }
 
@@ -284,7 +324,7 @@ impl Store {
   /// # Errors
   ///
   /// As [`Store::verify`], except that [`StoreError::Corrupt`] becomes `None`.
-  fn local(&self, key: &Key) -> Result<Option<Artifact>, StoreError> {
+  fn local_copy(&self, key: &Key) -> Result<Option<Artifact>, StoreError> {
     // The directory is worked out once and handed down: the check, the verification and the artifact all use it.
     let dir = self.object_dir(key);
 
@@ -306,32 +346,35 @@ impl Store {
   /// The local copy of `key`, else a verified copy from the remote tier. The caller holds the key's lock, which also
   /// keeps `sweep_staging` away from the fetch's staging.
   ///
-  /// A remote copy that cannot be fetched or fails verification is logged and treated as a miss.
+  /// A remote copy that cannot be fetched is logged and treated as a miss; one that fails verification is logged and
+  /// reported as [`Lookup::CorruptOnTier`], so the copy produced next replaces it.
   ///
   /// # Errors
   ///
   /// [`StoreError::Io`] if the store or the remote tier cannot be read, or a fetched copy cannot be synced or
   /// installed; [`StoreError::Json`] if the stamp cannot be serialised; and [`StoreError::Corrupt`] if a copy another
   /// store installed concurrently fails verification (it is then quarantined).
-  fn lookup_held(&self, key: &Key) -> Result<Option<(Artifact, Outcome)>, StoreError> {
-    if let Some(artifact) = self.local(key)? {
-      return Ok(Some((artifact, Outcome::Hit)));
+  fn lookup_held(&self, key: &Key) -> Result<Lookup, StoreError> {
+    if let Some(artifact) = self.local_copy(key)? {
+      return Ok(Lookup::Found(artifact, Outcome::Hit));
     }
 
-    let Some(remote) = &self.remote else { return Ok(None) };
+    let Some(remote) = &self.remote else {
+      return Ok(Lookup::Missing);
+    };
 
     if !remote.has(key)? {
-      return Ok(None);
+      return Ok(Lookup::Missing);
     }
 
     let staging = self.staging_dir(key)?;
 
     match remote.fetch(key, &staging) {
       Ok(true) => {}
-      Ok(false) => return Ok(None),
+      Ok(false) => return Ok(Lookup::Missing),
       Err(error) => {
         tracing::warn!(%key, %error, "remote copy could not be fetched; treating as a miss");
-        return Ok(None);
+        return Ok(Lookup::Missing);
       }
     }
 
@@ -342,7 +385,7 @@ impl Store {
       Ok(checked) => checked,
       Err(error) => {
         tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
-        return Ok(None);
+        return Ok(Lookup::CorruptOnTier);
       }
     };
 
@@ -356,21 +399,36 @@ impl Store {
       // These are the bytes just hashed in staging, renamed into place: stamp them rather than hash them again.
       self.write_stamp(key, manifest_hash, Self::file_stamps(&dir, &manifest)?)?;
 
-      return Ok(Some((Artifact { manifest, dir }, Outcome::Fetched)));
+      return Ok(Lookup::Found(Artifact { manifest, dir }, Outcome::Fetched));
     }
 
     // Another store sharing this root without sharing its locks installed a copy first; this one has not checked it.
     let (manifest, _) = self.verify_inner(key, &dir, false)?;
 
-    Ok(Some((Artifact { manifest, dir }, Outcome::Hit)))
+    Ok(Lookup::Found(Artifact { manifest, dir }, Outcome::Hit))
   }
 }
 
-/// Milliseconds since the Unix epoch now; 0 if the clock is before it, saturating far in the future.
-fn now_unix_ms() -> u64 {
-  let millis = SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map_or(0, |d| d.as_millis());
+/// What [`Store::lookup_held`] found for a key.
+#[expect(
+  clippy::large_enum_variant,
+  reason = "returned once per lookup and matched at once; a box would cost every hit an allocation"
+)]
+enum Lookup {
+  /// A verified copy, and how it was obtained.
+  Found(Artifact, Outcome),
+  /// Neither the local store nor the remote tier holds a copy that could be used.
+  Missing,
+  /// The remote tier's copy was fetched and failed verification: the copy produced next replaces it there.
+  CorruptOnTier,
+}
 
-  u64::try_from(millis).unwrap_or(u64::MAX)
+impl Lookup {
+  /// The copy found, if one was.
+  fn found(self) -> Option<(Artifact, Outcome)> {
+    match self {
+      Self::Found(artifact, outcome) => Some((artifact, outcome)),
+      Self::Missing | Self::CorruptOnTier => None,
+    }
+  }
 }

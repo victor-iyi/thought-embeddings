@@ -1,5 +1,5 @@
-//! Producer lifecycle around the store: prehashed entries, cancellation, staging sweeps, group hashes, and what a
-//! producer may not publish.
+//! Producer lifecycle around the store: prehashed entries, cancellation, staging sweeps, group hashes, OS metadata
+//! files, and what a producer may not publish.
 
 mod common;
 
@@ -292,88 +292,6 @@ fn os_metadata_files_neither_corrupt_an_artifact_nor_break_pins() -> TestResult 
   fs::remove_dir(store.root().join("pins/folder"))?;
 
   assert_eq!(store.gc(the_store::GcOptions::default())?.kept, 1);
-
-  Ok(())
-}
-
-#[test]
-fn a_pin_that_holds_no_key_stops_gc_rather_than_freeing_what_it_protected() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  let r = recipe("pinned", &json!({}))?;
-
-  store.get_or_create(&r, Determinism::Exact, writes("x"))?;
-  store.pin("keep", &r.key())?;
-
-  assert_eq!(
-    tmp_entries(&store)?,
-    0,
-    "a pin is renamed into place, leaving no temporary file"
-  );
-
-  assert_eq!(fs::read_to_string(store.root().join("pins/keep"))?, r.key().to_hex());
-
-  fs::write(store.root().join("pins/keep"), b"")?;
-
-  let options = the_store::GcOptions {
-    apply: true,
-    min_age: std::time::Duration::ZERO,
-    ..the_store::GcOptions::default()
-  };
-
-  assert!(matches!(store.gc(options), Err(StoreError::GcRefused(_))));
-
-  assert!(
-    store.contains(&r.key()),
-    "nothing is collected past a pin gc cannot read"
-  );
-
-  assert!(store.pins()?.is_empty(), "listing still skips it with a warning");
-
-  Ok(())
-}
-
-#[test]
-fn a_torn_manifest_is_reported_by_scan_and_stops_gc() -> TestResult {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  let mut made = Vec::new();
-
-  for n in 0..2 {
-    let (artifact, _) = store.get_or_create(&recipe("torn", &json!({ "n": n }))?, Determinism::Exact, |dir| {
-      fs::write(dir.join("a.txt"), format!("{n}"))?;
-      Ok::<_, BoxError>(())
-    })?;
-
-    made.push(artifact);
-  }
-
-  let manifest = made[0].dir.join("manifest.json");
-  let text = fs::read(&manifest)?;
-  fs::write(&manifest, &text[..50])?;
-
-  let (manifests, unreadable) = store.scan()?;
-
-  assert_eq!(manifests.iter().map(|m| m.key).collect::<Vec<_>>(), [made[1].key()]);
-  assert_eq!(unreadable, [made[0].key()]);
-
-  assert_eq!(store.status()?.artifacts, 1);
-  assert_eq!(store.status()?.unreadable, 1);
-  assert!(matches!(store.list(), Err(StoreError::Corrupt { .. })));
-
-  assert!(matches!(
-    store.gc(the_store::GcOptions::default()),
-    Err(StoreError::GcRefused(_))
-  ));
-
-  // A verification quarantines it; then the store reads whole again.
-  assert!(matches!(
-    store.verify(&made[0].key(), true),
-    Err(StoreError::Corrupt { .. })
-  ));
-
-  assert_eq!(store.status()?.unreadable, 0);
-  assert_eq!(store.gc(the_store::GcOptions::default())?.spared, 1);
 
   Ok(())
 }

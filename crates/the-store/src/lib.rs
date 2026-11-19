@@ -28,11 +28,16 @@
 //! | Get an artifact, producing it on a miss | [`Store::get_or_create`], [`Store::get_or_create_prehashed`] |
 //! | Produce when the key is only known afterwards | [`Store::create_keyed_after`] |
 //! | Write files that are hashed as they are written | [`NpyWriter`], [`BlobWriter`], [`FileWriter`], [`write_file`] |
-//! | Read an artifact back | [`Store::get`], [`Artifact::npy`], [`Npy::rows`], [`Blob`] |
+//! | Read an artifact back | [`Store::get`], [`Artifact::npy`], [`Artifact::map`], [`Npy::rows`], [`Blob`] |
 //! | Key on part of an artifact (early cutoff) | [`Manifest::group_hash`] |
 //! | Fingerprint a source file once | [`Store::fingerprint`], [`Store::open_source`], [`Store::source_state`] |
 //! | Stop a long producer cleanly | [`Cancel`] |
 //! | Keep, check and clean up | [`Store::pin`], [`Store::verify_many`], [`Store::gc`], [`Store::sweep_staging`] |
+//! | Share with other machines | [`Store::push_one`], [`Store::tier_manifest`], [`Store::set_aside`], [`Tier::claim`] |
+//! | Keep machine-local state beside the store | [`Store::local`], [`areas`] |
+//! | Replace a small file whole, as a reader sees it | [`write_replacing`] |
+//! | Read the wall clock | [`now_unix_ms`], [`now_unix_s`] |
+//! | Draw seeded numbers with no state to save | [`counter::draw`] |
 //!
 //! The crate's examples are short programs that assert what they print: `walkthrough` (the life cycle), `resume` (an
 //! interrupted build run again) and `early_cutoff` (keying on part of an artifact). Run one with
@@ -69,8 +74,11 @@
 #![deny(unsafe_code)]
 
 mod apart;
+pub mod areas;
 mod blob;
 mod cancel;
+mod clock;
+pub mod counter;
 mod durable;
 mod environment;
 mod error;
@@ -91,24 +99,34 @@ mod npy;
 mod producer;
 mod sources;
 mod store;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 mod tier;
 
 pub use apart::{apart, is_apart};
 pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
 pub use cancel::Cancel;
+pub use clock::{now_unix_ms, now_unix_s};
 pub use environment::{env_var, set_env_defaults};
 pub use error::{BoxError, StoreError};
 pub use file::{FileWriter, write_file};
 pub use key::{Key, Recipe};
 pub use location::{RES_DIR, STORE_ENV, WORKSPACE_MARKER, anchor, default_root, find_workspace, workspace_res};
 pub use manifest::{Determinism, FileEntry, Manifest};
-pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyTable, NpyWriter};
+pub use mmap::Mapped;
+pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyTable, NpyWriter, npy_bytes};
 pub use producer::{LOCK_HASH, Producer, closure};
 pub use sources::{SourceReader, SourceState};
-pub use store::{Artifact, GcOptions, GcReport, Outcome, Store, StoreStatus, Verification};
-pub use tier::{DirTier, Tier};
+pub use store::{Artifact, GcOptions, GcReport, Outcome, Pushed, Store, StoreStatus, Verification, write_replacing};
+pub use tier::{Claim, Claimed, DirTier, Tier};
+
+// One `trace` event per read rather than a counter: it costs a disabled check when nobody listens, and a test or an
+// operator (`RUST_LOG=the_store::reads=trace`) sees exactly which reads a command made, and of which files.
+/// The tracing target of read events: one `trace` event each time a stored file's bytes are hashed (field `path`),
+/// or every manifest of a store is read (field `root`).
+///
+/// The store emits them, and so do the crates that read a file to check it (the SHA-256 of a download).
+pub const READS: &str = "the_store::reads";
 
 /// Where a crate stands against the implementation plan.
 ///

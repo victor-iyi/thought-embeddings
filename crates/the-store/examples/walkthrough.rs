@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   println!(
     "3. after tampering: {}",
-    caught.err().map(|error| error.to_string()).unwrap_or_default()
+    caught.err().map_or_default(|error| error.to_string())
   );
 
   let (_, outcome) = store.get_or_create(&source, Determinism::Exact, write_notes)?;

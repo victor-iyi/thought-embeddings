@@ -3,25 +3,31 @@
 use std::fs;
 
 use super::Store;
-use super::staging::unique_suffix;
+use super::staging::{unique_suffix, write_aside};
 use crate::durable::sync_dir;
 use crate::error::{StoreError, io};
 use crate::key::Key;
 use crate::manifest;
 
+// The one rule for a name that becomes a file name in a folder of the store or of a tier. A pin may start with a
+// dot; a claim on a tier may not (its folder is a mounted one, where dot files are other tools'), and says so where
+// it adds that to this rule.
+/// Whether `name` is a pin name: not empty, and made of ASCII letters, digits, `-`, `_` and `.` only.
+pub(crate) fn is_pin_name(name: &str) -> bool {
+  !name.is_empty()
+    && name
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 impl Store {
-  /// Accepts a non-empty pin name of ASCII letters, digits, `-`, `_` and `.`.
+  /// Accepts a pin name ([`is_pin_name`]).
   ///
   /// # Errors
   ///
   /// [`StoreError::InvalidPinName`] for anything else.
   fn check_pin_name(name: &str) -> Result<(), StoreError> {
-    let ok = !name.is_empty()
-      && name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-
-    if ok {
+    if is_pin_name(name) {
       Ok(())
     } else {
       Err(StoreError::InvalidPinName(name.to_owned()))
@@ -33,12 +39,14 @@ impl Store {
   /// Pins an artifact so garbage collection keeps it and everything it was computed from.
   ///
   /// A name is made of ASCII letters, digits, `-`, `_` and `.`. Pinning an existing name moves it to `key`; pinning
-  /// it to the key it already holds rewrites nothing and only flushes the pins folder. The key is not checked against the store: a pin may name an
-  /// artifact that is still to be fetched.
+  /// it to the key it already holds rewrites nothing and only flushes the pins folder. The key is not checked against
+  /// the store: a pin may name an artifact that is still to be fetched. A pin waits while a garbage collection that
+  /// removes ([`GcOptions::apply`](super::GcOptions::apply)) runs.
   ///
   /// # Errors
   ///
-  /// [`StoreError::InvalidPinName`] if `name` is refused, and [`StoreError::Io`] if the pin cannot be written.
+  /// [`StoreError::InvalidPinName`] if `name` is refused, and [`StoreError::Io`] if the pin cannot be written or the
+  /// lock it shares with garbage collection cannot be taken.
   ///
   /// # Examples
   ///
@@ -62,6 +70,9 @@ impl Store {
   pub fn pin(&self, name: &str, key: &Key) -> Result<(), StoreError> {
     Self::check_pin_name(name)?;
 
+    // Shared with other pins, exclusive of a collection that removes: this pin either waits for it to end, or is
+    // there when it reads the pins.
+    let _collection = self.gc_lock(false)?;
     let pins = self.root.join("pins");
 
     // A build pins its results on every run, also when it found nothing to do: an unchanged pin costs one small read
@@ -72,23 +83,7 @@ impl Store {
     }
 
     let temp = self.root.join("tmp").join(format!("pin-{name}-{}", unique_suffix()));
-
-    let written = fs::File::create(&temp).and_then(|mut file| {
-      std::io::Write::write_all(&mut file, key.to_hex().as_bytes())?;
-      file.sync_all()
-    });
-
-    if let Err(source) = written {
-      let _ = fs::remove_file(&temp);
-      return Err(StoreError::Io { path: temp, source });
-    }
-
-    let path = pins.join(name);
-
-    if let Err(source) = fs::rename(&temp, &path) {
-      let _ = fs::remove_file(&temp);
-      return Err(StoreError::Io { path, source });
-    }
+    write_aside(&temp, &pins.join(name), key.to_hex().as_bytes(), true)?;
 
     sync_dir(&pins)
   }
@@ -153,17 +148,49 @@ impl Store {
   ///
   /// [`StoreError::Io`] if the pins directory cannot be read.
   pub fn pins(&self) -> Result<Vec<(String, Key)>, StoreError> {
-    self.read_pins(false)
+    self.read_pins(false, "")
+  }
+
+  // Names are filtered before any pin is opened: a store with many runs' pins answers for one family of names by
+  // reading only that family.
+  /// The pins whose name starts with `prefix`, sorted by name: [`Store::pins`] filtered, reading only those pins.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the pins directory or one of the matching pins cannot be read.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{Producer, Recipe, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let key = Recipe::new("doc.pin", Producer::built_in("doc", "1")).key();
+  ///
+  /// for name in ["run.b.head", "run.a.head", "dataset.demo"] {
+  ///   store.pin(name, &key)?;
+  /// }
+  ///
+  /// let runs: Vec<String> = store.pins_with_prefix("run.")?.into_iter().map(|(name, _)| name).collect();
+  /// assert_eq!(runs, ["run.a.head", "run.b.head"]);
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn pins_with_prefix(&self, prefix: &str) -> Result<Vec<(String, Key)>, StoreError> {
+    self.read_pins(false, prefix)
   }
 
   // Garbage collection reads pins strictly: a pin it skipped would turn everything only it protects into garbage.
-  /// All pins, sorted by name; `strict` makes any entry other than OS metadata that is not a valid pin an error.
+  /// The pins whose name starts with `prefix` (all of them for `""`), sorted by name; `strict` makes any entry
+  /// other than OS metadata that is not a valid pin an error.
   ///
   /// # Errors
   ///
   /// [`StoreError::Io`] if `pins/` or a pin cannot be read, and (when `strict`) [`StoreError::GcRefused`] naming the
   /// first entry that is not a pin.
-  pub(super) fn read_pins(&self, strict: bool) -> Result<Vec<(String, Key)>, StoreError> {
+  pub(super) fn read_pins(&self, strict: bool, prefix: &str) -> Result<Vec<(String, Key)>, StoreError> {
     let dir = self.root.join("pins");
     let mut out = Vec::new();
 
@@ -172,7 +199,7 @@ impl Store {
       let path = entry.path();
       let name = entry.file_name().to_string_lossy().into_owned();
 
-      if manifest::is_os_metadata(&name) {
+      if !name.starts_with(prefix) || manifest::is_os_metadata(&name) {
         continue;
       }
 

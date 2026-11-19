@@ -6,7 +6,9 @@ use std::time::Instant;
 
 use super::lock::KeyLock;
 use super::staging::Staging;
-use super::{Artifact, Outcome, Store, now_unix_ms};
+use super::transfer::TierCopy;
+use super::verify::unreadable;
+use super::{Artifact, Lookup, Outcome, Store, now_unix_ms};
 use crate::durable::sync_staging;
 use crate::error::{BoxError, StoreError, io};
 use crate::hashing::hash_files;
@@ -41,7 +43,8 @@ impl Store {
   ///   from a copy another store sharing this root (without sharing its locks) installed first.
   /// - [`StoreError::Corrupt`] if such a concurrently installed copy fails verification (it is quarantined), or a
   ///   fetched copy installed by such a store does.
-  /// - [`StoreError::Io`] or [`StoreError::Json`] if the store cannot be read or written.
+  /// - [`StoreError::Io`] or [`StoreError::Json`] if the store cannot be read or written, or, for a
+  ///   [`Determinism::Exact`] producer, the remote tier's manifest cannot be read; nothing is installed then.
   ///
   /// # Examples
   ///
@@ -134,7 +137,7 @@ impl Store {
   {
     let key = recipe.key();
 
-    if let Some(artifact) = self.local(&key)? {
+    if let Some(artifact) = self.local_copy(&key)? {
       return Ok((artifact, Outcome::Hit));
     }
 
@@ -143,15 +146,17 @@ impl Store {
       // Blocks while another producer (or fetcher) of this key runs; it then finds that one's stamped result.
       let lock = self.lock(&key)?;
 
-      if let Some(found) = self.lookup_held(&key)? {
-        return Ok(found);
-      }
+      let tier = match self.lookup_held(&key)? {
+        Lookup::Found(artifact, outcome) => return Ok((artifact, outcome)),
+        Lookup::Missing => TierCopy::Keep,
+        Lookup::CorruptOnTier => TierCopy::Replace,
+      };
 
       let staging = self.staging_dir(&key)?;
       let started = Instant::now();
       let supplied = produce(&staging).map_err(|source| producer_error(key, source))?;
 
-      self.commit(key, recipe, determinism, &staging, supplied, started, lock)
+      self.commit(key, recipe, determinism, &staging, supplied, started, lock, tier)
     })
   }
 
@@ -225,11 +230,13 @@ impl Store {
       let key = recipe.key();
       let lock = self.lock(&key)?;
 
-      if let Some((artifact, _)) = self.lookup_held(&key)? {
-        return Ok((artifact, Outcome::Raced));
-      }
+      let tier = match self.lookup_held(&key)? {
+        Lookup::Found(artifact, _) => return Ok((artifact, Outcome::Raced)),
+        Lookup::Missing => TierCopy::Keep,
+        Lookup::CorruptOnTier => TierCopy::Replace,
+      };
 
-      self.commit(key, &recipe, determinism, &staging, supplied, started, lock)
+      self.commit(key, &recipe, determinism, &staging, supplied, started, lock, tier)
     })
   }
 
@@ -244,14 +251,16 @@ impl Store {
   /// * `supplied` - the producer's prehashed entries.
   /// * `started` - when the producer started, for [`Manifest::wall_ms`].
   /// * `lock` - the key's lock, held by the caller.
+  /// * `tier` - whether the remote tier's copy failed verification and is to be replaced by this one.
   ///
   /// # Errors
   ///
   /// [`StoreError::Prehashed`], [`StoreError::InvalidPath`], [`StoreError::ReservedPath`] or
   /// [`StoreError::SpecialFile`] for staging that cannot be published; [`StoreError::Nondeterministic`] for an exact
   /// producer that disagrees with the remote copy or with a copy another store installed first;
-  /// [`StoreError::Corrupt`] if that other copy fails verification; [`StoreError::Io`] or [`StoreError::Json`].
-  /// Nothing of this run is installed when any is returned.
+  /// [`StoreError::Corrupt`] if that other copy fails verification; [`StoreError::Io`] or [`StoreError::Json`], also
+  /// when an exact producer's check cannot read the remote tier's manifest. Nothing of this run is installed when any
+  /// is returned.
   #[expect(
     clippy::too_many_arguments,
     reason = "one private step shared by the two producing paths; each argument is a distinct thing they hold"
@@ -265,6 +274,7 @@ impl Store {
     supplied: Vec<FileEntry>,
     started: Instant,
     lock: KeyLock,
+    tier: TierCopy,
   ) -> Result<(Artifact, Outcome), StoreError> {
     let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let files = collect_files(key, staging, supplied)?;
@@ -286,15 +296,21 @@ impl Store {
     // disagreement is never served as a later hit.
     if determinism == Determinism::Exact
       && let Some(remote) = &self.remote
-      // A remote manifest that does not describe this key is not a copy of it.
-      && let Ok(Some(theirs)) = remote.manifest(&key)
-      && theirs.output != manifest.output
     {
-      return Err(StoreError::Nondeterministic {
-        key,
-        local: manifest.output,
-        remote: theirs.output,
-      });
+      match remote.manifest(&key) {
+        Ok(Some(theirs)) if theirs.output != manifest.output => {
+          return Err(StoreError::Nondeterministic {
+            key,
+            local: manifest.output,
+            remote: theirs.output,
+          });
+        }
+        Ok(_) => {}
+        // A remote manifest that does not describe this key is not a copy of it.
+        Err(error) if unreadable(&error) => {}
+        // A tier that could not be read has not answered: installing now would serve a disagreement as a hit.
+        Err(error) => return Err(error),
+      }
     }
 
     // Durable before the rename makes them visible, so a stamp (written after it) never vouches for lost blocks.
@@ -324,7 +340,7 @@ impl Store {
 
     // The local copy is complete and stamped: waiters need not wait for the upload.
     drop(lock);
-    self.publish_remote(&artifact);
+    self.publish_remote(&artifact, tier);
 
     Ok((artifact, outcome))
   }

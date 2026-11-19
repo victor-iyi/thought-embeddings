@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Exposes `testing::reads`: a log of the read events (target `READS`) every thread emits, so a test can count reads.
+testing = []
+
 [dependencies]
 blake3 = { workspace = true, features = ["mmap"] }
 rayon.workspace = true
