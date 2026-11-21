@@ -34,7 +34,8 @@ env:
   # Build scripts, macros and their dependencies follow: the variable above does not reach `build-override`, and a
   # crate that both sides need would be built twice.
   CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: line-tables-only
-  # Where testguard keeps the binaries that passed, and its report (both under res/, which git ignores).
+  # Where testguard keeps the binaries that passed, and its report (both under res/, which git ignores). One pass runs
+  # the tests, the bench targets and the examples, so the report holds one row for each.
   TESTGUARD_CACHE: res/tmp/testguard-cache
 
 jobs:
@@ -108,7 +109,8 @@ jobs:
         with:
           shared-key: rust
           save-if: ${{ github.ref_name == github.event.repository.default_branch }}
-      # Test binaries that passed with the same bytes, arguments, environment and tracked data files are not run again.
+      # Test binaries that passed with the same bytes, arguments, environment and tracked data files are not run again
+      # (bench targets are test binaries to testguard and are skipped the same way; examples run every time).
       - id: testguard-cache
         uses: actions/cache/restore@v6
         with:
@@ -157,7 +159,7 @@ jobs:
           shared-key: python
           save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       # setup-uv publishes no moving major tag, so the release is named in full.
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: '3.14'
       - run: scripts/check.sh --python-only

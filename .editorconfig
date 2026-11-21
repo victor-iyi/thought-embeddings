@@ -9,7 +9,7 @@ indent_size = 2
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-# Python keeps the 4-space indentation ruff format uses across the Python zte.
+# Python keeps the 4-space indentation ruff format uses.
 [*.py]
 indent_size = 4
 

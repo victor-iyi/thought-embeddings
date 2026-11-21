@@ -6,6 +6,8 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+# A source folder named `build` is a module, not build output: without this, its files never reach a clone.
+!crates/*/src/**/build/
 dist/
 downloads/
 lib/

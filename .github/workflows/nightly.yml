@@ -107,6 +107,74 @@ jobs:
           path: res/tmp/testguard-report-*.json
           if-no-files-found: ignore
 
+  # The whole suite with every pool at one thread (the async runtime, both store lanes, rayon): a runtime thread that
+  # blocks, or a wait that needs a second thread, shows here as a hang that no all-cores run reveals. The Python leg
+  # runs too, since its task and completer bounds are what one worker stresses.
+  one-worker:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    timeout-minutes: 150
+    runs-on: ubuntu-latest
+    env:
+      THE_IO_WORKERS: '1'
+      THE_IO_THREADS: '1'
+      THE_IO_CALLS: '1'
+      RAYON_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # The pool sizes are read at run time, so this is the `threads` job's build: restore its cache, save none.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: threads
+          save-if: false
+      # One built testguard, as in the `release` job.
+      - run: cargo build --quiet --package the-testguard
+      - name: Rust tests at one worker
+        run: target/debug/testguard run --threads 1 --report res/tmp/testguard-report-one-worker.json -- --workspace --exclude the-py
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testguard-report-one-worker
+          path: res/tmp/testguard-report-one-worker.json
+          if-no-files-found: ignore
+      # setup-uv publishes no moving major tag, so the release is named in full.
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: '3.14'
+      - name: Python tests at one worker
+        run: scripts/check.sh --python-only
+
+  # Each example built under its own package's features, alone: the check builds them all with the whole workspace's
+  # features, where a feature another package turns on could hide a missing one. The list comes from cargo, so a new
+  # example is swept with no edit here.
+  example-builds:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # Restores the push cache read-only, so the sweep adds no cache entry to the repository's budget.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: false
+      - name: Build every example under its own package
+        run: |
+          cargo metadata --no-deps --format-version 1 | python3 -c '
+          import json, sys
+          for package in json.load(sys.stdin)["packages"]:
+              for target in package["targets"]:
+                  if "example" in target["kind"]:
+                      print(package["name"], target["name"])
+          ' | sort > "$RUNNER_TEMP/examples.txt"
+          while read -r package example; do
+            echo "==> cargo build -p $package --example $example"
+            cargo build --quiet --package "$package" --example "$example"
+          done < "$RUNNER_TEMP/examples.txt"
+
   # The Rust tests in a 6 GB control group, as on every push to the default branch.
   canary:
     needs: changed
@@ -185,7 +253,7 @@ jobs:
             echo "- vulkan: $VULKAN"
             echo "- cuda: $CUDA"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: '3.14'
           enable-cache: false
