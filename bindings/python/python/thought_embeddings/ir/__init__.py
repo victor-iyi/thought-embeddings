@@ -48,6 +48,9 @@ IrError = _native.IrError
 content_id = _native.content_id
 """The content id of a text: a 64-bit hash of its level and whitespace-normalised text, never 0 (`NO_TEXT`)."""
 
+open_recordings = _native.open_recordings
+"""Opens and checks several recording directories side by side, as `open_recording` does one."""
+
 normalize = _native.normalize
 """A text's identity form: whitespace runs collapsed to one space and trimmed, case and punctuation kept."""
 
@@ -82,4 +85,5 @@ __all__ = [
     'content_id',
     'dataset',
     'normalize',
+    'open_recordings',
 ]

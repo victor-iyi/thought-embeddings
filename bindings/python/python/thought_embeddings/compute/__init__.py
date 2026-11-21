@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal, cast
 
+from .._native import Cancel
 from .._native import compute as _native
 from ..store import Store
 
@@ -224,7 +225,9 @@ class WarmReport:
     total_ms: float
 
 
-def warm(store: Store, experiment: str, dataset: str, *, device: str = 'auto') -> WarmReport:
+def warm(
+    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
+) -> WarmReport:
     """Warms a device for an experiment: one forward and backward pass at every distinct step shape of one epoch.
 
     The experiment is planned on the dataset as the catalogue says, and one run per distinct recipe is warmed: the
@@ -238,6 +241,7 @@ def warm(store: Store, experiment: str, dataset: str, *, device: str = 'auto') -
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
         device (str): The device, as `resolve` takes it.
+        cancel (Cancel | None): Stops the work between two steps when fired; Ctrl-C fires only the call's own child.
 
     Returns:
         WarmReport: The runs warmed, each with its shapes and the time of each shape's first pass.
@@ -257,7 +261,9 @@ def warm(store: Store, experiment: str, dataset: str, *, device: str = 'auto') -
         >>> report.count == sum(run.count for run in report.runs) > 0
         True
     """
-    runs = tuple(WarmedRun._from(record) for record in _native.warm(store, experiment, dataset, device=device))
+    runs = tuple(
+        WarmedRun._from(record) for record in _native.warm(store, experiment, dataset, device=device, cancel=cancel)
+    )
 
     return WarmReport(
         runs=runs,

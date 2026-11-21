@@ -5,9 +5,10 @@
 
 from typing import Final, final
 
+from . import Cancel, Task
 from .store import Store
 
-__all__ = ['BACKENDS', 'BUILT', 'PRECISIONS', 'ComputeError', 'devices', 'resolve', 'warm']
+__all__ = ['BACKENDS', 'BUILT', 'PRECISIONS', 'ComputeError', 'devices', 'resolve', 'start_warm', 'warm']
 
 BACKENDS: Final[list[str]]
 """Every backend a device name can start with, compiled into this build or not."""
@@ -88,7 +89,31 @@ def resolve(device: str = 'auto') -> dict[str, object]:
         'flex:0'
     """
 
-def warm(store: Store, experiment: str, dataset: str, *, device: str = 'auto') -> list[dict[str, object]]:
+def start_warm(
+    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
+) -> Task:
+    """Starts `warm` and returns its `Task` at once: the passes run on a Task thread.
+
+    It takes `warm`'s arguments and its result is `warm`'s, from the running loop. Fire `cancel` to stop it.
+
+    Args:
+        store (Store): The store the dataset and the plan live in.
+        experiment (str): The catalogue's experiment.
+        dataset (str): The dataset it is planned on.
+        device (str): The device, as `resolve` takes it.
+        cancel (Cancel | None): Stops the work between two steps when fired.
+
+    Returns:
+        Task: The Task, whose result is the list `warm` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        StoreError: The store's compute area cannot be created.
+    """
+
+def warm(
+    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
+) -> list[dict[str, object]]:
     """Warms a device for an experiment: one forward and one backward pass at every distinct step shape of one epoch.
 
     The experiment is planned on the dataset as the catalogue says (every arm, fold and seed), and one run per distinct
@@ -102,6 +127,8 @@ def warm(store: Store, experiment: str, dataset: str, *, device: str = 'auto') -
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
         device (str): The device, as `resolve` takes it.
+        cancel (Cancel | None): Stops the work between two steps when fired; Ctrl-C fires only the call's own child of
+            it.
 
     Returns:
         list[dict[str, object]]: One record per run warmed: `run` (its name), `key`, `steps` (in the epoch read),

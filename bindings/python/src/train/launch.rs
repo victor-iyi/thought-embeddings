@@ -21,12 +21,13 @@ use the::train::{Outcome, RunSpec};
 use super::plans::{PyPlan, PyPlannedRun};
 use super::recipe::json_of;
 use super::specs::{PyRunSpec, Spec};
-use super::{refuse, to_py_train_error};
+use super::{Beside, refuse, to_py_train_error};
 use crate::compute::{process_settings, to_py_compute};
 use crate::models::to_py_model;
 use crate::runs::job::{Ended, Job, Started};
 use crate::runs::{Known, PyRun};
 use crate::store::PyStore;
+use crate::task::watch_job;
 
 /// The `exec` changes a call asked for, as dotted paths and values (`exec.checkpoint.secs` = 60).
 ///
@@ -75,8 +76,23 @@ fn executed(mut spec: RunSpec, changes: &[(String, Value)], device: &str) -> PyR
   Ok(spec)
 }
 
+/// The device `requested` names, opened while the registry is read beside it.
+///
+/// # Errors
+///
+/// The registry's error, else the device's.
+fn device_and_registry(requested: Option<&str>, settings: &Settings) -> PyResult<(Compute, Registry)> {
+  let opened = the::train::host::resolve_beside(requested, settings, || {
+    Registry::find().map_err(|error| Beside(to_py_model(error)))
+  });
+
+  Ok(opened?)
+}
+
 /// Starts training `spec` in `store` on a thread: the inputs prepared, the key said, the run trained to its record or
 /// a stop, and a finished run evaluated when `evaluate`.
+///
+/// The job is watched, so the process's exit stops it and waits for it.
 ///
 /// # Errors
 ///
@@ -89,12 +105,16 @@ pub(crate) fn launch(
   evaluate: bool,
   settings: Settings,
 ) -> PyResult<Arc<Job>> {
-  Job::spawn("train", move |job, cancel| {
+  let watched = store.clone();
+
+  let job = Job::spawn("train", move |job, cancel| {
     let spec = executed(spec.resolve(&store)?, &changes, &device)?;
 
-    let compute = Compute::resolve(spec.recipe.exec.requested_device(), &settings).map_err(to_py_compute)?;
-    let provider = Provider::new(Registry::find().map_err(to_py_model)?).with_compute(compute.clone());
-    let key = the::train::contrastive::run_key(&store, &spec, &provider, cancel).map_err(to_py_train_error)?;
+    let (compute, registry) = device_and_registry(spec.recipe.exec.requested_device(), &settings)?;
+    let provider = Provider::new(registry).with_compute(compute.clone());
+    // The inputs are prepared once: their key names the job, and the same inputs train it.
+    let prepared = the::train::contrastive::prepare_run(&store, &spec, &provider, cancel).map_err(to_py_train_error)?;
+    let key = prepared.key();
 
     job.start(Started {
       key,
@@ -102,8 +122,10 @@ pub(crate) fn launch(
       recipe: spec.recipe.clone(),
     });
 
-    let probe = Some(the::dash::probe::system());
-    let outcome = the::train::run(&store, &spec, &compute, &spec.recipe.exec, &provider, probe, cancel)
+    let outcome =
+      the::train::contrastive::run_prepared(&store, &prepared, &compute, &spec.recipe.exec, cancel, |lifecycle| {
+        lifecycle.with_probe(the::dash::probe::system())
+      })
       .map_err(to_py_train_error)?;
 
     match outcome {
@@ -117,7 +139,12 @@ pub(crate) fn launch(
       Outcome::Stopped { .. } => Ok(Ended::Stopped),
       refused @ (Outcome::Busy(_) | Outcome::Superseded(_)) => Err(refuse(refused.refusal(&key).unwrap_or_default())),
     }
-  })
+  })?;
+
+  // Every caller holds the interpreter, so this attach finds it already held.
+  Python::attach(|py| watch_job(py, &job, &watched));
+
+  Ok(job)
 }
 
 /// The spec a `run` call was given: a `RunSpec` or a `PlannedRun`.
@@ -205,6 +232,9 @@ pub(crate) fn run(
   if wait {
     run.finish(py, None)?;
   }
+
+  // The training thread queues its records; those it left reach Python before the call returns.
+  crate::logging::drain(py);
 
   Ok(run)
 }
@@ -296,8 +326,8 @@ pub(crate) fn matrix(
 
           scope.spawn(move || -> PyResult<bool> {
             let wanted = Some(device.as_str()).filter(|&named| named != "auto");
-            let compute = Compute::resolve(wanted, settings).map_err(to_py_compute)?;
-            let provider = Provider::new(Registry::find().map_err(to_py_model)?).with_compute(compute.clone());
+            let (compute, registry) = device_and_registry(wanted, settings)?;
+            let provider = Provider::new(registry).with_compute(compute.clone());
             let options = WorkOptions {
               slots,
               remote,
@@ -337,6 +367,8 @@ pub(crate) fn matrix(
     Ok(if stopped { Ended::Stopped } else { Ended::Finished })
   })?;
 
+  watch_job(py, &job, &store);
+
   let runs: Vec<PyRun> = plan
     .runs
     .iter()
@@ -353,6 +385,8 @@ pub(crate) fn matrix(
   if wait && let Some(first) = runs.first() {
     first.finish(py, None)?;
   }
+
+  crate::logging::drain(py);
 
   Ok(runs)
 }

@@ -4,10 +4,11 @@ import warnings
 from os import PathLike, path
 from typing import Final, cast
 
+from .._native import Cancel
 from .._native import ingest as _native
 from ..ir import Dataset
 from ..store import Store
-from .source import _Record
+from .source import _asked, _Record
 
 # Every public entry point (`build`, `data.zuco.parse` and the per-dataset wrappers over it) lives in the package, at
 # a depth that differs between them, so the warning skips the package's frames rather than counting them.
@@ -30,7 +31,7 @@ def _warn_unmet(dataset_id: str, summary: _Record) -> None:
         )
 
 
-# Six arguments, one over the linter's limit: the last three are keyword-only options of the one engine call.
+# Eight arguments, over the linter's limit: the last five are keyword-only options of the one engine call.
 def build(  # noqa: PLR0913
     store: Store,
     dataset_id: str,
@@ -39,6 +40,8 @@ def build(  # noqa: PLR0913
     jobs: int | None = None,
     fetch: bool = False,
     downloads: int | None = None,
+    refresh: bool = False,
+    cancel: Cancel | None = None,
 ) -> Dataset:
     """Builds a dataset into the store, once, and returns it as THE-IR.
 
@@ -60,6 +63,9 @@ def build(  # noqa: PLR0913
         fetch (bool): Download whatever the source folder lacks first (see `fetch`).
         downloads (int | None): Downloads at once, for a build that fetches; at most 6, which is also the default.
             Given without `fetch`, it is refused, as `the ingest build --downloads` is without `--fetch`.
+        refresh (bool): With `fetch`, list the dataset's remote again even when the pinned source index covers every
+            file.
+        cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Dataset: The dataset, pinned as `dataset.<id>`, every recording located in the store.
@@ -92,7 +98,16 @@ def build(  # noqa: PLR0913
 
     # The engine's summary holds the index it pinned and where the store put each recording: asking for it here spares
     # a read back through the pin, a second decode of the index and a second lookup of every recording.
-    summary = _native.build(store, dataset_id, source, jobs, fetch, downloads=downloads, dataset_index=True)
+    summary = _native.build(
+        store,
+        dataset_id,
+        source,
+        jobs,
+        fetch,
+        downloads=downloads,
+        dataset_index=True,
+        **_asked(refresh=refresh, cancel=cancel),
+    )
     _warn_unmet(dataset_id, summary)
 
     return Dataset._from(cast(_Record, summary['dataset_index']))

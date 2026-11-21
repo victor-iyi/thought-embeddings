@@ -1,9 +1,9 @@
-//! A packed batch as a Python class: [`PyBatch`] (`Batch`), and the ring of buffers it refills.
+//! A packed batch as a Python class: [`PyBatch`] (`Batch`), over the ring of buffers it refills.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use pyo3::prelude::*;
-use the::view::{Batch, ViewError};
+use the::view::{Batch, Ring};
 
 use super::array::{NdArray, array};
 use super::frame::basis;
@@ -20,65 +20,14 @@ use super::tables::ROLE_NAMES;
 #[pyclass(name = "Batch", module = "thought_embeddings.view", frozen)]
 #[derive(Default)]
 pub(crate) struct PyBatch {
-  /// The buffers, and which one the batch shows now.
-  pub(super) inner: Mutex<Ring>,
-}
-
-// A training loop keeps the last step's arrays (a tensor made from them) while it packs the next, so a lone buffer
-// would never be free to refill. Three let the step being read, the step being packed and one in flight to a device
-// each have their own, and a loop that keeps nothing reuses the first.
-/// The most buffers a batch keeps.
-const RING: usize = 3;
-
-/// A batch's buffers: a buffer is refilled only while no array of it is held.
-#[derive(Default)]
-pub(super) struct Ring {
-  /// The buffers.
-  slots: Vec<Arc<Batch>>,
-  /// The one the batch shows.
-  current: usize,
-}
-
-impl Ring {
-  /// Packs with `fill` into the first buffer nothing else holds, else into a new one (replacing the oldest past
-  /// [`RING`]); that buffer becomes the current one.
-  pub(super) fn pack(&mut self, fill: impl FnOnce(&mut Batch) -> Result<(), ViewError>) -> Result<(), ViewError> {
-    if let Some(at) = self
-      .slots
-      .iter()
-      .position(|slot| Arc::strong_count(slot) == 1 && Arc::weak_count(slot) == 0)
-      && let Some(batch) = Arc::get_mut(&mut self.slots[at])
-    {
-      fill(batch)?;
-      self.current = at;
-
-      return Ok(());
-    }
-
-    let mut batch = Batch::default();
-    fill(&mut batch)?;
-
-    if self.slots.len() < RING {
-      self.slots.push(Arc::new(batch));
-      self.current = self.slots.len() - 1;
-    } else {
-      self.current = (self.current + 1) % RING;
-      self.slots[self.current] = Arc::new(batch);
-    }
-
-    Ok(())
-  }
+  /// The buffers, and which one the batch shows now: shared with the thread that packs ahead.
+  pub(super) inner: Arc<Ring<Batch>>,
 }
 
 impl PyBatch {
   /// The batch as it is now.
-  fn now(&self) -> Arc<Batch> {
-    let ring = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-
-    ring
-      .slots
-      .get(ring.current)
-      .map_or_else(|| Arc::new(Batch::default()), Arc::clone)
+  pub(super) fn now(&self) -> Arc<Batch> {
+    self.inner.shown().unwrap_or_default()
   }
 }
 

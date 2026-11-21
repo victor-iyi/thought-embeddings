@@ -50,7 +50,7 @@ class WritesToml:
 
 def test_each_closed_set_alias_equals_the_list_the_native_code_holds() -> None:
     """`ModelKind` and `EmbedRole` name exactly the kinds and roles the native module lists."""
-    assert typing.get_args(nn.ModelKind.__value__) == nn.KINDS == tuple(_native.nn.KINDS) == ('encoder', 'legacy')
+    assert typing.get_args(nn.ModelKind.__value__) == nn.KINDS == tuple(_native.nn.KINDS) == ('encoder', 'windowed')
     assert typing.get_args(nn.EmbedRole.__value__) == nn.ROLES == tuple(_native.nn.ROLES)
 
 
@@ -98,14 +98,14 @@ def test_the_encoder_does_not_depend_on_the_channel_count(shared_demo: thought_e
     )
 
 
-def test_the_legacy_arm_is_built_for_one_channel_count(shared_demo: thought_embeddings.DemoWorkspace) -> None:
-    """The legacy arm describes itself at its own channel count and refuses another."""
+def test_the_windowed_model_is_built_for_one_channel_count(shared_demo: thought_embeddings.DemoWorkspace) -> None:
+    """The windowed model describes itself at its own channel count and refuses another."""
     recipe = tomllib.loads(demo_recipe(shared_demo))
-    recipe['model'] = {'kind': 'legacy', 'channels': 105}
+    recipe['model'] = {'kind': 'windowed', 'channels': 105}
 
-    assert nn.describe(recipe, channels=105, text_dim=WIDTH).kind == 'legacy'
+    assert nn.describe(recipe, channels=105, text_dim=WIDTH).kind == 'windowed'
 
-    with pytest.raises(nn.NnError, match='105 channels'):
+    with pytest.raises(nn.NnError, match='the windowed model is built for 105 channels, not 64'):
         nn.describe(recipe, channels=64, text_dim=WIDTH)
 
 
@@ -114,7 +114,7 @@ def test_a_recipe_that_does_not_read_is_an_nn_error() -> None:
     with pytest.raises(nn.NnError):
         nn.describe('model = 3', channels=64, text_dim=WIDTH)
 
-    with pytest.raises(nn.NnError, match='the parts are encoder, legacy'):
+    with pytest.raises(nn.NnError, match='the parts are encoder, windowed'):
         nn.describe({'model': {'kind': 'no-such-model'}}, channels=64, text_dim=WIDTH)
 
     with pytest.raises(TypeError, match='TOML text'):

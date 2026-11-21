@@ -7,7 +7,9 @@ use the::CRATES;
 use the::store::Cancel;
 use the::testing::DemoError;
 
-use crate::{anchor_workspace, cancel, convert, ir, models, store};
+use crate::cancel::{PyCancel, job_cancel};
+use crate::task::{Deliver, PyTask, json, run_body, start_thread};
+use crate::{anchor_workspace, ir, models, store};
 
 /// Where one crate stands against the implementation plan.
 ///
@@ -40,9 +42,9 @@ impl CrateStatus {
   fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
     Ok(format!(
       "CrateStatus(name={}, phase={}, built={})",
-      convert::repr(py, self.name)?,
+      crate::convert::repr(py, self.name)?,
       self.phase,
-      convert::repr(py, self.built)?,
+      crate::convert::repr(py, self.built)?,
     ))
   }
 }
@@ -108,6 +110,7 @@ fn to_py_demo(error: DemoError) -> PyErr {
 ///
 /// Args:
 ///     root: The folder to make the workspace in; created if needed.
+///     cancel: The flag the call runs under; the writer is short and takes no token, so it runs to its end.
 ///
 /// Returns:
 ///     A record: `root`, `store`, the `model`, the `experiment`, its `dataset` and the `trials` experiment and dataset.
@@ -123,30 +126,50 @@ fn to_py_demo(error: DemoError) -> PyErr {
 ///     >>> _native.demo_workspace(tempfile.mkdtemp())['model']
 ///     'tiny-bert'
 #[pyfunction]
-#[pyo3(signature = (root) -> "dict[str, str]")]
-pub(crate) fn demo_workspace(py: Python<'_>, root: PathBuf) -> PyResult<Py<PyAny>> {
-  let cancel = Cancel::new();
-
-  let made = cancellable_demo(py, &cancel, root)?;
-  let record = serde_json::json!({
-    "root": made.root,
-    "store": made.store,
-    "model": made.model,
-    "experiment": made.experiment,
-    "dataset": made.dataset,
-    "trials": made.trials,
-  });
-
-  Ok(convert::to_python(py, &record)?.unbind())
+#[pyo3(signature = (root, *, cancel = None) -> "dict[str, str]")]
+pub(crate) fn demo_workspace(
+  py: Python<'_>,
+  root: PathBuf,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Py<PyAny>> {
+  run_body(py, "demo-workspace", &job_cancel(cancel.map(Bound::get)), demo(root))
 }
 
-/// Runs the demo writer on a worker thread, so Ctrl-C is heard while it builds.
+/// Starts `demo_workspace` and returns its `Task` at once: the workspace is written on a Task thread.
 ///
-/// # Errors
+/// It takes `demo_workspace`'s arguments and its result is `demo_workspace`'s, from the running loop.
 ///
-/// The errors `demo_workspace` lists.
-fn cancellable_demo(py: Python<'_>, cancel: &Cancel, root: PathBuf) -> PyResult<the::testing::DemoWorkspace> {
-  cancel::run_cancellable(py, "demo-workspace", cancel, to_py_demo, move || {
-    the::testing::demo_workspace(&root)
-  })
+/// Args:
+///     root: The folder to make the workspace in; created if needed.
+///     cancel: The flag the call runs under; fired before the Task starts, the writer never runs.
+///
+/// Returns:
+///     The Task, whose result is the record `demo_workspace` returns.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (root, *, cancel = None))]
+pub(crate) fn start_demo_workspace(
+  py: Python<'_>,
+  root: PathBuf,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  start_thread(py, "demo-workspace", job_cancel(cancel.map(Bound::get)), demo(root))
+}
+
+/// The body of `demo_workspace` and `start_demo_workspace`: the demo writer, then its record.
+fn demo(root: PathBuf) -> impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static {
+  move |_: &Cancel| -> PyResult<Deliver> {
+    let made = the::testing::demo_workspace(&root).map_err(to_py_demo)?;
+
+    Ok(json(serde_json::json!({
+      "root": made.root,
+      "store": made.store,
+      "model": made.model,
+      "experiment": made.experiment,
+      "dataset": made.dataset,
+      "trials": made.trials,
+    })))
+  }
 }

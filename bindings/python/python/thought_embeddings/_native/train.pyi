@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from os import PathLike
 from typing import Any, Final, SupportsIndex, final
 
+from . import Cancel, Task
 from .runs import Run
 from .store import Store
 
@@ -27,6 +28,7 @@ __all__ = [
     'plan',
     'run',
     'scratch',
+    'start_plan',
 ]
 
 FEED_MODES: Final[list[str]]
@@ -521,6 +523,7 @@ def plan(
     arms: typing.Sequence[str] | None = None,
     folds: typing.Sequence[str] | None = None,
     seeds: typing.Sequence[int] | None = None,
+    cancel: Cancel | None = None,
 ) -> Plan:
     """Plans an experiment of the enclosing workspace's catalogue on a dataset: every run's key; nothing trains.
 
@@ -537,6 +540,7 @@ def plan(
         folds (Sequence[str] | None): The folds, by held-out subject; every fold of the protocol on the dataset when
             None.
         seeds (Sequence[int] | None): The seeds, among the experiment's; all of them when None.
+        cancel (Cancel | None): Stops the planning when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Plan: The plan.
@@ -626,4 +630,36 @@ def scratch(
     Example:
         >>> train.scratch(recipe, dataset='demo', held_out='S1').seed
         42
+    """
+
+def start_plan(
+    store: Store,
+    experiment: str,
+    dataset: str,
+    *,
+    arms: typing.Sequence[str] | None = None,
+    folds: typing.Sequence[str] | None = None,
+    seeds: typing.Sequence[int] | None = None,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `plan` and returns its `Task` at once: the planning runs on a Task thread.
+
+    It takes `plan`'s arguments and its result is `plan`'s, from the running loop. Fire `cancel` to stop it.
+
+    Args:
+        store (Store): The store the dataset lives in.
+        experiment (str): The experiment, by its name in the catalogue.
+        dataset (str): The dataset, by id.
+        arms (Sequence[str] | None): The arms, by name; every arm when None.
+        folds (Sequence[str] | None): The folds, by held-out subject; every fold of the protocol on the dataset when
+            None.
+        seeds (Sequence[int] | None): The seeds, among the experiment's; all of them when None.
+        cancel (Cancel | None): Stops the planning when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Plan`.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        StoreError: The store's compute area cannot be created.
     """

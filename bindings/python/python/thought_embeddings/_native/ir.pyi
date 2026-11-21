@@ -9,6 +9,7 @@ from typing import Final, final
 
 from _typeshed import SupportsGetItem
 
+from . import Cancel, Task
 from .store import Store
 
 __all__ = [
@@ -40,6 +41,8 @@ __all__ = [
     'normalize',
     'open_dataset',
     'open_recording',
+    'open_recordings',
+    'start_dataset_index',
     'unmet',
 ]
 
@@ -166,7 +169,7 @@ def content_id(level: typing.Literal['passage', 'sentence', 'word', 'label', 'ch
         True
     """
 
-def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
+def dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -> dict[str, object] | None:
     """Reads the dataset index pinned as `dataset.<dataset>`, with each recording's artifact directory resolved.
 
     Recordings are located here, on every core, and checked when opened (`Recording.open`), so each is checked once.
@@ -176,6 +179,7 @@ def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
     Args:
         store (Store): The store holding the dataset.
         dataset (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         dict[str, object] | None: The dataset index with its directory as `root`, its key as `key`, and each recording's
@@ -184,7 +188,7 @@ def dataset_index(store: Store, dataset: str) -> dict[str, object] | None:
     Raises:
         IrError: The pinned index is corrupt or of another IR version, or one of its recordings is gone from the store.
         IngestError: Nothing is pinned under the id and no adapter implements it (a mistyped id).
-        StoreError: The store cannot be read.
+        StoreError: The store cannot be read, or the lookup was stopped.
         KeyboardInterrupt: The lookup was interrupted.
 
     Example:
@@ -243,6 +247,44 @@ def open_recording(path: str | PathLike[str]) -> dict[str, object]:
         >>> meta = open_recording(dataset_index(store, 'zuco1')['recordings'][0]['root'])
         >>> meta['id']['subject'], meta['form']
         ('ZAA', 'segmented')
+    """
+
+def open_recordings(paths: typing.Sequence[str | PathLike[str]]) -> list[dict[str, object]]:
+    """Opens several recording directories on all cores in one call, and checks every invariant of each.
+
+    Each path is what `open_recording` takes; the answers come back in the order of `paths`. There is no `cancel=`:
+    opening a recording takes no token.
+
+    Args:
+        paths (Sequence[str | PathLike[str]]): The recordings' directories.
+
+    Returns:
+        list[dict[str, object]]: One description per path, as `open_recording` returns it.
+
+    Raises:
+        IrError: A directory is not a valid recording of this IR version; the lowest-index one is reported.
+        StoreError: A table could not be mapped.
+
+    Example:
+        >>> [meta['id']['subject'] for meta in open_recordings([entry['root'] for entry in index['recordings']])]
+        ['ZAA', 'ZAB']
+    """
+
+def start_dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -> Task:
+    """Starts `dataset_index` and returns its `Task` at once: the recordings are located on a Task thread.
+
+    It takes `dataset_index`'s arguments and its result is `dataset_index`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the dataset.
+        dataset (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired.
+
+    Returns:
+        Task: The Task, whose result is the index `dataset_index` returns, or None.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
     """
 
 def unmet(capabilities: SupportsGetItem[int, str], required: SupportsGetItem[int, str]) -> list[str]:

@@ -13,8 +13,11 @@ from _typeshed import SupportsGetItem
 from numpy import float64, uint8, uint32, uint64
 from numpy.typing import NDArray
 
+from thought_embeddings.runs import Summary as Summary2
+
+from . import Cancel, Task
 from .store import Store
-from .view import Frame, View
+from .view import Frame, Masks, Splits, View
 
 __all__ = [
     'GALLERIES',
@@ -22,6 +25,8 @@ __all__ = [
     'Basis',
     'Embeddings',
     'FloorOutcome',
+    'FloorSweep',
+    'FoldFloors',
     'Interval',
     'Loso',
     'LosoSummary',
@@ -33,13 +38,19 @@ __all__ = [
     'Summary',
     'VerdictError',
     'binomial_tail',
-    'binomial_tail_python',
     'bootstrap',
     'chance_rank_percentile',
     'floors',
+    'floors_over',
     'loso',
     'paired_bootstrap',
+    'plan_summaries',
     'score',
+    'start_floors',
+    'start_floors_over',
+    'start_loso',
+    'start_plan_summaries',
+    'start_score',
 ]
 
 GALLERIES: Final[list[str]]
@@ -170,12 +181,11 @@ class Embeddings:
         """Whether the archive has piece counts, so the signature floors can run."""
     @staticmethod
     def load(path: str | PathLike[str], *, name: str | None = None) -> Embeddings:
-        """Reads a `numpy.savez` or `savez_compressed` archive of embeddings.
+        """Reads a `numpy.savez` or `savez_compressed` archive of embeddings: the readings archive `the embed` writes.
 
         The archive holds `embeddings` (readings by dimensions) and the columns `subject` and `content_id` (the
         stimulus: an archive without it is refused), and optionally `task`, `n_words`, `word_pieces`, and
-        `text_content_id` with `text_vectors`; each column may carry the `meta__` prefix the extractor writes. Stored
-        and deflate members are read.
+        `text_content_id` with `text_vectors`, each under its plain name. Stored and deflate members are read.
 
         Args:
             path (str | PathLike[str]): The `.npz` file.
@@ -247,6 +257,69 @@ class FloorOutcome:
     @property
     def value(self, /) -> float:
         """The floor's own value of the metric."""
+
+@final
+class FloorSweep:
+    """Every fold's floors, and each floor's spread over the folds when more than one ran.
+
+    Example:
+        >>> sweep = verdict.floors_over(view, frame, masks, splits, store=store)
+        >>> len(sweep.folds), sorted(sweep.spreads)[0]
+        (5, 'length:0')
+    """
+    def __repr__(self, /) -> str:
+        """The sweep as Python would describe it.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def folds(self, /) -> tuple[FoldFloors, ...]:
+        """Each fold's floors, in the order asked."""
+    @property
+    def spreads(self, /) -> dict[str, LosoSummary]:
+        """Each floor's summary over the folds, by the floor's name; empty when one fold ran."""
+
+@final
+class FoldFloors:
+    """One fold's floors: each floor's card and how its ranking was obtained.
+
+    Example:
+        >>> sweep = verdict.floors_over(view, frame, masks, splits, store=store, folds=[0])
+        >>> fold = sweep.folds[0]
+        >>> fold.held_out, sorted(fold.cards)[0], fold.hits + fold.made == len(fold.cards)
+        ('S1', 'length:0', True)
+    """
+    def __repr__(self, /) -> str:
+        """The fold as Python would describe it.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def cards(self, /) -> dict[str, Scorecard]:
+        """Each floor's scorecard, by the floor's name (`'length:0'`, `'signature:total'`, ...), in the order asked."""
+    @property
+    def fold(self, /) -> int:
+        """The fold's row in the splits."""
+    @property
+    def held_out(self, /) -> str:
+        """The held-out subject, whose readings are the queries."""
+    @property
+    def hits(self, /) -> int:
+        """How many floors were found in the store."""
+    @property
+    def made(self, /) -> int:
+        """How many floors this call ranked and stored."""
+    @property
+    def outcomes(self, /) -> tuple[str, ...]:
+        """How each floor's ranking was obtained, in the order of `cards`.
+
+        Each is `'hit'`, `'created'`, `'fetched'` or `'raced'`.
+        """
+    @property
+    def readings(self, /) -> str:
+        """The key of the readings artifact the floors are keyed on, as 64 hex characters."""
 
 @final
 class Interval:
@@ -563,7 +636,7 @@ class Readings:
     def __repr__(self, /) -> str:
         """The readings' count, subjects and tasks."""
     @staticmethod
-    def from_frame(view: View, frame: Frame) -> Readings:
+    def from_frame(view: View, frame: Frame, *, cancel: Cancel | None = None) -> Readings:
         """The readings of a view's frame: one per epoch the frame holds that has a subject.
 
         The stimulus is the epoch's text and the length its word count (0 where there is none). `rows` and `roles` say
@@ -573,6 +646,10 @@ class Readings:
         Args:
             view (View): The view the frame was made from.
             frame (Frame): The frame, usually inside one fold.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            Readings: The readings, each with its epoch row and fold role.
 
         Raises:
             VerdictError: The frame was made from another dataset.
@@ -633,6 +710,23 @@ class Readings:
 
         Raises:
             KeyError: No such subject.
+        """
+    @staticmethod
+    def start_from_frame(view: View, frame: Frame, *, cancel: Cancel | None = None) -> Task:
+        """Starts `from_frame` and returns its `Task` at once: the readings are built on a Task thread.
+
+        It takes `from_frame`'s arguments and its result is `from_frame`'s, from the running loop.
+
+        Args:
+            view (View): The view the frame was made from.
+            frame (Frame): The frame, usually inside one fold.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Readings` `from_frame` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
         """
     @property
     def stimulus(self, /) -> NDArray[uint64]:
@@ -894,24 +988,6 @@ def binomial_tail(hits: SupportsIndex, n: SupportsIndex, p: SupportsFloat | Supp
         0.125
     """
 
-def binomial_tail_python(hits: SupportsIndex, n: SupportsIndex, p: SupportsFloat | SupportsIndex) -> float:
-    """The same tail as the retired Python reference computed it: one minus the lower sum.
-
-    Only for reproducing a reported number; it cannot show a tail below about 1e-16.
-
-    Args:
-        hits (SupportsIndex): The successes.
-        n (SupportsIndex): The trials.
-        p (SupportsFloat | SupportsIndex): The chance of one success.
-
-    Returns:
-        float: The upper tail, as the reference reports it.
-
-    Example:
-        >>> round(verdict.binomial_tail_python(3, 3, 0.5), 6)
-        0.125
-    """
-
 def bootstrap(
     values: numpy.typing.ArrayLike,
     *,
@@ -964,14 +1040,15 @@ def floors(
     gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: numpy.typing.ArrayLike | None = None,
-    floors: SupportsGetItem[int, str] | None = None,
+    queries: Any | None = None,
+    floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
     level: SupportsFloat | SupportsIndex = 0.95,
     dataset: str | None = None,
     store: Store | None = None,
     drop_non_finite: bool = False,
+    cancel: Cancel | None = None,
 ) -> dict[str, Scorecard]:
     """Scores the brain-free floors alone, each as a scorecard of its own, on the gallery a scoring would use.
 
@@ -985,8 +1062,8 @@ def floors(
         gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): As `score`.
         tol (SupportsIndex | None): As `score`.
         holdout (str | None): As `score`.
-        queries (numpy.ArrayLike | None): As `score`.
-        floors (SupportsGetItem[int, str] | None): As `score`.
+        queries (Any | None): As `score`.
+        floors (Sequence[str] | None): As `score`.
         seed (SupportsIndex): As `score`.
         resamples (SupportsIndex): As `score`.
         level (SupportsFloat | SupportsIndex): As `score`.
@@ -994,6 +1071,7 @@ def floors(
         store (Store | None): As `score`.
         drop_non_finite (bool): Build the gallery without the non-finite vectors, as a `score` with the same flag does,
             so the floors stay on the model's basis.
+        cancel (Cancel | None): As `score`.
 
     Returns:
         dict[str, Scorecard]: Each floor's scorecard, by the floor's name (`'length:0'`, `'signature:total'`, ...).
@@ -1009,20 +1087,79 @@ def floors(
         'length:0'
     """
 
+def floors_over(
+    view: View,
+    frame: Frame,
+    masks: Masks,
+    splits: Splits,
+    *,
+    store: Store,
+    gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    tol: SupportsIndex | None = None,
+    folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
+    floors: typing.Sequence[str] | None = None,
+    seed: SupportsIndex = 0,
+    resamples: SupportsIndex = 2000,
+    level: SupportsFloat | SupportsIndex = 0.95,
+    cancel: Cancel | None = None,
+) -> FloorSweep:
+    """The brain-free floors of a view's folds, fold by fold through the store, in one call.
+
+    Each fold's held-out readings are ranked by every floor on the gallery, with the next fold prepared while the
+    current one ranks; a floor already in the store is found, never ranked again. `frame` is the frame before any fold:
+    each fold is derived from it with `masks` and `splits`.
+
+    Args:
+        view (View): The view the frame was made from.
+        frame (Frame): The frame before any fold.
+        masks (Masks): The masks a fold is made with, of the split's unit kind.
+        splits (Splits): The leave-one-subject-out split whose rows are the folds.
+        store (Store): The store that keeps each floor's ranking and the readings behind it.
+        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): What each query is ranked against,
+            as `score` takes it.
+        tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
+            others.
+        folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
+            None, is every fold.
+        floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
+            `'signature:profile'`; the defaults for the gallery when None.
+        seed (SupportsIndex): The bootstrap's seed.
+        resamples (SupportsIndex): The bootstrap's resamples.
+        level (SupportsFloat | SupportsIndex): The intervals' coverage.
+        cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        FloorSweep: Every fold's floors, and each floor's spread over the folds when more than one ran.
+
+    Raises:
+        ValueError: An unknown gallery, floor or fold list, or a tolerance that does not fit the gallery.
+        VerdictError: A fold cannot be made or its readings read, no query could be scored, or a floor cannot run on
+            this gallery.
+        ViewError: A fold does not exist.
+        StoreError: The store failed, or the call was stopped.
+        KeyboardInterrupt: Ctrl-C stopped the sweep.
+
+    Example:
+        >>> sweep = verdict.floors_over(view, frame, masks, splits, store=store)
+        >>> sweep.folds[0].held_out
+        'S1'
+    """
+
 def loso(
     embeddings: Embeddings,
     *,
     trained_on: typing.Sequence[str] | typing.Literal['undeclared', 'all-but-holdout'],
     gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
     tol: SupportsIndex | None = None,
-    subjects: SupportsGetItem[int, str] | None = None,
-    floors: SupportsGetItem[int, str] | None = None,
+    subjects: typing.Sequence[str] | None = None,
+    floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
     level: SupportsFloat | SupportsIndex = 0.95,
     dataset: str | None = None,
     store: Store | None = None,
     drop_non_finite: bool = False,
+    cancel: Cancel | None = None,
 ) -> Loso:
     """Scores each subject in turn as the held-out one, and summarises the folds.
 
@@ -1038,15 +1175,16 @@ def loso(
             holds that fold's checkpoint.
         gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): As `score`.
         tol (SupportsIndex | None): As `score`.
-        subjects (SupportsGetItem[int, str] | None): The subjects to hold out, each once, in order; every subject of the
-            readings when None.
-        floors (SupportsGetItem[int, str] | None): As `score`.
+        subjects (Sequence[str] | None): The subjects to hold out, each once, in order; every subject of the readings
+            when None.
+        floors (Sequence[str] | None): As `score`.
         seed (SupportsIndex): As `score`.
         resamples (SupportsIndex): As `score`.
         level (SupportsFloat | SupportsIndex): As `score`.
         dataset (str | None): As `score`.
         store (Store | None): As `score`.
         drop_non_finite (bool): As `score`.
+        cancel (Cancel | None): As `score`.
 
     Returns:
         Loso: The folds' scorecards by subject, and their summary.
@@ -1094,6 +1232,36 @@ def paired_bootstrap(
         True
     """
 
+def plan_summaries(
+    store: Store, plan: str, *, labels: typing.Iterable[str], cancel: Cancel | None = None
+) -> dict[str, Summary2]:
+    """Verdict's held-out summary of a plan for several gallery labels, reading each cell's report once.
+
+    Each label's summary is what `runs.summary(store, plan, label=label)` gives: one `verdict.Loso` per scored
+    `(arm, seed)`, and the cells without a card named in `unscored`. Asking for `n` labels one call at a time reads
+    every report `n` times; this reads each once.
+
+    Args:
+        store (Store): The store.
+        plan (str): The plan: its pin's name (with or without `plan.`), its key, or a unique prefix of its key.
+        labels (Iterable[str]): The galleries, by the label their cards carry; a label that repeats is summarised once.
+        cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        dict[str, Summary2]: Each label, in the order given, and its `runs.Summary`.
+
+    Raises:
+        RunsError: The plan is unknown or ambiguous.
+        VerdictError: The cards cannot be summarised.
+        StoreError: The store failed, or the call was stopped.
+        KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> summaries = verdict.plan_summaries(store, plan.key, labels=['text', 'cross_reader'])
+        >>> list(summaries)
+        ['text', 'cross_reader']
+    """
+
 def score(
     embeddings: Embeddings,
     *,
@@ -1101,14 +1269,15 @@ def score(
     gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: numpy.typing.ArrayLike | None = None,
-    floors: SupportsGetItem[int, str] | None = None,
+    queries: Any | None = None,
+    floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
     level: SupportsFloat | SupportsIndex = 0.95,
     dataset: str | None = None,
     store: Store | None = None,
     drop_non_finite: bool = False,
+    cancel: Cancel | None = None,
 ) -> Scorecard:
     """Scores embeddings on a gallery, with every floor beside every metric.
 
@@ -1134,11 +1303,11 @@ def score(
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).
-        queries (numpy.ArrayLike | None): Score these reading positions as queries instead, each once; not with
-            `holdout`. Every reading when neither.
-        floors (SupportsGetItem[int, str] | None): The floors, as `'length:TOL'` or `'signature:total'`,
-            `'signature:multiset'`, `'signature:profile'`; length 0, 1 and 2 (those narrower than a banded gallery's
-            band), plus each signature when the archive has piece counts, when None.
+        queries (Any | None): Score these reading positions as queries instead, each once; not with `holdout`. Every
+            reading when neither.
+        floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
+            `'signature:profile'`; length 0, 1 and 2 (those narrower than a banded gallery's band), plus each signature
+            when the archive has piece counts, when None.
         seed (SupportsIndex): The bootstrap's seed; the same seed gives the same intervals on any number of threads.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -1147,6 +1316,7 @@ def score(
             them.
         drop_non_finite (bool): Drop queries and candidates whose vector is not finite, and count them in the basis,
             instead of refusing them.
+        cancel (Cancel | None): Stops the scoring when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Scorecard: The scorecard: top-1, top-5, top-10, MRR and rank percentile, each with its floors.
@@ -1164,4 +1334,193 @@ def score(
         ...                      holdout='ZAB')
         >>> 'chance' in str(card.top1)
         True
+    """
+
+def start_floors(
+    embeddings: Embeddings,
+    *,
+    gallery: str = 'cross-reader',
+    tol: SupportsIndex | None = None,
+    holdout: str | None = None,
+    queries: Any | None = None,
+    floors: typing.Sequence[str] | None = None,
+    seed: SupportsIndex = 0,
+    resamples: SupportsIndex = 2000,
+    level: SupportsFloat | SupportsIndex = 0.95,
+    dataset: str | None = None,
+    store: Store | None = None,
+    drop_non_finite: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `floors` and returns its `Task` at once: the floors are scored on a Task thread.
+
+    It takes `floors`' arguments and its result is `floors`', from the running loop.
+
+    Args:
+        embeddings (Embeddings): The readings (and piece counts) to build the floors from.
+        gallery (str): What each query is ranked against.
+        tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
+        holdout (str | None): Score only this subject's readings as queries.
+        queries (Any | None): Score these reading positions as queries instead.
+        floors (Sequence[str] | None): The floors to score.
+        seed (SupportsIndex): The bootstrap's seed.
+        resamples (SupportsIndex): The bootstrap's resamples.
+        level (SupportsFloat | SupportsIndex): The intervals' coverage.
+        dataset (str | None): What the basis calls the dataset.
+        store (Store | None): A store that keeps each floor's ranking.
+        drop_non_finite (bool): Build the gallery without the non-finite vectors.
+        cancel (Cancel | None): Stops the scoring when fired.
+
+    Returns:
+        Task: The Task, whose result is the dict of scorecards `floors` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_floors_over(
+    view: View,
+    frame: Frame,
+    masks: Masks,
+    splits: Splits,
+    *,
+    store: Store,
+    gallery: str = 'cross-reader',
+    tol: SupportsIndex | None = None,
+    folds: Any | None = None,
+    floors: SupportsGetItem[int, str] | None = None,
+    seed: SupportsIndex = 0,
+    resamples: SupportsIndex = 2000,
+    level: SupportsFloat | SupportsIndex = 0.95,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `floors_over` and returns its `Task` at once: the folds are ranked on a Task thread.
+
+    It takes `floors_over`'s arguments and its result is `floors_over`'s, from the running loop.
+
+    Args:
+        view (View): The view the frame was made from.
+        frame (Frame): The frame before any fold.
+        masks (Masks): The masks a fold is made with.
+        splits (Splits): The split whose rows are the folds.
+        store (Store): The store that keeps each floor's ranking.
+        gallery (str): What each query is ranked against.
+        tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
+        folds (Any | None): The folds to take, or `'all'`.
+        floors (SupportsGetItem[int, str] | None): The floors, or the defaults for the gallery.
+        seed (SupportsIndex): The bootstrap's seed.
+        resamples (SupportsIndex): The bootstrap's resamples.
+        level (SupportsFloat | SupportsIndex): The intervals' coverage.
+        cancel (Cancel | None): Stops the call when fired.
+
+    Returns:
+        Task: The Task, whose result is the `FloorSweep` `floors_over` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_loso(
+    embeddings: Embeddings,
+    *,
+    trained_on: Any,
+    gallery: str = 'cross-reader',
+    tol: SupportsIndex | None = None,
+    subjects: typing.Sequence[str] | None = None,
+    floors: typing.Sequence[str] | None = None,
+    seed: SupportsIndex = 0,
+    resamples: SupportsIndex = 2000,
+    level: SupportsFloat | SupportsIndex = 0.95,
+    dataset: str | None = None,
+    store: Store | None = None,
+    drop_non_finite: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `loso` and returns its `Task` at once: the sweep runs on a Task thread.
+
+    It takes `loso`'s arguments and its result is `loso`'s, from the running loop.
+
+    Args:
+        embeddings (Embeddings): The vectors and readings to score.
+        trained_on (Any): The subjects the model was trained on, as `loso` takes it.
+        gallery (str): What each query is ranked against.
+        tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
+        subjects (Sequence[str] | None): The subjects to hold out, each once, in order.
+        floors (Sequence[str] | None): The floors to score beside the metrics.
+        seed (SupportsIndex): The bootstrap's seed.
+        resamples (SupportsIndex): The bootstrap's resamples.
+        level (SupportsFloat | SupportsIndex): The intervals' coverage.
+        dataset (str | None): What the basis calls the dataset.
+        store (Store | None): A store that keeps each finished fold.
+        drop_non_finite (bool): Drop queries and candidates whose vector is not finite, and count them in the basis.
+        cancel (Cancel | None): Stops the sweep when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Loso` `loso` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_plan_summaries(store: Store, plan: str, *, labels: Any, cancel: Cancel | None = None) -> Task:
+    """Starts `plan_summaries` and returns its `Task` at once: the reports are read on a Task thread.
+
+    It takes `plan_summaries`'s arguments and its result is `plan_summaries`'s, from the running loop.
+
+    Args:
+        store (Store): The store.
+        plan (str): The plan, as `plan_summaries` takes it.
+        labels (Any): The galleries, by the label their cards carry.
+        cancel (Cancel | None): Stops the call when fired.
+
+    Returns:
+        Task: The Task, whose result is the dict `plan_summaries` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_score(
+    embeddings: Embeddings,
+    *,
+    trained_on: Any,
+    gallery: str = 'cross-reader',
+    tol: SupportsIndex | None = None,
+    holdout: str | None = None,
+    queries: Any | None = None,
+    floors: typing.Sequence[str] | None = None,
+    seed: SupportsIndex = 0,
+    resamples: SupportsIndex = 2000,
+    level: SupportsFloat | SupportsIndex = 0.95,
+    dataset: str | None = None,
+    store: Store | None = None,
+    drop_non_finite: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `score` and returns its `Task` at once: the scoring runs on a Task thread.
+
+    It takes `score`'s arguments and its result is `score`'s, from the running loop.
+
+    Args:
+        embeddings (Embeddings): The vectors and readings to score.
+        trained_on (Any): The subjects the model was trained on, `'undeclared'` or `'all-but-holdout'`, as `score` takes
+            it.
+        gallery (str): What each query is ranked against.
+        tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
+        holdout (str | None): Score only this subject's readings as queries.
+        queries (Any | None): Score these reading positions as queries instead.
+        floors (Sequence[str] | None): The floors to score beside the metrics.
+        seed (SupportsIndex): The bootstrap's seed.
+        resamples (SupportsIndex): The bootstrap's resamples.
+        level (SupportsFloat | SupportsIndex): The intervals' coverage.
+        dataset (str | None): What the basis calls the dataset.
+        store (Store | None): A store that keeps the scorecard and each floor's ranking.
+        drop_non_finite (bool): Drop queries and candidates whose vector is not finite, and count them in the basis.
+        cancel (Cancel | None): Stops the scoring when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Scorecard` `score` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
     """

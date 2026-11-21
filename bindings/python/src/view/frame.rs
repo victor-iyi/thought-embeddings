@@ -1,37 +1,25 @@
 //! A frame as a Python class: [`PyFrame`] (`Frame`), with the helpers its methods and its neighbours share.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::*;
 use the::store::Cancel;
-use the::view::{Bands, Basis, Fit, Frame, Per, Role, ViewError};
+use the::view::{Bands, Basis, Frame, ViewError};
 
 use super::array::{NdArray, array};
-use super::band::PyBandPower;
+use super::band::{PyBandPower, band_spec};
 use super::batch::PyBatch;
+use super::build::object;
 use super::fitted::PyFitted;
+use super::folds::{FoldFrames, folds_job, tuple_of};
+use super::prepare::{fit_for, fit_of, folds_of};
 use super::tables::{PyMasks, PySplits, role};
-use super::{parse, to_py_view};
+use super::to_py_view;
 use crate::arrays::ints;
-use crate::cancel::run_cancellable;
-
-/// Role names from one name or any iterable of names (a list, a tuple, a set).
-///
-/// # Errors
-///
-/// `TypeError` if `roles` is neither a string nor an iterable of strings.
-fn role_names(roles: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
-  if let Ok(one) = roles.extract::<String>() {
-    return Ok(vec![one]);
-  }
-
-  roles
-    .try_iter()
-    .and_then(|names| names.map(|name| name?.extract::<String>()).collect())
-    .map_err(|_| PyTypeError::new_err("roles must be a role name or an iterable of role names"))
-}
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::task::{PyTask, start_thread};
 
 /// A basis as Verdict names it: `train_split`, `enrollment` or `unsplit`.
 pub(super) fn basis(basis: Basis) -> String {
@@ -41,23 +29,59 @@ pub(super) fn basis(basis: Basis) -> String {
     .unwrap_or_default()
 }
 
-/// Runs one build of `frame` on a worker thread, under a token of its own that Ctrl-C fires.
+/// Runs one build of `frame` on a worker thread, under a child of `cancel` that Ctrl-C fires, or a token of its own.
 ///
 /// The build polls that token, not the one `frame` was made with: a token stays fired, so each call needs its own.
 ///
 /// # Errors
 ///
 /// `KeyboardInterrupt` when Ctrl-C stopped the build, and the build's own error, as [`to_py_view`] maps it.
-pub(super) fn build<T, F>(py: Python<'_>, frame: &Arc<Frame>, job: F) -> PyResult<T>
+pub(super) fn build<T, F>(
+  py: Python<'_>,
+  frame: &Arc<Frame>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+  job: F,
+) -> PyResult<T>
 where
   T: Send + 'static,
   F: FnOnce(Frame) -> Result<T, ViewError> + Send + 'static,
 {
-  let cancel = Cancel::new();
+  let cancel: Cancel = job_cancel(cancel.map(Bound::get));
   let frame = Frame::clone(frame).with_cancel(cancel.clone());
 
   run_cancellable(py, "view", &cancel, to_py_view, move || job(frame))
 }
+
+/// Starts one build of `frame` as a Task on a Task thread; `wrap` makes the Python object of its result, on the loop.
+///
+/// # Errors
+///
+/// `RuntimeError` outside a running loop, or if the runtime cannot start.
+fn start<T, F, W>(
+  py: Python<'_>,
+  frame: &Arc<Frame>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+  job: F,
+  wrap: W,
+) -> PyResult<PyTask>
+where
+  T: Send + 'static,
+  F: FnOnce(Frame) -> Result<T, ViewError> + Send + 'static,
+  W: FnOnce(Python<'_>, T) -> PyResult<Py<PyAny>> + Send + 'static,
+{
+  let frame = Arc::clone(frame);
+
+  start_thread(py, "view", job_cancel(cancel.map(Bound::get)), move |cancel| {
+    let frame = Frame::clone(&frame).with_cancel(cancel.clone());
+    let made = job(frame).map_err(to_py_view)?;
+
+    Ok(Box::new(move |py| wrap(py, made)))
+  })
+}
+
+// The signature shows the default as a literal, which stubs and the rendered awaitables can print; this keeps it the
+// library's.
+const _: () = assert!(Bands::TRANSITION_HZ == 1.0);
 
 /// Epoch rows from a one-dimensional NumPy array of `uint32`, `int64` or `uint64` (read through the buffer protocol,
 /// one copy), or from any sequence of ints.
@@ -116,6 +140,29 @@ pub(crate) fn rows_of(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Vec<u
 pub(crate) struct PyFrame {
   /// The Rust frame.
   pub(crate) inner: Arc<Frame>,
+}
+
+impl PyFrame {
+  /// The job `folds` and `start_folds` run: the arguments parsed, before any work.
+  fn folds_job(
+    masks: &PyMasks,
+    splits: &PySplits,
+    folds: Option<&Bound<'_, PyAny>>,
+    transform: Option<&str>,
+    roles: Option<&Bound<'_, PyAny>>,
+    per: Option<&str>,
+    shrinkage: f64,
+  ) -> PyResult<impl FnOnce(Frame) -> Result<Vec<the::view::FoldFrame>, ViewError> + Send + 'static> {
+    let asked = folds_of(folds)?.unwrap_or(super::folds::Asked::All);
+    let fit = fit_of(transform, roles, per, shrinkage)?;
+
+    Ok(folds_job(
+      Arc::clone(&masks.inner),
+      Arc::clone(&splits.inner),
+      asked,
+      fit,
+    ))
+  }
 }
 
 #[pymethods]
@@ -184,19 +231,158 @@ impl PyFrame {
   ///     masks: Masks over the frame's epochs, of the split's unit kind.
   ///     splits: The split.
   ///     fold: The fold's index in `splits.folds`.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The frame in the fold; its `id` changes, so fits do not carry over between folds.
   ///
   /// Raises:
   ///     ViewError: The masks are over other epochs, of another unit kind than the split, or the fold does not exist.
-  #[pyo3(signature = (masks, splits, fold) -> "Frame")]
-  fn fold(&self, py: Python<'_>, masks: &PyMasks, splits: &PySplits, fold: usize) -> PyResult<Self> {
+  #[pyo3(signature = (masks, splits, fold, *, cancel = None) -> "Frame")]
+  fn fold(
+    &self,
+    py: Python<'_>,
+    masks: &PyMasks,
+    splits: &PySplits,
+    fold: usize,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<Self> {
     let (masks, splits) = (Arc::clone(&masks.inner), Arc::clone(&splits.inner));
-    let folded = build(py, &self.inner, move |frame| frame.fold(&masks, &splits, fold))?;
+    let folded = build(py, &self.inner, cancel, move |frame| frame.fold(&masks, &splits, fold))?;
 
     Ok(Self {
       inner: Arc::new(folded),
+    })
+  }
+
+  /// Starts `fold` and returns its `Task` at once: the frame is derived on a Task thread.
+  ///
+  /// Args:
+  ///     masks: Masks over the frame's epochs.
+  ///     splits: The split.
+  ///     fold: The fold's index in `splits.folds`.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Frame` `fold` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (masks, splits, fold, *, cancel = None))]
+  fn start_fold(
+    &self,
+    py: Python<'_>,
+    masks: &PyMasks,
+    splits: &PySplits,
+    fold: usize,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let (masks, splits) = (Arc::clone(&masks.inner), Arc::clone(&splits.inner));
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |frame| frame.fold(&masks, &splits, fold),
+      |py, folded| {
+        object(
+          py,
+          Self {
+            inner: Arc::new(folded),
+          },
+        )
+      },
+    )
+  }
+
+  /// The frame inside several folds of a split in one call, each with the transform fitted in it.
+  ///
+  /// Each entry is what `fold` and then `fit` give for that fold: the frames are derived side by side and the fits
+  /// made one after another in the order given, so a whole fold set-up crosses into Rust once.
+  ///
+  /// Args:
+  ///     masks: Masks over the frame's epochs, of the split's unit kind.
+  ///     splits: The split.
+  ///     folds: The folds' indexes in `splits.folds`, in the order wanted; `'all'`, or None, is every fold, in order.
+  ///     transform: `zscore` or `euclidean` to fit in each fold's frame; no fit when None.
+  ///     roles: The roles whose epochs each fit sees, as `fit` takes them.
+  ///     per: Pool every subject, or fit each on its own, as `fit` takes it.
+  ///     shrinkage: For `euclidean`, how far the covariance is pulled toward its mean eigenvalue, 0 to 1.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
+  ///
+  /// Returns:
+  ///     One `FoldFrame` per fold, in the order given.
+  ///
+  /// Raises:
+  ///     ValueError: An unknown transform, role or fold list.
+  ///     ViewError: The masks are over other epochs or of another unit kind than the split, a fold does not exist, or
+  ///         a fit fails; the first failing fold is the one reported.
+  #[pyo3(signature = (
+    masks,
+    splits,
+    folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
+    *,
+    transform: "typing.Literal['zscore', 'euclidean'] | None" = None,
+    roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
+    per: "typing.Literal['pool', 'subject'] | None" = None,
+    shrinkage = 0.0,
+    cancel = None,
+  ))]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
+  fn folds<'py>(
+    &self,
+    py: Python<'py>,
+    masks: &PyMasks,
+    splits: &PySplits,
+    folds: Option<&Bound<'_, PyAny>>,
+    transform: Option<&str>,
+    roles: Option<&Bound<'_, PyAny>>,
+    per: Option<&str>,
+    shrinkage: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<FoldFrames<'py>> {
+    let job = Self::folds_job(masks, splits, folds, transform, roles, per, shrinkage)?;
+
+    Ok(FoldFrames::new(
+      tuple_of(py, build(py, &self.inner, cancel, job)?)?.into_any(),
+    ))
+  }
+
+  /// Starts `folds` and returns its `Task` at once: the folds are derived and fitted on a Task thread.
+  ///
+  /// Args:
+  ///     masks: Masks over the frame's epochs.
+  ///     splits: The split.
+  ///     folds: The folds' indexes in the order wanted, or `'all'`.
+  ///     transform: The transform to fit in each fold's frame, if any.
+  ///     roles: The roles whose epochs each fit sees.
+  ///     per: Pool every subject, or fit each on its own.
+  ///     shrinkage: For `euclidean`, the covariance shrinkage.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the tuple `folds` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (masks, splits, folds = None, *, transform = None, roles = None, per = None, shrinkage = 0.0, cancel = None))]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
+  fn start_folds(
+    &self,
+    py: Python<'_>,
+    masks: &PyMasks,
+    splits: &PySplits,
+    folds: Option<&Bound<'_, PyAny>>,
+    transform: Option<&str>,
+    roles: Option<&Bound<'_, PyAny>>,
+    per: Option<&str>,
+    shrinkage: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let job = Self::folds_job(masks, splits, folds, transform, roles, per, shrinkage)?;
+
+    start(py, &self.inner, cancel, job, |py, folded| {
+      Ok(tuple_of(py, folded)?.into_any().unbind())
     })
   }
 
@@ -209,6 +395,7 @@ impl PyFrame {
   ///         `euclidean`. Outside a fold every epoch is seen.
   ///     per: Pool every subject, or fit each on its own; by default `pool` for `zscore`, `subject` for `euclidean`.
   ///     shrinkage: For `euclidean`, how far the covariance is pulled toward its mean eigenvalue, 0 to 1.
+  ///     cancel: Stops the fit when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The fit, whose `basis` says what it saw.
@@ -221,6 +408,7 @@ impl PyFrame {
     roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
     per: "typing.Literal['pool', 'subject'] | None" = None,
     shrinkage = 0.0,
+    cancel = None,
   ) -> "Fitted")]
   fn fit(
     &self,
@@ -229,37 +417,56 @@ impl PyFrame {
     roles: Option<&Bound<'_, PyAny>>,
     per: Option<&str>,
     shrinkage: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyFitted> {
-    let mut fit = match transform {
-      "zscore" if shrinkage != 0.0 => {
-        return Err(PyValueError::new_err("shrinkage applies to euclidean, not zscore"));
-      }
-      "zscore" => Fit::zscore(),
-      "euclidean" => Fit::euclidean(shrinkage),
-      other => {
-        return Err(PyValueError::new_err(format!(
-          "unknown transform {other:?}; choose zscore or euclidean"
-        )));
-      }
-    };
-
-    if let Some(roles) = roles {
-      let roles: Vec<Role> = role_names(roles)?
-        .iter()
-        .map(|name| role(name))
-        .collect::<PyResult<_>>()?;
-      fit = fit.roles_of(&roles);
-    }
-
-    if let Some(per) = per {
-      fit = fit.per_of(parse::<Per>("per", per, &["pool", "subject"])?);
-    }
-
-    let fitted = build(py, &self.inner, move |frame| frame.fit(&fit))?;
+    let fit = fit_for(transform, roles, per, shrinkage)?;
+    let fitted = build(py, &self.inner, cancel, move |frame| frame.fit(&fit))?;
 
     Ok(PyFitted {
       inner: Arc::new(fitted),
     })
+  }
+
+  /// Starts `fit` and returns its `Task` at once: the fit is made on a Task thread.
+  ///
+  /// Args:
+  ///     transform: `zscore` or `euclidean`.
+  ///     roles: The roles whose epochs the fit sees.
+  ///     per: Pool every subject, or fit each on its own.
+  ///     shrinkage: For `euclidean`, the covariance shrinkage.
+  ///     cancel: Stops the fit when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Fitted` `fit` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (transform, *, roles = None, per = None, shrinkage = 0.0, cancel = None))]
+  fn start_fit(
+    &self,
+    py: Python<'_>,
+    transform: &str,
+    roles: Option<&Bound<'_, PyAny>>,
+    per: Option<&str>,
+    shrinkage: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let fit = fit_for(transform, roles, per, shrinkage)?;
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |frame| frame.fit(&fit),
+      |py, fitted| {
+        object(
+          py,
+          PyFitted {
+            inner: Arc::new(fitted),
+          },
+        )
+      },
+    )
   }
 
   /// Packs epochs into a batch, through a fit if given.
@@ -293,14 +500,11 @@ impl PyFrame {
     };
 
     let (frame, fitted) = (Arc::clone(&self.inner), fit.map(|fit| Arc::clone(&fit.inner)));
-    let held = &out.get().inner;
+    let held = Arc::clone(&out.get().inner);
 
-    py.detach(move || {
-      let mut ring = held.lock().unwrap_or_else(PoisonError::into_inner);
-
-      ring.pack(|batch| frame.pack(&rows, fitted.as_deref(), batch))
-    })
-    .map_err(to_py_view)?;
+    // The ring skips every buffer being packed ahead, queued, shown or held by an array.
+    py.detach(move || held.pack(|batch| frame.pack(&rows, fitted.as_deref(), batch)))
+      .map_err(to_py_view)?;
 
     Ok(out)
   }
@@ -314,6 +518,7 @@ impl PyFrame {
   ///     bands: `(name, low_hz, high_hz)` per band; the classic delta, theta, alpha, beta and gamma when None.
   ///     measure: Average the envelope (`amplitude`) or its square (`power`).
   ///     transition: How far outside each edge the gain falls to zero, in Hz; positive.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The band power.
@@ -324,7 +529,9 @@ impl PyFrame {
   #[pyo3(signature = (
     bands: "list[tuple[str, float, float]] | None" = None,
     measure: "typing.Literal['amplitude', 'power']" = "amplitude",
-    transition = Bands::TRANSITION_HZ,
+    transition = 1.0,
+    *,
+    cancel = None,
   ) -> "BandPower")]
   fn band_power(
     &self,
@@ -332,8 +539,51 @@ impl PyFrame {
     bands: Option<Vec<(String, f64, f64)>>,
     measure: &str,
     transition: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyBandPower> {
-    super::band::band_power(py, &self.inner, bands, measure, transition)
+    let spec = band_spec(bands, measure, transition)?;
+    let power = build(py, &self.inner, cancel, move |frame| frame.band_power(&spec))?;
+
+    Ok(PyBandPower { inner: Arc::new(power) })
+  }
+
+  /// Starts `band_power` and returns its `Task` at once: the band power is computed on a Task thread.
+  ///
+  /// Args:
+  ///     bands: `(name, low_hz, high_hz)` per band; the classic five when None.
+  ///     measure: Average the envelope (`amplitude`) or its square (`power`).
+  ///     transition: How far outside each edge the gain falls to zero, in Hz.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `BandPower` `band_power` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (
+    bands: "list[tuple[str, float, float]] | None" = None,
+    measure = "amplitude",
+    transition = 1.0,
+    *,
+    cancel = None,
+  ))]
+  fn start_band_power(
+    &self,
+    py: Python<'_>,
+    bands: Option<Vec<(String, f64, f64)>>,
+    measure: &str,
+    transition: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let spec = band_spec(bands, measure, transition)?;
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |frame| frame.band_power(&spec),
+      |py, power| object(py, PyBandPower { inner: Arc::new(power) }),
+    )
   }
 
   /// The number of epochs the frame holds: `len(frame.all)`.

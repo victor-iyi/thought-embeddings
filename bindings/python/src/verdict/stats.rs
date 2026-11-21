@@ -133,26 +133,6 @@ pub(crate) fn binomial_tail(hits: u64, n: u64, p: f64) -> f64 {
   the::verdict::binomial_tail(hits, n, p)
 }
 
-/// The same tail as the retired Python reference computed it: one minus the lower sum.
-///
-/// Only for reproducing a reported number; it cannot show a tail below about 1e-16.
-///
-/// Args:
-///     hits: The successes.
-///     n: The trials.
-///     p: The chance of one success.
-///
-/// Returns:
-///     The upper tail, as the reference reports it.
-///
-/// Example:
-///     >>> round(verdict.binomial_tail_python(3, 3, 0.5), 6)
-///     0.125
-#[pyfunction]
-pub(crate) fn binomial_tail_python(hits: i64, n: i64, p: f64) -> f64 {
-  the::verdict::binomial_tail_python(hits, n, p)
-}
-
 /// The expected rank percentile of a random ranking of `n` candidates of which `k` are positive.
 ///
 /// Args:

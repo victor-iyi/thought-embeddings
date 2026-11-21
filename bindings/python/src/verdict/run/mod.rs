@@ -4,23 +4,23 @@
 //! Each runs on a worker thread while the caller waits, so Ctrl-C cancels it and other Python threads keep running; the
 //! ranking, every floor and every bootstrap inside already use all cores.
 
+mod calls;
+mod over;
 mod settings;
+mod start;
 
 use std::sync::Arc;
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use the::store::Cancel;
-use the::verdict::{
-  Fit, FloorCache, FloorInputs, LosoSummary, ModelFit, VerdictError as Error, floor_ranking, floor_scorecards,
-};
 
-use self::settings::{
-  Settings, TrainedOn, distinct, floor_specs, gallery_for, one_card, query_rows, readings_key, subject_rows,
-};
+pub(crate) use self::over::{PyFloorSweep, PyFoldFloors, floors_over_call, start_floors_over};
+pub(crate) use self::start::{start_floors, start_loso, start_score};
+
+use self::calls::{FloorsCall, LosoCall, ScoreCall, cards_dict};
 use super::embeddings::PyEmbeddings;
-use super::{PyLoso, PyScorecard, floor_name, to_py_verdict};
-use crate::cancel::run_cancellable;
+use super::{PyLoso, PyScorecard, to_py_verdict};
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::store::PyStore;
 
 /// Scores embeddings on a gallery, with every floor beside every metric.
@@ -57,6 +57,7 @@ use crate::store::PyStore;
 ///     store: A store that keeps the scorecard and each floor's ranking, so the same scoring again finds them.
 ///     drop_non_finite: Drop queries and candidates whose vector is not finite, and count them in the basis, instead
 ///         of refusing them.
+///     cancel: Stops the scoring when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The scorecard: top-1, top-5, top-10, MRR and rank percentile, each with its floors.
@@ -82,14 +83,15 @@ use crate::store::PyStore;
   gallery: "typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']" = "cross-reader",
   tol = None,
   holdout = None,
-  queries: "numpy.typing.ArrayLike | None" = None,
-  floors = None,
+  queries = None,
+  floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
   level = 0.95,
   dataset = None,
   store = None,
   drop_non_finite = false,
+  cancel = None,
 ) -> "Scorecard")]
 #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
 pub(crate) fn score(
@@ -107,11 +109,16 @@ pub(crate) fn score(
   dataset: Option<String>,
   store: Option<&PyStore>,
   drop_non_finite: bool,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyScorecard> {
-  let settings = Settings::new(
+  let call = ScoreCall::parse(
+    py,
     embeddings,
+    trained_on,
     gallery,
     tol,
+    holdout,
+    queries,
     floors,
     seed,
     resamples,
@@ -120,17 +127,10 @@ pub(crate) fn score(
     store,
     drop_non_finite,
   )?;
-  let rows = query_rows(py, &embeddings.inner.readings, holdout, queries)?;
-  let model = TrainedOn::parse(trained_on)?.model_fit(&embeddings.inner.readings, holdout)?;
-  let source = Arc::clone(&embeddings.inner);
-  let cancel = Cancel::new();
-  let token = cancel.clone();
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, token) = (call.body(), cancel.clone());
 
-  let card = run_cancellable(py, "score", &cancel, to_py_verdict, move || {
-    let key = readings_key(&source, &settings)?;
-
-    one_card(&source, &settings, key, &rows, model, &token)
-  })?;
+  let card = run_cancellable(py, "score", &cancel, to_py_verdict, move || body(&token))?;
 
   Ok(PyScorecard { inner: Arc::new(card) })
 }
@@ -156,6 +156,7 @@ pub(crate) fn score(
 ///     dataset: As `score`.
 ///     store: As `score`.
 ///     drop_non_finite: As `score`.
+///     cancel: As `score`.
 ///
 /// Returns:
 ///     The folds' scorecards by subject, and their summary.
@@ -177,14 +178,15 @@ pub(crate) fn score(
   trained_on: "typing.Sequence[str] | typing.Literal['undeclared', 'all-but-holdout']",
   gallery: "typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']" = "cross-reader",
   tol = None,
-  subjects = None,
-  floors = None,
+  subjects: "typing.Sequence[str] | None" = None,
+  floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
   level = 0.95,
   dataset = None,
   store = None,
   drop_non_finite = false,
+  cancel = None,
 ) -> "Loso")]
 #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
 pub(crate) fn loso(
@@ -201,11 +203,14 @@ pub(crate) fn loso(
   dataset: Option<String>,
   store: Option<&PyStore>,
   drop_non_finite: bool,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyLoso> {
-  let settings = Settings::new(
+  let call = LosoCall::parse(
     embeddings,
+    trained_on,
     gallery,
     tol,
+    subjects,
     floors,
     seed,
     resamples,
@@ -214,43 +219,10 @@ pub(crate) fn loso(
     store,
     drop_non_finite,
   )?;
-  let readings = &embeddings.inner.readings;
-  let held = subjects.unwrap_or_else(|| readings.subjects().to_vec());
-  let declared = TrainedOn::parse(trained_on)?;
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, token) = (call.body(), cancel.clone());
 
-  distinct("subjects", &held)?;
-
-  let scopes = held
-    .into_iter()
-    .map(|name| {
-      let rows = subject_rows(readings, &name)?;
-      let model = declared.model_fit(readings, Some(&name))?;
-
-      Ok((name, rows, model))
-    })
-    .collect::<PyResult<Vec<_>>>()?;
-
-  let source = Arc::clone(&embeddings.inner);
-  let cancel = Cancel::new();
-  let token = cancel.clone();
-
-  let (folds, summary) = run_cancellable(py, "loso", &cancel, to_py_verdict, move || {
-    let key = readings_key(&source, &settings)?;
-
-    // One fold at a time: the ranking, each floor and each bootstrap already run on all cores, and with a store a
-    // finished fold is kept, so a rerun skips it.
-    let cards = scopes
-      .into_iter()
-      .map(|(name, rows, model)| one_card(&source, &settings, key, &rows, model, &token).map(|card| (name, card)))
-      .collect::<Result<Vec<_>, Error>>()?;
-
-    // Summarised here, from the owned scorecards, before each is shared with Python.
-    let (names, cards): (Vec<_>, Vec<_>) = cards.into_iter().unzip();
-    let summary = LosoSummary::from_folds(&cards)?;
-    let folds = names.into_iter().zip(cards.into_iter().map(Arc::new)).collect();
-
-    Ok((folds, summary))
-  })?;
+  let (folds, summary) = run_cancellable(py, "loso", &cancel, to_py_verdict, move || body(&token))?;
 
   Ok(PyLoso { folds, summary })
 }
@@ -276,6 +248,7 @@ pub(crate) fn loso(
 ///     store: As `score`.
 ///     drop_non_finite: Build the gallery without the non-finite vectors, as a `score` with the same flag does, so
 ///         the floors stay on the model's basis.
+///     cancel: As `score`.
 ///
 /// Returns:
 ///     Each floor's scorecard, by the floor's name (`'length:0'`, `'signature:total'`, ...).
@@ -296,14 +269,15 @@ pub(crate) fn loso(
   gallery: "typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']" = "cross-reader",
   tol = None,
   holdout = None,
-  queries: "numpy.typing.ArrayLike | None" = None,
-  floors = None,
+  queries = None,
+  floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
   level = 0.95,
   dataset = None,
   store = None,
   drop_non_finite = false,
+  cancel = None,
 ) -> "dict[str, Scorecard]")]
 #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
 pub(crate) fn floors<'py>(
@@ -320,11 +294,15 @@ pub(crate) fn floors<'py>(
   dataset: Option<String>,
   store: Option<&PyStore>,
   drop_non_finite: bool,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-  let settings = Settings::new(
+  let call = FloorsCall::parse(
+    py,
     embeddings,
     gallery,
     tol,
+    holdout,
+    queries,
     floors,
     seed,
     resamples,
@@ -333,45 +311,10 @@ pub(crate) fn floors<'py>(
     store,
     drop_non_finite,
   )?;
-  let rows = query_rows(py, &embeddings.inner.readings, holdout, queries)?;
-  let source = Arc::clone(&embeddings.inner);
-  let cancel = Cancel::new();
-  let token = cancel.clone();
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, token) = (call.body(), cancel.clone());
 
-  let cards = run_cancellable(py, "floors", &cancel, to_py_verdict, move || {
-    let inputs = FloorInputs {
-      pieces: source.pieces.as_ref(),
-      features: Vec::new(),
-    };
-    let specs = floor_specs(&settings, &inputs);
-    let gallery = gallery_for(&source, settings.spec, &rows, settings.drop_non_finite)?;
+  let cards = run_cancellable(py, "floors", &cancel, to_py_verdict, move || body(&token))?;
 
-    let rankings = match &settings.store {
-      Some(store) => {
-        FloorCache::new(store)
-          .rankings(&specs, &gallery, &inputs, &Fit::None, &token)?
-          .rankings
-      }
-      None => specs
-        .into_iter()
-        .map(|spec| floor_ranking(&spec, &gallery, &inputs, &Fit::None, &token).map(|ranking| (spec, ranking)))
-        .collect::<Result<Vec<_>, Error>>()?,
-    };
-
-    floor_scorecards(
-      &gallery,
-      &source.readings,
-      &rankings,
-      &settings.context(ModelFit::Undeclared),
-      &token,
-    )
-  })?;
-
-  let out = PyDict::new(py);
-
-  for (spec, card) in cards {
-    out.set_item(floor_name(&spec), PyScorecard { inner: Arc::new(card) })?;
-  }
-
-  Ok(out)
+  cards_dict(py, cards)
 }

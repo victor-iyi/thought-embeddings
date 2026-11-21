@@ -16,11 +16,12 @@ use the::dash::error::DashError as Error;
 use the::dash::{DashOptions, Dashboard, HostInfo, Selection};
 use the::store::{Cancel, Store};
 
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::compute::{process_settings, to_py_compute};
 use crate::convert;
 use crate::error::native_error;
 use crate::store::{PyStore, to_py};
+use crate::task::{Deliver, PyTask, run_body, start_thread};
 use crate::train::to_py_train_as;
 
 native_error! {
@@ -109,6 +110,60 @@ pub(crate) struct PyDashboard {
   url: String,
   /// The server, until it is stopped.
   server: Mutex<Option<Dashboard>>,
+}
+
+// A dashboard nobody stopped is released wherever its last reference goes: on an event loop's thread when an awaited
+// serve was given up, or on the completer. Stopping it there would hold that thread, and the interpreter, while the
+// server winds down, so a plain thread stops it instead.
+impl Drop for PyDashboard {
+  fn drop(&mut self) {
+    let Some(server) = self
+      .server
+      .get_mut()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .take()
+    else {
+      return;
+    };
+
+    // Shared with the thread, so a thread that cannot start leaves the server here to stop.
+    let slot = std::sync::Arc::new(Mutex::new(Some(server)));
+    let theirs = std::sync::Arc::clone(&slot);
+
+    let started = std::thread::Builder::new()
+      .name("the-dash-stop".to_owned())
+      .spawn(move || {
+        if let Some(server) = theirs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+          stop_unstopped(server);
+        }
+      });
+
+    if started.is_ok() {
+      return;
+    }
+
+    let Some(server) = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else {
+      return;
+    };
+
+    // No thread to stop it on: it stops here, with the interpreter released while it winds down.
+    let mut server = Some(server);
+
+    let _ = Python::try_attach(|py| {
+      if let Some(server) = server.take() {
+        py.detach(move || stop_unstopped(server));
+      }
+    });
+
+    drop(server);
+  }
+}
+
+/// Stops a dashboard released while it served, saying so at DEBUG on the thread that stops it.
+fn stop_unstopped(server: Dashboard) {
+  tracing::debug!(target: "the_py::dash", "stopping a dashboard released while it served");
+
+  drop(server.stop());
 }
 
 #[pymethods]
@@ -200,6 +255,8 @@ impl PyDashboard {
 ///     bind: The address to bind.
 ///     port: The port; 0 for a free one.
 ///     control: Whether pause, resume, stop and seal are served.
+///     cancel: Stops the start when fired; Ctrl-C fires only the call's own child of it. A dashboard already
+///         running is stopped with its `stop()`.
 ///
 /// Returns:
 ///     The running dashboard.
@@ -207,29 +264,91 @@ impl PyDashboard {
 /// Raises:
 ///     ValueError: `bind` is not an IP address.
 ///     DashError: The address cannot be bound, or a server thread cannot start.
-///     StoreError: The store failed.
+///     StoreError: The store failed, or `cancel` fired before the server ran.
+///     KeyboardInterrupt: The start was interrupted; nothing is served.
 ///
 /// Example:
 ///     >>> served = _native.dash.serve(store, port=0)
 ///     >>> served.stop()
 #[pyfunction]
-#[pyo3(signature = (store, *, bind = "127.0.0.1", port = 7878, control = true))]
-pub(crate) fn serve(py: Python<'_>, store: &PyStore, bind: &str, port: u16, control: bool) -> PyResult<PyDashboard> {
+#[pyo3(signature = (store, *, bind = "127.0.0.1", port = 7878, control = true, cancel = None))]
+pub(crate) fn serve(
+  py: Python<'_>,
+  store: &PyStore,
+  bind: &str,
+  port: u16,
+  control: bool,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyDashboard> {
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, watch) = (serving(store, bind, port, control)?, cancel.clone());
+
+  run_cancellable(py, "dash-serve", &cancel, std::convert::identity, move || body(&watch))
+}
+
+/// Starts `serve` and returns its `Task` at once: the host is described and the server started on a Task thread.
+///
+/// It takes `serve`'s arguments and its result is `serve`'s, from the running loop.
+///
+/// Args:
+///     store: The store, read only except for the requests sent to runs.
+///     bind: The address to bind.
+///     port: The port; 0 for a free one.
+///     control: Whether pause, resume, stop and seal are served.
+///     cancel: Stops the start when fired. A dashboard already running is stopped with its `stop()`.
+///
+/// Returns:
+///     The Task, whose result is the running `Dashboard`.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+///     ValueError: `bind` is not an IP address.
+#[pyfunction]
+#[pyo3(signature = (store, *, bind = "127.0.0.1", port = 7878, control = true, cancel = None))]
+pub(crate) fn start_serve(
+  py: Python<'_>,
+  store: &PyStore,
+  bind: &str,
+  port: u16,
+  control: bool,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = serving(store, bind, port, control)?;
+
+  start_thread(py, "dash-serve", job_cancel(cancel.map(Bound::get)), move |cancel| {
+    let served = body(cancel)?;
+
+    Ok(Box::new(move |py| Ok(Py::new(py, served)?.into_any())))
+  })
+}
+
+/// The body of `serve` and `start_serve`, the address checked on the calling thread.
+///
+/// # Errors
+///
+/// `ValueError` when `bind` is not an IP address.
+fn serving(
+  store: &PyStore,
+  bind: &str,
+  port: u16,
+  control: bool,
+) -> PyResult<impl FnOnce(&Cancel) -> PyResult<PyDashboard> + Send + 'static> {
   let options = options(bind, port, control)?;
   let store = store.inner.clone();
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
 
   // Describing the host resolves the compute settings and probes the devices, which can take seconds on a GPU.
-  let server = run_cancellable(py, "dash-serve", &cancel, std::convert::identity, move || {
-    let host = host(&store, &watch)?;
+  Ok(move |watch: &Cancel| {
+    let host = host(&store, watch)?;
 
-    the::dash::serve(&store, host, &options).map_err(to_py_dash)
-  })?;
+    // The library's `serve` takes no `Cancel`: a cancel that fired by now stops here, before anything binds.
+    watch.check().map_err(to_py)?;
 
-  Ok(PyDashboard {
-    url: server.url().to_owned(),
-    server: Mutex::new(Some(server)),
+    let server = the::dash::serve(&store, host, &options).map_err(to_py_dash)?;
+
+    Ok(PyDashboard {
+      url: server.url().to_owned(),
+      server: Mutex::new(Some(server)),
+    })
   })
 }
 
@@ -243,6 +362,7 @@ pub(crate) fn serve(py: Python<'_>, store: &PyStore, bind: &str, port: u16, cont
 ///     path: The HTML file to write.
 ///     plan: Every run of this plan, named by its pin or a prefix of its key.
 ///     runs: These runs, each named by key, unique prefix or name; none when None.
+///     cancel: Stops the snapshot when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The file written.
@@ -257,14 +377,63 @@ pub(crate) fn serve(py: Python<'_>, store: &PyStore, bind: &str, port: u16, cont
 ///     >>> _native.dash.snapshot(store, 'page.html', runs=[run.key]).name
 ///     'page.html'
 #[pyfunction]
-#[pyo3(signature = (store, path, *, plan = None, runs: "typing.Sequence[str] | None" = None))]
+#[pyo3(signature = (store, path, *, plan = None, runs: "typing.Sequence[str] | None" = None, cancel = None))]
 pub(crate) fn snapshot(
   py: Python<'_>,
   store: &PyStore,
   path: PathBuf,
   plan: Option<String>,
   runs: Option<Vec<String>>,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PathBuf> {
+  let body = snapshotting(store, path, plan, runs)?;
+
+  run_body(py, "dash-snapshot", &job_cancel(cancel.map(Bound::get)), body)?.extract(py)
+}
+
+/// Starts `snapshot` and returns its `Task` at once: the snapshot is collected and written on a Task thread.
+///
+/// It takes `snapshot`'s arguments and its result is `snapshot`'s, from the running loop. Fire `cancel` to stop it.
+///
+/// Args:
+///     store: The store.
+///     path: The HTML file to write.
+///     plan: Every run of this plan, named by its pin or a prefix of its key.
+///     runs: These runs, each named by key, unique prefix or name; none when None.
+///     cancel: Stops the snapshot when fired; nothing is kept.
+///
+/// Returns:
+///     The Task, whose result is the file written.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+///     ValueError: Neither a plan nor a run is named, or both are.
+#[pyfunction]
+#[pyo3(signature = (store, path, *, plan = None, runs: "typing.Sequence[str] | None" = None, cancel = None))]
+pub(crate) fn start_snapshot(
+  py: Python<'_>,
+  store: &PyStore,
+  path: PathBuf,
+  plan: Option<String>,
+  runs: Option<Vec<String>>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = snapshotting(store, path, plan, runs)?;
+
+  start_thread(py, "dash-snapshot", job_cancel(cancel.map(Bound::get)), body)
+}
+
+/// The body of `snapshot` and `start_snapshot`, the selection checked on the calling thread.
+///
+/// # Errors
+///
+/// `ValueError` when neither a plan nor a run is named, or both are.
+fn snapshotting(
+  store: &PyStore,
+  path: PathBuf,
+  plan: Option<String>,
+  runs: Option<Vec<String>>,
+) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static> {
   let runs = runs.unwrap_or_default();
   let selection = match (plan, runs.is_empty()) {
     (Some(plan), true) => Selection::Plan(plan),
@@ -275,17 +444,14 @@ pub(crate) fn snapshot(
 
   let store = store.inner.clone();
   let options = options("127.0.0.1", 0, false)?;
-  let written = path.clone();
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
 
-  run_cancellable(py, "dash-snapshot", &cancel, std::convert::identity, move || {
-    let host = host(&store, &watch)?;
+  Ok(move |watch: &Cancel| -> PyResult<Deliver> {
+    let host = host(&store, watch)?;
 
-    the::dash::snapshot(&store, host, &options, &selection, &written, &watch).map_err(to_py_dash)
-  })?;
+    the::dash::snapshot(&store, host, &options, &selection, &path, watch).map_err(to_py_dash)?;
 
-  Ok(path)
+    Ok(Box::new(move |py| Ok(path.into_pyobject(py)?.into_any().unbind())))
+  })
 }
 
 /// The dashboard kit a notebook draws score bars with.

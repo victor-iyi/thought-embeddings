@@ -12,7 +12,8 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [features]
-# The GPU backends, forwarded to the facade; the default wheel builds Flex only.
+# The GPU backends, forwarded to the facade. The wheel already holds the ones its target can use (the target tables
+# below), so these only add `rocm` or force one on another target.
 metal = ["the/metal"]
 cuda = ["the/cuda"]
 rocm = ["the/rocm"]
@@ -34,6 +35,15 @@ serde_json.workspace = true
 # so no producer key changes.
 the-view = { workspace = true, features = ["testing"] }
 tracing.workspace = true
+
+# One build serves every machine of its operating system: a backend that finds no device on this machine is skipped by
+# `auto`, and Flex is always there. Metal is Apple's; CUDA and Vulkan load their driver libraries when they are first
+# used, so neither needs a toolkit to build. ROCm stays opt-in (the `rocm` feature).
+[target.'cfg(target_os = "macos")'.dependencies]
+the = { workspace = true, features = ["metal"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+the = { workspace = true, features = ["cuda", "vulkan"] }
 
 [build-dependencies]
 pyo3-build-config.workspace = true

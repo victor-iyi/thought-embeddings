@@ -16,10 +16,40 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, cast
+from typing import Literal, TypedDict, cast
 
+from .._native import Cancel
 from .._native import ingest as _native
 from ..store import Store
+
+
+class _Asked(TypedDict, total=False):
+    """The keyword options of an engine call that a caller set, by their native names."""
+
+    refresh: bool
+    cancel: Cancel
+
+
+def _asked(*, refresh: bool = False, cancel: Cancel | None = None) -> _Asked:
+    """The keyword options a caller set: each left at its default is left out of the native call.
+
+    Args:
+        refresh (bool): List the remote again.
+        cancel (Cancel | None): The flag the call runs under.
+
+    Returns:
+        _Asked: The options that were set.
+    """
+    asked: _Asked = {}
+
+    if refresh:
+        asked['refresh'] = True
+
+    if cancel is not None:
+        asked['cancel'] = cancel
+
+    return asked
+
 
 type ParityState = Literal['unchecked', 'pass', 'fail']
 """Whether a unit's native digest was compared with the independent reference, and how it came out."""
@@ -250,12 +280,13 @@ class SourceIndex:
         _native.require_verified(self.verified, [(unit.name, unit.parity.state) for unit in self.units])
 
 
-def source(store: Store, dataset_id: str) -> SourceIndex | None:
+def source(store: Store, dataset_id: str, *, cancel: Cancel | None = None) -> SourceIndex | None:
     """Reads a dataset's pinned source index without building anything.
 
     Args:
         store (Store): The store to read.
         dataset_id (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         SourceIndex | None: The index, verified or not, or `None` if the dataset was never built into this store. Call
@@ -272,7 +303,7 @@ def source(store: Store, dataset_id: str) -> SourceIndex | None:
         >>> thought_embeddings.ingest.source(thought_embeddings.Store(), 'zuco1') is None
         False
     """
-    record = _native.source_index(store, dataset_id)
+    record = _native.source_index(store, dataset_id, cancel=cancel)
 
     return None if record is None else SourceIndex._from_record(record)
 
@@ -341,12 +372,37 @@ class FetchSummary:
         return self.files[index]
 
 
-def fetch(
+def _fetch_summary(record: _Record) -> FetchSummary:
+    """Reads one fetch record, as every call that fetches returns it.
+
+    Args:
+        record (_Record): The record.
+
+    Returns:
+        FetchSummary: The fetch.
+    """
+    return FetchSummary(
+        root=Path(str(record['root'])),
+        downloaded=int(cast(int, record['downloaded'])),
+        seconds=float(cast(float, record['seconds'])),
+        files=tuple(
+            FetchedFile(path=str(f['path']), bytes=int(cast(int, f['bytes'])), outcome=cast(FetchOutcome, f['outcome']))
+            for f in cast(list[_Record], record['files'])
+        ),
+        transferred=int(cast(int, record['transferred'])),
+        leftovers=tuple(str(path) for path in cast(list[str], record['leftovers'])),
+    )
+
+
+# Six arguments, one over the linter's limit: the last three are keyword-only options of the one engine call.
+def fetch(  # noqa: PLR0913
     store: Store,
     dataset_id: str,
     source_dir: str | PathLike[str] | None = None,
     *,
     downloads: int | None = None,
+    refresh: bool = False,
+    cancel: Cancel | None = None,
 ) -> FetchSummary:
     """Downloads a dataset's published files into its source folder: in parallel, resumable, checksummed.
 
@@ -360,6 +416,8 @@ def fetch(
         source_dir (str | PathLike[str] | None): Where the files go. Defaults to `<id>` under an absolute `$THE_DATA`,
             else under `res/data` in the thought-embeddings workspace.
         downloads (int | None): Downloads at once; at most 6, which is also the default.
+        refresh (bool): List the dataset's remote again even when the pinned source index covers every file.
+        cancel (Cancel | None): Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         FetchSummary: What the fetch did; it reads as the sequence of its files, sorted by path.
@@ -377,28 +435,20 @@ def fetch(
         >>> files.transferred, files.leftovers  # nothing asked of the hosts, nothing left behind  # doctest: +SKIP
         (0, ())
     """
-    record = _native.fetch(store, dataset_id, source_dir, downloads)
+    record = _native.fetch(store, dataset_id, source_dir, downloads, **_asked(refresh=refresh, cancel=cancel))
 
-    return FetchSummary(
-        root=Path(str(record['root'])),
-        downloaded=int(cast(int, record['downloaded'])),
-        seconds=float(cast(float, record['seconds'])),
-        files=tuple(
-            FetchedFile(path=str(f['path']), bytes=int(cast(int, f['bytes'])), outcome=cast(FetchOutcome, f['outcome']))
-            for f in cast(list[_Record], record['files'])
-        ),
-        transferred=int(cast(int, record['transferred'])),
-        leftovers=tuple(str(path) for path in cast(list[str], record['leftovers'])),
-    )
+    return _fetch_summary(record)
 
 
-def verify(
+# Six arguments, one over the linter's limit: the last three are keyword-only options of the one engine call.
+def verify(  # noqa: PLR0913
     store: Store,
     dataset_id: str,
     references: str | PathLike[str] | None = None,
     *,
     jobs: int | None = None,
     allow_missing: bool = False,
+    cancel: Cancel | None = None,
 ) -> SourceIndex:
     """Compares every unit's native digest with an independent reader's, and returns the republished source index.
 
@@ -415,6 +465,7 @@ def verify(
             `$THE_PARITY`, else under `res/parity` in the thought-embeddings workspace.
         jobs (int | None): Units digested at once; defaults to the available cores, fewer on a small-memory machine.
         allow_missing (bool): Accept a folder without a reference for some units (the dataset then stays unverified).
+        cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         SourceIndex: The source index with each checked unit's parity; `verified` only if every unit passed.
@@ -431,7 +482,7 @@ def verify(
         True
     """
     # The engine refuses a partial or failed check itself, by the rule the command line uses, in one message.
-    record = _native.verify(store, dataset_id, references, jobs, allow_missing=allow_missing)
+    record = _native.verify(store, dataset_id, references, jobs, allow_missing=allow_missing, cancel=cancel)
 
     return SourceIndex._from_record(cast(_Record, record['source_index']))
 

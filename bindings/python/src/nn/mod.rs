@@ -16,9 +16,11 @@ pub(crate) use demo::train_demo;
 pub(crate) use embedded::PyEmbedded;
 
 use crate::arrays::ints;
+use crate::cancel::{PyCancel, job_cancel};
 use crate::error::native_error;
 use crate::models::find_entry;
 use crate::store::PyStore;
+use crate::task::PyTask;
 
 native_error! {
   /// An error raised by the model layer.
@@ -53,15 +55,19 @@ native_error! {
   str;
 }
 
+/// A message as an `NnError`.
+pub(crate) fn refuse(message: impl Into<String>) -> PyErr {
+  PyErr::new::<NnError, _>(message.into())
+}
+
 /// A recipe from what Python holds: TOML text, a mapping, or an object that writes itself as TOML.
 ///
 /// # Errors
 ///
 /// `NnError` carrying the recipe parser's message if the recipe does not read, and `TypeError` for any other object.
 pub(crate) fn recipe_of(py: Python<'_>, recipe: &Bound<'_, PyAny>) -> PyResult<Recipe> {
-  let read = |result: Result<Recipe, the::train::recipe::RecipeError>| {
-    result.map_err(|error| PyErr::new::<NnError, _>(error.to_string()))
-  };
+  let read =
+    |result: Result<Recipe, the::train::recipe::RecipeError>| result.map_err(|error| refuse(error.to_string()));
 
   if let Ok(text) = recipe.extract::<String>() {
     return read(Recipe::parse(&text));
@@ -89,15 +95,15 @@ pub(crate) fn recipe_of(py: Python<'_>, recipe: &Bound<'_, PyAny>) -> PyResult<R
 ///
 /// Args:
 ///     recipe: The recipe: TOML text, a mapping, or an object with a `to_toml` method.
-///     channels: The channels of the frames the model reads. The encoder's parameters do not depend on it; the legacy
-///         arm is built for one channel count and refuses another.
+///     channels: The channels of the frames the model reads. The encoder's parameters do not depend on it; the
+///         windowed model is built for one channel count and refuses another.
 ///     text_dim: The width of the text encoder's vectors, which the model's head maps into.
 ///
 /// Returns:
 ///     A record: the model's `kind`, `channels`, `text_dim`, `params` in all and `by_module`.
 ///
 /// Raises:
-///     NnError: The recipe does not read, or the legacy arm is asked for a channel count it is not built for.
+///     NnError: The recipe does not read, or the windowed model is asked for a channel count it is not built for.
 ///
 /// Example:
 ///     >>> _native.nn.describe(recipe_text, channels=64, text_dim=768)['params']
@@ -113,17 +119,17 @@ pub(crate) fn describe(py: Python<'_>, recipe: &Bound<'_, PyAny>, channels: u32,
 
       ("encoder", parts.total(), json!(parts))
     }
-    ModelConfig::Legacy(config) => {
+    ModelConfig::Windowed(config) => {
       if config.channels != channels {
-        return Err(PyErr::new::<NnError, _>(format!(
-          "the legacy arm is built for {} channels, not {channels}",
+        return Err(refuse(format!(
+          "the windowed model is built for {} channels, not {channels}",
           config.channels
         )));
       }
 
       let parts = config.with_text(text_dim).params_by_part();
 
-      ("legacy", parts.total(), json!(parts))
+      ("windowed", parts.total(), json!(parts))
     }
   };
 
@@ -191,7 +197,7 @@ pub(crate) fn cost(
 
   let forward = match recipe.model.config() {
     ModelConfig::Encoder(config) => config.with_text(text_dim).forward(&shape),
-    ModelConfig::Legacy(config) => config.with_text(text_dim).forward(&shape),
+    ModelConfig::Windowed(config) => config.with_text(text_dim).forward(&shape),
   };
 
   let record = json!({
@@ -216,7 +222,7 @@ fn registry_width(recipe: &Recipe) -> PyResult<u64> {
     the::hub::source::ModelSpec::TextEncoder { dim, .. } | the::hub::source::ModelSpec::StaticEmbedding { dim, .. } => {
       Ok(u64::from(dim))
     }
-    _ => Err(PyErr::new::<NnError, _>(format!(
+    _ => Err(refuse(format!(
       "the model {:?} embeds no text, so it has no width",
       entry.name
     ))),
@@ -226,14 +232,16 @@ fn registry_width(recipe: &Recipe) -> PyResult<u64> {
 /// A finished run's embeddings of one role of its fold, with the readings they are.
 ///
 /// Every reading of the run's fold is embedded once by the run's selected weights, on `device`, and stored; a later
-/// call (or the run's own evaluation) finds them. The vectors and the units are read-only arrays, and `readings`
-/// with `vectors` make a `verdict.Embeddings`. The interpreter is free meanwhile, and Ctrl-C stops the work.
+/// call (or the run's own evaluation) finds them. The vectors and the units are read-only arrays, and
+/// `embeddings()` makes them a `verdict.Embeddings` with their readings. The interpreter is free meanwhile, and Ctrl-C
+/// stops the work.
 ///
 /// Args:
 ///     store: The store the run lives in.
 ///     run: The run, by key, name or a unique prefix of its key.
 ///     role: Which readings: one role of the run's fold, or `all` of them.
 ///     device: The device that embeds what the store lacks, as `compute.resolve` takes it.
+///     cancel: Stops the work when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The embeddings: the artifact's `key`, the `run`, each row's `units` and `roles`, the `vectors` and the
@@ -243,7 +251,7 @@ fn registry_width(recipe: &Recipe) -> PyResult<u64> {
 ///     NnError: The run is unknown, or has not finished (the message names its key).
 ///     ValueError: The role is not one `embed` takes.
 ///     ComputeError: The device name does not parse, or names no device here.
-///     StoreError: The store failed.
+///     StoreError: The store failed, or the work was stopped.
 ///     KeyboardInterrupt: The work was interrupted.
 ///
 /// Example:
@@ -256,7 +264,53 @@ fn registry_width(recipe: &Recipe) -> PyResult<u64> {
   *,
   role: "typing.Literal['train', 'validation', 'test', 'all']" = "test",
   device = "auto",
+  cancel = None,
 ) -> "Embedded")]
-pub(crate) fn embed(py: Python<'_>, store: &PyStore, run: &str, role: &str, device: &str) -> PyResult<PyEmbedded> {
-  embedded::embed(py, &store.inner, run, role, device)
+pub(crate) fn embed(
+  py: Python<'_>,
+  store: &PyStore,
+  run: &str,
+  role: &str,
+  device: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyEmbedded> {
+  embedded::embed(py, &store.inner, run, role, device, &job_cancel(cancel.map(Bound::get)))
+}
+
+/// Starts `embed` and returns its `Task` at once: the embedding runs on a Task thread.
+///
+/// It takes `embed`'s arguments and its result is `embed`'s, from the running loop.
+///
+/// Args:
+///     store: The store the run lives in.
+///     run: The run, by key, name or a unique prefix of its key.
+///     role: Which readings: one role of the run's fold, or `all` of them.
+///     device: The device that embeds what the store lacks, as `compute.resolve` takes it.
+///     cancel: Stops the work when fired.
+///
+/// Returns:
+///     The Task, whose result is the `Embedded`.
+///
+/// Raises:
+///     ValueError: The role is not one `embed` takes.
+///     ComputeError: The device name does not parse.
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (
+  store,
+  run,
+  *,
+  role: "typing.Literal['train', 'validation', 'test', 'all']" = "test",
+  device = "auto",
+  cancel = None,
+))]
+pub(crate) fn start_embed(
+  py: Python<'_>,
+  store: &PyStore,
+  run: &str,
+  role: &str,
+  device: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  embedded::start_embed(py, &store.inner, run, role, device, job_cancel(cancel.map(Bound::get)))
 }

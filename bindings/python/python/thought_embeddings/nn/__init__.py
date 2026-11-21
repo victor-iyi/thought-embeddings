@@ -7,7 +7,8 @@ text encoder, and `text_dim` is that encoder's width, so no default names a mode
 - `describe(recipe, channels=..., text_dim=...)`: the model's parameters, in all and module by module, as a `ModelCost`.
 - `cost(recipe, samples=..., words=..., channels=...)`: what one batch costs, as a `Cost`.
 - `embed(store, run)`: a finished run's embeddings with their readings, found in the store or computed once on a
-  device, as `Embedded`; `verdict.Embeddings(embedded.vectors, embedded.readings)` scores them.
+  device, as `Embedded`; `embedded.embeddings()` makes them a `verdict.Embeddings` to score, built in the native
+  module (`verdict.Embeddings(embedded.vectors, embedded.readings)` makes the same).
 
 Example:
     >>> import pathlib, tempfile
@@ -25,7 +26,7 @@ from typing import Final, Literal, Protocol, cast
 
 from .._native import nn as _native
 
-type ModelKind = Literal['encoder', 'legacy']
+type ModelKind = Literal['encoder', 'windowed']
 """Which model a recipe's `model` slot names."""
 
 type EmbedRole = Literal['train', 'validation', 'test', 'all']
@@ -124,14 +125,14 @@ def describe(recipe: RecipeLike, *, channels: int, text_dim: int) -> ModelCost:
     Args:
         recipe (RecipeLike): The recipe: TOML text, a mapping, or an object with a `to_toml` method.
         channels (int): The channels of the frames the model reads. The encoder's parameters do not depend on it; the
-            legacy arm is built for one channel count and refuses another.
+            windowed model is built for one channel count and refuses another.
         text_dim (int): The width of the text encoder's vectors, which the model's head maps into.
 
     Returns:
         ModelCost: The model's parameters.
 
     Raises:
-        NnError: The recipe does not read, or the legacy arm is asked for a channel count it is not built for.
+        NnError: The recipe does not read, or the windowed model is asked for a channel count it is not built for.
 
     Example:
         >>> import pathlib, tempfile

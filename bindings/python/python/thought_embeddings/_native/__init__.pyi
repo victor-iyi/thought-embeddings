@@ -21,14 +21,21 @@ from . import verdict as verdict
 from . import view as view
 from . import weights as weights
 from . import zuco as zuco
+from .store import Store
 
 __all__ = [
+    'AWAITABLES',
     '__version__',
+    'Cancel',
     'CrateStatus',
+    'Task',
     '_dotenv_values',
     'crates',
     'demo_workspace',
     'init_logging',
+    'obtain',
+    'start_demo_workspace',
+    'start_obtain',
     'compute',
     'dash',
     'ingest',
@@ -45,8 +52,70 @@ __all__ = [
     'zuco',
 ]
 
+AWAITABLES: Final[list[tuple[str, str, str, str, str]]]
+"""Every long call with an awaitable form: `(module, name, sync, native, form)`, `form` being `core`, `thread` or
+`either`; what `the.aio` is rendered from.
+"""
+
 __version__: Final[str]
 """The package version."""
+
+@final
+class Cancel:
+    """A flag that stops the calls it is passed to: fire it from any thread, or from a callback, and they end early.
+
+    A long call given `cancel=` runs on a child of it, so firing it stops the call, while Ctrl-C during the call fires
+    only the call's own child and never a `Cancel` other calls share. A stopped call raises what it raises when
+    interrupted (a store cancellation is `StoreError`). Once fired, a `Cancel` stays fired.
+
+    Example:
+        >>> shared = thought_embeddings.Cancel()
+        >>> job = shared.child()
+        >>> shared.cancel()
+        >>> job.cancelled, shared.cancelled
+        (True, True)
+    """
+    def __new__(cls, /) -> Cancel:
+        """Creates a flag that is not fired.
+
+        Example:
+            >>> thought_embeddings.Cancel().cancelled
+            False
+        """
+    def __repr__(self, /) -> str:
+        """The flag as Python would spell it, with whether it has fired.
+
+        Returns:
+            str: The text.
+
+        Example:
+            >>> thought_embeddings.Cancel()
+            Cancel(cancelled=False)
+        """
+    def cancel(self, /) -> None:
+        """Fires the flag: every call running on it, or on a child of it, stops; firing it again does nothing more.
+
+        Example:
+            >>> cancel = thought_embeddings.Cancel()
+            >>> cancel.cancel()
+            >>> cancel.cancelled
+            True
+        """
+    @property
+    def cancelled(self, /) -> bool:
+        """Whether the flag, or its parent, has fired; once True, it stays True."""
+    def child(self, /) -> Cancel:
+        """A new flag that fires when this one does; firing the child leaves this one alone.
+
+        Returns:
+            Cancel: The child; already fired when this one is.
+
+        Example:
+            >>> parent = thought_embeddings.Cancel()
+            >>> parent.child().cancel()
+            >>> parent.cancelled
+            False
+        """
 
 @final
 class CrateStatus:
@@ -80,6 +149,41 @@ class CrateStatus:
     def summary(self, /) -> str:
         """One line on what the crate does."""
 
+@final
+class Task:
+    """A long call started from asyncio: its result and its stop, as futures of the loop it was started on.
+
+    A `start_<name>` call returns one at once; the call's body runs off the loop and the result arrives on the loop's
+    thread. To stop it, fire the `Cancel` passed in. A Task belongs to the process that started it: a forked child
+    never sees its parent's Tasks complete.
+
+    Example:
+        >>> async def main():
+        ...     task = _native.ingest.start_source_index(store, 'zuco1')
+        ...     return (await task.result())['dataset']
+        >>> asyncio.run(main())
+        'zuco1'
+    """
+    def __repr__(self, /) -> str:
+        """The Task's call and slot.
+
+        Returns:
+            str: The text.
+        """
+    def result(self, /) -> typing.Awaitable[object]:
+        """The call's value, or its error, once the job has ended.
+
+        Returns:
+            Awaitable[object]: An `asyncio.Future` of the loop the Task was started on; the same future on every call.
+        """
+    def stopped(self, /) -> typing.Awaitable[None]:
+        """Resolves once the job has stopped, whether or not anything awaits its result.
+
+        Returns:
+            Awaitable[None]: An `asyncio.Future` of the loop the Task was started on, resolved with None; the same
+            future on every call.
+        """
+
 def _dotenv_values() -> list[tuple[str, str]]:
     """Reads the workspace's `.env` file without changing the environment; the package applies it at import.
 
@@ -110,7 +214,7 @@ def crates() -> list[CrateStatus]:
         ['the-store', 'the-ir']
     """
 
-def demo_workspace(root: str | PathLike[str]) -> dict[str, str]:
+def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> dict[str, str]:
     """Writes a small workspace of synthetic data in which a plan, a run and text targets work, with no download.
 
     The folder gets a catalogue with the experiments `demo` and `demo-trials`, a registry with the tiny text encoder
@@ -119,6 +223,8 @@ def demo_workspace(root: str | PathLike[str]) -> dict[str, str]:
 
     Args:
         root (str | PathLike[str]): The folder to make the workspace in; created if needed.
+        cancel (Cancel | None): The flag the call runs under; the writer is short and takes no token, so it runs to its
+            end.
 
     Returns:
         dict[str, str]: A record: `root`, `store`, the `model`, the `experiment`, its `dataset` and the `trials`
@@ -172,4 +278,88 @@ def init_logging(
         >>> logging.basicConfig(level=logging.INFO)
         >>> thought_embeddings.init_logging()
         True
+    """
+
+def obtain(
+    store: Store,
+    *,
+    datasets: typing.Sequence[str],
+    models: typing.Sequence[str],
+    build: bool = True,
+    token: str | None = None,
+    cancel: Cancel | None = None,
+) -> dict[str, object]:
+    """Fetches (and, with `build`, builds) some datasets and fetches some models, in one call on one network budget.
+
+    Every id and name is looked up before the first request, so an unknown one sends nothing. The datasets' legs and
+    the models' leg run side by side; an id or name given twice is obtained once. Ctrl-C stops the call with the
+    finished files kept.
+
+    Args:
+        store (Store): The store everything becomes artifacts of.
+        datasets (Sequence[str]): The dataset ids, such as `'zuco1'`.
+        models (Sequence[str]): The model names, as the registry lists them.
+        build (bool): Build each dataset as its files land.
+        token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+        cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        dict[str, object]: A record: `datasets`, one per id in order with its `id`, `fetched` (as `ingest.fetch` returns
+        it) and `built` (as `ingest.build(dataset_index=True)` returns it, or None without `build`), and `models`, one
+        per name as `models.fetch` returns it.
+
+    Raises:
+        IngestError: A dataset id has no adapter, or its fetch or build failed.
+        ModelError: A model is unknown, or its fetch failed.
+        StoreError: The store failed, or the call was stopped.
+        KeyboardInterrupt: The call was interrupted.
+
+    Example:
+        >>> _native.obtain(store, datasets=[], models=[])
+        {'datasets': [], 'models': []}
+    """
+
+def start_demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> Task:
+    """Starts `demo_workspace` and returns its `Task` at once: the workspace is written on a Task thread.
+
+    It takes `demo_workspace`'s arguments and its result is `demo_workspace`'s, from the running loop.
+
+    Args:
+        root (str | PathLike[str]): The folder to make the workspace in; created if needed.
+        cancel (Cancel | None): The flag the call runs under; fired before the Task starts, the writer never runs.
+
+    Returns:
+        Task: The Task, whose result is the record `demo_workspace` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_obtain(
+    store: Store,
+    *,
+    datasets: typing.Sequence[str],
+    models: typing.Sequence[str],
+    build: bool = True,
+    token: str | None = None,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `obtain` and returns its `Task` at once: the legs run on the async runtime, holding no thread.
+
+    The ids and names are looked up on a file lane of the runtime, then every leg is awaited. It takes `obtain`'s
+    arguments and its result is `obtain`'s, from the running loop.
+
+    Args:
+        store (Store): The store everything becomes artifacts of.
+        datasets (Sequence[str]): The dataset ids.
+        models (Sequence[str]): The model names.
+        build (bool): Build each dataset as its files land.
+        token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+        cancel (Cancel | None): Stops the call when fired.
+
+    Returns:
+        Task: The Task, whose result is the record `obtain` returns.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
     """

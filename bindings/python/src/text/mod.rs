@@ -1,18 +1,29 @@
 //! `thought_embeddings.text`: text targets, piece counts, embeddings and token ids of a registry's models.
 //!
-//! Every call that reads or builds releases the interpreter and runs on a worker thread that stops on Ctrl-C.
+//! Every call that reads or builds releases the interpreter and runs on a worker thread that stops on Ctrl-C or when
+//! its `cancel=` fires; each has a `start_` form that returns a `Task`. A model opened once as an `Encoder` or a
+//! `Tokenizer` serves many calls.
 
+mod handles;
+mod oneshot;
 mod stored;
+mod table;
 
+use std::sync::Arc;
+
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use the::compute::{Compute, FloatKind};
-use the::hub::Registry;
-use the::store::{Cancel, StoreError as CoreStoreError};
-use the::text::{TEXT_LEVELS, TextEncoder, TextError as Error, Texts, level_name};
+use the::store::{Store, StoreError as CoreStoreError};
+use the::text::{TEXT_LEVELS, TextError as Error, level_name};
 use the::verdict::artifacts::text::TextLevel;
 use the::view::View;
 
+pub(crate) use handles::{
+  PyEncoder, PyTokenizer, open_encoder, open_tokenizer, start_open_encoder, start_open_tokenizer,
+};
+pub(crate) use oneshot::{encode, start_encode, start_tokenize, tokenize};
 pub(crate) use stored::PyTextTargets;
+pub(crate) use table::{PyPieceTable, piece_table, start_piece_table};
 
 /// The names of the text levels the library lists, in its order.
 pub(crate) const LEVEL_NAMES: [&str; TEXT_LEVELS.len()] = {
@@ -27,13 +38,14 @@ pub(crate) const LEVEL_NAMES: [&str; TEXT_LEVELS.len()] = {
   names
 };
 
-use crate::cancel::run_cancellable;
-use crate::compute::{process_settings, to_py_compute};
+use crate::cancel::{PyCancel, job_cancel};
+use crate::compute::to_py_compute;
 use crate::error::native_error;
 use crate::models::to_py_model;
 use crate::store::{PyStore, to_py};
+use crate::task::PyTask;
 use crate::verdict::to_py_verdict;
-use crate::view::{NdArray, array, parse, to_py_view};
+use crate::view::{PyView, parse, to_py_view};
 
 native_error! {
   /// An error raised by the text layer.
@@ -90,6 +102,54 @@ pub(crate) fn level_of(name: &str) -> PyResult<TextLevel> {
   parse("text level", name, &LEVEL_NAMES)
 }
 
+/// A dataset as a text call takes it: its id, or a `View` already open.
+#[derive(FromPyObject)]
+pub(crate) enum DatasetGiven<'py> {
+  /// A dataset id, opened by the call.
+  Id(String),
+  /// A view, used as it is.
+  View(Bound<'py, PyView>),
+}
+
+/// A dataset as a text call's worker reads it: an id to open, or a view already open.
+pub(crate) enum DatasetArg {
+  /// The dataset id.
+  Id(String),
+  /// The view.
+  View(Arc<View>),
+}
+
+impl DatasetArg {
+  /// The dataset a call was given, checked against its `tasks`: a view is never narrowed again.
+  ///
+  /// # Errors
+  ///
+  /// `ValueError` for a view given together with tasks.
+  pub(crate) fn of(given: DatasetGiven<'_>, tasks: Option<&[String]>) -> PyResult<Self> {
+    match given {
+      DatasetGiven::View(_) if tasks.is_some() => Err(PyValueError::new_err(
+        "tasks= narrows a dataset id; a View is used as it is: narrow the View instead",
+      )),
+      DatasetGiven::View(view) => Ok(Self::View(Arc::clone(&view.get().inner))),
+      DatasetGiven::Id(id) => Ok(Self::Id(id)),
+    }
+  }
+}
+
+/// The view a text call reads: `dataset` opened in `store` and narrowed to `tasks`, or the view it is.
+///
+/// A view of another store is not checked against `store`.
+///
+/// # Errors
+///
+/// The view's errors when the dataset is not built or a task is not its own.
+pub(crate) fn view_of(store: &Store, dataset: &DatasetArg, tasks: Option<&[String]>) -> PyResult<Arc<View>> {
+  match dataset {
+    DatasetArg::Id(id) => open_view(store, id, tasks).map(Arc::new),
+    DatasetArg::View(view) => Ok(Arc::clone(view)),
+  }
+}
+
 /// Which text of a dataset's units is embedded, as `targets` and `pieces` take it.
 ///
 /// Opens `dataset` in `store`, narrowed to `tasks` when given.
@@ -116,11 +176,13 @@ pub(crate) fn open_view(store: &the::store::Store, dataset: &str, tasks: Option<
 ///
 /// Args:
 ///     store: The store holding the dataset; the targets are written to it.
-///     dataset: The dataset id.
+///     dataset: The dataset id, or a `View` of it, used as it is (a view of another store is not checked against
+///         `store`, which the targets go to).
 ///     model: A registry model that embeds text, by name.
 ///     level: Which text of each unit: the `sentence` read, or a trial's class `label`.
-///     tasks: Narrow the view to these tasks; all of them when None. The targets cover the whole dataset's texts
-///         either way, so every view of one dataset shares one set.
+///     tasks: Narrow a dataset id's view to these tasks; all of them when None. The targets cover the whole
+///         dataset's texts either way, so every view of one dataset shares one set.
+///     cancel: Stops the work when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The targets: their `key`, `ids`, `vectors` and `card`.
@@ -130,6 +192,8 @@ pub(crate) fn open_view(store: &the::store::Store, dataset: &str, tasks: Option<
 ///         model embeds nothing.
 ///     ModelError: The model is not in the registry.
 ///     ViewError: The dataset is not built or a task is not its own.
+///     ValueError: A `View` is given with `tasks`.
+///     StoreError: The work was stopped.
 ///     KeyboardInterrupt: The work was interrupted; finished artifacts are kept.
 ///
 /// Example:
@@ -143,28 +207,83 @@ pub(crate) fn open_view(store: &the::store::Store, dataset: &str, tasks: Option<
   model,
   level: "typing.Literal['sentence', 'label']" = "sentence",
   tasks: "typing.Sequence[str] | None" = None,
+  cancel = None,
 ) -> "TextTargets")]
 pub(crate) fn targets(
   py: Python<'_>,
   store: &PyStore,
-  dataset: &str,
+  dataset: DatasetGiven<'_>,
   model: &str,
   level: &str,
   tasks: Option<Vec<String>>,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTextTargets> {
-  stored::build(py, &store.inner, dataset, model, level_of(level)?, tasks)
+  let dataset = DatasetArg::of(dataset, tasks.as_deref())?;
+
+  stored::build(
+    py,
+    stored::targeting(store.inner.clone(), dataset, model.to_owned(), level_of(level)?, tasks),
+    &job_cancel(cancel.map(Bound::get)),
+  )
+}
+
+/// Starts `targets` and returns its `Task` at once: the targets are built, or found, on a Task thread.
+///
+/// It takes `targets`'s arguments and its result is `targets`'s, from the running loop.
+///
+/// Args:
+///     store: The store holding the dataset; the targets are written to it.
+///     dataset: The dataset id, or a `View` of it, used as it is.
+///     model: A registry model that embeds text, by name.
+///     level: Which text of each unit: the `sentence` read, or a trial's class `label`.
+///     tasks: Narrow a dataset id's view to these tasks; all of them when None.
+///     cancel: Stops the work when fired.
+///
+/// Returns:
+///     The Task, whose result is the `TextTargets`.
+///
+/// Raises:
+///     ValueError: A `View` is given with `tasks`, or the level is not one this call knows.
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (
+  store,
+  dataset,
+  *,
+  model,
+  level: "typing.Literal['sentence', 'label']" = "sentence",
+  tasks: "typing.Sequence[str] | None" = None,
+  cancel = None,
+))]
+pub(crate) fn start_targets(
+  py: Python<'_>,
+  store: &PyStore,
+  dataset: DatasetGiven<'_>,
+  model: &str,
+  level: &str,
+  tasks: Option<Vec<String>>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let dataset = DatasetArg::of(dataset, tasks.as_deref())?;
+
+  stored::start_build(
+    py,
+    stored::targeting(store.inner.clone(), dataset, model.to_owned(), level_of(level)?, tasks),
+    job_cancel(cancel.map(Bound::get)),
+  )
 }
 
 /// The piece counts of a dataset's texts under a tokeniser: how many word pieces each word of each text becomes.
 ///
 /// Built once and found in the store after. Any registry model with a `tokenizer.json` serves, a text encoder, a
-/// static table or a tokeniser alone.
+/// static table or a tokeniser alone. `piece_table` gives the same counts as arrays.
 ///
 /// Args:
 ///     store: The store holding the dataset.
-///     dataset: The dataset id.
+///     dataset: The dataset id, or a `View` of it, used as it is.
 ///     tokenizer: A registry model whose tokeniser to use, by name.
 ///     level: Which text of each unit: the `sentence` read, or a trial's class `label`.
+///     cancel: Stops the work when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     A record: the artifact's `key`, whether it was `created` or a `hit`, and `counts`, each text's content id
@@ -173,6 +292,7 @@ pub(crate) fn targets(
 /// Raises:
 ///     TextError: The tokeniser's file is not in the store, or a text does not encode.
 ///     ModelError: The model is not in the registry.
+///     StoreError: The work was stopped.
 ///     KeyboardInterrupt: The work was interrupted.
 ///
 /// Example:
@@ -185,124 +305,24 @@ pub(crate) fn targets(
   *,
   tokenizer,
   level: "typing.Literal['sentence', 'label']" = "sentence",
+  cancel = None,
 ) -> "dict[str, object]")]
 pub(crate) fn pieces(
   py: Python<'_>,
   store: &PyStore,
-  dataset: &str,
+  dataset: DatasetGiven<'_>,
   tokenizer: &str,
   level: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<Py<PyAny>> {
-  stored::pieces(py, &store.inner, dataset, tokenizer, level_of(level)?)
-}
+  let dataset = DatasetArg::of(dataset, None)?;
 
-/// Embeds texts with a registry model: one unit-length `float32` vector per text.
-///
-/// Texts are prefixed as the registry entry says, tokenised, truncated, batched by length, pooled and normalised.
-///
-/// Args:
-///     store: The store holding the model's files.
-///     texts: The texts to embed.
-///     model: A registry model that embeds text, by name.
-///     device: The device to run on, as `compute.resolve` takes it.
-///
-/// Returns:
-///     The vectors, `(len(texts), dim)`, read-only.
-///
-/// Raises:
-///     TextError: The model's files are not in the store, or a text does not encode.
-///     ComputeError: The device name does not parse or the device is not available.
-///     KeyboardInterrupt: The work was interrupted.
-///
-/// Example:
-///     >>> _native.text.encode(store, ['a cat', 'a dog'], model='tiny-bert').shape
-///     (2, 64)
-#[pyfunction]
-#[pyo3(signature = (
-  store,
-  texts: "typing.Sequence[str]",
-  *,
-  model,
-  device = "flex",
-) -> "numpy.typing.NDArray[numpy.float32]")]
-pub(crate) fn encode<'py>(
-  py: Python<'py>,
-  store: &PyStore,
-  texts: Vec<String>,
-  model: &str,
-  device: &str,
-) -> PyResult<NdArray<'py, f32>> {
-  let (store, model, device) = (store.inner.clone(), model.to_owned(), device.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
-
-  crate::anchor_workspace();
-
-  let (vectors, dim) = run_cancellable(py, "encode", &cancel, to_py_text, move || -> Result<_, Error> {
-    let registry = Registry::find()?;
-    let entry = registry.get(&model)?;
-    let settings = process_settings(Some(&store))?;
-    let compute = Compute::resolve(Some(&device), &settings)?;
-
-    let encoder = TextEncoder::open(&store, entry, &compute, FloatKind::F32)?;
-    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let vectors = encoder.encode(&refs, &watch)?;
-    let dim = if refs.is_empty() { 0 } else { vectors.len() / refs.len() };
-
-    Ok((std::sync::Arc::new(vectors), dim))
-  })?;
-
-  array(py, &vectors, |vectors| Ok(vectors.as_slice()), &[dim])
-}
-
-/// The token ids of texts under a registry model's tokeniser.
-///
-/// Args:
-///     store: The store holding the tokeniser's file.
-///     texts: The texts to tokenise.
-///     tokenizer: A registry model whose tokeniser to use, by name.
-///
-/// Returns:
-///     One list of ids per text, with the special tokens and the truncation the model's entry sets.
-///
-/// Raises:
-///     TextError: The tokeniser's file is not in the store, or a text does not encode.
-///     ModelError: The model is not in the registry.
-///     KeyboardInterrupt: The work was interrupted.
-///
-/// Example:
-///     >>> _native.text.tokenize(store, ['a cat'], tokenizer='tiny-bert')[0][0]
-///     2
-#[pyfunction]
-#[pyo3(signature = (store, texts: "typing.Sequence[str]", *, tokenizer) -> "list[list[int]]")]
-pub(crate) fn tokenize(
-  py: Python<'_>,
-  store: &PyStore,
-  texts: Vec<String>,
-  tokenizer: &str,
-) -> PyResult<Vec<Vec<u32>>> {
-  let (store, tokenizer) = (store.inner.clone(), tokenizer.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
-
-  crate::anchor_workspace();
-
-  run_cancellable(py, "tokenize", &cancel, to_py_text, move || -> Result<_, Error> {
-    let registry = Registry::find()?;
-    let entry = registry.get(&tokenizer)?;
-    let (tokenizer, ..) = the::text::targets::tokenizer_of(&store, entry)?;
-
-    tokenizer.encode_all("", &texts, &watch)
-  })
-}
-
-/// Text artifacts' dataset texts at a level: shared by the targets and the pieces.
-///
-/// # Errors
-///
-/// The view's errors.
-pub(crate) fn texts_of(store: &the::store::Store, dataset: &str, level: TextLevel) -> PyResult<Texts> {
-  let view = open_view(store, dataset, None)?;
-
-  Ok(Texts::of_view(&view, level))
+  stored::pieces(
+    py,
+    &store.inner,
+    dataset,
+    tokenizer,
+    level_of(level)?,
+    &job_cancel(cancel.map(Bound::get)),
+  )
 }

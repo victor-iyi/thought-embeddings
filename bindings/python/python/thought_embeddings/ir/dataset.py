@@ -22,6 +22,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
+from .._native import Cancel
 from .._native import ir as _native
 from ..store import Store
 from .layout import (
@@ -252,6 +253,64 @@ class Dataset:
 
             return opened
 
+    def open_all(self) -> tuple[Recording, ...]:
+        """Opens every recording of the index in one call, checking them side by side in Rust.
+
+        A recording a caller still holds is taken as `recording(i)` would give it; the rest are opened together, on all
+        cores, and kept as `recording(i)` keeps them. Threads asking for the same recording at once open it once.
+
+        Returns:
+            tuple[Recording, ...]: Every recording, in the order of `recordings`.
+
+        Raises:
+            ValueError: The dataset was opened from a bare directory, so recording roots are unknown.
+            IrError: A recording's artifact fails its checks; the first in index order is named.
+            StoreError: One of its tables could not be mapped.
+
+        Example:
+            >>> everything = dataset.open_all()
+            >>> everything[0] is dataset.recording(0)
+            True
+        """
+        entries = self.recordings
+
+        if any(entry.root is None for entry in entries):
+            raise ValueError(f'{self.id} was opened without a store; use thought_embeddings.ir.dataset(store, id)')
+
+        # The locks are taken in index order, so two threads opening overlapping sets never wait on each other in a
+        # cycle; each is held while the missing recordings are opened together.
+        with self._opened_lock:
+            locks = [self._opening.setdefault(entry.key, threading.Lock()) for entry in entries]
+
+        opened: dict[str, Recording] = {}
+        held: list[threading.Lock] = []
+
+        try:
+            for lock in dict.fromkeys(locks):
+                lock.acquire()
+                held.append(lock)
+
+            with self._opened_lock:
+                for entry in entries:
+                    if (kept := self._opened.get(entry.key)) is not None:
+                        opened[entry.key] = kept
+
+            missing = [entry for entry in entries if entry.key not in opened]
+
+            if missing:
+                records = _native.open_recordings([cast(Path, entry.root) for entry in missing])
+                fresh = {entry.key: Recording._from(cast(_Record, record)) for entry, record in zip(missing, records)}
+
+                with self._opened_lock:
+                    self._opened.update(fresh)
+
+                opened.update(fresh)
+        finally:
+            for lock in reversed(held):
+                lock.release()
+
+        return tuple(opened[entry.key] for entry in entries)
+
     def texts(self) -> Mapping[int, tuple[Level, str]]:
         """Every text of the dataset by content id, decoded once from the merged text tables.
 
@@ -315,7 +374,7 @@ class Dataset:
         return _native.unmet(list(self.capabilities), list(required))
 
 
-def dataset(store: Store, dataset_id: str) -> Dataset | None:
+def dataset(store: Store, dataset_id: str, *, cancel: Cancel | None = None) -> Dataset | None:
     """Reads the dataset pinned in `store`, with every recording located in the store.
 
     The recordings are located on every core, and each is checked when `Dataset.recording` opens it.
@@ -323,6 +382,7 @@ def dataset(store: Store, dataset_id: str) -> Dataset | None:
     Args:
         store (Store): The store the dataset was built into.
         dataset_id (str): The dataset id, such as `'zuco1'`.
+        cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Dataset | None: The dataset, or None if it was never built into this store.
@@ -330,7 +390,7 @@ def dataset(store: Store, dataset_id: str) -> Dataset | None:
     Raises:
         IrError: The pinned index or one of its recordings cannot be read or fails its checks.
         IngestError: Nothing is pinned under `dataset_id` and no adapter implements it (a mistyped id).
-        StoreError: The store failed.
+        StoreError: The store failed, or the lookup was stopped.
         KeyboardInterrupt: Ctrl-C stopped the lookup of the recordings.
 
     Example:
@@ -338,7 +398,7 @@ def dataset(store: Store, dataset_id: str) -> Dataset | None:
         >>> [(entry.subject, entry.task) for entry in zuco.recordings]
         [('ZAA', 'NR'), ('ZAB', 'SR')]
     """
-    record = _native.dataset_index(store, dataset_id)
+    record = _native.dataset_index(store, dataset_id, cancel=cancel)
 
     if record is None:
         return None

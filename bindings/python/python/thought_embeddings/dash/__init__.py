@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
 
+from .._native import Cancel
 from .._native import dash as _native
 from ..store import Store
 
@@ -31,13 +32,14 @@ Dashboard = _native.Dashboard
 """A dashboard served from this process: its `url` and `stop()`; a context manager."""
 
 
-def serve(
+def serve(  # noqa: PLR0913
     store: Store,
     *,
     bind: str = '127.0.0.1',
     port: int = 7878,
     control: bool = True,
     open: bool = False,
+    cancel: Cancel | None = None,
 ) -> Dashboard:
     """Serves the dashboard on a store from threads of this process, and returns at once.
 
@@ -50,6 +52,8 @@ def serve(
         port (int): The port; 0 for a free one.
         control (bool): Whether pause, resume, stop and seal are served.
         open (bool): Whether to open the URL in the system's browser.
+        cancel (Cancel | None): Stops the start when fired; Ctrl-C fires only the call's own child of it. A dashboard
+            already running is stopped with its `stop()`.
 
     Returns:
         Dashboard: The running dashboard.
@@ -57,6 +61,7 @@ def serve(
     Raises:
         ValueError: `bind` is not an IP address.
         DashError: The address cannot be bound.
+        StoreError: `cancel` fired before the server ran.
 
     Example:
         >>> import tempfile
@@ -68,7 +73,7 @@ def serve(
         >>> served.running
         False
     """
-    served = _native.serve(store, bind=bind, port=port, control=control)
+    served = _native.serve(store, bind=bind, port=port, control=control, cancel=cancel)
 
     if open:
         webbrowser.open(served.url)
@@ -82,6 +87,7 @@ def snapshot(
     *,
     plan: str | None = None,
     runs: Sequence[str] = (),
+    cancel: Cancel | None = None,
 ) -> Path:
     """Writes a snapshot of the dashboard to one HTML file that opens offline, and keeps it as a store artifact.
 
@@ -90,6 +96,7 @@ def snapshot(
         path (str | PathLike[str]): The HTML file to write.
         plan (str | None): Every run of this plan, by its pin's name or a prefix of its key.
         runs (Sequence[str]): These runs, by key, unique prefix or name; used when no plan is named.
+        cancel (Cancel | None): Stops the snapshot when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Path: The file written.
@@ -107,7 +114,7 @@ def snapshot(
         ...     print(error)
         name a plan, or at least one run
     """
-    return Path(_native.snapshot(store, Path(path), plan=plan, runs=list(runs) or None))
+    return Path(_native.snapshot(store, Path(path), plan=plan, runs=list(runs) or None, cancel=cancel))
 
 
 __all__ = ['DashError', 'Dashboard', 'serve', 'snapshot']

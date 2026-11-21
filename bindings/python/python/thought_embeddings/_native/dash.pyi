@@ -8,9 +8,10 @@ from os import PathLike
 from pathlib import Path
 from typing import SupportsIndex, final
 
+from . import Cancel, Task
 from .store import Store
 
-__all__ = ['DashError', 'Dashboard', '_kit', 'serve', 'snapshot']
+__all__ = ['DashError', 'Dashboard', '_kit', 'serve', 'snapshot', 'start_serve', 'start_snapshot']
 
 @final
 class DashError(Exception):
@@ -104,7 +105,14 @@ def _kit() -> dict[str, object]:
         True
     """
 
-def serve(store: Store, *, bind: str = '127.0.0.1', port: SupportsIndex = 7878, control: bool = True) -> Dashboard:
+def serve(
+    store: Store,
+    *,
+    bind: str = '127.0.0.1',
+    port: SupportsIndex = 7878,
+    control: bool = True,
+    cancel: Cancel | None = None,
+) -> Dashboard:
     """Serves the dashboard on this store from threads of this process, and returns at once.
 
     Off loopback every request needs the token the URL carries, and pause, resume, stop and seal are refused. A
@@ -115,6 +123,8 @@ def serve(store: Store, *, bind: str = '127.0.0.1', port: SupportsIndex = 7878, 
         bind (str): The address to bind.
         port (SupportsIndex): The port; 0 for a free one.
         control (bool): Whether pause, resume, stop and seal are served.
+        cancel (Cancel | None): Stops the start when fired; Ctrl-C fires only the call's own child of it. A dashboard
+            already running is stopped with its `stop()`.
 
     Returns:
         Dashboard: The running dashboard.
@@ -122,7 +132,8 @@ def serve(store: Store, *, bind: str = '127.0.0.1', port: SupportsIndex = 7878, 
     Raises:
         ValueError: `bind` is not an IP address.
         DashError: The address cannot be bound, or a server thread cannot start.
-        StoreError: The store failed.
+        StoreError: The store failed, or `cancel` fired before the server ran.
+        KeyboardInterrupt: The start was interrupted; nothing is served.
 
     Example:
         >>> served = _native.dash.serve(store, port=0)
@@ -130,7 +141,12 @@ def serve(store: Store, *, bind: str = '127.0.0.1', port: SupportsIndex = 7878, 
     """
 
 def snapshot(
-    store: Store, path: str | PathLike[str], *, plan: str | None = None, runs: typing.Sequence[str] | None = None
+    store: Store,
+    path: str | PathLike[str],
+    *,
+    plan: str | None = None,
+    runs: typing.Sequence[str] | None = None,
+    cancel: Cancel | None = None,
 ) -> Path:
     """Writes a snapshot of the dashboard to one HTML file that opens offline, and keeps it as a store artifact.
 
@@ -142,6 +158,7 @@ def snapshot(
         path (str | PathLike[str]): The HTML file to write.
         plan (str | None): Every run of this plan, named by its pin or a prefix of its key.
         runs (Sequence[str] | None): These runs, each named by key, unique prefix or name; none when None.
+        cancel (Cancel | None): Stops the snapshot when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Path: The file written.
@@ -155,4 +172,58 @@ def snapshot(
     Example:
         >>> _native.dash.snapshot(store, 'page.html', runs=[run.key]).name
         'page.html'
+    """
+
+def start_serve(
+    store: Store,
+    *,
+    bind: str = '127.0.0.1',
+    port: SupportsIndex = 7878,
+    control: bool = True,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `serve` and returns its `Task` at once: the host is described and the server started on a Task thread.
+
+    It takes `serve`'s arguments and its result is `serve`'s, from the running loop.
+
+    Args:
+        store (Store): The store, read only except for the requests sent to runs.
+        bind (str): The address to bind.
+        port (SupportsIndex): The port; 0 for a free one.
+        control (bool): Whether pause, resume, stop and seal are served.
+        cancel (Cancel | None): Stops the start when fired. A dashboard already running is stopped with its `stop()`.
+
+    Returns:
+        Task: The Task, whose result is the running `Dashboard`.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        ValueError: `bind` is not an IP address.
+    """
+
+def start_snapshot(
+    store: Store,
+    path: str | PathLike[str],
+    *,
+    plan: str | None = None,
+    runs: typing.Sequence[str] | None = None,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `snapshot` and returns its `Task` at once: the snapshot is collected and written on a Task thread.
+
+    It takes `snapshot`'s arguments and its result is `snapshot`'s, from the running loop. Fire `cancel` to stop it.
+
+    Args:
+        store (Store): The store.
+        path (str | PathLike[str]): The HTML file to write.
+        plan (str | None): Every run of this plan, named by its pin or a prefix of its key.
+        runs (Sequence[str] | None): These runs, each named by key, unique prefix or name; none when None.
+        cancel (Cancel | None): Stops the snapshot when fired; nothing is kept.
+
+    Returns:
+        Task: The Task, whose result is the file written.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+        ValueError: Neither a plan nor a run is named, or both are.
     """

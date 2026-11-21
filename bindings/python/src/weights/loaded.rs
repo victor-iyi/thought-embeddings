@@ -1,4 +1,4 @@
-//! `Weights`: a weight file read whole, its tensors copied out by name as read-only arrays.
+//! `Weights`: a weight file read whole, its tensors handed out by name as read-only arrays.
 
 use std::collections::HashMap;
 use std::fs;
@@ -7,91 +7,37 @@ use std::sync::{Arc, OnceLock};
 
 use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use the::formats::{Dtype, FormatKind, TensorView, bpk, digest, inspect_bytes, onnx, safetensors};
 use the::nn::weights::Format;
 
+use super::decode::{self, Values, shape_of};
 use super::{refuse, to_py_weights};
-use crate::view::{NdArray, array_shaped};
-
-/// Hands `values` to Python as a read-only array of exactly `shape`.
-///
-/// A macro, not a function, because the element trait belongs to the view module and is named by no one else.
-macro_rules! owned {
-  ($py:expr, $values:expr, $shape:expr) => {{
-    let values = Arc::new($values);
-    let made: NdArray<'_, _> = array_shaped($py, &values, |values| Ok(values.as_slice()), $shape)?;
-
-    made.into_pyobject($py).map_err(|never| match never {})
-  }};
-}
-
-/// One tensor's values, widened to a type an array holds.
-enum Values {
-  /// `f32`, and the 16-bit floats widened to it.
-  F32(Vec<f32>),
-  /// `f64`.
-  F64(Vec<f64>),
-  /// `i64`, and the narrower signed integers widened to it.
-  I64(Vec<i64>),
-  /// `u8` and booleans.
-  U8(Vec<u8>),
-}
-
-impl Values {
-  /// The values of a tensor of `dtype` whose little-endian bytes are `data`.
-  fn of(dtype: Dtype, data: &[u8]) -> Self {
-    match dtype {
-      Dtype::F32 => Self::F32(as_f32(data)),
-      Dtype::F16 => Self::F32(as_f32_from(data, half)),
-      Dtype::Bf16 => Self::F32(as_f32_from(data, bfloat)),
-      Dtype::F64 => Self::F64(data.as_chunks::<8>().0.iter().map(|c| f64::from_le_bytes(*c)).collect()),
-      Dtype::I64 => Self::I64(data.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c)).collect()),
-      Dtype::I32 => Self::I64(
-        data
-          .as_chunks::<4>()
-          .0
-          .iter()
-          .map(|c| i64::from(i32::from_le_bytes(*c)))
-          .collect(),
-      ),
-      Dtype::I16 => Self::I64(
-        data
-          .as_chunks::<2>()
-          .0
-          .iter()
-          .map(|c| i64::from(i16::from_le_bytes(*c)))
-          .collect(),
-      ),
-      Dtype::I8 => Self::I64(data.iter().map(|&byte| i64::from(byte.cast_signed())).collect()),
-      Dtype::U8 | Dtype::Bool => Self::U8(data.to_vec()),
-    }
-  }
-}
 
 /// Where one tensor lies in the file.
-struct Entry {
+pub(super) struct Entry {
   /// Its path, such as `encoder.layers.0.norm.weight`.
-  name: String,
+  pub(super) name: String,
   /// Its element type.
-  dtype: Dtype,
+  pub(super) dtype: Dtype,
   /// Its dimensions, outermost first.
-  shape: Vec<u64>,
+  pub(super) shape: Vec<u64>,
   /// The first byte of its data.
-  start: usize,
+  pub(super) start: usize,
   /// One past its last byte.
   end: usize,
 }
 
 /// A weight file's bytes and the index of its tensors.
-struct Held {
+pub(super) struct Held {
   /// The file.
   path: PathBuf,
   /// Its container's name.
   format: &'static str,
   /// The file's bytes.
-  bytes: Vec<u8>,
+  pub(super) bytes: Vec<u8>,
   /// The tensors, in file order.
-  tensors: Vec<Entry>,
+  pub(super) tensors: Vec<Entry>,
   /// Each tensor's place in `tensors`, by name.
   by_name: HashMap<String, usize>,
   /// The weights digest, computed on first use.
@@ -105,16 +51,30 @@ impl Held {
   ///
   /// `KeyError` naming the tensor.
   fn entry(&self, name: &str) -> PyResult<&Entry> {
+    self.place(name).map(|(_, entry)| entry)
+  }
+
+  /// The tensor called `name`, with its place in file order.
+  ///
+  /// # Errors
+  ///
+  /// `KeyError` naming the tensor.
+  pub(super) fn place(&self, name: &str) -> PyResult<(usize, &Entry)> {
     self
       .by_name
       .get(name)
-      .and_then(|&at| self.tensors.get(at))
+      .and_then(|&at| self.tensors.get(at).map(|entry| (at, entry)))
       .ok_or_else(|| PyKeyError::new_err(format!("the file has no tensor {name:?}")))
   }
 
   /// The tensor's bytes, as written in the file.
-  fn data(&self, entry: &Entry) -> &[u8] {
+  pub(super) fn data(&self, entry: &Entry) -> &[u8] {
     self.bytes.get(entry.start..entry.end).unwrap_or_default()
+  }
+
+  /// The bytes of the tensor at `at` in file order; empty for a place the file has no tensor at.
+  pub(super) fn data_at(&self, at: usize) -> &[u8] {
+    self.tensors.get(at).map_or(&[][..], |entry| self.data(entry))
   }
 }
 
@@ -122,7 +82,8 @@ impl Held {
 ///
 /// `tensor` copies one tensor out of the file into an array of its own, read-only: `float32`, `float64`, `int64` or
 /// `uint8`, the narrower and wider types widened to the nearest of these (`float16` and `bfloat16` to `float32`,
-/// `int8`, `int16` and `int32` to `int64`, a boolean to `uint8`).
+/// `int8`, `int16` and `int32` to `int64`, a boolean to `uint8`). `tensors` gives every tensor in one call, those
+/// already stored as their values without a copy.
 ///
 /// Example:
 ///     >>> weights = weights.load('model.safetensors')
@@ -221,24 +182,34 @@ impl PyWeights {
   fn tensor<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
     let entry = self.inner.entry(name)?;
     let dtype = entry.dtype;
-    // A scalar comes back as one element, as the docstring says.
-    let shape: Vec<usize> = match entry.shape.as_slice() {
-      [] => vec![1],
-      dims => dims
-        .iter()
-        .map(|&dim| usize::try_from(dim).unwrap_or(usize::MAX))
-        .collect(),
-    };
+    let shape = shape_of(entry);
 
     let (held, bytes) = (Arc::clone(&self.inner), entry.start..entry.end);
     let values = py.detach(move || Values::of(dtype, held.bytes.get(bytes).unwrap_or_default()));
 
-    match values {
-      Values::F32(values) => owned!(py, values, &shape),
-      Values::F64(values) => owned!(py, values, &shape),
-      Values::I64(values) => owned!(py, values, &shape),
-      Values::U8(values) => owned!(py, values, &shape),
-    }
+    values.into_array(py, &shape)
+  }
+
+  /// Every tensor, or those named, by name: each as `tensor` gives it, in one call.
+  ///
+  /// A tensor whose stored bytes already are its values (`float32`, `float64`, `int64`, `uint8` and booleans, the
+  /// last as `uint8`, on a little-endian machine, aligned in the file) is a read-only view of the file's bytes,
+  /// without a copy, that keeps them alive; every other tensor is decoded into an array of its own. The decoding runs
+  /// on the thread pool with the interpreter released.
+  ///
+  /// Args:
+  ///     names: The tensors to read; every tensor, in file order, when None.
+  ///
+  /// Returns:
+  ///     Each tensor's name mapped to its values, read-only, in the tensor's shape; a scalar is one element.
+  ///
+  /// Raises:
+  ///     KeyError: A name is not a tensor of the file; nothing is decoded then.
+  #[pyo3(signature = (
+    names: "typing.Sequence[str] | None" = None,
+  ) -> "dict[str, numpy.typing.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]]")]
+  fn tensors<'py>(&self, py: Python<'py>, names: Option<Vec<String>>) -> PyResult<Bound<'py, PyDict>> {
+    decode::tensors(py, &self.inner, names)
   }
 
   /// The number of tensors.
@@ -261,51 +232,6 @@ impl PyWeights {
       self.inner.format,
       self.inner.tensors.len()
     )
-  }
-}
-
-/// Little-endian `f32`s.
-fn as_f32(data: &[u8]) -> Vec<f32> {
-  data
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .map(|chunk| f32::from_le_bytes(*chunk))
-    .collect()
-}
-
-/// Little-endian 16-bit floats, widened by `widen`.
-fn as_f32_from(data: &[u8], widen: fn(u16) -> f32) -> Vec<f32> {
-  data
-    .as_chunks::<2>()
-    .0
-    .iter()
-    .map(|chunk| widen(u16::from_le_bytes(*chunk)))
-    .collect()
-}
-
-/// A bfloat16 as the `f32` with the same top sixteen bits.
-fn bfloat(bits: u16) -> f32 {
-  f32::from_bits(u32::from(bits) << 16)
-}
-
-/// An IEEE half precision float as an `f32`, exactly.
-fn half(bits: u16) -> f32 {
-  let sign = u32::from(bits >> 15) << 31;
-  let exponent = u32::from((bits >> 10) & 0x1f);
-  let fraction = u32::from(bits & 0x3ff);
-
-  match exponent {
-    // Zero and subnormals: `fraction * 2^-24`, exact in `f32`.
-    0 => {
-      let magnitude = f32::from(bits & 0x3ff) * 2.0_f32.powi(-24);
-
-      if sign == 0 { magnitude } else { -magnitude }
-    }
-    // Infinities and NaNs keep their fraction.
-    0x1f => f32::from_bits(sign | 0x7f80_0000 | (fraction << 13)),
-    // Normal numbers: rebias 15 to 127.
-    _ => f32::from_bits(sign | ((exponent + 112) << 23) | (fraction << 13)),
   }
 }
 

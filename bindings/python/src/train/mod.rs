@@ -15,7 +15,7 @@ use the::train::error::TrainError as Error;
 use the::train::parts::{PARTS, PartInfo, SLOTS};
 
 pub(crate) use launch::{ORIGIN, launch, matrix, run, settings_of};
-pub(crate) use plans::{PyPlan, PyPlannedRun, plan, short};
+pub(crate) use plans::{PyPlan, PyPlannedRun, plan, short, start_plan};
 pub(crate) use recipe::PyRecipe;
 pub(crate) use specs::{PyCatalog, PyRunSpec, Spec, catalog, scratch};
 
@@ -58,6 +58,21 @@ native_error! {
   /// Returns:
   ///     The message the error was raised with.
   str;
+}
+
+/// A Python exception met by the reads that run while a device opens beside them; a device's error converts into it.
+pub(crate) struct Beside(pub(crate) PyErr);
+
+impl From<the::compute::ComputeError> for Beside {
+  fn from(error: the::compute::ComputeError) -> Self {
+    Self(to_py_compute(error))
+  }
+}
+
+impl From<Beside> for PyErr {
+  fn from(beside: Beside) -> Self {
+    beside.0
+  }
 }
 
 /// A message as a `TrainError`.

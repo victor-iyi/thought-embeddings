@@ -199,7 +199,7 @@ def to_torch(path: str | PathLike[str]) -> dict[str, object]:
     """Reads a weight file's tensors as PyTorch tensors, by name.
 
     PyTorch is not a dependency of the package: it is imported here, and a missing installation raises
-    `ModuleNotFoundError`. Each tensor is copied, so the result owns its memory.
+    `ModuleNotFoundError`. Each tensor is copied once, so the result owns its memory.
 
     Args:
         path (str | PathLike[str]): The weight file, as `load` takes it.
@@ -218,8 +218,8 @@ def to_torch(path: str | PathLike[str]) -> dict[str, object]:
     import numpy  # noqa: PLC0415 - NumPy is imported when a tensor is wanted, never when the package loads
     import torch  # noqa: PLC0415  # pyright: ignore[reportMissingImports]  # the package's environment has no torch
 
-    weights = load(path)
-    arrays: dict[str, NDArray[numpy.generic]] = {name: weights.tensor(name) for name in weights.names}
+    # One crossing for every tensor; `numpy.array` makes the one owned, writable copy torch keeps of each.
+    arrays: Mapping[str, NDArray[numpy.generic]] = load(path).tensors()
 
     return {name: torch.from_numpy(numpy.array(array)) for name, array in arrays.items()}
 

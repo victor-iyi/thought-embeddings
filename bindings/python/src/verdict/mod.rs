@@ -6,6 +6,7 @@
 
 mod card;
 mod embeddings;
+mod plans;
 mod readings;
 mod record;
 mod records;
@@ -19,11 +20,15 @@ use the::verdict::{FloorSpec, GallerySpec, MetricName, SignatureKind, VerdictErr
 
 pub(crate) use card::{PyLoso, PyScorecard};
 pub(crate) use embeddings::PyEmbeddings;
+pub(crate) use plans::{plan_summaries, start_plan_summaries};
 pub(crate) use readings::PyReadings;
 pub(crate) use records::{PyBasis, PyFloorOutcome, PyInterval, PyMetric, PyQueries, PySummary};
-pub(crate) use run::{floors, loso, score};
+pub(crate) use run::{
+  PyFloorSweep, PyFoldFloors, floors, floors_over_call, loso, score, start_floors, start_floors_over, start_loso,
+  start_score,
+};
 pub(crate) use spreads::{PyLosoSummary, PySpread};
-pub(crate) use stats::{binomial_tail, binomial_tail_python, bootstrap, chance_rank_percentile, paired_bootstrap};
+pub(crate) use stats::{binomial_tail, bootstrap, chance_rank_percentile, paired_bootstrap};
 
 use crate::error::native_error;
 use crate::store::to_py;

@@ -1,13 +1,14 @@
-//! Band power as a Python class: [`PyBandPower`] (`BandPower`), and [`band_power`], which `Frame.band_power` calls.
+//! Band power as a Python class: [`PyBandPower`] (`BandPower`), and [`band_spec`], which `Frame.band_power` reads its
+//! arguments with.
 
 use std::sync::Arc;
 
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
-use the::view::{Band, BandPower, Bands, Frame, Measure};
+use the::view::{Band, BandPower, Bands, Measure};
 
 use super::array::{NdArray, Record, array};
-use super::frame::{build, rows_of};
+use super::frame::rows_of;
 use super::tables::outcome;
 use super::{parse, to_py_view};
 use crate::convert::{plain, repr};
@@ -23,7 +24,7 @@ use crate::convert::{plain, repr};
 #[pyclass(name = "BandPower", module = "thought_embeddings.view", frozen)]
 pub(crate) struct PyBandPower {
   /// The Rust band power.
-  inner: Arc<BandPower>,
+  pub(super) inner: Arc<BandPower>,
 }
 
 #[pymethods]
@@ -138,32 +139,24 @@ impl PyBandPower {
   }
 }
 
-/// The band power `frame` asked for, as `Frame.band_power` takes its arguments.
+/// The bands spec `Frame.band_power` takes its arguments as.
 ///
 /// # Errors
 ///
-/// `ValueError` for no band or an unknown measure; `ViewError` as the view refuses or fails.
-pub(crate) fn band_power(
-  py: Python<'_>,
-  frame: &Arc<Frame>,
-  bands: Option<Vec<(String, f64, f64)>>,
-  measure: &str,
-  transition: f64,
-) -> PyResult<PyBandPower> {
-  let spec = match bands {
-    None => Bands::classic(),
-    Some(list) if list.is_empty() => return Err(PyValueError::new_err("give at least one band")),
-    Some(list) => Bands::new(
-      list
-        .into_iter()
-        .map(|(name, low, high)| Band::new(name, low, high))
-        .collect(),
-    ),
-  }
-  .measure(parse::<Measure>("measure", measure, &["amplitude", "power"])?)
-  .transition(transition);
-
-  let power = build(py, frame, move |frame| frame.band_power(&spec))?;
-
-  Ok(PyBandPower { inner: Arc::new(power) })
+/// `ValueError` for no band or an unknown measure.
+pub(crate) fn band_spec(bands: Option<Vec<(String, f64, f64)>>, measure: &str, transition: f64) -> PyResult<Bands> {
+  Ok(
+    match bands {
+      None => Bands::classic(),
+      Some(list) if list.is_empty() => return Err(PyValueError::new_err("give at least one band")),
+      Some(list) => Bands::new(
+        list
+          .into_iter()
+          .map(|(name, low, high)| Band::new(name, low, high))
+          .collect(),
+      ),
+    }
+    .measure(parse::<Measure>("measure", measure, &["amplitude", "power"])?)
+    .transition(transition),
+  )
 }

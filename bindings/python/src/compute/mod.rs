@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 use the::compute::{Compute, ComputeError as Error};
 
 pub(crate) use settings::process as process_settings;
-pub(crate) use warming::warm;
+pub(crate) use warming::{start_warm, warm};
 
 use crate::convert::plain;
 use crate::error::native_error;

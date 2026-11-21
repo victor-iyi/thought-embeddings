@@ -1,13 +1,17 @@
-"""Tests for `thought_embeddings.verdict`: scoring against NumPy and SciPy oracles and the reference's numbers."""
+"""Tests for `thought_embeddings.verdict`: scoring against NumPy and SciPy oracles written here."""
 
+import itertools
 import json
 import math
 import os
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import numpy
 import pytest
@@ -16,26 +20,26 @@ from scipy import stats
 import thought_embeddings
 from thought_embeddings import verdict, view
 
-PARITY: Final[Path] = Path(__file__).resolve().parents[3] / 'crates' / 'the-verdict' / 'tests' / 'fixtures' / 'parity'
-"""The fixtures `the-verdict`'s own parity tests read: embeddings and what the Python reference measured on them."""
-
-# `json.loads` is untyped upstream; named so the reference's tables below stay honest about it.
-type Json = Any
-"""A value read from the reference's JSON: nested dicts, lists, numbers and strings."""
-
-EXPECTED: Final[Json] = json.loads((PARITY / 'expected.json').read_text())
-"""What the Python reference reported for those fixtures, number by number."""
+CASES: Final[Path] = Path(__file__).resolve().parents[3] / 'crates' / 'the-verdict' / 'tests' / 'fixtures' / 'cases'
+"""The synthetic cases `tools/verdict-cases` generates: seeded readings with exact ties planted on purpose."""
 
 RELATIVE: Final[float] = 1e-9
 """The deterministic numbers must agree to this relative error."""
 
+ABSOLUTE: Final[float] = 1e-15
+"""A value that is exactly 0 must be within this of 0."""
+
 KS: Final[tuple[int, ...]] = (1, 5, 10)
 """The cut-offs of a scorecard."""
 
+TIE: Final[float] = 1e-6
+"""A candidate whose score is within this of the best positive's ties with it."""
 
-def reference(case: str) -> Json:
-    """The reference's results for one fixture case, by name of measurement."""
-    return EXPECTED['cases'][case]
+NORM_GUARD: Final[float] = 1e-12
+"""Added to a vector's norm before dividing by it, so a zero vector scores 0 against every other."""
+
+type Scorer = Callable[[int, numpy.ndarray, float], numpy.ndarray]
+"""The scores of one query's candidates, given its reading row, their universe indexes and the query's length."""
 
 
 def toy(subjects: int = 3, texts: int = 12, dim: int = 8, seed: int = 4) -> tuple[verdict.Embeddings, numpy.ndarray]:
@@ -86,7 +90,7 @@ def oracle_cross_reader(vectors: numpy.ndarray, subject: numpy.ndarray, stimulus
 
 
 def metrics_of(card: verdict.Scorecard) -> dict[str, float]:
-    """A scorecard's values and chance levels under the reference's names."""
+    """A scorecard's values and chance levels under the keys the brute-force oracle above returns."""
     return {
         'top1': card['top-1'].value,
         'top5': card['top-5'].value,
@@ -98,31 +102,238 @@ def metrics_of(card: verdict.Scorecard) -> dict[str, float]:
     }
 
 
-def assert_matches(card: verdict.Scorecard, expected: Json, where: str) -> None:
-    """Every number the reference reports for a scoring equals the card's, to 1e-9 relative."""
-    measured = metrics_of(card)
-    queries = card['top-1'].basis.queries
+@dataclass(frozen=True, slots=True)
+class Archive:
+    """A cases archive read with NumPy alone: what the oracles below rank."""
 
-    for name, value in measured.items():
-        if name not in expected:
+    vectors: numpy.ndarray
+    """`(n, dim)` reading vectors, the float64 of the stored float32."""
+
+    subject: numpy.ndarray
+    """`(n,)` subject name of each reading."""
+
+    stimulus: numpy.ndarray
+    """`(n,)` content id of each reading's text."""
+
+    length: numpy.ndarray
+    """`(n,)` word count of each reading, NaN where it is unknown (stored as 0)."""
+
+    texts: numpy.ndarray
+    """`(t,)` content id of each text."""
+
+    text_vectors: numpy.ndarray
+    """`(t, dim)` text vectors, the float64 of the stored float32."""
+
+    text_length: numpy.ndarray
+    """`(t,)` each text's gallery length: the median known word count of its readings, NaN when none is known."""
+
+
+def read_archive(path: Path) -> Archive:
+    """Reads a cases archive's columns by their plain names, with every gallery length computed from its definition."""
+    with numpy.load(path) as archive:
+        length = archive['n_words'].astype(numpy.float64)
+        length[length <= 0] = numpy.nan
+        stimulus = archive['content_id'].astype(numpy.int64)
+        texts = archive['text_content_id'].astype(numpy.int64)
+        known = [length[(stimulus == text) & numpy.isfinite(length)] for text in texts]
+
+        return Archive(
+            vectors=archive['embeddings'].astype(numpy.float64),
+            subject=archive['subject'],
+            stimulus=stimulus,
+            length=length,
+            texts=texts,
+            text_vectors=archive['text_vectors'].astype(numpy.float64),
+            text_length=numpy.array([numpy.median(counts) if len(counts) else numpy.nan for counts in known]),
+        )
+
+
+def unit(vectors: numpy.ndarray) -> numpy.ndarray:
+    """Each row divided by its L2 norm plus the guard."""
+    return vectors / (numpy.linalg.norm(vectors, axis=1, keepdims=True) + NORM_GUARD)
+
+
+def candidates_of(
+    archive: Archive, gallery: verdict.Gallery, row: int, tol: int | None
+) -> tuple[numpy.ndarray, numpy.ndarray, float]:
+    """One query's candidates (universe indexes), which of them are positives, and the query's length.
+
+    Note:
+        A reader gallery's candidates are the readings of every other subject, its positives those of the query's
+        stimulus, and lengths are the readings' own. A text gallery's candidates are the texts, its one positive the
+        query's own text, and lengths are gallery lengths: a query takes its text's, or its own count when that is
+        unknown. A band keeps the candidates whose length is within `tol` of the query's, both known.
+    """
+    if gallery.startswith('text'):
+        own = numpy.flatnonzero(archive.texts == archive.stimulus[row])
+        known = len(own) == 1 and math.isfinite(archive.text_length[own[0]])
+        query_length = float(archive.text_length[own[0]]) if known else float(archive.length[row])
+        keep = numpy.ones(len(archive.texts), dtype=bool)
+        lengths, ids = archive.text_length, archive.texts
+    else:
+        query_length = float(archive.length[row])
+        keep = archive.subject != archive.subject[row]
+        lengths, ids = archive.length, archive.stimulus
+
+    if tol is not None:
+        # NaN is within no distance of anything, so an unknown length on either side drops the candidate.
+        keep &= numpy.abs(lengths - query_length) <= tol
+
+    indexes = numpy.flatnonzero(keep)
+
+    return indexes, ids[indexes] == archive.stimulus[row], query_length
+
+
+def cosine(archive: Archive, gallery: verdict.Gallery) -> Scorer:
+    """Cosine in float64 of a query's reading against its candidates: other readings, or the texts."""
+    readings = unit(archive.vectors)
+    universe = unit(archive.text_vectors) if gallery.startswith('text') else readings
+
+    return lambda row, indexes, _: universe[indexes] @ readings[row]
+
+
+def first_hit(ahead: int, tied: int, positives: int) -> tuple[Fraction, Fraction, list[Fraction]]:
+    """The exact expected rank, reciprocal rank and hit at each cut-off of the first positive of a tied block.
+
+    Note:
+        With `ahead` candidates strictly above the best positive and a block of `tied` candidates tied with it holding
+        `positives` positives, every ordering of the block is equally likely, so the first positive sits at block
+        position `j` with probability `comb(tied - j, positives - 1) / comb(tied, positives)`.
+    """
+    total = math.comb(tied, positives)
+    placements = [
+        (ahead + j, Fraction(math.comb(tied - j, positives - 1), total)) for j in range(1, tied - positives + 2)
+    ]
+    rank = ahead + Fraction(tied + 1, positives + 1)
+
+    # The placements are a distribution whose mean is the closed form, or the oracle itself is wrong.
+    assert sum(probability for _, probability in placements) == 1
+    assert sum(place * probability for place, probability in placements) == rank
+
+    reciprocal = sum((probability / place for place, probability in placements), Fraction(0))
+    hits = [sum((p for place, p in placements if place <= k), Fraction(0)) for k in KS]
+
+    return rank, reciprocal, hits
+
+
+@dataclass(slots=True)
+class Expected:
+    """What a scorecard must hold, by the oracle: each scored query's values and chance levels, and the exclusions."""
+
+    rows: list[int]
+    """The reading row of each scored query, in query order."""
+
+    rank_percentile: list[Fraction]
+    """Each scored query's rank percentile."""
+
+    reciprocal: list[Fraction]
+    """Each scored query's expected reciprocal rank."""
+
+    hits: list[list[Fraction]]
+    """Per cut-off of `KS`, each scored query's probability of a hit."""
+
+    chance: dict[str, list[Fraction]]
+    """Per metric, each scored query's chance level."""
+
+    excluded: int = 0
+    """Queries with too few candidates or no positive among them."""
+
+
+def oracle_ranks(
+    archive: Archive, gallery: verdict.Gallery, rows: list[int], tol: int | None, scorer: Scorer
+) -> Expected:
+    """Ranks each query of `rows` from the gallery's definition, ties expected over every ordering of the tied block.
+
+    Note:
+        A query is scored when it has at least one candidate (two for a text gallery) and a positive among them;
+        otherwise it is excluded and counted. Its chance level is the same expectation with every candidate tied.
+    """
+    minimum = 2 if gallery.startswith('text') else 1
+    expected = Expected(rows=[], rank_percentile=[], reciprocal=[], hits=[[] for _ in KS], chance={})
+    chance: dict[str, list[Fraction]] = {name: [] for name in verdict.METRICS}
+
+    for row in rows:
+        indexes, positives, query_length = candidates_of(archive, gallery, row, tol)
+        n, k = len(indexes), int(positives.sum())
+
+        if n < minimum or k == 0:
+            expected.excluded += 1
+
             continue
 
-        assert value == pytest.approx(expected[name], rel=RELATIVE, abs=1e-15), f'{where}: {name}'
+        scores = scorer(row, indexes, query_length)
+        best = scores[positives].max()
+        tied = numpy.abs(scores - best) <= TIE
+        ahead = int((scores > best + TIE).sum())
+        rank, reciprocal, hits = first_hit(ahead, int(tied.sum()), int((tied & positives).sum()))
+        _, chance_reciprocal, chance_hits = first_hit(0, n, k)
+        spread = max(n - 1, 1)
 
-    assert queries.scored == expected['n_queries'], where
-    assert queries.excluded_no_positive == expected['excluded_no_positive'], where
+        expected.rows.append(row)
+        expected.rank_percentile.append(1 - (rank - 1) / spread)
+        expected.reciprocal.append(reciprocal)
+
+        for column, hit in zip(expected.hits, hits, strict=True):
+            column.append(hit)
+
+        for k_cut, hit in zip(KS, chance_hits, strict=True):
+            chance[f'top-{k_cut}'].append(hit)
+
+        chance['mrr'].append(chance_reciprocal)
+        chance['rank_percentile'].append(1 - (Fraction(n + 1, k + 1) - 1) / spread)
+
+    expected.chance = chance
+
+    return expected
+
+
+def mean(values: list[Fraction]) -> float:
+    """The exact mean of some fractions, as the nearest float."""
+    return float(sum(values, Fraction(0)) / len(values))
+
+
+def assert_card_equals(card: verdict.Scorecard, expected: Expected, where: str) -> int:
+    """Every per-query value, pooled value and chance level of a card equals the oracle's; returns how many compared."""
+    queries = card['top-1'].basis.queries
+    values = {f'top-{k}': column for k, column in zip(KS, expected.hits, strict=True)}
+    values['mrr'] = expected.reciprocal
+    values['rank_percentile'] = expected.rank_percentile
+    per_query = {f'top-{k}': card.query_hits(k) for k in KS}
+    per_query['mrr'] = card.query_reciprocal
+    per_query['rank_percentile'] = card.query_rank_percentile
+
+    assert queries.scored == len(expected.rows), where
+    assert queries.excluded_no_positive == expected.excluded, where
+    assert card.query_rows.tolist() == expected.rows, where
+
+    compared = 2 + len(expected.rows)
+
+    for name in verdict.METRICS:
+        oracle = [float(value) for value in values[name]]
+
+        assert per_query[name].tolist() == pytest.approx(oracle, rel=RELATIVE, abs=ABSOLUTE), (
+            f'{where}: per-query {name}'
+        )
+        assert card[name].value == pytest.approx(mean(values[name]), rel=RELATIVE, abs=ABSOLUTE), f'{where}: {name}'
+        assert card[name].chance == pytest.approx(mean(expected.chance[name]), rel=RELATIVE, abs=ABSOLUTE), (
+            f'{where}: {name} chance'
+        )
+
+        compared += len(oracle) + 2
+
+    return compared
 
 
 @pytest.fixture(scope='module')
 def main() -> verdict.Embeddings:
     """The fixture archive `case-main.npz`, read once."""
-    return verdict.Embeddings.load(PARITY / 'case-main.npz')
+    return verdict.Embeddings.load(CASES / 'case-main.npz')
 
 
 @pytest.fixture(scope='module')
 def ties() -> verdict.Embeddings:
     """The fixture archive `case-ties.npz`, read once."""
-    return verdict.Embeddings.load(PARITY / 'case-ties.npz')
+    return verdict.Embeddings.load(CASES / 'case-ties.npz')
 
 
 def test_the_module_is_exported_and_the_shell_is_the_module() -> None:
@@ -150,116 +361,220 @@ def test_cross_reader_scoring_equals_a_brute_force_numpy_oracle() -> None:
         assert card['top-1'].basis.queries.scored == expected['scored']
 
 
-def test_cross_reader_matches_the_reference_on_every_holdout_of_both_fixtures(
+def test_cross_reader_matches_a_tie_aware_oracle_on_every_holdout_of_both_fixtures(
     main: verdict.Embeddings, ties: verdict.Embeddings
 ) -> None:
-    """The unbanded cross-subject gallery reproduces what the Python reference measured, holdout by holdout."""
+    """Every holdout of both cases scores what the tie-aware oracle ranks, query by query, chance levels included."""
+    compared = 0
+
     for case, embeddings in (('main', main), ('ties', ties)):
-        by_holdout = reference(case)['cross_subject_holdout_retrieval']['by_holdout']
+        archive = read_archive(CASES / f'case-{case}.npz')
+        scorer = cosine(archive, 'cross-reader')
 
-        assert sorted(by_holdout) == sorted(embeddings.readings.subjects)
+        assert embeddings.readings.subjects == sorted(set(archive.subject.tolist()))
 
-        for subject, expected in by_holdout.items():
+        for subject in embeddings.readings.subjects:
+            rows = numpy.flatnonzero(archive.subject == subject).tolist()
             card = verdict.score(embeddings, trained_on='undeclared', holdout=subject, floors=[], resamples=50)
+            expected = oracle_ranks(archive, 'cross-reader', rows, None, scorer)
 
-            assert_matches(card, expected, f'{case}/{subject}')
+            compared += assert_card_equals(card, expected, f'{case}/{subject}')
+
+    print(f'cross-reader: {compared} numbers compared')
 
 
 @pytest.mark.parametrize('tol', [0, 1, 2])
-def test_banded_cross_reader_matches_the_reference_stratified_retrieval(main: verdict.Embeddings, tol: int) -> None:
-    """A length band of `tol` words gives the reference's stratified numbers, exclusions counted."""
-    by_holdout = reference('main')['stratified_retrieval']['by_holdout']
+def test_banded_cross_reader_matches_the_oracle(main: verdict.Embeddings, ties: verdict.Embeddings, tol: int) -> None:
+    """A band of `tol` words keeps the candidates the oracle keeps and scores what it ranks, exclusions counted."""
+    compared = 0
 
-    for subject, cells in by_holdout.items():
-        card = verdict.score(
-            main,
-            trained_on='undeclared',
-            gallery='cross-reader-band',
-            tol=tol,
-            holdout=subject,
-            floors=[],
-            resamples=50,
-        )
+    for case, embeddings in (('main', main), ('ties', ties)):
+        archive = read_archive(CASES / f'case-{case}.npz')
+        scorer = cosine(archive, 'cross-reader-band')
 
-        assert_matches(card, cells[f'tol{tol}'], f'tol{tol}/{subject}')
-        assert card['top-1'].basis.gallery == 'cross-reader-band'
-        assert card['top-1'].basis.tol == tol
-
-
-def test_text_galleries_match_the_reference_rescoring(main: verdict.Embeddings) -> None:
-    """Ranking readings against the texts, whole or banded, equals the reference's `_rescore_cell`."""
-    full = reference('main')['rescore_cell']['variants']['full']['by_holdout']
-
-    for subject, held in full.items():
-        whole = verdict.score(main, trained_on='undeclared', gallery='text', holdout=subject, floors=[], resamples=50)
-
-        assert_matches(whole, held['cells']['text'], f'text/{subject}')
-
-        for tol in (0, 1, 2):
-            banded = verdict.score(
-                main, trained_on='undeclared', gallery='text-band', tol=tol, holdout=subject, floors=[], resamples=50
+        for subject in embeddings.readings.subjects:
+            rows = numpy.flatnonzero(archive.subject == subject).tolist()
+            card = verdict.score(
+                embeddings,
+                trained_on='undeclared',
+                gallery='cross-reader-band',
+                tol=tol,
+                holdout=subject,
+                floors=[],
+                resamples=50,
             )
+            expected = oracle_ranks(archive, 'cross-reader-band', rows, tol, scorer)
 
-            assert_matches(banded, held['cells'][f'band_tol{tol}'], f'text-band{tol}/{subject}')
+            compared += assert_card_equals(card, expected, f'{case}/tol{tol}/{subject}')
+
+            assert card['top-1'].basis.gallery == 'cross-reader-band'
+            assert card['top-1'].basis.tol == tol
+
+    print(f'cross-reader band {tol}: {compared} numbers compared')
 
 
-def test_the_length_floor_on_a_text_gallery_equals_the_reference_length_oracle(main: verdict.Embeddings) -> None:
-    """With one reading per text as the query, the length floor equals the reference's `length_oracle` at 1e-9."""
-    reported = reference('main')['length_oracle_median']['by_tol']
+def test_text_galleries_match_the_oracle(main: verdict.Embeddings, ties: verdict.Embeddings) -> None:
+    """Readings ranked against every text of the archive, whole or banded, score what the oracle ranks."""
+    compared = 0
+
+    for case, embeddings in (('main', main), ('ties', ties)):
+        archive = read_archive(CASES / f'case-{case}.npz')
+
+        assert embeddings.text_ids is not None
+        assert embeddings.text_ids.tolist() == archive.texts.tolist()
+
+        for subject in embeddings.readings.subjects:
+            rows = numpy.flatnonzero(archive.subject == subject).tolist()
+            whole = verdict.score(
+                embeddings, trained_on='undeclared', gallery='text', holdout=subject, floors=[], resamples=50
+            )
+            expected = oracle_ranks(archive, 'text', rows, None, cosine(archive, 'text'))
+
+            compared += assert_card_equals(whole, expected, f'{case}/text/{subject}')
+
+            for tol in (0, 1, 2):
+                banded = verdict.score(
+                    embeddings,
+                    trained_on='undeclared',
+                    gallery='text-band',
+                    tol=tol,
+                    holdout=subject,
+                    floors=[],
+                    resamples=50,
+                )
+                expected = oracle_ranks(archive, 'text-band', rows, tol, cosine(archive, 'text-band'))
+
+                compared += assert_card_equals(banded, expected, f'{case}/text-band{tol}/{subject}')
+
+    print(f'text galleries: {compared} numbers compared')
+
+
+def test_the_length_floor_on_a_text_gallery_equals_a_brute_force_count(main: verdict.Embeddings) -> None:
+    """With one reading per text as the query, each length floor scores what counting matching lengths ranks."""
+    archive = read_archive(CASES / 'case-main.npz')
     texts = numpy.asarray(main.text_ids)
-    stimulus = numpy.asarray(main.readings.stimulus)
 
     # The first reading of each text is its query.
-    rows = [int(numpy.flatnonzero(stimulus == text)[0]) for text in texts]
+    rows = [int(numpy.flatnonzero(archive.stimulus == text)[0]) for text in texts]
 
     cards = verdict.floors(
         main, gallery='text', queries=rows, floors=[f'length:{tol}' for tol in (0, 1, 2)], resamples=50
     )
+    compared = 0
 
     assert sorted(cards) == ['length:0', 'length:1', 'length:2']
 
     for tol in (0, 1, 2):
         card = cards[f'length:{tol}']
-        expected = reported[f'tol{tol}']
+
+        # A candidate scores 1 when both gallery lengths are known and within `tol`, else 0.
+        def matches(_: int, indexes: numpy.ndarray, length: float, tol: int = tol) -> numpy.ndarray:
+            return (numpy.abs(archive.text_length[indexes] - length) <= tol).astype(numpy.float64)
+
+        expected = oracle_ranks(archive, 'text', rows, None, matches)
 
         assert card['top-1'].basis.gallery == 'text'
         assert card['top-1'].basis.queries.scored == len(texts)
 
-        for name, key in (('top-1', 'top1'), ('top-5', 'top5'), ('top-10', 'top10'), ('mrr', 'mrr')):
-            assert card[name].value == pytest.approx(expected[key], rel=RELATIVE, abs=1e-15), f'tol{tol} {name}'
+        compared += assert_card_equals(card, expected, f'length:{tol}')
 
-        assert card['top-1'].chance == pytest.approx(expected['chance_top1'], rel=RELATIVE), f'tol{tol} chance'
-
-
-def test_chance_and_tails_match_the_reference_grids() -> None:
-    """`chance_rank_percentile` and `binomial_tail_python` equal the reference's grids, NaN and negative cases too."""
-    for case in EXPECTED['chance_rank_percentile']['cases']:
-        got = verdict.chance_rank_percentile(case['n'], case['k'])
-
-        assert got == pytest.approx(case['expected'], rel=RELATIVE, abs=1e-15), case
-
-    for case in EXPECTED['binomial_tail']['cases']:
-        p = math.nan if case['p'] is None else case['p']
-        got = verdict.binomial_tail_python(case['hits'], case['n'], p)
-
-        if case['expected'] is None:
-            assert math.isnan(got), case
-        else:
-            assert got == pytest.approx(case['expected'], rel=RELATIVE, abs=1e-15), case
+    print(f'length floor: {compared} numbers compared')
 
 
-@pytest.mark.parametrize(('hits', 'n', 'p'), [(3, 10, 0.2), (0, 5, 0.3), (7, 7, 0.5), (40, 400, 0.05), (2, 30, 0.01)])
+def test_chance_rank_percentile_is_the_mean_over_every_placement_of_the_positives() -> None:
+    """For every gallery of up to nine candidates, chance is the exact mean over where the positives can sit."""
+    compared = 0
+
+    for n in range(1, 10):
+        for k in range(1, n + 1):
+            placements = list(itertools.combinations(range(1, n + 1), k))
+            percentiles = [1 - Fraction(placement[0] - 1, max(n - 1, 1)) for placement in placements]
+            expected = sum(percentiles, Fraction(0)) / len(placements)
+
+            assert verdict.chance_rank_percentile(n, k) == pytest.approx(float(expected), rel=1e-15), (n, k)
+
+            compared += 1
+
+    print(f'chance by enumeration: {compared} numbers compared')
+
+
+def test_chance_rank_percentile_at_large_galleries_equals_exact_fractions() -> None:
+    """At 100, 700 and 8,400 candidates, the chance level is the exact sum over where the first positive can sit."""
+    compared = 0
+
+    for n in (100, 700, 8_400):
+        for k in (1, 2, 5, 11, n // 2, n):
+            # The first positive at `f` with probability comb(n - f, k - 1) / comb(n, k), where its percentile is
+            # 1 - (f - 1) / (n - 1) = (n - f) / (n - 1): one exact fraction over a common denominator.
+            numerator = sum(math.comb(n - f, k - 1) * (n - f) for f in range(1, n - k + 2))
+            expected = Fraction(numerator, math.comb(n, k) * (n - 1))
+
+            assert verdict.chance_rank_percentile(n, k) == pytest.approx(float(expected), rel=1e-12), (n, k)
+
+            compared += 1
+
+    print(f'chance at large galleries: {compared} numbers compared')
+
+
+def planted(tied: int, positives: int, ahead: int) -> verdict.Embeddings:
+    """One query ranked against a block of `tied` equal vectors holding `positives` positives, behind `ahead` closer."""
+    others = tied - positives + ahead
+    subject = ['Q', *(f'P{index}' for index in range(positives)), *(['N'] * others)]
+    stimulus = [1] * (1 + positives) + list(range(2, 2 + others))
+    query, block = [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]
+
+    # The block (positives first) scores 1/sqrt(2) against the query, each closer reading (the query's own vector) 1.
+    vectors = numpy.array([query] + [block] * tied + [query] * ahead)
+    readings = verdict.Readings.from_names(subject=subject, stimulus=stimulus)
+
+    return verdict.Embeddings(vectors, readings, name='planted')
+
+
+@pytest.mark.parametrize('ahead', [0, 5])
+@pytest.mark.parametrize(('tied', 'positives'), [(200, 1), (200, 3), (1000, 40)])
+def test_large_tied_blocks_equal_exact_fractions(tied: int, positives: int, ahead: int) -> None:
+    """A planted tied block scores the exact expected rank, reciprocal rank and hit at every cut-off of the card."""
+    card = verdict.score(planted(tied, positives, ahead), trained_on='undeclared', holdout='Q', floors=[], resamples=20)
+    rank, reciprocal, hits = first_hit(ahead, tied, positives)
+    candidates = tied + ahead
+    percentile = 1 - (rank - 1) / (candidates - 1)
+
+    assert card['top-1'].basis.queries.scored == 1
+    assert card.query_rank_percentile.tolist() == pytest.approx([float(percentile)], rel=1e-12, abs=ABSOLUTE)
+    assert card.query_reciprocal.tolist() == pytest.approx([float(reciprocal)], rel=1e-12, abs=ABSOLUTE)
+    assert card['mrr'].value == pytest.approx(float(reciprocal), rel=1e-12, abs=ABSOLUTE)
+
+    for k, hit in zip(KS, hits, strict=True):
+        assert card.query_hits(k).tolist() == pytest.approx([float(hit)], rel=1e-12, abs=ABSOLUTE), f'top-{k}'
+        assert card[f'top-{k}'].value == pytest.approx(float(hit), rel=1e-12, abs=ABSOLUTE), f'top-{k}'
+
+
+@pytest.mark.parametrize(
+    ('hits', 'n', 'p'),
+    [
+        (3, 10, 0.2),
+        (0, 5, 0.3),
+        (7, 7, 0.5),
+        (40, 400, 0.05),
+        (2, 30, 0.01),
+        (0, 12, 0.4),
+        (6, 5, 0.5),
+        (3, 10, 0.0),
+        (3, 10, 1.0),
+        (10, 10, 1.0),
+        (3, 10, math.nan),
+    ],
+)
 def test_the_exact_tail_equals_scipy(hits: int, n: int, p: float) -> None:
-    """`binomial_tail(hits, n, p)` is SciPy's survival function at `hits - 1`."""
-    expected = float(stats.binom.sf(hits - 1, n, p)) if hits else 1.0
+    """`binomial_tail(hits, n, p)` is SciPy's survival function at `hits - 1`, and 1 where SciPy has none (NaN p)."""
+    expected = 1.0 if math.isnan(p) else float(stats.binom.sf(hits - 1, n, p))
 
-    assert verdict.binomial_tail(hits, n, p) == pytest.approx(expected, rel=1e-9)
+    assert verdict.binomial_tail(hits, n, p) == pytest.approx(expected, rel=1e-9, abs=ABSOLUTE)
 
 
 def test_the_exact_tail_keeps_digits_where_one_minus_a_lower_sum_collapses() -> None:
-    """40 of 40 at 1/700 is tiny but not zero for the log-space tail, and collapses in the reference's form."""
+    """40 of 40 at 1/700 is tiny but not zero for the log-space tail."""
     assert 0 < verdict.binomial_tail(40, 40, 1 / 700) < 1e-100
-    assert verdict.binomial_tail_python(40, 40, 1 / 700) < 1e-12
 
 
 def test_bootstrap_intervals_bracket_the_mean_and_track_a_numpy_bootstrap() -> None:
@@ -276,27 +591,6 @@ def test_bootstrap_intervals_bracket_the_mean_and_track_a_numpy_bootstrap() -> N
     assert ours.high == pytest.approx(high, abs=0.01)
     assert values.mean() in ours
     assert verdict.bootstrap(values, resamples=4000, seed=5) == ours, 'the same seed gives the same interval'
-
-
-def test_the_bootstrap_matches_the_reference_within_the_stated_tolerance() -> None:
-    """Bounds differ with the RNG: within 0.03 absolute plus one resample-mean step, as the Rust parity test states."""
-    for case in EXPECTED['bootstrap_ci']['cases']:
-        values = numpy.asarray(case['values'])
-        ours = verdict.bootstrap(values, resamples=2000, seed=0)
-
-        if not len(values):
-            assert math.isnan(ours.low) and math.isnan(ours.high), 'no values, no interval'
-
-            continue
-
-        step = (values.max() - values.min()) / len(values)
-
-        mean, low, high = case['by_seed']['seed0']
-
-        assert ours.low <= values.mean() <= ours.high, case['name']
-        assert mean == pytest.approx(values.mean(), rel=RELATIVE)
-        assert abs(ours.low - low) <= 0.03 + step, case['name']
-        assert abs(ours.high - high) <= 0.03 + step, case['name']
 
 
 def test_paired_bootstrap_clears_zero_only_for_a_real_difference() -> None:
@@ -495,7 +789,7 @@ def test_unknown_subjects_and_unscorable_queries_raise_typed_errors() -> None:
         verdict.score(embeddings, trained_on='undeclared', gallery='text')
 
     with pytest.raises(verdict.VerdictError, match='cannot read'):
-        verdict.Embeddings.load(PARITY / 'nothing-here.npz')
+        verdict.Embeddings.load(CASES / 'nothing-here.npz')
 
     with pytest.raises(verdict.VerdictError, match='signature'):
         verdict.score(embeddings, trained_on='undeclared', floors=['signature:total'])
@@ -517,11 +811,11 @@ def test_signature_floors_run_when_piece_counts_are_given() -> None:
 
 def test_the_archive_load_reads_every_column(main: verdict.Embeddings) -> None:
     """`Embeddings.load` reads readings, vectors, pieces and the text table of a fixture archive."""
-    with numpy.load(PARITY / 'case-main.npz') as archive:
+    with numpy.load(CASES / 'case-main.npz') as archive:
         assert numpy.allclose(main.vectors, archive['embeddings'])
-        assert main.readings.subjects == sorted(set(archive['meta__subject'].tolist()))
-        assert main.readings.length.tolist() == archive['meta__n_words'].tolist()
-        assert main.readings.stimulus.tolist() == archive['meta__content_id'].tolist()
+        assert main.readings.subjects == sorted(set(archive['subject'].tolist()))
+        assert main.readings.length.tolist() == archive['n_words'].tolist()
+        assert main.readings.stimulus.tolist() == archive['content_id'].tolist()
         assert main.text_ids is not None
         assert main.text_vectors is not None
         assert main.text_ids.tolist() == archive['text_content_id'].tolist()
@@ -532,7 +826,7 @@ def test_the_archive_load_reads_every_column(main: verdict.Embeddings) -> None:
     assert len(main) == len(main.readings) == 196
     assert main.dim == 16
     assert 'case-main' in repr(main)
-    assert verdict.Embeddings.load(PARITY / 'case-main.npz', name='renamed').name == 'renamed'
+    assert verdict.Embeddings.load(CASES / 'case-main.npz', name='renamed').name == 'renamed'
 
 
 def test_loso_scores_every_subject_and_summarises_the_folds(main: verdict.Embeddings) -> None:
@@ -634,7 +928,7 @@ def test_the_same_seed_gives_the_same_sweep_on_one_thread_and_on_several() -> No
     for threads in ('1', '7'):
         env = {**os.environ, 'RAYON_NUM_THREADS': threads, 'THE_NO_DOTENV': '1'}
         done = subprocess.run(
-            [sys.executable, '-I', '-c', SCORE_IN_A_PROCESS, str(PARITY / 'case-main.npz')],
+            [sys.executable, '-I', '-c', SCORE_IN_A_PROCESS, str(CASES / 'case-main.npz')],
             env=env,
             capture_output=True,
             text=True,

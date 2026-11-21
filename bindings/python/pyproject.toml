@@ -28,7 +28,7 @@ dev = [
   'pydoclint>=0.12.0',
   'pyright[nodejs]>=1.1.414',
   'pytest>=9.2.0',
-  'ruff>=0.17.5',
+  'ruff>=0.17.6',
   'scipy>=1.18.1',
 ]
 
@@ -47,6 +47,9 @@ cache-keys = [
   { file = '../../crates/the-store/Cargo.toml' },
   { file = '../../crates/the-store/build.rs' },
   { file = '../../crates/the-store/src/**/*.rs' },
+  { file = '../../crates/the-io/Cargo.toml' },
+  { file = '../../crates/the-io/build.rs' },
+  { file = '../../crates/the-io/src/**/*.rs' },
   { file = '../../crates/the-ir/Cargo.toml' },
   { file = '../../crates/the-ir/build.rs' },
   { file = '../../crates/the-ir/src/**/*.rs' },

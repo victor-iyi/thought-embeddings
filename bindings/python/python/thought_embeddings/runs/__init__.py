@@ -5,9 +5,10 @@ time it is asked, so a live run's state, units and events move. Its validation s
 the package's own `verdict.Scorecard` objects, so a score read from a run prints with its basis like any other.
 
 - `ls(store, state=, experiment=, plan=)`: each run as a `RunSummary`.
-- `open(store, run)`: one `Run`, by key, prefix, name or `PLAN#index`: `state`, `units`, `recipe`, `pause()`,
-  `resume()`, `stop()`, `seal()`, `wait()`, `events(follow=)`, `series(name)`, `scorecards()`, `report()`,
-  `export(path)`.
+- `open(store, run)`: one `Run`, by key, prefix, name or `PLAN#index`: `state`, `units`, `recipe`, `status()`,
+  `pause()`, `resume()`, `stop()`, `seal()`, `wait()` (or `await run`), `events(follow=)` (`for` or `async for`),
+  `series(name)`, `series_many(names)`, `scorecards()`, `report()`, `export(path)`, and `read()`, which reads the log
+  once into a `RunLog` whose `events()`, `series()` and `scorecards()` read nothing more.
 - `summary(store, plan, label=)`: Verdict's held-out leave-one-subject-out summary per arm and seed, as a `Summary`
   whose `unscored` names every cell without a card and why.
 - `verify(store, run)`: a run's lineage, checked, as a `LineageReport`.
@@ -84,6 +85,9 @@ Events = _native.Events
 
 Series = _native.Series
 """One training scalar over a run, as read-only arrays."""
+
+RunLog = _native.RunLog
+"""One run's log, read once by `Run.read()` and held: its events, series and scorecards with no further store read."""
 
 open = _native.open
 """Opens one run by key, unique prefix, name or `PLAN#index`."""
@@ -299,6 +303,7 @@ __all__ = [
     'Events',
     'LineageReport',
     'Run',
+    'RunLog',
     'RunState',
     'RunSummary',
     'RunsError',

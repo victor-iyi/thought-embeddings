@@ -3,6 +3,7 @@
 The kit a notebook draws score bars with is the dashboard's own, byte for byte.
 """
 
+import asyncio
 import json
 import typing
 import urllib.error
@@ -115,6 +116,40 @@ def test_a_bad_address_is_refused_before_anything_binds(store: the.Store) -> Non
 
     with pytest.raises(TypeError):
         the.dash.serve(store, '127.0.0.1')  # type: ignore[misc]
+
+
+def test_an_awaited_serve_gives_a_running_dashboard(store: the.Store) -> None:
+    """`the.aio.dash.serve` gives what `serve` gives: a dashboard that answers until it is stopped."""
+
+    async def served() -> the.dash.Dashboard:
+        return await the.aio.dash.serve(store, port=0)
+
+    dashboard = asyncio.run(served())
+
+    try:
+        assert dashboard.running
+
+        with DIRECT.open(dashboard.url.rstrip('/') + '/api/meta', timeout=30) as answer:
+            assert answer.status == 200
+    finally:
+        dashboard.stop()
+
+    assert not dashboard.running
+
+
+def test_a_serve_given_a_fired_cancel_starts_nothing(store: the.Store) -> None:
+    """A `cancel` fired before the call stops both forms with the store's cancellation, and nothing is served."""
+    fired = the.Cancel()
+    fired.cancel()
+
+    with pytest.raises(the.StoreError, match='cancel'):
+        the.dash.serve(store, port=0, cancel=fired)
+
+    async def awaited() -> the.dash.Dashboard:
+        return await the.aio.dash.serve(store, port=0, cancel=fired)
+
+    with pytest.raises(the.StoreError, match='cancel'):
+        asyncio.run(awaited())
 
 
 def test_a_snapshot_of_a_run_is_one_html_file_kept_in_the_store(demo: the.DemoWorkspace, tmp_path: Path) -> None:

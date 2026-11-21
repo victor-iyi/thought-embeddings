@@ -6,8 +6,11 @@
 mod digest;
 mod events;
 pub(crate) mod job;
+mod log;
 mod run;
 mod series;
+pub(crate) mod signal;
+mod watch;
 
 use std::sync::Arc;
 
@@ -16,16 +19,19 @@ use the::runs::RunsError as Error;
 use the::runs::list::{RunSummary, State};
 use the::store::{Cancel, Store};
 use the::train::Plan;
+use the::verdict::PlanSummary;
 
 pub(crate) use digest::PySummary;
 pub(crate) use events::{EVENT_KINDS, PyEvent, PyEvents};
+pub(crate) use log::PyRunLog;
 pub(crate) use run::{Known, PyRun};
 pub(crate) use series::PySeries;
 
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::store::{PyStore, to_py};
+use crate::task::{PyTask, start_thread};
 use crate::verdict::PyLoso;
 use crate::view::Records;
 
@@ -222,10 +228,10 @@ pub(crate) fn verify(py: Python<'_>, store: &PyStore, run: &str) -> PyResult<Py<
 }
 
 /// One (arm, seed) of a plan's summary: each scored fold's card and Verdict's summary of them.
-type Group = ((String, u64), PyLoso);
+pub(crate) type Group = ((String, u64), PyLoso);
 
 /// The scored groups of a plan's summary, and a record for each cell the summary could not score.
-type Grouped = (Vec<Group>, Vec<serde_json::Value>);
+pub(crate) type Grouped = (Vec<Group>, Vec<serde_json::Value>);
 
 /// The groups of `plan`'s summary on the gallery `label`, each with the card of every fold it scored, and the cells
 /// that have no card.
@@ -235,6 +241,17 @@ type Grouped = (Vec<Group>, Vec<serde_json::Value>);
 /// The errors of reading the plan's cells and reports, and of Verdict's summary, as Python exceptions.
 fn groups(store: &Store, plan: &Plan, label: &str, cancel: &Cancel) -> PyResult<Grouped> {
   let summary = the::train::summary(store, plan, label, cancel).map_err(crate::train::to_py_train_error)?;
+
+  grouped(summary)
+}
+
+/// A plan's summary as its scored groups, each with the card of every fold it scored, and a record for each cell
+/// that has no card.
+///
+/// # Errors
+///
+/// `StoreError` when a cell's reason does not serialise.
+pub(crate) fn grouped(summary: PlanSummary) -> PyResult<Grouped> {
   let mut found = Vec::new();
   let mut unscored = Vec::new();
 
@@ -265,6 +282,20 @@ fn groups(store: &Store, plan: &Plan, label: &str, cancel: &Cancel) -> PyResult<
   Ok((found, unscored))
 }
 
+/// The body of `summary` and `start_summary`: the plan resolved and read, then its summary.
+fn summarizing(
+  store: Store,
+  plan: String,
+  label: String,
+) -> impl FnOnce(&Cancel) -> PyResult<Grouped> + Send + 'static {
+  move |cancel: &Cancel| {
+    let key = the::runs::list::plan_key(&store, &plan).map_err(to_py_runs)?;
+    let plan = Plan::read(&store, &key).map_err(crate::train::to_py_train_error)?;
+
+    groups(&store, &plan, &label, cancel)
+  }
+}
+
 /// Verdict's held-out leave-one-subject-out summary of a plan, one per arm and seed.
 ///
 /// A plan holds catalogue runs only, so no scratch number enters a summary. An (arm, seed) none of whose runs has a
@@ -274,6 +305,7 @@ fn groups(store: &Store, plan: &Plan, label: &str, cancel: &Cancel) -> PyResult<
 ///     store: The store.
 ///     plan: The plan: its pin's name (with or without `plan.`), its key, or a unique prefix of its key.
 ///     label: The gallery, by the label its cards carry.
+///     cancel: Stops the summary when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     A read-only mapping from each scored `(arm, seed)` to its `verdict.Loso` (every fold's card and the summary over
@@ -290,19 +322,58 @@ fn groups(store: &Store, plan: &Plan, label: &str, cancel: &Cancel) -> PyResult<
 ///     >>> len(summary[('base', 1)]) > 0, summary.unscored
 ///     (True, [])
 #[pyfunction]
-#[pyo3(signature = (store, plan, *, label))]
-pub(crate) fn summary(py: Python<'_>, store: &PyStore, plan: &str, label: &str) -> PyResult<PySummary> {
-  let store = store.inner.clone();
-  let (plan, label) = (plan.to_owned(), label.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
+#[pyo3(signature = (store, plan, *, label, cancel = None))]
+pub(crate) fn summary(
+  py: Python<'_>,
+  store: &PyStore,
+  plan: &str,
+  label: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PySummary> {
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, watch) = (
+    summarizing(store.inner.clone(), plan.to_owned(), label.to_owned()),
+    cancel.clone(),
+  );
 
   let (groups, unscored) = run_cancellable(py, "runs-summary", &cancel, std::convert::identity, move || {
-    let key = the::runs::list::plan_key(&store, &plan).map_err(to_py_runs)?;
-    let plan = Plan::read(&store, &key).map_err(crate::train::to_py_train_error)?;
-
-    groups(&store, &plan, &label, &watch)
+    body(&watch)
   })?;
 
   Ok(PySummary::new(groups.into_iter().collect(), unscored))
+}
+
+/// Starts `summary` and returns its `Task` at once: the summary runs on a Task thread.
+///
+/// It takes `summary`'s arguments and its result is `summary`'s, from the running loop.
+///
+/// Args:
+///     store: The store.
+///     plan: The plan, as `summary` takes it.
+///     label: The gallery, by the label its cards carry.
+///     cancel: Stops the summary when fired.
+///
+/// Returns:
+///     The Task, whose result is the `Summary`.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (store, plan, *, label, cancel = None))]
+pub(crate) fn start_summary(
+  py: Python<'_>,
+  store: &PyStore,
+  plan: &str,
+  label: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = summarizing(store.inner.clone(), plan.to_owned(), label.to_owned());
+
+  start_thread(py, "runs-summary", job_cancel(cancel.map(Bound::get)), move |cancel| {
+    let (groups, unscored) = body(cancel)?;
+
+    Ok(Box::new(move |py| {
+      Ok(Py::new(py, PySummary::new(groups.into_iter().collect(), unscored))?.into_any())
+    }))
+  })
 }

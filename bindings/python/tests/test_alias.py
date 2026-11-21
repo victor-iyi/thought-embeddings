@@ -202,7 +202,7 @@ def test_the_shims_own_examples_run() -> None:
     assert result.failed == 0
 
 
-@pytest.mark.parametrize('name', ['compute', 'models', 'text', 'nn', 'weights', 'train', 'runs', 'dash'])
+@pytest.mark.parametrize('name', ['compute', 'models', 'text', 'nn', 'weights', 'train', 'runs', 'dash', 'aio'])
 def test_each_model_module_is_one_module_under_both_names_with_a_typing_shell(name: str) -> None:
     """`the.<name>` is `thought_embeddings.<name>`, loaded once, and its shell holds exactly the text a shell has."""
     real = importlib.import_module(f'thought_embeddings.{name}')

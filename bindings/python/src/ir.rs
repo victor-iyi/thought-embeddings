@@ -7,16 +7,18 @@
 use std::path::{Path, PathBuf};
 
 use pyo3::prelude::*;
+use rayon::prelude::*;
 use the::ir::{
   Capability, ContentId, Dataset, DatasetIndex, IrError as Error, Level, Recording, RecordingEntry, Requirement,
 };
 use the::store::{Cancel, Key, Store};
 
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::convert::to_python;
 use crate::error::native_error;
 use crate::ingest::to_py_ingest;
 use crate::store::{PyStore, artifact_dirs, to_py};
+use crate::task::{PyTask, start_thread};
 
 native_error! {
   /// An error raised while reading THE-IR.
@@ -99,6 +101,44 @@ pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny
   })?;
 
   Ok(to_python(py, &record)?.unbind())
+}
+
+/// Opens several recording directories on all cores in one call, and checks every invariant of each.
+///
+/// Each path is what `open_recording` takes; the answers come back in the order of `paths`. There is no `cancel=`:
+/// opening a recording takes no token.
+///
+/// Args:
+///     paths: The recordings' directories.
+///
+/// Returns:
+///     One description per path, as `open_recording` returns it.
+///
+/// Raises:
+///     IrError: A directory is not a valid recording of this IR version; the lowest-index one is reported.
+///     StoreError: A table could not be mapped.
+///
+/// Example:
+///     >>> [meta['id']['subject'] for meta in open_recordings([entry['root'] for entry in index['recordings']])]
+///     ['ZAA', 'ZAB']
+#[pyfunction]
+#[pyo3(signature = (paths: "typing.Sequence[str | PathLike[str]]") -> "list[dict[str, object]]")]
+pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<Py<PyAny>> {
+  let records = py.detach(move || {
+    // Each open checks one recording on its own, so the opens run side by side; the lowest failing index is reported.
+    let opened: Vec<PyResult<serde_json::Value>> = paths
+      .into_par_iter()
+      .map(|path| {
+        let recording = Recording::open(path).map_err(to_py_ir)?;
+
+        with_root(serde_json::to_value(recording.meta()), recording.dir())
+      })
+      .collect();
+
+    opened.into_iter().collect::<PyResult<Vec<_>>>()
+  })?;
+
+  Ok(to_python(py, &serde_json::Value::Array(records))?.unbind())
 }
 
 /// Opens a dataset artifact directory: its index, with every recording's key, identity, streams and event counts.
@@ -196,6 +236,24 @@ pub(crate) fn dataset_record_at(
   Ok(record)
 }
 
+/// The body of `dataset_index` and `start_dataset_index`: the pinned index read and every recording located.
+fn locating(
+  store: Store,
+  dataset: String,
+) -> impl FnOnce(&Cancel) -> PyResult<Option<serde_json::Value>> + Send + 'static {
+  move |cancel: &Cancel| {
+    let Some((key, pinned)) = the::ingest::pinned_dataset(&store, &dataset).map_err(to_py_ingest)? else {
+      // Nothing is pinned under the id. A mistyped id is an error rather than reading as "never built"; a dataset
+      // lowered by an adapter this build does not list is read above, by its pin alone.
+      the::data::adapter(&dataset).map_err(to_py_ingest)?;
+
+      return Ok(None);
+    };
+
+    dataset_record(&store, key, pinned.index(), pinned.dir(), cancel).map(Some)
+  }
+}
+
 /// Reads the dataset index pinned as `dataset.<dataset>`, with each recording's artifact directory resolved.
 ///
 /// Recordings are located here, on every core, and checked when opened (`Recording.open`), so each is checked once.
@@ -205,6 +263,7 @@ pub(crate) fn dataset_record_at(
 /// Args:
 ///     store: The store holding the dataset.
 ///     dataset: The dataset id, such as `'zuco1'`.
+///     cancel: Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The dataset index with its directory as `root`, its key as `key`, and each recording's directory as `root`;
@@ -213,7 +272,7 @@ pub(crate) fn dataset_record_at(
 /// Raises:
 ///     IrError: The pinned index is corrupt or of another IR version, or one of its recordings is gone from the store.
 ///     IngestError: Nothing is pinned under the id and no adapter implements it (a mistyped id).
-///     StoreError: The store cannot be read.
+///     StoreError: The store cannot be read, or the lookup was stopped.
 ///     KeyboardInterrupt: The lookup was interrupted.
 ///
 /// Example:
@@ -221,26 +280,52 @@ pub(crate) fn dataset_record_at(
 ///     >>> index['key'] == dict(store.pins())['dataset.zuco1']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, dataset) -> "dict[str, object] | None")]
-pub(crate) fn dataset_index(py: Python<'_>, store: &PyStore, dataset: &str) -> PyResult<Option<Py<PyAny>>> {
-  let store = store.inner.clone();
-  let dataset = dataset.to_owned();
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
+#[pyo3(signature = (store, dataset, *, cancel = None) -> "dict[str, object] | None")]
+pub(crate) fn dataset_index(
+  py: Python<'_>,
+  store: &PyStore,
+  dataset: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Option<Py<PyAny>>> {
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, watch) = (locating(store.inner.clone(), dataset.to_owned()), cancel.clone());
 
   let record = run_cancellable(py, "dataset-index", &cancel, std::convert::identity, move || {
-    let Some((key, pinned)) = the::ingest::pinned_dataset(&store, &dataset).map_err(to_py_ingest)? else {
-      // Nothing is pinned under the id. A mistyped id is an error rather than reading as "never built"; a dataset
-      // lowered by an adapter this build does not list is read above, by its pin alone.
-      the::data::adapter(&dataset).map_err(to_py_ingest)?;
-
-      return Ok(None);
-    };
-
-    dataset_record(&store, key, pinned.index(), pinned.dir(), &watch).map(Some)
+    body(&watch)
   })?;
 
   record.map(|record| Ok(to_python(py, &record)?.unbind())).transpose()
+}
+
+/// Starts `dataset_index` and returns its `Task` at once: the recordings are located on a Task thread.
+///
+/// It takes `dataset_index`'s arguments and its result is `dataset_index`'s, from the running loop.
+///
+/// Args:
+///     store: The store holding the dataset.
+///     dataset: The dataset id, such as `'zuco1'`.
+///     cancel: Stops the lookup when fired.
+///
+/// Returns:
+///     The Task, whose result is the index `dataset_index` returns, or None.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (store, dataset, *, cancel = None))]
+pub(crate) fn start_dataset_index(
+  py: Python<'_>,
+  store: &PyStore,
+  dataset: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = locating(store.inner.clone(), dataset.to_owned());
+
+  start_thread(py, "dataset-index", job_cancel(cancel.map(Bound::get)), move |cancel| {
+    let record = body(cancel)?.unwrap_or(serde_json::Value::Null);
+
+    Ok(crate::task::json(record))
+  })
 }
 
 /// The requirements a dataset with `capabilities` does not meet, by the rule the Rust crates use.

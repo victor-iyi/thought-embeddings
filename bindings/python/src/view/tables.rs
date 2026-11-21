@@ -3,12 +3,14 @@
 
 use std::sync::Arc;
 
-use pyo3::exceptions::PyIndexError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
+use rayon::prelude::*;
 use the::store::Outcome;
 use the::view::{Epochs, Masks, Nan, Role, Splits};
 
 use super::array::{NdArray, Record, Records, array, table};
+use super::frame::rows_of;
 use super::{parse, to_py_view};
 use crate::convert::{plain, repr};
 
@@ -177,6 +179,43 @@ impl PyEpochs {
       .collect()
   }
 
+  /// Several epochs' samples, end to end, in one call and one copy.
+  ///
+  /// Unlike `samples`, which maps the part without a copy, this copies every segment of every row (several under the
+  /// `concat` policy) into one new array, on all cores.
+  ///
+  /// Args:
+  ///     rows: The epochs, as rows of `table`: a `uint32`, `int64` or `uint64` array, or any ints.
+  ///
+  /// Returns:
+  ///     `(samples, offsets)`: `samples` is `(rows, channels)` float32 and `offsets` has `len(rows) + 1` entries, so
+  ///     epoch `i` is `samples[offsets[i]:offsets[i + 1]]`.
+  ///
+  /// Raises:
+  ///     IndexError: A row is past the table or of a recording the view does not select; the lowest is named.
+  ///     ValueError: The rows' recordings do not all have the same number of channels.
+  #[pyo3(signature = (rows))]
+  fn samples_many<'py>(
+    &self,
+    py: Python<'py>,
+    rows: &Bound<'_, PyAny>,
+  ) -> PyResult<(NdArray<'py, f32>, NdArray<'py, u64>)> {
+    // An empty list is a float array to NumPy, which `rows_of` refuses as not integers; no rows is no samples.
+    let rows = if rows.len().is_ok_and(|len| len == 0) {
+      Vec::new()
+    } else {
+      rows_of(py, rows)?
+    };
+    let epochs = Arc::clone(&self.inner);
+
+    let (samples, offsets, channels) = py.detach(move || gather(&epochs, &rows))?;
+
+    Ok((
+      array(py, &Arc::new(samples), |values| Ok(values.as_slice()), &[channels])?,
+      array(py, &Arc::new(offsets), |values| Ok(values.as_slice()), &[])?,
+    ))
+  }
+
   /// The number of epochs over the selected recordings.
   ///
   /// Returns:
@@ -184,6 +223,80 @@ impl PyEpochs {
   fn __len__(&self) -> usize {
     self.inner.len()
   }
+}
+
+/// One epoch's recording width and the slices of its segments.
+type Located<'a> = (usize, Vec<&'a [f32]>);
+
+/// Every segment of `rows`' epochs copied end to end: the samples, each epoch's first row and the channel count.
+///
+/// Each row's segments are located once, in parallel; the copy then runs in parallel into one buffer.
+///
+/// # Errors
+///
+/// `IndexError` for the lowest row not in the view or whose samples do not read; `ValueError` when the rows'
+/// recordings differ in channel count.
+fn gather(epochs: &Epochs, rows: &[u32]) -> PyResult<(Vec<f32>, Vec<u64>, usize)> {
+  let found: Vec<PyResult<Located<'_>>> = rows
+    .par_iter()
+    .map(|&row| {
+      let (recording, epoch) = epochs
+        .at_row(row as usize)
+        .ok_or_else(|| PyIndexError::new_err(format!("epoch row {row} is not in the view")))?;
+
+      let segments = recording
+        .segments_of(epoch)
+        .iter()
+        .map(|segment| recording.samples(segment).map_err(to_py_view))
+        .collect::<PyResult<Vec<&[f32]>>>()?;
+
+      Ok((recording.channels(), segments))
+    })
+    .collect();
+
+  let found = found.into_iter().collect::<PyResult<Vec<_>>>()?;
+  let channels = found.first().map_or(0, |(channels, _)| *channels);
+
+  if found.iter().any(|(width, _)| *width != channels) {
+    return Err(PyValueError::new_err(
+      "the rows' recordings have different channel counts",
+    ));
+  }
+
+  let mut offsets = Vec::with_capacity(found.len() + 1);
+  let mut total = 0_usize;
+
+  for (_, segments) in &found {
+    offsets.push(u64::try_from(total / channels.max(1))?);
+    total += segments.iter().map(|segment| segment.len()).sum::<usize>();
+  }
+
+  offsets.push(u64::try_from(total / channels.max(1))?);
+
+  let mut samples = vec![0.0_f32; total];
+  let mut rest = samples.as_mut_slice();
+  let mut places: Vec<&mut [f32]> = Vec::with_capacity(found.len());
+
+  for (_, segments) in &found {
+    let (place, tail) = rest.split_at_mut(segments.iter().map(|segment| segment.len()).sum());
+
+    places.push(place);
+    rest = tail;
+  }
+
+  places
+    .par_iter_mut()
+    .zip(found.par_iter())
+    .for_each(|(place, (_, segments))| {
+      let mut at = 0;
+
+      for segment in segments {
+        place[at..at + segment.len()].copy_from_slice(segment);
+        at += segment.len();
+      }
+    });
+
+  Ok((samples, offsets, channels))
 }
 
 /// Where a stream's samples are NaN, as runs per recording and part.

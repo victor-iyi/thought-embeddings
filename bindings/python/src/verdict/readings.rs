@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
-use the::store::Cancel;
 use the::verdict::{ReadingColumns, Readings, UnitReadings};
 use the::view::{NO_ROLE, Role};
 
 use super::to_py_verdict;
 use crate::arrays::ints;
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::convert::repr;
+use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, PyFrame, PyView, array};
 
 /// What each reading's frame row is and what role its fold gives it: what a frame's readings remember.
@@ -54,6 +54,17 @@ fn role_codes(roles: &[Option<Role>]) -> Vec<u8> {
 }
 
 impl PyReadings {
+  /// Readings of a frame as `Readings.from_frame` makes them: the readings with each one's epoch row and fold role.
+  fn from_made(made: the::verdict::FrameReadings) -> Self {
+    Self {
+      inner: Arc::new(made.readings),
+      frame: Some(Arc::new(FrameRows {
+        roles: role_codes(&made.roles),
+        rows: made.rows,
+      })),
+    }
+  }
+
   /// Readings that keep their unit rows and fold roles, as `Readings.from_frame` makes them.
   pub(crate) fn from_units(held: UnitReadings) -> Self {
     Self {
@@ -212,6 +223,10 @@ impl PyReadings {
   /// Args:
   ///     view: The view the frame was made from.
   ///     frame: The frame, usually inside one fold.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
+  ///
+  /// Returns:
+  ///     The readings, each with its epoch row and fold role.
   ///
   /// Raises:
   ///     VerdictError: The frame was made from another dataset.
@@ -223,20 +238,52 @@ impl PyReadings {
   ///     >>> len(readings) == len(readings.rows)
   ///     True
   #[staticmethod]
-  fn from_frame(py: Python<'_>, view: &PyView, frame: &PyFrame) -> PyResult<Self> {
+  #[pyo3(signature = (view, frame, *, cancel = None))]
+  fn from_frame(
+    py: Python<'_>,
+    view: &PyView,
+    frame: &PyFrame,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<Self> {
     let (view, frame) = (Arc::clone(&view.inner), Arc::clone(&frame.inner));
-    let cancel = Cancel::new();
+    let cancel = job_cancel(cancel.map(Bound::get));
     let token = cancel.clone();
 
     let made = run_cancellable(py, "readings", &cancel, to_py_verdict, move || {
       Readings::from_frame(&view, &frame, &token)
     })?;
 
-    let roles = role_codes(&made.roles);
+    Ok(Self::from_made(made))
+  }
 
-    Ok(Self {
-      inner: Arc::new(made.readings),
-      frame: Some(Arc::new(FrameRows { rows: made.rows, roles })),
+  /// Starts `from_frame` and returns its `Task` at once: the readings are built on a Task thread.
+  ///
+  /// It takes `from_frame`'s arguments and its result is `from_frame`'s, from the running loop.
+  ///
+  /// Args:
+  ///     view: The view the frame was made from.
+  ///     frame: The frame, usually inside one fold.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Readings` `from_frame` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[staticmethod]
+  #[pyo3(signature = (view, frame, *, cancel = None))]
+  fn start_from_frame(
+    py: Python<'_>,
+    view: &PyView,
+    frame: &PyFrame,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let (view, frame) = (Arc::clone(&view.inner), Arc::clone(&frame.inner));
+
+    start_thread(py, "readings", job_cancel(cancel.map(Bound::get)), move |cancel| {
+      let made = Readings::from_frame(&view, &frame, cancel).map_err(to_py_verdict)?;
+
+      Ok(Box::new(move |py| Ok(Py::new(py, Self::from_made(made))?.into_any())))
     })
   }
 

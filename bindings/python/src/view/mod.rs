@@ -6,11 +6,17 @@
 //! Ctrl-C stops. Names that are closed sets (event kinds,
 //! policies, protocols, roles, references) cross as the lower-case strings the Rust types serialise to.
 
+mod ahead;
 mod array;
 mod band;
 mod batch;
+mod build;
 mod fitted;
+mod fixtures;
+mod folds;
 mod frame;
+mod hinted;
+mod prepare;
 mod tables;
 
 use std::sync::Arc;
@@ -19,21 +25,29 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
 use the::ir::{EventKind, StreamKind};
-use the::store::Cancel;
-use the::view::{Epoch, Policy, Protocol, Reference, Signal, Split, View, ViewError as Error, testing};
+use the::view::{Reference, View, ViewError as Error};
 
+pub(crate) use ahead::PyPackAhead;
 pub(crate) use array::{Exported, NdArray, Record, Records, array, array_shaped};
 pub(crate) use band::PyBandPower;
 pub(crate) use batch::PyBatch;
 pub(crate) use fitted::PyFitted;
+pub(crate) use fixtures::synthetic;
+pub(crate) use folds::{Asked, PyFoldFrame};
 pub(crate) use frame::PyFrame;
-pub(crate) use tables::{PyEpochs, PyMasks, PyNan, PySplits, ROLE_NAMES, role};
+pub(crate) use hinted::{Hint, Typed, dict_hint, tuple_hint};
+pub(crate) use prepare::{PyPrepared, folds_of};
+pub(crate) use tables::{PyEpochs, PyMasks, PyNan, PySplits, ROLE_NAMES, outcome, role};
 
-use crate::cancel::run_cancellable;
+use build::{build, epoch_spec, object, signal_of, split_spec, start};
+use prepare::{Request, Wanted};
+
+use crate::cancel::PyCancel;
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::ir::to_py_ir;
 use crate::store::{PyStore, to_py};
+use crate::task::PyTask;
 
 native_error! {
   /// An error raised by a view: a request it cannot meet, or a fit applied in another frame.
@@ -110,24 +124,6 @@ pub(crate) fn reference(name: &str) -> Reference {
     "average" => Reference::Average,
     channel => Reference::Channel(channel.to_owned()),
   }
-}
-
-/// Runs one build of `view` on a worker thread, under a token of its own that Ctrl-C fires.
-///
-/// A token stays fired, so each call gets a fresh one; the view it builds through shares everything `view` has opened.
-///
-/// # Errors
-///
-/// `KeyboardInterrupt` when Ctrl-C stopped the build, and the build's own error, as [`to_py_view`] maps it.
-fn build<T, F>(py: Python<'_>, view: &View, job: F) -> PyResult<T>
-where
-  T: Send + 'static,
-  F: FnOnce(&View) -> Result<T, Error> + Send + 'static,
-{
-  let cancel = Cancel::new();
-  let view = view.cancelled_by(&cancel);
-
-  run_cancellable(py, "view", &cancel, to_py_view, move || job(&view))
 }
 
 /// One dataset in a store, narrowed to the recordings a study uses: every view is made from it.
@@ -247,6 +243,40 @@ impl PyView {
       .map(|(_, text)| text.to_owned())
   }
 
+  /// The words of several texts, by content id: one call for what `text` answers one id at a time.
+  ///
+  /// Args:
+  ///     content_ids: The texts' content ids: a `uint64` array (a frame's or a batch's `texts`) or any ints.
+  ///
+  /// Returns:
+  ///     One entry per id, in order: the text, or None where the dataset has none under that id.
+  ///
+  /// Example:
+  ///     >>> view.texts(batch.texts)[0]
+  ///     'The cat sat.'
+  fn texts(&self, py: Python<'_>, content_ids: &Bound<'_, PyAny>) -> PyResult<Vec<Option<String>>> {
+    // An empty list is a float array to NumPy, which `ints` refuses as not integers; no ids is no texts.
+    let ids = if content_ids.len().is_ok_and(|len| len == 0) {
+      Vec::new()
+    } else {
+      crate::arrays::ints::<u64>(py, "content ids", content_ids)?
+    };
+    let view = Arc::clone(&self.inner);
+
+    Ok(py.detach(move || {
+      ids
+        .iter()
+        .map(|&id| {
+          view
+            .dataset()
+            .texts()
+            .get(the::ir::ContentId(id))
+            .map(|(_, text)| text.to_owned())
+        })
+        .collect()
+    }))
+  }
+
   /// The epochs of an anchor event kind in a stream: built once over every recording, mapped after.
   ///
   /// Args:
@@ -255,6 +285,7 @@ impl PyView {
   ///     window: `(start_ns, end_ns)` around each anchor's onset; the anchor's own extent when None.
   ///     policy: Which of the anchors sharing a parent make epochs: all, the first, the largest, or all concatenated.
   ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept (and flagged).
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The epochs.
@@ -273,7 +304,9 @@ impl PyView {
     window = None,
     policy: "typing.Literal['all', 'first', 'largest', 'concat']" = "all",
     containment: "typing.Literal['exclude', 'keep']" = "exclude",
+    cancel = None,
   ) -> "Epochs")]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
   fn epochs(
     &self,
     py: Python<'_>,
@@ -282,30 +315,66 @@ impl PyView {
     window: Option<(i64, i64)>,
     policy: &str,
     containment: &str,
+    cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyEpochs> {
-    let mut spec = Epoch::new(event_kind(anchor)?, stream)
-      .policy(parse::<Policy>(
-        "policy",
-        policy,
-        &["all", "first", "largest", "concat"],
-      )?)
-      .containment(parse("containment", containment, &["exclude", "keep"])?);
-
-    if let Some((start_ns, end_ns)) = window {
-      spec = spec.onset(start_ns, end_ns);
-    }
-
-    let epochs = build(py, &self.inner, move |view| view.epochs(&spec))?;
+    let spec = epoch_spec(anchor, stream, window, policy, containment)?;
+    let epochs = build(py, &self.inner, cancel, move |view| view.epochs(&spec))?;
 
     Ok(PyEpochs {
       inner: Arc::new(epochs),
     })
   }
 
+  /// Starts `epochs` and returns its `Task` at once: the build runs on a Task thread.
+  ///
+  /// Args:
+  ///     anchor: The event kind each epoch is anchored on.
+  ///     stream: The stream's name.
+  ///     window: `(start_ns, end_ns)` around each anchor's onset, or the anchor's own extent.
+  ///     policy: Which of the anchors sharing a parent make epochs.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Epochs` `epochs` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (anchor, stream, *, window = None, policy = "all", containment = "exclude", cancel = None))]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
+  fn start_epochs(
+    &self,
+    py: Python<'_>,
+    anchor: &str,
+    stream: &str,
+    window: Option<(i64, i64)>,
+    policy: &str,
+    containment: &str,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let spec = epoch_spec(anchor, stream, window, policy, containment)?;
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |view| view.epochs(&spec),
+      |py, epochs| {
+        object(
+          py,
+          PyEpochs {
+            inner: Arc::new(epochs),
+          },
+        )
+      },
+    )
+  }
+
   /// Where a stream's samples are NaN, as runs: found by reading each recording's samples once, then mapped.
   ///
   /// Args:
   ///     stream: The stream's name.
+  ///     cancel: Stops the scan when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The NaN runs.
@@ -313,12 +382,36 @@ impl PyView {
   /// Example:
   ///     >>> view.nan('eeg').runs.shape[1]
   ///     4
-  #[pyo3(signature = (stream) -> "Nan")]
-  fn nan(&self, py: Python<'_>, stream: &str) -> PyResult<PyNan> {
+  #[pyo3(signature = (stream, *, cancel = None) -> "Nan")]
+  fn nan(&self, py: Python<'_>, stream: &str, cancel: Option<&Bound<'_, PyCancel>>) -> PyResult<PyNan> {
     let stream = stream.to_owned();
-    let nan = build(py, &self.inner, move |view| view.nan(&stream))?;
+    let nan = build(py, &self.inner, cancel, move |view| view.nan(&stream))?;
 
     Ok(PyNan { inner: Arc::new(nan) })
+  }
+
+  /// Starts `nan` and returns its `Task` at once: the scan runs on a Task thread.
+  ///
+  /// Args:
+  ///     stream: The stream's name.
+  ///     cancel: Stops the scan when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Nan` `nan` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (stream, *, cancel = None))]
+  fn start_nan(&self, py: Python<'_>, stream: &str, cancel: Option<&Bound<'_, PyCancel>>) -> PyResult<PyTask> {
+    let stream = stream.to_owned();
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |view| view.nan(&stream),
+      |py, nan| object(py, PyNan { inner: Arc::new(nan) }),
+    )
   }
 
   /// The masks over some epochs for a unit event kind.
@@ -328,18 +421,61 @@ impl PyView {
   /// Args:
   ///     epochs: Epochs of this view's dataset.
   ///     unit: The unit event kind (words under fixation epochs, trials under trial epochs).
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The masks.
   ///
   /// Example:
   ///     >>> masks = view.masks(epochs, 'word')
-  #[pyo3(signature = (epochs, unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']") -> "Masks")]
-  fn masks(&self, py: Python<'_>, epochs: &PyEpochs, unit: &str) -> PyResult<PyMasks> {
+  #[pyo3(signature = (
+    epochs,
+    unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    *,
+    cancel = None,
+  ) -> "Masks")]
+  fn masks(
+    &self,
+    py: Python<'_>,
+    epochs: &PyEpochs,
+    unit: &str,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyMasks> {
     let (epochs, unit) = (Arc::clone(&epochs.inner), event_kind(unit)?);
-    let masks = build(py, &self.inner, move |view| view.masks(&epochs, unit))?;
+    let masks = build(py, &self.inner, cancel, move |view| view.masks(&epochs, unit))?;
 
     Ok(PyMasks { inner: Arc::new(masks) })
+  }
+
+  /// Starts `masks` and returns its `Task` at once: the build runs on a Task thread.
+  ///
+  /// Args:
+  ///     epochs: Epochs of this view's dataset.
+  ///     unit: The unit event kind.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Masks` `masks` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (epochs, unit, *, cancel = None))]
+  fn start_masks(
+    &self,
+    py: Python<'_>,
+    epochs: &PyEpochs,
+    unit: &str,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let (epochs, unit) = (Arc::clone(&epochs.inner), event_kind(unit)?);
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |view| view.masks(&epochs, unit),
+      |py, masks| object(py, PyMasks { inner: Arc::new(masks) }),
+    )
   }
 
   /// The split a protocol makes of a unit kind: which units train, validate, test or calibrate in each fold.
@@ -350,6 +486,7 @@ impl PyView {
   ///     unit: The unit event kind a fold assigns roles to.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out (`loso_stimulus`) or used to calibrate (`enrollment`), 1 to 99.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The split.
@@ -364,26 +501,65 @@ impl PyView {
     *,
     seed = 0,
     percent = 20,
+    cancel = None,
   ) -> "Splits")]
-  fn splits(&self, py: Python<'_>, protocol: &str, unit: &str, seed: u64, percent: u8) -> PyResult<PySplits> {
-    let protocol = match protocol {
-      "loso" => Protocol::Loso,
-      "loso_stimulus" => Protocol::LosoStimulus { percent },
-      "transfer_task" => Protocol::TransferTask,
-      "enrollment" => Protocol::Enrollment { percent },
-      other => {
-        return Err(PyValueError::new_err(format!(
-          "unknown protocol {other:?}; choose one of loso, loso_stimulus, transfer_task, enrollment"
-        )));
-      }
-    };
-
-    let spec = Split::new(protocol, event_kind(unit)?).seed(seed);
-    let splits = build(py, &self.inner, move |view| view.splits(&spec))?;
+  fn splits(
+    &self,
+    py: Python<'_>,
+    protocol: &str,
+    unit: &str,
+    seed: u64,
+    percent: u8,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PySplits> {
+    let spec = split_spec(protocol, unit, seed, percent)?;
+    let splits = build(py, &self.inner, cancel, move |view| view.splits(&spec))?;
 
     Ok(PySplits {
       inner: Arc::new(splits),
     })
+  }
+
+  /// Starts `splits` and returns its `Task` at once: the build runs on a Task thread.
+  ///
+  /// Args:
+  ///     protocol: How subjects, stimuli or tasks are held out.
+  ///     unit: The unit event kind a fold assigns roles to.
+  ///     seed: The seed of every choice the protocol makes.
+  ///     percent: The share of stimuli held out or used to calibrate, 1 to 99.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Splits` `splits` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (protocol, unit, *, seed = 0, percent = 20, cancel = None))]
+  fn start_splits(
+    &self,
+    py: Python<'_>,
+    protocol: &str,
+    unit: &str,
+    seed: u64,
+    percent: u8,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let spec = split_spec(protocol, unit, seed, percent)?;
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |view| view.splits(&spec),
+      |py, splits| {
+        object(
+          py,
+          PySplits {
+            inner: Arc::new(splits),
+          },
+        )
+      },
+    )
   }
 
   /// The frame that reads some epochs one way: kept channels, against a reference, at a rate.
@@ -394,6 +570,7 @@ impl PyView {
   ///     epochs: Epochs of this view's dataset.
   ///     reference: `'native'` (as released), `'average'` (the common average), or a kept channel's name.
   ///     rate: The rate in Hz to resample every recording to (each once, stored); the recordings' own when None.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
   ///     The frame, outside any fold (see `Frame.fold`).
@@ -406,18 +583,261 @@ impl PyView {
   ///     >>> frame = view.frame(epochs, reference='average', rate=250)
   ///     >>> frame.rate_hz
   ///     250.0
-  #[pyo3(signature = (epochs, *, reference = "native", rate = None) -> "Frame")]
-  fn frame(&self, py: Python<'_>, epochs: &PyEpochs, reference: &str, rate: Option<f64>) -> PyResult<PyFrame> {
-    let mut signal = Signal::default().reference(self::reference(reference));
-
-    if let Some(hz) = rate {
-      signal = signal.rate(hz);
-    }
-
-    let epochs = Arc::clone(&epochs.inner);
-    let frame = build(py, &self.inner, move |view| view.frame(&epochs, &signal))?;
+  #[pyo3(signature = (epochs, *, reference = "native", rate = None, cancel = None) -> "Frame")]
+  fn frame(
+    &self,
+    py: Python<'_>,
+    epochs: &PyEpochs,
+    reference: &str,
+    rate: Option<f64>,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyFrame> {
+    let (epochs, signal) = (Arc::clone(&epochs.inner), signal_of(reference, rate));
+    let frame = build(py, &self.inner, cancel, move |view| view.frame(&epochs, &signal))?;
 
     Ok(PyFrame { inner: Arc::new(frame) })
+  }
+
+  /// Starts `frame` and returns its `Task` at once: the build runs on a Task thread.
+  ///
+  /// Args:
+  ///     epochs: Epochs of this view's dataset.
+  ///     reference: `'native'`, `'average'`, or a kept channel's name.
+  ///     rate: The rate in Hz to resample every recording to, or the recordings' own.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Frame` `frame` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (epochs, *, reference = "native", rate = None, cancel = None))]
+  fn start_frame(
+    &self,
+    py: Python<'_>,
+    epochs: &PyEpochs,
+    reference: &str,
+    rate: Option<f64>,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let (epochs, signal) = (Arc::clone(&epochs.inner), signal_of(reference, rate));
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |view| view.frame(&epochs, &signal),
+      |py, frame| object(py, PyFrame { inner: Arc::new(frame) }),
+    )
+  }
+
+  /// Every view of a fold set-up in one call: epochs, NaN runs, masks, split and frame, then the fit or the folds.
+  ///
+  /// The views that need nothing of each other are built side by side. With `fold` the frame is inside that fold and
+  /// `fitted` is the transform fitted in it; with `folds` (`'all'` or fold indexes) `folds` holds each fold's frame
+  /// and fit, in the order given, and `frame` is the base frame; with neither a transform is fitted in the unsplit
+  /// frame. Every artifact is the one the single calls make.
+  ///
+  /// Args:
+  ///     anchor: The event kind each epoch is anchored on.
+  ///     stream: The stream's name.
+  ///     unit: The unit event kind of the masks and the split.
+  ///     window: `(start_ns, end_ns)` around each anchor's onset; the anchor's own extent when None.
+  ///     policy: Which of the anchors sharing a parent make epochs.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept.
+  ///     protocol: How the split holds subjects, stimuli or tasks out.
+  ///     seed: The seed of every choice the protocol makes.
+  ///     percent: The share of stimuli held out or used to calibrate, 1 to 99.
+  ///     reference: `'native'`, `'average'`, or a kept channel's name.
+  ///     rate: The rate in Hz to resample every recording to, or the recordings' own.
+  ///     fold: The one fold to put the frame in.
+  ///     folds: The folds to prepare, or `'all'`.
+  ///     transform: `zscore` or `euclidean`, fitted in the frame or in each fold's frame.
+  ///     roles: The roles whose epochs each fit sees, as `Frame.fit` takes them.
+  ///     per: Pool every subject, or fit each on its own.
+  ///     shrinkage: For `euclidean`, how far the covariance is pulled toward its mean eigenvalue, 0 to 1.
+  ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
+  ///
+  /// Returns:
+  ///     The prepared views.
+  ///
+  /// Raises:
+  ///     ValueError: `fold` and `folds` are both given, or an argument is unknown; nothing was computed.
+  ///     ViewError: A view cannot be built; the first failing view, in build order, is the one reported.
+  ///
+  /// Example:
+  ///     >>> prepared = view.prepare('trial', 'eeg', unit='trial', folds='all', transform='zscore')
+  ///     >>> len(prepared.folds) == len(prepared.splits.folds)
+  ///     True
+  #[pyo3(signature = (
+    anchor: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    stream,
+    *,
+    unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    window = None,
+    policy: "typing.Literal['all', 'first', 'largest', 'concat']" = "all",
+    containment: "typing.Literal['exclude', 'keep']" = "exclude",
+    protocol: "typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']" = "loso",
+    seed = 0,
+    percent = 20,
+    reference = "native",
+    rate = None,
+    fold = None,
+    folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
+    transform: "typing.Literal['zscore', 'euclidean'] | None" = None,
+    roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
+    per: "typing.Literal['pool', 'subject'] | None" = None,
+    shrinkage = 0.0,
+    cancel = None,
+  ) -> "Prepared")]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
+  fn prepare(
+    &self,
+    py: Python<'_>,
+    anchor: &str,
+    stream: &str,
+    unit: &str,
+    window: Option<(i64, i64)>,
+    policy: &str,
+    containment: &str,
+    protocol: &str,
+    seed: u64,
+    percent: u8,
+    reference: &str,
+    rate: Option<f64>,
+    fold: Option<usize>,
+    folds: Option<&Bound<'_, PyAny>>,
+    transform: Option<&str>,
+    roles: Option<&Bound<'_, PyAny>>,
+    per: Option<&str>,
+    shrinkage: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyPrepared> {
+    let request = Request::parse(&Wanted {
+      anchor,
+      stream,
+      unit,
+      window,
+      policy,
+      containment,
+      protocol,
+      seed,
+      percent,
+      reference,
+      rate,
+      fold,
+      folds,
+      transform,
+      roles,
+      per,
+      shrinkage,
+    })?;
+
+    let done = build(py, &self.inner, cancel, move |view| request.run(view))?;
+
+    PyPrepared::of(py, done)
+  }
+
+  /// Starts `prepare` and returns its `Task` at once: every view is built on a Task thread.
+  ///
+  /// It takes `prepare`'s arguments and its result is `prepare`'s, from the running loop.
+  ///
+  /// Args:
+  ///     anchor: The event kind each epoch is anchored on.
+  ///     stream: The stream's name.
+  ///     unit: The unit event kind of the masks and the split.
+  ///     window: `(start_ns, end_ns)` around each anchor's onset, or the anchor's own extent.
+  ///     policy: Which of the anchors sharing a parent make epochs.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept.
+  ///     protocol: How the split holds subjects, stimuli or tasks out.
+  ///     seed: The seed of every choice the protocol makes.
+  ///     percent: The share of stimuli held out or used to calibrate.
+  ///     reference: `'native'`, `'average'`, or a kept channel's name.
+  ///     rate: The rate in Hz to resample every recording to, or the recordings' own.
+  ///     fold: The one fold to put the frame in.
+  ///     folds: The folds to prepare, or `'all'`.
+  ///     transform: `zscore` or `euclidean`.
+  ///     roles: The roles whose epochs each fit sees.
+  ///     per: Pool every subject, or fit each on its own.
+  ///     shrinkage: For `euclidean`, the covariance shrinkage.
+  ///     cancel: Stops the build when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `Prepared` `prepare` returns.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (
+    anchor,
+    stream,
+    *,
+    unit,
+    window = None,
+    policy = "all",
+    containment = "exclude",
+    protocol = "loso",
+    seed = 0,
+    percent = 20,
+    reference = "native",
+    rate = None,
+    fold = None,
+    folds = None,
+    transform = None,
+    roles = None,
+    per = None,
+    shrinkage = 0.0,
+    cancel = None,
+  ))]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
+  fn start_prepare(
+    &self,
+    py: Python<'_>,
+    anchor: &str,
+    stream: &str,
+    unit: &str,
+    window: Option<(i64, i64)>,
+    policy: &str,
+    containment: &str,
+    protocol: &str,
+    seed: u64,
+    percent: u8,
+    reference: &str,
+    rate: Option<f64>,
+    fold: Option<usize>,
+    folds: Option<&Bound<'_, PyAny>>,
+    transform: Option<&str>,
+    roles: Option<&Bound<'_, PyAny>>,
+    per: Option<&str>,
+    shrinkage: f64,
+    cancel: Option<&Bound<'_, PyCancel>>,
+  ) -> PyResult<PyTask> {
+    let request = Request::parse(&Wanted {
+      anchor,
+      stream,
+      unit,
+      window,
+      policy,
+      containment,
+      protocol,
+      seed,
+      percent,
+      reference,
+      rate,
+      fold,
+      folds,
+      transform,
+      roles,
+      per,
+      shrinkage,
+    })?;
+
+    start(
+      py,
+      &self.inner,
+      cancel,
+      move |view| request.run(view),
+      |py, done| object(py, PyPrepared::of(py, done)?),
+    )
   }
 
   /// The view as Python would spell its constructor call.
@@ -431,57 +851,4 @@ impl PyView {
       self.inner.recordings().count()
     )
   }
-}
-
-/// Builds a small synthetic dataset into a store and pins it under an id, for examples and tests.
-///
-/// It needs no data and names no real dataset. The kinds are `trials` (three subjects' cued trials with class labels,
-/// 64-channel EEG at 1 kHz, no gaze), `trial_cohort` (the same with five subjects, enough for a split), `reading` (two
-/// subjects reading three sentences, EEG and gaze at 500 Hz), `readers` (six subjects in two tasks with shared
-/// stimuli), `blocks` (trials nested in blocks, with NaN), `dropouts` (three subjects with NaN where samples dropped),
-/// and the positioned twins `cap_reading`, `cap_readers` and `cap_trial_cohort`: the same recordings, sample for
-/// sample, on a montage with channel positions, which a model needs and the plain fixtures lack.
-///
-/// The dataset is built into `store` and pinned under the id `dataset`.
-///
-/// Returns:
-///     The dataset index artifact's key, as 64 hex characters.
-///
-/// Raises:
-///     IrError: The dataset could not be written.
-///
-/// Example:
-///     >>> synthetic(store, 'trial_cohort', 'trials')
-///     >>> View(store, 'trials').dataset
-///     'trials'
-#[pyfunction]
-#[pyo3(signature = (
-  store,
-  kind: "typing.Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts', 'cap_reading', 'cap_readers', 'cap_trial_cohort']",
-  dataset,
-) -> "str")]
-pub(crate) fn synthetic(py: Python<'_>, store: &PyStore, kind: &str, dataset: &str) -> PyResult<String> {
-  let build = match kind {
-    "trials" => testing::trials,
-    "trial_cohort" => testing::trial_cohort,
-    "reading" => testing::reading,
-    "readers" => testing::readers,
-    "blocks" => testing::blocks,
-    "dropouts" => testing::dropouts,
-    "cap_reading" => testing::cap_reading,
-    "cap_readers" => testing::cap_readers,
-    "cap_trial_cohort" => testing::cap_trial_cohort,
-    other => {
-      return Err(PyValueError::new_err(format!(
-        "unknown synthetic dataset {other:?}; choose one of trials, trial_cohort, reading, readers, blocks, \
-         dropouts, cap_reading, cap_readers, cap_trial_cohort"
-      )));
-    }
-  };
-
-  let store = store.inner.clone();
-
-  py.detach(move || build(&store, dataset))
-    .map(|key| key.to_hex())
-    .map_err(to_py_ir)
 }

@@ -14,7 +14,7 @@ uv run python -m pytest
 
 `import the` gives the very same package. Docs and examples use that name. How the two names fit together, and what
 to do if another package named `the` is installed, is in
-[Python](../../docs/guide/python.md#one-package-two-names).
+[Python: one package, two names](../../docs/guide.md#one-package-two-names).
 
 ```mermaid
 flowchart LR
@@ -77,23 +77,22 @@ print(run.report()['text'])  # Verdict's own scorecard: every metric with its ba
 
 ## The store
 
-`the.Store()` opens the same store the command line does, and `verify_many` checks many artifacts at once. The calls are
-in [The store from Python](../../docs/store/python.md).
+`the.Store()` opens the same store the command line does, and `verify_many` checks many artifacts at once.
+[How it fits together](../../docs/architecture.md) explains the store; the calls are in the `.pyi` stubs.
 
 ## Datasets in THE-IR
 
 `the.ir.dataset(store, id)` reads a built dataset back, and a `Recording` gives every table as a read-only NPY view. See
-[Datasets in THE-IR from Python](../../docs/ir/python.md).
+[From Python](../../docs/data.md#from-python).
 
 ## The engine
 
 `the.ingest` has `fetch`, `build`, `verify`, `source` and `probe`; Ctrl-C stops all of them cleanly. See
-[The engine from Python](../../docs/ingest/python.md), with `FetchSummary` and the native build record.
+[The ingest engine](../../docs/data.md#the-ingest-engine).
 
 ## The ZuCo corpora's native parse
 
-`the.data.zuco1` and `zuco2` give the native L2 artifacts, memory-mapped. See
-[The ZuCo corpora's native parse from Python](../../docs/datasets/zuco/python.md).
+`the.data.zuco1` and `zuco2` give the native L2 artifacts, memory-mapped. See [ZuCo](../../docs/data.md#zuco).
 
 ## Logging
 
@@ -114,21 +113,29 @@ the.init_logging()  # Rust events -> logger `thought_embeddings.*`
 
 Calls that touch the disk release the interpreter, and the module is marked safe for free-threaded Python.
 
+**Devices.** One build serves every machine of its operating system. macOS builds Metal, and Linux and Windows build
+CUDA and Vulkan; each loads its driver when first used. `device='auto'` takes the first one that finds a device and
+falls back to Flex, the CPU backend, so a machine with no GPU still works. `the.compute.BUILT` lists what the build
+holds, and `uv run python examples/host/devices.py` shows what this machine can open. ROCm is the one opt-in:
+`maturin develop --release --features rocm`.
+
 ## Examples
 
-The scripts in [`examples/`](examples/) each show one thing:
+The scripts in [`examples/`](examples/) each show one thing, in one folder per area:
 
-- The store and data: `store_basics.py`, `pins_and_errors.py`, `remote_tier.py`, `crate_status.py`,
-  `ingest_corpus.py`, `read_ir.py`, `sentence_eeg.py`, `probe_mat.py`, `verify_parity.py`.
-- Views and scores: `train_batches.py`, `verdict_scorecard.py`.
-- Devices, models and text: `devices.py`, `encoder_cost.py`, `text_targets.py`, `weight_formats.py`.
-- Training and runs: `train_scratch.py`, `swap_a_part.py`, `watch_a_run.py`, `read_a_run.py`,
-  `log_to_tensorboard.py`, `dashboard_snapshot.py`.
+| Folder | Shows |
+| --- | --- |
+| `host/` | the version, the crates and the devices this build can open |
+| `store/` | puts, hits, pins, errors and a remote tier |
+| `data/` | building a dataset, reading THE-IR, one sentence's EEG, a MAT file, parity |
+| `evaluation/` | a frame and batches for a fold; scoring embeddings with their basis |
+| `training/` | a scratch run, swapping a part, cost, weight formats, text targets, obtaining models |
+| `runs/` | following, awaiting and reading a run; TensorBoard; the dashboard |
 
-Run one from `bindings/python` as `uv run python examples/<name>`; each takes `--help`.
+Run one from `bindings/python` as `uv run python examples/<folder>/<name>.py`; each takes `--help`.
 
-`tests/test_examples.py` runs them all. What each shows, and its command, is in
-[Examples](../../docs/guide/examples.md). [`examples/README.md`](examples/README.md) has the real-data commands.
+`tests/test_examples.py` runs them all. [`examples/README.md`](examples/README.md) lists what each shows, with the
+real-data commands.
 
 ## Layout
 
@@ -144,7 +151,7 @@ src/                         the PyO3 extension `thought_embeddings._native`
 python/thought_embeddings/   the package: one folder per module above
   _native/*.pyi              generated stubs, never edited by hand
 python/the/                  `import the`: alias shim + typing shells
-examples/                    the scripts above
+examples/<area>/              the scripts above, one folder per area
 tests/fixtures/zuco/         a two-file synthetic corpus
 tests/fixtures/zuco-parity/  the independent reader's digests of it
 tools/stub-gen               writes the stubs

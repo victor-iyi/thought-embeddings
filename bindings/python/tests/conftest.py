@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import signal
 import socket
 import threading
 import time
@@ -13,6 +14,12 @@ from typing import Final
 
 # Before the package is imported, which would otherwise fill the environment from the developer's `.env`.
 os.environ['THE_NO_DOTENV'] = '1'
+
+# A shell that starts the tests in the background (`cmd &` without job control) hands them an ignored SIGINT, and
+# Python then never raises `KeyboardInterrupt`: every Ctrl-C test would see its call return instead of stop. Taking
+# the default handler back also reaches the interpreters the tests start, since `exec` resets a handled signal.
+if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
 import pytest  # noqa: E402
 

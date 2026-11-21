@@ -13,7 +13,9 @@ use pyo3::prelude::*;
 use the::store::{Cancel, Key};
 use the::train::Recipe;
 
+use super::signal::Sender;
 use crate::cancel::POLL;
+use crate::logging::drain;
 
 /// What a job says once it knows: the run's key, name and recipe.
 #[derive(Clone)]
@@ -42,6 +44,8 @@ struct Said {
   started: Option<Started>,
   /// How it ended, once it has.
   ended: Option<PyResult<Ended>>,
+  /// The awaits to ring when it ends.
+  waiters: Vec<Sender<()>>,
 }
 
 /// Training on a thread of its own, with what it has said so far.
@@ -97,10 +101,35 @@ impl Job {
     self.rung.notify_all();
   }
 
-  /// Says how the job ended.
+  /// Says how the job ended, and rings every await registered on it.
   fn end(&self, ended: PyResult<Ended>) {
-    self.said().ended = Some(ended);
+    let waiters = {
+      let mut said = self.said();
+      said.ended = Some(ended);
+
+      std::mem::take(&mut said.waiters)
+    };
+
     self.rung.notify_all();
+
+    for waiter in waiters {
+      waiter.send(());
+    }
+  }
+
+  /// Rings `waiter` when the job ends: at once if it already has. Awaits that were given up are dropped here.
+  pub(crate) fn notify(&self, waiter: Sender<()>) {
+    let mut said = self.said();
+
+    if said.ended.is_some() {
+      drop(said);
+      waiter.send(());
+
+      return;
+    }
+
+    said.waiters.retain(|waiting| !waiting.is_closed());
+    said.waiters.push(waiter);
   }
 
   /// Asks the job to stop, as an interrupt would: the run finishes its update and publishes a state.
@@ -148,7 +177,12 @@ impl Job {
     let started = Instant::now();
 
     loop {
-      if py.detach(|| self.rest(until)) {
+      let done = py.detach(|| self.rest(until));
+
+      // Records the job's threads queued reach Python here, in order, while it trains and before the wait returns.
+      drain(py);
+
+      if done {
         return Ok(true);
       }
 
@@ -161,10 +195,14 @@ impl Job {
 
         // The run publishes its state before it ends; a second interrupt leaves it to finish in the background.
         while !py.detach(|| self.rest(|said| said.ended.is_some())) {
+          drain(py);
+
           if py.check_signals().is_err() {
             break;
           }
         }
+
+        drain(py);
 
         return Err(interrupt);
       }

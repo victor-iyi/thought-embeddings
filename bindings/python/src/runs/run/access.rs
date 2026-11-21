@@ -1,5 +1,6 @@
 //! What a [`PyRun`] does for its Python methods: reads of the store, requests to the trainer, the wait on its job.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,15 +11,16 @@ use the::runs::RunReader;
 use the::runs::control::Request;
 use the::runs::event::Event;
 use the::runs::list::{RunSummary, State};
-use the::store::{Key, Store};
+use the::store::{Cancel, Key, Store};
 use the::train::Recipe;
 use the::verdict::Scorecard;
 
 use super::{Known, PyRun};
 use crate::runs::job::Job;
 use crate::runs::{refuse, to_py_runs};
-use crate::train::ORIGIN;
-use crate::verdict::PyScorecard;
+use crate::store::to_py;
+use crate::train::{ORIGIN, Spec, launch, settings_of, to_py_train_error};
+use crate::verdict::{PyScorecard, to_py_verdict};
 
 impl PyRun {
   /// A handle on `key` in `store`, with what is known of it and the job training it here.
@@ -72,6 +74,82 @@ impl PyRun {
     py.detach(move || the::runs::open(&store, &id)).map_err(to_py_runs)
   }
 
+  /// The body that reads the run's log once: what `read` runs, and `start_read` on a Task thread.
+  pub(super) fn reading(&self) -> impl FnOnce(&Cancel) -> PyResult<RunReader> + Send + 'static {
+    let (store, id) = (self.store.clone(), self.key.to_hex());
+
+    move |_: &Cancel| the::runs::open(&store, &id).map_err(to_py_runs)
+  }
+
+  /// Continues the run: a parked one by request; a stopped or stale one as a new attempt trained here.
+  ///
+  /// # Errors
+  ///
+  /// `RunsError` for a finished run or one with no state to start from, and the errors of reading and launching.
+  pub(super) fn resumed(&self, py: Python<'_>) -> PyResult<()> {
+    let (store, key) = (self.store.clone(), self.key);
+    let reading = store.clone();
+    let observed = py
+      .detach(move || the::runs::live::observe(&reading, &key))
+      .map_err(to_py_runs)?;
+
+    if observed.is_some_and(|observed| observed.live) {
+      return self.send(py, Request::Resume, 30.0);
+    }
+
+    if store.contains(&key) {
+      return Err(refuse(format!(
+        "run {key} is finished: its record is in the store, so there is nothing to resume"
+      )));
+    }
+
+    let reading = store.clone();
+    let spec = py
+      .detach(move || the::train::stopped_spec(&reading, &key).map_err(to_py_train_error))?
+      .ok_or_else(|| {
+        refuse(format!(
+          "run {key} has no state in this store to resume from: start it with the call that started it, which finds \
+           its segments by their keys"
+        ))
+      })?;
+
+    let settings = settings_of(&store)?;
+    let job = launch(store, Spec::Ready(spec), Vec::new(), "auto".to_owned(), true, settings)?;
+
+    *self.job.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(job);
+
+    Ok(())
+  }
+
+  /// The held-out report's cards, by gallery label.
+  ///
+  /// # Errors
+  ///
+  /// `RunsError` when the run has no report yet, and the errors of reading it.
+  pub(super) fn held_out(&self, py: Python<'_>) -> PyResult<BTreeMap<String, PyScorecard>> {
+    let Some(report) = self.summary(py)?.and_then(|summary| summary.report) else {
+      return Err(refuse(format!(
+        "run {} has no held-out report yet: `train.run(..., evaluate=True)` scores it once it is finished",
+        self.key
+      )));
+    };
+
+    let store = self.store.clone();
+    let artifact = py
+      .detach(move || store.get(&report))
+      .map_err(to_py)?
+      .ok_or_else(|| refuse(format!("the report {report} is not in the store")))?;
+    let read = the::verdict::artifacts::report::read_report(&artifact).map_err(to_py_verdict)?;
+
+    Ok(
+      read
+        .cards
+        .into_iter()
+        .map(|(label, (_, card))| (label, PyScorecard { inner: Arc::new(card) }))
+        .collect(),
+    )
+  }
+
   /// Sends `request` to the trainer and waits up to `timeout` seconds for its answer.
   ///
   /// # Errors
@@ -109,7 +187,7 @@ impl PyRun {
 }
 
 /// Whether a run in `state` is still moving: a wait goes on.
-pub(super) const fn moving(state: State) -> bool {
+pub(in crate::runs) const fn moving(state: State) -> bool {
   matches!(
     state,
     State::Claimed | State::Preparing | State::Running | State::Paused | State::Finishing
@@ -147,7 +225,7 @@ pub(super) fn recorded(reader: &RunReader) -> PyResult<Option<Recipe>> {
 /// # Errors
 ///
 /// `RunsError` when the card does not read.
-pub(super) fn card(text: &str) -> PyResult<PyScorecard> {
+pub(in crate::runs) fn card(text: &str) -> PyResult<PyScorecard> {
   let card: Scorecard = serde_json::from_str(text).map_err(|error| refuse(format!("a card does not read: {error}")))?;
 
   Ok(PyScorecard { inner: Arc::new(card) })

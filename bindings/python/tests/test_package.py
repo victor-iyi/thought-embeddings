@@ -94,7 +94,11 @@ def test_each_subpackage_re_exports_its_native_module(name: str) -> None:
     native = set(getattr(extension, name).__all__)
     public = set(getattr(thought_embeddings, name).__all__)
 
-    assert native - public == WRAPPED.get(name, set())
+    # A `start_` form returns a `Task` for the awaitable form of its call to wait on: a subpackage wraps it too. Only
+    # the forms the awaitables list names for this area are left out, so a stray `start_` name still fails here.
+    started = {f'start_{call}' for area, _, sync, call, _ in extension.AWAITABLES if area == name and '.' not in sync}
+
+    assert native - public - started == WRAPPED.get(name, set())
 
 
 def test_classes_name_their_public_module() -> None:

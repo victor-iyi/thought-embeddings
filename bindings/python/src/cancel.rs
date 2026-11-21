@@ -1,8 +1,10 @@
-//! Runs a long job on a worker thread while the calling thread waits, checking for Ctrl-C every [`POLL`].
+//! `thought_embeddings.Cancel`, and long jobs run on a worker thread while the calling thread waits, checking for
+//! Ctrl-C every [`POLL`].
 //!
 //! On an interrupt the job's [`Cancel`] fires and the wait goes on until the job has stopped, so nothing is left
 //! half-written behind the caller. The engine calls (`build`, `fetch`, `verify`) and the index lookups, which may
-//! verify every artifact of a dataset, all run through [`run_cancellable`].
+//! verify every artifact of a dataset, all run through [`run_cancellable`]. A call given a [`PyCancel`] runs on a
+//! child of it ([`job_cancel`]), so firing the caller's stops the call, and Ctrl-C stops only the call.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
@@ -10,6 +12,8 @@ use std::time::Duration;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use the::store::Cancel;
+
+use crate::logging::drain;
 
 // Short enough that Ctrl-C feels immediate, long enough that the waiting thread costs nothing.
 /// How long the waiting thread blocks on the worker's result before it checks for a pending signal.
@@ -99,6 +103,9 @@ where
     match next {
       Ok(result) => break Ok(result),
       Err(RecvTimeoutError::Timeout) => {
+        // Records the job's named threads queued reach Python here, in order, while the job runs.
+        drain(py);
+
         if let Err(interrupt) = py.check_signals() {
           cancel.cancel();
 
@@ -106,6 +113,8 @@ where
             // The worker has sent its result, so joining does not wait on work.
             let _ = py.detach(|| worker.join());
           }
+
+          drain(py);
 
           return Err(interrupt);
         }
@@ -120,6 +129,91 @@ where
 
   // The thread has sent its result (or died), so joining does not wait on work.
   let _ = py.detach(|| worker.join());
+  drain(py);
 
   outcome?.map_err(raise)
+}
+
+/// A flag that stops the calls it is passed to: fire it from any thread, or from a callback, and they end early.
+///
+/// A long call given `cancel=` runs on a child of it, so firing it stops the call, while Ctrl-C during the call fires
+/// only the call's own child and never a `Cancel` other calls share. A stopped call raises what it raises when
+/// interrupted (a store cancellation is `StoreError`). Once fired, a `Cancel` stays fired.
+///
+/// Example:
+///     >>> shared = thought_embeddings.Cancel()
+///     >>> job = shared.child()
+///     >>> shared.cancel()
+///     >>> job.cancelled, shared.cancelled
+///     (True, True)
+#[pyclass(module = "thought_embeddings", name = "Cancel", frozen)]
+pub(crate) struct PyCancel {
+  /// The flag itself, shared with every clone handed to a job.
+  pub(crate) inner: Cancel,
+}
+
+#[pymethods]
+impl PyCancel {
+  /// Creates a flag that is not fired.
+  ///
+  /// Example:
+  ///     >>> thought_embeddings.Cancel().cancelled
+  ///     False
+  #[new]
+  fn new() -> Self {
+    Self { inner: Cancel::new() }
+  }
+
+  /// Fires the flag: every call running on it, or on a child of it, stops; firing it again does nothing more.
+  ///
+  /// Example:
+  ///     >>> cancel = thought_embeddings.Cancel()
+  ///     >>> cancel.cancel()
+  ///     >>> cancel.cancelled
+  ///     True
+  fn cancel(&self) {
+    self.inner.cancel();
+  }
+
+  /// Whether the flag, or its parent, has fired; once True, it stays True.
+  #[getter]
+  fn cancelled(&self) -> bool {
+    self.inner.is_cancelled()
+  }
+
+  /// A new flag that fires when this one does; firing the child leaves this one alone.
+  ///
+  /// Returns:
+  ///     The child; already fired when this one is.
+  ///
+  /// Example:
+  ///     >>> parent = thought_embeddings.Cancel()
+  ///     >>> parent.child().cancel()
+  ///     >>> parent.cancelled
+  ///     False
+  fn child(&self) -> Self {
+    Self {
+      inner: self.inner.child(),
+    }
+  }
+
+  /// The flag as Python would spell it, with whether it has fired.
+  ///
+  /// Returns:
+  ///     The text.
+  ///
+  /// Example:
+  ///     >>> thought_embeddings.Cancel()
+  ///     Cancel(cancelled=False)
+  fn __repr__(&self) -> String {
+    let fired = if self.inner.is_cancelled() { "True" } else { "False" };
+
+    format!("Cancel(cancelled={fired})")
+  }
+}
+
+/// The token one call runs on: a child of `given`, so the call's own interrupt never fires the caller's flag; a fresh
+/// token when none was given.
+pub(crate) fn job_cancel(given: Option<&PyCancel>) -> Cancel {
+  given.map_or_else(Cancel::new, |given| given.inner.child())
 }

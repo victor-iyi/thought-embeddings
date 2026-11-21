@@ -4,14 +4,16 @@
 """Runs on disk: listed, opened, read, steered, exported and checked."""
 
 import typing
-from collections.abc import Iterator
+from collections.abc import Awaitable, Generator, Iterator
 from os import PathLike
 from pathlib import Path
 from typing import Any, Final, SupportsFloat, SupportsIndex, final
 
+import numpy.typing
 from numpy import float64, uint8, uint64
 from numpy.typing import NDArray
 
+from . import Cancel, Task
 from .store import Store
 from .train import Recipe
 from .verdict import Loso, Scorecard
@@ -22,11 +24,13 @@ __all__ = [
     'Event',
     'Events',
     'Run',
+    'RunLog',
     'RunsError',
     'Series',
     'Summary',
     'ls',
     'open',
+    'start_summary',
     'summary',
     'verify',
 ]
@@ -85,11 +89,32 @@ class Event:
 class Events:
     """A run's events, in sequence order; with `follow`, new ones as they are written.
 
+    It iterates with `for` and with `async for`; an `async for` holds no thread while it waits.
+
     Example:
         >>> events = run.events(kinds=['scalars'])
         >>> all(event.kind == 'scalars' for event in events)
         True
     """
+    def __aiter__(self, /) -> Events:
+        """The iterator itself, for `async for`.
+
+        Returns:
+            Events: This iterator.
+        """
+    def __anext__(self, /) -> Awaitable[Event]:
+        """The next event, as a future of the running loop: resolved at once when one is on hand.
+
+        While following, the wait holds no thread; `timeout` ends the iteration after that many seconds with no event.
+
+        Returns:
+            Awaitable[Event]: A future resolved with the event.
+
+        Raises:
+            StopAsyncIteration: The events are all read, or the wait for the next one timed out.
+            RunsError: The run could not be read.
+            RuntimeError: No event loop is running in this thread.
+        """
     def __iter__(self, /) -> Events:
         """The iterator itself.
 
@@ -106,6 +131,23 @@ class Events:
             RunsError: The run could not be read.
             KeyboardInterrupt: The wait was interrupted.
         """
+    def table(self, /) -> dict[str, numpy.typing.NDArray[typing.Any]]:
+        """The events not yet yielded, as columns: one crossing for the whole list.
+
+        The arrays are read-only: `seq` (uint64), `t` (float64, Unix seconds), `u` (uint64), `kind` (uint8, an index
+        into `EVENT_KINDS`), `attempt` (uint32) and `lost` (bool).
+
+        Returns:
+            dict[str, numpy.NDArray[Any]]: The columns by name, each as long as the events left.
+
+        Raises:
+            ValueError: The iterator follows a live run, which has no end to make columns of.
+
+        Example:
+            >>> table = run.read().events().table()
+            >>> len(table['seq']) == len(list(run.events()))
+            True
+        """
 
 @final
 class Run:
@@ -120,6 +162,19 @@ class Run:
         >>> run.state, run.units
         ('finished', (12, 12))
     """
+    def __await__(self, /) -> Generator[Any, None, str]:
+        """Awaits the run as `wait()` waits for it: `await run` gives the state `wait()` returns, holding no thread.
+
+        Cancelling the awaiting task (`asyncio.wait_for` on a timeout, say) stops only the wait, never the training: to
+        stop the run, call `stop()`. Every awaited run trained in another process is watched by one thread.
+
+        Returns:
+            Generator[Any, None, str]: The iterator of a future resolved with the state's name, as `wait()` returns it.
+
+        Raises:
+            TrainError: The run this process trains failed.
+            RuntimeError: No event loop is running in this thread.
+        """
     def __repr__(self, /) -> str:
         """The run as Python would spell a summary of it, its key shortened to 8 hex digits.
 
@@ -201,6 +256,26 @@ class Run:
         Raises:
             RunsError: No process holds the run, or it did not answer in time.
         """
+    def read(self, /, *, cancel: Cancel | None = None) -> RunLog:
+        """Reads the run's log once and holds it: every read of the `RunLog` after costs no store read.
+
+        `Run`'s own methods each read the store afresh; read once with this when several reads of one moment will do.
+
+        Args:
+            cancel (Cancel | None): Stops the read when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            RunLog: The log.
+
+        Raises:
+            RunsError: The run's log does not read.
+            StoreError: The store failed.
+            KeyboardInterrupt: The read was interrupted.
+
+        Example:
+            >>> run.read().key == run.key
+            True
+        """
     @property
     def recipe(self, /) -> Recipe:
         """The run's recipe, `exec` included, as it was started."""
@@ -266,9 +341,49 @@ class Run:
             >>> run.series('loss/total').values.flags.writeable
             False
         """
+    def series_many(self, /, names: typing.Sequence[str]) -> dict[str, Series]:
+        """Several training scalars over the run, from one read of its log.
+
+        Args:
+            names (Sequence[str]): The scalars' names.
+
+        Returns:
+            dict[str, Series]: Each name's series, as `series` gives it, by name.
+
+        Raises:
+            ValueError: A name is not a scalar a run writes.
+        """
+    def start_read(self, /, *, cancel: Cancel | None = None) -> Task:
+        """Starts `read` and returns its `Task` at once: the log is read on a Task thread.
+
+        It takes `read`'s arguments and its result is `read`'s, from the running loop.
+
+        Args:
+            cancel (Cancel | None): Stops the read when fired.
+
+        Returns:
+            Task: The Task, whose result is the `RunLog`.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
     @property
     def state(self, /) -> str:
         """The run's state now, by its name in `STATES`."""
+    def status(self, /) -> dict[str, object] | None:
+        """The run's listing record now: one read of the listing, with the keys `runs.ls` gives each run.
+
+        Returns:
+            dict[str, object] | None: The record, or None when the store knows nothing of the run.
+
+        Raises:
+            RunsError: A file does not read.
+            StoreError: The store failed.
+
+        Example:
+            >>> run.status()['state']
+            'finished'
+        """
     def stop(self, /, *, timeout: SupportsFloat | SupportsIndex = 30.0) -> None:
         """Asks the trainer to finish its update, publish a state and a segment, and leave.
 
@@ -303,6 +418,94 @@ class Run:
         Example:
             >>> train.run(store, plan[0], wait=False).wait()
             'finished'
+        """
+
+@final
+class RunLog:
+    """One run's log as `Run.read()` read it: its events, series and validation scorecards, with no further store read.
+
+    Nothing is cached or kept in the store: the log lives as long as this object. `Run`'s own methods still read the
+    store afresh each time.
+
+    Example:
+        >>> log = run.read()
+        >>> len(log) == len(list(log.events()))
+        True
+    """
+    def __len__(self, /) -> int:
+        """How many lines the log holds.
+
+        Returns:
+            int: The count.
+        """
+    def __repr__(self, /) -> str:
+        """The log as Python would spell a summary of it, its key shortened to 8 hex digits.
+
+        Returns:
+            str: The text.
+
+        Example:
+            >>> run.read()
+            RunLog(key='...', lines=...)
+        """
+    def events(self, /, *, after: SupportsIndex = ..., kinds: typing.Sequence[str] | None = None) -> Events:
+        """The log's events in sequence order, from what is held: no store read.
+
+        Args:
+            after (SupportsIndex): Only events with a larger sequence number.
+            kinds (Sequence[str] | None): Only these kinds of event, by their names in `EVENT_KINDS`.
+
+        Returns:
+            Events: An iterator of events, whose `table()` gives them as columns.
+
+        Raises:
+            ValueError: A kind is not an event kind.
+
+        Example:
+            >>> [event.kind for event in run.read().events(kinds=['open'])]
+            ['open']
+        """
+    @property
+    def key(self, /) -> str:
+        """The run's key, as 64 hex characters."""
+    def scorecards(self, /, *, label: str | None = None) -> list[tuple[int, Scorecard]]:
+        """The run's validation scorecards, each with the unit it was scored at.
+
+        The cards are parsed with the interpreter released. The held-out subject is never among them.
+
+        Args:
+            label (str | None): Only cards of this label.
+
+        Returns:
+            list[tuple[int, Scorecard]]: Each unit and its `verdict.Scorecard`, in sequence order, the redone ones left
+            out.
+
+        Raises:
+            RunsError: A card does not read.
+        """
+    def series(self, /, name: str) -> Series:
+        """One training scalar over the run, such as `loss/total`: the redone (lost) points left out.
+
+        Args:
+            name (str): The scalar's name.
+
+        Returns:
+            Series: Its points, as read-only arrays.
+
+        Raises:
+            ValueError: The name is not a scalar a run writes.
+        """
+    def series_many(self, /, names: typing.Sequence[str]) -> dict[str, Series]:
+        """Several training scalars over the run, each as `series` gives it.
+
+        Args:
+            names (Sequence[str]): The scalars' names.
+
+        Returns:
+            dict[str, Series]: Each name's series, by name.
+
+        Raises:
+            ValueError: A name is not a scalar a run writes.
         """
 
 @final
@@ -493,7 +696,25 @@ def open(store: Store, run: str) -> Run:
         True
     """
 
-def summary(store: Store, plan: str, *, label: str) -> Summary:
+def start_summary(store: Store, plan: str, *, label: str, cancel: Cancel | None = None) -> Task:
+    """Starts `summary` and returns its `Task` at once: the summary runs on a Task thread.
+
+    It takes `summary`'s arguments and its result is `summary`'s, from the running loop.
+
+    Args:
+        store (Store): The store.
+        plan (str): The plan, as `summary` takes it.
+        label (str): The gallery, by the label its cards carry.
+        cancel (Cancel | None): Stops the summary when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Summary`.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def summary(store: Store, plan: str, *, label: str, cancel: Cancel | None = None) -> Summary:
     """Verdict's held-out leave-one-subject-out summary of a plan, one per arm and seed.
 
     A plan holds catalogue runs only, so no scratch number enters a summary. An (arm, seed) none of whose runs has a
@@ -503,6 +724,7 @@ def summary(store: Store, plan: str, *, label: str) -> Summary:
         store (Store): The store.
         plan (str): The plan: its pin's name (with or without `plan.`), its key, or a unique prefix of its key.
         label (str): The gallery, by the label its cards carry.
+        cancel (Cancel | None): Stops the summary when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Summary: A read-only mapping from each scored `(arm, seed)` to its `verdict.Loso` (every fold's card and the

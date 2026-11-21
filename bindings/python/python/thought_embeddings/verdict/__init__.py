@@ -11,7 +11,9 @@ denominator, candidates, fit) and every brain-free floor, cleared or not. The cl
   banded ones take a keyword-only `tol`), returning a `Scorecard` of `Metric`s, each with its floors. An archive
   cannot show which subjects its encoder saw, so `trained_on` is required: the subjects, `'all-but-holdout'`, or
   `'undeclared'` (the basis then prints it). A scored subject among the trained ones is refused.
-- `loso`: one scorecard per held-out subject and their `LosoSummary`; `floors`: the floors alone.
+- `loso`: one scorecard per held-out subject and their `LosoSummary`; `floors`: the floors alone; `floors_over`: the
+  floors of a view's folds, fold by fold through a store, as a `FloorSweep`.
+- `plan_summaries`: a plan's summary for several gallery labels, each cell's report read once.
 - `bootstrap`, `paired_bootstrap`, `binomial_tail`: the statistics beneath, callable alone.
 
 Arrays go in through the buffer protocol (one copy into the scorer's `f64` layout); every array that comes out is a
@@ -58,6 +60,12 @@ Scorecard = _native.Scorecard
 Loso = _native.Loso
 """A leave-one-subject-out sweep: one scorecard per held-out subject, and their summary."""
 
+FloorSweep = _native.FloorSweep
+"""The floors of a view's folds from `floors_over`, and each floor's spread over the folds."""
+
+FoldFloors = _native.FoldFloors
+"""One fold's floors: each floor's scorecard and how its ranking was obtained."""
+
 LosoSummary = _native.LosoSummary
 """A sweep's metrics summarised over the folds, and how many folds beat chance."""
 
@@ -94,6 +102,12 @@ loso = _native.loso
 floors = _native.floors
 """Scores the brain-free floors alone, on the gallery a scoring would use."""
 
+floors_over = _native.floors_over
+"""Scores the brain-free floors of a view's folds through a store, the next fold prepared while one ranks."""
+
+plan_summaries = _native.plan_summaries
+"""A plan's held-out summary for several gallery labels, reading each cell's report once."""
+
 bootstrap = _native.bootstrap
 """The percentile bootstrap interval of the mean of some values."""
 
@@ -102,9 +116,6 @@ paired_bootstrap = _native.paired_bootstrap
 
 binomial_tail = _native.binomial_tail
 """The exact probability of `hits` or more successes in `n` trials, summed in log space."""
-
-binomial_tail_python = _native.binomial_tail_python
-"""The same tail as the retired Python reference computed it (one minus the lower sum)."""
 
 chance_rank_percentile = _native.chance_rank_percentile
 """The expected rank percentile of a random ranking with `k` positives among `n` candidates."""
@@ -121,6 +132,8 @@ __all__ = [
     'Basis',
     'Embeddings',
     'FloorOutcome',
+    'FloorSweep',
+    'FoldFloors',
     'Gallery',
     'Interval',
     'Loso',
@@ -134,11 +147,12 @@ __all__ = [
     'Summary',
     'VerdictError',
     'binomial_tail',
-    'binomial_tail_python',
     'bootstrap',
     'chance_rank_percentile',
     'floors',
+    'floors_over',
     'loso',
     'paired_bootstrap',
+    'plan_summaries',
     'score',
 ]

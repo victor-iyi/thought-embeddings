@@ -3,20 +3,23 @@
 //! The registry is found as the command line finds it: the workspace that encloses the working directory, then the
 //! one this package was built in. Records cross as plain dicts that the Python package turns into dataclasses.
 
+mod gate;
 mod pinning;
+mod states;
 
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
 use the::hub::{HubError as Error, HubOptions, ModelEntry, ModelState, Registry};
+use the::store::io::Lane;
 use the::store::{Cancel, Store, StoreError as CoreStoreError};
 
-use crate::cancel::run_cancellable;
-use crate::compute::process_settings;
+use crate::aio::to_py_io;
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::store::{PyStore, to_py};
-use crate::text::to_py_text;
+use crate::task::{PyTask, start_async, start_thread};
 
 native_error! {
   /// An error raised by the model registry or a model's Hub files.
@@ -153,6 +156,28 @@ pub(crate) fn status(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py
   Ok(plain(py, &state)?.unbind())
 }
 
+/// The Hub's options from the environment, with `token` in place of `THE_HF_TOKEN` when one is given.
+pub(crate) fn hub_options(token: Option<String>) -> HubOptions {
+  let mut options = HubOptions::from_env();
+
+  if token.is_some() {
+    options.token = token;
+  }
+
+  options
+}
+
+/// The registry's entries for `names`, in order, cloned.
+///
+/// # Errors
+///
+/// The errors of finding the registry, and an unknown name's.
+fn entries(names: &[String]) -> Result<Vec<ModelEntry>, Error> {
+  let registry = Registry::find()?;
+
+  names.iter().map(|name| registry.get(name).cloned()).collect()
+}
+
 /// Downloads the files of some models that the store lacks: the one command that uses the network.
 ///
 /// Downloads resume a partial file and are checked against the registry's size and checksum as the bytes arrive; each
@@ -164,6 +189,7 @@ pub(crate) fn status(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py
 ///     names: The models to fetch.
 ///     token: A Hub access token for a gated model; `THE_HF_TOKEN` when None. It is sent as one header and never
 ///         logged or stored.
+///     cancel: Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     One record per model, as `status` returns it, after the fetch.
@@ -171,17 +197,23 @@ pub(crate) fn status(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py
 /// Raises:
 ///     ModelError: A model is unknown, unpinned or of a licence that is not accepted, or a file differs from the
 ///         registry's size or checksum.
-///     StoreError: The store failed.
+///     StoreError: The store failed, or the fetch was stopped.
 ///     KeyboardInterrupt: The fetch was interrupted.
 ///
 /// Example:
 ///     >>> _native.models.fetch(store, 'e5-base-v2')[0]['name']
 ///     'e5-base-v2'
 #[pyfunction]
-#[pyo3(signature = (store, *names: "str", token = None) -> "list[dict[str, object]]")]
-pub(crate) fn fetch(py: Python<'_>, store: &PyStore, names: Vec<String>, token: Option<String>) -> PyResult<Py<PyAny>> {
+#[pyo3(signature = (store, *names: "str", token = None, cancel = None) -> "list[dict[str, object]]")]
+pub(crate) fn fetch(
+  py: Python<'_>,
+  store: &PyStore,
+  names: Vec<String>,
+  token: Option<String>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Py<PyAny>> {
   let store = store.inner.clone();
-  let cancel = Cancel::new();
+  let cancel = job_cancel(cancel.map(Bound::get));
   let watch = cancel.clone();
 
   let states = run_cancellable(
@@ -190,23 +222,71 @@ pub(crate) fn fetch(py: Python<'_>, store: &PyStore, names: Vec<String>, token: 
     &cancel,
     to_py_model,
     move || -> Result<Vec<ModelState>, Error> {
-      let registry = Registry::find()?;
-      let entries = names
-        .iter()
-        .map(|name| registry.get(name))
-        .collect::<Result<Vec<&ModelEntry>, Error>>()?;
+      let entries = entries(&names)?;
 
-      let mut options = HubOptions::from_env();
-
-      if token.is_some() {
-        options.token = token;
-      }
-
-      the::hub::fetch(&store, &entries, &options, &watch)
+      the::hub::fetch(&store, &entries.iter().collect::<Vec<_>>(), &hub_options(token), &watch)
     },
   )?;
 
   Ok(plain(py, &states)?.unbind())
+}
+
+/// Starts `fetch` and returns its `Task` at once: the downloads run on the async runtime, holding no thread.
+///
+/// It takes `fetch`'s arguments and its result is `fetch`'s, from the running loop. Fire `cancel` to stop it.
+///
+/// Args:
+///     store: The store the files become artifacts of.
+///     names: The models to fetch.
+///     token: A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+///     cancel: Stops the fetch when fired.
+///
+/// Returns:
+///     The Task, whose result is the records `fetch` returns.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (store, *names: "str", token = None, cancel = None))]
+pub(crate) fn start_fetch(
+  py: Python<'_>,
+  store: &PyStore,
+  names: Vec<String>,
+  token: Option<String>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let store = store.inner.clone();
+
+  start_async(
+    py,
+    "fetch",
+    job_cancel(cancel.map(Bound::get)),
+    move |cancel| async move {
+      let entries = the::io::blocking(Lane::Call, &cancel, move |_| entries(&names))
+        .await
+        .map_err(to_py_io)?
+        .map_err(to_py_model)?;
+
+      let found = the::hub::fetch_async(store, entries, hub_options(token), cancel)
+        .await
+        .map_err(to_py_model)?;
+
+      Ok(crate::task::plain(found))
+    },
+  )
+}
+
+/// The body of `add` and `start_add`: the folder's files checked and published under the call's token.
+fn adding(
+  store: Store,
+  name: String,
+  source: PathBuf,
+) -> impl FnOnce(&Cancel) -> PyResult<ModelState> + Send + 'static {
+  move |cancel: &Cancel| {
+    let entry = find_entry(&name)?;
+
+    the::hub::add(&store, &entry, &source, cancel).map_err(to_py_model)
+  }
 }
 
 /// Imports a model's files from a folder, under the keys a fetch would give them.
@@ -218,29 +298,76 @@ pub(crate) fn fetch(py: Python<'_>, store: &PyStore, names: Vec<String>, token: 
 ///     store: The store the files become artifacts of.
 ///     name: The model's name.
 ///     source: The folder that holds the files, at the paths the registry lists.
+///     cancel: Stops the import when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The model's record, as `status` returns it, after the import.
 ///
 /// Raises:
 ///     ModelError: The model is unknown, a file is missing from the folder, or differs from the registry's.
-///     StoreError: The store failed.
+///     StoreError: The store failed, or the import was stopped.
+///     KeyboardInterrupt: The import was interrupted.
 ///
 /// Example:
 ///     >>> _native.models.add(store, 'tiny-bert', 'downloads/tiny-bert')['name']
 ///     'tiny-bert'
 #[pyfunction]
-#[pyo3(signature = (store, name, source) -> "dict[str, object]")]
-pub(crate) fn add(py: Python<'_>, store: &PyStore, name: &str, source: PathBuf) -> PyResult<Py<PyAny>> {
-  let (store, name) = (store.inner.clone(), name.to_owned());
+#[pyo3(signature = (store, name, source, *, cancel = None) -> "dict[str, object]")]
+pub(crate) fn add(
+  py: Python<'_>,
+  store: &PyStore,
+  name: &str,
+  source: PathBuf,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Py<PyAny>> {
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, watch) = (adding(store.inner.clone(), name.to_owned(), source), cancel.clone());
 
-  let state = py.detach(move || -> PyResult<ModelState> {
-    let entry = find_entry(&name)?;
-
-    the::hub::add(&store, &entry, &source).map_err(to_py_model)
-  })?;
+  let state = run_cancellable(py, "add-model", &cancel, std::convert::identity, move || body(&watch))?;
 
   Ok(plain(py, &state)?.unbind())
+}
+
+/// Starts `add` and returns its `Task` at once: the files are checked and published on a Task thread.
+///
+/// It takes `add`'s arguments and its result is `add`'s, from the running loop.
+///
+/// Args:
+///     store: The store the files become artifacts of.
+///     name: The model's name.
+///     source: The folder that holds the files, at the paths the registry lists.
+///     cancel: Stops the import when fired.
+///
+/// Returns:
+///     The Task, whose result is the record `add` returns.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+#[pyfunction]
+#[pyo3(signature = (store, name, source, *, cancel = None))]
+pub(crate) fn start_add(
+  py: Python<'_>,
+  store: &PyStore,
+  name: &str,
+  source: PathBuf,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = adding(store.inner.clone(), name.to_owned(), source);
+
+  start_thread(py, "add-model", job_cancel(cancel.map(Bound::get)), move |cancel| {
+    let state = body(cancel)?;
+
+    Ok(crate::task::plain(state))
+  })
+}
+
+/// The body of `verify` and `start_verify`: the stored files hashed again under the call's token.
+fn verifying(store: Store, name: String) -> impl FnOnce(&Cancel) -> PyResult<ModelState> + Send + 'static {
+  move |cancel: &Cancel| {
+    let entry = find_entry(&name)?;
+
+    the::hub::verify(&store, &entry, cancel).map_err(to_py_model)
+  }
 }
 
 /// Hashes a model's stored files again and compares them with the registry.
@@ -248,84 +375,68 @@ pub(crate) fn add(py: Python<'_>, store: &PyStore, name: &str, source: PathBuf) 
 /// Args:
 ///     store: The store the files are artifacts of.
 ///     name: The model's name.
+///     cancel: Stops the check when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The model's record, as `status` returns it, after the check.
 ///
 /// Raises:
 ///     ModelError: The model is unknown, or a stored file differs from the registry's size or checksum.
+///     StoreError: The check was stopped.
 ///     KeyboardInterrupt: The check was interrupted.
 ///
 /// Example:
 ///     >>> _native.models.verify(store, 'tiny-bert')['files'][0]['present']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, name) -> "dict[str, object]")]
-pub(crate) fn verify(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py<PyAny>> {
-  let (store, name) = (store.inner.clone(), name.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
+#[pyo3(signature = (store, name, *, cancel = None) -> "dict[str, object]")]
+pub(crate) fn verify(
+  py: Python<'_>,
+  store: &PyStore,
+  name: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Py<PyAny>> {
+  let cancel = job_cancel(cancel.map(Bound::get));
+  let (body, watch) = (verifying(store.inner.clone(), name.to_owned()), cancel.clone());
 
   let state = run_cancellable(py, "verify-model", &cancel, std::convert::identity, move || {
-    let entry = find_entry(&name)?;
-
-    the::hub::verify(&store, &entry, &watch).map_err(to_py_model)
+    body(&watch)
   })?;
 
   Ok(plain(py, &state)?.unbind())
 }
 
-/// Runs a BERT-family encoder against reference outputs and publishes the record, or finds it.
+/// Starts `verify` and returns its `Task` at once: the files are hashed on a Task thread.
 ///
-/// The gate checks every stored file, the token ids and the hidden states and pooled vectors in `f64` and `f32` against
-/// the reference. A gate that fails is recorded too: `failures` says why.
+/// It takes `verify`'s arguments and its result is `verify`'s, from the running loop.
 ///
 /// Args:
-///     store: The store the model's files and the record live in.
+///     store: The store the files are artifacts of.
 ///     name: The model's name.
-///     reference: The reference file (`.npz`) made by the reference implementation.
+///     cancel: Stops the check when fired.
 ///
 /// Returns:
-///     A record: the gate's `report` with every difference it measured, `passed`, the record's `key` and `outcome`.
+///     The Task, whose result is the record `verify` returns.
 ///
 /// Raises:
-///     TextError: A file is not in the store, the reference is malformed or names another revision, or the entry is
-///         not a BERT-family encoder.
-///     KeyboardInterrupt: The gate was interrupted.
-///
-/// Example:
-///     >>> _native.models.parity(store, 'tiny-bert', 'reference.npz')['passed']
-///     True
+///     RuntimeError: No event loop is running in this thread.
 #[pyfunction]
-#[pyo3(signature = (store, name, reference) -> "dict[str, object]")]
-pub(crate) fn parity(py: Python<'_>, store: &PyStore, name: &str, reference: PathBuf) -> PyResult<Py<PyAny>> {
-  let (store, name): (Store, String) = (store.inner.clone(), name.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
+#[pyo3(signature = (store, name, *, cancel = None))]
+pub(crate) fn start_verify(
+  py: Python<'_>,
+  store: &PyStore,
+  name: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = verifying(store.inner.clone(), name.to_owned());
 
-  let stored = run_cancellable(
-    py,
-    "parity",
-    &cancel,
-    to_py_text,
-    move || -> Result<_, the::text::TextError> {
-      let registry = Registry::find()?;
-      let entry = registry.get(&name)?;
-      let settings = process_settings(Some(&store))?;
-      let compute = the::compute::Compute::resolve(Some("flex"), &settings)?;
+  start_thread(py, "verify-model", job_cancel(cancel.map(Bound::get)), move |cancel| {
+    let state = body(cancel)?;
 
-      the::text::parity(&store, entry, &reference, &compute, &watch)
-    },
-  )?;
-
-  let record = serde_json::json!({
-    "key": stored.artifact.key().to_hex(),
-    "outcome": stored.outcome,
-    "passed": stored.report.passed(),
-    "report": stored.report,
-  });
-
-  Ok(crate::convert::to_python(py, &record)?.unbind())
+    Ok(crate::task::plain(state))
+  })
 }
 
-pub(crate) use pinning::pin;
+pub(crate) use gate::{parity, start_parity};
+pub(crate) use pinning::{pin, start_pin};
+pub(crate) use states::status_many;

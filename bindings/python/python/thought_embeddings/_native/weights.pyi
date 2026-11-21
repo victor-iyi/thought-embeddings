@@ -10,9 +10,10 @@ from typing import Final, final
 
 import numpy.typing
 
+from . import Cancel, Task
 from .store import Store
 
-__all__ = ['FORMATS', 'NAMINGS', 'Weights', 'WeightsError', 'export', 'formats', 'inspect', 'load']
+__all__ = ['FORMATS', 'NAMINGS', 'Weights', 'WeightsError', 'export', 'formats', 'inspect', 'load', 'start_export']
 
 FORMATS: Final[list[str]]
 """The containers: `bpk`, `safetensors`, `torch`, `onnx`."""
@@ -26,7 +27,8 @@ class Weights:
 
     `tensor` copies one tensor out of the file into an array of its own, read-only: `float32`, `float64`, `int64` or
     `uint8`, the narrower and wider types widened to the nearest of these (`float16` and `bfloat16` to `float32`,
-    `int8`, `int16` and `int32` to `int64`, a boolean to `uint8`).
+    `int8`, `int16` and `int32` to `int64`, a boolean to `uint8`). `tensors` gives every tensor in one call, those
+    already stored as their values without a copy.
 
     Example:
         >>> weights = weights.load('model.safetensors')
@@ -95,6 +97,26 @@ class Weights:
         Raises:
             KeyError: The file has no such tensor.
         """
+    def tensors(
+        self, /, names: typing.Sequence[str] | None = None
+    ) -> dict[str, numpy.typing.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]]:
+        """Every tensor, or those named, by name: each as `tensor` gives it, in one call.
+
+        A tensor whose stored bytes already are its values (`float32`, `float64`, `int64`, `uint8` and booleans, the
+        last as `uint8`, on a little-endian machine, aligned in the file) is a read-only view of the file's bytes,
+        without a copy, that keeps them alive; every other tensor is decoded into an array of its own. The decoding runs
+        on the thread pool with the interpreter released.
+
+        Args:
+            names (Sequence[str] | None): The tensors to read; every tensor, in file order, when None.
+
+        Returns:
+            dict[str, numpy.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]]: Each tensor's name
+            mapped to its values, read-only, in the tensor's shape; a scalar is one element.
+
+        Raises:
+            KeyError: A name is not a tensor of the file; nothing is decoded then.
+        """
 
 @final
 class WeightsError(Exception):
@@ -137,6 +159,7 @@ def export(
     format: typing.Literal['bpk', 'safetensors', 'torch', 'onnx'] = 'safetensors',
     naming: typing.Literal['burn', 'torch'] = 'burn',
     state: bool = False,
+    cancel: Cancel | None = None,
 ) -> Path:
     """Writes a finished run's weights to a file, in any of the four containers, with Burn's or PyTorch's names.
 
@@ -154,6 +177,7 @@ def export(
         format (Literal['bpk', 'safetensors', 'torch', 'onnx']): The container to write.
         naming (Literal['burn', 'torch']): The tensor names to write: Burn's, or PyTorch's.
         state (bool): Whether the optimiser's state rides along.
+        cancel (Cancel | None): Stops the export when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Path: The path written.
@@ -164,7 +188,7 @@ def export(
             kept no last state when `state` is asked, or the file cannot be written.
         ValueError: The format or the naming is not one this call knows.
         ComputeError: The CPU device cannot be opened.
-        StoreError: The store failed.
+        StoreError: The store failed, or the export was stopped.
         KeyboardInterrupt: The work was interrupted.
 
     Example:
@@ -211,7 +235,8 @@ def load(
 ) -> Weights:
     """Reads a weight file whole and makes its tensors readable by name.
 
-    The file is read into memory once; every `tensor` is copied out of it into an array of its own.
+    The file is read into memory once; every `tensor` is copied out of it into an array of its own, while `tensors`
+    hands out those already stored as their values without a copy.
 
     Args:
         path (str | PathLike[str]): The weight file: burnpack, safetensors, or an ONNX graph (its initializers).
@@ -228,4 +253,37 @@ def load(
     Example:
         >>> _native.weights.load('model.safetensors').names[0]
         'linear.weight'
+    """
+
+def start_export(
+    store: Store,
+    run: str,
+    path: str | PathLike[str],
+    *,
+    format: typing.Literal['bpk', 'safetensors', 'torch', 'onnx'] = 'safetensors',
+    naming: typing.Literal['burn', 'torch'] = 'burn',
+    state: bool = False,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `export` and returns its `Task` at once: the export runs on a Task thread.
+
+    It takes `export`'s arguments and its result is `export`'s, from the running loop. A container that cannot hold
+    what is asked is refused here, before the Task starts.
+
+    Args:
+        store (Store): The store the run lives in.
+        run (str): The run, by key, name or a unique prefix of its key.
+        path (str | PathLike[str]): The file to write.
+        format (Literal['bpk', 'safetensors', 'torch', 'onnx']): The container to write.
+        naming (Literal['burn', 'torch']): The tensor names to write: Burn's, or PyTorch's.
+        state (bool): Whether the optimiser's state rides along.
+        cancel (Cancel | None): Stops the export when fired.
+
+    Returns:
+        Task: The Task, whose result is the path written.
+
+    Raises:
+        WeightsError: The container cannot hold what is asked.
+        ValueError: The format or the naming is not one this call knows.
+        RuntimeError: No event loop is running in this thread.
     """

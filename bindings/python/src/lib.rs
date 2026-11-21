@@ -26,17 +26,22 @@
 //! - `train`: the parts a recipe is made of (`parts`), recipes (`Recipe`), the catalogue (`catalog`), plans (`plan`),
 //!   scratch runs (`scratch`), one run (`run`) and the run matrix (`matrix`), training on a thread of the extension.
 //! - `runs`: the runs a store knows (`ls`, `open`, `verify`, `summary`), each a `Run` read afresh, steered by
-//!   requests, with its events, series, validation scorecards and held-out report.
+//!   requests, awaited, with its events, series, validation scorecards and held-out report; `Run.read` holds one
+//!   reading of its log as a `RunLog`.
 //! - `dash`: the dashboard served from this process (`serve`), a snapshot of it as one file (`snapshot`), and the kit
 //!   the notebook rendering of runs, plans and scorecards draws with.
 //! - `zuco`: the layout constants of the native (L2) artifacts ZuCo 1.0 and ZuCo 2.0 share.
 //!
-//! The root holds `crates`, `demo_workspace`, `init_logging`, `__version__` and the private `_dotenv_values`.
+//! The root holds `Cancel`, `Task`, `crates`, `demo_workspace` and `start_demo_workspace`, `obtain` and
+//! `start_obtain`, `init_logging`, `AWAITABLES` (the list `the.aio` is rendered from), `__version__` and the private
+//! `_dotenv_values`.
 //!
 //! Every function is a thin wrapper over a library crate, so the Python API and the `the` command line never diverge.
 //! Calls that touch the disk release the interpreter (`Python::detach`), so other Python threads keep running, and the
 //! module declares itself safe for free-threaded Python (`gil_used = false`). Long jobs (the engine calls, the
-//! index lookups and the view builds) run on a worker thread and stop cleanly on Ctrl-C.
+//! index lookups and the view builds) run on a worker thread and stop cleanly on Ctrl-C or when the `Cancel` passed as
+//! `cancel=` fires. Their `start_<name>` forms return a `Task` at once, whose result arrives on the running asyncio
+//! loop (see `task`); the package's `the.aio` awaits them.
 //!
 //! The crate is a `cdylib`, so rustdoc runs no doctests here; the examples are Python, and the package's pytest suite
 //! runs the same calls:
@@ -85,6 +90,7 @@ macro_rules! names {
 }
 
 // Declared after `names!`, which their constants use.
+mod aio;
 mod arrays;
 mod cancel;
 mod compute;
@@ -96,9 +102,11 @@ mod ir;
 mod logging;
 mod models;
 mod nn;
+mod obtain;
 mod root;
 mod runs;
 mod store;
+mod task;
 mod text;
 mod train;
 mod verdict;
@@ -149,9 +157,20 @@ mod _native {
   use pyo3::prelude::*;
 
   #[pymodule_export]
+  use super::cancel::PyCancel;
+  #[pymodule_export]
   use super::logging::init_logging;
   #[pymodule_export]
-  use super::root::{CrateStatus, crates, demo_workspace, dotenv_values};
+  use super::obtain::{obtain, start_obtain};
+  #[pymodule_export]
+  use super::root::{CrateStatus, crates, demo_workspace, dotenv_values, start_demo_workspace};
+  #[pymodule_export]
+  use super::task::PyTask;
+
+  /// Every long call with an awaitable form: `(module, name, sync, native, form)`, `form` being `core`, `thread` or
+  /// `either`; what `the.aio` is rendered from.
+  #[pymodule_export]
+  const AWAITABLES: [(&str, &str, &str, &str, &str); crate::aio::AWAITABLES.len()] = crate::aio::EXPORTED;
 
   /// The package version.
   #[expect(non_upper_case_globals, reason = "Python's name for a module's version")]
@@ -169,7 +188,10 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod ingest {
     #[pymodule_export]
-    use crate::ingest::{IngestError, build, fetch, probe, require_verified, source_index, verify};
+    use crate::ingest::{
+      IngestError, build, fetch, probe, require_verified, source_index, start_build, start_fetch, start_source_index,
+      start_verify, verify,
+    };
 
     /// The ids of the implemented datasets.
     #[pymodule_export]
@@ -180,7 +202,7 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod compute {
     #[pymodule_export]
-    use crate::compute::{ComputeError, devices, resolve, warm};
+    use crate::compute::{ComputeError, devices, resolve, start_warm, warm};
     use the::compute::{Backend, Precision};
 
     /// Every backend a device name can start with, compiled into this build or not.
@@ -207,7 +229,10 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod models {
     #[pymodule_export]
-    use crate::models::{ModelError, add, entry, fetch, parity, pin, registry, status, verify};
+    use crate::models::{
+      ModelError, add, entry, fetch, parity, pin, registry, start_add, start_fetch, start_parity, start_pin,
+      start_verify, status, status_many, verify,
+    };
     use the::hub::source::{Role, Status};
 
     /// How far an entry has been checked: `candidate`, `pinned`, `verified`.
@@ -222,7 +247,11 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod text {
     #[pymodule_export]
-    use crate::text::{PyTextTargets, TextError, encode, pieces, targets, tokenize};
+    use crate::text::{
+      PyEncoder, PyPieceTable, PyTextTargets, PyTokenizer, TextError, encode, open_encoder, open_tokenizer,
+      piece_table, pieces, start_encode, start_open_encoder, start_open_tokenizer, start_piece_table, start_targets,
+      start_tokenize, targets, tokenize,
+    };
 
     /// Which text of a unit is embedded: `sentence` or `label`.
     #[pymodule_export]
@@ -233,9 +262,9 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod nn {
     #[pymodule_export]
-    use crate::nn::{NnError, PyEmbedded, cost, describe, embed, train_demo};
+    use crate::nn::{NnError, PyEmbedded, cost, describe, embed, start_embed, train_demo};
 
-    /// The models a recipe can name: `encoder` and `legacy`.
+    /// The models a recipe can name: `encoder` and `windowed`.
     #[pymodule_export]
     const KINDS: [&str; 2] = the::nn::config::ModelConfig::KINDS;
     /// The roles `embed` takes: `train`, `validation`, `test` and `all`.
@@ -247,7 +276,7 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod weights {
     #[pymodule_export]
-    use crate::weights::{PyWeights, WeightsError, export, formats, inspect, load};
+    use crate::weights::{PyWeights, WeightsError, export, formats, inspect, load, start_export};
     use the::nn::weights::{Format, Naming};
 
     /// The containers: `bpk`, `safetensors`, `torch`, `onnx`.
@@ -264,6 +293,7 @@ mod _native {
     #[pymodule_export]
     use crate::train::{
       PyCatalog, PyPlan, PyPlannedRun, PyRecipe, PyRunSpec, TrainError, catalog, matrix, parts, plan, run, scratch,
+      start_plan,
     };
 
     use the::train::recipe::{FeedMode, Keep};
@@ -283,7 +313,9 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod runs {
     #[pymodule_export]
-    use crate::runs::{PyEvent, PyEvents, PyRun, PySeries, PySummary, RunsError, ls, open, summary, verify};
+    use crate::runs::{
+      PyEvent, PyEvents, PyRun, PyRunLog, PySeries, PySummary, RunsError, ls, open, start_summary, summary, verify,
+    };
 
     /// The states a run can be in.
     #[pymodule_export]
@@ -297,7 +329,7 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod dash {
     #[pymodule_export]
-    use crate::dash::{DashError, PyDashboard, kit, serve, snapshot};
+    use crate::dash::{DashError, PyDashboard, kit, serve, snapshot, start_serve, start_snapshot};
   }
 
   #[pymodule_export]
@@ -308,8 +340,8 @@ mod _native {
   mod view {
     #[pymodule_export]
     use crate::view::{
-      Exported, PyBandPower, PyBatch, PyEpochs, PyFitted, PyFrame, PyMasks, PyNan, PySplits, PyView, ViewError,
-      synthetic,
+      Exported, PyBandPower, PyBatch, PyEpochs, PyFitted, PyFoldFrame, PyFrame, PyMasks, PyNan, PyPackAhead,
+      PyPrepared, PySplits, PyView, ViewError, synthetic,
     };
     use the::view::{epoch, nan, part_run, run, segment, unit, unit_column, unit_row};
 
@@ -353,9 +385,10 @@ mod _native {
   mod verdict {
     #[pymodule_export]
     use crate::verdict::{
-      PyBasis, PyEmbeddings, PyFloorOutcome, PyInterval, PyLoso, PyLosoSummary, PyMetric, PyQueries, PyReadings,
-      PyScorecard, PySpread, PySummary, VerdictError, binomial_tail, binomial_tail_python, bootstrap,
-      chance_rank_percentile, floors, loso, paired_bootstrap, score,
+      PyBasis, PyEmbeddings, PyFloorOutcome, PyFloorSweep, PyFoldFloors, PyInterval, PyLoso, PyLosoSummary, PyMetric,
+      PyQueries, PyReadings, PyScorecard, PySpread, PySummary, VerdictError, binomial_tail, bootstrap,
+      chance_rank_percentile, floors, floors_over_call, loso, paired_bootstrap, plan_summaries, score, start_floors,
+      start_floors_over, start_loso, start_plan_summaries, start_score,
     };
 
     /// The galleries `score` takes: `cross-reader`, `cross-reader-band`, `text`, `text-band`.
@@ -370,7 +403,10 @@ mod _native {
   #[pymodule(gil_used = false)]
   mod ir {
     #[pymodule_export]
-    use crate::ir::{IrError, content_id, dataset_index, normalize, open_dataset, open_recording, unmet};
+    use crate::ir::{
+      IrError, content_id, dataset_index, normalize, open_dataset, open_recording, open_recordings,
+      start_dataset_index, unmet,
+    };
     use the::ir::layout::{self, event, event_text, extent, span, unit};
     use the::ir::{Capability, EventKind, Level, Role, Timing};
 

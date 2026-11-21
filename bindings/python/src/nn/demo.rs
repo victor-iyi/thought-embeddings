@@ -8,17 +8,12 @@ use the::store::Cancel;
 use the::text::Provider;
 use the::train::{Catalog, Outcome, PlanOptions};
 
-use super::NnError;
+use super::refuse;
 use crate::cancel::run_cancellable;
 use crate::compute::{process_settings, to_py_compute};
 use crate::models::to_py_model;
 use crate::store::PyStore;
 use crate::train::to_py_train_as;
-
-/// A message as an `NnError`.
-fn refuse(message: String) -> PyErr {
-  PyErr::new::<NnError, _>(message)
-}
 
 /// Plans an experiment of the enclosing workspace's catalogue and trains its first run to its end; for tests.
 ///

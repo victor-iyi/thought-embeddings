@@ -6,9 +6,9 @@
 import typing
 from os import PathLike
 from pathlib import Path
-from typing import final
+from typing import Any, final
 
-from _typeshed import SupportsGetItem
+from . import Cancel, Task
 
 __all__ = ['Artifact', 'Store', 'StoreError', 'StoreStatus']
 
@@ -251,9 +251,79 @@ class Store:
             >>> store.put_bytes('demo.note', 'note.txt', b'hello', '{"n": 1}')[1]
             'created'
         """
+    def put_many(
+        self,
+        /,
+        items: typing.Iterable[tuple[str, str, typing.Any] | tuple[str, str, typing.Any, str]],
+        *,
+        cancel: Cancel | None = None,
+    ) -> list[tuple[str, typing.Literal['created', 'hit', 'fetched', 'raced']]]:
+        """Stores several files in one call, each as `put_bytes` would, hashed together on all cores.
+
+        `bytes` items are read in place; any other C-contiguous buffer (`bytearray`, `memoryview`, a NumPy array) is
+        copied once first, since a writable buffer could change under the hash. Every name and parameter set is checked
+        before anything is published, so a bad item publishes nothing. The files are then published one after another,
+        in the order given; a key that repeats is published once and its later rows say `'hit'`.
+
+        Args:
+            items (Iterable[tuple[str, str, Any] | tuple[str, str, Any, str]]): `(kind, name, data)` or `(kind, name,
+                data, params_json)` per file, `params_json` being `'{}'` when left out; `data` is any C-contiguous
+                buffer.
+            cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            list[tuple[str, Literal['created', 'hit', 'fetched', 'raced']]]: One `(key, outcome)` per item, in order, as
+            `put_bytes` returns them.
+
+        Raises:
+            StoreError: A name is refused, parameters are not JSON, writing fails, or the call was stopped.
+            TypeError: An item is not of the forms above, or its data is not a C-contiguous buffer.
+            KeyboardInterrupt: The call was interrupted.
+
+        Example:
+            >>> store.put_many([('demo.note', 'a.txt', b'one'), ('demo.note', 'b.txt', bytearray(b'two'))])[0][1]
+            'created'
+        """
     @property
     def root(self, /) -> Path:
         """The store's root directory."""
+    def start_put_many(self, /, items: Any, *, cancel: Cancel | None = None) -> Task:
+        """Starts `put_many` and returns its `Task` at once: the files are hashed and published on a Task thread.
+
+        The items are checked and read before it returns. It takes `put_many`'s arguments and its result is
+        `put_many`'s, from the running loop.
+
+        Args:
+            items (Any): `(kind, name, data)` or `(kind, name, data, params_json)` per file.
+            cancel (Cancel | None): Stops the call when fired.
+
+        Returns:
+            Task: The Task, whose result is the rows `put_many` returns.
+
+        Raises:
+            StoreError: A name is refused or parameters are not JSON.
+            TypeError: An item is not of the forms `put_many` takes.
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_verify_many(
+        self, /, keys: typing.Sequence[str], force: bool = False, *, cancel: Cancel | None = None
+    ) -> Task:
+        """Starts `verify_many` and returns its `Task` at once: the artifacts are verified on a Task thread.
+
+        It takes `verify_many`'s arguments and its result is `verify_many`'s, from the running loop.
+
+        Args:
+            keys (Sequence[str]): The artifacts' keys.
+            force (bool): Hash every file even when its size and change time are unchanged.
+            cancel (Cancel | None): Stops the check when fired.
+
+        Returns:
+            Task: The Task, whose result is the rows `verify_many` returns.
+
+        Raises:
+            StoreError: One of `keys` is not a key.
+            RuntimeError: No event loop is running in this thread.
+        """
     def status(self, /) -> StoreStatus:
         """Counts the store's contents.
 
@@ -300,7 +370,7 @@ class Store:
             ('stamped', 'hashed')
         """
     def verify_many(
-        self, /, keys: SupportsGetItem[int, str], force: bool = False
+        self, /, keys: typing.Sequence[str], force: bool = False, *, cancel: Cancel | None = None
     ) -> list[tuple[str, typing.Literal['hashed', 'stamped'] | None, str | None]]:
         """Verifies many artifacts, several at a time, and carries on past a failure.
 
@@ -308,8 +378,9 @@ class Store:
         Name each key once. The check runs on a worker thread, so Ctrl-C stops it before the next artifact.
 
         Args:
-            keys (SupportsGetItem[int, str]): The artifacts' keys.
+            keys (Sequence[str]): The artifacts' keys.
             force (bool): Hash every file even when its size and change time are unchanged since the last check.
+            cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             list[tuple[str, Literal['hashed', 'stamped'] | None, str | None]]: One `(key, how, error)` per key, in the

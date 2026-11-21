@@ -6,7 +6,8 @@ line: the workspace that encloses it, else the one this package was built in. A 
 artifacts of the store, found by key with no network.
 
 - `registry()`, `entry(name)`: the registry's models, each a `ModelEntry`.
-- `status(store, name)`: which of a model's files the store holds, as a `ModelState`.
+- `status(store, name)`: which of a model's files the store holds, as a `ModelState`; `status_many(store, names)` for
+  several models in one call, finding the registry once.
 - `fetch(store, *names)`: the one call that downloads; `add(store, name, source)` imports the same files from a
   folder; `verify(store, name)` hashes them again.
 - `pin(name)`: asks the Hub which commit a revision is and what it holds, and prints the registry entry.
@@ -22,12 +23,13 @@ Example:
     True
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
+from .._native import Cancel
 from .._native import models as _native
 from ..store import Store
 
@@ -305,7 +307,34 @@ def status(store: Store, name: str) -> ModelState:
     return ModelState._from(_native.status(store, name))
 
 
-def pin(name: str, *, revision: str = 'main', token: str | None = None, write: bool = False) -> str:
+def status_many(store: Store, names: Iterable[str]) -> tuple[ModelState, ...]:
+    """Says which of several models' files the store holds, with no network, finding the registry once.
+
+    Args:
+        store (Store): The store the models' files are artifacts of.
+        names (Iterable[str]): The models' names.
+
+    Returns:
+        tuple[ModelState, ...]: Each model's state, in the order of `names`.
+
+    Raises:
+        ModelError: The registry has no model of one of the names; nothing is read then.
+
+    Example:
+        >>> import contextlib, tempfile
+        >>> import the
+        >>> demo = the.demo_workspace(tempfile.mkdtemp())
+        >>> store = the.Store(demo.store)
+        >>> with contextlib.chdir(demo.root):
+        ...     [state.name for state in the.models.status_many(store, ['tiny-bert'])]
+        ['tiny-bert']
+    """
+    return tuple(ModelState._from(record) for record in _native.status_many(store, list(names)))
+
+
+def pin(
+    name: str, *, revision: str = 'main', token: str | None = None, write: bool = False, cancel: Cancel | None = None
+) -> str:
     """Asks the Hub which commit a revision is and what it holds, and returns the registry entry for it.
 
     The owner runs this: it makes a few small requests and writes nothing unless `write` is true.
@@ -315,6 +344,7 @@ def pin(name: str, *, revision: str = 'main', token: str | None = None, write: b
         revision (str): The branch, tag or commit to pin; the entry records the commit it resolves to.
         token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
         write (bool): Replace the model's table in `models/registry.toml` with the result.
+        cancel (Cancel | None): Stops the requests when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         str: The entry's `[[model]]` table as TOML text, with every size and SHA-256 filled in.
@@ -328,10 +358,10 @@ def pin(name: str, *, revision: str = 'main', token: str | None = None, write: b
         >>> the.models.pin('e5-base-v2')  # doctest: +SKIP
         '[[model]]...'
     """
-    return _native.pin(name, revision=revision, token=token, write=write)
+    return _native.pin(name, revision=revision, token=token, write=write, cancel=cancel)
 
 
-def fetch(store: Store, *names: str, token: str | None = None) -> tuple[ModelState, ...]:
+def fetch(store: Store, *names: str, token: str | None = None, cancel: Cancel | None = None) -> tuple[ModelState, ...]:
     """Downloads the files of some models that the store lacks: the one call that uses the network.
 
     Downloads resume a partial file and are checked against the registry's size and checksum as the bytes arrive; each
@@ -341,6 +371,7 @@ def fetch(store: Store, *names: str, token: str | None = None) -> tuple[ModelSta
         store (Store): The store the files become artifacts of.
         *names (str): The models to fetch.
         token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+        cancel (Cancel | None): Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         tuple[ModelState, ...]: One state per model, as `status` returns it, after the fetch.
@@ -354,10 +385,10 @@ def fetch(store: Store, *names: str, token: str | None = None) -> tuple[ModelSta
         >>> the.models.fetch(the.Store(), 'e5-base-v2')  # doctest: +SKIP
         (ModelState(name='e5-base-v2', files=(...)),)
     """
-    return tuple(ModelState._from(record) for record in _native.fetch(store, *names, token=token))
+    return tuple(ModelState._from(record) for record in _native.fetch(store, *names, token=token, cancel=cancel))
 
 
-def add(store: Store, name: str, source: str | PathLike[str]) -> ModelState:
+def add(store: Store, name: str, source: str | PathLike[str], *, cancel: Cancel | None = None) -> ModelState:
     """Imports a model's files from a folder, under the keys a fetch would give them.
 
     Every file is read once and checked against the registry's size and checksum before anything is published, so a
@@ -367,6 +398,7 @@ def add(store: Store, name: str, source: str | PathLike[str]) -> ModelState:
         store (Store): The store the files become artifacts of.
         name (str): The model's name.
         source (str | PathLike[str]): The folder that holds the files, at the paths the registry lists.
+        cancel (Cancel | None): Stops the import when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         ModelState: The model's state after the import.
@@ -378,15 +410,16 @@ def add(store: Store, name: str, source: str | PathLike[str]) -> ModelState:
         >>> the.models.add(the.Store(), 'e5-base-v2', 'downloads/e5-base-v2')  # doctest: +SKIP
         ModelState(name='e5-base-v2', files=(...))
     """
-    return ModelState._from(_native.add(store, name, source))
+    return ModelState._from(_native.add(store, name, source, cancel=cancel))
 
 
-def verify(store: Store, name: str) -> ModelState:
+def verify(store: Store, name: str, *, cancel: Cancel | None = None) -> ModelState:
     """Hashes a model's stored files again and compares them with the registry.
 
     Args:
         store (Store): The store the files are artifacts of.
         name (str): The model's name.
+        cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         ModelState: The model's state after the check.
@@ -404,10 +437,10 @@ def verify(store: Store, name: str) -> ModelState:
         ...     the.models.verify(store, 'tiny-bert').complete
         True
     """
-    return ModelState._from(_native.verify(store, name))
+    return ModelState._from(_native.verify(store, name, cancel=cancel))
 
 
-def parity(store: Store, name: str, reference: str | PathLike[str]) -> Parity:
+def parity(store: Store, name: str, reference: str | PathLike[str], *, cancel: Cancel | None = None) -> Parity:
     """Runs a BERT-family encoder against reference outputs and records the result, or finds the record.
 
     The gate checks every stored file, the token ids, and the hidden states and pooled vectors in `f64` and `f32`
@@ -417,6 +450,7 @@ def parity(store: Store, name: str, reference: str | PathLike[str]) -> Parity:
         store (Store): The store the model's files and the record live in.
         name (str): The model's name.
         reference (str | PathLike[str]): The reference file (`.npz`) made by the reference implementation.
+        cancel (Cancel | None): Stops the gate when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Parity: The record.
@@ -430,7 +464,7 @@ def parity(store: Store, name: str, reference: str | PathLike[str]) -> Parity:
         >>> the.models.parity(the.Store(), 'tiny-bert', 'reference.npz')  # doctest: +SKIP
         Parity(model='tiny-bert', ...)
     """
-    return Parity._from(_native.parity(store, name, reference))
+    return Parity._from(_native.parity(store, name, reference, cancel=cancel))
 
 
 __all__ = [
@@ -451,5 +485,6 @@ __all__ = [
     'pin',
     'registry',
     'status',
+    'status_many',
     'verify',
 ]

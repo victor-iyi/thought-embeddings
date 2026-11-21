@@ -5,7 +5,7 @@ use std::fmt::Display;
 use pyo3::prelude::*;
 use serde::Serialize;
 
-use crate::convert::to_python;
+use crate::convert::plain;
 use crate::store::to_py;
 use crate::view::Record;
 
@@ -13,9 +13,9 @@ use crate::view::Record;
 ///
 /// # Errors
 ///
-/// A `StoreError` carrying the serialiser's message if it cannot be serialised.
+/// As [`plain`]: the value's own serialiser failing, or a number that does not fit a Python object.
 pub(super) fn dict<'py>(py: Python<'py>, value: &impl Serialize) -> PyResult<Record<'py>> {
-  Ok(Record(to_python(py, &serde_json::to_value(value).map_err(to_py)?)?))
+  plain(py, value).map(Record)
 }
 
 /// A serialisable value as JSON text, compact or indented by `indent` spaces.

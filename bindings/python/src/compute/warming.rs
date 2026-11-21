@@ -2,18 +2,18 @@
 //! training steps do not pay for compiling and tuning its kernels.
 
 use pyo3::prelude::*;
-use the::compute::Compute;
 use the::hub::Registry;
 use the::store::Cancel;
 use the::text::Provider;
 use the::train::{Catalog, PlanOptions, WarmReport};
 
 use super::{ComputeError, process_settings, to_py_compute};
-use crate::cancel::run_cancellable;
+use crate::cancel::{PyCancel, job_cancel};
 use crate::convert::plain;
 use crate::models::to_py_model;
 use crate::store::PyStore;
-use crate::train::to_py_train_as;
+use crate::task::{Deliver, PyTask, run_body, start_thread};
+use crate::train::{Beside, to_py_train_as};
 
 /// A message as a `ComputeError`.
 fn refuse(message: String) -> PyErr {
@@ -33,6 +33,7 @@ fn refuse(message: String) -> PyErr {
 ///     experiment: The catalogue's experiment.
 ///     dataset: The dataset it is planned on.
 ///     device: The device, as `resolve` takes it.
+///     cancel: Stops the work between two steps when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     One record per run warmed: `run` (its name), `key`, `steps` (in the epoch read), `count` (distinct shapes),
@@ -49,24 +50,77 @@ fn refuse(message: String) -> PyErr {
 ///     >>> [report['count'] > 0 for report in _native.compute.warm(store, 'demo', 'demo', device='flex')]
 ///     [True, True]
 #[pyfunction]
-#[pyo3(signature = (store, experiment, dataset, *, device = "auto") -> "list[dict[str, object]]")]
+#[pyo3(signature = (store, experiment, dataset, *, device = "auto", cancel = None) -> "list[dict[str, object]]")]
 pub(crate) fn warm(
   py: Python<'_>,
   store: &PyStore,
   experiment: &str,
   dataset: &str,
   device: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<Py<PyAny>> {
+  let body = warming(store, experiment, dataset, device)?;
+
+  run_body(py, "warm", &job_cancel(cancel.map(Bound::get)), body)
+}
+
+/// Starts `warm` and returns its `Task` at once: the passes run on a Task thread.
+///
+/// It takes `warm`'s arguments and its result is `warm`'s, from the running loop. Fire `cancel` to stop it.
+///
+/// Args:
+///     store: The store the dataset and the plan live in.
+///     experiment: The catalogue's experiment.
+///     dataset: The dataset it is planned on.
+///     device: The device, as `resolve` takes it.
+///     cancel: Stops the work between two steps when fired.
+///
+/// Returns:
+///     The Task, whose result is the list `warm` returns.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+///     StoreError: The store's compute area cannot be created.
+#[pyfunction]
+#[pyo3(signature = (store, experiment, dataset, *, device = "auto", cancel = None))]
+pub(crate) fn start_warm(
+  py: Python<'_>,
+  store: &PyStore,
+  experiment: &str,
+  dataset: &str,
+  device: &str,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = warming(store, experiment, dataset, device)?;
+
+  start_thread(py, "warm", job_cancel(cancel.map(Bound::get)), body)
+}
+
+/// The body of `warm` and `start_warm`, the process's settings read on the calling thread.
+///
+/// # Errors
+///
+/// `StoreError` if the store's compute area cannot be created.
+fn warming(
+  store: &PyStore,
+  experiment: &str,
+  dataset: &str,
+  device: &str,
+) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static> {
   let store = store.inner.clone();
   let settings = process_settings(Some(&store)).map_err(to_py_compute)?;
   let (experiment, dataset, device) = (experiment.to_owned(), dataset.to_owned(), device.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
 
-  let reports = run_cancellable(py, "warm", &cancel, std::convert::identity, move || -> PyResult<_> {
-    let compute = Compute::resolve(Some(&device), &settings).map_err(to_py_compute)?;
-    let catalog = Catalog::find().map_err(|error| to_py_train_as(error, refuse))?;
-    let provider = Provider::new(Registry::find().map_err(to_py_model)?).with_compute(compute.clone());
+  Ok(move |watch: &Cancel| -> PyResult<Deliver> {
+    // The catalogue and the registry are read while the device opens, and a failed read is the error reported.
+    let (compute, (catalog, registry)) = the::train::host::resolve_beside(Some(&device), &settings, || {
+      let catalog = Catalog::find().map_err(|error| Beside(to_py_train_as(error, refuse)))?;
+      let registry = Registry::find().map_err(|error| Beside(to_py_model(error)))?;
+
+      Ok::<_, Beside>((catalog, registry))
+    })
+    .map_err(PyErr::from)?;
+    let provider = Provider::new(registry).with_compute(compute.clone());
 
     let plan = the::train::plan(
       &store,
@@ -75,19 +129,19 @@ pub(crate) fn warm(
       &dataset,
       &PlanOptions::default(),
       &provider,
-      &watch,
+      watch,
     )
     .map_err(|error| to_py_train_as(error, refuse))?;
 
     // One run after the other: they share the one device, and each pass is timed alone.
-    the::train::warm_runs(&plan)
+    let reports = the::train::warm_runs(&plan)
       .into_iter()
       .map(|run| {
-        the::train::warm(&store, &run.spec, &compute, &run.spec.recipe.exec, &provider, &watch)
+        the::train::warm(&store, &run.spec, &compute, &run.spec.recipe.exec, &provider, watch)
           .map_err(|error| to_py_train_as(error, refuse))
       })
-      .collect::<PyResult<Vec<WarmReport>>>()
-  })?;
+      .collect::<PyResult<Vec<WarmReport>>>()?;
 
-  Ok(plain(py, &reports)?.unbind())
+    Ok(Box::new(move |py| Ok(plain(py, &reports)?.unbind())))
+  })
 }

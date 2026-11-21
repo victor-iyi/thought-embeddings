@@ -10,6 +10,9 @@ array over the mapped artifact or the Rust buffer, without a copy. The classes m
 - `Frame.pack`: chosen epochs gathered into a `Batch`, unpadded, ready for a model; `Batches` walks a frame's epochs
   in steps of a size (optionally shuffled) and refills one batch each step.
 - `Frame.band_power`: every epoch's mean envelope per channel and frequency band, as a `BandPower`.
+- `View.prepare`: epochs, NaN runs, masks, a split, a frame and a fit (or every fold's frame and fit, with `folds=`) in
+  one call, as a `Prepared`; `Frame.folds` does the folds alone, as `FoldFrame`s.
+- `Epochs.samples_many` and `View.texts`: the samples and the words of many epochs in one call.
 
 `synthetic` builds small made-up datasets into a store, so all of it can be tried without data.
 
@@ -101,6 +104,15 @@ BandPower = _native.BandPower
 Batch = _native.Batch
 """Epochs packed for a model: rows end to end, unpadded, with offsets and what each epoch is."""
 
+Prepared = _native.Prepared
+"""Every view of a fold set-up from `View.prepare`: epochs, NaN runs, masks, split, frame, fit and folds."""
+
+FoldFrame = _native.FoldFrame
+"""A frame inside one fold of a split, with the fit made in it: what `Frame.folds` and `Prepared.folds` hold."""
+
+PackAhead = _native.PackAhead
+"""The thread behind `Batches(prefetch=)`, which packs steps ahead of the loop; not for direct use."""
+
 ViewError = _native.ViewError
 """Raised by a view: a request it cannot meet, a capability or stream the dataset lacks, a fit from another frame."""
 
@@ -167,9 +179,12 @@ __all__ = [
     'Batches',
     'Epochs',
     'Fitted',
+    'FoldFrame',
     'Frame',
     'Masks',
     'Nan',
+    'PackAhead',
+    'Prepared',
     'Splits',
     'View',
     'ViewError',

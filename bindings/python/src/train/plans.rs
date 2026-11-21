@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use pyo3::exceptions::PyIndexError;
 use pyo3::prelude::*;
-use the::compute::Compute;
 use the::hub::Registry;
 use the::store::{Cancel, Store};
 use the::text::Provider;
@@ -12,12 +11,12 @@ use the::train::{Plan, PlanOptions, PlannedRun};
 
 use super::launch::settings_of;
 use super::specs::{PyRunSpec, Spec, found};
-use super::to_py_train_error;
-use crate::cancel::run_cancellable;
-use crate::compute::to_py_compute;
+use super::{Beside, to_py_train_error};
+use crate::cancel::{PyCancel, job_cancel};
 use crate::convert;
 use crate::models::to_py_model;
 use crate::store::PyStore;
+use crate::task::{Deliver, PyTask, run_body, start_thread};
 
 /// One run of a plan: its name, key, bill of inputs and spec.
 ///
@@ -249,6 +248,7 @@ impl PyPlan {
 ///     arms: The arms, by name; every arm when None.
 ///     folds: The folds, by held-out subject; every fold of the protocol on the dataset when None.
 ///     seeds: The seeds, among the experiment's; all of them when None.
+///     cancel: Stops the planning when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
 ///     The plan.
@@ -268,8 +268,13 @@ impl PyPlan {
   store, experiment, dataset, *,
   arms: "typing.Sequence[str] | None" = None,
   folds: "typing.Sequence[str] | None" = None,
-  seeds: "typing.Sequence[int] | None" = None
+  seeds: "typing.Sequence[int] | None" = None,
+  cancel = None
 ))]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "each is one argument of the Python call, besides the interpreter"
+)]
 pub(crate) fn plan(
   py: Python<'_>,
   store: &PyStore,
@@ -278,7 +283,74 @@ pub(crate) fn plan(
   arms: Option<Vec<String>>,
   folds: Option<Vec<String>>,
   seeds: Option<Vec<u64>>,
-) -> PyResult<PyPlan> {
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<Py<PyPlan>> {
+  let body = planning(store, experiment, dataset, arms, folds, seeds)?;
+
+  Ok(run_body(py, "train-plan", &job_cancel(cancel.map(Bound::get)), body)?.extract(py)?)
+}
+
+/// Starts `plan` and returns its `Task` at once: the planning runs on a Task thread.
+///
+/// It takes `plan`'s arguments and its result is `plan`'s, from the running loop. Fire `cancel` to stop it.
+///
+/// Args:
+///     store: The store the dataset lives in.
+///     experiment: The experiment, by its name in the catalogue.
+///     dataset: The dataset, by id.
+///     arms: The arms, by name; every arm when None.
+///     folds: The folds, by held-out subject; every fold of the protocol on the dataset when None.
+///     seeds: The seeds, among the experiment's; all of them when None.
+///     cancel: Stops the planning when fired.
+///
+/// Returns:
+///     The Task, whose result is the `Plan`.
+///
+/// Raises:
+///     RuntimeError: No event loop is running in this thread.
+///     StoreError: The store's compute area cannot be created.
+#[pyfunction]
+#[pyo3(signature = (
+  store, experiment, dataset, *,
+  arms: "typing.Sequence[str] | None" = None,
+  folds: "typing.Sequence[str] | None" = None,
+  seeds: "typing.Sequence[int] | None" = None,
+  cancel = None
+))]
+#[expect(
+  clippy::too_many_arguments,
+  reason = "each is one argument of the Python call, besides the interpreter"
+)]
+pub(crate) fn start_plan(
+  py: Python<'_>,
+  store: &PyStore,
+  experiment: &str,
+  dataset: &str,
+  arms: Option<Vec<String>>,
+  folds: Option<Vec<String>>,
+  seeds: Option<Vec<u64>>,
+  cancel: Option<&Bound<'_, PyCancel>>,
+) -> PyResult<PyTask> {
+  let body = planning(store, experiment, dataset, arms, folds, seeds)?;
+
+  start_thread(py, "train-plan", job_cancel(cancel.map(Bound::get)), body)
+}
+
+/// The body of `plan` and `start_plan`, the process's settings read on the calling thread.
+///
+/// The catalogue and the registry are read while the CPU device opens beside them.
+///
+/// # Errors
+///
+/// `StoreError` if the store's compute area cannot be created.
+fn planning(
+  store: &PyStore,
+  experiment: &str,
+  dataset: &str,
+  arms: Option<Vec<String>>,
+  folds: Option<Vec<String>>,
+  seeds: Option<Vec<u64>>,
+) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static> {
   let store = store.inner.clone();
   let options = PlanOptions {
     arms,
@@ -287,23 +359,29 @@ pub(crate) fn plan(
     ..PlanOptions::default()
   };
   let (experiment, dataset) = (experiment.to_owned(), dataset.to_owned());
-  let cancel = Cancel::new();
-  let watch = cancel.clone();
-  let planner = store.clone();
-
   let settings = settings_of(&store)?;
 
-  let plan = run_cancellable(py, "train-plan", &cancel, std::convert::identity, move || {
-    let catalog = found()?;
+  Ok(move |watch: &Cancel| -> PyResult<Deliver> {
     // Text targets are computed on Flex under this process's runtime settings, whatever device trains later.
-    let compute = Compute::resolve(Some("flex"), &settings).map_err(to_py_compute)?;
-    let provider = Provider::new(Registry::find().map_err(to_py_model)?).with_compute(compute);
+    let (compute, (catalog, registry)) = the::train::host::resolve_beside(Some("flex"), &settings, || {
+      let catalog = found().map_err(Beside)?;
+      let registry = Registry::find().map_err(|error| Beside(to_py_model(error)))?;
 
-    the::train::plan(&planner, &catalog, &experiment, &dataset, &options, &provider, &watch).map_err(to_py_train_error)
-  })?;
+      Ok::<_, Beside>((catalog, registry))
+    })
+    .map_err(PyErr::from)?;
+    let provider = Provider::new(registry).with_compute(compute);
 
-  Ok(PyPlan {
-    inner: Arc::new(plan),
-    store,
+    let plan = the::train::plan(&store, &catalog, &experiment, &dataset, &options, &provider, watch)
+      .map_err(to_py_train_error)?;
+
+    Ok(Box::new(move |py| {
+      let plan = PyPlan {
+        inner: Arc::new(plan),
+        store,
+      };
+
+      Ok(Py::new(py, plan)?.into_any())
+    }))
   })
 }

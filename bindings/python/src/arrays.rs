@@ -4,11 +4,19 @@
 //!
 //! Every input goes through the buffer protocol, so an array of any numeric dtype, a list or a tuple is accepted; a
 //! value that cannot be held (a negative id, a float where integers are wanted) is refused by name.
+//!
+//! The other way, [`bytes_as`] hands held bytes out as an array of any dtype without a copy.
+
+use std::convert::Infallible;
+use std::sync::Arc;
 
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::inspect::PyStaticExpr;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PySlice};
+
+use crate::view::array;
 
 /// `numpy.asarray(obj)`.
 ///
@@ -195,4 +203,57 @@ pub(crate) fn piece_table(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<(V
   let flat = array.call_method1("reshape", (-1,))?;
 
   Ok((ints(py, "pieces", &flat)?, shape.0, shape.1))
+}
+
+/// A read-only NumPy array over the bytes `project` borrows from `owner`, without a copy, seen as `dtype` in `shape`.
+///
+/// The bytes are exported as `uint8` (the exporter keeps `owner` alive and stays the base), then viewed as `dtype`
+/// and reshaped; both steps share the memory and keep the array read-only. The bytes are read in the host's order.
+///
+/// # Errors
+///
+/// `project`'s error, and whatever NumPy raises when the bytes are not a whole number of `dtype` elements or do not
+/// fill `shape`.
+pub(crate) fn bytes_as<'py, O>(
+  py: Python<'py>,
+  owner: &Arc<O>,
+  project: impl for<'a> FnOnce(&'a O) -> PyResult<&'a [u8]>,
+  dtype: &str,
+  shape: &[usize],
+) -> PyResult<Bound<'py, PyAny>>
+where
+  O: Send + Sync + 'static,
+{
+  let Ok(bytes) = array(py, owner, project, &[])?.into_pyobject(py);
+
+  bytes
+    .call_method1("view", (dtype,))?
+    .call_method1("reshape", (shape.to_vec(),))
+}
+
+/// `numpy.typing.NDArray[numpy.uint16]`, in a type hint.
+const UINT16_ARRAY: PyStaticExpr = PyStaticExpr::Subscript {
+  value: &PyStaticExpr::Attribute {
+    value: &PyStaticExpr::Name { id: "numpy.typing" },
+    attr: "NDArray",
+  },
+  slice: &PyStaticExpr::Attribute {
+    value: &PyStaticExpr::Name { id: "numpy" },
+    attr: "uint16",
+  },
+};
+
+/// A `uint16` array made by [`bytes_as`], typed as such in the stubs: the type has no buffer element of its own.
+pub(crate) struct Uint16Array<'py>(pub(crate) Bound<'py, PyAny>);
+
+impl<'py> IntoPyObject<'py> for Uint16Array<'py> {
+  type Target = PyAny;
+  type Output = Bound<'py, PyAny>;
+  type Error = Infallible;
+
+  const OUTPUT_TYPE: PyStaticExpr = UINT16_ARRAY;
+
+  fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
+    Ok(self.0)
+  }
 }

@@ -9,13 +9,14 @@ from typing import Final, SupportsIndex, final
 from numpy import float32, uint8, uint32
 from numpy.typing import NDArray
 
+from . import Cancel, Task
 from .store import Store
-from .verdict import Readings
+from .verdict import Embeddings, Readings
 
-__all__ = ['KINDS', 'ROLES', 'Embedded', 'NnError', '_train_demo', 'cost', 'describe', 'embed']
+__all__ = ['KINDS', 'ROLES', 'Embedded', 'NnError', '_train_demo', 'cost', 'describe', 'embed', 'start_embed']
 
 KINDS: Final[list[str]]
-"""The models a recipe can name: `encoder` and `legacy`."""
+"""The models a recipe can name: `encoder` and `windowed`."""
 
 ROLES: Final[list[str]]
 """The roles `embed` takes: `train`, `validation`, `test` and `all`."""
@@ -25,13 +26,14 @@ class Embedded:
     """One finished run's held-out embeddings of one role: a vector per reading, with the reading itself.
 
     The arrays are read-only. `roles` holds each row's code, the index into `thought_embeddings.view.ROLES`. Row `i`
-    of `vectors` is reading `i` of `readings`, so the two make a `verdict.Embeddings` as they are.
+    of `vectors` is reading `i` of `readings`: `embeddings()` makes the `verdict.Embeddings` of the two, and
+    `verdict.Embeddings(vectors, readings)` the same.
 
     Example:
         >>> embedded = nn.embed(store, run, role='test')
         >>> embedded.vectors.shape == (len(embedded), embedded.dim)
         True
-        >>> scored = verdict.Embeddings(embedded.vectors, embedded.readings)
+        >>> scored = embedded.embeddings()
     """
     def __len__(self, /) -> int:
         """The number of readings."""
@@ -44,6 +46,21 @@ class Embedded:
     @property
     def dim(self, /) -> int:
         """The vectors' width."""
+    def embeddings(self, /, *, name: str = 'embeddings') -> Embeddings:
+        """The rows and their readings as `verdict.Embeddings`, as the two-argument constructor makes them.
+
+        The vectors are widened to the scorer's `float64` once, on the thread pool with the interpreter released,
+        and the readings are shared, not copied.
+
+        Args:
+            name (str): What the scorecards' basis calls the dataset.
+
+        Returns:
+            Embeddings: The embeddings, ready to score.
+
+        Raises:
+            ValueError: The vectors have no column.
+        """
     @property
     def key(self, /) -> str:
         """The embeddings artifact's key, as 64 hex characters."""
@@ -181,14 +198,14 @@ def describe(recipe: object, *, channels: SupportsIndex, text_dim: SupportsIndex
     Args:
         recipe (object): The recipe: TOML text, a mapping, or an object with a `to_toml` method.
         channels (SupportsIndex): The channels of the frames the model reads. The encoder's parameters do not depend on
-            it; the legacy arm is built for one channel count and refuses another.
+            it; the windowed model is built for one channel count and refuses another.
         text_dim (SupportsIndex): The width of the text encoder's vectors, which the model's head maps into.
 
     Returns:
         dict[str, object]: A record: the model's `kind`, `channels`, `text_dim`, `params` in all and `by_module`.
 
     Raises:
-        NnError: The recipe does not read, or the legacy arm is asked for a channel count it is not built for.
+        NnError: The recipe does not read, or the windowed model is asked for a channel count it is not built for.
 
     Example:
         >>> _native.nn.describe(recipe_text, channels=64, text_dim=768)['params']
@@ -196,13 +213,19 @@ def describe(recipe: object, *, channels: SupportsIndex, text_dim: SupportsIndex
     """
 
 def embed(
-    store: Store, run: str, *, role: typing.Literal['train', 'validation', 'test', 'all'] = 'test', device: str = 'auto'
+    store: Store,
+    run: str,
+    *,
+    role: typing.Literal['train', 'validation', 'test', 'all'] = 'test',
+    device: str = 'auto',
+    cancel: Cancel | None = None,
 ) -> Embedded:
     """A finished run's embeddings of one role of its fold, with the readings they are.
 
     Every reading of the run's fold is embedded once by the run's selected weights, on `device`, and stored; a later
-    call (or the run's own evaluation) finds them. The vectors and the units are read-only arrays, and `readings`
-    with `vectors` make a `verdict.Embeddings`. The interpreter is free meanwhile, and Ctrl-C stops the work.
+    call (or the run's own evaluation) finds them. The vectors and the units are read-only arrays, and
+    `embeddings()` makes them a `verdict.Embeddings` with their readings. The interpreter is free meanwhile, and Ctrl-C
+    stops the work.
 
     Args:
         store (Store): The store the run lives in.
@@ -210,6 +233,7 @@ def embed(
         role (Literal['train', 'validation', 'test', 'all']): Which readings: one role of the run's fold, or `all` of
             them.
         device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         Embedded: The embeddings: the artifact's `key`, the `run`, each row's `units` and `roles`, the `vectors` and the
@@ -219,10 +243,39 @@ def embed(
         NnError: The run is unknown, or has not finished (the message names its key).
         ValueError: The role is not one `embed` takes.
         ComputeError: The device name does not parse, or names no device here.
-        StoreError: The store failed.
+        StoreError: The store failed, or the work was stopped.
         KeyboardInterrupt: The work was interrupted.
 
     Example:
         >>> _native.nn.embed(store, run, role='test').vectors.shape[1]
         64
+    """
+
+def start_embed(
+    store: Store,
+    run: str,
+    *,
+    role: typing.Literal['train', 'validation', 'test', 'all'] = 'test',
+    device: str = 'auto',
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `embed` and returns its `Task` at once: the embedding runs on a Task thread.
+
+    It takes `embed`'s arguments and its result is `embed`'s, from the running loop.
+
+    Args:
+        store (Store): The store the run lives in.
+        run (str): The run, by key, name or a unique prefix of its key.
+        role (Literal['train', 'validation', 'test', 'all']): Which readings: one role of the run's fold, or `all` of
+            them.
+        device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Embedded`.
+
+    Raises:
+        ValueError: The role is not one `embed` takes.
+        ComputeError: The device name does not parse.
+        RuntimeError: No event loop is running in this thread.
     """

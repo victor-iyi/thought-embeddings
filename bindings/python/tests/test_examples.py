@@ -1,4 +1,4 @@
-"""Tests that every script in `examples/` runs and shows what its docstring promises."""
+"""Tests that every script under `examples/` runs and shows what its docstring promises."""
 
 import os
 import subprocess
@@ -11,8 +11,11 @@ import pytest
 EXAMPLES: Final[Path] = Path(__file__).resolve().parents[1] / 'examples'
 """The package's runnable examples."""
 
-LISTING: Final[Path] = Path(__file__).resolve().parents[3] / 'docs' / 'guide' / 'examples.md'
-"""The one page that lists every example, Rust and Python."""
+SCRIPTS: Final[dict[str, Path]] = {path.name: path for path in sorted(EXAMPLES.glob('*/*.py'))}
+"""Every example by file name; the folders group them by area, and no two share a name."""
+
+LISTING: Final[Path] = EXAMPLES / 'README.md'
+"""The one page that lists every Python example, beside the scripts."""
 
 
 def run_example(name: str, tmp_path: Path, *args: str) -> str:
@@ -30,7 +33,7 @@ def run_example(name: str, tmp_path: Path, *args: str) -> str:
     env.pop('THE_STORE_REMOTE', None)
 
     result = subprocess.run(
-        [sys.executable, str(EXAMPLES / name), *args],
+        [sys.executable, str(SCRIPTS[name]), *args],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -47,7 +50,7 @@ CHECKED: Final[frozenset[str]] = frozenset({'ingest_corpus.py', 'read_ir.py', 'r
 """Examples whose output a test below checks; each runs once, there."""
 
 
-@pytest.mark.parametrize('name', sorted(path.name for path in EXAMPLES.glob('*.py') if path.name not in CHECKED))
+@pytest.mark.parametrize('name', sorted(name for name in SCRIPTS if name not in CHECKED))
 def test_every_example_runs(tmp_path: Path, name: str) -> None:
     """Each example exits cleanly from any folder and never touches the default store."""
     run_example(name, tmp_path)
@@ -96,12 +99,12 @@ def test_ingest_corpus_reads_every_segment_kind_as_a_view(tmp_path: Path) -> Non
     assert not (tmp_path / 'default-store').exists()
 
 
-def test_every_example_is_listed_once_in_the_docs() -> None:
-    """Each script has exactly one row in the Python table of `docs/guide/examples.md`, and the table names no other."""
+def test_every_example_is_listed_once_beside_the_scripts() -> None:
+    """Each script has exactly one row in the table of `examples/README.md`, and the table names no other."""
     rows = [
         line for line in LISTING.read_text(encoding='utf-8').splitlines() if line.startswith('| `') and '.py`' in line
     ]
 
     listed = sorted(row.split('`')[1] for row in rows)
 
-    assert listed == sorted(path.name for path in EXAMPLES.glob('*.py'))
+    assert listed == sorted(SCRIPTS)

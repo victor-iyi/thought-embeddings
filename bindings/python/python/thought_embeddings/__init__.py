@@ -27,10 +27,15 @@ line never diverge:
 - `thought_embeddings.data`: readers of what only one dataset, or one family of datasets, has: `zuco` reads the L2
   files ZuCo 1.0 and ZuCo 2.0 share, and `zuco1` and `zuco2` bind it to one corpus each.
 
-`init_logging` forwards the Rust crates' events to the Python logger `thought_embeddings`; `crates` lists where every
-crate stands; `demo_workspace` writes a small workspace of synthetic data in which models, text targets, plans and
-runs work with no download. Importing the package fills `os.environ` from the workspace's `.env` for every `THE_*`
-variable the environment lacks or holds empty, and nothing else; a malformed file raises `OSError`.
+- `thought_embeddings.aio`: the awaitable form of every long call, with the same arguments and results, holding no
+  thread while it waits.
+
+`init_logging` forwards the Rust crates' events to the Python logger `thought_embeddings`; `Cancel` stops the long
+calls it is passed to as `cancel=`, and a `Task` is what a native `start_<name>` form returns; `crates` lists where
+every crate stands; `demo_workspace` writes a small workspace of synthetic data in which models, text targets, plans
+and runs work with no download; `obtain` fetches (and builds) datasets and fetches models in one call, on one network
+budget. Importing the package fills `os.environ` from the workspace's `.env` for every
+`THE_*` variable the environment lacks or holds empty, and nothing else; a malformed file raises `OSError`.
 
 Example:
     >>> import tempfile
@@ -41,12 +46,26 @@ Example:
 """
 
 import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
+from typing import cast
 
-from ._native import CrateStatus, __version__, _dotenv_values, crates, init_logging
+from ._native import (
+    AWAITABLES,
+    Cancel,
+    CrateStatus,
+    Task,
+    __version__,
+    _dotenv_values,
+    crates,
+    init_logging,
+    start_demo_workspace,
+    start_obtain,
+)
 from ._native import demo_workspace as _demo_workspace
+from ._native import obtain as _obtain
 
 # Before the subpackages, so any default they read already sees `.env`. Empty counts as unset, as the Rust readers
 # treat it; assigning `os.environ` also calls `putenv`, so the native code sees the same values.
@@ -55,7 +74,11 @@ for _name, _value in _dotenv_values():
         os.environ[_name] = _value
 
 from . import compute, dash, data, ingest, ir, models, nn, runs, store, text, train, verdict, view, weights  # noqa: E402
-from .store import Artifact, Store, StoreError, StoreStatus
+from .ingest import FetchSummary  # noqa: E402
+from .ingest.source import _fetch_summary  # noqa: E402
+from .ir import Dataset  # noqa: E402
+from .models import ModelState  # noqa: E402
+from .store import Artifact, Store, StoreError, StoreStatus  # noqa: E402
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +102,7 @@ class DemoWorkspace:
     trials: str
 
 
-def demo_workspace(root: str | PathLike[str]) -> DemoWorkspace:
+def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> DemoWorkspace:
     """Writes a small workspace of synthetic data in which models, text targets and plans work, with no download.
 
     The folder gets a catalogue with the experiments `demo` and `demo-trials`, a registry with the tiny text encoder
@@ -89,6 +112,7 @@ def demo_workspace(root: str | PathLike[str]) -> DemoWorkspace:
 
     Args:
         root (str | PathLike[str]): The folder to make the workspace in; created if needed.
+        cancel (Cancel | None): The flag the call runs under; the writer is short and runs to its end.
 
     Returns:
         DemoWorkspace: Where everything is.
@@ -105,7 +129,7 @@ def demo_workspace(root: str | PathLike[str]) -> DemoWorkspace:
         >>> (demo.root / 'experiments' / 'catalog.toml').is_file(), demo.model
         (True, 'tiny-bert')
     """
-    record = _demo_workspace(Path(root))
+    record = _demo_workspace(Path(root), cancel=cancel)
 
     return DemoWorkspace(
         root=Path(record['root']),
@@ -117,14 +141,121 @@ def demo_workspace(root: str | PathLike[str]) -> DemoWorkspace:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ObtainedDataset:
+    """What `obtain` did for one dataset: its fetch, and the dataset it built.
+
+    Attributes:
+        id: The dataset's id.
+        fetched: Its fetch, as `ingest.fetch` returns it.
+        dataset: The dataset as `ingest.build` returns it, or None when `obtain` was asked not to build.
+    """
+
+    id: str
+    fetched: FetchSummary
+    dataset: Dataset | None
+
+
+@dataclass(frozen=True, slots=True)
+class Obtained:
+    """What `obtain` did: each dataset in the order given, and each model's state after its fetch.
+
+    Attributes:
+        datasets: One entry per dataset id, in order.
+        models: One state per model name, in order, as `models.fetch` returns it.
+    """
+
+    datasets: tuple[ObtainedDataset, ...]
+    models: tuple[ModelState, ...]
+
+
+def _obtained(record: Mapping[str, object]) -> Obtained:
+    """Reads the record `obtain` returns.
+
+    Args:
+        record (Mapping[str, object]): The record.
+
+    Returns:
+        Obtained: What was obtained.
+    """
+    datasets = []
+
+    for dataset in cast('list[Mapping[str, object]]', record['datasets']):
+        built = cast('Mapping[str, object] | None', dataset['built'])
+
+        datasets.append(
+            ObtainedDataset(
+                id=str(dataset['id']),
+                fetched=_fetch_summary(cast('Mapping[str, object]', dataset['fetched'])),
+                dataset=None if built is None else Dataset._from(cast('Mapping[str, object]', built['dataset_index'])),
+            )
+        )
+
+    models = tuple(ModelState._from(state) for state in cast('list[Mapping[str, object]]', record['models']))
+
+    return Obtained(datasets=tuple(datasets), models=models)
+
+
+def obtain(  # noqa: PLR0913
+    store: Store,
+    *,
+    datasets: Sequence[str] = (),
+    models: Sequence[str] = (),
+    build: bool = True,
+    token: str | None = None,
+    cancel: Cancel | None = None,
+) -> Obtained:
+    """Fetches (and builds) some datasets and fetches some models, in one call on one network budget.
+
+    Every id and name is looked up before the first request, so an unknown one sends nothing; an id or name given
+    twice is obtained once. The datasets and the models download side by side, each dataset building as its files
+    land. Ctrl-C stops the call with the finished files kept, and a rerun resumes after them.
+
+    Args:
+        store (Store): The store everything becomes artifacts of.
+        datasets (Sequence[str]): The dataset ids, such as `'zuco1'`.
+        models (Sequence[str]): The model names, as the registry lists them.
+        build (bool): Build each dataset as its files land.
+        token (str | None): A Hub access token for a gated model; `THE_HF_TOKEN` when None.
+        cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        Obtained: Each dataset's fetch and build, and each model's state.
+
+    Raises:
+        IngestError: A dataset id has no adapter, or its fetch or build failed.
+        ModelError: A model is unknown, or its fetch failed.
+        StoreError: The store failed, or the call was stopped.
+        KeyboardInterrupt: The call was interrupted.
+
+    Example:
+        >>> import tempfile
+        >>> import thought_embeddings
+        >>> thought_embeddings.obtain(thought_embeddings.Store(tempfile.mkdtemp()))
+        Obtained(datasets=(), models=())
+    """
+    record = _obtain(store, datasets=list(datasets), models=list(models), build=build, token=token, cancel=cancel)
+
+    return _obtained(record)
+
+
+# Last: the awaitable forms copy the sync wrappers above and import them from their modules.
+from . import aio  # noqa: E402
+
 __all__ = [
+    'AWAITABLES',
     'Artifact',
+    'Cancel',
     'CrateStatus',
     'DemoWorkspace',
+    'Obtained',
+    'ObtainedDataset',
     'Store',
     'StoreError',
     'StoreStatus',
+    'Task',
     '__version__',
+    'aio',
     'compute',
     'crates',
     'dash',
@@ -135,7 +266,10 @@ __all__ = [
     'ir',
     'models',
     'nn',
+    'obtain',
     'runs',
+    'start_demo_workspace',
+    'start_obtain',
     'store',
     'text',
     'train',

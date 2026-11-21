@@ -11,6 +11,7 @@ from _typeshed import SupportsGetItem
 from numpy import float32, int64, uint8, uint32, uint64
 from numpy.typing import NDArray
 
+from . import Cancel, Task
 from .store import Store
 
 __all__ = [
@@ -29,9 +30,12 @@ __all__ = [
     'Batch',
     'Epochs',
     'Fitted',
+    'FoldFrame',
     'Frame',
     'Masks',
     'Nan',
+    'PackAhead',
+    'Prepared',
     'Splits',
     'View',
     'ViewError',
@@ -265,6 +269,23 @@ class Epochs:
         Raises:
             IndexError: The row is past the table or of a recording the view does not select.
         """
+    def samples_many(self, /, rows: Any) -> tuple[NDArray[float32], NDArray[uint64]]:
+        """Several epochs' samples, end to end, in one call and one copy.
+
+        Unlike `samples`, which maps the part without a copy, this copies every segment of every row (several under the
+        `concat` policy) into one new array, on all cores.
+
+        Args:
+            rows (Any): The epochs, as rows of `table`: a `uint32`, `int64` or `uint64` array, or any ints.
+
+        Returns:
+            tuple[NDArray[float32], NDArray[uint64]]: `(samples, offsets)`: `samples` is `(rows, channels)` float32 and
+            `offsets` has `len(rows) + 1` entries, so epoch `i` is `samples[offsets[i]:offsets[i + 1]]`.
+
+        Raises:
+            IndexError: A row is past the table or of a recording the view does not select; the lowest is named.
+            ValueError: The rows' recordings do not all have the same number of channels.
+        """
     @property
     def segments(self, /) -> NDArray[int64]:
         """Every recording's segment rows, `(segments, len(SEGMENT_COLUMNS))` int64: event, span, part, start, rows."""
@@ -331,6 +352,32 @@ class Fitted:
         """
 
 @final
+class FoldFrame:
+    """A frame inside one fold of a split, with the fit made in it when one was asked for.
+
+    Example:
+        >>> prepared = view.prepare('trial', 'eeg', unit='trial', folds='all', transform='zscore')
+        >>> first = prepared.folds[0]
+        >>> first.fold, first.fitted.frame == first.frame.id
+        (0, True)
+    """
+    def __repr__(self, /) -> str:
+        """The fold as Python would describe it.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def fitted(self, /) -> Fitted | None:
+        """The fit made in `frame`, or None when no transform was asked for."""
+    @property
+    def fold(self, /) -> int:
+        """The fold's index in the split."""
+    @property
+    def frame(self, /) -> Frame:
+        """The frame inside the fold."""
+
+@final
 class Frame:
     """A view's epochs read one way: kept channels, reference and rate, optionally inside one fold of a split.
 
@@ -366,7 +413,9 @@ class Frame:
         /,
         bands: list[tuple[str, float, float]] | None = None,
         measure: typing.Literal['amplitude', 'power'] = 'amplitude',
-        transition: SupportsFloat | SupportsIndex = ...,
+        transition: SupportsFloat | SupportsIndex = 1.0,
+        *,
+        cancel: Cancel | None = None,
     ) -> BandPower:
         """Every epoch's band power in this frame, stored once per (frame without its fold, bands) and mapped after.
 
@@ -379,6 +428,7 @@ class Frame:
             measure (Literal['amplitude', 'power']): Average the envelope (`amplitude`) or its square (`power`).
             transition (SupportsFloat | SupportsIndex): How far outside each edge the gain falls to zero, in Hz;
                 positive.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             BandPower: The band power.
@@ -398,6 +448,7 @@ class Frame:
         roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
         per: typing.Literal['pool', 'subject'] | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
+        cancel: Cancel | None = None,
     ) -> Fitted:
         """A transform fitted in this frame: stored once per (frame, spec), read after.
 
@@ -411,6 +462,7 @@ class Frame:
                 `zscore`, `subject` for `euclidean`.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
                 eigenvalue, 0 to 1.
+            cancel (Cancel | None): Stops the fit when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Fitted: The fit, whose `basis` says what it saw.
@@ -418,13 +470,14 @@ class Frame:
         Raises:
             ViewError: No role, a shrinkage outside 0 to 1, or no epoch to see.
         """
-    def fold(self, /, masks: Masks, splits: Splits, fold: SupportsIndex) -> Frame:
+    def fold(self, /, masks: Masks, splits: Splits, fold: SupportsIndex, *, cancel: Cancel | None = None) -> Frame:
         """The same frame inside one fold of a split: each epoch takes its unit's role.
 
         Args:
             masks (Masks): Masks over the frame's epochs, of the split's unit kind.
             splits (Splits): The split.
             fold (SupportsIndex): The fold's index in `splits.folds`.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Frame: The frame in the fold; its `id` changes, so fits do not carry over between folds.
@@ -435,6 +488,46 @@ class Frame:
     @property
     def fold_index(self, /) -> int | None:
         """The fold's index in its split, or None outside a fold."""
+    def folds(
+        self,
+        /,
+        masks: Masks,
+        splits: Splits,
+        folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
+        *,
+        transform: typing.Literal['zscore', 'euclidean'] | None = None,
+        roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
+        per: typing.Literal['pool', 'subject'] | None = None,
+        shrinkage: SupportsFloat | SupportsIndex = 0.0,
+        cancel: Cancel | None = None,
+    ) -> tuple[FoldFrame, ...]:
+        """The frame inside several folds of a split in one call, each with the transform fitted in it.
+
+        Each entry is what `fold` and then `fit` give for that fold: the frames are derived side by side and the fits
+        made one after another in the order given, so a whole fold set-up crosses into Rust once.
+
+        Args:
+            masks (Masks): Masks over the frame's epochs, of the split's unit kind.
+            splits (Splits): The split.
+            folds (Iterable[int] | Literal['all'] | None): The folds' indexes in `splits.folds`, in the order wanted;
+                `'all'`, or None, is every fold, in order.
+            transform (Literal['zscore', 'euclidean'] | None): `zscore` or `euclidean` to fit in each fold's frame; no
+                fit when None.
+            roles (Literal['train', 'validation', 'test', 'calibration'] | Iterable[str] | None): The roles whose epochs
+                each fit sees, as `fit` takes them.
+            per (Literal['pool', 'subject'] | None): Pool every subject, or fit each on its own, as `fit` takes it.
+            shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
+                eigenvalue, 0 to 1.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            tuple[FoldFrame, ...]: One `FoldFrame` per fold, in the order given.
+
+        Raises:
+            ValueError: An unknown transform, role or fold list.
+            ViewError: The masks are over other epochs or of another unit kind than the split, a fold does not exist, or
+                a fit fails; the first failing fold is the one reported.
+        """
     @property
     def id(self, /) -> str:
         """The key naming everything the frame was derived from, as 64 hex characters."""
@@ -473,6 +566,101 @@ class Frame:
 
         Returns:
             NDArray[uint32]: The rows.
+        """
+    def start_band_power(
+        self,
+        /,
+        bands: list[tuple[str, float, float]] | None = None,
+        measure: str = 'amplitude',
+        transition: SupportsFloat | SupportsIndex = 1.0,
+        *,
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `band_power` and returns its `Task` at once: the band power is computed on a Task thread.
+
+        Args:
+            bands (list[tuple[str, float, float]] | None): `(name, low_hz, high_hz)` per band; the classic five when
+                None.
+            measure (str): Average the envelope (`amplitude`) or its square (`power`).
+            transition (SupportsFloat | SupportsIndex): How far outside each edge the gain falls to zero, in Hz.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `BandPower` `band_power` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_fit(
+        self,
+        /,
+        transform: str,
+        *,
+        roles: Any | None = None,
+        per: str | None = None,
+        shrinkage: SupportsFloat | SupportsIndex = 0.0,
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `fit` and returns its `Task` at once: the fit is made on a Task thread.
+
+        Args:
+            transform (str): `zscore` or `euclidean`.
+            roles (Any | None): The roles whose epochs the fit sees.
+            per (str | None): Pool every subject, or fit each on its own.
+            shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, the covariance shrinkage.
+            cancel (Cancel | None): Stops the fit when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Fitted` `fit` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_fold(self, /, masks: Masks, splits: Splits, fold: SupportsIndex, *, cancel: Cancel | None = None) -> Task:
+        """Starts `fold` and returns its `Task` at once: the frame is derived on a Task thread.
+
+        Args:
+            masks (Masks): Masks over the frame's epochs.
+            splits (Splits): The split.
+            fold (SupportsIndex): The fold's index in `splits.folds`.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Frame` `fold` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_folds(
+        self,
+        /,
+        masks: Masks,
+        splits: Splits,
+        folds: Any | None = None,
+        *,
+        transform: str | None = None,
+        roles: Any | None = None,
+        per: str | None = None,
+        shrinkage: SupportsFloat | SupportsIndex = 0.0,
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `folds` and returns its `Task` at once: the folds are derived and fitted on a Task thread.
+
+        Args:
+            masks (Masks): Masks over the frame's epochs.
+            splits (Splits): The split.
+            folds (Any | None): The folds' indexes in the order wanted, or `'all'`.
+            transform (str | None): The transform to fit in each fold's frame, if any.
+            roles (Any | None): The roles whose epochs each fit sees.
+            per (str | None): Pool every subject, or fit each on its own.
+            shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, the covariance shrinkage.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the tuple `folds` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
         """
     @property
     def subjects(self, /) -> list[str]:
@@ -567,6 +755,96 @@ class Nan:
     @property
     def stream(self, /) -> str:
         """The stream's name."""
+
+@final
+class PackAhead:
+    """Packs the steps of one pass ahead of the loop, into the ring of one [`PyBatch`].
+
+    Not in `thought_embeddings.view`: `Batches` starts one for each pass with a `prefetch` of 1 or more. The thread owns
+    `Arc`s only and never attaches to the interpreter.
+    """
+    def __iter__(self, /) -> PackAhead:
+        """The iterator itself."""
+    def __new__(
+        cls,
+        /,
+        frame: Frame,
+        order: Any,
+        size: SupportsIndex,
+        drop_last: bool,
+        fit: Fitted | None,
+        batch: Batch,
+        prefetch: SupportsIndex,
+    ) -> PackAhead:
+        """Starts packing `order` in steps of `size` into `batch`, up to `prefetch` steps ahead of the one shown.
+
+        Args:
+            frame (Frame): The frame the rows belong to.
+            order (Any): The rows to walk, as rows of the epochs table, in the order wanted.
+            size (SupportsIndex): Epochs per step.
+            drop_last (bool): Leave out a final step shorter than `size`.
+            fit (Fitted | None): A fit made in `frame`, or None.
+            batch (Batch): The batch every step is shown through; its buffers are refilled only while nothing holds
+                them.
+            prefetch (SupportsIndex): How many steps may be packed or queued ahead, 1 or 2.
+
+        Raises:
+            ValueError: `size` is 0 or `prefetch` is not 1 or 2.
+            RuntimeError: The thread cannot be started.
+        """
+    def __next__(self, /) -> Batch:
+        """The next step's batch: the object `batch` was, refilled; ends after the last step.
+
+        Raises:
+            ViewError: This step could not be packed.
+            KeyboardInterrupt: Ctrl-C while waiting; the thread is stopped and joined first.
+        """
+    def close(self, /) -> None:
+        """Stops the thread and waits for it: at most the pack in progress finishes first."""
+    @property
+    def running(self, /) -> bool:
+        """Whether the pack thread is still running."""
+
+@final
+class Prepared:
+    """Every view of a fold set-up: the epochs, NaN runs, masks, split and frame, and the fit or the folds asked for.
+
+    With `fold` the frame is inside that fold and `fitted` is the fit made in it; with `folds` the frame is the base
+    frame, `fitted` is None and `folds` holds each fold's frame and fit; with neither, a transform is fitted in the
+    unsplit frame.
+
+    Example:
+        >>> prepared = view.prepare('trial', 'eeg', unit='trial', fold=0, transform='zscore')
+        >>> prepared.frame.fold_index, prepared.fitted.basis
+        (0, 'train_split')
+    """
+    def __repr__(self, /) -> str:
+        """The prepared views as Python would describe them.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def epochs(self, /) -> Epochs:
+        """The epochs."""
+    @property
+    def fitted(self, /) -> Fitted | None:
+        """The fit made in `frame` when `fold` or no folds were asked for and a transform was given, else None."""
+    @property
+    def folds(self, /) -> tuple[FoldFrame, ...]:
+        """The folds asked for with `folds`, in the order asked; empty otherwise."""
+    @property
+    def frame(self, /) -> Frame:
+        """The frame: inside the fold when `fold` was given, else the base frame."""
+    @property
+    def masks(self, /) -> Masks:
+        """The masks over the epochs."""
+    @property
+    def nan(self, /) -> Nan:
+        """The NaN runs of the epochs' stream."""
+    @property
+    def splits(self, /) -> Splits:
+        """The split."""
 
 @final
 class Splits:
@@ -688,6 +966,7 @@ class View:
         window: tuple[SupportsIndex, SupportsIndex] | None = None,
         policy: typing.Literal['all', 'first', 'largest', 'concat'] = 'all',
         containment: typing.Literal['exclude', 'keep'] = 'exclude',
+        cancel: Cancel | None = None,
     ) -> Epochs:
         """The epochs of an anchor event kind in a stream: built once over every recording, mapped after.
 
@@ -701,6 +980,7 @@ class View:
                 all, the first, the largest, or all concatenated.
             containment (Literal['exclude', 'keep']): Whether anchors with an extent outside their ancestors' are
                 excluded or kept (and flagged).
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Epochs: The epochs.
@@ -714,7 +994,13 @@ class View:
             'created'
         """
     def frame(
-        self, /, epochs: Epochs, *, reference: str = 'native', rate: SupportsFloat | SupportsIndex | None = None
+        self,
+        /,
+        epochs: Epochs,
+        *,
+        reference: str = 'native',
+        rate: SupportsFloat | SupportsIndex | None = None,
+        cancel: Cancel | None = None,
     ) -> Frame:
         """The frame that reads some epochs one way: kept channels, against a reference, at a rate.
 
@@ -725,6 +1011,7 @@ class View:
             reference (str): `'native'` (as released), `'average'` (the common average), or a kept channel's name.
             rate (SupportsFloat | SupportsIndex | None): The rate in Hz to resample every recording to (each once,
                 stored); the recordings' own when None.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Frame: The frame, outside any fold (see `Frame.fold`).
@@ -742,7 +1029,12 @@ class View:
     def key(self, /) -> str:
         """The dataset index artifact's key, as 64 hex characters."""
     def masks(
-        self, /, epochs: Epochs, unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']
+        self,
+        /,
+        epochs: Epochs,
+        unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        *,
+        cancel: Cancel | None = None,
     ) -> Masks:
         """The masks over some epochs for a unit event kind.
 
@@ -752,6 +1044,7 @@ class View:
             epochs (Epochs): Epochs of this view's dataset.
             unit (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The unit event kind (words under
                 fixation epochs, trials under trial epochs).
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Masks: The masks.
@@ -759,11 +1052,12 @@ class View:
         Example:
             >>> masks = view.masks(epochs, 'word')
         """
-    def nan(self, /, stream: str) -> Nan:
+    def nan(self, /, stream: str, *, cancel: Cancel | None = None) -> Nan:
         """Where a stream's samples are NaN, as runs: found by reading each recording's samples once, then mapped.
 
         Args:
             stream (str): The stream's name.
+            cancel (Cancel | None): Stops the scan when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Nan: The NaN runs.
@@ -771,6 +1065,77 @@ class View:
         Example:
             >>> view.nan('eeg').runs.shape[1]
             4
+        """
+    def prepare(
+        self,
+        /,
+        anchor: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        stream: str,
+        *,
+        unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        window: tuple[SupportsIndex, SupportsIndex] | None = None,
+        policy: typing.Literal['all', 'first', 'largest', 'concat'] = 'all',
+        containment: typing.Literal['exclude', 'keep'] = 'exclude',
+        protocol: typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment'] = 'loso',
+        seed: SupportsIndex = 0,
+        percent: SupportsIndex = 20,
+        reference: str = 'native',
+        rate: SupportsFloat | SupportsIndex | None = None,
+        fold: SupportsIndex | None = None,
+        folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
+        transform: typing.Literal['zscore', 'euclidean'] | None = None,
+        roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
+        per: typing.Literal['pool', 'subject'] | None = None,
+        shrinkage: SupportsFloat | SupportsIndex = 0.0,
+        cancel: Cancel | None = None,
+    ) -> Prepared:
+        """Every view of a fold set-up in one call: epochs, NaN runs, masks, split and frame, then the fit or the folds.
+
+        The views that need nothing of each other are built side by side. With `fold` the frame is inside that fold and
+        `fitted` is the transform fitted in it; with `folds` (`'all'` or fold indexes) `folds` holds each fold's frame
+        and fit, in the order given, and `frame` is the base frame; with neither a transform is fitted in the unsplit
+        frame. Every artifact is the one the single calls make.
+
+        Args:
+            anchor (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The event kind each epoch is
+                anchored on.
+            stream (str): The stream's name.
+            unit (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The unit event kind of the masks and
+                the split.
+            window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
+                anchor's own extent when None.
+            policy (Literal['all', 'first', 'largest', 'concat']): Which of the anchors sharing a parent make epochs.
+            containment (Literal['exclude', 'keep']): Whether anchors with an extent outside their ancestors' are
+                excluded or kept.
+            protocol (Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']): How the split holds subjects,
+                stimuli or tasks out.
+            seed (SupportsIndex): The seed of every choice the protocol makes.
+            percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
+            reference (str): `'native'`, `'average'`, or a kept channel's name.
+            rate (SupportsFloat | SupportsIndex | None): The rate in Hz to resample every recording to, or the
+                recordings' own.
+            fold (SupportsIndex | None): The one fold to put the frame in.
+            folds (Iterable[int] | Literal['all'] | None): The folds to prepare, or `'all'`.
+            transform (Literal['zscore', 'euclidean'] | None): `zscore` or `euclidean`, fitted in the frame or in each
+                fold's frame.
+            roles (Literal['train', 'validation', 'test', 'calibration'] | Iterable[str] | None): The roles whose epochs
+                each fit sees, as `Frame.fit` takes them.
+            per (Literal['pool', 'subject'] | None): Pool every subject, or fit each on its own.
+            shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
+                eigenvalue, 0 to 1.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            Prepared: The prepared views.
+
+        Raises:
+            ValueError: `fold` and `folds` are both given, or an argument is unknown; nothing was computed.
+            ViewError: A view cannot be built; the first failing view, in build order, is the one reported.
+
+        Example:
+            >>> prepared = view.prepare('trial', 'eeg', unit='trial', folds='all', transform='zscore')
+            >>> len(prepared.folds) == len(prepared.splits.folds)
+            True
         """
     @property
     def recordings(self, /) -> list[dict[str, object]]:
@@ -787,6 +1152,7 @@ class View:
         *,
         seed: SupportsIndex = 0,
         percent: SupportsIndex = 20,
+        cancel: Cancel | None = None,
     ) -> Splits:
         """The split a protocol makes of a unit kind: which units train, validate, test or calibrate in each fold.
 
@@ -799,6 +1165,7 @@ class View:
             seed (SupportsIndex): The seed of every choice the protocol makes.
             percent (SupportsIndex): The share of stimuli held out (`loso_stimulus`) or used to calibrate
                 (`enrollment`), 1 to 99.
+            cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
             Splits: The split.
@@ -807,6 +1174,165 @@ class View:
             >>> splits = view.splits('loso', 'sentence', seed=0)
             >>> len(splits.folds) == len({entry['id']['subject'] for entry in view.recordings})
             True
+        """
+    def start_epochs(
+        self,
+        /,
+        anchor: str,
+        stream: str,
+        *,
+        window: tuple[SupportsIndex, SupportsIndex] | None = None,
+        policy: str = 'all',
+        containment: str = 'exclude',
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `epochs` and returns its `Task` at once: the build runs on a Task thread.
+
+        Args:
+            anchor (str): The event kind each epoch is anchored on.
+            stream (str): The stream's name.
+            window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset, or the
+                anchor's own extent.
+            policy (str): Which of the anchors sharing a parent make epochs.
+            containment (str): Whether anchors with an extent outside their ancestors' are excluded or kept.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Epochs` `epochs` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_frame(
+        self,
+        /,
+        epochs: Epochs,
+        *,
+        reference: str = 'native',
+        rate: SupportsFloat | SupportsIndex | None = None,
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `frame` and returns its `Task` at once: the build runs on a Task thread.
+
+        Args:
+            epochs (Epochs): Epochs of this view's dataset.
+            reference (str): `'native'`, `'average'`, or a kept channel's name.
+            rate (SupportsFloat | SupportsIndex | None): The rate in Hz to resample every recording to, or the
+                recordings' own.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Frame` `frame` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_masks(self, /, epochs: Epochs, unit: str, *, cancel: Cancel | None = None) -> Task:
+        """Starts `masks` and returns its `Task` at once: the build runs on a Task thread.
+
+        Args:
+            epochs (Epochs): Epochs of this view's dataset.
+            unit (str): The unit event kind.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Masks` `masks` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_nan(self, /, stream: str, *, cancel: Cancel | None = None) -> Task:
+        """Starts `nan` and returns its `Task` at once: the scan runs on a Task thread.
+
+        Args:
+            stream (str): The stream's name.
+            cancel (Cancel | None): Stops the scan when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Nan` `nan` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_prepare(
+        self,
+        /,
+        anchor: str,
+        stream: str,
+        *,
+        unit: str,
+        window: tuple[SupportsIndex, SupportsIndex] | None = None,
+        policy: str = 'all',
+        containment: str = 'exclude',
+        protocol: str = 'loso',
+        seed: SupportsIndex = 0,
+        percent: SupportsIndex = 20,
+        reference: str = 'native',
+        rate: SupportsFloat | SupportsIndex | None = None,
+        fold: SupportsIndex | None = None,
+        folds: Any | None = None,
+        transform: str | None = None,
+        roles: Any | None = None,
+        per: str | None = None,
+        shrinkage: SupportsFloat | SupportsIndex = 0.0,
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `prepare` and returns its `Task` at once: every view is built on a Task thread.
+
+        It takes `prepare`'s arguments and its result is `prepare`'s, from the running loop.
+
+        Args:
+            anchor (str): The event kind each epoch is anchored on.
+            stream (str): The stream's name.
+            unit (str): The unit event kind of the masks and the split.
+            window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset, or the
+                anchor's own extent.
+            policy (str): Which of the anchors sharing a parent make epochs.
+            containment (str): Whether anchors with an extent outside their ancestors' are excluded or kept.
+            protocol (str): How the split holds subjects, stimuli or tasks out.
+            seed (SupportsIndex): The seed of every choice the protocol makes.
+            percent (SupportsIndex): The share of stimuli held out or used to calibrate.
+            reference (str): `'native'`, `'average'`, or a kept channel's name.
+            rate (SupportsFloat | SupportsIndex | None): The rate in Hz to resample every recording to, or the
+                recordings' own.
+            fold (SupportsIndex | None): The one fold to put the frame in.
+            folds (Any | None): The folds to prepare, or `'all'`.
+            transform (str | None): `zscore` or `euclidean`.
+            roles (Any | None): The roles whose epochs each fit sees.
+            per (str | None): Pool every subject, or fit each on its own.
+            shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, the covariance shrinkage.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Prepared` `prepare` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def start_splits(
+        self,
+        /,
+        protocol: str,
+        unit: str,
+        *,
+        seed: SupportsIndex = 0,
+        percent: SupportsIndex = 20,
+        cancel: Cancel | None = None,
+    ) -> Task:
+        """Starts `splits` and returns its `Task` at once: the build runs on a Task thread.
+
+        Args:
+            protocol (str): How subjects, stimuli or tasks are held out.
+            unit (str): The unit event kind a fold assigns roles to.
+            seed (SupportsIndex): The seed of every choice the protocol makes.
+            percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
+            cancel (Cancel | None): Stops the build when fired.
+
+        Returns:
+            Task: The Task, whose result is the `Splits` `splits` returns.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
         """
     def stream(self, /, kind: typing.Literal['neural', 'gaze', 'audio', 'auxiliary']) -> str:
         """The name of the one stream of a kind the selected recordings have.
@@ -837,6 +1363,19 @@ class View:
 
         Example:
             >>> view.text(batch.texts[0])
+            'The cat sat.'
+        """
+    def texts(self, /, content_ids: Any) -> list[str | None]:
+        """The words of several texts, by content id: one call for what `text` answers one id at a time.
+
+        Args:
+            content_ids (Any): The texts' content ids: a `uint64` array (a frame's or a batch's `texts`) or any ints.
+
+        Returns:
+            list[str | None]: One entry per id, in order: the text, or None where the dataset has none under that id.
+
+        Example:
+            >>> view.texts(batch.texts)[0]
             'The cat sat.'
         """
 

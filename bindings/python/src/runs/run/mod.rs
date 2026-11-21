@@ -3,29 +3,33 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use the::runs::control::Request;
-use the::runs::event::Event;
 use the::runs::export::Format;
 use the::store::{Key, Store};
 use the::train::Recipe;
 
 use super::events::{EventFilter, PyEvents};
 use super::job::Job;
+use super::log::{self, PyRunLog, scalar};
 use super::series::PySeries;
 use super::{refuse, state_name, to_py_runs};
-use crate::cancel::POLL;
-use crate::convert;
-use crate::store::to_py;
-use crate::train::{PyRecipe, Spec, launch, settings_of, short, to_py_train_error};
-use crate::verdict::{PyScorecard, to_py_verdict};
+use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::convert::{self, plain};
+use crate::task::{PyTask, start_thread};
+use crate::train::{PyRecipe, short};
+use crate::verdict::PyScorecard;
+use crate::view::Record;
 
 mod access;
+mod waiting;
 
-use access::{card, moving, recorded};
+pub(in crate::runs) use access::{card, moving};
+
+use access::recorded;
 
 /// What a handle knows of its run before the store does: its name and recipe.
 #[derive(Clone)]
@@ -140,38 +144,7 @@ impl PyRun {
   ///     RunsError: The run is finished, or holds no state to start again from.
   ///     TrainError: The state's spec does not read.
   fn resume(&self, py: Python<'_>) -> PyResult<()> {
-    let (store, key) = (self.store.clone(), self.key);
-    let reading = store.clone();
-    let observed = py
-      .detach(move || the::runs::live::observe(&reading, &key))
-      .map_err(to_py_runs)?;
-
-    if observed.is_some_and(|observed| observed.live) {
-      return self.send(py, Request::Resume, 30.0);
-    }
-
-    if store.contains(&key) {
-      return Err(refuse(format!(
-        "run {key} is finished: its record is in the store, so there is nothing to resume"
-      )));
-    }
-
-    let reading = store.clone();
-    let spec = py
-      .detach(move || the::train::stopped_spec(&reading, &key).map_err(to_py_train_error))?
-      .ok_or_else(|| {
-        refuse(format!(
-          "run {key} has no state in this store to resume from: start it with the call that started it, which finds \
-           its segments by their keys"
-        ))
-      })?;
-
-    let settings = settings_of(&store)?;
-    let job = launch(store, Spec::Ready(spec), Vec::new(), "auto".to_owned(), true, settings)?;
-
-    *self.job.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(job);
-
-    Ok(())
+    self.resumed(py)
   }
 
   /// Asks the trainer to finish its update, publish a state and a segment, and leave.
@@ -232,24 +205,22 @@ impl PyRun {
       .transpose()
       .map_err(|_| PyValueError::new_err("timeout must be >= 0"))?;
 
-    if self.job().is_some() {
-      self.finish(py, limit)?;
+    self.wait_for(py, limit)
+  }
 
-      return self.state(py);
-    }
-
-    let started = Instant::now();
-
-    loop {
-      let state = self.current(py)?;
-
-      if !moving(state) || limit.is_some_and(|limit| started.elapsed() >= limit) {
-        return Ok(state_name(state));
-      }
-
-      py.detach(|| std::thread::sleep(POLL));
-      py.check_signals()?;
-    }
+  /// Awaits the run as `wait()` waits for it: `await run` gives the state `wait()` returns, holding no thread.
+  ///
+  /// Cancelling the awaiting task (`asyncio.wait_for` on a timeout, say) stops only the wait, never the training: to
+  /// stop the run, call `stop()`. Every awaited run trained in another process is watched by one thread.
+  ///
+  /// Returns:
+  ///     The iterator of a future resolved with the state's name, as `wait()` returns it.
+  ///
+  /// Raises:
+  ///     TrainError: The run this process trains failed.
+  ///     RuntimeError: No event loop is running in this thread.
+  fn __await__<'py>(&self, py: Python<'py>) -> PyResult<waiting::Awaited<'py>> {
+    self.awaited(py).map(waiting::Awaited)
   }
 
   /// The run's events in sequence order, each saying where it was read and whether its work was done again.
@@ -309,9 +280,96 @@ impl PyRun {
   ///     >>> run.series('loss/total').values.flags.writeable
   ///     False
   fn series(&self, py: Python<'_>, name: &str) -> PyResult<PySeries> {
-    let name = the::runs::event::ScalarName::new(name).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let name = scalar(name)?;
 
     Ok(PySeries::of(&self.reader(py)?, &name))
+  }
+
+  /// Several training scalars over the run, from one read of its log.
+  ///
+  /// Args:
+  ///     names: The scalars' names.
+  ///
+  /// Returns:
+  ///     Each name's series, as `series` gives it, by name.
+  ///
+  /// Raises:
+  ///     ValueError: A name is not a scalar a run writes.
+  #[pyo3(signature = (names: "typing.Sequence[str]"))]
+  fn series_many(&self, py: Python<'_>, names: Vec<String>) -> PyResult<BTreeMap<String, PySeries>> {
+    let reader = self.reader(py)?;
+
+    py.detach(move || log::series_many(&reader, &names))
+  }
+
+  /// Reads the run's log once and holds it: every read of the `RunLog` after costs no store read.
+  ///
+  /// `Run`'s own methods each read the store afresh; read once with this when several reads of one moment will do.
+  ///
+  /// Args:
+  ///     cancel: Stops the read when fired; Ctrl-C fires only the call's own child of it.
+  ///
+  /// Returns:
+  ///     The log.
+  ///
+  /// Raises:
+  ///     RunsError: The run's log does not read.
+  ///     StoreError: The store failed.
+  ///     KeyboardInterrupt: The read was interrupted.
+  ///
+  /// Example:
+  ///     >>> run.read().key == run.key
+  ///     True
+  #[pyo3(signature = (*, cancel = None))]
+  fn read(&self, py: Python<'_>, cancel: Option<&Bound<'_, PyCancel>>) -> PyResult<PyRunLog> {
+    let cancel = job_cancel(cancel.map(Bound::get));
+    let (body, watch) = (self.reading(), cancel.clone());
+
+    let reader = run_cancellable(py, "read-run", &cancel, std::convert::identity, move || body(&watch))?;
+
+    Ok(PyRunLog::new(reader))
+  }
+
+  /// Starts `read` and returns its `Task` at once: the log is read on a Task thread.
+  ///
+  /// It takes `read`'s arguments and its result is `read`'s, from the running loop.
+  ///
+  /// Args:
+  ///     cancel: Stops the read when fired.
+  ///
+  /// Returns:
+  ///     The Task, whose result is the `RunLog`.
+  ///
+  /// Raises:
+  ///     RuntimeError: No event loop is running in this thread.
+  #[pyo3(signature = (*, cancel = None))]
+  fn start_read(&self, py: Python<'_>, cancel: Option<&Bound<'_, PyCancel>>) -> PyResult<PyTask> {
+    let body = self.reading();
+
+    start_thread(py, "read-run", job_cancel(cancel.map(Bound::get)), move |cancel| {
+      let reader = body(cancel)?;
+
+      Ok(Box::new(move |py| Ok(Py::new(py, PyRunLog::new(reader))?.into_any())))
+    })
+  }
+
+  /// The run's listing record now: one read of the listing, with the keys `runs.ls` gives each run.
+  ///
+  /// Returns:
+  ///     The record, or None when the store knows nothing of the run.
+  ///
+  /// Raises:
+  ///     RunsError: A file does not read.
+  ///     StoreError: The store failed.
+  ///
+  /// Example:
+  ///     >>> run.status()['state']
+  ///     'finished'
+  fn status<'py>(&self, py: Python<'py>) -> PyResult<Option<Record<'py>>> {
+    self
+      .summary(py)?
+      .map(|summary| plain(py, &summary).map(Record))
+      .transpose()
   }
 
   /// The run's validation scorecards, each with the unit it was scored at.
@@ -328,22 +386,7 @@ impl PyRun {
   ///     RunsError: The run is unknown, or a card does not read.
   #[pyo3(signature = (*, label = None))]
   fn scorecards(&self, py: Python<'_>, label: Option<&str>) -> PyResult<Vec<(u64, PyScorecard)>> {
-    let reader = self.reader(py)?;
-    let mut found = Vec::new();
-
-    for line in reader.lines().iter().filter(|line| !line.lost) {
-      if let Event::Score {
-        label: scored,
-        card: text,
-        ..
-      } = &line.line.event
-        && label.is_none_or(|label| label == scored)
-      {
-        found.push((line.line.u, card(text.get())?));
-      }
-    }
-
-    Ok(found)
+    log::scorecards(&self.reader(py)?, label)
   }
 
   /// The held-out report: one `verdict.Scorecard` per gallery, by label, each printing with its basis.
@@ -360,27 +403,7 @@ impl PyRun {
   ///     >>> 'basis' in str(next(iter(run.report().values())))
   ///     True
   fn report(&self, py: Python<'_>) -> PyResult<BTreeMap<String, PyScorecard>> {
-    let Some(report) = self.summary(py)?.and_then(|summary| summary.report) else {
-      return Err(refuse(format!(
-        "run {} has no held-out report yet: `train.run(..., evaluate=True)` scores it once it is finished",
-        self.key
-      )));
-    };
-
-    let store = self.store.clone();
-    let artifact = py
-      .detach(move || store.get(&report))
-      .map_err(to_py)?
-      .ok_or_else(|| refuse(format!("the report {report} is not in the store")))?;
-    let read = the::verdict::artifacts::report::read_report(&artifact).map_err(to_py_verdict)?;
-
-    Ok(
-      read
-        .cards
-        .into_iter()
-        .map(|(label, (_, card))| (label, PyScorecard { inner: Arc::new(card) }))
-        .collect(),
-    )
+    self.held_out(py)
   }
 
   /// Writes the run's events for other tools: long-form CSV, a TensorBoard event file, or JSON.

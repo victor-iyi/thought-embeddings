@@ -6,16 +6,145 @@
 import typing
 from typing import Final, final
 
-import numpy.typing
-from numpy import float32, uint64
+from numpy import float32, uint16, uint64
 from numpy.typing import NDArray
 
-from .store import Store
+from thought_embeddings.text import Vectors
 
-__all__ = ['LEVELS', 'TextError', 'TextTargets', 'encode', 'pieces', 'targets', 'tokenize']
+from . import Cancel, Task
+from .store import Store
+from .view import View
+
+__all__ = [
+    'LEVELS',
+    'Encoder',
+    'PieceTable',
+    'TextError',
+    'TextTargets',
+    'Tokenizer',
+    'encode',
+    'open_encoder',
+    'open_tokenizer',
+    'piece_table',
+    'pieces',
+    'start_encode',
+    'start_open_encoder',
+    'start_open_tokenizer',
+    'start_piece_table',
+    'start_targets',
+    'start_tokenize',
+    'targets',
+    'tokenize',
+]
 
 LEVELS: Final[list[str]]
 """Which text of a unit is embedded: `sentence` or `label`."""
+
+@final
+class Encoder:
+    """A registry model opened once as a text encoder on a device: every `encode` on it reuses the loaded model.
+
+    Opened by `text.open_encoder`. The handle holds the model (on a GPU, its device memory) until it is dropped; it is
+    never shared through a cache, and a store that later loses the model's files does not affect it.
+
+    Example:
+        >>> encoder = text.open_encoder(store, 'tiny-bert')
+        >>> encoder.encode(['a cat', 'a dog']).shape
+        (2, 64)
+    """
+    def __repr__(self, /) -> str:
+        """The encoder as Python would spell it: the model, the device and the width.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def device(self, /) -> str:
+        """The device the model runs on, as `open_encoder` was given it."""
+    @property
+    def dim(self, /) -> int:
+        """The vectors' width."""
+    def encode(self, /, texts: typing.Sequence[str], *, cancel: Cancel | None = None) -> Vectors:
+        """Embeds texts with the held model: one unit-length `float32` vector per text, as `text.encode` gives them.
+
+        Args:
+            texts (Sequence[str]): The texts to embed.
+            cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            Vectors: The vectors, `(len(texts), dim)`, read-only.
+
+        Raises:
+            TextError: A text does not encode.
+            StoreError: The work was stopped.
+            KeyboardInterrupt: The work was interrupted.
+        """
+    @property
+    def model(self, /) -> str:
+        """The registry model's name."""
+    def start_encode(self, /, texts: typing.Sequence[str], *, cancel: Cancel | None = None) -> Task:
+        """Starts `encode` and returns its `Task` at once: the texts are embedded on a Task thread.
+
+        It takes `encode`'s arguments and its result is `encode`'s, from the running loop.
+
+        Args:
+            texts (Sequence[str]): The texts to embed.
+            cancel (Cancel | None): Stops the work when fired.
+
+        Returns:
+            Task: The Task, whose result is the vectors.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+
+@final
+class PieceTable:
+    """The piece counts of one dataset's texts under one tokeniser, as three read-only arrays.
+
+    Text `i` has id `ids[i]`, and its words' counts are `counts[offsets[i]:offsets[i + 1]]`. `ids` is a view of the
+    stored file, without a copy; `text.PieceCounts` reads the table as a mapping.
+
+    Example:
+        >>> table = text.piece_table(store, 'demo', tokenizer='tiny-bert')
+        >>> len(table.offsets) == len(table.ids) + 1
+        True
+    """
+    def __len__(self, /) -> int:
+        """The number of texts."""
+    def __repr__(self, /) -> str:
+        """The table as Python would spell a constructor call: the key, the texts and the words.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def counts(self, /) -> NDArray[uint16]:
+        """The non-zero piece count of each word of each text, the texts laid end to end in the order of `ids`.
+
+        Returns:
+            NDArray[uint16]: The counts, `uint16`, read-only.
+        """
+    @property
+    def ids(self, /) -> NDArray[uint64]:
+        """The content id of each text, rising.
+
+        Returns:
+            NDArray[uint64]: The ids, `uint64`, read-only, over the stored file.
+        """
+    @property
+    def key(self, /) -> str:
+        """The `text.pieces` artifact's key, as 64 hex characters."""
+    @property
+    def offsets(self, /) -> NDArray[uint64]:
+        """Where each text's counts start in `counts`, with one past the last at the end.
+
+        Returns:
+            NDArray[uint64]: The offsets, `uint64`, `len(ids) + 1` of them, read-only.
+        """
+    @property
+    def outcome(self, /) -> str:
+        """Whether the counts were `created` now or found (`hit`, or `fetched` from the remote tier)."""
 
 @final
 class TextError(Exception):
@@ -104,25 +233,81 @@ class TextTargets:
     def vectors_key(self, /) -> str:
         """The group hash of the vectors, as 64 hex characters: what a run's bill records."""
 
+@final
+class Tokenizer:
+    """A registry model's tokeniser opened once: every `tokenize` on it reuses it.
+
+    Opened by `text.open_tokenizer`. The handle holds the tokeniser until it is dropped; it is never shared through a
+    cache, and a store that later loses the file does not affect it.
+
+    Example:
+        >>> tokenizer = text.open_tokenizer(store, 'tiny-bert')
+        >>> tokenizer.tokenize(['a cat'])[0][0]
+        2
+    """
+    def __repr__(self, /) -> str:
+        """The tokeniser as Python would spell it: the model's name.
+
+        Returns:
+            str: The text.
+        """
+    @property
+    def name(self, /) -> str:
+        """The registry model's name."""
+    def start_tokenize(self, /, texts: typing.Sequence[str], *, cancel: Cancel | None = None) -> Task:
+        """Starts `tokenize` and returns its `Task` at once: the texts are tokenised on a Task thread.
+
+        It takes `tokenize`'s arguments and its result is `tokenize`'s, from the running loop.
+
+        Args:
+            texts (Sequence[str]): The texts to tokenise.
+            cancel (Cancel | None): Stops the work when fired.
+
+        Returns:
+            Task: The Task, whose result is the lists of ids.
+
+        Raises:
+            RuntimeError: No event loop is running in this thread.
+        """
+    def tokenize(self, /, texts: typing.Sequence[str], *, cancel: Cancel | None = None) -> list[list[int]]:
+        """The token ids of texts under the held tokeniser, as `text.tokenize` gives them.
+
+        Args:
+            texts (Sequence[str]): The texts to tokenise.
+            cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
+
+        Returns:
+            list[list[int]]: One list of ids per text, with the special tokens and the truncation the model's entry
+            sets.
+
+        Raises:
+            TextError: A text does not encode.
+            StoreError: The work was stopped.
+            KeyboardInterrupt: The work was interrupted.
+        """
+
 def encode(
-    store: Store, texts: typing.Sequence[str], *, model: str, device: str = 'flex'
-) -> numpy.typing.NDArray[numpy.float32]:
+    store: Store, texts: typing.Sequence[str], *, model: str, device: str = 'flex', cancel: Cancel | None = None
+) -> Vectors:
     """Embeds texts with a registry model: one unit-length `float32` vector per text.
 
-    Texts are prefixed as the registry entry says, tokenised, truncated, batched by length, pooled and normalised.
+    Texts are prefixed as the registry entry says, tokenised, truncated, batched by length, pooled and normalised. The
+    model is opened for this call alone; `open_encoder` opens it once for many calls.
 
     Args:
         store (Store): The store holding the model's files.
         texts (Sequence[str]): The texts to embed.
         model (str): A registry model that embeds text, by name.
         device (str): The device to run on, as `compute.resolve` takes it.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        numpy.NDArray[numpy.float32]: The vectors, `(len(texts), dim)`, read-only.
+        Vectors: The vectors, `(len(texts), dim)`, read-only.
 
     Raises:
         TextError: The model's files are not in the store, or a text does not encode.
         ComputeError: The device name does not parse or the device is not available.
+        StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
 
     Example:
@@ -130,19 +315,112 @@ def encode(
         (2, 64)
     """
 
+def open_encoder(store: Store, model: str, *, device: str = 'flex', cancel: Cancel | None = None) -> Encoder:
+    """Opens a registry model once as a text encoder on a device, for many `encode` calls.
+
+    The model is found in the registry (from the working directory), its files read from the store and loaded on the
+    device, once. The `Encoder` holds the model, on a GPU its device memory, until it is dropped; every `encode` on it
+    gives exactly what `text.encode` gives.
+
+    Args:
+        store (Store): The store holding the model's files.
+        model (str): A registry model that embeds text, by name.
+        device (str): The device to run on, as `compute.resolve` takes it.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        Encoder: The encoder.
+
+    Raises:
+        TextError: The model's files are not in the store, or the model embeds nothing.
+        ModelError: The model is not in the registry.
+        ComputeError: The device name does not parse or the device is not available.
+        StoreError: The work was stopped.
+        KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> _native.text.open_encoder(store, 'tiny-bert').dim
+        64
+    """
+
+def open_tokenizer(store: Store, tokenizer: str, *, cancel: Cancel | None = None) -> Tokenizer:
+    """Opens a registry model's tokeniser once, for many `tokenize` calls.
+
+    The `Tokenizer` holds it until it is dropped; every `tokenize` on it gives exactly what `text.tokenize` gives.
+
+    Args:
+        store (Store): The store holding the tokeniser's file.
+        tokenizer (str): A registry model whose tokeniser to use, by name.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        Tokenizer: The tokeniser.
+
+    Raises:
+        TextError: The tokeniser's file is not in the store.
+        ModelError: The model is not in the registry.
+        StoreError: The work was stopped.
+        KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> _native.text.open_tokenizer(store, 'tiny-bert').name
+        'tiny-bert'
+    """
+
+def piece_table(
+    store: Store,
+    dataset: str | View,
+    *,
+    tokenizer: str,
+    level: typing.Literal['sentence', 'label'] = 'sentence',
+    cancel: Cancel | None = None,
+) -> PieceTable:
+    """The piece counts of a dataset's texts under a tokeniser, as three read-only arrays.
+
+    The counts `pieces` gives, built once and found in the store after: `ids` over the stored file, `offsets` and
+    `counts` made in one pass over the stored table.
+
+    Args:
+        store (Store): The store holding the dataset.
+        dataset (str | View): The dataset id, or a `View` of it, used as it is (a view of another store is not checked
+            against `store`, which the counts go to).
+        tokenizer (str): A registry model whose tokeniser to use, by name.
+        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
+
+    Returns:
+        PieceTable: The table: its `key`, `outcome`, `ids`, `offsets` and `counts`.
+
+    Raises:
+        TextError: The tokeniser's file is not in the store, a text does not encode, or the stored table is malformed.
+        ModelError: The model is not in the registry.
+        StoreError: The work was stopped.
+        KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> _native.text.piece_table(store, 'demo', tokenizer='tiny-bert').counts.dtype
+        dtype('uint16')
+    """
+
 def pieces(
-    store: Store, dataset: str, *, tokenizer: str, level: typing.Literal['sentence', 'label'] = 'sentence'
+    store: Store,
+    dataset: str | View,
+    *,
+    tokenizer: str,
+    level: typing.Literal['sentence', 'label'] = 'sentence',
+    cancel: Cancel | None = None,
 ) -> dict[str, object]:
     """The piece counts of a dataset's texts under a tokeniser: how many word pieces each word of each text becomes.
 
     Built once and found in the store after. Any registry model with a `tokenizer.json` serves, a text encoder, a
-    static table or a tokeniser alone.
+    static table or a tokeniser alone. `piece_table` gives the same counts as arrays.
 
     Args:
         store (Store): The store holding the dataset.
-        dataset (str): The dataset id.
+        dataset (str | View): The dataset id, or a `View` of it, used as it is.
         tokenizer (str): A registry model whose tokeniser to use, by name.
         level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         dict[str, object]: A record: the artifact's `key`, whether it was `created` or a `hit`, and `counts`, each
@@ -151,6 +429,7 @@ def pieces(
     Raises:
         TextError: The tokeniser's file is not in the store, or a text does not encode.
         ModelError: The model is not in the registry.
+        StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
 
     Example:
@@ -158,13 +437,144 @@ def pieces(
         'created'
     """
 
-def targets(
+def start_encode(
+    store: Store, texts: typing.Sequence[str], *, model: str, device: str = 'flex', cancel: Cancel | None = None
+) -> Task:
+    """Starts `encode` and returns its `Task` at once: the model is opened and the texts embedded on a Task thread.
+
+    It takes `encode`'s arguments and its result is `encode`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the model's files.
+        texts (Sequence[str]): The texts to embed.
+        model (str): A registry model that embeds text, by name.
+        device (str): The device to run on, as `compute.resolve` takes it.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the vectors.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_open_encoder(store: Store, model: str, *, device: str = 'flex', cancel: Cancel | None = None) -> Task:
+    """Starts `open_encoder` and returns its `Task` at once: the model is loaded on a Task thread.
+
+    It takes `open_encoder`'s arguments and its result is `open_encoder`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the model's files.
+        model (str): A registry model that embeds text, by name.
+        device (str): The device to run on, as `compute.resolve` takes it.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Encoder`.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_open_tokenizer(store: Store, tokenizer: str, *, cancel: Cancel | None = None) -> Task:
+    """Starts `open_tokenizer` and returns its `Task` at once: the tokeniser is read on a Task thread.
+
+    It takes `open_tokenizer`'s arguments and its result is `open_tokenizer`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the tokeniser's file.
+        tokenizer (str): A registry model whose tokeniser to use, by name.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the `Tokenizer`.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_piece_table(
     store: Store,
-    dataset: str,
+    dataset: str | View,
+    *,
+    tokenizer: str,
+    level: typing.Literal['sentence', 'label'] = 'sentence',
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `piece_table` and returns its `Task` at once: the counts are built, or found, on a Task thread.
+
+    It takes `piece_table`'s arguments and its result is `piece_table`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the dataset.
+        dataset (str | View): The dataset id, or a `View` of it, used as it is.
+        tokenizer (str): A registry model whose tokeniser to use, by name.
+        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the `PieceTable`.
+
+    Raises:
+        ValueError: The level is not one this call knows.
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_targets(
+    store: Store,
+    dataset: str | View,
     *,
     model: str,
     level: typing.Literal['sentence', 'label'] = 'sentence',
     tasks: typing.Sequence[str] | None = None,
+    cancel: Cancel | None = None,
+) -> Task:
+    """Starts `targets` and returns its `Task` at once: the targets are built, or found, on a Task thread.
+
+    It takes `targets`'s arguments and its result is `targets`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the dataset; the targets are written to it.
+        dataset (str | View): The dataset id, or a `View` of it, used as it is.
+        model (str): A registry model that embeds text, by name.
+        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        tasks (Sequence[str] | None): Narrow a dataset id's view to these tasks; all of them when None.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the `TextTargets`.
+
+    Raises:
+        ValueError: A `View` is given with `tasks`, or the level is not one this call knows.
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def start_tokenize(store: Store, texts: typing.Sequence[str], *, tokenizer: str, cancel: Cancel | None = None) -> Task:
+    """Starts `tokenize` and returns its `Task` at once: the tokeniser opened and the texts tokenised on a Task thread.
+
+    It takes `tokenize`'s arguments and its result is `tokenize`'s, from the running loop.
+
+    Args:
+        store (Store): The store holding the tokeniser's file.
+        texts (Sequence[str]): The texts to tokenise.
+        tokenizer (str): A registry model whose tokeniser to use, by name.
+        cancel (Cancel | None): Stops the work when fired.
+
+    Returns:
+        Task: The Task, whose result is the lists of ids.
+
+    Raises:
+        RuntimeError: No event loop is running in this thread.
+    """
+
+def targets(
+    store: Store,
+    dataset: str | View,
+    *,
+    model: str,
+    level: typing.Literal['sentence', 'label'] = 'sentence',
+    tasks: typing.Sequence[str] | None = None,
+    cancel: Cancel | None = None,
 ) -> TextTargets:
     """Builds, or finds, the text targets of a dataset under one registry model.
 
@@ -174,11 +584,13 @@ def targets(
 
     Args:
         store (Store): The store holding the dataset; the targets are written to it.
-        dataset (str): The dataset id.
+        dataset (str | View): The dataset id, or a `View` of it, used as it is (a view of another store is not checked
+            against `store`, which the targets go to).
         model (str): A registry model that embeds text, by name.
         level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
-        tasks (Sequence[str] | None): Narrow the view to these tasks; all of them when None. The targets cover the whole
-            dataset's texts either way, so every view of one dataset shares one set.
+        tasks (Sequence[str] | None): Narrow a dataset id's view to these tasks; all of them when None. The targets
+            cover the whole dataset's texts either way, so every view of one dataset shares one set.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         TextTargets: The targets: their `key`, `ids`, `vectors` and `card`.
@@ -188,6 +600,8 @@ def targets(
             model embeds nothing.
         ModelError: The model is not in the registry.
         ViewError: The dataset is not built or a task is not its own.
+        ValueError: A `View` is given with `tasks`.
+        StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted; finished artifacts are kept.
 
     Example:
@@ -195,13 +609,18 @@ def targets(
         64
     """
 
-def tokenize(store: Store, texts: typing.Sequence[str], *, tokenizer: str) -> list[list[int]]:
+def tokenize(
+    store: Store, texts: typing.Sequence[str], *, tokenizer: str, cancel: Cancel | None = None
+) -> list[list[int]]:
     """The token ids of texts under a registry model's tokeniser.
+
+    The tokeniser is opened for this call alone; `open_tokenizer` opens it once for many calls.
 
     Args:
         store (Store): The store holding the tokeniser's file.
         texts (Sequence[str]): The texts to tokenise.
         tokenizer (str): A registry model whose tokeniser to use, by name.
+        cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
         list[list[int]]: One list of ids per text, with the special tokens and the truncation the model's entry sets.
@@ -209,6 +628,7 @@ def tokenize(store: Store, texts: typing.Sequence[str], *, tokenizer: str) -> li
     Raises:
         TextError: The tokeniser's file is not in the store, or a text does not encode.
         ModelError: The model is not in the registry.
+        StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
 
     Example:

@@ -8,11 +8,12 @@ use the::store::{Cancel, Key, Outcome, Store};
 use the::text::TextError as Error;
 use the::verdict::artifacts::text::{TEXT_IDS, TEXT_VECTORS, TextLevel};
 
-use super::{open_view, texts_of, to_py_text};
+use super::{DatasetArg, to_py_text, view_of};
 use crate::cancel::run_cancellable;
 use crate::compute::process_settings;
 use crate::convert::plain;
 use crate::store::to_py;
+use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, Record, array};
 
 /// The name an outcome has in Python.
@@ -134,59 +135,78 @@ impl PyTextTargets {
   }
 }
 
+/// The body of `targets` and `start_targets`: the view found, the texts read, the targets built or found and mapped.
+pub(super) fn targeting(
+  store: Store,
+  dataset: DatasetArg,
+  model: String,
+  level: TextLevel,
+  tasks: Option<Vec<String>>,
+) -> impl FnOnce(&Cancel) -> PyResult<Held> + Send + 'static {
+  move |cancel: &Cancel| {
+    let view = view_of(&store, &dataset, tasks.as_deref())?;
+    let texts = the::text::Texts::of_view(&view, level);
+
+    let registry = Registry::find().map_err(super::to_py_model)?;
+    let entry = registry.get(&model).map_err(super::to_py_model)?;
+    let settings = process_settings(Some(&store)).map_err(crate::compute::to_py_compute)?;
+    let compute = the::compute::Compute::resolve(Some("flex"), &settings).map_err(crate::compute::to_py_compute)?;
+
+    let stored = the::text::targets(&store, entry, &texts, level, &compute, cancel).map_err(to_py_text)?;
+    let mapped = |relative: &str| -> Result<_, Error> {
+      let path = stored.artifact.path(relative)?;
+
+      Ok(the::store::Npy::open(path)?)
+    };
+
+    Ok(Held {
+      key: stored.key(),
+      vectors_key: stored.vectors(),
+      outcome: outcome_name(stored.outcome),
+      dim: stored.dim,
+      card: stored.card().map_err(to_py_text)?,
+      ids: mapped(TEXT_IDS).map_err(to_py_text)?,
+      vectors: mapped(TEXT_VECTORS).map_err(to_py_text)?,
+    })
+  }
+}
+
 /// Builds (or finds) the targets, on a worker thread.
 ///
 /// # Errors
 ///
 /// The errors `targets` lists.
-pub(super) fn build(
-  py: Python<'_>,
-  store: &Store,
-  dataset: &str,
-  model: &str,
-  level: TextLevel,
-  tasks: Option<Vec<String>>,
-) -> PyResult<PyTextTargets> {
-  let (store, dataset, model) = (store.clone(), dataset.to_owned(), model.to_owned());
-  let cancel = Cancel::new();
+pub(super) fn build<F>(py: Python<'_>, body: F, cancel: &Cancel) -> PyResult<PyTextTargets>
+where
+  F: FnOnce(&Cancel) -> PyResult<Held> + Send + 'static,
+{
   let watch = cancel.clone();
 
   crate::anchor_workspace();
 
-  let held = run_cancellable(
-    py,
-    "targets",
-    &cancel,
-    std::convert::identity,
-    move || -> PyResult<Held> {
-      let view = open_view(&store, &dataset, tasks.as_deref())?;
-      let texts = the::text::Texts::of_view(&view, level);
-
-      let registry = Registry::find().map_err(super::to_py_model)?;
-      let entry = registry.get(&model).map_err(super::to_py_model)?;
-      let settings = process_settings(Some(&store)).map_err(crate::compute::to_py_compute)?;
-      let compute = the::compute::Compute::resolve(Some("flex"), &settings).map_err(crate::compute::to_py_compute)?;
-
-      let stored = the::text::targets(&store, entry, &texts, level, &compute, &watch).map_err(to_py_text)?;
-      let mapped = |relative: &str| -> Result<_, Error> {
-        let path = stored.artifact.path(relative)?;
-
-        Ok(the::store::Npy::open(path)?)
-      };
-
-      Ok(Held {
-        key: stored.key(),
-        vectors_key: stored.vectors(),
-        outcome: outcome_name(stored.outcome),
-        dim: stored.dim,
-        card: stored.card().map_err(to_py_text)?,
-        ids: mapped(TEXT_IDS).map_err(to_py_text)?,
-        vectors: mapped(TEXT_VECTORS).map_err(to_py_text)?,
-      })
-    },
-  )?;
+  let held = run_cancellable(py, "targets", cancel, std::convert::identity, move || body(&watch))?;
 
   Ok(PyTextTargets { inner: Arc::new(held) })
+}
+
+/// Builds (or finds) the targets on a Task thread.
+///
+/// # Errors
+///
+/// `RuntimeError` outside a running loop.
+pub(super) fn start_build<F>(py: Python<'_>, body: F, cancel: Cancel) -> PyResult<PyTask>
+where
+  F: FnOnce(&Cancel) -> PyResult<Held> + Send + 'static,
+{
+  crate::anchor_workspace();
+
+  start_thread(py, "targets", cancel, move |cancel| {
+    let held = body(cancel)?;
+
+    Ok(Box::new(move |py| {
+      Ok(Py::new(py, PyTextTargets { inner: Arc::new(held) })?.into_any())
+    }))
+  })
 }
 
 /// Builds (or finds) the piece counts, on a worker thread, as a record.
@@ -197,18 +217,19 @@ pub(super) fn build(
 pub(super) fn pieces(
   py: Python<'_>,
   store: &Store,
-  dataset: &str,
+  dataset: DatasetArg,
   tokenizer: &str,
   level: TextLevel,
+  cancel: &Cancel,
 ) -> PyResult<Py<PyAny>> {
-  let (store, dataset, tokenizer) = (store.clone(), dataset.to_owned(), tokenizer.to_owned());
-  let cancel = Cancel::new();
+  let (store, tokenizer) = (store.clone(), tokenizer.to_owned());
   let watch = cancel.clone();
 
   crate::anchor_workspace();
 
-  let record = run_cancellable(py, "pieces", &cancel, std::convert::identity, move || -> PyResult<_> {
-    let texts = texts_of(&store, &dataset, level)?;
+  let record = run_cancellable(py, "pieces", cancel, std::convert::identity, move || -> PyResult<_> {
+    let view = view_of(&store, &dataset, None)?;
+    let texts = the::text::Texts::of_view(&view, level);
 
     let registry = Registry::find().map_err(super::to_py_model)?;
     let entry = registry.get(&tokenizer).map_err(super::to_py_model)?;
