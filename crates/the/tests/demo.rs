@@ -34,9 +34,9 @@ fn compute() -> Result<Compute, Box<dyn Error>> {
   static COMPUTE: OnceLock<Result<Compute, String>> = OnceLock::new();
 
   let resolved = COMPUTE.get_or_init(|| {
-    let workspace = the::store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR")))
-      .ok_or_else(|| "the facade is not inside a workspace".to_owned())?;
-    let tuning = workspace.join(the::store::RES_DIR).join("tmp").join("the-demo-compute");
+    let tuning = the::store::scratch_root()
+      .map_err(|error| error.to_string())?
+      .join("the-demo-compute");
 
     Compute::resolve(Some("flex"), &Settings::in_dir(&tuning)).map_err(|error| error.to_string())
   });

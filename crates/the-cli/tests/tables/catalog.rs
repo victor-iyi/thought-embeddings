@@ -27,7 +27,7 @@ const EVIDENCE_TEXT: [&str; 8] = [
 const EVIDENCE_KINDS: [&str; 2] = ["retrieval", "probe"];
 
 /// Boolean labels every evidence record carries.
-const EVIDENCE_FLAGS: [&str; 3] = ["stale", "test_selected", "verified"];
+const EVIDENCE_FLAGS: [&str; 2] = ["test_selected", "verified"];
 
 /// Whether a capability list (by name) meets one requirement, parsed by the IR's own rule (`a|b` is met by either).
 fn satisfies(capabilities: &HashSet<&str>, requirement: &str) -> Result<bool, Box<dyn std::error::Error>> {
@@ -100,8 +100,8 @@ fn every_number_carries_a_source_and_its_basis() -> TestResult {
     assert!(text(source, "path").is_some(), "source {key} has a path");
 
     assert!(
-      text(source, "drive_id").is_some() || text(source, "repository").is_some(),
-      "source {key} names a Drive file or a repository"
+      text(source, "run").is_some() || text(source, "repository").is_some(),
+      "source {key} names a run or a repository"
     );
   }
 
@@ -210,8 +210,7 @@ fn hit_rates_and_chance_agree_with_their_counts() -> TestResult {
         );
       }
 
-      // On a full gallery, Top-1 chance is positives over gallery size; a gallery given without its positives is
-      // the effective one Python prints (1/chance, in sentence-equivalents).
+      // On a full gallery, Top-1 chance is positives over gallery size; a record that names no positives has one.
       let full = text(record, "gallery").is_some_and(|gallery| gallery.starts_with("full"));
 
       if let (true, true, Some(chance), Some(size)) = (

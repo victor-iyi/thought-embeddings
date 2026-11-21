@@ -17,12 +17,13 @@ bench = false
 
 [features]
 default = ["fixtures"]
-# The `formats` and `data` suites, which read MAT files they write themselves with `the-adapter`'s test writers, and
-# the `feed`, `train` and `runs` suites, which use `the-train`'s test helpers. Cargo builds one copy of a crate for a
+# The `formats` and `data` suites, which read MAT files they write themselves with `the-adapter`'s test writers, the
+# `feed`, `train` and `runs` suites, which use `the-train`'s test helpers, and the `net`, `dash` and `journey` suites,
+# which count tier calls and requests with the facade's `probes`. Cargo builds one copy of a crate for a
 # whole graph, so this feature puts those helpers into every crate built with it. The bench targets want that. The
 # `the` binary links this crate without the feature, so the build that is shipped holds no test code; `the bench`
 # then runs the other suites.
-fixtures = ["dep:the-adapter", "dep:the-train"]
+fixtures = ["dep:the-adapter", "dep:the-train", "the/testing", "the/probes"]
 # The GPU backends, forwarded to the facade; none is on by default.
 metal = ["the/metal"]
 cuda = ["the/cuda"]
@@ -55,6 +56,10 @@ nix = { workspace = true, features = ["resource"] }
 # `main` to this crate's own engine instead of libtest.
 [[bench]]
 name = "store"
+harness = false
+
+[[bench]]
+name = "io"
 harness = false
 
 [[bench]]
@@ -117,6 +122,21 @@ required-features = ["fixtures"]
 [[bench]]
 name = "text"
 harness = false
+
+[[bench]]
+name = "net"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "dash"
+harness = false
+required-features = ["fixtures"]
+
+[[bench]]
+name = "journey"
+harness = false
+required-features = ["fixtures"]
 
 # Exact allocation counts need a process with one thread and the counting allocator installed, so this test has its
 # own `main` instead of libtest's threads.

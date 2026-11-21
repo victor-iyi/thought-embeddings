@@ -259,7 +259,7 @@ impl Prepared {
   pub(crate) fn encoder(&self) -> Result<&Encoder, BenchError> {
     match &self.model {
       Model::Encoder(encoder) => Ok(encoder),
-      Model::Legacy(_) => Err(BenchError::Check("the step's model is the thought encoder".to_owned())),
+      Model::Windowed(_) => Err(BenchError::Check("the step's model is the thought encoder".to_owned())),
     }
   }
 

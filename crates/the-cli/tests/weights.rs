@@ -1,8 +1,12 @@
 //! The `the weights` tree and `the embed`, in a demo workspace with one finished run, each with `--json` and a failure
 //! path: the containers, a file's header, every export format with the same digest, an import that gives that digest
-//! back, and embeddings that are the ones the library stores.
+//! back, and embeddings that are the ones the library stores. The `windowed` module does the same round trip for a
+//! windowed run on readers of fixated words, checked by `the weights import --check`.
 
 mod common;
+
+#[path = "weights/windowed.rs"]
+mod windowed;
 
 use std::path::Path;
 
@@ -463,15 +467,16 @@ fn an_import_that_does_not_fit_the_recipe_the_file_or_the_flags_is_refused() -> 
     refused_in(&made, &[&base[..], extra].concat(), 1)
   };
 
-  let stderr = import(&["--from", "zte", "--model", "encoder"])?;
+  // A safetensors file is not the container `--from torch` names.
+  let stderr = import(&["--from", "torch", "--model", "encoder"])?;
   assert!(
-    stderr.contains("not the Torch file"),
-    "a checkpoint of the Python system is a pickle: {stderr}"
+    stderr.contains("is Safetensors, not the Torch file `--from` names"),
+    "{stderr}"
   );
 
-  let stderr = import(&["--from", "safetensors", "--model", "legacy"])?;
+  let stderr = import(&["--from", "safetensors", "--model", "windowed"])?;
   assert!(
-    stderr.contains("builds the encoder model, not the legacy one"),
+    stderr.contains("the recipe builds the encoder model, not the windowed one"),
     "{stderr}"
   );
 
@@ -518,7 +523,10 @@ fn an_import_that_does_not_fit_the_recipe_the_file_or_the_flags_is_refused() -> 
     &["weights", "import", arg(&file)?, "--from", "onnx", "--model", "encoder"],
     2,
   )?;
-  assert!(stderr.contains("zte") && stderr.contains("torch"), "{stderr}");
+  assert!(
+    stderr.contains("torch") && stderr.contains("safetensors"),
+    "the two containers `--from` takes: {stderr}"
+  );
 
   Ok(())
 }
@@ -691,10 +699,8 @@ fn an_imported_model_embeds_the_fold_to_the_rows_a_run_wrote_and_a_changed_vecto
   assert_eq!(check["missing_in_model"], 0);
   assert_eq!(check["within_tolerance"], true);
   assert_eq!(check["differing"], serde_json::json!([]));
-  assert!(
-    check["largest"].as_f64().is_some_and(|largest| largest <= 1e-4),
-    "{check}"
-  );
+  // Export, import and embed run on one device here, so the round trip reproduces every value exactly.
+  assert_eq!(check["largest"].as_f64(), Some(0.0), "{check}");
   assert_eq!(check["tolerance"], 1e-4);
 
   let said = text(&checked(&made, &weights, &reference, false)?.stdout);
@@ -773,7 +779,7 @@ fn a_check_names_a_reference_it_cannot_read_and_needs_the_fold_it_was_made_on() 
       "--dataset",
       "demo",
       "--check",
-      "python.npz",
+      "missing.npz",
     ];
 
     refused_in(&made, &[&base[..], extra].concat(), code)
@@ -781,7 +787,7 @@ fn a_check_names_a_reference_it_cannot_read_and_needs_the_fold_it_was_made_on() 
 
   let stderr = check(&["--held-out", "S1"], 1)?;
   assert!(
-    stderr.contains("python.npz"),
+    stderr.contains("missing.npz"),
     "a reference that is not there is named: {stderr}"
   );
 

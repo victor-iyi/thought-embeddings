@@ -3,7 +3,7 @@
 //! The Rust API of thought-embeddings in one dependency. Every library crate of the workspace is re-exported under a
 //! short module name, so `the::store::Store` is `the_store::Store`.
 //!
-//! This crate adds five things of its own:
+//! This crate adds seven things of its own:
 //!
 //! - [`CRATES`] lists every crate once, with the phase that builds it and whether it is built. The `the` binary and
 //!   the Python package read the list from here, so a new crate is added in one place.
@@ -11,10 +11,13 @@
 //! - [`dotenv`] reads the workspace's `.env`.
 //! - [`open_store`] opens the store the `the` binary would, in one call.
 //! - [`host_info`] describes the host to the dashboard, so the binary and the Python package send the same record.
+//! - [`obtain`] fetches datasets and models in one call, from ids and names; [`obtain_plan`] resolves them alone.
+//! - [`close`] ends a host's work in one order: note the interrupt, flush the publisher, wait for the-io's jobs.
 //!
 //! | Module | Crate | What it holds |
 //! |---|---|---|
 //! | [`store`] | `the-store` | the content-addressed store: artifacts, recipes, pins, tiers, gc |
+//! | [`io`] | `the-io` | the one async runtime, for sockets and timers |
 //! | [`ir`] | `the-ir` | THE-IR, the dataset-agnostic intermediate representation |
 //! | [`adapter`] | `the-adapter` | the adapter contract, the shared format readers, parity digests, sample conversion |
 //! | [`ingest`] | `the-ingest` | the engine: fetch, build, verify, and the pinned indexes |
@@ -49,7 +52,9 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod close;
 pub mod dotenv;
+mod obtain;
 pub mod telemetry;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -59,11 +64,13 @@ use the_dash::HostInfo;
 use the_store::{Cancel, Store, StoreError};
 use the_train::error::TrainError;
 
+pub use close::{Closed, close};
+pub use obtain::{obtain, obtain_plan};
 pub use the_store::CrateStatus;
 pub use {
   the_adapter as adapter, the_compute as compute, the_dash as dash, the_data as data, the_formats as formats,
-  the_hub as hub, the_ingest as ingest, the_ir as ir, the_kernels as kernels, the_lens as lens, the_nn as nn,
-  the_runs as runs, the_store as store, the_telepath as telepath, the_text as text, the_train as train,
+  the_hub as hub, the_ingest as ingest, the_io as io, the_ir as ir, the_kernels as kernels, the_lens as lens,
+  the_nn as nn, the_runs as runs, the_store as store, the_telepath as telepath, the_text as text, the_train as train,
   the_verdict as verdict, the_view as view,
 };
 
@@ -80,8 +87,9 @@ pub use {
 /// assert!(phases.is_sorted(), "the crate of an earlier phase comes first");
 /// assert_eq!(the::CRATES[0].name, "the-store");
 /// ```
-pub const CRATES: [CrateStatus; 18] = [
+pub const CRATES: [CrateStatus; 19] = [
   the_store::STATUS,
+  the_io::STATUS,
   the_ir::STATUS,
   the_adapter::STATUS,
   the_ingest::STATUS,
@@ -174,93 +182,6 @@ pub fn host_info(version: impl Into<String>, settings: &Settings, cancel: &Cance
     numerics: Some(the_compute::NUMERICS_EPOCH.to_owned()),
   })
 }
-
-// The Rust blocks of these pages compile and run under `cargo test --doc`, so a page's code cannot drift from the API
-// unnoticed. Only doctest builds see them; they add nothing to the crate.
-/// The `docs/ingest/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/ingest/README.md")]
-mod ingest_page {}
-
-/// The `docs/store/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/store/README.md")]
-mod store_page {}
-
-/// The `docs/store/get-or-create.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/store/get-or-create.md")]
-mod store_get_or_create_page {}
-
-/// The `docs/datasets/zuco/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/datasets/zuco/README.md")]
-mod zuco_page {}
-
-/// The `docs/formats/mat-v5/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/formats/mat-v5/README.md")]
-mod mat_v5_page {}
-
-/// The `docs/formats/mat-v73-hdf5/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/formats/mat-v73-hdf5/README.md")]
-mod mat_v73_page {}
-
-/// The `docs/ir/api.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/ir/api.md")]
-mod ir_api_page {}
-
-/// The `docs/ir/reader.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/ir/reader.md")]
-mod ir_reader_page {}
-
-/// The `docs/datasets/adapter-contract.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/datasets/adapter-contract.md")]
-mod adapter_contract_page {}
-
-/// The `docs/datasets/adding-a-dataset.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/datasets/adding-a-dataset.md")]
-mod adding_a_dataset_page {}
-
-/// The `docs/ir/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/ir/README.md")]
-mod ir_page {}
-
-/// The `docs/views/README.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/views/README.md")]
-mod views_page {}
-
-/// The `docs/views/determinism.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/views/determinism.md")]
-mod views_determinism_page {}
-
-/// The `docs/views/epochs.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/views/epochs.md")]
-mod views_epochs_page {}
-
-/// The `docs/views/epoch-artifact.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/views/epoch-artifact.md")]
-mod views_epoch_artifact_page {}
-
-/// The `docs/views/masks.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/views/masks.md")]
-mod views_masks_page {}
-
-/// The `docs/views/splits.md` page's Rust blocks, as doctests.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/views/splits.md")]
-mod views_splits_page {}
 
 #[cfg(test)]
 mod tests {

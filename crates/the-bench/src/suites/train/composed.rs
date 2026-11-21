@@ -54,7 +54,7 @@ pub(super) fn finish(rig: &Rig, spec: &RunSpec, exec: &Exec) -> Result<FinishedR
 }
 
 /// The scalar the program logs the time of each of its validation scorings under.
-const EVALUATE_MS: &str = "time/evaluate_ms";
+pub(super) const EVALUATE_MS: &str = "time/evaluate_ms";
 
 /// Runs `spec` to its record under `exec`, and says when its program started: the unix seconds at which the attempt
 /// had joined its chain and built the program, before its first update.

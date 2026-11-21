@@ -9,7 +9,7 @@ use crate::output::{emit, human_bytes};
 
 /// What a fetch did, as `--json` prints it: on its own for `fetch`, under `"fetch"` for `build --fetch`.
 #[derive(Debug, Serialize)]
-pub(super) struct FetchReport<'a> {
+pub(crate) struct FetchReport<'a> {
   /// The source folder the files were placed under.
   root: &'a Path,
   /// Bytes of the files this run completed: a resumed file counts whole, the part it already had included.
@@ -38,7 +38,7 @@ struct FileReport<'a> {
 
 impl<'a> FetchReport<'a> {
   /// The report of `summary`, borrowing its paths.
-  pub(super) fn new(summary: &'a FetchSummary) -> Self {
+  pub(crate) fn new(summary: &'a FetchSummary) -> Self {
     Self {
       root: &summary.root,
       downloaded: summary.downloaded,
@@ -67,7 +67,7 @@ impl<'a> FetchReport<'a> {
 /// # Errors
 ///
 /// The JSON report's serialisation or write failure.
-pub(super) fn print_fetch(summary: &FetchSummary, json: bool) -> serde_json::Result<()> {
+pub(crate) fn print_fetch(summary: &FetchSummary, json: bool) -> serde_json::Result<()> {
   if json {
     return emit(&FetchReport::new(summary));
   }

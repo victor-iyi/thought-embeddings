@@ -117,3 +117,40 @@ fn an_interrupt_ends_any_command_with_130_whether_it_returned_a_status_or_an_err
   assert_eq!(settle(Ok(ExitCode::from(3)), &free).ok(), Some(ExitCode::from(3)));
   assert!(settle(failed(), &free).is_err());
 }
+
+/// Every `.rs` file under `dir`, found by walking it.
+fn sources(dir: &std::path::Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+  for entry in std::fs::read_dir(dir)? {
+    let path = entry?.path();
+
+    if path.is_dir() {
+      sources(&path, found)?;
+    } else if path.extension().is_some_and(|extension| extension == "rs") {
+      found.push(path);
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn no_command_sleeps_to_watch_its_cancel() -> TestResult {
+  // Built in pieces so this file does not hold the needle it looks for.
+  let needle = concat!("thread", "::", "sleep");
+  let mut files = Vec::new();
+
+  sources(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files)?;
+
+  let sleeping: Vec<_> = files
+    .iter()
+    .filter(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains(needle)))
+    .collect();
+
+  assert!(files.len() > 10, "the walk found the sources");
+  assert!(
+    sleeping.is_empty(),
+    "a command sleeps instead of waiting on its cancel: {sleeping:?}"
+  );
+
+  Ok(())
+}

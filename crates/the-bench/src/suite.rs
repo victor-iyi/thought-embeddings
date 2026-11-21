@@ -40,16 +40,20 @@ use std::io::IsTerminal as _;
 use std::path::PathBuf;
 
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
 use the::store::Store;
 
-use crate::alloc::{Heap, Tracking};
+use crate::alloc::Tracking;
 use crate::error::BenchError;
 use crate::machine::Accelerator;
-use crate::measure::{Bencher, Mode, Stats, Throughput, one_sample};
+use crate::measure::{Bencher, Mode, Stats, one_sample};
+// The suite tests name the throughput a benchmark reports through this module.
+#[cfg(test)]
+use crate::measure::Throughput;
 use crate::options::Options;
 use crate::process::{self, ChildLine, ProcessUsage};
 use crate::scratch::{Scratch, ScratchStore};
+
+pub use self::measurement::{BodyResult, Measurement};
 
 /// The most bytes [`Suite::bytes`] makes in quick mode.
 const QUICK_BYTES: usize = 64 << 10;
@@ -60,52 +64,6 @@ const FILL_CHUNK: usize = 64 << 10;
 // Only ever written to a terminal: the progress line is off when the error stream is a pipe or a file.
 /// Returns the cursor to the start of the line and erases the line, so the next progress text replaces the last.
 const CLEAR_LINE: &str = "\r\x1b[2K";
-
-/// What one benchmark measured: one row of a report.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Measurement {
-  /// The benchmark's name, `area/thing/variant`.
-  pub name: String,
-  /// The time per iteration.
-  pub time: Stats,
-  /// Iterations timed together in one sample.
-  pub iterations: u64,
-  /// What one iteration gets through, if the benchmark said.
-  pub throughput: Option<Throughput>,
-  /// What one iteration did to the heap, each figure the smallest over the counted runs; `None` when the counting
-  /// allocator is not installed.
-  pub heap: Option<Heap>,
-  /// How far the counted runs disagreed, figure by figure (largest minus smallest); zero for a body whose figures
-  /// are exact, `None` when only one run was counted.
-  #[serde(default)]
-  pub heap_range: Option<Heap>,
-  /// What the operating system says the child used; `None` unless this is a process benchmark.
-  pub process: Option<ProcessUsage>,
-}
-
-/// What a benchmark's closure may return: nothing, or a `Result` whose error fails the suite.
-///
-/// So a closure with no fallible set-up needs no `Ok(())`, and one with fallible set-up can use `?`.
-pub trait BodyResult {
-  /// The closure's result as a `Result`.
-  ///
-  /// # Errors
-  ///
-  /// The closure's own error.
-  fn into_result(self) -> Result<(), BenchError>;
-}
-
-impl BodyResult for () {
-  fn into_result(self) -> Result<(), BenchError> {
-    Ok(())
-  }
-}
-
-impl BodyResult for Result<(), BenchError> {
-  fn into_result(self) -> Self {
-    self
-  }
-}
 
 /// The benchmarks of one area, as they run: it hands out inputs and scratch space and collects the measurements.
 #[derive(Debug)]
@@ -273,6 +231,7 @@ impl Suite {
       heap: timing.heap,
       heap_range: timing.heap_range,
       process: None,
+      ops: timing.ops,
     });
 
     Ok(())
@@ -315,6 +274,7 @@ impl Suite {
       heap: timing.heap,
       heap_range: timing.heap_range,
       process: None,
+      ops: timing.ops,
     });
 
     Ok(())
@@ -404,6 +364,7 @@ impl Suite {
       heap,
       heap_range: None,
       process: timed.usage,
+      ops: None,
     });
 
     Ok(())
@@ -497,5 +458,6 @@ pub(crate) fn mix(index: u64) -> u64 {
   word ^ (word >> 31)
 }
 
+mod measurement;
 #[cfg(test)]
 mod tests;

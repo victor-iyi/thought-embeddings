@@ -117,15 +117,16 @@ pub fn fetch(store: &Store, args: &FetchArgs, json: bool, cancel: &Cancel) -> Re
     .collect::<Result<Vec<_>, _>>()
     .wrap_err("nothing was downloaded")?;
 
-  for entry in &entries {
-    let before = the::hub::status(store, entry)?;
+  // The store is asked once: the plan is printed, then handed to the download.
+  let plan = the::hub::status_many(store, &entries)?;
 
+  for (entry, before) in entries.iter().zip(&plan) {
     if !before.complete() {
       anstream::eprintln!("{}: downloading {}", entry.name, human_bytes(before.missing_bytes()));
     }
   }
 
-  let models = the::hub::fetch(store, &entries, &HubOptions::from_env(), cancel)?;
+  let models = the::hub::fetch_planned(store, &entries, plan, &HubOptions::from_env(), cancel)?;
 
   if json {
     emit(&Fetched { models })?;
@@ -133,13 +134,18 @@ pub fn fetch(store: &Store, args: &FetchArgs, json: bool, cancel: &Cancel) -> Re
     return Ok(ExitCode::SUCCESS);
   }
 
-  for state in &models {
+  print_states(&models);
+
+  Ok(ExitCode::SUCCESS)
+}
+
+/// Prints one line per model: that every file is in the store, or what is still missing.
+pub(crate) fn print_states(models: &[ModelState]) {
+  for state in models {
     if state.complete() {
       anstream::println!("{}: every file is in the store", state.name);
     } else {
       anstream::println!("{}: {}", state.name, missing_line(state));
     }
   }
-
-  Ok(ExitCode::SUCCESS)
 }

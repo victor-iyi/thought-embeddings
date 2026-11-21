@@ -1,6 +1,7 @@
 //! Runs trained at once: a worker's slots, and the resident arena its runs share.
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::path::Path;
 
 use the::store::Cancel;
@@ -31,6 +32,26 @@ const CALLS: u64 = 3;
 /// The arm the runs alone train under: `slots/1`'s seeds again, as runs of their own rather than hits on the pooled
 /// call's.
 const ALONE: &str = "alone";
+
+/// Seeds the catalogue lists beyond the worker calls', for the rows that plan runs of their own: two for the matrix
+/// of two runs, four for the journey's, sixteen for the pre-scan of finished runs, two spare, and two for each of the
+/// three overlapped matrix rows.
+pub(crate) const SPARE_SEEDS: u64 = 30;
+
+/// The first seed of those: no worker call uses it.
+pub(crate) const FIRST_SPARE: u64 = FIRST_SEED + CALLS * SEEDS;
+
+/// The seeds of `matrix/2-runs/slots-1`.
+pub(crate) const MATRIX_SEEDS: Range<u64> = FIRST_SPARE..FIRST_SPARE + 2;
+
+/// The seeds of `journey/matrix-4-flex`, which its old path trains again on a rig of its own.
+pub(crate) const JOURNEY_SEEDS: Range<u64> = MATRIX_SEEDS.end..MATRIX_SEEDS.end + 4;
+
+/// The seeds of `matrix/prescan/16-runs/slow-tier` and its launcher row, at full size; a quick run plans the first few.
+pub(crate) const PRESCAN_SEEDS: Range<u64> = JOURNEY_SEEDS.end..JOURNEY_SEEDS.end + 16;
+
+/// The seeds of the three overlapped matrix rows, two each, past two spare seeds.
+pub(crate) const OVERLAP_SEEDS: Range<u64> = PRESCAN_SEEDS.end + 2..PRESCAN_SEEDS.end + 8;
 
 /// The catalogue of the suite: one experiment on the suite's dataset, with the leave-one-subject-out protocol; the
 /// recipe is written beside it.
@@ -67,7 +88,7 @@ seeds = [SEEDS]
 /// # Errors
 ///
 /// [`BenchError::Other`] when a file cannot be written or the catalogue does not read.
-fn catalog(rig: &Rig, dir: &Path) -> Result<Catalog, BenchError> {
+pub(crate) fn catalog(rig: &Rig, dir: &Path) -> Result<Catalog, BenchError> {
   let io = |path: &Path| {
     let path = path.to_path_buf();
 
@@ -75,7 +96,7 @@ fn catalog(rig: &Rig, dir: &Path) -> Result<Catalog, BenchError> {
   };
 
   std::fs::create_dir_all(dir.join("recipes")).map_err(io(dir))?;
-  let seeds: Vec<String> = (FIRST_SEED..FIRST_SEED + CALLS * SEEDS)
+  let seeds: Vec<String> = (FIRST_SEED..FIRST_SPARE + SPARE_SEEDS)
     .map(|seed| seed.to_string())
     .collect();
   // An experiment lists exactly what its recipe's parts need of a dataset.
@@ -92,12 +113,12 @@ fn catalog(rig: &Rig, dir: &Path) -> Result<Catalog, BenchError> {
   Catalog::read(dir).map_err(BenchError::other)
 }
 
-/// A worker's call over one fold and `seeds`, resident, with `slots` runs at once.
+/// The plan of the first fold of the catalogue's experiment over `seeds`.
 ///
 /// # Errors
 ///
-/// [`BenchError::Other`] for a plan or a worker that fails, and [`BenchError::Check`] when a run does not finish.
-fn call(rig: &Rig, catalog: &Catalog, seeds: &[u64], slots: usize) -> Result<WorkOutcome, BenchError> {
+/// [`BenchError::Other`] for a split with no fold or a plan that does not build.
+pub(crate) fn plan_for(rig: &Rig, catalog: &Catalog, seeds: &[u64]) -> Result<the::train::Plan, BenchError> {
   let held_out = rig
     .splits
     .folds()
@@ -112,20 +133,46 @@ fn call(rig: &Rig, catalog: &Catalog, seeds: &[u64], slots: usize) -> Result<Wor
     ..PlanOptions::default()
   };
 
-  let cancel = Cancel::new();
-  let plan = the::train::plan(rig.store(), catalog, "bench", DATASET, &options, &HashedText, &cancel)
-    .map_err(BenchError::other)?;
+  the::train::plan(
+    rig.store(),
+    catalog,
+    "bench",
+    DATASET,
+    &options,
+    &HashedText,
+    &Cancel::new(),
+  )
+  .map_err(BenchError::other)
+}
 
-  let worker = WorkOptions {
+/// The options of a worker that trains `slots` runs at once from the resident feed.
+pub(crate) fn worker(slots: usize) -> WorkOptions {
+  WorkOptions {
     slots,
     exec: Exec {
       feed: FeedMode::Resident,
       ..Exec::default()
     },
     ..WorkOptions::new("the-bench")
-  };
+  }
+}
 
-  let outcome = work(rig.store(), &plan, rig.compute, &worker, &HashedText, &cancel).map_err(BenchError::other)?;
+/// A worker's call over one fold and `seeds`, resident, with `slots` runs at once.
+///
+/// # Errors
+///
+/// [`BenchError::Other`] for a plan or a worker that fails, and [`BenchError::Check`] when a run does not finish.
+fn call(rig: &Rig, catalog: &Catalog, seeds: &[u64], slots: usize) -> Result<WorkOutcome, BenchError> {
+  let plan = plan_for(rig, catalog, seeds)?;
+  let outcome = work(
+    rig.store(),
+    &plan,
+    rig.compute,
+    &worker(slots),
+    &HashedText,
+    &Cancel::new(),
+  )
+  .map_err(BenchError::other)?;
 
   check(
     outcome.finished.len() == seeds.len() && outcome.failed.is_empty(),
@@ -265,7 +312,7 @@ mod tests {
   #[test]
   fn a_pooled_worker_call_finishes_every_run_of_its_fold_on_one_arena() -> TestResult {
     let rig = rig::for_tests()?;
-    let dir = Scratch::under(the::store::workspace_res()?.map(|res| res.join("tmp"))).dir()?;
+    let dir = Scratch::under(Some(the::store::scratch_root()?)).dir()?;
     let catalog = catalog(&rig, dir.path())?;
     let seeds: Vec<u64> = (FIRST_SEED..FIRST_SEED + SEEDS).collect();
 
@@ -275,5 +322,31 @@ mod tests {
     assert_eq!(outcome.arenas.built, 1, "one slot builds one arena and shares it");
 
     Ok(())
+  }
+
+  /// Every row's seeds among the spares, in the order they are listed.
+  const SPARE_ROWS: [Range<u64>; 4] = [MATRIX_SEEDS, JOURNEY_SEEDS, PRESCAN_SEEDS, OVERLAP_SEEDS];
+
+  #[test]
+  fn the_rows_planning_spare_seeds_never_share_one_and_stay_in_the_catalogue() {
+    for pair in SPARE_ROWS.windows(2) {
+      assert!(
+        pair[0].end <= pair[1].start,
+        "{:?} ends before {:?} starts",
+        pair[0],
+        pair[1]
+      );
+    }
+
+    for row in &SPARE_ROWS {
+      assert!(!row.is_empty() && row.start >= FIRST_SPARE, "{row:?} plans spare seeds");
+    }
+
+    const {
+      assert!(
+        OVERLAP_SEEDS.end <= FIRST_SPARE + SPARE_SEEDS,
+        "the last row's seeds are in the catalogue"
+      );
+    }
   }
 }

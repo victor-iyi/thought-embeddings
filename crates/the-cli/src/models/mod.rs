@@ -18,7 +18,7 @@
 
 mod files;
 mod list;
-mod net;
+pub(crate) mod net;
 mod text;
 
 use std::process::ExitCode;

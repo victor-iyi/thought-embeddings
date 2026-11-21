@@ -45,7 +45,7 @@ use the::text::Provider;
 use the::train::error::TrainError;
 
 use crate::Cli;
-use crate::host::{INTERRUPTED, open_local_store, open_store};
+use crate::host::{INTERRUPTED, open_local_store, open_store_without_publisher};
 
 /// The exit status of a run or a worker stopped by a request (`the runs stop`, the dashboard), not by a signal.
 pub(crate) const STOPPED: u8 = 3;
@@ -119,7 +119,19 @@ pub(crate) fn store(cli: &Cli) -> Result<Store> {
     "--remote needs a tier: pass --remote DIR or set THE_STORE_REMOTE"
   );
 
-  open_store(cli)
+  open_store_without_publisher(cli)
+}
+
+/// The runtime's settings under the store's local `compute` area, installed as every host installs them.
+///
+/// # Errors
+///
+/// The runtime's error when the settings cannot be installed.
+fn settings(store: &Store) -> Result<Settings> {
+  let settings = Settings::in_dir(store.local(the::store::areas::COMPUTE)?);
+  the::compute::init(&settings)?;
+
+  Ok(settings)
 }
 
 /// The device `requested` names (else `THE_DEVICE`, else the first that answers), with the runtime set up under
@@ -129,10 +141,27 @@ pub(crate) fn store(cli: &Cli) -> Result<Store> {
 ///
 /// The runtime's error when the settings cannot be installed, and the device's when it cannot be opened.
 pub(crate) fn compute(store: &Store, requested: Option<&str>) -> Result<Compute> {
-  let settings = Settings::in_dir(store.local(the::store::areas::COMPUTE)?);
-  the::compute::init(&settings)?;
+  Ok(Compute::resolve(requested, &settings(store)?)?)
+}
 
-  Ok(Compute::resolve(requested, &settings)?)
+/// [`compute`], with `reads` (the plan, spec or run lookups the command makes) running while the device opens.
+///
+/// When both fail the reads' error is returned, as a command that read first would report it.
+///
+/// # Errors
+///
+/// The reads' error, else those of [`compute`].
+pub(crate) fn compute_beside<T>(
+  store: &Store,
+  requested: Option<&str>,
+  reads: impl FnOnce() -> Result<T>,
+) -> Result<(Compute, T)> {
+  the::train::host::resolve_beside(requested, &settings(store)?, reads)
+}
+
+/// The device a recipe's `device` field names, with `auto` standing for no choice: what `--device` asks for.
+pub(crate) fn requested(device: &str) -> Option<&str> {
+  Some(device).filter(|&named| named != "auto")
 }
 
 /// The text provider of the workspace enclosing the working directory: its registry, targets computed under
@@ -142,7 +171,12 @@ pub(crate) fn compute(store: &Store, requested: Option<&str>) -> Result<Compute>
 ///
 /// The registry's error when no workspace encloses the working directory or its registry does not read.
 pub(crate) fn provider(compute: &Compute) -> Result<Provider> {
-  Ok(Provider::new(Registry::find()?).with_compute(compute.clone()))
+  Ok(provider_over(Registry::find()?, compute))
+}
+
+/// The text provider over `registry`, its targets computed under `compute`'s runtime settings.
+pub(crate) fn provider_over(registry: Registry, compute: &Compute) -> Provider {
+  Provider::new(registry).with_compute(compute.clone())
 }
 
 #[cfg(test)]

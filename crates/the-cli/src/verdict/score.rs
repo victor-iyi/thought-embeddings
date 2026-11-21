@@ -17,7 +17,7 @@ use crate::output::emit;
 /// The options of `the verdict score`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
-  /// The archive of embeddings, in zte's extract format (`.npz`): one row per reading.
+  /// The archive of embeddings (`.npz`: `embeddings` and the reading columns `the embed` writes): one row per reading.
   #[arg(long, value_name = "NPZ")]
   embeddings: PathBuf,
   /// The gallery: cross-reader, cross-reader-band:TOL, text or text-band:TOL (text galleries read `text_vectors`).

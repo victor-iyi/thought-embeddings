@@ -13,10 +13,18 @@ use the::store::Key;
 use crate::alloc::Heap;
 use crate::error::BenchError;
 use crate::machine::Machine;
-use crate::measure::{Throughput, to_f64};
+use crate::measure::to_f64;
+// The table tests name the throughput a row reports.
+#[cfg(test)]
+use crate::measure::Throughput;
+
+use crate::measure::Ops;
 use crate::report::{Baseline, Delta, PIN, Report, Verdict};
 use crate::run::{Record, Run};
 use crate::suite::Measurement;
+
+pub(crate) use self::cells::{bytes, count, date, rate, time};
+use self::cells::{percentage, sign, spanned};
 
 /// What a cell shows when its figure does not apply to the row.
 const NONE: &str = "-";
@@ -47,15 +55,21 @@ pub(crate) fn render(run: &Run) -> String {
   }
 
   let with_process = report.measurements.iter().any(|m| m.process.is_some());
+  let with_ops = report.measurements.iter().any(|m| m.ops.is_some());
   let compared = matches!(run.baseline, Baseline::Found { .. });
 
   let deltas: HashMap<&str, &Delta> = run.deltas.iter().map(|delta| (delta.name.as_str(), delta)).collect();
-  let mut rows = vec![header(with_process)];
+  let mut rows = vec![header(with_process, with_ops)];
 
   for measurement in &report.measurements {
     let delta = deltas.get(measurement.name.as_str()).copied();
 
-    rows.push(row(measurement, with_process, versus(delta, compared)));
+    rows.push(row(
+      measurement,
+      with_process,
+      with_ops,
+      comparison(measurement, delta, compared),
+    ));
   }
 
   let mut out = format!("{}  machine: {}\n", report.suite, headline(&report.machine));
@@ -73,7 +87,7 @@ pub(crate) fn render(run: &Run) -> String {
     out.push('\n');
   }
 
-  out.push_str(&legend(report, with_process));
+  out.push_str(&legend(report, with_process, with_ops));
   out.push_str(&footer(run));
   out.push('\n');
 
@@ -118,8 +132,8 @@ pub(crate) fn json(run: &Run) -> Result<String, BenchError> {
   Ok(serde_json::to_string_pretty(&form)?)
 }
 
-/// The header row; a suite with a process benchmark gets two more columns.
-fn header(with_process: bool) -> Vec<String> {
+/// The header row; a suite with a counted benchmark gets one more column, and one with a process benchmark two more.
+fn header(with_process: bool, with_ops: bool) -> Vec<String> {
   let mut cells = vec![
     "benchmark",
     "time (median)",
@@ -128,6 +142,10 @@ fn header(with_process: bool) -> Vec<String> {
     "peak heap",
     "allocations",
   ];
+
+  if with_ops {
+    cells.push("ops");
+  }
 
   if with_process {
     cells.extend(["max RSS", "cpu time"]);
@@ -139,7 +157,7 @@ fn header(with_process: bool) -> Vec<String> {
 }
 
 /// One benchmark's row, ending in the comparison cell `versus`.
-fn row(measurement: &Measurement, with_process: bool, versus: String) -> Vec<String> {
+fn row(measurement: &Measurement, with_process: bool, with_ops: bool, versus: String) -> Vec<String> {
   let stats = &measurement.time;
 
   let spread = if stats.samples > 1 {
@@ -172,6 +190,10 @@ fn row(measurement: &Measurement, with_process: bool, versus: String) -> Vec<Str
     ),
   ];
 
+  if with_ops {
+    cells.push(measurement.ops.as_ref().map_or_else(|| NONE.to_owned(), ops_cell));
+  }
+
   if with_process {
     let usage = measurement.process;
 
@@ -188,13 +210,23 @@ fn row(measurement: &Measurement, with_process: bool, versus: String) -> Vec<Str
   cells
 }
 
-/// A heap figure, or the span `low to high` it covered over the counted runs when they disagreed.
-fn spanned(low: u64, range: u64, show: fn(u64) -> String) -> String {
-  if range == 0 {
-    show(low)
-  } else {
-    format!("{} to {}", show(low), show(low.saturating_add(range)))
+/// A counted figure and its unit (`66 tier calls`), or the span `a to b tier calls` when the counted runs disagreed.
+fn ops_cell(ops: &Ops) -> String {
+  format!("{} {}", spanned(ops.count, ops.range, count), ops.what)
+}
+
+/// The comparison cell of `measurement`: [`versus`], then a change in the counted operations beyond their own range.
+fn comparison(measurement: &Measurement, delta: Option<&Delta>, compared: bool) -> String {
+  let mut cell = versus(delta, compared);
+
+  if let (Some(ops), Some(change)) = (
+    &measurement.ops,
+    delta.and_then(|delta| delta.ops).filter(|&change| change != 0),
+  ) {
+    let _ = write!(cell, "; {} {}{}", ops.what, sign(change), count(change.unsigned_abs()));
   }
+
+  cell
 }
 
 /// The comparison cell: the verdict on the time, then any change of the heap figures beyond their own variation.
@@ -226,20 +258,6 @@ fn versus(delta: Option<&Delta>, compared: bool) -> String {
   }
 
   cell
-}
-
-/// `+` or `-`, for a change that is not zero.
-fn sign(change: i64) -> char {
-  if change < 0 { '-' } else { '+' }
-}
-
-/// A percentage with one decimal below ten and none from ten up.
-fn percentage(percent: f64) -> String {
-  if percent < 10.0 {
-    format!("{percent:.1}%")
-  } else {
-    format!("{percent:.0}%")
-  }
 }
 
 /// The rows as lines, every column but the last padded to its widest cell.
@@ -293,7 +311,7 @@ fn headline(machine: &Machine) -> String {
 }
 
 /// The lines under the rows that say how to read the columns.
-fn legend(report: &Report, with_process: bool) -> String {
+fn legend(report: &Report, with_process: bool, with_ops: bool) -> String {
   let mut out = String::from(
     "time: median over the samples, per iteration; spread: median absolute deviation / median.\n\
      heap: how far this process's heap grew at its peak during one iteration, on every thread, and how many\n      \
@@ -313,6 +331,12 @@ fn legend(report: &Report, with_process: bool) -> String {
 
   if report.measurements.iter().any(|m| m.heap.is_none()) {
     out.push_str("      n/a: this process does not use the counting allocator.\n");
+  }
+
+  if with_ops {
+    out.push_str(
+      "ops: what one iteration asked of a counted probe, exact; `a to b` when the counted runs asked differently.\n",
+    );
   }
 
   if with_process {
@@ -380,104 +404,6 @@ fn shown(path: &Path) -> String {
     .to_string()
 }
 
-/// A figure with two decimals below ten and one from ten up: three or four digits either way.
-fn digits(value: f64) -> String {
-  if value < 10.0 {
-    format!("{value:.2}")
-  } else {
-    format!("{value:.1}")
-  }
-}
-
-/// `value` in the largest of `units` that keeps it at one or more; each unit is `step` times the one before.
-fn scaled(mut value: f64, step: f64, units: &[&'static str]) -> (f64, &'static str) {
-  let mut unit = units.first().copied().unwrap_or("");
-
-  for &next in units.iter().skip(1) {
-    if value < step {
-      break;
-    }
-
-    value /= step;
-    unit = next;
-  }
-
-  (value, unit)
-}
-
-/// A time in nanoseconds, in the unit that reads best: `118.2 ms`, `9.80 ms`, `1.23 µs`.
-pub(crate) fn time(ns: f64) -> String {
-  let (value, unit) = scaled(ns, 1000.0, &["ns", "µs", "ms", "s"]);
-
-  format!("{} {unit}", digits(value))
-}
-
-/// A size in bytes, in binary units: `0 B`, `17.2 KiB`, `24.0 GiB`.
-pub(crate) fn bytes(count: u64) -> String {
-  if count < 1024 {
-    return format!("{count} B");
-  }
-
-  let (value, unit) = scaled(to_f64(count), 1024.0, &["B", "KiB", "MiB", "GiB", "TiB"]);
-
-  format!("{value:.1} {unit}")
-}
-
-/// A rate: bytes per second in binary units (`2.11 GiB/s`), or items per second in thousands (`312.5 K items/s`).
-pub(crate) fn rate(throughput: Throughput, median_ns: f64) -> String {
-  let per_second = throughput.per_second(median_ns);
-
-  match throughput {
-    Throughput::Bytes(_) => {
-      let (value, unit) = scaled(per_second, 1024.0, &["B", "KiB", "MiB", "GiB", "TiB"]);
-
-      format!("{} {unit}/s", digits(value))
-    }
-    Throughput::Items(_) => {
-      let (value, unit) = scaled(per_second, 1000.0, &["", "K ", "M ", "G "]);
-
-      format!("{} {unit}items/s", digits(value))
-    }
-  }
-}
-
-/// A count with a comma between every three digits: `1,204`.
-pub(crate) fn count(count: u64) -> String {
-  let digits = count.to_string();
-  let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-
-  for (index, digit) in digits.chars().enumerate() {
-    if index > 0 && (digits.len() - index).is_multiple_of(3) {
-      out.push(',');
-    }
-
-    out.push(digit);
-  }
-
-  out
-}
-
-// The days-to-date arithmetic of the proleptic Gregorian calendar, counted from 1 March of year 0 so a leap day is
-// the last day of its year.
-/// The UTC date of a time in milliseconds since the Unix epoch, as `2026-11-10`.
-pub(crate) fn date(unix_ms: u64) -> String {
-  let days = unix_ms / 86_400_000 + 719_468;
-  let (era, day_of_era) = (days / 146_097, days % 146_097);
-  let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-  let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-  let shifted_month = (5 * day_of_year + 2) / 153;
-  let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-
-  let month = if shifted_month < 10 {
-    shifted_month + 3
-  } else {
-    shifted_month - 9
-  };
-
-  let year = year_of_era + era * 400 + u64::from(month <= 2);
-
-  format!("{year:04}-{month:02}-{day:02}")
-}
-
+mod cells;
 #[cfg(test)]
 mod tests;

@@ -5,6 +5,7 @@
 //! so that an epoch is a handful of steps. Its windows are short and of one length class, so the token axis of a
 //! tile never varies; real lengths come from a built dataset, which the `nn` suite reads with `--corpus`.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use the::compute::Compute;
@@ -23,7 +24,6 @@ use the_train::testing::{DEMO_RECIPE, HASHED_DIM, HashedText, loso};
 
 use crate::error::BenchError;
 use crate::scratch::Scratch;
-use crate::suites::lazily;
 use crate::suites::view::dataset::{DATASET, Readers, Shape};
 
 /// The seed of every run and feed of these suites.
@@ -187,7 +187,7 @@ impl Rig {
 
     let degree = match self.config() {
       ModelConfig::Encoder(encoder) => encoder.degree,
-      ModelConfig::Legacy(legacy) => legacy.degree,
+      ModelConfig::Windowed(windowed) => windowed.degree,
     };
 
     MontageBasis::from_positions(self.frame.channels(), &positions.xyz, degree).map_err(BenchError::other)
@@ -248,9 +248,11 @@ impl Rig {
 
 /// The rig of a suite, made the first time a benchmark asks for it, so a run whose filters leave out every benchmark
 /// that needs it never writes the dataset.
+// A cell rather than an `Option` behind `&mut self`, so the rig a benchmark asks for can outlive that benchmark's
+// closure: two benchmarks can then share one run trained on it.
 pub(crate) struct LazyRig {
   /// The rig, once made.
-  rig: Option<Rig>,
+  rig: OnceCell<Rig>,
   /// The device it is made on.
   compute: &'static Compute,
   /// Whether this is a quick run.
@@ -261,7 +263,7 @@ impl LazyRig {
   /// No rig yet; one on `compute`, at a quick run's sizes when `quick`, when first asked for.
   pub(crate) const fn new(compute: &'static Compute, quick: bool) -> Self {
     Self {
-      rig: None,
+      rig: OnceCell::new(),
       compute,
       quick,
     }
@@ -272,13 +274,19 @@ impl LazyRig {
   /// # Errors
   ///
   /// As [`Rig::build`].
-  pub(crate) fn get(&mut self, scratch: &Scratch) -> Result<&Rig, BenchError> {
-    lazily(&mut self.rig, || Rig::build(scratch, self.compute, self.quick))
+  pub(crate) fn get(&self, scratch: &Scratch) -> Result<&Rig, BenchError> {
+    if let Some(rig) = self.rig.get() {
+      return Ok(rig);
+    }
+
+    let rig = Rig::build(scratch, self.compute, self.quick)?;
+
+    Ok(self.rig.get_or_init(|| rig))
   }
 
   /// The rig, if a benchmark has made it.
-  pub(crate) const fn built(&self) -> Option<&Rig> {
-    self.rig.as_ref()
+  pub(crate) fn built(&self) -> Option<&Rig> {
+    self.rig.get()
   }
 }
 
@@ -289,9 +297,11 @@ impl LazyRig {
 /// As [`Rig::build`], and [`BenchError::NoScratch`] outside a workspace.
 #[cfg(test)]
 pub(crate) fn for_tests() -> Result<Rig, BenchError> {
-  let tmp = the::store::workspace_res()?.map(|res| res.join("tmp"));
-
-  Rig::build(&Scratch::under(tmp), crate::suites::compute::device::for_tests()?, true)
+  Rig::build(
+    &Scratch::under(Some(the::store::scratch_root()?)),
+    crate::suites::compute::device::for_tests()?,
+    true,
+  )
 }
 
 /// The first item `take` yields within two epochs: an epoch may end before a step, never two in a row.

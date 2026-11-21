@@ -13,6 +13,10 @@ use the::testing::{DemoWorkspace, demo_workspace};
 
 // One definition of the fixture for the binary's unit tests and for these tests.
 #[path = "../../src/ingest/fixture.rs"]
+#[expect(
+  clippy::expect_used,
+  reason = "outside the binary's `cfg(test)` the fixture's documented panic is linted"
+)]
 mod fixture;
 
 /// What each test returns: its first error fails it.

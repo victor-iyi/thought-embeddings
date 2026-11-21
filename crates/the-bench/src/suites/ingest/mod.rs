@@ -6,6 +6,8 @@
 //! | `build/rerun` | builds it again into the same store: everything is found and nothing is done | source files |
 //! | `build/rerun-touched` | builds it again after every source's time stamp changed, its bytes unchanged | bytes of source files |
 //! | `verify/cold` | digests every unit of a fresh build and compares it with its reference digest | bytes of samples digested |
+//! | `fetch-build/cold/serial` | a process benchmark: fetches a demo dataset from a host that pauses before each reply, then builds it, one file at a time (only in the bench target) | files |
+//! | `fetch-build/cold/pipelined` | the same dataset and host through `fetch_and_build_blocking`: each file built as it lands, one file and one unit at a time (only in the bench target) | files |
 //! | `verify/rerun` | verifies a verified build again: every digest and every comparison is found | source files |
 //!
 //! The dataset is made up for this suite, so the engine is measured on a dataset that no adapter of the system
@@ -29,6 +31,8 @@
 //! table says how many.
 
 mod adapter;
+#[cfg(all(feature = "fixtures", not(test)))]
+mod cold;
 mod format;
 
 use std::path::{Path, PathBuf};
@@ -424,6 +428,11 @@ pub fn ingest(suite: &mut Suite) -> Result<(), BenchError> {
       Ok(again)
     })
   })?;
+
+  // A process benchmark starts its own executable again as a child. The library's unit-test executable is libtest's
+  // and cannot be that child, so the row runs in the bench target, which `cargo test --benches` runs in quick mode.
+  #[cfg(all(feature = "fixtures", not(test)))]
+  cold::benchmarks(suite)?;
 
   if let Some(dataset) = &dataset {
     suite.note(dataset.note());

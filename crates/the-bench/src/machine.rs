@@ -96,18 +96,34 @@ impl Machine {
 
   /// Reads this machine, this build and the workspace's git state.
   fn read() -> Self {
-    let Hardware { cpu, cores, memory } = hardware();
     let workspace = workspace();
 
-    let commit = workspace
-      .as_deref()
-      .and_then(|root| git(root, &["rev-parse", "HEAD"]))
-      .filter(|commit| !commit.is_empty());
+    // The three children are independent processes or file reads: they run side by side, so the read takes as long
+    // as the slowest. A child that panics gives what a child that failed gives.
+    let (hardware, commit, status) = std::thread::scope(|scope| {
+      let hardware = scope.spawn(hardware);
+      let commit = scope.spawn(|| workspace.as_deref().and_then(|root| git(root, &["rev-parse", "HEAD"])));
+      let status = scope.spawn(|| {
+        workspace
+          .as_deref()
+          .and_then(|root| git(root, &["status", "--porcelain"]))
+      });
 
-    let dirty = workspace
-      .as_deref()
-      .and_then(|root| git(root, &["status", "--porcelain"]))
-      .is_some_and(|changes| !changes.is_empty());
+      (
+        hardware.join().unwrap_or_default(),
+        commit.join().ok().flatten(),
+        status.join().ok().flatten(),
+      )
+    });
+
+    Self::assembled(hardware, commit, status)
+  }
+
+  /// The record of what the three reads gave: the hardware, `git rev-parse HEAD` and `git status --porcelain`.
+  fn assembled(hardware: Hardware, commit: Option<String>, status: Option<String>) -> Self {
+    let Hardware { cpu, cores, memory } = hardware;
+    let commit = commit.filter(|commit| !commit.is_empty());
+    let dirty = status.is_some_and(|changes| !changes.is_empty());
 
     Self {
       os: std::env::consts::OS.to_owned(),

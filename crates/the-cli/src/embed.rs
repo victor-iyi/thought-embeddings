@@ -25,7 +25,7 @@ use the::view::Role;
 use crate::Cli;
 use crate::host::open_store;
 use crate::output::emit;
-use crate::train::compute;
+use crate::train::compute_beside;
 
 /// Which readings of the run's fold to embed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -94,11 +94,14 @@ struct Printed {
 pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let store = open_store(cli)?;
   let key = the::runs::list::resolve(&store, &args.run)?;
-  let run = the::train::find_finished(&store, &key)?.ok_or_else(|| {
-    eyre!("run {key} is not finished: its record is not in the store, so it has no weights to embed with")
+
+  // The run is looked up while the device opens: a missing run is reported whatever the device says.
+  let (compute, run) = compute_beside(&store, args.device.as_deref(), || {
+    the::train::find_finished(&store, &key)?.ok_or_else(|| {
+      eyre!("run {key} is not finished: its record is not in the store, so it has no weights to embed with")
+    })
   })?;
 
-  let compute = compute(&store, args.device.as_deref())?;
   let embedded = the::train::embed_with_readings(&store, &run, &args.role.roles(), &compute, cancel)?;
 
   if let Some(out) = &args.out {

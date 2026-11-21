@@ -12,6 +12,20 @@
 //! | `resume/max-difference` | trains a short run twice, once stopped half way and resumed, and prints the largest difference of weights | - |
 //! | `state/write` | reads a trained model, objective and optimiser to the host and publishes them as a state | bytes |
 //! | `state/restore` | reads that state back into a model, an objective and an optimiser that were never trained | bytes |
+//! | `step/flex` | one steady step of the hand-written loop, then the wait for the device | updates |
+//! | `drain/sync-points-per-100` | 100 steps with a scalar logged after each | updates |
+//! | `drain/sync-points-per-100/lagged` | 100 steps at a lag of 2, a lagged drain after each tenth, then one full drain | updates |
+//! | `read/older-entry-stall` | a few heavy steps, then the older queued read and the newest resolved; its note says whether an issued read was done at its first poll | none: time |
+//! | `seal/state-reads` | a trained contrastive program's own full-state read: its model, objective and moments read in one transaction and encoded, not published; its count is the device reads the program makes | states |
+//! | `seal/flex` | one cadence seal of a trained contrastive program: its full state read once through the program and published with its cursor; set-up makes the update before it | states |
+//! | `evaluate/reads-hidden` | the held-out evaluation of a finished run, which embeds every reading of its fold | none: time |
+//! | `start/cold` | a run from its spec to its first finished update, then stopped | none: time |
+//! | `matrix/2-runs/slots-1` | a worker call over two planned runs on one slot | runs |
+//! | `matrix/2-runs/slots-1/evaluated` | the same call over two other runs, each evaluated, the worker's default overlap (tail and prepare); a note gives the device's idle share between runs | runs |
+//! | `matrix/2-runs/slots-1/serial` | the same evaluated call with every overlap off: each step of a run after the one before | runs |
+//! | `matrix/2-runs/slots-1/uploads` | the default overlap with the next run's model built while the last held-out read is queued | runs |
+//! | `matrix/prescan/16-runs/slow-tier` | a worker call over sixteen runs that are finished and only on the tier | runs |
+//! | `matrix/prescan/16-runs/slow-tier/launcher` | the launcher's call over the same runs: one pre-scan, no worker started | runs |
 //! | `evaluate/validation` | one validation scoring of the recipe's selection gallery at a real fold's query count, beside its default floors, the gaze floor among them | queries |
 //!
 //! # Is composing free?
@@ -39,14 +53,17 @@
 //! epoch long. Real lengths and a real text encoder are the owner's to run. `evaluate/validation` scores a made-up fold
 //! of its own, sized as a real one.
 
+mod baseline;
 mod cache;
 mod composed;
 mod direct;
+mod matrix;
 mod resume;
 mod state;
 mod steps;
+mod sync;
 mod validation;
-mod workers;
+pub(crate) mod workers;
 
 use the::train::FinishedRun;
 
@@ -100,6 +117,8 @@ pub fn train(suite: &mut Suite) -> Result<(), BenchError> {
   resume::benchmarks(suite, &mut shared)?;
   validation::benchmarks(suite, &mut shared)?;
   workers::benchmarks(suite, &mut shared)?;
+  baseline::benchmarks(suite, &mut shared)?;
+  sync::benchmarks(suite, &mut shared)?;
   steps::sustained(suite, &mut shared)?;
 
   for line in std::mem::take(&mut shared.notes) {

@@ -23,8 +23,8 @@
 //! the --json ingest status
 //! ```
 
-mod build;
-mod fetch;
+pub(crate) mod build;
+pub(crate) mod fetch;
 #[cfg(test)]
 mod fixture;
 mod index;
@@ -43,7 +43,7 @@ use the::data;
 use the::ingest::{IngestError, Options, default_parity, default_source, source_dir};
 use the::store::{Cancel, Store, StoreError};
 
-use self::build::build;
+use self::build::{build, report};
 use self::fetch::print_fetch;
 use self::probe::probe_file;
 use self::status::status;
@@ -72,6 +72,9 @@ pub enum Action {
     /// Downloads at once (0 counts as 1; at most 6) [default: 6].
     #[arg(long, alias = "jobs")]
     downloads: Option<usize>,
+    /// List the remote again even when the pinned source index already names every file.
+    #[arg(long)]
+    refresh: bool,
   },
   /// Parse and lower every unit of a dataset into the store, index and pin it; a rerun on an unchanged source does
   /// nothing.
@@ -92,6 +95,9 @@ pub enum Action {
     /// With `--fetch`: downloads at once (0 counts as 1; at most 6) [default: 6].
     #[arg(long, requires = "fetch")]
     downloads: Option<usize>,
+    /// With `--fetch`: list the remote again even when the pinned source index already names every file.
+    #[arg(long, requires = "fetch")]
+    refresh: bool,
   },
   /// What is built: per unit, its sources, native artifact and parity, and the dataset index.
   Status {
@@ -198,10 +204,12 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
       dataset,
       source,
       downloads,
+      refresh,
     } => {
       let adapter = data::adapter(dataset)?;
       let root = or_default(source.as_deref(), dataset, source_dir)?;
-      let summary = the::ingest::fetch(store, adapter, &root, &options(None).with_downloads(*downloads))?;
+      let options = options(None).with_downloads(*downloads).with_refresh(*refresh);
+      let summary = the::ingest::fetch(store, adapter, &root, &options)?;
       print_fetch(&summary, json)?;
 
       Ok(ExitCode::SUCCESS)
@@ -212,25 +220,27 @@ fn act(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Result<Ex
       fetch,
       jobs,
       downloads,
+      refresh,
     } => {
       let adapter = data::adapter(dataset)?;
-      let options = options(*jobs).with_downloads(*downloads);
+      let options = options(*jobs).with_downloads(*downloads).with_refresh(*refresh);
+
+      if !*fetch {
+        let root = or_default(source.as_deref(), dataset, default_source)?;
+
+        return build(store, adapter, &root, &options, json);
+      }
+
+      // Units start as their files land; both legs have ended by the time anything prints.
+      let root = or_default(source.as_deref(), dataset, source_dir)?;
+      let (fetched, built) = the::ingest::fetch_and_build_blocking(store, adapter, &root, &options)?;
 
       // With `--json` the fetch is not printed on its own: one run prints one document, and the build's holds it.
-      let (root, fetched) = if *fetch {
-        let root = or_default(source.as_deref(), dataset, source_dir)?;
-        let summary = the::ingest::fetch(store, adapter, &root, &options)?;
+      if !json {
+        print_fetch(&fetched, false)?;
+      }
 
-        if !json {
-          print_fetch(&summary, false)?;
-        }
-
-        (root, Some(summary))
-      } else {
-        (or_default(source.as_deref(), dataset, default_source)?, None)
-      };
-
-      build(store, adapter, &root, &options, fetched.as_ref(), json)
+      report(store, &built, Some(&fetched), json)
     }
     Action::Verify {
       dataset,

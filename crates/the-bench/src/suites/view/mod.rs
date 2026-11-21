@@ -21,6 +21,15 @@
 //! | `band/hit` | asks the frame again for the band power the store holds | fixations |
 //! | `band/long` | the classic bands of every trial over one span many blocks long, in a dataset of its own | bytes of samples |
 //! | `band/long/half` | the same over a span half as long | bytes of samples |
+//! | `legs/serial` | the cohort of twelve subjects: every leg of a fold in turn, from a view with its recordings open | none: read events |
+//! | `open/narrowed` | a view narrowed to one task: epochs, masks and a split, built cold | none: recording opens |
+//! | `fit/loso-12-folds/cold` | a per-subject fit in each of twelve folds, into a store with no fits | folds |
+//! | `fit/loso-12-folds/cold/zscore-subject` | the per-subject z-score of `fit/loso-12-folds/cold`, each subject's sums stored once and shared by the folds | distinct training epochs |
+//! | `prefetch/36-recordings/slow-tier` | fetches 36 recordings that only the tier holds with `View::prefetch`, then opens them one by one | recordings |
+//! | `legs/serial/process` | `legs/serial` in a process of its own, for its CPU time and largest resident size (only in the bench target) | recordings |
+//! | `prepare/cold` | the same legs through `View::prepare`, in a process of its own (only in the bench target) | recordings |
+//! | `resample/publish-overlap` | a cold frame of the twelve-subject cohort at 250 Hz: each publish overlaps the next build (only in the bench target) | recordings |
+//! | `prefetch+fit/slow-tier` | `View::prefetch`, then a cold `View::prepare` of fold 0 with a z-score, in a process of its own (only in the bench target) | recordings |
 //! | `*/hit` | asks the same `View` again for a view the store holds | as its build; `nan/hit` counts NaN runs |
 //!
 //! The protocols are `loso`, `loso-stimulus`, `transfer-task` and `enrollment`.
@@ -57,11 +66,17 @@
 //! is made from the tables of events and extents. `band/long` cuts its one span into blocks, so its heap is about one
 //! batch of blocks however long the span is: `band/long/half` peaks at about the same.
 
+#[cfg(feature = "fixtures")]
+mod baseline;
 pub(crate) mod dataset;
 mod epochs;
+#[cfg(feature = "fixtures")]
+mod fit_subject;
 mod frames;
 mod long;
 mod masks;
+#[cfg(all(feature = "fixtures", not(test)))]
+mod prepare;
 mod splits;
 
 use self::dataset::Shape;
@@ -99,6 +114,15 @@ pub fn view(suite: &mut Suite) -> Result<(), BenchError> {
   splits::benchmarks(suite, shape, &mut readers)?;
   frames::benchmarks(suite, shape, &mut readers)?;
   long::benchmarks(suite)?;
+
+  #[cfg(feature = "fixtures")]
+  baseline::benchmarks(suite)?;
+
+  #[cfg(feature = "fixtures")]
+  fit_subject::benchmarks(suite)?;
+
+  #[cfg(all(feature = "fixtures", not(test)))]
+  prepare::benchmarks(suite)?;
 
   if let Some(readers) = &readers {
     suite.note(readers.note());

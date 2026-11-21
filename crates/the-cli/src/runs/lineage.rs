@@ -198,23 +198,19 @@ pub fn verify(store: &Store, args: &VerifyArgs, json: bool) -> Result<ExitCode> 
     (None, None) => Vec::new(),
   };
 
-  let mut lineages = Vec::with_capacity(runs.len());
-
-  // One run after another: each walks one chain, a few small reads.
-  for run in &runs {
-    let report = the::runs::verify(store, run)?;
-
-    lineages.push(Lineage {
-      run: report.run,
-      links: report.links,
-      attempts: report.attempts.clone(),
-      scores: report.scores,
-      record: report.record,
+  let lineages: Vec<Lineage> = the::runs::verify_many(store, &runs)?
+    .into_iter()
+    .map(|report| Lineage {
       clean: report.is_clean(),
       breaks: report.breaks.iter().map(ToString::to_string).collect(),
       losers: report.losers.iter().map(|loser| loser.ordinal).collect(),
-    });
-  }
+      run: report.run,
+      links: report.links,
+      attempts: report.attempts,
+      scores: report.scores,
+      record: report.record,
+    })
+    .collect();
 
   if json {
     emit(&lineages)?;

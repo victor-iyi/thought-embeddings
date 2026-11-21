@@ -12,7 +12,13 @@
 //! | `floors/cache/hit` | asks the store for a length floor it already holds | queries |
 //! | `stats/bootstrap/2000` | a percentile interval of one metric over the fold's queries, 2,000 resamples | resamples |
 //! | `stats/bootstrap/paired/2000` | the paired interval of a score and a floor, 2,000 resamples | resamples |
+//! | `floors/fold/cold` | makes every default floor of the fold into an empty store | floors |
+//! | `rank/model+6-floors` | ranks the fold by the model and by six floors | queries |
+//! | `rank/model+6-floors/one-pass` | ranks the fold by the model and by six length scores at tolerances 0 to 5, in one `rank_many` pass | queries |
+//! | `npz/open/64MiB` | opens an archive of 64 MiB of arrays and reads every array | bytes |
 //! | `scorecard/fold` | the scorecard of the fold with three length floors: five metrics, each with its interval and three paired intervals | metrics |
+//! | `floors/loso/serial` | every fold of the view suite's dataset through `floors_over`, one fold at a time, into an empty store | folds |
+//! | `floors/loso/lookahead` | the same, the next fold prepared while the current one ranks | folds |
 //!
 //! # The cohort
 //!
@@ -26,6 +32,8 @@
 //! each block ranked on a rayon task. The two plain-loop rows score the same fold the obvious way, a dot product per
 //! candidate for each query, and check that they reach the same answer. Read the three together.
 
+mod baseline;
+mod batch;
 pub(crate) mod data;
 mod floors;
 mod scoring;
@@ -64,6 +72,8 @@ pub fn verdict(suite: &mut Suite) -> Result<(), BenchError> {
   scoring::benchmarks(suite, shape, &mut cohort)?;
   floors::benchmarks(suite, shape, &mut cohort)?;
   stats::benchmarks(suite, shape, &mut cohort)?;
+  baseline::benchmarks(suite, shape, &mut cohort)?;
+  batch::benchmarks(suite)?;
 
   if cohort.is_some() {
     suite.note(shape.note());

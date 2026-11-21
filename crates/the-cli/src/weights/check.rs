@@ -13,9 +13,9 @@ use the::train::{Catalog, Recipe, RunSpec};
 use the::verdict::NpzReadings;
 use the::view::Role;
 
-/// How far an imported model's embeddings may sit from the reference's, per value.
-///
-/// This is the gate for a checkpoint of the Python system: its exported embeddings are reproduced within `1e-4`.
+/// How far an imported model's embeddings may sit from the reference's, per value (absolute), when the two were
+/// embedded on different devices or backends, whose kernels may sum in another order. On one device a round trip
+/// reproduces every value exactly.
 pub(super) const TOLERANCE: f64 = 1e-4;
 
 /// The task a reference without a task column carries, which says nothing about the readings' tasks.

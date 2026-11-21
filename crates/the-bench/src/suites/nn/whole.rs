@@ -1,4 +1,4 @@
-//! The whole step: the thought encoder and the Python-equivalent arm each trained for one step, and the closed forms
+//! The whole step: the thought encoder and the windowed model each trained for one step, and the closed forms
 //! the step's work is counted by.
 
 use rayon::prelude::*;
@@ -6,11 +6,11 @@ use the::compute::Compute;
 use the::compute::burn::tensor::{Bool, Int, Tensor, TensorData};
 use the::compute::ops::sum_all;
 use the::nn::batch::FitOp;
-use the::nn::config::{HeadConfig, LegacyConfig, ModelConfig, StackConfig};
+use the::nn::config::{HeadConfig, ModelConfig, StackConfig, WindowedConfig};
 use the::nn::cost::{ClosedForm, CostShape};
 use the::nn::dropout::{MaskSource, Mode, upload_keys};
-use the::nn::legacy::LegacyBatch;
 use the::nn::model::Model;
+use the::nn::windowed::WindowedBatch;
 
 use super::lengths::Workload;
 use super::stages::{Context, Make};
@@ -20,12 +20,12 @@ use crate::suite::Suite;
 use crate::suites::compute::device::sync;
 use crate::suites::lazily;
 
-/// Readings the Python-equivalent arm's step has at full size: each reading is a window for every one of its slots.
-const LEGACY_READINGS: usize = 8;
+/// Readings the windowed model's step has at full size: each reading is a window for every one of its slots.
+const WINDOWED_READINGS: usize = 8;
 
-/// The Python-equivalent arm's sizes in a quick run: the flagship's shapes, scaled down.
-fn tiny_legacy() -> LegacyConfig {
-  LegacyConfig {
+/// The windowed model's sizes in a quick run: its default shapes, scaled down.
+fn tiny_windowed() -> WindowedConfig {
+  WindowedConfig {
     channels: 6,
     window: 21,
     degree: 2,
@@ -46,7 +46,7 @@ fn tiny_legacy() -> LegacyConfig {
   }
 }
 
-/// The benchmarks `encoder/step`, `legacy/step` and `cost/closed-form`.
+/// The benchmarks `encoder/step`, `windowed/step` and `cost/closed-form`.
 ///
 /// # Errors
 ///
@@ -85,21 +85,25 @@ pub(super) fn benchmarks(
 
   let quick = suite.quick();
 
-  suite.bench("legacy/step", |b| {
-    let config = if quick { tiny_legacy() } else { LegacyConfig::default() };
+  suite.bench("windowed/step", |b| {
+    let config = if quick {
+      tiny_windowed()
+    } else {
+      WindowedConfig::default()
+    };
     let workload = if quick {
       workload.clone()
     } else {
-      workload.first(LEGACY_READINGS)
+      workload.first(WINDOWED_READINGS)
     };
-    let arm = Arm::make(compute, &config, &workload)?;
+    let step = WindowedStep::make(compute, &config, &workload)?;
 
-    b.throughput_items(arm.batch.rows as u64);
+    b.throughput_items(step.batch.rows as u64);
 
     b.try_iter_with_setup(
       || Ok(()),
       |()| {
-        let sentences = arm.model.encode(&arm.batch, &arm.fit, Mode::Train);
+        let sentences = step.model.encode(&step.batch, &step.fit, Mode::Train);
         let gradients = sum_all(sentences).backward();
 
         sync(compute)?;
@@ -197,24 +201,31 @@ fn cost_notes(closed: &the::nn::cost::WithText<'_>, (needed, run): (u64, u64), c
   ]
 }
 
-/// The Python-equivalent arm and the batch it reads.
-struct Arm {
-  /// The arm as a model.
+/// The windowed model's step, on fixed windows: the model and the batch it reads.
+struct WindowedStep {
+  /// The windowed model.
   model: Model,
   /// The fit.
   fit: FitOp,
   /// One fixed window per word slot.
-  batch: LegacyBatch,
+  batch: WindowedBatch,
 }
 
-impl Arm {
-  /// The arm of `config` and a step of `workload`'s readings: every slot of a reading holds one window of the arm's
-  /// fixed length, whole where the reading has a word.
-  fn make(compute: &Compute, config: &LegacyConfig, workload: &Workload) -> Result<Self, BenchError> {
+impl WindowedStep {
+  /// The windowed model of `config` and a step of `workload`'s readings: every slot of a reading holds one window of
+  /// the model's fixed length, whole where the reading has a word.
+  fn make(compute: &Compute, config: &WindowedConfig, workload: &Workload) -> Result<Self, BenchError> {
     let (channels, window) = (config.channels as usize, config.window as usize);
     let basis = montage(channels, config.degree)?;
-    let model = Model::build(&ModelConfig::Legacy(config.clone()), &basis, 500.0, 768, SEED, compute)
-      .map_err(BenchError::other)?;
+    let model = Model::build(
+      &ModelConfig::Windowed(config.clone()),
+      &basis,
+      500.0,
+      768,
+      SEED,
+      compute,
+    )
+    .map_err(BenchError::other)?;
 
     let fit = identity_fit(channels, compute)?;
 
@@ -245,7 +256,7 @@ impl Arm {
     let window_keys: Vec<u32> = (0..windows).map(id).collect();
     let keys: Vec<u32> = (0..rows).map(id).collect();
 
-    let batch = LegacyBatch {
+    let batch = WindowedBatch {
       samples: Tensor::from_data(TensorData::new(samples, [windows, window, channels]), device),
       valid: Tensor::<2, Bool>::from_data(TensorData::new(valid, [windows, window]), device),
       class: Tensor::<1, Int>::from_data(TensorData::new(vec![0_i32; windows], [windows]), device),

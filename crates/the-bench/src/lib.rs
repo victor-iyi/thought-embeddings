@@ -200,7 +200,7 @@ mod testing;
 pub use alloc::{Heap, Tracking};
 pub use error::{BenchError, check};
 pub use machine::Machine;
-pub use measure::{Bencher, Stats, Throughput};
+pub use measure::{Bencher, Ops, Stats, Throughput};
 pub use options::{Options, USAGE};
 pub use process::ProcessUsage;
 pub use report::{Baseline, Delta, HISTORY, PIN, Report, Saved, Verdict, baseline, baseline_for, compare};

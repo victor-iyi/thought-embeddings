@@ -1,7 +1,6 @@
-//! The crate status tables in `README.md` and `docs/README.md` say exactly what `the::CRATES` says, and the two tables
-//! of `docs/training/parts.md` say what `the::train::parts::PARTS` and `RESERVED` say.
+//! The crate status table in `README.md` says exactly what `the::CRATES` says.
 //!
-//! Each table sits between two HTML comment markers, one row per crate in `the::CRATES` order:
+//! The table sits between two HTML comment markers, one row per crate in `the::CRATES` order:
 //! `` | `name` | phase | yes/no | summary | ``, its columns padded to line up or not.
 
 use std::error::Error;
@@ -13,7 +12,7 @@ const BEGIN: &str = "<!-- crates:begin -->";
 /// The line just after the table.
 const END: &str = "<!-- crates:end -->";
 
-/// The table row `the::CRATES` implies for one crate, as both READMEs must write it.
+/// The table row `the::CRATES` implies for one crate, as the README must write it.
 fn expected_row(status: &the::CrateStatus) -> String {
   let built = if status.built { "yes" } else { "no" };
 
@@ -23,7 +22,7 @@ fn expected_row(status: &the::CrateStatus) -> String {
   )
 }
 
-/// The body rows of the marked table in `text`, the whole of one README: header and separator dropped, each row
+/// The body rows of the marked table in `text`, the whole of the README: header and separator dropped, each row
 /// [`normalized`].
 ///
 /// # Errors
@@ -60,25 +59,23 @@ fn normalized(row: &str) -> String {
   format!("| {} |", cells(row).join(" | "))
 }
 
-/// The READMEs that carry the table, relative to the workspace root.
-const READMES: [&str; 2] = ["README.md", "docs/README.md"];
+/// The one page that carries the table, relative to the workspace root.
+const README: &str = "README.md";
 
 #[test]
-fn every_readme_crate_table_matches_the_crates_list() -> Result<(), Box<dyn Error>> {
+fn the_readme_crate_table_matches_the_crates_list() -> Result<(), Box<dyn Error>> {
   let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
   let expected: Vec<String> = the::CRATES.iter().map(expected_row).collect();
 
-  for readme in READMES {
-    let text = std::fs::read_to_string(root.join(readme))?;
-    let rows = table_rows(&text).map_err(|error| format!("{readme}: {error}"))?;
+  let text = std::fs::read_to_string(root.join(README))?;
+  let rows = table_rows(&text).map_err(|error| format!("{README}: {error}"))?;
 
-    assert_eq!(
-      rows,
-      expected,
-      "{readme}'s crate table drifted from the::CRATES; the table should read:\n{}",
-      expected.join("\n")
-    );
-  }
+  assert_eq!(
+    rows,
+    expected,
+    "{README}'s crate table drifted from the::CRATES; the table should read:\n{}",
+    expected.join("\n")
+  );
 
   Ok(())
 }
@@ -98,88 +95,4 @@ fn column_padding_is_not_compared() {
   );
 
   assert_eq!(normalized("| `the-ir` | 1 | yes | IR |"), "| `the-ir` | 1 | yes | IR |");
-}
-
-/// The body rows of the first table that follows the heading `heading` in `text`, each cut into its [`cells`].
-fn cells_under(text: &str, heading: &str) -> Vec<Vec<String>> {
-  let Some((_, after)) = text.split_once(heading) else {
-    return Vec::new();
-  };
-
-  let rows = after
-    .lines()
-    .skip_while(|line| !line.starts_with('|'))
-    .take_while(|line| line.starts_with('|'))
-    .skip(2);
-
-  rows.map(cells).collect()
-}
-
-/// What the parts page writes in its needs column for a part that needs `requires` (its escaped pipes read back as `|`).
-fn needs_cell(requires: &[&str]) -> String {
-  if requires.is_empty() {
-    return "nothing".to_owned();
-  }
-
-  requires
-    .iter()
-    .map(|need| format!("`{need}`"))
-    .collect::<Vec<_>>()
-    .join(", ")
-}
-
-#[test]
-fn the_parts_page_lists_exactly_the_built_and_the_reserved_parts() -> Result<(), Box<dyn Error>> {
-  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-  let page = std::fs::read_to_string(root.join("docs/training/parts.md"))?;
-
-  let built = cells_under(&page, "## The parts built today");
-  let reserved = cells_under(&page, "## Reserved parts");
-
-  let expected_built: Vec<Vec<String>> = the::train::parts::PARTS
-    .iter()
-    .map(|part| {
-      vec![
-        format!("`{}`", part.slot),
-        format!("`{}`", part.kind),
-        part.version.to_string(),
-        needs_cell(part.requires),
-        part.summary.to_owned(),
-      ]
-    })
-    .collect();
-
-  let expected_reserved: Vec<Vec<String>> = the::train::parts::RESERVED
-    .iter()
-    .map(|part| {
-      vec![
-        format!("`{}`", part.slot),
-        format!("`{}`", part.kind),
-        part.phase.to_owned(),
-      ]
-    })
-    .collect();
-
-  // Each table is compared whole and in code order, so a missing, extra or reworded row fails.
-  assert_eq!(
-    built, expected_built,
-    "docs/training/parts.md: the built parts drifted from the::train::parts::PARTS"
-  );
-
-  assert_eq!(
-    reserved, expected_reserved,
-    "docs/training/parts.md: the reserved parts drifted from the::train::parts::RESERVED"
-  );
-
-  Ok(())
-}
-
-#[test]
-fn a_table_cell_keeps_an_escaped_pipe() {
-  let text = "## T\n\n| a | b |\n| - | - |\n| `x\\|y` | 2 |\n\nafter\n";
-
-  assert_eq!(
-    cells_under(text, "## T"),
-    vec![vec!["`x|y`".to_owned(), "2".to_owned()]]
-  );
 }

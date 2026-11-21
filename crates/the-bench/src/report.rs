@@ -291,6 +291,10 @@ pub struct Delta {
   /// Allocations now minus allocations before, or 0 when the change is within the figure's own variation; `None`
   /// unless both reports have the figure.
   pub allocations: Option<i64>,
+  /// Counted operations now minus before, or 0 when the change is within the two counts' own ranges; `None` unless
+  /// both reports count the same unit.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub ops: Option<i64>,
 }
 
 // Noise is the larger of a fixed floor and twice the two runs' own spread. Times within it are not told apart, so a
@@ -348,6 +352,7 @@ fn delta(before: &Measurement, now: &Measurement) -> Option<Delta> {
     verdict,
     peak_bytes: heaps.map(|(was, is)| beyond(difference(is.peak_bytes, was.peak_bytes), range.peak_bytes)),
     allocations: heaps.map(|(was, is)| beyond(difference(is.allocations, was.allocations), range.allocations)),
+    ops: ops_change(before, now),
   })
 }
 
@@ -363,6 +368,13 @@ fn range_sum(before: &Measurement, now: &Measurement) -> Heap {
     allocations: was.allocations.saturating_add(is.allocations),
     allocated_bytes: was.allocated_bytes.saturating_add(is.allocated_bytes),
   }
+}
+
+/// The change in counted operations, when both measurements count the same unit; 0 within the two ranges added up.
+fn ops_change(before: &Measurement, now: &Measurement) -> Option<i64> {
+  let (was, is) = (before.ops.as_ref()?, now.ops.as_ref()?);
+
+  (was.what == is.what).then(|| beyond(difference(is.count, was.count), was.range.saturating_add(is.range)))
 }
 
 /// `change` when it is larger than `range`, else 0.

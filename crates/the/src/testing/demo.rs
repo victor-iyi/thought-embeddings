@@ -170,7 +170,7 @@ pub fn demo_workspace(root: &Path) -> Result<DemoWorkspace, DemoError> {
 
   let files = MODEL_FILES
     .iter()
-    .map(|(name, _)| SourceFile::measure(staged.path(), name))
+    .map(|(name, _)| SourceFile::measure(staged.path(), name, &the_store::Cancel::new()))
     .collect::<Result<Vec<_>, _>>()?;
   let registry_path = root.join("models").join("registry.toml");
   let text = registry_text(&files);
@@ -184,7 +184,12 @@ pub fn demo_workspace(root: &Path) -> Result<DemoWorkspace, DemoError> {
   the_view::testing::cap_trial_cohort(&store, "demo-trials")?;
 
   let registry = Registry::parse(&text, &registry_path)?;
-  the_hub::add(&store, registry.get("tiny-bert")?, staged.path())?;
+  the_hub::add(
+    &store,
+    registry.get("tiny-bert")?,
+    staged.path(),
+    &the_store::Cancel::new(),
+  )?;
 
   Ok(DemoWorkspace {
     root: root.to_path_buf(),

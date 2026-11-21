@@ -9,7 +9,12 @@
 //! | `reader/segments` | opens a run of many short sealed segments and reads each one | segments |
 //! | `series/downsample-1e6` | reduces one series of a million points to at most two points per pixel | points |
 //! | `stream/fan-out` | writes one line to a live run and waits until every subscribed stream has been sent it | subscribers |
+//! | `chain/walk/64-segments/slow-tier` | opens a run of 64 sealed segments that only the tier holds, behind the counting slow tier | segments |
+//! | `reader/open` | opens a reader on a local run of 64 segments with system samples | segments |
+//! | `reader/open/no-system` | opens the same kind of run without reading its system samples | segments |
+//! | `seal/compress` | seals a stretch of 100,000 scalar lines | lines |
 //! | `retention/bound` | publishes one real full state and one `Weights` state of the default encoder, made before the clock, to a fresh store; prints the bytes a run can leave | bytes of a full state |
+//! | `state/seal` | publishes one full state of six files, about 3 MiB in all, to a fresh store, its files written side by side | bytes |
 //!
 //! # Where the time goes
 //!
@@ -28,6 +33,7 @@
 //! Every run is synthetic ([`the::runs::testing::Synthetic`]): lines of `loss/total` and `lr`, states of a few bytes.
 //! A note under the table says how many lines and segments each row used.
 
+mod baseline;
 mod fanout;
 mod journal;
 mod retention;
@@ -62,6 +68,8 @@ pub fn runs(suite: &mut Suite) -> Result<(), BenchError> {
   series::benchmarks(suite)?;
   fanout::benchmarks(suite)?;
   retention::benchmarks(suite)?;
+  baseline::benchmarks(suite)?;
+  state::benchmarks(suite)?;
 
   Ok(())
 }

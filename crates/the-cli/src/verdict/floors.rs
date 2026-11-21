@@ -3,17 +3,16 @@
 use std::process::ExitCode;
 
 use clap::ValueEnum;
-use color_eyre::eyre::{Result, ensure, eyre};
+use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
 use the::ir::{EventKind, StreamKind};
 use the::store::{Cancel, Store};
 use the::verdict::{
-  Fit, FloorCache, FloorInputs, FloorSpec, GallerySpec, LosoSummary, Scorecard, ScoringContext, floor_scorecards,
-  frame_readings,
+  FloorInputs, FloorSpec, FloorsOver, FoldFloors, GallerySpec, LosoSummary, Scorecard, ScoringContext, floors_over,
 };
 use the::view::{Epoch, Protocol, Signal, Split, View};
 
-use super::{Sampling, galleries, print, spec};
+use super::{Sampling, print, spec};
 use crate::output::emit;
 
 /// The dataset a command acts on when none is named.
@@ -173,67 +172,31 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
     ..ScoringContext::default()
   };
 
-  let mut reports = Vec::with_capacity(folds.len());
-  let mut by_floor: Vec<Vec<Scorecard>> = vec![Vec::new(); asked.len()];
-
-  // One fold at a time: each floor's ranking and each bootstrap already run on all cores.
-  for fold in folds {
-    let frame = base.clone().fold(&masks, &splits, fold)?;
-    let stored = frame_readings(store, &view, &frame, cancel)?;
-    let readings = &stored.readings.readings;
-    let selection = stored.readings.selection()?;
-
-    let texts = args.gallery.is_text().then(|| galleries::stimuli(readings));
-    let gallery = galleries::build(args.gallery, readings, &selection.queries, texts.as_deref())?;
-
-    let cached = FloorCache::new(store).rankings(&asked, &gallery, &inputs, &Fit::None, cancel)?;
-    let cards = floor_scorecards(&gallery, readings, &cached.rankings, &context, cancel)?;
-    let held_out = splits
-      .folds()
-      .get(fold)
-      .map(|held| held.held_out.clone())
-      .ok_or_else(|| eyre!("fold {fold}"))?;
-
+  // Each fold's text prints the moment it finishes, so a long sweep shows its progress.
+  let mut on_fold = |fold: &FoldFloors| {
     if !json {
-      println!("fold {fold}: held out {held_out}");
-      print::floor_table(&cards);
-      println!("{}", print::cache_line(cached.hits, cached.made));
+      println!("fold {}: held out {}", fold.fold, fold.held_out);
+      print::floor_table(&fold.cards);
+      println!("{}", print::cache_line(fold.hits, fold.made));
     }
-
-    for (slot, (_, card)) in by_floor.iter_mut().zip(&cards) {
-      slot.push(card.clone());
-    }
-
-    reports.push(FoldReport {
-      fold,
-      held_out,
-      readings: stored.key.to_hex(),
-      floors: cards
-        .into_iter()
-        .zip(&cached.outcomes)
-        .map(|((floor, scorecard), &outcome)| FloorReport {
-          floor,
-          cache: print::outcome_word(outcome),
-          scorecard,
-        })
-        .collect(),
-    });
-  }
-
-  let spreads: Vec<Spread> = if reports.len() > 1 {
-    asked
-      .iter()
-      .zip(&by_floor)
-      .map(|(floor, cards)| {
-        Ok(Spread {
-          floor: floor.clone(),
-          summary: LosoSummary::from_folds(cards)?,
-        })
-      })
-      .collect::<Result<_>>()?
-  } else {
-    Vec::new()
   };
+
+  let sweep = floors_over(
+    store,
+    &FloorsOver {
+      view: &view,
+      base: &base,
+      masks: &masks,
+      splits: &splits,
+      gallery: args.gallery,
+      floors: &asked,
+      context: &context,
+      lookahead: true,
+    },
+    &folds,
+    cancel,
+    &mut on_fold,
+  )?;
 
   if json {
     emit(&Document {
@@ -241,16 +204,40 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
       anchor: format!("{:?}", args.anchor).to_lowercase(),
       tasks: args.tasks.clone(),
       gallery: args.gallery,
-      folds: reports,
-      spreads,
+      folds: sweep.folds.into_iter().map(FoldReport::from).collect(),
+      spreads: sweep
+        .spreads
+        .into_iter()
+        .map(|(floor, summary)| Spread { floor, summary })
+        .collect(),
     })?;
   } else {
-    for spread in &spreads {
-      print::spread(&spread.floor, &spread.summary);
+    for (floor, summary) in &sweep.spreads {
+      print::spread(floor, summary);
     }
   }
 
   Ok(ExitCode::SUCCESS)
+}
+
+impl From<FoldFloors> for FoldReport {
+  fn from(fold: FoldFloors) -> Self {
+    Self {
+      fold: fold.fold,
+      held_out: fold.held_out,
+      readings: fold.readings.to_hex(),
+      floors: fold
+        .cards
+        .into_iter()
+        .zip(&fold.outcomes)
+        .map(|((floor, scorecard), &outcome)| FloorReport {
+          floor,
+          cache: print::outcome_word(outcome),
+          scorecard,
+        })
+        .collect(),
+    }
+  }
 }
 
 /// The name a number's basis gives its dataset: the id, the tasks when narrowed, and what one reading is.

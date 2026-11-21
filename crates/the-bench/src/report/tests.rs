@@ -489,3 +489,91 @@ fn a_difference_keeps_its_sign_and_never_wraps() {
   assert_eq!(difference(u64::MAX, 0), i64::MAX);
   assert_eq!(difference(0, u64::MAX), -i64::MAX);
 }
+
+/// A measurement of `a/b` that counted `count` operations of `what`, give or take `range`.
+fn counting(what: &str, count: u64, range: u64) -> Measurement {
+  Measurement {
+    ops: Some(crate::measure::Ops {
+      what: what.to_owned(),
+      count,
+      range,
+    }),
+    ..measurement("a/b", 100.0, 0.0)
+  }
+}
+
+#[test]
+fn a_change_in_ops_is_reported_beyond_the_ranges_and_only_for_the_same_unit() {
+  let change = |before: Measurement, now: Measurement| compared(before, now).map(|delta| delta.ops);
+
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("tier calls", 69, 0)),
+    Some(Some(3))
+  );
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("tier calls", 60, 0)),
+    Some(Some(-6))
+  );
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("tier calls", 66, 0)),
+    Some(Some(0))
+  );
+
+  // Within the two ranges added up (2 + 1) a change is no change; beyond them it is.
+  assert_eq!(
+    change(counting("tier calls", 10, 2), counting("tier calls", 13, 1)),
+    Some(Some(0))
+  );
+  assert_eq!(
+    change(counting("tier calls", 10, 2), counting("tier calls", 14, 1)),
+    Some(Some(4))
+  );
+
+  // Another unit, or no count on one side, says nothing.
+  assert_eq!(
+    change(counting("tier calls", 66, 0), counting("requests", 66, 0)),
+    Some(None)
+  );
+  assert_eq!(
+    change(counting("tier calls", 66, 0), measurement("a/b", 100.0, 0.0)),
+    Some(None)
+  );
+  assert_eq!(
+    change(measurement("a/b", 100.0, 0.0), counting("tier calls", 66, 0)),
+    Some(None)
+  );
+}
+
+#[test]
+fn a_report_without_ops_serialises_as_before_and_an_old_report_loads() -> TestResult {
+  let plain = report("store", 1, vec![measurement("a/b", 100.0, 1.0)]);
+  let json = serde_json::to_string(&plain.measurements[0])?;
+
+  assert_eq!(
+    json,
+    concat!(
+      r#"{"name":"a/b","time":{"samples":20,"min_ns":99.0,"median_ns":100.0,"mean_ns":100.0,"mad_ns":1.0},"#,
+      r#""iterations":4,"throughput":{"bytes":1048576},"#,
+      r#""heap":{"peak_bytes":4096,"allocations":3,"allocated_bytes":8192},"#,
+      r#""heap_range":{"peak_bytes":0,"allocations":0,"allocated_bytes":0},"process":null}"#
+    )
+  );
+
+  // An old report has no `ops` key at all, and loads with none.
+  let loaded: Measurement = serde_json::from_str(&json)?;
+
+  assert_eq!(loaded, plain.measurements[0]);
+
+  // A delta with no count says nothing of one either.
+  let delta = compared(measurement("a/b", 100.0, 0.0), measurement("a/b", 100.0, 0.0)).ok_or("compared")?;
+
+  assert!(!serde_json::to_string(&delta)?.contains("ops"));
+
+  // And one that counts writes the key.
+  assert!(
+    serde_json::to_string(&counting("tier calls", 3, 0))?
+      .contains(r#""ops":{"what":"tier calls","count":3,"range":0}"#)
+  );
+
+  Ok(())
+}

@@ -79,7 +79,7 @@ pub fn add(store: &Store, args: &AddArgs, json: bool, cancel: &Cancel) -> Result
   let entry = registry.get(&args.name)?;
   let folder = args.from.as_deref().unwrap_or_else(|| std::path::Path::new("."));
 
-  let state = the::hub::add(store, entry, folder)?;
+  let state = the::hub::add(store, entry, folder, cancel)?;
 
   report(&state, json)
 }

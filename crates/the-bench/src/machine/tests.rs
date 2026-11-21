@@ -298,3 +298,50 @@ fn this_machine_is_detected_without_failing() {
   assert!(machine.rustc.starts_with("rustc "), "{}", machine.rustc);
   assert!(!machine.cpu.is_empty() && !machine.commit.is_empty());
 }
+
+#[test]
+fn reading_together_equals_reading_in_series() {
+  let together = Machine::read();
+
+  // The hardware read again, one read after the other. The git state is left out: another writer in the workspace
+  // can change it between two reads, and `assembled` maps it the same way whichever thread read it.
+  let Hardware { cpu, cores, memory } = hardware();
+
+  assert_eq!(together.cpu, cpu.unwrap_or_else(|| UNKNOWN.to_owned()));
+  assert_eq!(
+    together.logical_cores,
+    cores.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+  );
+  assert_eq!(together.memory_bytes, memory.unwrap_or(0));
+}
+
+#[test]
+fn the_three_reads_map_to_the_record_as_given() {
+  let hardware = || Hardware {
+    cpu: Some("a cpu".to_owned()),
+    cores: Some(12),
+    memory: Some(1 << 34),
+  };
+
+  let read = Machine::assembled(
+    hardware(),
+    Some("0123abcd".to_owned()),
+    Some(" M Cargo.toml\n".to_owned()),
+  );
+
+  assert_eq!(
+    (read.cpu.as_str(), read.logical_cores, read.memory_bytes),
+    ("a cpu", 12, 1 << 34)
+  );
+  assert_eq!((read.commit.as_str(), read.dirty), ("0123abcd", true));
+
+  let clean = Machine::assembled(hardware(), Some(String::new()), Some(String::new()));
+
+  assert_eq!((clean.commit.as_str(), clean.dirty), (UNKNOWN, false));
+
+  let unread = Machine::assembled(Hardware::default(), None, None);
+
+  assert_eq!((unread.cpu.as_str(), unread.memory_bytes), (UNKNOWN, 0));
+  assert_eq!((unread.commit.as_str(), unread.dirty), (UNKNOWN, false));
+  assert!(unread.logical_cores >= 1);
+}

@@ -68,7 +68,7 @@ impl Fixture {
       entry
         .source
         .files
-        .push(SourceFile::measure(&dir, name).map_err(BenchError::other)?);
+        .push(SourceFile::measure(&dir, name, &the::store::Cancel::new()).map_err(BenchError::other)?);
     }
 
     let prefix = the::text::encoder::prefix(&entry);
@@ -103,7 +103,7 @@ impl Fixture {
   pub(super) fn store(&self, scratch: &Scratch) -> Result<ScratchStore, BenchError> {
     let store = scratch.store()?;
 
-    the::hub::add(&store, &self.entry, &self.dir).map_err(BenchError::other)?;
+    the::hub::add(&store, &self.entry, &self.dir, &the::store::Cancel::new()).map_err(BenchError::other)?;
 
     Ok(store)
   }

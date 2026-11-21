@@ -34,7 +34,18 @@ fn a_quick_run_profiles_every_stage_runs_both_steps_and_notes_the_device_lengths
     expected.push(format!("stage/{stage}/backward"));
   }
 
-  expected.extend(["encoder/step", "legacy/step", "cost/closed-form"].map(str::to_owned));
+  expected.extend(["encoder/step", "windowed/step", "cost/closed-form"].map(str::to_owned));
+  expected.extend(
+    [
+      "forward/uploads-per-batch",
+      "forward/uploads-per-batch/unheld",
+      "build/fresh",
+      "build/fresh/round-trip",
+      "load/held-out",
+      "load/held-out/filled",
+    ]
+    .map(str::to_owned),
+  );
 
   assert_eq!(names, expected);
   assert!(run.report.measurements.iter().all(|m| m.throughput.is_some()));

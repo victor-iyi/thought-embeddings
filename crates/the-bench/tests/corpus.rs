@@ -236,11 +236,7 @@ fn each_build_runs_in_a_child_and_reports_its_time_heap_max_rss_and_cpu_time() -
 
 /// The outermost process: writes the source folder, runs the parent on it, and removes it.
 fn outermost() -> CheckResult {
-  let res = the::store::workspace_res()?.ok_or("the test runs inside the workspace")?;
-  let parent = res.join("tmp");
-  std::fs::create_dir_all(&parent)?;
-
-  let work = tempfile::tempdir_in(&parent)?;
+  let work = tempfile::tempdir_in(the::store::scratch_root()?)?;
   let folder = work.path().join(DATASET);
   std::fs::create_dir_all(&folder)?;
 

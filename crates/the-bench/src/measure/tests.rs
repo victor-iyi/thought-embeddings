@@ -328,3 +328,114 @@ fn the_heap_figures_are_the_smallest_seen_and_the_range_is_how_far_they_spread()
 
   assert_eq!(heap_spread(&[]), None);
 }
+
+/// A counter and a reader of it, for a routine that adds to the counter.
+fn counter() -> (std::sync::Arc<std::sync::atomic::AtomicU64>, impl Fn() -> u64 + 'static) {
+  let count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+  let read = {
+    let count = std::sync::Arc::clone(&count);
+    move || count.load(std::sync::atomic::Ordering::SeqCst)
+  };
+
+  (count, read)
+}
+
+#[test]
+fn ops_count_only_the_routine_and_are_exact() -> TestResult {
+  use std::sync::atomic::Ordering::SeqCst;
+
+  for mode in [Mode::Quick, Mode::Full] {
+    let scratch = Scratch::under(None);
+    let (count, read) = counter();
+    let mut b = bencher(mode, &scratch);
+
+    b.samples(5).ops("tier calls", read);
+
+    // The set-up asks for 100 and the routine for 3: only the routine's are counted.
+    b.iter_with_setup(
+      || {
+        count.fetch_add(100, SeqCst);
+      },
+      |()| {
+        count.fetch_add(3, SeqCst);
+      },
+    );
+
+    let (timing, _) = b.finish()?;
+
+    assert_eq!(
+      timing.ops,
+      Some(Ops {
+        what: "tier calls".to_owned(),
+        count: 3,
+        range: 0
+      }),
+      "{mode:?}"
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn ops_that_vary_report_their_span() -> TestResult {
+  use std::sync::Arc;
+  use std::sync::atomic::AtomicU64;
+  use std::sync::atomic::Ordering::SeqCst;
+
+  let scratch = Scratch::under(None);
+  let count = Arc::new(AtomicU64::new(0));
+  let reads = Arc::new(AtomicU64::new(0));
+  let mut b = bencher(Mode::Full, &scratch);
+
+  let read = {
+    let (count, reads) = (Arc::clone(&count), Arc::clone(&reads));
+
+    move || {
+      reads.fetch_add(1, SeqCst);
+      count.load(SeqCst)
+    }
+  };
+
+  b.samples(5).ops("requests", read);
+
+  // The counter is read twice around each counted run, so the routine sees an odd number of reads while counted:
+  // 1, 3, 5 for the three counted runs, which ask 3, 5, 3.
+  b.iter(|| {
+    let asked = if (reads.load(SeqCst) / 2).is_multiple_of(2) {
+      3
+    } else {
+      5
+    };
+    count.fetch_add(asked, SeqCst);
+  });
+
+  let (timing, _) = b.finish()?;
+  let ops = timing.ops.ok_or("no ops")?;
+
+  assert_eq!((ops.what.as_str(), ops.count, ops.range), ("requests", 3, 2));
+
+  Ok(())
+}
+
+#[test]
+fn ops_are_read_around_the_one_run_of_a_bench_once_and_not_at_all_unnamed() -> TestResult {
+  use std::sync::atomic::Ordering::SeqCst;
+
+  let scratch = Scratch::under(None);
+  let (count, read) = counter();
+  let mut once = bencher(Mode::TimedOnce, &scratch);
+
+  once.ops("requests", read);
+  once.iter(|| count.fetch_add(7, SeqCst));
+
+  assert_eq!(once.finish()?.0.ops.map(|ops| (ops.count, ops.range)), Some((7, 0)));
+
+  let mut plain = bencher(Mode::Quick, &scratch);
+
+  plain.iter(|| ());
+
+  assert_eq!(plain.finish()?.0.ops, None);
+
+  Ok(())
+}

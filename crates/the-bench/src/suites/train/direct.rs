@@ -13,6 +13,7 @@ use the::store::Key;
 use the::train::feed::{Feed, FeedMode, MaskSource, StepPlan};
 use the::train::objective::{Objective, StepMasks};
 use the::train::optim::Stepper;
+use the::train::optim::ring::SyncPoints;
 use the::train::parts::OptimPart;
 
 use crate::error::BenchError;
@@ -86,6 +87,31 @@ impl<'r> Direct<'r> {
     })
   }
 
+  /// Leaves `lag` updates queued at each read of the scalar ring: the stepper made again, before any update.
+  ///
+  /// # Errors
+  ///
+  /// [`BenchError::Other`] for an optimiser that cannot be made.
+  pub(super) fn lag(&mut self, lag: usize) -> Result<(), BenchError> {
+    let recipe = &self.rig.recipe;
+
+    self.stepper = Stepper::new(&recipe.optim, &recipe.schedule, self.rig.compute, recipe.exec.log_every)
+      .map_err(BenchError::other)?
+      .with_lag(lag);
+
+    Ok(())
+  }
+
+  /// The sync points the stepper has made so far.
+  pub(super) fn sync_points(&self) -> SyncPoints {
+    self.stepper.sync_points()
+  }
+
+  /// Reads the scalar ring after every `every` updates instead of the recipe's cadence; 0 counts as 1.
+  pub(super) fn log_every(&mut self, every: u64) {
+    self.log_every = every.max(1);
+  }
+
   /// Updates done.
   pub(super) const fn done(&self) -> u64 {
     self.done
@@ -126,7 +152,7 @@ impl<'r> Direct<'r> {
   }
 
   /// One update: `accumulate` batches, the last of which steps the optimiser; the scalar ring is read every
-  /// `log_every` updates.
+  /// `log_every` updates, leaving the stepper's lag queued (none unless [`Direct::lag`] set one).
   ///
   /// # Errors
   ///
@@ -142,7 +168,7 @@ impl<'r> Direct<'r> {
     self.done += 1;
 
     if self.done.is_multiple_of(self.log_every) {
-      self.stepper.drain().map_err(BenchError::other)?;
+      self.stepper.drain_lagged().map_err(BenchError::other)?;
     }
 
     Ok(())

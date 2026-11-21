@@ -8,9 +8,10 @@
 //!
 //! - [`datasets`](mod@datasets): `the datasets`, the dataset registry and what this store has built.
 //! - [`ingest`](mod@ingest): `the ingest probe|fetch|build|status|verify`, the dataset engine.
+//! - [`obtain`](mod@obtain): `the obtain`, datasets fetched and built and models fetched, in one call.
 //! - [`store`](mod@store): `the store status|ls|verify|pin|unpin|pins|gc|push`, the content-addressed store.
 //! - [`bench`](mod@bench): `the bench`, the benchmark suites and where every crate stands.
-//! - [`verdict`](mod@verdict): `the verdict score|floors|parity`, embeddings scored with their basis and floors.
+//! - [`verdict`](mod@verdict): `the verdict score|floors`, embeddings scored with their basis and floors.
 //! - [`train`](mod@train): `the train plan|run|matrix|worker|resume`, plans and training runs of the catalogue.
 //! - [`runs`](mod@runs): `the runs ls|show|events|diff|summary|verify|pause|resume|stop|seal|export|pin|unpin|rm|
 //!   prune`, the runs this store knows.
@@ -39,7 +40,11 @@
 //!   and `bench` starts no further suite. The other `store` actions and `datasets` run to their end, then exit with
 //!   status 130.
 //! - **A second interrupt.** The process exits at once, after flushing the log files (it waits at most two seconds
-//!   for them).
+//!   for them), without the closing flush below.
+//! - **Closing.** However a command ends, an interrupted one included, the process then flushes the uploads its
+//!   store queued for the remote tier and waits for the runtime's jobs, within [`host::CLOSE_LIMIT`] (30 seconds).
+//!   Uploads not finished by then are sent by `the store push`. A background upload that failed turns a command that
+//!   succeeded into exit status 1.
 //! - **SIGHUP.** It is left as the process was started with it, so a run under `nohup` survives a hangup. Without
 //!   `nohup` a hangup ends the process at once.
 //!
@@ -51,6 +56,7 @@
 //! ```sh
 //! the datasets --all                                  # the whole registry
 //! the ingest build --dataset zuco1 --fetch            # download, parse, lower, index and pin ZuCo 1.0
+//! the obtain --dataset zuco1 --model tiny-bert        # a dataset and a model, fetched side by side
 //! the verdict floors --dataset zuco1 --gallery cross-reader-band:1 --loso   # the floors a score must beat
 //! the --json store verify                             # verify every artifact, as JSON
 //! the -v --log-json run.jsonl --trace-chrome trace.json bench --suite store
@@ -67,6 +73,7 @@ mod host;
 mod ingest;
 mod ir;
 mod models;
+mod obtain;
 mod output;
 mod parts;
 mod runs;
@@ -86,8 +93,8 @@ use the::store::Cancel;
 use the::telemetry::{self, Verbosity};
 
 use crate::host::{
-  INTERRUPTED, NOT_BUILT, REMOTE_ENV, ReleaseTelemetry, TELEMETRY, install_error_report, install_interrupt,
-  open_local_store, open_store,
+  INTERRUPTED, NOT_BUILT, REMOTE_ENV, ReleaseTelemetry, TELEMETRY, close, exit_after_close, install_error_report,
+  install_interrupt, open_local_store, open_store,
 };
 
 // `the bench` reports the heap each benchmark uses, and only the process's own allocator can count that. Counting is
@@ -195,6 +202,8 @@ enum Command {
   Parts(parts::Args),
   /// List every dataset the registry knows: implemented, planned and candidates, and which are built here.
   Datasets(datasets::Args),
+  /// Fetch and build datasets and fetch models in one call, on one download budget.
+  Obtain(obtain::Args),
   /// Build a dataset into the store (native parse, lowering to THE-IR), check it against an oracle, inspect it.
   Ingest {
     /// What to do with the dataset.
@@ -278,6 +287,7 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
       store::run(&open_store(cli)?, action, cli.json, cancel)?
     }
     Command::Datasets(args) => datasets::run(&open_store(cli)?, args, cli.json)?,
+    Command::Obtain(args) => obtain::run(cli, args, cancel)?,
     Command::Train { action } => train::run(cli, action, cancel)?,
     Command::Runs { action } => runs::run(cli, action, cancel)?,
     Command::Devices(args) => devices::run(cli, args, cancel)?,
@@ -362,7 +372,11 @@ fn main() -> Result<ExitCode> {
   let cancel = Cancel::default();
   install_interrupt(&cancel)?;
 
-  settle(run(&cli, &cancel), &cancel)
+  let result = settle(run(&cli, &cancel), &cancel);
+  let interrupted = cancel.is_cancelled();
+
+  // Before the telemetry guard drops, so the close's log lines reach the files.
+  exit_after_close(result, interrupted, close(&cancel))
 }
 
 #[cfg(test)]

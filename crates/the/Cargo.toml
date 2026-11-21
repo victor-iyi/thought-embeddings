@@ -13,6 +13,8 @@ authors.workspace = true
 # feature's `tempfile` enters no artifact's key. The GPU backends are forwarded down to `the-compute`.
 [features]
 testing = ["dep:tempfile", "the-view/testing", "the-text/testing"]
+# Test probes for the benchmarks: the counting tier, the local HTTP server and the replayed Hub. Never in the wheel.
+probes = ["the-store/testing", "the-ingest/testing", "the-hub/testing"]
 metal = ["the-train/metal", "the-text/metal"]
 cuda = ["the-train/cuda", "the-text/cuda"]
 rocm = ["the-train/rocm", "the-text/rocm"]
@@ -20,16 +22,19 @@ vulkan = ["the-train/vulkan", "the-text/vulkan"]
 
 [dependencies]
 the-store.workspace = true
+the-io.workspace = true
 the-ir.workspace = true
 the-adapter.workspace = true
-the-ingest.workspace = true
+# `net`: the downloads of datasets and models. The facade is the one path the CLI, the bench and the wheel take to
+# them, so no producer crate's closure holds the socket stack.
+the-ingest = { workspace = true, features = ["net"] }
 the-data.workspace = true
 the-view.workspace = true
 the-verdict.workspace = true
 the-compute.workspace = true
 the-kernels.workspace = true
 the-formats.workspace = true
-the-hub.workspace = true
+the-hub = { workspace = true, features = ["net"] }
 the-nn.workspace = true
 the-text.workspace = true
 the-runs.workspace = true
@@ -59,6 +64,8 @@ tempfile.workspace = true
 the = { workspace = true, features = ["testing"] }
 # The view examples run without arguments on the synthetic datasets behind `testing`.
 the-view = { workspace = true, features = ["testing"] }
+# The ZuCo view test (`zuco_prepare.rs`) writes its fixtures with `the_data::zuco::testing`.
+the-data = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

@@ -4,12 +4,11 @@
 //! candidates each query faced, its chance level and its interval. Nothing here knows a dataset: `floors` reads a
 //! built dataset through its view, and `score` reads a `.npz` the owner exported.
 //!
-//! - `score` scores an archive of embeddings (zte's extract format) on a gallery, for one held-out subject, every
-//!   subject in turn, or all queries pooled, with each floor beside every metric.
+//! - `score` scores an archive of embeddings (`.npz`: `embeddings` and the reading columns `the embed` writes) on a
+//!   gallery, for one held-out subject, every subject in turn, or all queries pooled, with each floor beside every
+//!   metric.
 //! - `floors` ranks a built dataset's readings with the floors alone, fold by fold, through the store: a floor of a
 //!   gallery is ranked once, and a rerun finds it.
-//! - `parity` compares the numbers `score` would print for an archive with a reference file written by zte's own
-//!   functions: the instrument check.
 //!
 //! A run stopped by an interrupt keeps every finished floor and reading in the store and exits with
 //! [`INTERRUPTED`]; a rerun does only the rest.
@@ -17,12 +16,10 @@
 //! ```sh
 //! the verdict floors --dataset zuco1 --gallery cross-reader-band:1 --loso
 //! the verdict score --embeddings run.npz --gallery text-band:1 --holdout ZAB --floors length:0,signature:total
-//! the verdict parity --npz case-main.npz --expected expected.json
 //! ```
 
 mod floors;
 mod galleries;
-mod parity;
 mod print;
 mod score;
 mod spec;
@@ -43,8 +40,6 @@ pub enum Action {
   Score(score::Args),
   /// Rank a built dataset's readings with the brain-free floors alone, fold by fold, through the store.
   Floors(floors::Args),
-  /// Compare what an archive scores with a reference file written by zte's own functions.
-  Parity(parity::Args),
 }
 
 /// How intervals are resampled, shared by the commands that print them.
@@ -71,16 +66,15 @@ impl Sampling {
 
 /// Runs one `the verdict` action and returns its exit status.
 ///
-/// `store` opens the store; `parity` runs without one. Work stops at its next checkpoint once `cancel` is set, and a
-/// cancelled run is reported on stderr as [`INTERRUPTED`], not as an error.
+/// `store` opens the store. Work stops at its next checkpoint once `cancel` is set, and a cancelled run is reported on
+/// stderr as [`INTERRUPTED`], not as an error.
 ///
 /// # Errors
 ///
 /// An error if the store cannot be opened, an archive or a dataset cannot be read, a floor or gallery cannot run on
-/// the readings, or JSON cannot be written. `parity` exits 1, not an error, when a number differs.
+/// the readings, or JSON cannot be written.
 pub fn run(store: impl FnOnce() -> Result<Store>, action: &Action, json: bool, cancel: &Cancel) -> Result<ExitCode> {
   let result = match action {
-    Action::Parity(args) => parity::run(args, json),
     Action::Score(args) => score::run(&store()?, args, json, cancel),
     Action::Floors(args) => floors::run(&store()?, args, json, cancel),
   };

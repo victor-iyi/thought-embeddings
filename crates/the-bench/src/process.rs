@@ -36,6 +36,9 @@ pub struct ProcessUsage {
   pub user_ns: u64,
   /// CPU time the kernel spent on the process's behalf, in nanoseconds.
   pub system_ns: u64,
+  /// Blocks the process read from storage (`ru_inblock`); 0 in a report written before it was counted.
+  #[serde(default)]
+  pub block_reads: u64,
 }
 
 impl ProcessUsage {
@@ -52,6 +55,7 @@ impl ProcessUsage {
       max_rss_bytes: rss_bytes(usage.max_rss(), cfg!(target_vendor = "apple")),
       user_ns: u64::try_from(usage.user_time().num_nanoseconds()).unwrap_or(0),
       system_ns: u64::try_from(usage.system_time().num_nanoseconds()).unwrap_or(0),
+      block_reads: u64::try_from(usage.block_reads()).unwrap_or(0),
     })
   }
 
@@ -163,6 +167,7 @@ mod tests {
         max_rss_bytes: 64 << 20,
         user_ns: 900_000_000,
         system_ns: 100_000_000,
+        block_reads: 0,
       }),
     }
   }
@@ -199,6 +204,17 @@ mod tests {
     };
 
     assert_eq!(find_line(&serde_json::to_string(&bare)?, "a/b"), Some(bare));
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_usage_line_saved_before_block_reads_reads_it_as_zero() -> Result<(), serde_json::Error> {
+    let saved = r#"{"max_rss_bytes": 67108864, "user_ns": 900000000, "system_ns": 100000000}"#;
+    let usage: ProcessUsage = serde_json::from_str(saved)?;
+
+    assert_eq!(usage.block_reads, 0);
+    assert_eq!(usage.max_rss_bytes, 64 << 20);
 
     Ok(())
   }

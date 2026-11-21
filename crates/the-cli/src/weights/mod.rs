@@ -5,15 +5,16 @@
 //! - `inspect FILE` reads a header (never the tensors) and prints the container, tensors, metadata and graph.
 //! - `export RUN` writes a finished run's selected weights, or with `--state` its last state's weights and the
 //!   optimiser state that belongs to them. A file is written whole or not at all, with its card beside it.
-//! - `import FILE` loads a `PyTorch`, safetensors or Python-system (`zte`) checkpoint into the model a recipe
-//!   builds over a dataset's montage, and reports what applied, what was missing and what was left over. With
-//!   `--check FILE.npz --held-out SUBJECT` the model then embeds that fold and each unit is compared with the file's.
+//! - `import FILE` loads a `PyTorch` or safetensors checkpoint into the model a recipe builds over a dataset's
+//!   montage, and reports what applied, what was missing and what was left over. With `--check FILE.npz --held-out
+//!   SUBJECT` the model then embeds that fold and each unit is compared with the file's.
 //!
 //! ```sh
 //! the weights formats
 //! the weights inspect model.safetensors
 //! the weights export demo/base/demo/loso/S1/1 --format safetensors --out base.safetensors
-//! the weights import best.pt --from zte --model legacy --recipe legacy.toml --dataset zuco1 --out base.bpk
+//! the weights import base.safetensors --from safetensors --model encoder --recipe RECIPE.toml --dataset zuco1 \
+//!   --out base.bpk
 //! ```
 
 mod check;

@@ -10,6 +10,8 @@
 //! | `ladder/step64` | the same, rounded up to a multiple of 64 | steps |
 //! | `step/masks-host` | the same, dropout masks drawn on the host and uploaded with the batch | steps |
 //! | `step/masks-device` | the same, masks drawn on the device | steps |
+//! | `side-table/uploads-per-step` | one epoch of steps as the step thread receives them, each step's integer tables in one side table | none: uploads a step |
+//! | `gradcache/pack-on-worker` | one epoch of chunked steps, the chunks packed on the feed's worker; the step thread's share | none: time |
 //!
 //! A step is the feed's next batch, the encoder forward from it, a backward pass from the sum of the sentence
 //! vectors and a wait for the device: the work between two optimiser updates, without the update.
@@ -35,6 +37,7 @@
 mod pairs;
 mod planning;
 pub(crate) mod rig;
+mod side;
 
 use crate::error::BenchError;
 use crate::suite::Suite;
@@ -69,6 +72,7 @@ pub fn feed(suite: &mut Suite) -> Result<(), BenchError> {
   planning::benchmarks(suite, &mut lazy)?;
   pairs::benchmarks(suite, &mut lazy)?;
   pairs::waste(suite, lazy.built())?;
+  side::benchmarks(suite, &mut lazy)?;
 
   if let Some(rig) = lazy.built() {
     if !suite.options().corpus.is_empty() {

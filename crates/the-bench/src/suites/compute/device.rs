@@ -97,9 +97,7 @@ pub(crate) fn flex(suite: &mut Suite) -> Result<&'static Compute, BenchError> {
 #[cfg(test)]
 pub(crate) fn for_tests() -> Result<&'static Compute, BenchError> {
   on(true, || {
-    let tmp = the::store::workspace_res()?.map(|res| res.join("tmp"));
-
-    crate::scratch::Scratch::under(tmp).tuning()
+    crate::scratch::Scratch::under(Some(the::store::scratch_root()?)).tuning()
   })
 }
 

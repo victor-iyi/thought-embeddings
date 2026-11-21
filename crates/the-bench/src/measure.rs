@@ -28,8 +28,11 @@
 //! ```
 
 use std::hint::black_box;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub use self::ops::Ops;
+use self::ops::{OpsReader, Run, around};
 pub use self::stats::{Stats, Throughput};
 pub(crate) use self::stats::{heap_spread, one_sample, to_f64};
 // Only the fixture suites read a median of their own samples.
@@ -117,6 +120,8 @@ pub(crate) struct Timing {
   pub(crate) heap: Option<Heap>,
   /// How far the counted runs disagreed, figure by figure; `None` after a single counted run.
   pub(crate) heap_range: Option<Heap>,
+  /// What one iteration asked of the counter, if the benchmark named one.
+  pub(crate) ops: Option<Ops>,
 }
 
 /// How a [`Bencher`] runs its routine.
@@ -157,6 +162,8 @@ pub struct Bencher<'suite> {
   samples: Option<usize>,
   /// What one iteration gets through, if said.
   throughput: Option<Throughput>,
+  /// The counter a routine is asked about, if said.
+  ops: Option<OpsReader>,
   /// The result, once measured.
   timing: Option<Timing>,
   /// The first failure of a call that cannot return one.
@@ -172,6 +179,7 @@ impl<'suite> Bencher<'suite> {
       scratch,
       samples: None,
       throughput: None,
+      ops: None,
       timing: None,
       failure: None,
     }
@@ -186,6 +194,22 @@ impl<'suite> Bencher<'suite> {
   /// Says that one iteration walks `items` items; the report then shows items per second.
   pub fn throughput_items(&mut self, items: u64) -> &mut Self {
     self.throughput = Some(Throughput::Items(items));
+    self
+  }
+
+  // The counter is read on the counted runs only, so reading it (which may take a lock) never touches a timed sample.
+  /// Says that one iteration asks a counted probe for `what` operations, which `read` counts; the report then shows
+  /// that exact count beside the time.
+  ///
+  /// `read` is a monotone counter (`move || probe.total()`); the bencher reads it just before and after the
+  /// routine of each counted run, never around set-up or timed samples. A run of [`Suite::bench_once`](crate::Suite::bench_once)
+  /// is read around its one run. A process benchmark carries no count, because its child's counters are not this
+  /// process's. A row carries one count: a second call replaces the first.
+  pub fn ops(&mut self, what: &'static str, read: impl Fn() -> u64 + 'static) -> &mut Self {
+    self.ops = Some(OpsReader {
+      what,
+      read: Rc::new(read),
+    });
     self
   }
 
@@ -240,25 +264,42 @@ impl<'suite> Bencher<'suite> {
   ///
   /// The routine's first error, and [`BenchError::NotMeasuredOnce`] on a second measurement in one benchmark.
   pub fn try_iter<T>(&mut self, mut routine: impl FnMut() -> Result<T, BenchError>) -> Result<(), BenchError> {
-    self.measure(|pass| match pass {
+    let reader = self.ops.clone();
+    let reads_timed = self.mode == Mode::TimedOnce;
+
+    self.measure(reader.as_ref(), |pass| match pass {
       Pass::Timed(iterations) => {
-        let start = Instant::now();
-
-        for _ in 0..iterations {
-          black_box(routine()?);
-        }
-
-        Ok((start.elapsed(), None))
-      }
-      Pass::Counted => {
-        let (time, heap) = Tracking::measure(|| {
+        let timed = || {
           let start = Instant::now();
-          black_box(routine()?);
+
+          for _ in 0..iterations {
+            black_box(routine()?);
+          }
 
           Ok::<_, BenchError>(start.elapsed())
-        });
+        };
 
-        Ok((time?, heap))
+        let (time, ops) = around(reader.as_ref().filter(|_| reads_timed), timed);
+
+        Ok(Run {
+          time: time?,
+          heap: None,
+          ops,
+        })
+      }
+      Pass::Counted => {
+        let counted = || {
+          Tracking::measure(|| {
+            let start = Instant::now();
+            black_box(routine()?);
+
+            Ok::<_, BenchError>(start.elapsed())
+          })
+        };
+
+        let ((time, heap), ops) = around(reader.as_ref(), counted);
+
+        Ok(Run { time: time?, heap, ops })
       }
     })
   }
@@ -284,34 +325,52 @@ impl<'suite> Bencher<'suite> {
     mut setup: impl FnMut() -> Result<I, BenchError>,
     mut routine: impl FnMut(I) -> Result<T, BenchError>,
   ) -> Result<(), BenchError> {
-    self.measure(|pass| match pass {
+    let reader = self.ops.clone();
+    let reads_timed = self.mode == Mode::TimedOnce;
+
+    self.measure(reader.as_ref(), |pass| match pass {
       Pass::Timed(iterations) => {
         let mut total = Duration::ZERO;
+        let mut ops = None;
 
         for _ in 0..iterations {
           let input = setup()?;
           let start = Instant::now();
-          let output = routine(input);
+
+          let (output, grown) = around(reader.as_ref().filter(|_| reads_timed), || routine(input));
+
+          if let Some(grown) = grown {
+            *ops.get_or_insert(0) += grown;
+          }
+
           total += start.elapsed();
 
           drop(black_box(output?));
         }
 
-        Ok((total, None))
+        Ok(Run {
+          time: total,
+          heap: None,
+          ops,
+        })
       }
       Pass::Counted => {
         let input = setup()?;
 
-        let ((time, output), heap) = Tracking::measure(|| {
-          let start = Instant::now();
-          let output = routine(input);
+        let counted = || {
+          Tracking::measure(|| {
+            let start = Instant::now();
+            let output = routine(input);
 
-          (start.elapsed(), output)
-        });
+            (start.elapsed(), output)
+          })
+        };
+
+        let (((time, output), heap), ops) = around(reader.as_ref(), counted);
 
         drop(black_box(output?));
 
-        Ok((time, heap))
+        Ok(Run { time, heap, ops })
       }
     })
   }
@@ -324,14 +383,17 @@ impl<'suite> Bencher<'suite> {
   }
 
   /// Warms up, samples and counts through `pass`, which runs the routine as each [`Pass`] says and returns the time
-  /// spent in the routine alone.
+  /// spent in the routine alone, and what `reader` saw it ask of its counter.
   fn measure(
     &mut self,
-    mut pass: impl FnMut(Pass) -> Result<(Duration, Option<Heap>), BenchError>,
+    reader: Option<&OpsReader>,
+    mut pass: impl FnMut(Pass) -> Result<Run, BenchError>,
   ) -> Result<(), BenchError> {
     if self.timing.is_some() {
       return Err(BenchError::NotMeasuredOnce(self.name.to_owned()));
     }
+
+    let ops_of = |deltas: &[u64]| reader.and_then(|reader| reader.summed(deltas));
 
     let once = match self.mode {
       Mode::Full => None,
@@ -339,12 +401,13 @@ impl<'suite> Bencher<'suite> {
       Mode::TimedOnce => Some(pass(Pass::Timed(1))?),
     };
 
-    if let Some((time, heap)) = once {
+    if let Some(run) = once {
       self.timing = Some(Timing {
-        stats: one_sample(per_iteration(time, 1)),
+        stats: one_sample(per_iteration(run.time, 1)),
         iterations: 1,
-        heap,
+        heap: run.heap,
         heap_range: None,
+        ops: ops_of(&run.ops.into_iter().collect::<Vec<_>>()),
       });
 
       return Ok(());
@@ -355,10 +418,10 @@ impl<'suite> Bencher<'suite> {
     let mut batch = 1;
 
     let estimate_ns = loop {
-      let (time, _) = pass(Pass::Timed(batch))?;
+      let run = pass(Pass::Timed(batch))?;
 
       if begun.elapsed() >= WARM_UP || batch >= MAX_ITERATIONS {
-        break per_iteration(time, batch);
+        break per_iteration(run.time, batch);
       }
 
       batch *= 2;
@@ -369,25 +432,30 @@ impl<'suite> Bencher<'suite> {
     let begun = Instant::now();
 
     while !enough(samples.len(), begun.elapsed(), estimate_ns, self.samples) {
-      let (time, _) = pass(Pass::Timed(iterations))?;
-      samples.push(per_iteration(time, iterations));
+      let run = pass(Pass::Timed(iterations))?;
+      samples.push(per_iteration(run.time, iterations));
     }
 
-    // The heap is counted on runs of their own, so counting never slows a timed sample.
+    // The heap and the counter are read on runs of their own, so counting never slows a timed sample.
     let mut heaps = Vec::with_capacity(HEAP_RUNS);
+    let mut grown = Vec::with_capacity(HEAP_RUNS);
 
     for _ in 0..HEAP_RUNS {
-      let (_, heap) = pass(Pass::Counted)?;
-      heaps.extend(heap);
+      let run = pass(Pass::Counted)?;
+
+      heaps.extend(run.heap);
+      grown.extend(run.ops);
     }
 
     let (heap, heap_range) = heap_spread(&heaps).unzip();
+    let ops = ops_of(&grown);
 
     self.timing = Stats::from_samples(&samples).map(|stats| Timing {
       stats,
       iterations,
       heap,
       heap_range,
+      ops,
     });
 
     Ok(())
@@ -411,6 +479,7 @@ impl<'suite> Bencher<'suite> {
   }
 }
 
+mod ops;
 mod stats;
 #[cfg(test)]
 mod tests;

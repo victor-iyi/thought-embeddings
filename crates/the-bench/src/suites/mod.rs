@@ -9,6 +9,7 @@
 //! | Suite | What it measures |
 //! |---|---|
 //! | [`store`](mod@store) | the content-addressed store: hashing, publishing, verifying, file writers, upkeep |
+//! | [`io`](mod@io) | the async runtime and its bridges: first use, `block_on`, `compute`, `ordered`, `Flight`, a lane, permits |
 //! | [`formats`](mod@formats) | the readers of source formats: MAT v5, MAT v7.3, HDF5 datasets, sample conversion |
 //! | [`ir`](mod@ir) | THE-IR: writing, opening and reading a recording, the dataset index, the text table |
 //! | [`ingest`](mod@ingest) | the engine on a whole dataset: a first build, a rerun that does nothing, a verify |
@@ -22,10 +23,17 @@
 //! | [`train`](mod@train) | a training step composed of parts against one written directly, GradCache, slots, resume |
 //! | [`weights`](mod@weights) | the cost of every weight format, written and read |
 //! | [`runs`](mod@runs) | the journal, segments, the reader and retention |
+//! | [`net`](mod@net) | downloads: connections, requests and bytes of a fetch, a resume, a cancel, the Hub's fetch, pin and add |
+//! | [`dash`](mod@dash) | the dashboard server: a run page, the live strip, a snapshot, a backfilled stream, idle connections |
+//! | [`journey`](mod@journey) | the paths a user takes today, in series: obtain, follow, tabs, a matrix |
 //! | [`text`](mod@text) | tokenising, the BERT forward pass on a tiny fixture, and building targets |
 
 pub mod compute;
 pub mod corpus;
+#[cfg(all(test, feature = "fixtures"))]
+mod counts;
+#[cfg(feature = "fixtures")]
+pub mod dash;
 #[cfg(feature = "fixtures")]
 pub mod data;
 #[cfg(feature = "fixtures")]
@@ -33,12 +41,23 @@ pub mod feed;
 #[cfg(feature = "fixtures")]
 pub mod formats;
 pub mod ingest;
+pub mod io;
 pub mod ir;
+#[cfg(feature = "fixtures")]
+pub mod journey;
+#[cfg(feature = "fixtures")]
+pub mod net;
 pub mod nn;
+#[cfg(test)]
+mod probe;
+#[cfg(feature = "fixtures")]
+mod reads;
 #[cfg(feature = "fixtures")]
 pub mod runs;
 mod script;
 mod signal;
+#[cfg(feature = "fixtures")]
+mod slow;
 pub mod store;
 mod synthetic;
 pub mod text;
@@ -51,13 +70,20 @@ pub mod weights;
 pub use self::compute::compute;
 pub use self::corpus::corpus;
 #[cfg(feature = "fixtures")]
+pub use self::dash::dash;
+#[cfg(feature = "fixtures")]
 pub use self::data::data;
 #[cfg(feature = "fixtures")]
 pub use self::feed::feed;
 #[cfg(feature = "fixtures")]
 pub use self::formats::formats;
 pub use self::ingest::ingest;
+pub use self::io::io;
 pub use self::ir::ir;
+#[cfg(feature = "fixtures")]
+pub use self::journey::journey;
+#[cfg(feature = "fixtures")]
+pub use self::net::net;
 pub use self::nn::nn;
 #[cfg(feature = "fixtures")]
 pub use self::runs::runs;
@@ -72,11 +98,12 @@ use crate::error::BenchError;
 use crate::run::SuiteFn;
 
 /// The suites that need the `fixtures` feature: they use test writers or test helpers.
-pub const FIXTURES: &[&str] = &["formats", "data", "feed", "train", "runs"];
+pub const FIXTURES: &[&str] = &["formats", "data", "feed", "train", "runs", "net", "dash", "journey"];
 
 /// Every suite of this build, by name. Without the `fixtures` feature the suites of [`FIXTURES`] are left out.
 pub const ALL: &[(&str, SuiteFn)] = &[
   ("store", store),
+  ("io", io),
   #[cfg(feature = "fixtures")]
   ("formats", formats),
   ("ir", ir),
@@ -95,6 +122,12 @@ pub const ALL: &[(&str, SuiteFn)] = &[
   ("weights", weights),
   #[cfg(feature = "fixtures")]
   ("runs", runs),
+  #[cfg(feature = "fixtures")]
+  ("net", net),
+  #[cfg(feature = "fixtures")]
+  ("dash", dash),
+  #[cfg(feature = "fixtures")]
+  ("journey", journey),
   ("text", text),
 ];
 
@@ -150,7 +183,7 @@ mod tests {
     assert_eq!(names.len(), ALL.len());
 
     for name in [
-      "store", "ir", "ingest", "view", "verdict", "corpus", "compute", "nn", "weights", "text",
+      "store", "io", "ir", "ingest", "view", "verdict", "corpus", "compute", "nn", "weights", "text",
     ] {
       assert!(names.contains(name), "{name}");
     }

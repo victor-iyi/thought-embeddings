@@ -1,9 +1,8 @@
-//! `the weights import`: a checkpoint loaded into the model a recipe builds over a dataset's montage.
+//! `the weights import`: a checkpoint is loaded into the model a recipe builds over a dataset's montage.
 //!
 //! The model's sizes come from the recipe, its electrode basis and sampling rate from the dataset's frame, and the
 //! width of its head from the recipe's text model, as a run would build it. The file is checked against all of
 //! that: a tensor the model lacks, or one the file has no place for, is an error unless `--partial` says otherwise.
-//! A checkpoint of the Python system (`zte`) is the Python-equivalent arm's, and nothing else's.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -12,10 +11,10 @@ use clap::ValueEnum;
 use clap::builder::PossibleValuesParser;
 use color_eyre::eyre::{Result, WrapErr as _, bail, ensure};
 use serde::Serialize;
+use the::compute::burn::module::Module as _;
 use the::formats::FormatKind;
 use the::hub::source::ModelSpec;
 use the::nn::config::ModelConfig;
-use the::nn::model::Model;
 use the::nn::weights::{self, Format, LoadOptions, LoadReport, SaveOptions};
 use the::store::{Cancel, Key};
 use the::train::Recipe;
@@ -32,15 +31,13 @@ use crate::train::compute;
 /// Where a checkpoint comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Origin {
-  /// A checkpoint of the Python system: a pickled dict whose `model` key holds the state dict.
-  Zte,
   /// A `PyTorch` state dict.
   Torch,
   /// A safetensors file, with Burn's names or `PyTorch`'s.
   Safetensors,
 }
 
-/// `the weights import FILE --from zte|torch|safetensors --model KIND --recipe FILE --dataset ID ...`.
+/// `the weights import FILE --from torch|safetensors --model KIND --recipe FILE --dataset ID ...`.
 #[derive(Debug, clap::Args)]
 pub struct ImportArgs {
   /// The checkpoint.
@@ -69,8 +66,9 @@ pub struct ImportArgs {
   /// The device that builds the model [default: flex].
   #[arg(long)]
   device: Option<String>,
-  /// Compare the imported model's embeddings with the Python system's, from this `.npz`: the dataset's units are
-  /// embedded with the model and each is compared with the file's. Exits 1 when a value is off by more than 1e-4.
+  /// Compare the imported model's embeddings with a reference `.npz` (one `the embed` wrote), unit by unit: the
+  /// dataset's units are embedded with the model and each is compared with the file's. Exits 1 when a value is off
+  /// by more than 1e-4.
   #[arg(long, value_name = "FILE.npz", requires = "held_out")]
   check: Option<PathBuf>,
   /// With `--check`: the held-out subject of the fold the file was made on.
@@ -137,25 +135,12 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
   let text_dim = text_dim(recipe.text.model())?;
   let model = model_for(&store, &recipe, &args.dataset, text_dim, 0, &compute, cancel)?.model;
 
-  let (model, report) = match (args.source, model) {
-    (Origin::Zte, Model::Legacy(arm)) => {
-      let (arm, report) = the::nn::legacy::import_zte(arm, &args.file, &compute)?;
-
-      (Model::Legacy(arm), report)
-    }
-    (Origin::Zte, Model::Encoder(_)) => {
-      bail!("a checkpoint of the Python system is the Python-equivalent arm's: use `--model legacy`")
-    }
-    (_, model) => {
-      let options = LoadOptions {
-        naming: args.naming.map(Into::into),
-        partial: args.partial,
-        ..LoadOptions::default()
-      };
-
-      weights::load(model, &args.file, &options, &compute)?
-    }
+  let options = LoadOptions {
+    naming: args.naming.map(Into::into),
+    partial: args.partial,
+    ..LoadOptions::default()
   };
+  let (model, report) = weights::load(model, &args.file, &options, &compute)?;
 
   let digest = weights::digest(&model)?;
 
@@ -175,7 +160,17 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
         roles: &args.role.roles(),
       };
 
-      Some(check::run(&store, &recipe, &model, &compute, &fold, file, cancel)?)
+      // Embedded as a run's held-out rows are, by a copy that records no graph: the model as built records one on the
+      // training device, whose forward does not reproduce those rows bit for bit.
+      Some(check::run(
+        &store,
+        &recipe,
+        &model.valid(),
+        &compute,
+        &fold,
+        file,
+        cancel,
+      )?)
     }
     _ => None,
   };
@@ -219,7 +214,6 @@ fn printed(args: &ImportArgs, report: &LoadReport, digest: Key, check: Option<Ch
   Printed {
     file: args.file.clone(),
     from: match args.source {
-      Origin::Zte => "zte",
       Origin::Torch => "torch",
       Origin::Safetensors => "safetensors",
     },
@@ -243,7 +237,7 @@ fn check_container(args: &ImportArgs) -> Result<()> {
     .format;
 
   let expected = match args.source {
-    Origin::Zte | Origin::Torch => FormatKind::Torch,
+    Origin::Torch => FormatKind::Torch,
     Origin::Safetensors => FormatKind::Safetensors,
   };
 

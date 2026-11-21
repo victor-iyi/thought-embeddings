@@ -20,7 +20,6 @@ mod host;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use clap::Subcommand;
 use color_eyre::eyre::{Result, WrapErr as _};
@@ -31,9 +30,6 @@ use the::store::{Cancel, Key};
 use crate::Cli;
 use crate::host::open_store;
 use crate::output::{emit, human_bytes};
-
-/// How often the serving process looks at its cancellation token.
-const WATCH: Duration = Duration::from_millis(100);
 
 /// The arguments of `the dash`: how to serve, or a snapshot.
 #[derive(Debug, clap::Args)]
@@ -177,13 +173,16 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     opened(dashboard.url());
   }
 
-  while !cancel.is_cancelled() {
-    std::thread::sleep(WATCH);
-  }
+  serve_until_cancelled(cancel);
 
   dashboard.stop().wrap_err("the server did not stop cleanly")?;
 
   Ok(ExitCode::SUCCESS)
+}
+
+/// Returns once `cancel` has fired; the thread sleeps on the token and wakes the moment it is set.
+fn serve_until_cancelled(cancel: &Cancel) {
+  cancel.wait();
 }
 
 /// Asks the system to open `url` in a browser; a failure is said on stderr and never stops the server.
@@ -198,5 +197,51 @@ fn opened(url: &str) {
 
   if let Err(error) = std::process::Command::new(program).arg(url).spawn() {
     anstream::eprintln!("cannot open {url} with {program}: {error}");
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::mpsc;
+  use std::time::Duration;
+
+  use super::*;
+
+  /// More than any wake needs: the tests assert that the call answers, not how fast.
+  const PATIENCE: Duration = Duration::from_secs(30);
+
+  #[test]
+  fn serving_stops_at_once_when_already_cancelled() {
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    serve_until_cancelled(&cancel);
+  }
+
+  #[test]
+  fn serving_wakes_when_cancelled_from_another_thread() {
+    let cancel = Cancel::new();
+    let (sender, answered) = mpsc::channel();
+
+    let waiting = cancel.clone();
+    let thread = std::thread::spawn(move || {
+      serve_until_cancelled(&waiting);
+
+      sender.send(()).ok();
+    });
+
+    assert!(
+      answered.recv_timeout(Duration::from_millis(50)).is_err(),
+      "nothing has fired the token yet"
+    );
+
+    cancel.cancel();
+
+    assert!(
+      answered.recv_timeout(PATIENCE).is_ok(),
+      "the wait ended when the token fired"
+    );
+
+    thread.join().ok();
   }
 }

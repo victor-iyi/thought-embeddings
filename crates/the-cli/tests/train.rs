@@ -3,6 +3,7 @@
 //!
 //! - `plan --json` prints the keys the library computes for the same catalogue and store, and refuses what it must.
 //! - `run` requires `--scratch` for a recipe file and refuses it for a catalogue name; a run prints one JSON document.
+//! - The `run ID` line is printed once the run opens by that id, never before.
 //! - SIGINT exits 130 after "state at update N kept", and the same command continues and finishes, whether it came
 //!   before the first state was sealed or after; `kill -9` then the
 //!   same command continues from the last state and never reads as superseded; `the runs rm --apply` on a stopped run,
@@ -16,6 +17,7 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -392,6 +394,46 @@ fn sigint_exits_130_after_keeping_the_state_and_the_same_command_continues_and_f
   assert!(again.status.success(), "{stderr}");
   assert!(stderr.contains("segment(s) of this run in the store"), "{stderr}");
   assert!(listed(&made, "finished")?.is_some(), "the run finished");
+
+  Ok(())
+}
+
+#[test]
+fn the_run_line_names_a_run_that_opens_by_that_id_the_moment_it_is_printed() -> TestResult {
+  let (dir, made) = demo()?;
+  let log = dir.path().join("named.jsonl");
+
+  let mut child = spawn(&made, &log, &LONG)?;
+  let mut stderr = BufReader::new(child.stderr.take().ok_or("the child has no stderr")?);
+  let mut line = String::new();
+
+  while !line.starts_with("run ") {
+    line.clear();
+
+    if stderr.read_line(&mut line)? == 0 {
+      child.kill()?;
+      return Err("the binary closed stderr before it named the run".into());
+    }
+  }
+
+  // Held still the moment the line is read, the child cannot open the run after it named it: the open sees the store
+  // as the line left it, with no retry.
+  signal(&child, "-STOP")?;
+  let id = line
+    .split_whitespace()
+    .nth(1)
+    .ok_or("the line names no run")?
+    .to_owned();
+  let opened = the::runs::open(&Store::open(&made.store)?, &id).map(|_| ());
+  signal(&child, "-CONT")?;
+  signal(&child, "-INT")?;
+
+  let (code, _) = finish(&mut child)?;
+  let mut rest = String::new();
+  stderr.read_to_string(&mut rest)?;
+
+  assert!(opened.is_ok(), "`{}` did not open: {opened:?}", line.trim_end());
+  assert_eq!(code, Some(130), "{rest}");
 
   Ok(())
 }

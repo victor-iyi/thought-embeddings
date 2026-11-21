@@ -4,18 +4,19 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use color_eyre::eyre::{Result, bail};
 use serde::Serialize;
-use the::compute::NUMERICS_EPOCH;
+use the::compute::{Compute, NUMERICS_EPOCH};
+use the::hub::Registry;
 use the::runs::event::Origin;
 use the::runs::segment::chain::{self, Sides};
 use the::store::{Cancel, Key, Store};
-use the::text::Provider;
 use the::train::{Outcome, RunSpec};
 
 use super::spec::{Wanted, spec};
-use super::{STOPPED, compute, provider};
+use super::{STOPPED, compute_beside, provider_over, requested};
 use crate::Cli;
 use crate::host::INTERRUPTED;
 use crate::output::emit;
@@ -113,9 +114,21 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     tasks: args.tasks.as_deref(),
     sets: &sets,
   };
-  let spec = spec(&store, &wanted)?;
 
-  train(&store, spec, args.device.as_deref(), !args.no_eval, cli.json, cancel)
+  // With `--device` the device is known before the spec is read, so the two are made side by side.
+  let Some(device) = args.device.as_deref() else {
+    let spec = spec(&store, &wanted)?;
+
+    return train(&store, spec, None, !args.no_eval, cli.json, cancel);
+  };
+
+  let (compute, (mut spec, registry)) = compute_beside(&store, requested(device), || {
+    Ok((spec(&store, &wanted)?, Registry::find()?))
+  })?;
+
+  device.clone_into(&mut spec.recipe.exec.device);
+
+  trained(&store, &spec, &compute, registry, !args.no_eval, cli.json, cancel)
 }
 
 /// Trains `spec` on `device` (else the recipe's, else the default) to its record or a stop, evaluates a finished run
@@ -137,13 +150,48 @@ pub fn train(
     device.clone_into(&mut spec.recipe.exec.device);
   }
 
-  let compute = compute(store, spec.recipe.exec.requested_device())?;
-  let provider = provider(&compute)?;
+  let (compute, registry) = compute_beside(store, spec.recipe.exec.requested_device(), || Ok(Registry::find()?))?;
+
+  trained(store, &spec, &compute, registry, evaluate, json, cancel)
+}
+
+/// Trains `spec` on `compute` with the text models of `registry`: [`train`] once the device and the registry are open.
+///
+/// # Errors
+///
+/// As [`train`], but for the opening of the device and the registry.
+fn trained(
+  store: &Store,
+  spec: &RunSpec,
+  compute: &Compute,
+  registry: Registry,
+  evaluate: bool,
+  json: bool,
+  cancel: &Cancel,
+) -> Result<ExitCode> {
+  let provider = provider_over(registry, compute);
   let exec = spec.recipe.exec.clone();
 
-  let key = found(store, &spec, &provider, cancel)?;
-  let probe = Some(the::dash::probe::system());
-  let outcome = the::train::run(store, &spec, &compute, &exec, &provider, probe, cancel)?;
+  // The inputs are prepared once: their key names the run here, and the same inputs train it.
+  let prepared = the::train::contrastive::prepare_run(store, spec, &provider, cancel)?;
+  let key = prepared.key();
+  let found = found(store, &key, spec)?;
+
+  // The run reads by its key only once an attempt has opened it, so the line waits for that; a run that opens no
+  // attempt (a hit, a busy run) already reads, and gets its line once the call returns.
+  let said = AtomicBool::new(false);
+  let outcome = the::train::contrastive::run_prepared(store, &prepared, compute, &exec, cancel, |lifecycle| {
+    lifecycle
+      .with_probe(the::dash::probe::system())
+      .with_on_open(Box::new(|_| {
+        said.store(true, Ordering::Relaxed);
+        anstream::eprint!("{found}");
+      }))
+  })?;
+
+  if !said.load(Ordering::Relaxed) {
+    anstream::eprint!("{found}");
+  }
 
   let mut printed = Printed {
     run: key,
@@ -165,7 +213,7 @@ pub fn train(
       printed.run = finished.key();
 
       if evaluate {
-        let report = the::train::evaluate(store, finished, &compute, cancel)?;
+        let report = the::train::evaluate(store, finished, compute, cancel)?;
         printed.report = Some(report.key());
         printed.headline = Some(report.headline());
       }
@@ -219,28 +267,24 @@ pub fn train(
   Ok(code)
 }
 
-/// The key `spec` runs under, its inputs built or found first; says on stderr when the local store already holds
-/// segments of that run, so the command continues after them.
+/// The lines that name the run under `key` on stderr: its id and name, and, when the local store already holds
+/// segments of it, how far they go, since the command continues after them.
 ///
 /// # Errors
 ///
-/// The errors of preparing the inputs and of reading the chain.
-fn found(store: &Store, spec: &RunSpec, provider: &Provider, cancel: &Cancel) -> Result<Key> {
-  let key = the::train::contrastive::run_key(store, spec, provider, cancel)?;
-
+/// The errors of reading the chain.
+fn found(store: &Store, key: &Key, spec: &RunSpec) -> Result<String> {
   // The local side only: the run joins the tier's links itself, and the line is about this store.
-  let chain = chain::read(store, &key, NUMERICS_EPOCH, Sides::Local)?;
+  let chain = chain::read(store, key, NUMERICS_EPOCH, Sides::Local)?;
 
-  anstream::eprintln!("run {} ({})", the::runs::pins::id(&key), spec.name());
-
-  if let Some(last) = chain.links.last() {
+  let found = chain.links.last().map_or_default(|last| {
     let units = last.units().map_or(0, |(_, most)| most);
 
-    anstream::eprintln!(
-      "found {} segment(s) of this run in the store, up to update {units}: continuing after them",
+    format!(
+      "found {} segment(s) of this run in the store, up to update {units}: continuing after them\n",
       chain.links.len()
-    );
-  }
+    )
+  });
 
-  Ok(key)
+  Ok(format!("run {} ({})\n{found}", the::runs::pins::id(key), spec.name()))
 }

@@ -1,12 +1,16 @@
-//! The `nn` suite: the thought encoder a stage at a time, and one whole training step of it.
+//! The `nn` suite: the thought encoder a stage at a time, and one whole training step of it and of the windowed model.
 //!
 //! | Benchmarks | What one iteration does | The rate counts |
 //! |---|---|---|
 //! | `stage/<stage>/forward` | runs one stage forward over every tile (or the readings) of a step, then waits for the device | multiply-adds of the stage |
 //! | `stage/<stage>/backward` | runs that stage forward, then backward from the sum of its output, then waits | three times its multiply-adds |
 //! | `encoder/step` | one training step of the encoder: forward, backward from the sum of the sentence vectors, a wait | three times the forward multiply-adds |
-//! | `legacy/step` | the same for the Python-equivalent arm, on fixed windows | readings |
+//! | `windowed/step` | the windowed model's step, on fixed windows | readings |
 //! | `cost/closed-form` | evaluates the closed forms over the step's exact and padded lengths | windows and readings |
+//! | `forward/uploads-per-batch` | one encoder forward over the step, its shapes seen before; `ops` counts tables uploaded | |
+//! | `forward/uploads-per-batch/unheld` | the same forward with every constant table built at its use | |
+//! | `build/fresh`, `build/fresh/round-trip` | `Model::build`, then `named`; or then `to_bpk` and `from_bpk` | |
+//! | `load/held-out`, `load/held-out/filled` | `init::skeleton`, or `Model::build`, then `from_bpk` of the step's model | |
 //!
 //! The stages are `fit` (forward only: it has no weights), `projection`, `stem`, `temporal-attention`,
 //! `temporal-feed-forward`, `temporal-stack`, `pool`, `word-stack` and `head`. The stack is the encoder's own
@@ -34,6 +38,7 @@
 //! them and as the device runs them, and what each stage row counts. The rate column of each stage row is then
 //! multiply-adds a second.
 
+mod constants;
 mod corpus;
 mod lengths;
 mod stages;
@@ -84,6 +89,7 @@ pub fn nn(suite: &mut Suite) -> Result<(), BenchError> {
 
   stages::benchmarks(suite, &mut context, &make, compute)?;
   whole::benchmarks(suite, &mut context, &make, compute, &workload)?;
+  constants::benchmarks(suite, &mut context, &make, compute)?;
 
   if let Some(context) = &context {
     suite.note(device::describe(compute));

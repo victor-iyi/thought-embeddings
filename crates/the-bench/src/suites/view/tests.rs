@@ -45,6 +45,20 @@ const NAMES: [&str; 36] = [
   "band/long/half",
 ];
 
+/// The rows that need the `fixtures` feature, which follow the others.
+#[cfg(feature = "fixtures")]
+const COHORT: &[&str] = &[
+  "legs/serial",
+  "open/narrowed",
+  "fit/loso-12-folds/cold",
+  "prefetch/36-recordings/slow-tier",
+  "fit/loso-12-folds/cold/zscore-subject",
+];
+
+/// The same without the feature: none.
+#[cfg(not(feature = "fixtures"))]
+const COHORT: &[&str] = &[];
+
 #[test]
 fn a_quick_run_builds_and_hits_every_view_and_says_how_large_the_dataset_was() -> TestResult {
   let (_root, store) = crate::testing::store()?;
@@ -52,7 +66,7 @@ fn a_quick_run_builds_and_hits_every_view_and_says_how_large_the_dataset_was() -
 
   let names: Vec<&str> = run.report.measurements.iter().map(|m| m.name.as_str()).collect();
 
-  assert_eq!(names, NAMES);
+  assert_eq!(names, NAMES.iter().chain(COHORT).copied().collect::<Vec<_>>());
 
   assert!(
     run.report.measurements.iter().all(|m| m.throughput.is_some()),

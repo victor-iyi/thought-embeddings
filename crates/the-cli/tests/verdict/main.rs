@@ -1,13 +1,12 @@
 //! `the verdict`: floors on built datasets (a KaraOne-shaped trial cohort and a reading cohort) through the store's
-//! cache, scores of archives against the parity fixtures, and the parity instrument check.
+//! cache, and scores of the committed synthetic cases.
 //!
-//! One file per action (`floors`, `score`, `parity`); this one holds what they share.
+//! One file per action (`floors`, `score`); this one holds what they share.
 
 #[path = "../common/mod.rs"]
 mod common;
 
 mod floors;
-mod parity;
 mod score;
 
 use std::path::{Path, PathBuf};

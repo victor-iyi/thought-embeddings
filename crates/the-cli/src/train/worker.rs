@@ -5,13 +5,14 @@
 use std::process::ExitCode;
 
 use color_eyre::eyre::{Result, ensure, eyre};
+use the::hub::Registry;
 use the::runs::live::host_name;
 use the::store::{Cancel, Key};
 use the::train::Plan;
 use the::train::matrix::{WorkOptions, WorkOutcome};
 
 use super::plan::{Selection, make};
-use super::{STOPPED, compute, provider};
+use super::{STOPPED, compute_beside, provider_over};
 use crate::Cli;
 use crate::output::emit;
 
@@ -50,34 +51,38 @@ pub struct Args {
 pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let store = super::store(cli)?;
 
-  let plan = match (&args.plan, &args.experiment) {
-    (Some(key), _) => Plan::read(&store, key)?,
-    (None, Some(experiment)) => {
-      let dataset = args
-        .dataset
-        .as_deref()
-        .ok_or_else(|| eyre!("--dataset names the dataset"))?;
-      let selection = Selection {
-        dataset: dataset.to_owned(),
-        arms: None,
-        folds: None,
-        seeds: None,
-        protocol: None,
-      };
+  // The plan is read (or made) while the device opens.
+  let (compute, (plan, registry)) = compute_beside(&store, args.device.as_deref(), || {
+    let plan = match (&args.plan, &args.experiment) {
+      (Some(key), _) => Plan::read(&store, key)?,
+      (None, Some(experiment)) => {
+        let dataset = args
+          .dataset
+          .as_deref()
+          .ok_or_else(|| eyre!("--dataset names the dataset"))?;
+        let selection = Selection {
+          dataset: dataset.to_owned(),
+          arms: None,
+          folds: None,
+          seeds: None,
+          protocol: None,
+        };
 
-      make(
-        &store,
-        experiment,
-        dataset,
-        &selection.options(cli.remote_asked, false),
-        cancel,
-      )?
-    }
-    (None, None) => return Err(eyre!("name a plan with --plan KEY, or an experiment and --dataset")),
-  };
+        make(
+          &store,
+          experiment,
+          dataset,
+          &selection.options(cli.remote_asked, false),
+          cancel,
+        )?
+      }
+      (None, None) => return Err(eyre!("name a plan with --plan KEY, or an experiment and --dataset")),
+    };
 
-  let compute = compute(&store, args.device.as_deref())?;
-  let provider = provider(&compute)?;
+    Ok((plan, Registry::find()?))
+  })?;
+
+  let provider = provider_over(registry, &compute);
 
   let owner = args
     .name

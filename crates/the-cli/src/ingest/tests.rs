@@ -39,6 +39,7 @@ fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_o
       dataset: "zuco1".to_owned(),
       source: source.clone(),
       downloads: Some(1),
+      refresh: false,
     },
     Action::Build {
       dataset: "zuco1".to_owned(),
@@ -46,6 +47,7 @@ fn a_cancelled_fetch_or_build_returns_interrupted_without_touching_the_network_o
       fetch: false,
       jobs: Some(1),
       downloads: None,
+      refresh: false,
     },
   ];
 
@@ -161,4 +163,20 @@ fn a_build_reports_the_work_it_did_twice_and_says_nothing_when_it_raced_with_no_
   );
 
   Ok(())
+}
+
+#[test]
+fn refresh_needs_fetch_on_build() {
+  use clap::Parser as _;
+
+  let refused = crate::Cli::try_parse_from(["the", "ingest", "build", "--refresh"]).err();
+
+  assert_eq!(
+    refused.map(|error| error.kind()),
+    Some(clap::error::ErrorKind::MissingRequiredArgument),
+    "a build that does not fetch lists nothing to refresh"
+  );
+
+  assert!(crate::Cli::try_parse_from(["the", "ingest", "build", "--fetch", "--refresh"]).is_ok());
+  assert!(crate::Cli::try_parse_from(["the", "ingest", "fetch", "--refresh"]).is_ok());
 }

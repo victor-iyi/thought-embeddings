@@ -2,12 +2,13 @@
 //! handler, the error report, and the store the command line names.
 
 use std::io::IsTerminal as _;
+use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use color_eyre::config::{HookBuilder, Theme};
 use color_eyre::eyre::{Result, WrapErr as _};
-use the::store::{Cancel, DirTier, Store};
+use the::store::{Cancel, DirTier, Publisher, Store};
 use the::telemetry;
 
 use crate::{Cli, ColorArg};
@@ -26,6 +27,15 @@ pub(super) const REMOTE_ENV: &str = "THE_STORE_REMOTE";
 // Long enough for a busy disk to take the last block of the log, short enough that "exits at once" stays true.
 /// The longest a second interrupt waits for the log files before the process exits.
 pub(super) const LAST_FLUSH: Duration = Duration::from_secs(2);
+
+/// The longest the end of a command waits for queued uploads and the runtime's jobs, together.
+pub(super) const CLOSE_LIMIT: Duration = Duration::from_secs(30);
+
+/// The store [`open_store`] last returned with the CLI's publisher on it, kept for [`close`] to flush.
+///
+/// A clone shares the publisher with the one the command works in. Nothing else is stored here: a store opened
+/// without the CLI's publisher has nothing for the CLI to flush.
+static OPENED: Mutex<Option<Store>> = Mutex::new(None);
 
 /// The telemetry guard, where the interrupt handler can reach it: a hard exit drops it first, flushing the files.
 pub(super) static TELEMETRY: Mutex<Option<telemetry::Guard>> = Mutex::new(None);
@@ -134,7 +144,10 @@ pub(super) fn install_error_report(color: ColorArg) -> Result<()> {
     .install()
 }
 
-/// Opens the store the command line names (`--store`, else [`default_root`]), with `--remote` as its remote tier.
+/// Opens the store the command line names (`--store`, else [`default_root`]), with `--remote` as its remote tier and,
+/// when there is a tier, a background [`Publisher`] that uploads what the command makes.
+///
+/// The store is kept for [`close`], which flushes the uploads when the command ends.
 ///
 /// # Errors
 ///
@@ -143,12 +156,89 @@ pub(super) fn install_error_report(color: ColorArg) -> Result<()> {
 ///
 /// [`default_root`]: the::store::default_root
 pub(super) fn open_store(cli: &Cli) -> Result<Store> {
+  let store = open_store_without_publisher(cli)?;
+
+  if cli.remote.is_none() {
+    return Ok(store);
+  }
+
+  let store = store.with_publisher(Publisher::default());
+
+  remember(&OPENED, &store);
+
+  Ok(store)
+}
+
+/// Opens the store the command line names with `--remote` as its remote tier, and no publisher of the CLI's.
+///
+/// Training uses this: a matrix worker attaches its own publisher, and two on one store would upload twice.
+///
+/// # Errors
+///
+/// As [`open_store`].
+pub(super) fn open_store_without_publisher(cli: &Cli) -> Result<Store> {
   let store = open_local_store(cli)?;
 
   Ok(match &cli.remote {
     Some(remote) => store.with_remote(DirTier::open(remote)?),
     None => store,
   })
+}
+
+/// Keeps `store` in `slot` unless it already holds one: a command opens one store, and the first stays.
+fn remember(slot: &Mutex<Option<Store>>, store: &Store) {
+  slot
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner)
+    .get_or_insert_with(|| store.clone());
+}
+
+/// Ends the process's work in the one order every host uses: flush the uploads of the store the command opened,
+/// then wait for the runtime's jobs, within [`CLOSE_LIMIT`].
+///
+/// `cancel` is the run's root token, only read: an interrupted run still flushes. With nothing opened the uploads
+/// are skipped and the runtime is still waited for.
+///
+/// # Errors
+///
+/// [`StoreError::Publisher`](the::store::StoreError::Publisher) for an upload that failed.
+pub(super) fn close(cancel: &Cancel) -> Result<()> {
+  close_slot(&OPENED, cancel, CLOSE_LIMIT)
+}
+
+/// [`close`] over the store in `slot`, taken out of it, within `limit`.
+fn close_slot(slot: &Mutex<Option<Store>>, cancel: &Cancel, limit: Duration) -> Result<()> {
+  let opened = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+
+  the::close(opened.as_ref(), cancel, limit)?;
+
+  Ok(())
+}
+
+/// The exit status of a command once the process has closed.
+///
+/// `interrupted` is whether the interrupt was taken during the command. An upload that failed turns a command that
+/// succeeded into an error naming `the store push` (a failed upload must not read as success). A command that
+/// failed, stopped on a request or was interrupted keeps its own result, and the upload's error is only logged.
+///
+/// # Errors
+///
+/// The command's own error; or, for a successful command, the failed upload.
+pub(super) fn exit_after_close(command: Result<ExitCode>, interrupted: bool, closed: Result<()>) -> Result<ExitCode> {
+  let Err(upload) = closed else {
+    return command;
+  };
+
+  match command {
+    Ok(code) if code == ExitCode::SUCCESS && !interrupted => Err(upload.wrap_err(
+      "an upload to the remote tier failed; the local store is complete and `the store push` sends what is missing",
+    )),
+    other => {
+      tracing::warn!(error = %upload, "an upload to the remote tier failed; `the store push` sends what is missing");
+
+      other
+    }
+  }
 }
 
 /// Opens the local store the command line names (`--store`, else [`default_root`]), with no remote tier whatever
@@ -169,18 +259,4 @@ pub(super) fn open_local_store(cli: &Cli) -> Result<Store> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn the_telemetry_guard_is_released_once() {
-    *TELEMETRY.lock().unwrap_or_else(PoisonError::into_inner) = Some(telemetry::Guard::default());
-
-    assert!(
-      release_telemetry().is_some(),
-      "the interrupt handler can take the guard"
-    );
-
-    assert!(release_telemetry().is_none(), "and nothing is dropped twice");
-  }
-}
+mod tests;
