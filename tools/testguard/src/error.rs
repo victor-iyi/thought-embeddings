@@ -35,7 +35,7 @@ pub enum GuardError {
   },
   /// Binaries have no budget entry of their own, and the run was told to require one.
   #[error(
-    "{} test binaries have no entry in the budgets file: {}; run `testguard run --update-budgets -- <the same \
+    "{} test binaries, bench targets or examples have no entry in the budgets file: {}; run `testguard run --update-budgets -- <the same \
      arguments>` to measure them",
     .binaries.len(),
     .binaries.join(", ")
@@ -43,6 +43,14 @@ pub enum GuardError {
   MissingBudgets {
     /// The `package:target` keys without an entry.
     binaries: Vec<String>,
+  },
+  /// An `--example` spec is not `PACKAGE:NAME [ARG ...]`.
+  #[error("bad example `{spec}`: {reason}")]
+  Example {
+    /// The spec, as typed.
+    spec: String,
+    /// What is wrong with it.
+    reason: String,
   },
   /// A measuring child gave no result line.
   #[error("{0}")]

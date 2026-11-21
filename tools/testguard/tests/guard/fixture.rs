@@ -1,5 +1,10 @@
 //! The fixture package, the scratch folders and the runners the checks of the guard share.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -79,9 +84,24 @@ pub(crate) fn command(manifest: &Path, target: &Path, report: &Path, extra: &[&s
   command
 }
 
-/// Runs `testguard run` over the fixture with `extra` options and the environment `env`.
+/// The build folder of a test of its own under `dir`.
+///
+/// A run with a result cache hashes the programs cargo links into the target folder, and every cargo run there links
+/// them again; a test that looks at the cache therefore builds in a folder no other test builds in.
+pub(crate) fn own_target(dir: &Path) -> PathBuf {
+  dir.join("target")
+}
+
+/// Runs `testguard run` over the fixture with `extra` options and the environment `env`; a run with a cache builds in
+/// a folder of its own, any other in the shared one.
 pub(crate) fn guard(dir: &Path, extra: &[&str], env: &[(&str, &str)]) -> (Output, Report) {
-  guard_at(&manifest(), &shared_target(), dir, extra, env)
+  let target = if extra.contains(&"--cache") {
+    own_target(dir)
+  } else {
+    shared_target()
+  };
+
+  guard_at(&manifest(), &target, dir, extra, env)
 }
 
 /// Runs `testguard run` over the package at `manifest`, and returns its output and the report it wrote.

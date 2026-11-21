@@ -1,5 +1,10 @@
 //! `testguard closures` end to end, on a workspace of one path package.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

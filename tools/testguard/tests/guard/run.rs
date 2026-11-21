@@ -7,7 +7,7 @@ use testguard::budgets::Budgets;
 use testguard::report::Outcome;
 
 use crate::fixture::{
-  PROBE, command, entry_of, guard, guard_at, manifest, probe, scratch, shared_target, text, tracked_tree,
+  PROBE, command, entry_of, guard, guard_at, manifest, own_target, probe, scratch, shared_target, text, tracked_tree,
 };
 
 #[test]
@@ -258,7 +258,7 @@ fn a_pass_is_cached_the_moment_its_binary_ends_even_if_the_run_never_finishes() 
   let report_path = dir.join("partial.json");
   let mut run = command(
     &manifest(),
-    &shared_target(),
+    &own_target(&dir),
     &report_path,
     &options,
     &[("FIXTURE_HANG", "1")],
@@ -432,7 +432,7 @@ fn a_run_of_ignored_tests_is_never_served_from_the_cache() {
   let run = || {
     let output = command(
       &manifest(),
-      &shared_target(),
+      &own_target(&dir),
       &report,
       &["--cache", text(&cache), "--root", text(&root)],
       &[],

@@ -40,37 +40,44 @@ pub struct Discovery {
 
 /// A cargo message line, with only the fields this reads.
 #[derive(Deserialize)]
-struct Message {
+pub(crate) struct Message {
   /// What the message is about; test executables come in `compiler-artifact` messages.
-  reason: String,
+  pub(crate) reason: String,
   /// The package, in cargo's id format.
   #[serde(default)]
-  package_id: String,
+  pub(crate) package_id: String,
   /// The target the artifact was built from.
-  target: Option<Target>,
+  pub(crate) target: Option<Target>,
   /// The package's manifest.
   #[serde(default)]
-  manifest_path: String,
+  pub(crate) manifest_path: String,
   /// The executable, for an artifact that is one.
-  executable: Option<String>,
+  pub(crate) executable: Option<String>,
   /// The profile the artifact was built with.
-  profile: Option<Profile>,
+  pub(crate) profile: Option<Profile>,
 }
 
 /// The `target` of a cargo message.
 #[derive(Deserialize)]
-struct Target {
+pub(crate) struct Target {
   /// The target's name.
-  name: String,
-  /// Its kinds (`lib`, `bin`, `test`, `bench`, ...).
-  kind: Vec<String>,
+  pub(crate) name: String,
+  /// Its kinds (`lib`, `bin`, `test`, `bench`, `example`, ...).
+  pub(crate) kind: Vec<String>,
 }
 
 /// The `profile` of a cargo message.
 #[derive(Deserialize)]
-struct Profile {
+pub(crate) struct Profile {
   /// Whether the artifact is a test harness build.
-  test: bool,
+  pub(crate) test: bool,
+}
+
+/// The cargo message lines in `stdout`; lines that are not messages are skipped.
+pub(crate) fn messages(stdout: &str) -> impl Iterator<Item = Message> {
+  stdout
+    .lines()
+    .filter_map(|line| serde_json::from_str::<Message>(line).ok())
 }
 
 /// Splits the arguments after `--` into those for `cargo test` and those for each test binary: at the first `--`.
@@ -82,6 +89,11 @@ pub fn split_arguments(arguments: &[String]) -> (&[String], &[String]) {
   }
 }
 
+/// The cargo to run: `CARGO` when the environment names one, else `cargo` from the path.
+pub(crate) fn cargo() -> std::ffi::OsString {
+  std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
 /// Builds the tests with `cargo test --no-run` and returns every test executable, in a stable order, with the other
 /// executables the build made.
 ///
@@ -91,9 +103,7 @@ pub fn split_arguments(arguments: &[String]) -> (&[String], &[String]) {
 ///
 /// [`GuardError::Spawn`] if cargo cannot start, [`GuardError::Cargo`] if it fails to build.
 pub fn discover(cargo_arguments: &[String]) -> Result<Discovery, GuardError> {
-  let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-
-  let output = Command::new(&cargo)
+  let output = Command::new(cargo())
     .args(["test", "--no-run", "--message-format=json"])
     .args(cargo_arguments)
     .stdin(Stdio::null())
@@ -158,9 +168,7 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
       continue;
     }
 
-    let manifest_dir = PathBuf::from(&message.manifest_path)
-      .parent()
-      .map_or_default(PathBuf::from);
+    let manifest_dir = manifest_dir(&message.manifest_path);
 
     binaries.push(TestBinary {
       package: package_name(&message.package_id),
@@ -175,11 +183,16 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
   binaries
 }
 
+/// The folder of a package's manifest, which is the working directory cargo gives its tests and examples.
+pub(crate) fn manifest_dir(manifest_path: &str) -> PathBuf {
+  PathBuf::from(manifest_path).parent().map_or_default(PathBuf::from)
+}
+
 /// The package name in a cargo package id, in either of cargo's formats.
 ///
 /// `path+file:///x/the-store#0.1.0` names the package by its folder; `registry+...#serde@1.0.0` and the older
 /// `the-store 0.1.0 (path+file:///x)` name it outright.
-fn package_name(id: &str) -> String {
+pub(crate) fn package_name(id: &str) -> String {
   if let Some((location, fragment)) = id.split_once('#') {
     return match fragment.split_once('@') {
       Some((name, _)) => name.to_owned(),

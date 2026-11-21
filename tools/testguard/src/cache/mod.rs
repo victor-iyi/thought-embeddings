@@ -125,34 +125,60 @@ pub fn tracked_files(root: &Path) -> Result<Vec<PathBuf>, GuardError> {
   Ok(files)
 }
 
+/// What one tracked file contributes to the tree digest.
+enum Content {
+  /// A `.rs` file: only its name counts, since its bytes reach the key through the compiled code.
+  Skipped,
+  /// A file that is gone or unreadable.
+  Missing,
+  /// Its length and the hash of its bytes.
+  Hashed(u64, blake3::Hash),
+}
+
 /// The hash of the tracked paths and of the contents of those that are not `.rs` files.
 ///
 /// A tracked file that is gone or unreadable (a deleted file git still lists, a dangling link) is hashed as missing,
-/// so its absence is part of the key too.
-///
-/// # Errors
-///
-/// None today; the signature leaves room for a read failure that must not be ignored.
-pub fn tree_digest(root: &Path, files: &[PathBuf]) -> Result<blake3::Hash, GuardError> {
+/// so its absence is part of the key too. The files are read in parallel and combined in index order, so the digest
+/// does not depend on the thread count.
+#[must_use]
+pub fn tree_digest(root: &Path, files: &[PathBuf]) -> blake3::Hash {
+  let contents: Vec<Content> = files
+    .par_iter()
+    .map(|file| {
+      if file.extension().is_some_and(|extension| extension == "rs") {
+        return Content::Skipped;
+      }
+
+      let mut hasher = blake3::Hasher::new();
+
+      match File::open(root.join(file)).and_then(|mut handle| copy_into(&mut hasher, &mut handle)) {
+        Ok(length) => Content::Hashed(length, hasher.finalize()),
+        Err(_) => Content::Missing,
+      }
+    })
+    .collect();
+
   let mut hasher = blake3::Hasher::new();
 
-  for file in files {
+  for (file, content) in files.iter().zip(&contents) {
     let name = file.to_string_lossy();
 
     hasher.update(&(name.len() as u64).to_le_bytes());
     hasher.update(name.as_bytes());
 
-    if file.extension().is_some_and(|extension| extension == "rs") {
-      continue;
+    match content {
+      Content::Skipped => {}
+      Content::Hashed(length, hash) => {
+        hasher.update(&length.to_le_bytes());
+        hasher.update(hash.as_bytes());
+      }
+      Content::Missing => {
+        hasher.update(b"missing");
+      }
     }
-
-    match File::open(root.join(file)).and_then(|mut handle| copy_into(&mut hasher, &mut handle)) {
-      Ok(length) => hasher.update(&length.to_le_bytes()),
-      Err(_) => hasher.update(b"missing"),
-    };
   }
 
-  Ok(hasher.finalize())
+  hasher.finalize()
 }
 
 /// `tree` combined with the bytes of the `.env` file at the top of `root`, or with its absence.

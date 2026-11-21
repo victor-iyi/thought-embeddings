@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
+use testguard::examples::Example;
 use testguard::run::{Options, run};
 
 mod closures;
@@ -26,7 +27,7 @@ struct Cli {
 /// The subcommands.
 #[derive(Subcommand)]
 enum Command {
-  /// Builds the tests, runs every test binary under the memory and time budgets, and reports.
+  /// Builds the tests and examples, runs every test binary and example under the memory and time budgets, and reports.
   Run(RunArguments),
   /// Writes closures.lock; with `--check`, compares it with the files it fingerprints, without cargo; with
   /// `--verify`, computes every closure again and compares.
@@ -86,6 +87,12 @@ struct RunArguments {
   /// The folder whose git-tracked files key the cache [default: the workspace].
   #[arg(long, value_name = "DIR")]
   root: Option<PathBuf>,
+  /// Runs an example from the workspace root beside the test binaries, as a job of the same scheduler: `PACKAGE:NAME
+  /// [ARG ...]`, split on whitespace (so no argument may hold a space). Repeatable. Every example is built once, with
+  /// `cargo build --examples` and the package and feature arguments of the test build, and judged against the budget
+  /// of its key `PACKAGE:example/NAME`.
+  #[arg(long = "example", value_name = "SPEC", value_parser = Example::parse)]
+  examples: Vec<Example>,
   /// Arguments for `cargo test`; after a `--` of their own, for each test binary.
   #[arg(last = true, allow_hyphen_values = true, value_name = "CARGO_TEST_ARGS")]
   cargo_arguments: Vec<String>,
@@ -134,6 +141,7 @@ fn main_inner() -> anyhow::Result<ExitCode> {
         update_budgets: arguments.update_budgets,
         root: arguments.root.unwrap_or(workspace),
         cargo_arguments: arguments.cargo_arguments,
+        examples: arguments.examples,
       };
 
       let report = run(&options, &guard)?;
