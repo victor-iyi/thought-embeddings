@@ -3,9 +3,12 @@
 
 use std::path::PathBuf;
 
+use rayon::prelude::*;
+
 use super::verify::unreadable;
 use super::{Artifact, Store};
 use crate::error::StoreError;
+use crate::io::{Lane, pool};
 use crate::key::Key;
 use crate::manifest::Manifest;
 
@@ -33,6 +36,8 @@ pub(super) enum TierCopy {
   Keep,
   /// The copy failed verification when it was fetched: [`Tier::replace`](crate::Tier::replace).
   Replace,
+  /// A read just found no copy: [`Tier::publish_absent`](crate::Tier::publish_absent).
+  Absent,
 }
 
 impl Store {
@@ -44,6 +49,7 @@ impl Store {
     let published = match tier {
       TierCopy::Keep => remote.publish(&artifact.manifest, &artifact.dir),
       TierCopy::Replace => remote.replace(&artifact.manifest, &artifact.dir),
+      TierCopy::Absent => remote.publish_absent(&artifact.manifest, &artifact.dir),
     };
 
     if let Err(error) = published {
@@ -55,7 +61,8 @@ impl Store {
   /// Publishes every local artifact the remote tier lacks. Returns how many were uploaded; 0 without a remote tier.
   ///
   /// Artifacts go one after another, oldest first, and the call stops at the first one that cannot be uploaded: the
-  /// ones before it stay uploaded, the ones after it are not tried. Every local manifest is read before anything is
+  /// ones before it stay uploaded, the ones after it are not tried. Whether the tier holds each is asked first, of
+  /// every artifact at once. [`Store::push_many`] is the parallel form, for named keys. Every local manifest is read before anything is
   /// uploaded, so one unreadable manifest fails the whole call with nothing uploaded. Each local copy is verified
   /// before it goes (by its stamp when nothing changed), as [`Store::push_one`] does: a corrupt one is quarantined
   /// and skipped, never uploaded.
@@ -67,10 +74,21 @@ impl Store {
   pub fn push(&self) -> Result<usize, StoreError> {
     let Some(remote) = &self.remote else { return Ok(0) };
 
+    let listed = self.list()?;
+
+    // Every probe at once on the leaf lane, rows by index; the uploads stay one after another, in order.
+    let held: Vec<Result<bool, StoreError>> = pool(Lane::Leaf).install(|| {
+      listed
+        .par_iter()
+        .with_max_len(1)
+        .map(|manifest| remote.has(&manifest.key))
+        .collect()
+    });
+
     let mut pushed = 0;
 
-    for manifest in self.list()? {
-      if remote.has(&manifest.key)? {
+    for (manifest, held) in listed.iter().zip(held) {
+      if held? {
         continue;
       }
 
@@ -79,17 +97,19 @@ impl Store {
         continue;
       };
 
-      remote.publish(&artifact.manifest, &artifact.dir)?;
+      remote.publish_absent(&artifact.manifest, &artifact.dir)?;
       pushed += 1;
     }
 
     Ok(pushed)
   }
 
-  /// The same store with no remote tier: publishing through it uploads nothing, and a miss is never fetched.
+  /// The same store with no remote tier and no background publisher: publishing through it uploads nothing, and a
+  /// miss is never fetched.
   ///
   /// It shares the root, the locks and the pins with `self`. A caller that must not wait for uploads publishes
-  /// through it and pushes with [`Store::push_one`] on a thread of its own.
+  /// through it and pushes with [`Store::push_one`] on a thread of its own; what it publishes never enters the
+  /// queue of `self`'s publisher ([`Store::with_publisher`]).
   ///
   /// # Examples
   ///
@@ -112,6 +132,7 @@ impl Store {
     Store {
       root: self.root.clone(),
       remote: None,
+      publisher: None,
     }
   }
 
@@ -162,17 +183,39 @@ impl Store {
       return Err(StoreError::NothingToPush { key: *key });
     };
 
+    let found = remote.manifest(key);
+    self.upload_unless_held(key, &artifact, found)
+  }
+
+  /// [`Store::push_one`] once the local copy is verified and the tier's manifest read (`found`): compares, or uploads
+  /// and reads the tier's manifest once more.
+  ///
+  /// # Errors
+  ///
+  /// As [`Store::push_one`].
+  pub(super) fn upload_unless_held(
+    &self,
+    key: &Key,
+    artifact: &Artifact,
+    found: Result<Option<Manifest>, StoreError>,
+  ) -> Result<Pushed, StoreError> {
+    let Some(remote) = &self.remote else {
+      return Ok(Pushed::NoTier);
+    };
+
     let ours = artifact.manifest.output;
 
-    match remote.manifest(key) {
+    match found {
       Ok(Some(theirs)) => return Ok(compare(ours, &theirs, Pushed::Same)),
-      Ok(None) => {}
+      // Read just now and not there: the upload reads nothing first.
+      Ok(None) => remote.publish_absent(&artifact.manifest, &artifact.dir)?,
       // A copy whose manifest does not read is not complete: the upload replaces it.
-      Err(error) if unreadable(&error) => tracing::warn!(%key, %error, "replacing an unreadable copy on the tier"),
+      Err(error) if unreadable(&error) => {
+        tracing::warn!(%key, %error, "replacing an unreadable copy on the tier");
+        remote.publish(&artifact.manifest, &artifact.dir)?;
+      }
       Err(error) => return Err(error),
     }
-
-    remote.publish(&artifact.manifest, &artifact.dir)?;
 
     match remote.manifest(key)? {
       Some(theirs) => Ok(compare(ours, &theirs, Pushed::Uploaded)),

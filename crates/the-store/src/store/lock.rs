@@ -110,12 +110,20 @@ impl Store {
     })
   }
 
-  /// Tries the per-key lock once. `None` means another producer (in this or another process) holds it.
+  // No section that tries a key's lock fans out work today, so there is no `try_lock` taken inside `apart`; the name
+  // says at each call that the section needs no lent pool.
+  /// Tries the per-key lock once, for a section that fans out no parallel work while it holds the lock (renames and
+  /// removals only), so it needs no lent pool.
   ///
   /// # Errors
   ///
   /// [`StoreError::Io`] if the lock file cannot be opened or locking fails for a reason other than contention.
-  pub(super) fn try_lock(&self, key: &Key) -> Result<Option<KeyLock>, StoreError> {
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, on a leaf-lane thread.
+  pub(super) fn try_lock_unfanned(&self, key: &Key) -> Result<Option<KeyLock>, StoreError> {
+    crate::io::assert_off_leaf("a key lock");
     Self::acquire(&self.lock_path(key), Mode::Try, Some(key))
   }
 
@@ -123,24 +131,51 @@ impl Store {
   /// staging, for the moment it takes).
   ///
   /// Used for a provisional key, before its staging is created: any number of producers may share it, and an
-  /// exclusive [`Store::try_lock`] (which `sweep_staging` and `gc` take before removing an entry) fails while one
+  /// exclusive [`Store::try_lock_unfanned`] (which `sweep_staging` and `gc` take before removing an entry) fails while one
   /// does.
   ///
   /// # Errors
   ///
   /// [`StoreError::Io`] if the lock file cannot be opened or locked.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, on a leaf-lane thread or outside [`crate::apart`].
   pub(super) fn lock_shared(&self, key: &Key) -> Result<KeyLock, StoreError> {
+    crate::io::assert_off_leaf("a key lock");
+    assert_apart();
     let path = self.lock_path(key);
 
     Self::acquire(&path, Mode::Shared, Some(key))?.ok_or_else(|| never_refused(&path))
   }
 
-  /// Takes the per-key lock, blocking (not polling) while another producer holds it.
+  /// Takes the per-key lock from inside [`crate::apart`], blocking (not polling) while another producer holds it.
   ///
   /// # Errors
   ///
   /// [`StoreError::Io`] if the lock file cannot be opened or locked.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, on a leaf-lane thread or outside [`crate::apart`].
   pub(super) fn lock(&self, key: &Key) -> Result<KeyLock, StoreError> {
+    crate::io::assert_off_leaf("a key lock");
+    assert_apart();
+    self.lock_unfanned(key)
+  }
+
+  /// Takes the per-key lock, blocking while another producer holds it, for a section that fans out no parallel work
+  /// while it holds the lock (renames and removals only), so it needs no lent pool.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] if the lock file cannot be opened or locked.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, on a leaf-lane thread.
+  pub(super) fn lock_unfanned(&self, key: &Key) -> Result<KeyLock, StoreError> {
+    crate::io::assert_off_leaf("a key lock");
     let path = self.lock_path(key);
 
     Self::acquire(&path, Mode::Wait, Some(key))?.ok_or_else(|| never_refused(&path))
@@ -181,6 +216,17 @@ impl Store {
 
     Self::acquire(&path, mode, None)?.ok_or_else(|| never_refused(&path))
   }
+}
+
+// A section under a key lock that fans work out on the caller's pool can wait for ever on a job that needs this very
+// lock: inside `apart` its jobs stay on a lent pool no other producer reaches.
+/// Panics in debug builds when a key lock is taken outside [`crate::apart`].
+fn assert_apart() {
+  debug_assert!(
+    crate::is_apart(),
+    "a key lock outside `apart`: run the locked section in `Store::apart`, or take the lock unfanned if it fans out \
+     nothing"
+  );
 }
 
 /// The error for a blocking lock that answered "held by someone else", which only a single try can.
@@ -224,3 +270,68 @@ fn still_linked(_file: &fs::File, _path: &Path) -> Result<bool, StoreError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, debug_assertions))]
+mod leaf_tests {
+  //! A leaf-lane thread never takes a key lock.
+
+  use std::panic::{AssertUnwindSafe, catch_unwind};
+
+  use super::*;
+  use crate::io::{Lane, build_lane};
+  use crate::testing::TestResult;
+
+  #[test]
+  fn a_leaf_thread_that_takes_a_key_lock_is_caught() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let key = Key::from(blake3::hash(b"leaf"));
+    let leaf = build_lane(Lane::Leaf, 1)?;
+
+    let caught = leaf.install(|| {
+      [
+        catch_unwind(AssertUnwindSafe(|| drop(store.lock_shared(&key)))).is_err(),
+        catch_unwind(AssertUnwindSafe(|| drop(store.lock(&key)))).is_err(),
+        catch_unwind(AssertUnwindSafe(|| drop(store.try_lock_unfanned(&key)))).is_err(),
+        catch_unwind(AssertUnwindSafe(|| drop(store.lock_unfanned(&key)))).is_err(),
+      ]
+    });
+
+    assert_eq!(
+      caught, [true; 4],
+      "every way to take a key lock panics on a leaf thread"
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_key_lock_outside_apart_is_caught() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let key = Key::from(blake3::hash(b"apart"));
+
+    let caught = [
+      catch_unwind(AssertUnwindSafe(|| drop(store.lock_shared(&key)))).is_err(),
+      catch_unwind(AssertUnwindSafe(|| drop(store.lock(&key)))).is_err(),
+    ];
+
+    assert_eq!(caught, [true; 2], "lock_shared and lock each panic outside `apart`");
+
+    let inside = crate::apart(|| -> Result<(), StoreError> {
+      drop(store.lock_shared(&key)?);
+      drop(store.lock(&key)?);
+
+      Ok(())
+    })?;
+
+    assert!(inside.is_ok(), "inside `apart` each takes the lock: {inside:?}");
+    assert!(
+      store.lock_unfanned(&key).is_ok(),
+      "the unfanned lock is taken anywhere else"
+    );
+    assert!(store.try_lock_unfanned(&key)?.is_some(), "and so is the unfanned try");
+
+    Ok(())
+  }
+}

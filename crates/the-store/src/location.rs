@@ -105,11 +105,11 @@ pub fn anchor(path: &Path) {
 ///
 /// # Examples
 ///
-/// Scratch space for a tool or an example belongs under `res/tmp`:
+/// The store and the scratch folder both live under it:
 ///
 /// ```no_run
 /// let res = the_store::workspace_res()?.ok_or("run inside the workspace")?;
-/// let scratch = res.join("tmp");
+/// let store = res.join("store");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn workspace_res() -> Result<Option<PathBuf>, StoreError> {
@@ -121,6 +121,39 @@ pub fn workspace_res() -> Result<Option<PathBuf>, StoreError> {
     .or_else(|| ANCHOR.get().and_then(|path| find_workspace(path)));
 
   Ok(workspace.map(|workspace| workspace.join(RES_DIR)))
+}
+
+/// The workspace's scratch folder, `res/tmp`, created if missing: where tests, tools and examples make their
+/// temporary folders.
+///
+/// The workspace is the one [`workspace_res`] finds. Each caller makes its own folder inside, removed when dropped,
+/// so scratch never lands outside `res/` and two runs never share one.
+///
+/// # Errors
+///
+/// - [`StoreError::NoWorkspace`] if no workspace encloses the current directory, the executable or the anchor.
+/// - [`StoreError::Io`] if the current directory cannot be read or the folder cannot be made.
+///
+/// # Examples
+///
+/// ```
+/// let scratch = tempfile::tempdir_in(the_store::scratch_root()?)?;
+/// let store = the_store::Store::open(scratch.path().join("store"))?;
+///
+/// assert!(scratch.path().parent().is_some_and(|tmp| tmp.ends_with("res/tmp")));
+/// # drop(store);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn scratch_root() -> Result<PathBuf, StoreError> {
+  scratch_in(workspace_res()?)
+}
+
+/// [`scratch_root`] with the workspace's `res/` folder passed in, so the case of no workspace can be tested.
+fn scratch_in(res: Option<PathBuf>) -> Result<PathBuf, StoreError> {
+  let tmp = res.ok_or(StoreError::NoWorkspace)?.join("tmp");
+  std::fs::create_dir_all(&tmp).map_err(io(&tmp))?;
+
+  Ok(tmp)
 }
 
 /// The nearest directory at or above `start` that holds [`WORKSPACE_MARKER`]: the workspace root.
@@ -153,86 +186,4 @@ pub fn find_workspace(start: &Path) -> Option<&Path> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::testing::TestResult;
-
-  #[test]
-  fn the_workspace_is_found_from_any_subdirectory() -> TestResult {
-    let workspace = tempfile::tempdir()?;
-    let marker = workspace.path().join(WORKSPACE_MARKER);
-    std::fs::create_dir_all(marker.parent().ok_or("marker has a parent")?)?;
-    std::fs::write(&marker, "")?;
-
-    let nested = workspace.path().join("crates").join("the-cli").join("src");
-    std::fs::create_dir_all(&nested)?;
-
-    assert_eq!(find_workspace(workspace.path()), Some(workspace.path()));
-    assert_eq!(find_workspace(&nested), Some(workspace.path()));
-
-    Ok(())
-  }
-
-  // Assumes the system temporary directory is not inside a thought-embeddings workspace.
-  #[test]
-  fn a_directory_outside_any_workspace_finds_none() -> TestResult {
-    let outside = tempfile::tempdir()?;
-    assert_eq!(find_workspace(outside.path()), None);
-
-    Ok(())
-  }
-
-  fn unreachable_workspace() -> Result<Option<PathBuf>, StoreError> {
-    panic!("the workspace must not be consulted")
-  }
-
-  #[test]
-  fn an_absolute_store_variable_wins_and_a_relative_or_empty_one_does_not() -> TestResult {
-    let absolute = std::env::temp_dir().join("the-store-explicit");
-
-    assert_eq!(
-      choose_root(Some(absolute.clone().into()), unreachable_workspace)?,
-      absolute
-    );
-
-    assert!(matches!(
-      choose_root(Some("relative/store".into()), unreachable_workspace),
-      Err(StoreError::RelativeStoreEnv(path)) if path == Path::new("relative/store")
-    ));
-
-    // `env_var` already treats an empty value as unset; one that reached this far is refused, never taken as a root.
-    assert!(matches!(
-      choose_root(Some(OsString::new()), unreachable_workspace),
-      Err(StoreError::RelativeStoreEnv(path)) if path.as_os_str().is_empty()
-    ));
-
-    Ok(())
-  }
-
-  #[test]
-  fn without_a_workspace_there_is_no_default_root_rather_than_a_store_outside_res() {
-    assert!(matches!(choose_root(None, || Ok(None)), Err(StoreError::NoDefaultRoot)));
-
-    let failing = || {
-      Err(StoreError::Io {
-        path: ".".into(),
-        source: std::io::ErrorKind::NotFound.into(),
-      })
-    };
-
-    assert!(matches!(choose_root(None, failing), Err(StoreError::Io { .. })));
-  }
-
-  // The tests run with the crate directory as the working directory, which is inside this workspace.
-  #[test]
-  fn the_workspace_running_these_tests_is_found() -> TestResult {
-    let res = workspace_res()?.ok_or("no workspace found from the crate directory")?;
-    assert!(res.ends_with(RES_DIR));
-
-    let root = res.parent().ok_or("res has a parent")?;
-    assert!(root.join(WORKSPACE_MARKER).is_file());
-    assert_eq!(find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))), Some(root));
-
-    Ok(())
-  }
-}
+mod tests;

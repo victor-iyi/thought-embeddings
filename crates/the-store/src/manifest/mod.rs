@@ -323,6 +323,23 @@ impl Manifest {
   }
 }
 
+// A remote tier judges a copy there by its key, its recipe and its paths alone; every copy fetched from it is checked
+// in full (with `Manifest::validate`) before the local store takes it, so this looser rule never lets a bad copy in.
+/// Parses `text`, the bytes of the manifest at `path` (named in errors), as a tier's copy of `key`: it must record
+/// `key`, its recipe must hash to `key`, and every path must be one an artifact file may have.
+///
+/// # Errors
+///
+/// [`StoreError::Json`] if it does not parse, [`StoreError::Corrupt`] if it names another key, and
+/// [`StoreError::InvalidPath`] or [`StoreError::ReservedPath`] for a path that may not name an artifact file.
+pub(crate) fn parse_tier_copy(text: &[u8], path: &Path, key: &Key) -> Result<Manifest, StoreError> {
+  let manifest: Manifest = serde_json::from_slice(text).map_err(crate::error::json(path))?;
+
+  manifest.check_identity(key)?;
+
+  Ok(manifest)
+}
+
 /// The error for a manifest that does not describe `key`: [`StoreError::Corrupt`], naming the manifest.
 fn corrupt(key: &Key) -> StoreError {
   StoreError::Corrupt {

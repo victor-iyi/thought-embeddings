@@ -123,11 +123,8 @@ impl Manifest {
   /// for a path that may not name an artifact file.
   pub(crate) fn read_tier_copy(dir: &Path, key: &Key) -> Result<Self, StoreError> {
     let (path, text) = Self::read_bytes(dir)?;
-    let manifest: Self = serde_json::from_slice(&text).map_err(json(&path))?;
 
-    manifest.check_identity(key)?;
-
-    Ok(manifest)
+    super::parse_tier_copy(&text, &path, key)
   }
 
   // The store itself publishes through an unsynced write and one combined sync. This one is for tests that plant a

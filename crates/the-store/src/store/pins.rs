@@ -188,8 +188,8 @@ impl Store {
   ///
   /// # Errors
   ///
-  /// [`StoreError::Io`] if `pins/` or a pin cannot be read, and (when `strict`) [`StoreError::GcRefused`] naming the
-  /// first entry that is not a pin.
+  /// [`StoreError::Io`] if `pins/` or a pin cannot be read (a pin removed while the folder is read is left out
+  /// unless `strict`), and (when `strict`) [`StoreError::GcRefused`] naming the first entry that is not a pin.
   pub(super) fn read_pins(&self, strict: bool, prefix: &str) -> Result<Vec<(String, Key)>, StoreError> {
     let dir = self.root.join("pins");
     let mut out = Vec::new();
@@ -215,7 +215,13 @@ impl Store {
         continue;
       }
 
-      let text = fs::read_to_string(&path).map_err(io(&path))?;
+      // A pin removed since the folder was listed is no pin any more: a reader leaves it out, as a listing taken a
+      // moment later would. The collector still stops, since it cannot tell what that pin protected.
+      let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if !strict && error.kind() == std::io::ErrorKind::NotFound => continue,
+        Err(error) => return Err(io(&path)(error)),
+      };
 
       match text.trim().parse() {
         Ok(key) => out.push((name, key)),

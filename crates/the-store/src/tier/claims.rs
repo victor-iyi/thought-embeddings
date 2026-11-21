@@ -1,7 +1,8 @@
 //! Claims on a directory tier: `claims/<name>.json`, made by exclusive create, taken over by renaming a stale one
 //! away, renewed by rewriting it, with `claims/<name>.request` for a request left to its holder.
 //!
-//! This file holds the moves between claimers; `file` holds what reads and writes one claim file.
+//! This file holds the moves between claimers, each file call on the tier's mount; `file` holds what reads and
+//! writes one claim file.
 
 mod file;
 
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub(super) use file::exclusive_create_works;
 use file::{claim_in, create_new, parse_claim, put_back, read_claim, read_settled, request_path, wait_for_claim};
 
+use super::mount::{LIST, MKDIR, READ, REMOVE, RENAME, STAT, WRITE};
 use super::{Claim, Claimed, DirTier};
 use crate::error::{StoreError, io, json};
 use crate::store::{is_pin_name, now_unix_ms, unique_suffix, write_aside};
@@ -78,7 +80,7 @@ impl DirTier {
 
     let dir = self.root.join(CLAIMS);
 
-    match fs::metadata(&dir) {
+    match self.mount(STAT, || fs::metadata(&dir)) {
       Ok(found) if found.is_dir() => Ok(None),
       Ok(_) => Err(StoreError::Io {
         path: dir,
@@ -94,7 +96,7 @@ impl DirTier {
   ///
   /// As [`Tier::claim`](super::Tier::claim).
   pub(super) fn claim_name(&self, name: &str, mine: &Claim) -> Result<Claimed, StoreError> {
-    if !self.claims {
+    if !self.keeps_claims() {
       return Ok(Claimed::Unsupported);
     }
 
@@ -126,9 +128,14 @@ impl DirTier {
         },
       };
 
+      // Its own claim, perhaps lapsed: replaced the way a renewal replaces it, so a takeover made between the read
+      // and the write is never written over. Lost to one, the name is looked at again.
       if held.owner == mine.owner {
-        self.replace(name, &path, &bytes)?;
-        return Ok(Claimed::Mine);
+        match self.rewrite_own(name, &path, mine) {
+          Ok(()) => return Ok(Claimed::Mine),
+          Err(StoreError::ClaimLost { .. }) => continue,
+          Err(error) => return Err(error),
+        }
       }
 
       if held.expires_unix_ms > now_unix_ms() {
@@ -196,13 +203,13 @@ impl DirTier {
 
     if claim_in(&aside, &moved) != *seen {
       // A live claim was moved by mistake: it goes back, and this claimer's own claim makes way for it.
-      fs::remove_file(path).map_err(io(path))?;
+      self.mount(REMOVE, || fs::remove_file(path)).map_err(io(path))?;
       put_back(path, &aside, &moved)?;
 
       return Ok(None);
     }
 
-    let _ = fs::remove_file(&aside);
+    let _ = self.mount(REMOVE, || fs::remove_file(&aside));
     tracing::info!(name, from = %seen.owner, "took over an expired claim");
 
     Ok(Some(Claimed::TakenOver { from: seen.clone() }))
@@ -220,7 +227,7 @@ impl DirTier {
       .join(CLAIMS)
       .join(format!("{name}.{}.{extension}", unique_suffix()));
 
-    match fs::rename(path, &aside) {
+    match self.mount(RENAME, || fs::rename(path, &aside)) {
       Ok(()) => Ok(Some(aside)),
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
       Err(source) => Err(StoreError::Io {
@@ -244,8 +251,9 @@ impl DirTier {
     let mut adopted = None;
 
     // One after another: `claims/` holds a few small files.
-    for entry in fs::read_dir(&dir).map_err(io(&dir))? {
-      let entry = entry.map_err(io(&dir))?;
+    let entries = self.mount(LIST, || fs::read_dir(&dir)?.collect::<Result<Vec<_>, _>>());
+
+    for entry in entries.map_err(io(&dir))? {
       let file = entry.file_name().to_string_lossy().into_owned();
 
       let ours = file
@@ -257,10 +265,12 @@ impl DirTier {
         continue;
       }
 
-      let Ok(bytes) = fs::read(entry.path()) else { continue };
+      let Ok(bytes) = self.mount(READ, || fs::read(entry.path())) else {
+        continue;
+      };
       let claim = claim_in(&entry.path(), &bytes);
 
-      if claim.expires_unix_ms <= now_unix_ms() && fs::remove_file(entry.path()).is_ok() {
+      if claim.expires_unix_ms <= now_unix_ms() && self.mount(REMOVE, || fs::remove_file(entry.path())).is_ok() {
         adopted = Some(claim);
       }
     }
@@ -275,9 +285,19 @@ impl DirTier {
   ///
   /// [`StoreError::Io`] if the file cannot be written or renamed.
   fn replace(&self, name: &str, path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    let temp = self.root.join("tmp").join(format!("claim-{name}-{}", unique_suffix()));
+    let folder = self.root.join("tmp");
+    let temp = folder.join(format!("claim-{name}-{}", unique_suffix()));
 
-    write_aside(&temp, path, bytes, true)
+    match self.mount(WRITE, || write_aside(&temp, path, bytes, true)) {
+      // `tmp/` is made by its first write: this may be it.
+      Err(StoreError::Io { path: failed, source })
+        if failed == temp && source.kind() == std::io::ErrorKind::NotFound =>
+      {
+        self.mount(MKDIR, || fs::create_dir_all(&folder)).map_err(io(&folder))?;
+        self.mount(WRITE, || write_aside(&temp, path, bytes, true))
+      }
+      written => written,
+    }
   }
 
   /// [`Tier::renew`](super::Tier::renew) on this tier.
@@ -286,7 +306,7 @@ impl DirTier {
   ///
   /// As [`Tier::renew`](super::Tier::renew).
   pub(super) fn renew_claim(&self, name: &str, mine: &Claim) -> Result<Option<Vec<u8>>, StoreError> {
-    if !self.claims {
+    if !self.keeps_claims() {
       return Ok(None);
     }
 
@@ -311,14 +331,14 @@ impl DirTier {
     let request = request_path(&path);
     let taken = self.root.join(CLAIMS).join(format!("{name}.{}.taken", unique_suffix()));
 
-    match fs::rename(&request, &taken) {
+    match self.mount(RENAME, || fs::rename(&request, &taken)) {
       Ok(()) => {}
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
       Err(source) => return Err(StoreError::Io { path: request, source }),
     }
 
-    let left = fs::read(&taken).map_err(io(&taken))?;
-    let _ = fs::remove_file(&taken);
+    let left = self.mount(READ, || fs::read(&taken)).map_err(io(&taken))?;
+    let _ = self.mount(REMOVE, || fs::remove_file(&taken));
 
     Ok(Some(left))
   }
@@ -356,11 +376,11 @@ impl DirTier {
 
     match create_new(path, &bytes) {
       Ok(()) => {
-        let _ = fs::remove_file(&aside);
+        let _ = self.mount(REMOVE, || fs::remove_file(&aside));
         Ok(())
       }
       Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-        let _ = fs::remove_file(&aside);
+        let _ = self.mount(REMOVE, || fs::remove_file(&aside));
         Err(lost(read_claim(path).ok().flatten().map(|held| held.owner)))
       }
       Err(source) => {
@@ -380,7 +400,7 @@ impl DirTier {
   ///
   /// As [`Tier::release`](super::Tier::release).
   pub(super) fn release_claim(&self, name: &str, owner: &str) -> Result<(), StoreError> {
-    if !self.claims {
+    if !self.keeps_claims() {
       return Ok(());
     }
 
@@ -403,8 +423,8 @@ impl DirTier {
       return put_back(&path, &aside, &moved);
     }
 
-    let _ = fs::remove_file(&aside);
-    let _ = fs::remove_file(request_path(&path));
+    let _ = self.mount(REMOVE, || fs::remove_file(&aside));
+    let _ = self.mount(REMOVE, || fs::remove_file(request_path(&path)));
 
     Ok(())
   }
@@ -415,7 +435,7 @@ impl DirTier {
   ///
   /// As [`Tier::claims`](super::Tier::claims).
   pub(super) fn list_claims(&self) -> Result<Vec<(String, Claim)>, StoreError> {
-    if !self.claims {
+    if !self.keeps_claims() {
       return Ok(Vec::new());
     }
 
@@ -423,8 +443,9 @@ impl DirTier {
     let mut out = Vec::new();
 
     // One after another: a tier holds a claim per worker or per run, a handful of small files.
-    for entry in fs::read_dir(&dir).map_err(io(&dir))? {
-      let entry = entry.map_err(io(&dir))?;
+    let entries = self.mount(LIST, || fs::read_dir(&dir)?.collect::<Result<Vec<_>, _>>());
+
+    for entry in entries.map_err(io(&dir))? {
       let file = entry.file_name().to_string_lossy().into_owned();
 
       let Some(name) = file.strip_suffix(".json") else {
@@ -451,7 +472,7 @@ impl DirTier {
   ///
   /// As [`Tier::request`](super::Tier::request).
   pub(super) fn leave_request(&self, name: &str, request: &[u8]) -> Result<bool, StoreError> {
-    if !self.claims {
+    if !self.keeps_claims() {
       return Ok(false);
     }
 

@@ -101,7 +101,7 @@ impl Store {
   ///
   /// [`StoreError::Corrupt`] naming an extra, missing or mismatched file, and [`StoreError::Io`] if a file cannot be
   /// listed or hashed.
-  pub(super) fn check_files(manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+  pub(crate) fn check_files(manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
     let present = Self::check_listing(manifest, dir)?;
     let hashed = hash_files(dir, &present)?;
 

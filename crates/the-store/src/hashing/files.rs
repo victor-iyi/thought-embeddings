@@ -1,14 +1,17 @@
 //! Hashing files that already exist: store files through a memory map, files the store does not own through buffered
-//! reads.
+//! reads, and a tier's files as they are copied out of it.
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
 
 use super::hash_into;
+use crate::cancel::Cancel;
 use crate::error::{StoreError, io as io_error};
+use crate::io::Permits;
 use crate::key::Key;
 use crate::manifest::FileEntry;
 
@@ -137,6 +140,122 @@ pub(crate) fn hash_source(path: &Path, expected: u64) -> Result<(u64, Key), Stor
   let bytes = hash_rest(&mut file, path, 0, expected, &mut hasher)?;
 
   Ok((bytes, hasher.finalize().into()))
+}
+
+// A fetch runs one of these per file on every leaf thread at once, so each holds one buffer of at most a step. The
+// hasher is fed with plain `update`: a parallel hash would wait on the pool while it holds a permit, and a waiting
+// thread could take up another copy that then waits for the permit, which never comes back at a count of one.
+/// Copies the file `source` (the tier's) to the new file `target`, hashing each buffer as it goes, and checks the
+/// bytes and their BLAKE3 against `entry`; `false` when it stopped early because another copy set `stop`.
+///
+/// Each buffer is read, written, then hashed under one permit of `permits`, dropped before the next read. A file
+/// that turns out longer than `entry` says is stopped as soon as it is.
+///
+/// # Arguments
+///
+/// * `key` - the artifact the file belongs to, for errors.
+/// * `stop` - shared by the copies of one fetch: a copy that fails sets it, and the others stop before their next
+///   buffer.
+///
+/// # Errors
+///
+/// [`StoreError::Corrupt`] naming `entry` when the bytes or their hash differ from it, [`StoreError::Cancelled`] once
+/// `cancel` is set, and [`StoreError::Io`] if `source` cannot be read or `target` written. Every error sets `stop`.
+pub(crate) fn copy_hashed(
+  source: &Path,
+  target: &Path,
+  entry: &FileEntry,
+  key: &Key,
+  permits: &Permits,
+  cancel: &Cancel,
+  stop: &AtomicBool,
+) -> Result<bool, StoreError> {
+  let copied = copy_hashed_inner(source, target, entry, key, permits, cancel, stop);
+
+  if copied.is_err() {
+    stop.store(true, Ordering::Relaxed);
+  }
+
+  copied
+}
+
+/// [`copy_hashed`] without setting `stop` on an error.
+///
+/// # Errors
+///
+/// As [`copy_hashed`].
+fn copy_hashed_inner(
+  source: &Path,
+  target: &Path,
+  entry: &FileEntry,
+  key: &Key,
+  permits: &Permits,
+  cancel: &Cancel,
+  stop: &AtomicBool,
+) -> Result<bool, StoreError> {
+  let halted = || -> Result<bool, StoreError> {
+    cancel.check()?;
+
+    Ok(stop.load(Ordering::Relaxed))
+  };
+
+  if halted()? {
+    return Ok(false);
+  }
+
+  tracing::trace!(target: crate::READS, path = %source.display(), "hashing a tier file as it is copied");
+
+  let mut from = File::open(source).map_err(io_error(source))?;
+  let mut to = File::create(target).map_err(io_error(target))?;
+
+  let size = usize::try_from(entry.bytes)
+    .unwrap_or(usize::MAX)
+    .saturating_add(1)
+    .clamp(SOURCE_STEP_MIN, SOURCE_STEP);
+
+  let mut buffer = vec![0_u8; size];
+  let mut hasher = blake3::Hasher::new();
+  let mut total = 0_u64;
+
+  let corrupt = || StoreError::Corrupt {
+    key: *key,
+    path: entry.path.clone(),
+  };
+
+  loop {
+    // Another copy failed: this one's outcome no longer matters, only that it ends.
+    if halted()? {
+      return Ok(false);
+    }
+
+    let read = fill(&mut from, &mut buffer).map_err(io_error(source))?;
+
+    if read == 0 {
+      break;
+    }
+
+    total += read as u64;
+
+    if total > entry.bytes {
+      return Err(corrupt());
+    }
+
+    to.write_all(&buffer[..read]).map_err(io_error(target))?;
+
+    let permit = permits.acquire_blocking();
+    hasher.update(&buffer[..read]);
+    drop(permit);
+
+    if read < buffer.len() {
+      break;
+    }
+  }
+
+  if total != entry.bytes || Key::from(hasher.finalize()) != entry.blake3 {
+    return Err(corrupt());
+  }
+
+  Ok(true)
 }
 
 /// Hashes every listed file under `dir` (an artifact or staging directory), files in parallel.

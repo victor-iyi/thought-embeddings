@@ -65,6 +65,12 @@ pub fn under(dir: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
+/// Whether the log holds as many reads as it keeps: past this, reads are dropped and counts stop growing.
+#[must_use]
+pub fn is_full() -> bool {
+  LOG.lock().unwrap_or_else(PoisonError::into_inner).len() >= MOST
+}
+
 /// The global subscriber: enabled for read events only, it logs the `path` or `root` field of each.
 struct Recorder;
 

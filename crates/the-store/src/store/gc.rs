@@ -383,7 +383,8 @@ impl Store {
     }
 
     // Holding the key's lock keeps a producer from re-creating this key while it is being removed.
-    let Some(lock) = self.try_lock(key)? else {
+    // Renames and removals only, nothing fanned out: the section needs no lent pool.
+    let Some(lock) = self.try_lock_unfanned(key)? else {
       return Ok(Collected::Locked);
     };
 

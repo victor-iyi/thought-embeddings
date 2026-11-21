@@ -8,17 +8,21 @@
 //! machines sharing a tier split work, and they are advice, never a lock: nothing published depends on one.
 
 mod claims;
+mod copy;
+mod dir;
+mod mount;
 mod upload;
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+pub use dir::DirTier;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{StoreError, io};
+use crate::cancel::Cancel;
+use crate::error::{StoreError, json};
 use crate::key::Key;
 use crate::manifest::{MANIFEST, Manifest};
-use upload::copy_tree;
+use crate::store::Store;
 
 /// Who holds a name on a tier, until when, and a small note for whoever takes over.
 ///
@@ -207,6 +211,72 @@ pub trait Tier: Send + Sync {
     self.publish(manifest, dir)
   }
 
+  // `Tier::manifest` hands back a parsed manifest, which cannot carry the bytes it was parsed from; the store keeps a
+  // fetched copy's manifest as the tier wrote it, so this is the one way those bytes reach it.
+  /// The bytes of the tier's manifest for `key`, as the tier holds them; `None` if it holds no complete copy.
+  ///
+  /// The default asks [`Tier::manifest`] and serialises its answer as the store writes a manifest, which gives the
+  /// same bytes for every manifest a store of this build wrote.
+  ///
+  /// # Errors
+  ///
+  /// As [`Tier::manifest`], and [`StoreError::Json`] if the default cannot serialise the manifest.
+  fn manifest_bytes(&self, key: &Key) -> Result<Option<Vec<u8>>, StoreError> {
+    let Some(manifest) = self.manifest(key)? else {
+      return Ok(None);
+    };
+
+    serde_json::to_vec_pretty(&manifest).map(Some).map_err(json(MANIFEST))
+  }
+
+  /// [`Tier::manifest`] of each of `keys`, rows in the order of `keys`.
+  ///
+  /// The default asks one key after another; a tier whose calls are slow asks them side by side, as [`DirTier`]
+  /// does.
+  fn manifests(&self, keys: &[Key]) -> Vec<Result<Option<Manifest>, StoreError>> {
+    keys.iter().map(|key| self.manifest(key)).collect()
+  }
+
+  /// Copies the files `manifest` lists, `key`'s artifact on the tier, into the empty directory `dest`, and checks
+  /// each against its entry; `false` if the tier does not hold the artifact.
+  ///
+  /// `manifest` is the tier's own, already read and validated by the caller; the manifest file itself is not
+  /// copied. On an error `dest` may hold a part of the copy, which the store discards. The default copies with
+  /// [`Tier::fetch`] and then hashes what landed in `dest`; [`DirTier`] hashes each file as it copies it, so nothing
+  /// is read twice.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Corrupt`] naming a file that is missing, extra or not the one its entry describes;
+  /// [`StoreError::Cancelled`] once `cancel` is set; and the errors of [`Tier::fetch`].
+  fn fetch_hashed(&self, key: &Key, manifest: &Manifest, dest: &Path, cancel: &Cancel) -> Result<bool, StoreError> {
+    cancel.check()?;
+
+    if !self.fetch(key, dest)? {
+      return Ok(false);
+    }
+
+    cancel.check()?;
+    Store::check_files(manifest, dest)?;
+
+    Ok(true)
+  }
+
+  // Three ways to upload, by what the caller knows of the tier's copy: `publish` reads it first and keeps a complete
+  // one; `publish_absent` follows a read that found none, so it reads nothing first and lets the final rename decide
+  // (a copy that lands meanwhile is read then, and kept when complete); `replace` swaps a copy that failed
+  // verification for the local one.
+  /// [`Tier::publish`] for a caller that has just read the tier and found no complete copy of the key.
+  ///
+  /// The default publishes; a tier that would read its copy first skips that read, as [`DirTier`] does.
+  ///
+  /// # Errors
+  ///
+  /// As [`Tier::publish`].
+  fn publish_absent(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
+    self.publish(manifest, dir)
+  }
+
   /// Claims `name` for `claim.owner` until `claim.expires_unix_ms`: [`Claimed::Mine`] when it was free or already
   /// the owner's, [`Claimed::Theirs`] while another owner's claim is live, [`Claimed::TakenOver`] when another
   /// owner's claim had expired. A tier that cannot hold claims answers [`Claimed::Unsupported`], as the default
@@ -280,166 +350,5 @@ pub trait Tier: Send + Sync {
   }
 }
 
-// Uploads go to a temporary name with the manifest written last, then are renamed into place. On filesystems where
-// rename is not atomic (Drive's FUSE mount among them) a reader can still meet a partial copy; it fails verification
-// and is fetched again, so correctness never rests on the rename.
-/// A tier backed by a directory: a mounted Google Drive folder, a network share or a second disk.
-///
-/// Laid out like a store: `objects/<2 hex>/<key>/` holds each artifact and `tmp/` the uploads in progress. Beside
-/// them `claims/` holds one `<name>.json` per claim and a `<name>.request` left for its holder.
-///
-/// # Examples
-///
-/// Two machines share one drive: what the first produces, the second fetches instead of producing.
-///
-/// ```
-/// use the_store::{Determinism, DirTier, Outcome, Producer, Recipe, Store};
-///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let (drive, laptop, colab) = (tempfile::tempdir()?, tempfile::tempdir()?, tempfile::tempdir()?);
-/// let recipe = Recipe::new("demo.shared", Producer::built_in("doc-example", "1"));
-///
-/// let first = Store::open(laptop.path())?.with_remote(DirTier::open(drive.path())?);
-/// first.get_or_create(&recipe, Determinism::Exact, |dir| Ok(std::fs::write(dir.join("x.txt"), "x")?))?;
-///
-/// let second = Store::open(colab.path())?.with_remote(DirTier::open(drive.path())?);
-/// let (_, outcome) = second.get_or_create(&recipe, Determinism::Exact, |_| Err("must not run".into()))?;
-/// assert_eq!(outcome, Outcome::Fetched);
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone)]
-pub struct DirTier {
-  /// The tier's root: absolute, and already existing when the tier was opened.
-  root: PathBuf,
-  /// Whether exclusive create worked on the mount when the tier was opened: claims are kept only then.
-  claims: bool,
-}
-
-impl DirTier {
-  // An unmounted Drive path silently created on local disk would take every upload with the machine, so the root
-  // must already exist; `objects/`, `tmp/` and `claims/` are created beneath it. The test of exclusive create is
-  // logged quietly when it fails: every command that names a tier opens it, and only one that asks for a claim has
-  // something to tell its user, which it reads from `Claimed::Unsupported`.
-  /// Opens a directory tier rooted at an absolute, existing directory (the mounted Drive folder, say).
-  ///
-  /// The root is never created: a drive that is not mounted is an error, not a new folder on local disk.
-  ///
-  /// Every open also tests exclusive create on the mount: it makes `claims/` if missing, creates an empty
-  /// `claims/.probe-<suffix>`, tries to create it again and removes it. A mount where that does not work (or where
-  /// `claims/` cannot be made) keeps no claims: the tier still opens, and [`Tier::claim`] answers
-  /// [`Claimed::Unsupported`].
-  ///
-  /// # Errors
-  ///
-  /// [`StoreError::RelativeRemote`] if `root` is relative, [`StoreError::RemoteMissing`] if it is not an existing
-  /// directory, and [`StoreError::Io`] if `objects/` or `tmp/` cannot be created under it. A failed test of exclusive
-  /// create, `claims/` included, is not an error.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_store::{DirTier, StoreError, Tier};
-  ///
-  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-  /// let drive = tempfile::tempdir()?;
-  /// let tier = DirTier::open(drive.path())?;
-  /// assert!(tier.describe().starts_with("dir:"));
-  /// assert!(matches!(DirTier::open("relative/drive"), Err(StoreError::RelativeRemote(_))));
-  /// assert!(matches!(DirTier::open(drive.path().join("unmounted")), Err(StoreError::RemoteMissing(_))));
-  /// # Ok(())
-  /// # }
-  /// ```
-  pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
-    let root = root.into();
-
-    if root.is_relative() {
-      return Err(StoreError::RelativeRemote(root));
-    }
-
-    if !root.is_dir() {
-      return Err(StoreError::RemoteMissing(root));
-    }
-
-    for sub in ["objects", "tmp"] {
-      let path = root.join(sub);
-      fs::create_dir_all(&path).map_err(io(&path))?;
-    }
-
-    let claims = claims::exclusive_create_works(&root.join(claims::CLAIMS));
-
-    if !claims {
-      tracing::debug!(root = %root.display(), "exclusive create does not work on this tier; it keeps no claims");
-    }
-
-    Ok(Self { root, claims })
-  }
-
-  /// Where the tier keeps `key`: `objects/<shard>/<key>`.
-  fn object_dir(&self, key: &Key) -> PathBuf {
-    self.root.join("objects").join(key.shard()).join(key.to_hex())
-  }
-}
-
-impl Tier for DirTier {
-  fn describe(&self) -> String {
-    format!("dir:{}", self.root.display())
-  }
-
-  fn has(&self, key: &Key) -> Result<bool, StoreError> {
-    Ok(self.object_dir(key).join(MANIFEST).is_file())
-  }
-
-  fn manifest(&self, key: &Key) -> Result<Option<Manifest>, StoreError> {
-    let dir = self.object_dir(key);
-
-    if dir.join(MANIFEST).is_file() {
-      Manifest::read_tier_copy(&dir, key).map(Some)
-    } else {
-      Ok(None)
-    }
-  }
-
-  fn fetch(&self, key: &Key, dest: &Path) -> Result<bool, StoreError> {
-    let dir = self.object_dir(key);
-
-    if !dir.join(MANIFEST).is_file() {
-      return Ok(false);
-    }
-
-    // The remote is untrusted: a manifest that does not describe `key`, or names paths outside the artifact, is
-    // rejected before anything is copied.
-    let manifest = Manifest::read_tier_copy(&dir, key)?;
-    copy_tree(&manifest, &dir, dest)?;
-
-    Ok(true)
-  }
-
-  fn publish(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
-    self.upload(manifest, dir, false)
-  }
-
-  fn replace(&self, manifest: &Manifest, dir: &Path) -> Result<(), StoreError> {
-    self.upload(manifest, dir, true)
-  }
-
-  fn claim(&self, name: &str, claim: &Claim) -> Result<Claimed, StoreError> {
-    self.claim_name(name, claim)
-  }
-
-  fn renew(&self, name: &str, claim: &Claim) -> Result<Option<Vec<u8>>, StoreError> {
-    self.renew_claim(name, claim)
-  }
-
-  fn release(&self, name: &str, owner: &str) -> Result<(), StoreError> {
-    self.release_claim(name, owner)
-  }
-
-  fn claims(&self) -> Result<Vec<(String, Claim)>, StoreError> {
-    self.list_claims()
-  }
-
-  fn request(&self, name: &str, request: &[u8]) -> Result<bool, StoreError> {
-    self.leave_request(name, request)
-  }
-}
+#[cfg(test)]
+pub(crate) mod tests;

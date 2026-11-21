@@ -3,10 +3,12 @@
 //! [`Store`] is the entry point: [`Store::get_or_create`] (and its prehashed and keyed-after variants) for producers,
 //! [`Store::get`], [`Store::verify`] and [`Store::verify_feeding`] for readers, and pins, [`Store::verify_many`], [`Store::gc`],
 //! [`Store::push`] and [`Store::sweep_staging`] for maintenance, [`Store::push_one`] and [`Store::set_aside`] for
-//! sharing with other machines, and [`Store::local`] for machine-local state. An [`Artifact`] is what a read hands back.
+//! sharing with other machines ([`Store::prefetch`], [`Store::push_many`] and [`Store::tier_manifests`] for many keys
+//! at once), and [`Store::local`] for machine-local state. An [`Artifact`] is what a read hands back.
 
 mod artifact;
 mod aside;
+mod batch;
 mod feed;
 mod gc;
 mod list;
@@ -14,6 +16,7 @@ mod local;
 mod lock;
 mod pins;
 mod produce;
+mod publisher;
 mod staging;
 mod sweep;
 mod transfer;
@@ -27,12 +30,14 @@ pub use artifact::{Artifact, Outcome};
 pub use gc::{GcOptions, GcReport};
 pub use list::StoreStatus;
 pub(crate) use pins::is_pin_name;
+pub use publisher::{Flushed, Publisher};
 pub use staging::write_replacing;
 pub(crate) use staging::{unique_name, unique_suffix, write_aside};
 pub use transfer::Pushed;
 pub use verify::Verification;
 
 use crate::apart::apart;
+use crate::cancel::Cancel;
 pub(crate) use crate::clock::now_unix_ms;
 use crate::durable::sync_staging;
 use crate::error::{StoreError, io};
@@ -49,8 +54,8 @@ use crate::tier::Tier;
 /// (local-only fingerprints of source files, see [`Store::fingerprint`]) and, once one is asked for, `local/`
 /// (machine-local areas, see [`Store::local`]).
 ///
-/// Cheap to clone (a path and a shared tier); clones share the directory, the locks and the remote tier, and may be
-/// used from several threads and processes at once.
+/// Cheap to clone (a path, a shared tier and a shared publisher); clones share the directory, the locks, the remote
+/// tier and the background publisher, and may be used from several threads and processes at once.
 ///
 /// # Examples
 ///
@@ -91,6 +96,8 @@ pub struct Store {
   root: PathBuf,
   /// The remote tier, if one was attached.
   remote: Option<Arc<dyn Tier>>,
+  /// The background publisher, if one was attached; its queue closes when the last clone holding it drops.
+  publisher: Option<Arc<publisher::Uploads>>,
 }
 
 impl std::fmt::Debug for Store {
@@ -98,6 +105,7 @@ impl std::fmt::Debug for Store {
     f.debug_struct("Store")
       .field("root", &self.root)
       .field("remote", &self.remote.as_ref().map(|tier| tier.describe()))
+      .field("publisher", &self.publisher.is_some())
       .finish_non_exhaustive()
   }
 }
@@ -119,13 +127,19 @@ impl Store {
       fs::create_dir_all(&path).map_err(io(&path))?;
     }
 
-    Ok(Self { root, remote: None })
+    Ok(Self {
+      root,
+      remote: None,
+      publisher: None,
+    })
   }
 
   /// Adds a remote tier: misses are fetched from it, and new artifacts are published to it.
   ///
-  /// A new artifact is uploaded before [`Store::get_or_create`] returns, after the key's lock is released. An upload
-  /// that fails is logged and not returned, since the local copy is complete; [`Store::push`] uploads it later.
+  /// A new artifact is uploaded before [`Store::get_or_create`] returns, after the key's lock is released, unless
+  /// [`Store::with_publisher`] was called. An upload that fails is logged and not returned, since the local copy is
+  /// complete; [`Store::push`] uploads it later. With a publisher the upload is queued instead, and a failure
+  /// surfaces at [`Store::flush_uploads`]; `the store push` repairs a process that exited before it flushed.
   /// Replaces any tier attached before. [`DirTier`](crate::DirTier) is a tier on a mounted drive, and has an example
   /// of two stores sharing one.
   #[must_use]
@@ -248,6 +262,7 @@ impl Store {
   /// # }
   /// ```
   pub fn get(&self, key: &Key) -> Result<Option<Artifact>, StoreError> {
+    crate::io::assert_off_runtime("Store::get");
     if let Some(artifact) = self.local_copy(key)? {
       return Ok(Some(artifact));
     }
@@ -263,7 +278,12 @@ impl Store {
     self.apart(|| {
       let _lock = self.lock(key)?;
 
-      Ok(self.lookup_held(key)?.found().map(|(artifact, _)| artifact))
+      Ok(
+        self
+          .lookup_held(key, &Cancel::new())?
+          .found()
+          .map(|(artifact, _)| artifact),
+      )
     })
   }
 
@@ -343,18 +363,22 @@ impl Store {
     }
   }
 
+  // The tier is read once: its manifest's bytes, before any staging is made (a miss makes none), then each file,
+  // hashed as it is copied. The bytes are installed as the tier wrote them, and the stamp is their hash, so nothing
+  // fetched is read again.
   /// The local copy of `key`, else a verified copy from the remote tier. The caller holds the key's lock, which also
   /// keeps `sweep_staging` away from the fetch's staging.
   ///
-  /// A remote copy that cannot be fetched is logged and treated as a miss; one that fails verification is logged and
-  /// reported as [`Lookup::CorruptOnTier`], so the copy produced next replaces it.
+  /// A remote copy that cannot be read or fetched is logged and treated as a miss; one that fails verification is
+  /// logged and reported as [`Lookup::CorruptOnTier`], so the copy produced next replaces it.
   ///
   /// # Errors
   ///
-  /// [`StoreError::Io`] if the store or the remote tier cannot be read, or a fetched copy cannot be synced or
-  /// installed; [`StoreError::Json`] if the stamp cannot be serialised; and [`StoreError::Corrupt`] if a copy another
-  /// store installed concurrently fails verification (it is then quarantined).
-  fn lookup_held(&self, key: &Key) -> Result<Lookup, StoreError> {
+  /// [`StoreError::Cancelled`] once `cancel` is set during a fetch (nothing is installed); [`StoreError::Io`] if the
+  /// store cannot be read, or a fetched copy cannot be written, synced or installed; [`StoreError::Json`] if the
+  /// stamp cannot be serialised; and [`StoreError::Corrupt`] if a copy another store installed concurrently fails
+  /// verification (it is then quarantined).
+  fn lookup_held(&self, key: &Key, cancel: &Cancel) -> Result<Lookup, StoreError> {
     if let Some(artifact) = self.local_copy(key)? {
       return Ok(Lookup::Found(artifact, Outcome::Hit));
     }
@@ -363,41 +387,69 @@ impl Store {
       return Ok(Lookup::Missing);
     };
 
-    if !remote.has(key)? {
-      return Ok(Lookup::Missing);
+    let text = match remote.manifest_bytes(key) {
+      Ok(Some(text)) => text,
+      Ok(None) => return Ok(Lookup::Missing),
+      Err(error) => {
+        tracing::warn!(%key, %error, "remote manifest could not be read; treating as a miss");
+        return Ok(Lookup::Missing);
+      }
+    };
+
+    let path = Path::new(MANIFEST);
+
+    let manifest = match manifest::parse_tier_copy(&text, path, key) {
+      Ok(manifest) => manifest,
+      Err(error) => {
+        tracing::warn!(%key, %error, "remote copy could not be fetched; treating as a miss");
+        return Ok(Lookup::Missing);
+      }
+    };
+
+    if let Err(error) = manifest.validate(key) {
+      tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
+      return Ok(Lookup::CorruptOnTier);
     }
 
     let staging = self.staging_dir(key)?;
 
-    match remote.fetch(key, &staging) {
+    match remote.fetch_hashed(key, &manifest, &staging, cancel) {
       Ok(true) => {}
       Ok(false) => return Ok(Lookup::Missing),
+      Err(StoreError::Cancelled) => return Err(StoreError::Cancelled),
+      Err(error @ StoreError::Corrupt { .. }) => {
+        tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
+        return Ok(Lookup::CorruptOnTier);
+      }
       Err(error) => {
         tracing::warn!(%key, %error, "remote copy could not be fetched; treating as a miss");
         return Ok(Lookup::Missing);
       }
     }
 
-    let checked = Manifest::read_hashed_for(&staging, key)
-      .and_then(|(manifest, hash)| Self::check_files(&manifest, &staging).map(|()| (manifest, hash)));
+    // The tier's bytes as they are, in place of any manifest a tier's own fetch left.
+    let written = staging.join(MANIFEST);
+    fs::write(&written, &text).map_err(io(&written))?;
 
-    let (manifest, manifest_hash) = match checked {
-      Ok(checked) => checked,
-      Err(error) => {
+    // An extra file a tier's own fetch left behind: the copy does not match its manifest.
+    match Self::check_listing(&manifest, &staging) {
+      Ok(_) => {}
+      Err(error @ StoreError::Corrupt { .. }) => {
         tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
         return Ok(Lookup::CorruptOnTier);
       }
-    };
+      Err(error) => return Err(error),
+    }
 
-    let mut durable = manifest::list_files(&staging)?;
+    let mut durable: Vec<String> = manifest.files.iter().map(|file| file.path.clone()).collect();
     durable.push(MANIFEST.to_owned());
     sync_staging(&staging, &durable)?;
 
     let dir = self.object_dir(key);
 
     if self.install(&staging, key)? {
-      // These are the bytes just hashed in staging, renamed into place: stamp them rather than hash them again.
-      self.write_stamp(key, manifest_hash, Self::file_stamps(&dir, &manifest)?)?;
+      // These are the bytes just hashed as they were copied, renamed into place: stamp them rather than hash them.
+      self.write_stamp(key, blake3::hash(&text).into(), Self::file_stamps(&dir, &manifest)?)?;
 
       return Ok(Lookup::Found(Artifact { manifest, dir }, Outcome::Fetched));
     }

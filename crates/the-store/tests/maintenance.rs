@@ -174,6 +174,62 @@ fn pins_are_named_listed_moved_and_removed() -> TestResult {
   Ok(())
 }
 
+/// Pins each thread of the listing test below puts and removes in turn.
+const MOVING_PINS: usize = 8;
+
+/// Threads that put and remove pins while the listing test reads them.
+const MOVERS: usize = 4;
+
+/// Listings the test reads while the pins move.
+const LISTINGS: usize = 2_000;
+
+#[test]
+fn a_listing_leaves_out_a_pin_removed_while_it_reads() -> TestResult {
+  use std::sync::atomic::{AtomicBool, Ordering};
+
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let key = Key::from_bytes([7; 32]);
+  let done = AtomicBool::new(false);
+
+  store.pin("kept", &key)?;
+
+  let listings = std::thread::scope(|scope| {
+    for mover in 0..MOVERS {
+      let (store, done) = (&store, &done);
+
+      // What a live run does to its own pin, as often as it can: there, then gone.
+      scope.spawn(move || {
+        while !done.load(Ordering::Relaxed) {
+          for pin in 0..MOVING_PINS {
+            let name = format!("live.{mover}.{pin}");
+
+            if store.pin(&name, &key).is_ok() {
+              let _ = store.unpin(&name);
+            }
+          }
+        }
+      });
+    }
+
+    let listings: Vec<_> = (0..LISTINGS).map(|_| store.pins_with_prefix("")).collect();
+    done.store(true, Ordering::Relaxed);
+
+    listings
+  });
+
+  for listing in listings {
+    let pins = listing?;
+
+    assert!(
+      pins.contains(&("kept".to_owned(), key)),
+      "a pin nobody touched is in every listing"
+    );
+  }
+
+  Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn pinning_a_name_to_the_key_it_already_holds_writes_nothing() -> TestResult {

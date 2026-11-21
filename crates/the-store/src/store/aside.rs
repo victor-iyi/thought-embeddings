@@ -53,7 +53,8 @@ impl Store {
   /// # }
   /// ```
   pub fn set_aside(&self, key: &Key, output: &Key) -> Result<bool, StoreError> {
-    let _lock = self.lock(key)?;
+    // Renames only, nothing fanned out: the section needs no lent pool.
+    let _lock = self.lock_unfanned(key)?;
     let from = self.object_dir(key);
 
     let manifest = match Manifest::read_for(&from, key) {

@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-pub(crate) use files::{hash_files, hash_rest, hash_source};
+pub(crate) use files::{copy_hashed, hash_files, hash_rest, hash_source};
 pub(crate) use header_last::HeaderLastHasher;
 use steps::{STEP, Steps};
 

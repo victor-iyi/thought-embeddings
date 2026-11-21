@@ -25,19 +25,26 @@ fn two_lockers_never_hold_one_key_while_a_collector_unlinks_its_lock_file() -> T
   let locker = || -> Result<(), StoreError> {
     start.wait();
 
-    for _ in 0..ROUNDS {
-      let lock = store.lock(&key)?;
+    // A producer takes the lock inside `apart`, as here.
+    crate::apart(|| -> Result<(), StoreError> {
+      for _ in 0..ROUNDS {
+        let lock = store.lock(&key)?;
 
-      if inside.fetch_add(1, Ordering::SeqCst) != 0 {
-        overlaps.fetch_add(1, Ordering::SeqCst);
+        if inside.fetch_add(1, Ordering::SeqCst) != 0 {
+          overlaps.fetch_add(1, Ordering::SeqCst);
+        }
+
+        std::thread::yield_now();
+        inside.fetch_sub(1, Ordering::SeqCst);
+        drop(lock);
       }
 
-      std::thread::yield_now();
-      inside.fetch_sub(1, Ordering::SeqCst);
-      drop(lock);
-    }
-
-    Ok(())
+      Ok(())
+    })
+    .map_err(|source| StoreError::Io {
+      path: store.lock_path(&key),
+      source,
+    })?
   };
 
   // What a collection does once it holds the key: unlink the lock file, then let go.
@@ -45,7 +52,7 @@ fn two_lockers_never_hold_one_key_while_a_collector_unlinks_its_lock_file() -> T
     start.wait();
 
     while !done.load(Ordering::SeqCst) {
-      if let Some(lock) = store.try_lock(&key)? {
+      if let Some(lock) = store.try_lock_unfanned(&key)? {
         if inside.load(Ordering::SeqCst) != 0 {
           overlaps.fetch_add(1, Ordering::SeqCst);
         }
@@ -96,11 +103,11 @@ fn a_lock_taken_after_its_file_was_unlinked_is_on_the_file_at_the_path() -> Test
   let key = Key::from(blake3::hash(b"unlinked"));
   let path = store.lock_path(&key);
 
-  let held = store.lock(&key)?;
+  let held = store.lock_unfanned(&key)?;
   store.unlink_lock(&key, held)?;
   assert_eq!(path.exists(), !cfg!(unix), "unlinked on Unix only");
 
-  let _again = store.lock(&key)?;
+  let _again = store.lock_unfanned(&key)?;
   assert!(path.is_file(), "the next locker made the file again");
 
   // Another opener of the path meets the lock just taken.

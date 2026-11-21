@@ -155,6 +155,10 @@ pub enum StoreError {
      set THE_STORE"
   )]
   NoDefaultRoot,
+  /// Scratch space was asked for, but no thought-embeddings workspace encloses the current directory, the executable
+  /// or the registered anchor, so there is no `res/tmp` to put it in.
+  #[error("no scratch folder: run inside a thought-embeddings workspace, whose res/tmp holds the scratch")]
+  NoWorkspace,
   /// `THE_STORE` held a relative path, which would name a different store in every directory.
   #[error("THE_STORE must be an absolute path, not {0:?}")]
   RelativeStoreEnv(PathBuf),
@@ -212,6 +216,17 @@ pub enum StoreError {
   NothingToPush {
     /// The key that was to be pushed.
     key: Key,
+  },
+  /// A background upload to the remote tier failed; the local copy is complete.
+  #[error("uploading {key} to the remote tier failed ({failed} uploads queued before this flush failed): {source}")]
+  Publisher {
+    /// The key of the earliest queued upload that failed.
+    key: Key,
+    /// How many uploads queued before the flush failed, this one included.
+    failed: usize,
+    /// Why that upload failed.
+    #[source]
+    source: Box<StoreError>,
   },
 }
 

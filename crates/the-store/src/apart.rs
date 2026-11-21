@@ -11,21 +11,67 @@ thread_local! {
 }
 
 /// The pools `apart` lends: idle ones by size, how many exist, and how many threads are lent.
-struct Pools {
+pub(crate) struct Pools {
   /// Pools not lent, with their thread counts.
   idle: Vec<(usize, ThreadPool)>,
   /// Pools that exist, lent or idle.
   built: usize,
   /// Threads of the pools lent now.
   lent: usize,
+  /// The process these counts belong to; 0 before first use.
+  pid: u32,
+}
+
+impl Pools {
+  /// No pool built yet.
+  pub(crate) const fn new() -> Self {
+    Self {
+      idle: Vec::new(),
+      built: 0,
+      lent: 0,
+      pid: 0,
+    }
+  }
+
+  /// Makes these the counts of process `pid`: in a forked child, every pool of the parent is forgotten.
+  ///
+  /// A child holds the parent's pools without their threads, so it can neither use nor drop them.
+  fn adopt(&mut self, pid: u32) {
+    if self.pid == pid {
+      return;
+    }
+
+    if self.pid != 0 {
+      for (_, pool) in self.idle.drain(..) {
+        std::mem::forget(pool);
+      }
+
+      self.built = 0;
+      self.lent = 0;
+    }
+
+    self.pid = pid;
+  }
+
+  /// How many pools exist, how many threads are lent, and how many pools are idle.
+  #[cfg(test)]
+  pub(crate) fn counts(&self) -> (usize, usize, usize) {
+    (self.built, self.lent, self.idle.len())
+  }
+}
+
+/// A pool [`lend_in`] lent: its thread count and the process it was lent in.
+pub(crate) struct Lease {
+  /// The pool's threads.
+  threads: usize,
+  /// The pool.
+  pool: ThreadPool,
+  /// The process it was lent in: given back in another (a forked child), it is forgotten.
+  pid: u32,
 }
 
 /// Every pool `apart` has built.
-static POOLS: Mutex<Pools> = Mutex::new(Pools {
-  idle: Vec::new(),
-  built: 0,
-  lent: 0,
-});
+static POOLS: Mutex<Pools> = Mutex::new(Pools::new());
 
 /// Signalled when a pool is given back.
 static RETURNED: Condvar = Condvar::new();
@@ -35,7 +81,8 @@ fn cores() -> usize {
   std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-/// Lends a pool of what remains of the thread budget (twice the cores): at most `wanted` threads, at least one.
+/// Lends a pool of what remains of the thread budget (twice the cores) from `POOLS`, in process `pid`: at most
+/// `wanted` threads, at least one.
 ///
 /// `wanted` is the caller's own thread count. The pool is an idle one of that size, or a new one while fewer than
 /// twice the cores exist, or else the first one given back.
@@ -43,15 +90,22 @@ fn cores() -> usize {
 /// # Errors
 ///
 /// [`std::io::Error`] if a pool must be built and cannot be.
-fn lend(wanted: usize) -> std::io::Result<(usize, ThreadPool)> {
-  let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
+pub(crate) fn lend_in(all: &Mutex<Pools>, returned: &Condvar, pid: u32, wanted: usize) -> std::io::Result<Lease> {
+  let mut pools = all.lock().unwrap_or_else(PoisonError::into_inner);
 
   loop {
+    pools.adopt(pid);
+
     let size = (2 * cores()).saturating_sub(pools.lent).clamp(1, wanted.max(1));
 
     if let Some(at) = pools.idle.iter().position(|(threads, _)| *threads == size) {
       pools.lent += size;
-      return Ok((size, pools.idle.swap_remove(at).1));
+
+      return Ok(Lease {
+        threads: size,
+        pool: pools.idle.swap_remove(at).1,
+        pid,
+      });
     }
 
     // An idle pool of another size makes room for one of this size.
@@ -73,37 +127,55 @@ fn lend(wanted: usize) -> std::io::Result<(usize, ThreadPool)> {
         .map_err(std::io::Error::other);
 
       if built.is_err() {
-        let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
-        pools.built -= 1;
-        pools.lent -= size;
-        RETURNED.notify_one();
+        let mut pools = all.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if pools.pid == pid {
+          pools.built -= 1;
+          pools.lent -= size;
+        }
+
+        returned.notify_one();
       }
 
-      return built.map(|pool| (size, pool));
+      return built.map(|pool| Lease {
+        threads: size,
+        pool,
+        pid,
+      });
     }
 
-    pools = RETURNED.wait(pools).unwrap_or_else(PoisonError::into_inner);
+    pools = returned.wait(pools).unwrap_or_else(PoisonError::into_inner);
   }
 }
 
-/// Gives back a pool of `threads` threads that [`lend`] lent.
+/// Gives back to `all`, in process `pid`, a pool that [`lend_in`] lent.
 ///
-/// The pool is kept idle, unless the idle pools already hold the thread budget.
-fn give_back(threads: usize, pool: ThreadPool) {
-  let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
-  pools.lent -= threads;
+/// The pool is kept idle, unless the idle pools already hold the thread budget. A pool lent in another process (the
+/// parent of this forked child) is forgotten: its threads are not here.
+pub(crate) fn give_back_in(all: &Mutex<Pools>, returned: &Condvar, pid: u32, lease: Lease) {
+  let mut pools = all.lock().unwrap_or_else(PoisonError::into_inner);
+  pools.adopt(pid);
+
+  if lease.pid != pid {
+    drop(pools);
+    std::mem::forget(lease.pool);
+
+    return;
+  }
+
+  pools.lent -= lease.threads;
 
   let idle: usize = pools.idle.iter().map(|(size, _)| size).sum();
 
-  if idle + threads <= 2 * cores() {
-    pools.idle.push((threads, pool));
+  if idle + lease.threads <= 2 * cores() {
+    pools.idle.push((lease.threads, lease.pool));
   } else {
     pools.built -= 1;
     drop(pools);
-    drop(pool);
+    drop(lease.pool);
   }
 
-  RETURNED.notify_one();
+  returned.notify_one();
 }
 
 // A thread holding a lock while it waits on its own parallel jobs may, as a rayon worker, take another job meanwhile;
@@ -114,7 +186,8 @@ fn give_back(threads: usize, pool: ThreadPool) {
 // has, later ones what remains, at least one each (a full pool per call spent CPU on idle workers' spinning where
 // many builds ran at once). At most twice the cores in pools exist; a caller finding none waits for one, which cannot
 // deadlock, since a pool's work never needs another pool: work started on a pool's worker runs there, inline. Work
-// must not call `apart` from threads it spawns itself.
+// must not call `apart` from threads it spawns itself. A forked child forgets the parent's pools (their threads are not
+// there) and builds its own. A leaf-lane thread never enters, and an async runtime thread never blocks here.
 // The caller's span crosses; a scoped `tracing` dispatcher does not (setting the caller's as a scoped default on the
 // pool's worker stopped the engine's events reaching Python's `logging`).
 /// Runs `work` apart: on a rayon pool lent to this call alone, where no outside job can reach its threads.
@@ -136,7 +209,8 @@ fn give_back(threads: usize, pool: ThreadPool) {
 ///
 /// # Panics
 ///
-/// If `work` panics, with its panic.
+/// If `work` panics, with its panic. In debug builds, when called on an async runtime thread or a leaf-lane thread
+/// ([`io::Lane::Leaf`](crate::io::Lane::Leaf)).
 ///
 /// # Examples
 ///
@@ -160,11 +234,16 @@ fn give_back(threads: usize, pool: ThreadPool) {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+  crate::io::assert_off_runtime("apart");
+  crate::io::assert_off_leaf("apart");
+
   if APART.get() {
     return Ok(work());
   }
 
-  let (threads, pool) = lend(rayon::current_num_threads())?;
+  let pid = std::process::id();
+  let lease = lend_in(&POOLS, &RETURNED, pid, rayon::current_num_threads())?;
+  let pool = &lease.pool;
   let span = tracing::Span::current();
 
   let joined = std::thread::scope(|scope| {
@@ -174,7 +253,7 @@ pub fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
       .map(std::thread::ScopedJoinHandle::join)
   });
 
-  give_back(threads, pool);
+  give_back_in(&POOLS, &RETURNED, pid, lease);
 
   match joined? {
     Ok(value) => Ok(value),

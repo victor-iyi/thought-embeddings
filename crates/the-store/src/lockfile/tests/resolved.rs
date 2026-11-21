@@ -322,7 +322,7 @@ fn the_real_ingest_closure_reaches_what_it_links_but_not_its_test_tools() -> Tes
   // progress stack: an upgrade there would otherwise re-parse every source.
   assert!(real["the-data"].contains("the-adapter") && real["the-data"].contains("flate2"));
 
-  for engine_only in ["the-ingest", "ureq", "sha2", "tracing-indicatif", "rustls"] {
+  for engine_only in ["the-ingest", "ureq", "reqwest", "sha2", "tracing-indicatif", "rustls"] {
     assert!(
       !real["the-data"].contains(engine_only),
       "the-data reaches {engine_only}"
@@ -343,7 +343,15 @@ fn the_real_view_closure_shares_nothing_with_the_adapters_beyond_the_ir_and_the_
 
   assert!(view.contains("the-ir") && view.contains("the-store"));
 
-  for upstream in ["the-data", "the-adapter", "the-ingest", "flate2", "ureq", "rustls"] {
+  for upstream in [
+    "the-data",
+    "the-adapter",
+    "the-ingest",
+    "flate2",
+    "ureq",
+    "reqwest",
+    "rustls",
+  ] {
     assert!(!view.contains(upstream), "the-view reaches {upstream}");
   }
 
@@ -421,6 +429,7 @@ fn the_train_closure_reaches_no_tokeniser_no_network_and_no_probe() -> TestResul
     "tokenizers",
     "the-text",
     "ureq",
+    "reqwest",
     "rustls",
     "the-hub",
     "the-ingest",
@@ -448,6 +457,122 @@ fn the_kernels_are_plain_rust_by_default() -> TestResult {
     ["the-kernels"],
     "nothing the store does not already compile"
   );
+
+  Ok(())
+}
+
+/// The network crates a producer closure must not reach: the clients, their TLS stack and the HTTP servers.
+const NETWORK: [&str; 5] = ["ureq", "reqwest", "hyper", "axum", "rustls"];
+
+// A producer's key hashes its crate's default closure, so a transport change would re-key every dataset, view, floor
+// and plan if the engine, the Hub or the text crate compiled the socket stack by default.
+#[test]
+fn no_default_closure_of_the_engine_the_hub_or_the_text_holds_a_network_stack() -> TestResult {
+  let real = real_closures()?;
+
+  for side in ["the-ingest", "the-hub", "the-text"] {
+    assert!(
+      real[side].contains(side) && real[side].contains("the-store"),
+      "{side} has a closure"
+    );
+    assert_eq!(reached(&real[side], &NETWORK), [] as [&String; 0], "{side}");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_dashboard_serves_but_holds_no_client_stack() -> TestResult {
+  let real = real_closures()?;
+  let dash = &real["the-dash"];
+
+  for server in ["axum", "hyper", "tokio", "the-io"] {
+    assert!(dash.contains(server), "the-dash holds {server}");
+  }
+
+  assert_eq!(reached(dash, &["ureq", "reqwest", "rustls"]), [] as [&String; 0]);
+
+  Ok(())
+}
+
+// Burn brings tokio to the training crates, so tokio is allowed there; the runtime crate and the HTTP stack are not.
+#[test]
+fn the_train_data_view_and_verdict_closures_hold_no_runtime_crate_or_server() -> TestResult {
+  let real = real_closures()?;
+
+  for side in ["the-train", "the-data", "the-view", "the-verdict"] {
+    assert!(
+      real[side].contains(side) && real[side].contains("the-store"),
+      "{side} has a closure"
+    );
+    assert_eq!(
+      reached(&real[side], &["the-io", "reqwest", "hyper", "axum"]),
+      [] as [&String; 0],
+      "{side}"
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_adapter_closure_holds_no_runtime() -> TestResult {
+  let real = real_closures()?;
+  let adapter = &real["the-adapter"];
+
+  assert!(
+    adapter.contains("the-adapter") && adapter.contains("the-ir"),
+    "the adapter has a closure"
+  );
+  assert!(!adapter.contains("tokio") && !adapter.contains("the-io"));
+
+  Ok(())
+}
+
+#[test]
+fn the_io_reaches_no_tensor_library() -> TestResult {
+  let real = real_closures()?;
+  let io = &real["the-io"];
+
+  assert!(
+    io.contains("tokio") && io.contains("the-store"),
+    "the-io holds the runtime"
+  );
+  assert_eq!(reached(io, &TENSOR_STACK), [] as [&String; 0]);
+  assert!(!io.contains("the-compute") && !io.contains("the-nn"));
+
+  Ok(())
+}
+
+// Written against either client, so swapping the one HTTP client for another keeps it green.
+#[test]
+fn the_facade_holds_the_runtime_and_a_network_client() -> TestResult {
+  let real = real_closures()?;
+  let facade = &real["the"];
+
+  assert!(facade.contains("the-io"), "the facade holds the runtime");
+  assert!(
+    facade.contains("ureq") || facade.contains("reqwest"),
+    "the facade turns the downloads on"
+  );
+
+  Ok(())
+}
+
+// One HTTP client at any time: the facade's downloads run on reqwest with ring's TLS, and nothing compiles the client
+// it replaced or the TLS provider its default features would pull.
+#[test]
+fn the_facade_closure_holds_reqwest_and_no_default_closure_holds_ureq() -> TestResult {
+  let real = real_closures()?;
+  let facade = &real["the"];
+
+  for wanted in ["reqwest", "rustls", "ring", "webpki-roots"] {
+    assert!(facade.contains(wanted), "the facade holds {wanted}");
+  }
+
+  for (name, closure) in &real {
+    assert_eq!(reached(closure, &["ureq", "aws-lc-rs"]), [] as [&String; 0], "{name}");
+  }
 
   Ok(())
 }

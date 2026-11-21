@@ -32,8 +32,11 @@
 //! | Key on part of an artifact (early cutoff) | [`Manifest::group_hash`] |
 //! | Fingerprint a source file once | [`Store::fingerprint`], [`Store::open_source`], [`Store::source_state`] |
 //! | Stop a long producer cleanly | [`Cancel`] |
+//! | Wake on a cancel, scope one, or block on a future | [`Cancel::wait_timeout`], [`Cancel::cancelled`], [`Cancel::child`], [`Cancel::guard`], [`wait::park_on`] |
+//! | Run blocking work beside an async runtime, bounded | [`io::pool`], [`io::Lane`], [`io::Permits`], [`io::HASH`] |
 //! | Keep, check and clean up | [`Store::pin`], [`Store::verify_many`], [`Store::gc`], [`Store::sweep_staging`] |
 //! | Share with other machines | [`Store::push_one`], [`Store::tier_manifest`], [`Store::set_aside`], [`Tier::claim`] |
+//! | Upload in the background, then wait | [`Store::with_publisher`], [`Publisher`], [`Store::flush_uploads`], [`Flushed`] |
 //! | Keep machine-local state beside the store | [`Store::local`], [`areas`] |
 //! | Replace a small file whole, as a reader sees it | [`write_replacing`] |
 //! | Read the wall clock | [`now_unix_ms`], [`now_unix_s`] |
@@ -85,6 +88,7 @@ mod error;
 mod file;
 mod finite;
 mod hashing;
+pub mod io;
 mod key;
 mod location;
 #[cfg(test)]
@@ -102,22 +106,27 @@ mod store;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tier;
+pub mod wait;
 
 pub use apart::{apart, is_apart};
 pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
-pub use cancel::Cancel;
+pub use cancel::{Cancel, CancelGuard, Cancelled};
 pub use clock::{now_unix_ms, now_unix_s};
 pub use environment::{env_var, set_env_defaults};
 pub use error::{BoxError, StoreError};
 pub use file::{FileWriter, write_file};
 pub use key::{Key, Recipe};
-pub use location::{RES_DIR, STORE_ENV, WORKSPACE_MARKER, anchor, default_root, find_workspace, workspace_res};
+pub use location::{
+  RES_DIR, STORE_ENV, WORKSPACE_MARKER, anchor, default_root, find_workspace, scratch_root, workspace_res,
+};
 pub use manifest::{Determinism, FileEntry, Manifest};
 pub use mmap::Mapped;
 pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyTable, NpyWriter, npy_bytes};
 pub use producer::{LOCK_HASH, Producer, closure};
 pub use sources::{SourceReader, SourceState};
-pub use store::{Artifact, GcOptions, GcReport, Outcome, Pushed, Store, StoreStatus, Verification, write_replacing};
+pub use store::{
+  Artifact, Flushed, GcOptions, GcReport, Outcome, Publisher, Pushed, Store, StoreStatus, Verification, write_replacing,
+};
 pub use tier::{Claim, Claimed, DirTier, Tier};
 
 // One `trace` event per read rather than a counter: it costs a disabled check when nobody listens, and a test or an

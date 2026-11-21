@@ -135,7 +135,8 @@ impl Store {
     // Taken once and held until the entries are gone: a live producer holds this lock (exclusive, or shared for a
     // provisional key) for as long as its staging exists, so an entry is never removed under one.
     let _lock = match &group.key {
-      Some(key) => match self.try_lock(key)? {
+      // Removals only, nothing fanned out under the lock: the section needs no lent pool.
+      Some(key) => match self.try_lock_unfanned(key)? {
         Some(lock) => Some(lock),
         None => return Ok(swept),
       },

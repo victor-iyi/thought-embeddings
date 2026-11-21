@@ -14,7 +14,7 @@ use the_store::{
 
 /// Runs each step in a fresh store under a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let scratch = scratch()?;
+  let scratch = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let store = Store::open(scratch.path().join("store"))?;
 
   println!("store at {}", store.root().display());
@@ -122,15 +122,4 @@ fn write_notes(dir: &Path) -> Result<(), BoxError> {
   std::fs::write(dir.join("notes.txt"), "four rows of three channels")?;
 
   Ok(())
-}
-
-/// A temporary directory under the workspace's `res/tmp`, removed when dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }
