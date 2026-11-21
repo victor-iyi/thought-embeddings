@@ -155,15 +155,63 @@ pub fn write_pieces(dir: &Path, ids: &[u64], pieces: &[u16], width: usize) -> Re
 ///
 /// As [`read_text_vectors`].
 pub fn read_pieces(artifact: &Artifact) -> Result<PieceCounts, VerdictError> {
+  let files = open_pieces(artifact)?;
+
+  Ok(PieceCounts::from_rows(
+    files.ids.as_slice::<u64>()?,
+    files.table.as_slice::<u16>()?,
+    files.width,
+  ))
+}
+
+/// The two files of a piece counts artifact, opened and checked: one row of `width` counts per id.
+#[derive(Debug)]
+pub struct PieceFiles {
+  /// The content ids, u64, non-zero and strictly rising.
+  pub ids: Npy,
+  /// The counts, u16, row-major: one row of `width` per id, each word's count in order and zero padded.
+  pub table: Npy,
+  /// The counts in a row, above 0.
+  pub width: usize,
+}
+
+/// Opens the two files [`write_pieces`] wrote into `artifact` and checks them, copying no value: for a reader that
+/// lays the counts out its own way, where [`read_pieces`] builds the [`PieceCounts`].
+///
+/// # Errors
+///
+/// As [`read_text_vectors`].
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use the_store::{Determinism, Recipe, Store, producer};
+/// use the_verdict::artifacts::text::{open_pieces, write_pieces};
+///
+/// let root = the_view::testing::tempdir()?;
+/// let store = Store::open(root.path())?;
+/// let recipe = Recipe::new("text.pieces", producer!("example", 1));
+///
+/// let (artifact, _) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
+///   Ok(write_pieces(dir, &[3, 8], &[2, 1, 0, 4, 0, 0], 3)?)
+/// })?;
+/// let files = open_pieces(&artifact)?;
+///
+/// assert_eq!(files.width, 3);
+/// assert_eq!(files.ids.as_slice::<u64>()?, [3, 8]);
+/// assert_eq!(files.table.as_slice::<u16>()?, [2, 1, 0, 4, 0, 0]);
+/// # Ok(())
+/// # }
+/// ```
+pub fn open_pieces(artifact: &Artifact) -> Result<PieceFiles, VerdictError> {
   let ids = Npy::open(artifact.path(TEXT_IDS)?)?;
-  let ids = ids.as_slice::<u64>()?;
-  let pieces = Npy::open(artifact.path(PIECES)?)?;
-  let width = table_width(&pieces, "pieces")?;
-  let table = pieces.as_slice::<u16>()?;
+  let table = Npy::open(artifact.path(PIECES)?)?;
+  let width = table_width(&table, "pieces")?;
 
-  check_rows(ids, table.len(), width, "pieces")?;
+  check_rows(ids.as_slice::<u64>()?, table.as_slice::<u16>()?.len(), width, "pieces")?;
 
-  Ok(PieceCounts::from_rows(ids, table, width))
+  Ok(PieceFiles { ids, table, width })
 }
 
 /// The row width of a two-dimensional table `name`.

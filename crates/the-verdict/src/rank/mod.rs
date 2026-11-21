@@ -1,12 +1,20 @@
-//! [`rank`]: every query of a gallery through the kernel, in blocks, with the exclusion rule and chance per query.
+//! [`rank`]: every query of a gallery through the kernel, in blocks, with the exclusion rule and chance per query;
+//! [`rank_many`]: several score sources of one gallery in that same pass.
 
-use std::sync::Mutex;
+mod many;
 
-use rayon::prelude::*;
+#[cfg(test)]
+mod tests;
+
+use std::sync::atomic::AtomicUsize;
+
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
-use crate::kernel::{first_hit_into, rank_percentile, tied_block};
+pub(crate) use many::rank_many_counted;
+pub use many::{rank_many, rank_many_with_budget};
+
+use crate::kernel::rank_percentile;
 use crate::{Gallery, ScoreSource, VerdictError};
 
 /// The top-K cut-offs a scorecard reports.
@@ -17,7 +25,7 @@ const BLOCK_ROWS: usize = 32;
 
 /// The bytes of scores a ranking holds at once, over all its tasks; a task scores fewer rows (down to one) when the
 /// universe is large enough that [`BLOCK_ROWS`] of them would not fit its share.
-const SCORE_BUDGET_BYTES: usize = 64 << 20;
+pub(crate) const SCORE_BUDGET_BYTES: usize = 64 << 20;
 
 /// The chance level of each scored query: what a uniformly random ranking of its candidates expects.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -128,61 +136,6 @@ struct Scored {
   chance_reciprocal: f64,
 }
 
-/// Buffers reused across the queries of one task.
-#[derive(Default)]
-struct Scratch {
-  /// Candidate universe indexes.
-  candidates: Vec<u32>,
-  /// Their scores.
-  scores: Vec<f64>,
-  /// Whether each is positive.
-  positives: Vec<bool>,
-}
-
-/// One task's working memory: the block of universe scores and the per-query scratch.
-#[derive(Default)]
-struct Workspace {
-  /// `rows x universe` scores of one block.
-  block: Vec<f64>,
-  /// Per-query buffers.
-  scratch: Scratch,
-}
-
-/// Workspaces handed out to tasks and taken back, so at most as many exist as tasks run at once.
-struct Workspaces {
-  /// The idle ones.
-  idle: Mutex<Vec<Workspace>>,
-  /// Scores per block (`rows x universe`).
-  scores: usize,
-}
-
-impl Workspaces {
-  /// An idle workspace, or a new one sized for a block.
-  fn take(&self) -> Workspace {
-    let idle = self.idle.lock().ok().and_then(|mut idle| idle.pop());
-
-    idle.unwrap_or_else(|| Workspace {
-      block: vec![0.0; self.scores],
-      scratch: Scratch::default(),
-    })
-  }
-
-  /// Gives `workspace` back for the next task.
-  fn put(&self, workspace: Workspace) {
-    if let Ok(mut idle) = self.idle.lock() {
-      idle.push(workspace);
-    }
-  }
-}
-
-/// Queries scored per task so that `threads` tasks hold at most `budget` bytes of scores, between one and
-/// [`BLOCK_ROWS`].
-fn block_rows(universe: usize, threads: usize, budget: usize) -> usize {
-  let row_bytes = universe.saturating_mul(size_of::<f64>()).max(1);
-
-  (budget / threads.max(1) / row_bytes).clamp(1, BLOCK_ROWS)
-}
-
 /// Ranks every query of `gallery` with scores from `source` at the cut-offs `ks`.
 ///
 /// Queries are scored in blocks, each block a dense product against the whole universe followed by the ranking of its
@@ -266,108 +219,24 @@ pub fn rank_with_budget(
   cancel: &Cancel,
   budget: usize,
 ) -> Result<Ranking, VerdictError> {
-  // A source of another shape would shift every query's scores, or panic inside a task.
-  source.check(gallery)?;
-
-  let queries = gallery.query_count();
-  let universe = gallery.universe_len();
-
-  if cancel.is_cancelled() {
-    return Err(VerdictError::Cancelled);
-  }
-
-  let mut scored: Vec<Scored> = Vec::with_capacity(queries);
-
-  // With no universe no query has a candidate; there is nothing to score.
-  if universe > 0 {
-    let rows = block_rows(universe, rayon::current_num_threads(), budget);
-    let workspaces = Workspaces {
-      idle: Mutex::new(Vec::new()),
-      scores: rows.min(queries) * universe,
-    };
-    let starts: Vec<usize> = (0..queries).step_by(rows).collect();
-
-    let blocks: Vec<Vec<Scored>> = starts
-      .par_iter()
-      .map(|&first| {
-        if cancel.is_cancelled() {
-          return Err(VerdictError::Cancelled);
-        }
-
-        let last = (first + rows).min(queries);
-        let mut workspace = workspaces.take();
-        let out = &mut workspace.block[..(last - first) * universe];
-
-        source.fill(first..last, out);
-
-        let block = (first..last)
-          .filter_map(|query| {
-            let row = &out[(query - first) * universe..(query - first + 1) * universe];
-
-            score_query(gallery, query, row, ks, &mut workspace.scratch)
-          })
-          .collect();
-
-        workspaces.put(workspace);
-
-        Ok(block)
-      })
-      .collect::<Result<_, VerdictError>>()?;
-
-    scored.extend(blocks.into_iter().flatten());
-  }
-
-  let excluded = queries - scored.len();
-
-  if scored.is_empty() {
-    return Err(VerdictError::NothingScored {
-      total: queries,
-      excluded,
-    });
-  }
-
-  Ok(assemble(scored, ks, queries, excluded, gallery.unlabelled()))
+  rank_counted(gallery, source, ks, cancel, budget, &AtomicUsize::new(0))
 }
 
-/// Ranks one query from its row of universe scores, or `None` when it is excluded.
-fn score_query(gallery: &Gallery, query: usize, scores: &[f64], ks: &[u32], scratch: &mut Scratch) -> Option<Scored> {
-  gallery.candidates(query, &mut scratch.candidates);
+/// [`rank_with_budget`], adding one to `passes` for each query whose candidates it lists.
+pub(crate) fn rank_counted(
+  gallery: &Gallery,
+  source: &dyn ScoreSource,
+  ks: &[u32],
+  cancel: &Cancel,
+  budget: usize,
+  passes: &AtomicUsize,
+) -> Result<Ranking, VerdictError> {
+  // One source through the pass every ranking takes: the same blocks, the same order, the same bits.
+  let mut rankings = many::rank_many_counted(gallery, &[source], ks, cancel, budget, passes)?;
 
-  let n = scratch.candidates.len();
-
-  if n < gallery.spec().min_candidates() {
-    return None;
-  }
-
-  scratch.scores.clear();
-  scratch.positives.clear();
-
-  for &candidate in &scratch.candidates {
-    scratch.scores.push(scores[candidate as usize]);
-    scratch.positives.push(gallery.is_positive(query, candidate as usize));
-  }
-
-  let positives = scratch.positives.iter().filter(|&&positive| positive).count();
-  let mut hits = vec![0.0; ks.len()];
-  let (rank, reciprocal) = first_hit_into(&scratch.scores, &scratch.positives, ks, &mut hits)?;
-
-  let mut chance_hits = vec![0.0; ks.len()];
-  let (_, chance_reciprocal) = tied_block(0, n, positives, ks, &mut chance_hits);
-
-  // Query and universe counts are capped at u32::MAX when the gallery is built.
-  let to_u32 = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
-
-  Some(Scored {
-    query: to_u32(query),
-    row: gallery.query_rows()[query],
-    candidates: to_u32(n),
-    positives: to_u32(positives),
-    rank,
-    reciprocal,
-    hits,
-    chance_hits,
-    chance_reciprocal,
-  })
+  rankings
+    .pop()
+    .ok_or_else(|| VerdictError::Shape("one source ranked into no ranking".into()))
 }
 
 /// Turns the scored queries into columns.

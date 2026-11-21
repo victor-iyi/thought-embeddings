@@ -3,14 +3,18 @@
 //! ([`text`]), and a held-out report ([`report`]).
 
 mod floors;
+mod gaze;
 mod readings;
 pub mod report;
 mod scorecards;
 pub mod text;
 
 pub use floors::{CachedFloor, CachedFloors, FloorCache};
+pub use gaze::{GAZE_VERSION, StoredGaze, stored_gaze};
 pub use readings::{StoredReadings, StoredUnitReadings, column_readings, frame_readings, unit_readings};
 pub use scorecards::{CachedScorecard, SCORECARD_VERSION, ScorecardRequest, cached_scorecard};
+#[cfg(test)]
+pub(crate) use scorecards::{cached_scorecard_counted, cached_scorecard_metered};
 
 use std::path::Path;
 
@@ -65,11 +69,20 @@ fn produce(
 /// The bytes are made whole first and written by one call that reports every failure, so a full disk never leaves a
 /// truncated file to be published under the key.
 fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), VerdictError> {
-  let path = dir.join(name);
-  let bytes = serde_json::to_vec(value).map_err(|source| VerdictError::Json {
-    path: path.clone(),
+  write_bytes(dir, name, &to_json(dir, name, value)?)
+}
+
+/// `value` as compact JSON: the bytes [`write_json`] writes as `dir/name`.
+fn to_json(dir: &Path, name: &str, value: &impl Serialize) -> Result<Vec<u8>, VerdictError> {
+  serde_json::to_vec(value).map_err(|source| VerdictError::Json {
+    path: dir.join(name),
     source,
-  })?;
+  })
+}
+
+/// Writes `bytes` already made whole to `dir/name`, by one call that reports every failure.
+fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), VerdictError> {
+  let path = dir.join(name);
 
   std::fs::write(&path, bytes).map_err(|source| VerdictError::Io { path, source })
 }

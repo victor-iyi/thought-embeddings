@@ -1,5 +1,7 @@
 //! Archives written by numpy itself (`np.savez_compressed` and `np.savez`) read without Python, and archives this
 //! crate writes read back by the same reader.
+//!
+//! The two `npz` fixtures are written by numpy (`savez_compressed`, `savez`) through `tools/verdict-cases`.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -19,14 +21,14 @@ fn fixture(name: &str) -> PathBuf {
 
 #[test]
 fn a_compressed_archive_reads_every_dtype() -> Result<(), Box<dyn Error>> {
-  let npz = Npz::open(fixture("extract.npz"))?;
+  let npz = Npz::open(fixture("readings.npz"))?;
 
   let embeddings = npz.array("embeddings")?;
   assert_eq!(embeddings.shape, vec![6, 3]);
   assert!(matches!(&embeddings.data, NpyData::F32(values) if (values[4] - 0.4).abs() < 1e-7));
 
   assert_eq!(
-    npz.array("meta__subject")?.to_strings(),
+    npz.array("subject")?.to_strings(),
     Some(vec![
       "ZAB".into(),
       "ZAB".into(),
@@ -55,9 +57,9 @@ fn a_compressed_archive_reads_every_dtype() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn an_extract_archive_becomes_readings_with_pieces() -> Result<(), Box<dyn Error>> {
-  let extract = NpzReadings::open(fixture("extract.npz"))?;
-  let readings = &extract.readings;
+fn a_readings_archive_becomes_readings_with_pieces() -> Result<(), Box<dyn Error>> {
+  let archive = NpzReadings::open(fixture("readings.npz"))?;
+  let readings = &archive.readings;
 
   assert_eq!(readings.len(), 6);
   assert_eq!(readings.subjects(), ["ZAB", "ZDM", "ZGW"]);
@@ -66,9 +68,9 @@ fn an_extract_archive_becomes_readings_with_pieces() -> Result<(), Box<dyn Error
   assert_eq!(readings.stimulus(1), 202);
   assert_eq!(readings.length(0), Some(5));
   assert_eq!(readings.length(4), None, "a count of 0 is unknown");
-  assert_eq!(extract.embeddings.dim(), 3);
+  assert_eq!(archive.embeddings.dim(), 3);
 
-  let pieces = extract.pieces.as_ref().ok_or("piece counts")?;
+  let pieces = archive.pieces.as_ref().ok_or("piece counts")?;
   assert_eq!(pieces.counts(101), Some(&[1, 2, 1, 1][..]));
   assert_eq!(pieces.signature(202, SignatureKind::Total), Some(vec![3]));
 

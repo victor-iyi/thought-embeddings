@@ -35,7 +35,7 @@ pub struct Summary {
   /// The mean.
   #[serde(deserialize_with = "nan_f64")]
   pub mean: f64,
-  /// The median (numpy's).
+  /// The median: the middle value, or the mean of the two middle values.
   #[serde(deserialize_with = "nan_f64")]
   pub median: f64,
   /// The smallest value.

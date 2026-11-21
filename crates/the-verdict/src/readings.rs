@@ -231,8 +231,8 @@ impl Readings {
 
   /// The median word count of each stimulus over its readings of known length.
   ///
-  /// The median is numpy's (the mean of the two middle values for an even count), so two readings of one text
-  /// segmented differently agree on one length.
+  /// The median is the middle value, or the mean of the two middle values for an even count, so two readings of one
+  /// text segmented differently agree on one length.
   #[must_use]
   pub fn stimulus_lengths(&self) -> BTreeMap<u64, f64> {
     let mut counts: BTreeMap<u64, Vec<f64>> = BTreeMap::new();

@@ -143,6 +143,9 @@ pub fn rank_percentile(rank: f64, n: usize) -> f64 {
 /// The expected rank percentile of a uniformly random ranking of `n` candidates of which `k` are positive:
 /// `1 - ((n + 1) / (k + 1) - 1) / max(n - 1, 1)`, which is 0.5 only when `k` is 1.
 ///
+/// A query with no candidate (`n = 0`) or no positive (`k = 0`) is excluded and never scored; the formula still
+/// returns a number there (1 for `(0, 0)`, 0 for `(1, 0)`), which means nothing.
+///
 /// # Examples
 ///
 /// ```

@@ -132,43 +132,94 @@ fn decode<const N: usize, T>(data: &[u8], from: impl Fn([u8; N]) -> T) -> Vec<T>
   chunks.iter().map(|chunk| from(*chunk)).collect()
 }
 
+/// Appends little-endian values of `N` bytes each to `out`, widened by `from`.
+fn widen_into<const N: usize>(data: &[u8], out: &mut Vec<f64>, from: impl Fn([u8; N]) -> f64) {
+  let (chunks, _) = data.as_chunks::<N>();
+
+  out.extend(chunks.iter().map(|chunk| from(*chunk)));
+}
+
+/// Appends whole values of one dtype, as f64, to a values array.
+pub(super) type Widen = fn(&[u8], &mut Vec<f64>);
+
+/// How values of dtype `descr` widen to f64, numpy's own widening; `None` for a dtype that is not numeric.
+#[expect(clippy::cast_precision_loss, reason = "numpy's own widening of integers to float64")]
+pub(super) fn widen(descr: &str) -> Option<Widen> {
+  let widen: Widen = match descr {
+    "|b1" => |data, out| out.extend(data.iter().map(|&byte| f64::from(u8::from(byte != 0)))),
+    "|i1" => |data, out| out.extend(data.iter().map(|&byte| f64::from(i8::from_le_bytes([byte])))),
+    "|u1" => |data, out| out.extend(data.iter().map(|&byte| f64::from(byte))),
+    "<i2" => |data, out| widen_into(data, out, |b| f64::from(i16::from_le_bytes(b))),
+    "<u2" => |data, out| widen_into(data, out, |b| f64::from(u16::from_le_bytes(b))),
+    "<i4" => |data, out| widen_into(data, out, |b| f64::from(i32::from_le_bytes(b))),
+    "<u4" => |data, out| widen_into(data, out, |b| f64::from(u32::from_le_bytes(b))),
+    "<i8" => |data, out| widen_into(data, out, |b| i64::from_le_bytes(b) as f64),
+    "<u8" => |data, out| widen_into(data, out, |b| u64::from_le_bytes(b) as f64),
+    "<f4" => |data, out| widen_into(data, out, |b| f64::from(f32::from_le_bytes(b))),
+    "<f8" => |data, out| widen_into(data, out, f64::from_le_bytes),
+    _ => return None,
+  };
+
+  Some(widen)
+}
+
+/// What an `.npy` header says of its values.
+pub(super) struct Header {
+  /// The dtype descriptor.
+  pub(super) descr: String,
+  /// The shape.
+  pub(super) shape: Vec<usize>,
+  /// The number of values: the shape's product, checked not to overflow.
+  pub(super) count: usize,
+  /// Bytes per value (per string for `<U`).
+  pub(super) width: usize,
+  /// The value bytes, `count * width`, checked not to overflow.
+  pub(super) length: usize,
+}
+
 /// Where an `.npy`'s values are and what they are.
 struct Layout<'a> {
-  /// The dtype descriptor.
-  descr: String,
-  /// The shape.
-  shape: Vec<usize>,
-  /// The number of values: the shape's product, checked not to overflow.
-  count: usize,
-  /// Bytes per value (per string for `<U`).
-  width: usize,
-  /// The value bytes, exactly `count * width` of them.
+  /// The header.
+  header: Header,
+  /// The value bytes, exactly `header.length` of them.
   data: &'a [u8],
 }
 
-/// Reads the header of an `.npy` member named `member` and locates its values.
-fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
+/// The bytes before the header dictionary of a version 1 `.npy`: the magic, the version and a 2-byte length.
+pub(super) const PREFIX: usize = 10;
+
+/// The same for versions 2 and 3, whose length takes 4 bytes.
+pub(super) const WIDE_PREFIX: usize = 12;
+
+/// From the first bytes of an `.npy` member named `member` (at least [`PREFIX`], [`WIDE_PREFIX`] for versions 2 and
+/// 3), the header dictionary's length and where it starts.
+pub(super) fn header_span(member: &str, bytes: &[u8]) -> Result<(usize, usize), NpzError> {
   let fail = |reason: &str| NpzError::Npy {
     member: member.to_owned(),
     reason: reason.to_owned(),
   };
 
-  if !bytes.starts_with(MAGIC) || bytes.len() < 10 {
+  if !bytes.starts_with(MAGIC) || bytes.len() < PREFIX {
     return Err(fail("no .npy magic"));
   }
 
-  let (header_len, header_start) = match bytes[6] {
-    1 => (usize::from(u16::from_le_bytes([bytes[8], bytes[9]])), 10),
-    2 | 3 if bytes.len() >= 12 => (
+  match bytes[6] {
+    1 => Ok((usize::from(u16::from_le_bytes([bytes[8], bytes[9]])), PREFIX)),
+    2 | 3 if bytes.len() >= WIDE_PREFIX => Ok((
       u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
-      12,
-    ),
-    _ => return Err(fail("unknown .npy version")),
+      WIDE_PREFIX,
+    )),
+    _ => Err(fail("unknown .npy version")),
+  }
+}
+
+/// Parses the header dictionary `header` of an `.npy` member named `member`: what its values are, without them.
+pub(super) fn header(member: &str, header: &[u8]) -> Result<Header, NpzError> {
+  let fail = |reason: &str| NpzError::Npy {
+    member: member.to_owned(),
+    reason: reason.to_owned(),
   };
 
-  let header = bytes
-    .get(header_start..header_start + header_len)
-    .ok_or_else(|| fail("header cut short"))?;
   let header = std::str::from_utf8(header).map_err(|_| fail("header is not text"))?;
   let (descr, fortran, shape) = parse_header(header).ok_or_else(|| fail("unreadable header dictionary"))?;
 
@@ -181,7 +232,6 @@ fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
     .iter()
     .try_fold(1_usize, |acc, &dim| acc.checked_mul(dim))
     .ok_or_else(|| fail("shape overflows"))?;
-  let data = &bytes[header_start + header_len..];
   let unsupported = || NpzError::Dtype {
     member: member.to_owned(),
     descr: descr.clone(),
@@ -206,43 +256,48 @@ fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
   }
 
   let length = count.checked_mul(width).ok_or_else(|| fail("shape overflows"))?;
-  let data = data.get(..length).ok_or_else(|| fail("data cut short"))?;
 
-  Ok(Layout {
+  Ok(Header {
     descr,
     shape,
     count,
     width,
-    data,
+    length,
   })
 }
 
-/// Reads a numeric or boolean `.npy` member named `member` straight into f64, without an intermediate typed copy.
-#[expect(clippy::cast_precision_loss, reason = "numpy's own widening of integers to float64")]
-pub(super) fn parse_f64(member: &str, bytes: &[u8]) -> Result<(Vec<usize>, Vec<f64>), NpzError> {
-  let Layout { descr, shape, data, .. } = layout(member, bytes)?;
-
-  let values = match descr.as_str() {
-    "|b1" => data.iter().map(|&byte| f64::from(u8::from(byte != 0))).collect(),
-    "|i1" => data.iter().map(|&byte| f64::from(i8::from_le_bytes([byte]))).collect(),
-    "|u1" => data.iter().map(|&byte| f64::from(byte)).collect(),
-    "<i2" => decode(data, |b| f64::from(i16::from_le_bytes(b))),
-    "<u2" => decode(data, |b| f64::from(u16::from_le_bytes(b))),
-    "<i4" => decode(data, |b| f64::from(i32::from_le_bytes(b))),
-    "<u4" => decode(data, |b| f64::from(u32::from_le_bytes(b))),
-    "<i8" => decode(data, |b| i64::from_le_bytes(b) as f64),
-    "<u8" => decode(data, |b| u64::from_le_bytes(b) as f64),
-    "<f4" => decode(data, |b| f64::from(f32::from_le_bytes(b))),
-    "<f8" => decode(data, f64::from_le_bytes),
-    _ => {
-      return Err(NpzError::Npy {
-        member: member.to_owned(),
-        reason: "is not numeric".to_owned(),
-      });
-    }
+/// Reads the header of an `.npy` member named `member` and locates its values.
+fn layout<'a>(member: &str, bytes: &'a [u8]) -> Result<Layout<'a>, NpzError> {
+  let fail = |reason: &str| NpzError::Npy {
+    member: member.to_owned(),
+    reason: reason.to_owned(),
   };
 
-  Ok((shape, values))
+  let (header_len, header_start) = header_span(member, bytes)?;
+  let text = bytes
+    .get(header_start..header_start + header_len)
+    .ok_or_else(|| fail("header cut short"))?;
+  let header = header(member, text)?;
+  let data = bytes[header_start + header_len..]
+    .get(..header.length)
+    .ok_or_else(|| fail("data cut short"))?;
+
+  Ok(Layout { header, data })
+}
+
+/// Reads a numeric or boolean `.npy` member named `member` straight into f64, without an intermediate typed copy.
+#[cfg(test)]
+pub(super) fn parse_f64(member: &str, bytes: &[u8]) -> Result<(Vec<usize>, Vec<f64>), NpzError> {
+  let Layout { header, data } = layout(member, bytes)?;
+  let widen = widen(&header.descr).ok_or_else(|| NpzError::Npy {
+    member: member.to_owned(),
+    reason: "is not numeric".to_owned(),
+  })?;
+  let mut values = Vec::with_capacity(header.count);
+
+  widen(data, &mut values);
+
+  Ok((header.shape, values))
 }
 
 /// A one-dimensional `.npy` of fixed-width UTF-32 strings (`<U{n}`, `n` the longest string's characters, at least
@@ -294,10 +349,13 @@ pub(super) fn parse(member: &str, bytes: &[u8]) -> Result<NpyArray, NpzError> {
     reason: reason.to_owned(),
   };
   let Layout {
-    descr,
-    shape,
-    count,
-    width,
+    header: Header {
+      descr,
+      shape,
+      count,
+      width,
+      ..
+    },
     data,
   } = layout(member, bytes)?;
 

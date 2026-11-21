@@ -1,15 +1,19 @@
 //! [`LosoSummary`]: a leave-one-subject-out sweep's folds summarised per metric, with the basis they share; and
-//! [`plan_summary`]: the summary of every (arm, seed) of a plan, read from its runs' reports.
+//! ([`plan`]) the summary of every (arm, seed) of a plan, read from its runs' reports.
 
-use std::collections::BTreeMap;
+mod plan;
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 use std::mem::discriminant;
 
-use rayon::prelude::*;
+pub use plan::{
+  MissingCell, MissingReason, PlanCell, PlanGroup, PlanSummary, plan_card, plan_summaries, plan_summary,
+  plan_summary_from_cards,
+};
 use serde::{Deserialize, Serialize};
-use the_store::{Cancel, Key, Store};
 
-use crate::artifacts::report::read_report;
 use crate::metric::nan_f64;
 use crate::stats::{as_f64, mean};
 use crate::{Basis, FitBasis, GallerySpec, MetricName, ModelFit, Positives, Queries, Scorecard, VerdictError};
@@ -261,219 +265,4 @@ impl fmt::Display for LosoSummary {
 
     Ok(())
   }
-}
-
-/// One cell of a plan: one run of an arm with a seed, holding one subject out, and its report once evaluated.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanCell {
-  /// The arm's name.
-  pub arm: String,
-  /// The run's seed.
-  pub seed: u64,
-  /// The held-out subject.
-  pub held_out: String,
-  /// The run's `train.report` artifact; `None` until the run is evaluated.
-  pub report: Option<Key>,
-}
-
-/// A plan's summary for one gallery label: one group per (arm, seed), in (arm, seed) order.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PlanSummary {
-  /// The gallery label every group summarises.
-  pub label: String,
-  /// The groups.
-  pub groups: Vec<PlanGroup>,
-}
-
-/// One (arm, seed) of a plan: the leave-one-subject-out summary of its scored cells and every cell it lacks.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PlanGroup {
-  /// The arm.
-  pub arm: String,
-  /// The seed.
-  pub seed: u64,
-  /// The held-out subject of each fold of `summary`, in fold order.
-  pub held_out: Vec<String>,
-  /// The cells without a card of the label, each with why: counted, never skipped.
-  pub missing: Vec<MissingCell>,
-  /// The summary of the scored cells; `None` when none has a card.
-  pub summary: Option<LosoSummary>,
-  /// The card of each fold of `summary`, in the order of `held_out`, so a host lists them without reading the reports
-  /// again. Not serialised: each card is stored in its run's report.
-  #[serde(skip)]
-  pub cards: Vec<Scorecard>,
-}
-
-/// A cell a summary lacks, and why.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MissingCell {
-  /// The held-out subject.
-  pub held_out: String,
-  /// Why there is no card: no report yet, a report missing from the store, or no card of the label.
-  pub reason: String,
-  /// The same reason, as a closed set a host can branch on.
-  pub why: MissingReason,
-}
-
-/// Why a cell of a plan has no card to summarise.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum MissingReason {
-  /// The cell has no report: its run is not finished, or finished and not evaluated yet.
-  NoReport,
-  /// The cell names a report the store does not hold.
-  ReportAbsent {
-    /// The report's key.
-    report: Key,
-  },
-  /// The cell's report has no card of the summary's label.
-  NoCard {
-    /// The report's key.
-    report: Key,
-  },
-}
-
-impl PlanSummary {
-  /// Every cell the summary could not score, with its group, in group order and then cell order; empty when every
-  /// cell of the plan is scored.
-  pub fn unscored(&self) -> impl Iterator<Item = (&PlanGroup, &MissingCell)> {
-    self
-      .groups
-      .iter()
-      .flat_map(|group| group.missing.iter().map(move |cell| (group, cell)))
-  }
-
-  /// Whether every cell of the plan has a card of the label, so the summary covers the whole plan.
-  #[must_use]
-  pub fn is_complete(&self) -> bool {
-    self.groups.iter().all(|group| group.missing.is_empty())
-  }
-}
-
-impl PlanGroup {
-  /// The group's cells: the scored ones and the missing ones.
-  #[must_use]
-  pub fn cells(&self) -> usize {
-    self.held_out.len() + self.missing.len()
-  }
-}
-
-/// Verdict's leave-one-subject-out summary per (arm, seed) of a plan for one gallery `label`: each cell's report read
-/// with [`read_report`], its card of `label` taken, and a [`LosoSummary`] built per group from them, in cell order.
-///
-/// A cell without a report, whose report the store lacks, or whose report has no card of `label` is counted in its
-/// group's `missing` with the reason, never skipped silently.
-///
-/// # Errors
-///
-/// As [`read_report`] for a report that does not read, as [`LosoSummary::from_folds`] for a group whose cards were
-/// not scored on one basis, [`VerdictError::Store`] when the store fails and [`VerdictError::Cancelled`] when
-/// `cancel` fires.
-pub fn plan_summary(
-  store: &Store,
-  cells: &[PlanCell],
-  label: &str,
-  cancel: &Cancel,
-) -> Result<PlanSummary, VerdictError> {
-  // Each report is read and parsed on its own: split over the pool, collected in cell order.
-  let cards: Vec<Result<Scorecard, MissingReason>> = cells
-    .par_iter()
-    .map(|cell| {
-      cancel.check()?;
-
-      let Some(report) = cell.report else {
-        return Ok(Err(MissingReason::NoReport));
-      };
-
-      let Some(artifact) = store.get(&report)? else {
-        return Ok(Err(MissingReason::ReportAbsent { report }));
-      };
-
-      let mut read = read_report(&artifact)?;
-
-      Ok(
-        read
-          .cards
-          .remove(label)
-          .map(|(_, card)| card)
-          .ok_or(MissingReason::NoCard { report }),
-      )
-    })
-    .collect::<Result<_, VerdictError>>()?;
-
-  let mut groups: BTreeMap<(&str, u64), Gathered> = BTreeMap::new();
-
-  for (cell, card) in cells.iter().zip(cards) {
-    let group = groups.entry((cell.arm.as_str(), cell.seed)).or_default();
-
-    match card {
-      Ok(card) => {
-        group.held_out.push(cell.held_out.clone());
-        group.scored.push(card);
-      }
-      Err(why) => group.missing.push(MissingCell {
-        held_out: cell.held_out.clone(),
-        reason: why.describe(label),
-        why,
-      }),
-    }
-  }
-
-  let groups = groups
-    .into_iter()
-    .map(
-      |(
-        (arm, seed),
-        Gathered {
-          held_out,
-          scored,
-          missing,
-        },
-      )| {
-        let summary = if scored.is_empty() {
-          None
-        } else {
-          Some(LosoSummary::from_folds(&scored)?)
-        };
-
-        Ok(PlanGroup {
-          arm: arm.to_owned(),
-          seed,
-          held_out,
-          missing,
-          summary,
-          cards: scored,
-        })
-      },
-    )
-    .collect::<Result<_, VerdictError>>()?;
-
-  Ok(PlanSummary {
-    label: label.to_owned(),
-    groups,
-  })
-}
-
-impl MissingReason {
-  /// The reason in words, for a summary of gallery `label`.
-  #[must_use]
-  pub fn describe(&self, label: &str) -> String {
-    match self {
-      Self::NoReport => "no report: the run is not finished, or not evaluated yet".to_owned(),
-      Self::ReportAbsent { report } => format!("report {report} is not in the store"),
-      Self::NoCard { report } => format!("report {report} has no card `{label}`"),
-    }
-  }
-}
-
-/// One (arm, seed)'s cells as they are read: the scored ones' held-out subjects and cards, and the missing ones.
-#[derive(Default)]
-struct Gathered {
-  /// The held-out subject of each scored cell, in cell order.
-  held_out: Vec<String>,
-  /// The card of each scored cell, in the same order.
-  scored: Vec<Scorecard>,
-  /// The cells without a card.
-  missing: Vec<MissingCell>,
 }

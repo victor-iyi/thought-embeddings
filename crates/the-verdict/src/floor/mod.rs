@@ -1,25 +1,30 @@
 //! Brain-free floors: retrievers that know only a length, a sub-word signature or a brain-free feature, ranked on the
 //! same gallery, positives and queries as the score they bound.
 
+mod over;
 mod pieces;
 mod ridge;
 mod sources;
 
 #[cfg(test)]
+pub(crate) mod fixture;
+#[cfg(test)]
 mod tests;
 
 use std::fmt;
+use std::sync::atomic::AtomicUsize;
 
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
+pub use over::{FloorSweep, FloorsOver, FoldFloors, floors_over};
 pub use pieces::{PieceCounts, SignatureKind};
 pub use ridge::ridge_map;
 pub(crate) use ridge::{ridge_solve, transposed};
 pub(crate) use sources::Standard;
 
-use crate::rank::{KS, Ranking, rank};
-use crate::{Embeddings, Fit, Gallery, GallerySpec, Readings, TextVectors, VerdictError};
+use crate::rank::{KS, Ranking, SCORE_BUDGET_BYTES, rank_counted};
+use crate::{Embeddings, Fit, Gallery, GallerySpec, Readings, ScoreSource, TextVectors, VerdictError};
 
 // Thousandths, so a spec stays `Eq` and `Hash`: 1000 is a ridge of 1 on standardised features.
 /// The ridge [`FloorSpec::defaults`] gives a features-to-text floor, in thousandths.
@@ -234,7 +239,7 @@ pub struct FloorInputs<'a> {
 /// whose features are missing, misshapen, on a text gallery, or without a train-split fit, a features-to-text floor
 /// on a reader gallery, without a train-split fit or text targets, with fewer train readings than features or a text
 /// without a vector; [`VerdictError::FitSawQueries`] when a feature floor's train split holds a query or a gallery
-/// reading of a query subject. Otherwise the errors of [`rank`].
+/// reading of a query subject. Otherwise the errors of [`rank`](crate::rank).
 ///
 /// # Examples
 ///
@@ -268,17 +273,51 @@ pub fn floor_ranking(
   fit: &Fit,
   cancel: &Cancel,
 ) -> Result<Ranking, VerdictError> {
+  floor_ranking_counted(spec, gallery, inputs, fit, cancel, &AtomicUsize::new(0))
+}
+
+/// [`floor_ranking`], adding one to `passes` for each query whose candidates it lists.
+pub(crate) fn floor_ranking_counted(
+  spec: &FloorSpec,
+  gallery: &Gallery,
+  inputs: &FloorInputs<'_>,
+  fit: &Fit,
+  cancel: &Cancel,
+  passes: &AtomicUsize,
+) -> Result<Ranking, VerdictError> {
+  rank_counted(
+    gallery,
+    &*source(spec, gallery, inputs, fit)?,
+    &KS,
+    cancel,
+    SCORE_BUDGET_BYTES,
+    passes,
+  )
+}
+
+/// The score source of floor `spec` on `gallery`: what [`floor_ranking`] ranks, built without ranking it.
+///
+/// # Errors
+///
+/// The refusals of [`floor_ranking`] ([`VerdictError::Floor`], [`VerdictError::FitSawQueries`]), in the same order
+/// with the same messages.
+pub(crate) fn source(
+  spec: &FloorSpec,
+  gallery: &Gallery,
+  inputs: &FloorInputs<'_>,
+  fit: &Fit,
+) -> Result<Box<dyn ScoreSource>, VerdictError> {
   let refuse = |reason: &str| VerdictError::Floor {
     floor: spec.to_string(),
     reason: reason.to_owned(),
   };
 
   match spec {
-    FloorSpec::Length { tol } => rank(gallery, &sources::Length::new(gallery, *tol), &KS, cancel),
+    FloorSpec::Length { tol } => Ok(Box::new(sources::Length::new(gallery, *tol))),
     FloorSpec::Signature { kind } => {
       let pieces = inputs.pieces.ok_or_else(|| refuse("no piece counts were given"))?;
 
-      rank(gallery, &sources::Signature::new(gallery, pieces, *kind), &KS, cancel)
+      Ok(Box::new(sources::Signature::new(gallery, pieces, *kind)))
     }
     FloorSpec::Features { name } => {
       if gallery.spec().is_text() {
@@ -303,7 +342,7 @@ pub fn floor_ranking(
         .ok_or_else(|| refuse("no feature set of that name was given"))?;
       let source = sources::features(gallery, features.values, rows).map_err(|error| refuse(&error.to_string()))?;
 
-      rank(gallery, &source, &KS, cancel)
+      Ok(Box::new(source))
     }
     FloorSpec::FeaturesToText { name, ridge } => {
       if !gallery.spec().is_text() {
@@ -333,7 +372,7 @@ pub fn floor_ranking(
       let source = sources::features_to_text(gallery, features.values, &targets, rows, ridge)
         .map_err(|error| refuse(&error.to_string()))?;
 
-      rank(gallery, &source, &KS, cancel)
+      Ok(Box::new(source))
     }
   }
 }

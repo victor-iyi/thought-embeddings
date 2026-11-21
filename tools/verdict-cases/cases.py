@@ -1,12 +1,13 @@
-r"""The synthetic cases of the Verdict parity fixtures: their recipe, construction and `.npz` layout.
+r"""The synthetic cases Verdict's tests score: their recipe, construction and `.npz` layout.
 
 Each case is seeded text vectors plus a subject offset plus noise, with exact ties planted on purpose.
 
 Note:
-    Each `.npz` follows the `zte-extract` sentence layout (`embeddings`, `meta_columns`, `meta__<column>`) with a
-    `content_id` column, plus: `word_pieces` (one int16 row per reading, the sub-word count per word of that
-    reading's text, `0` padding), and the text-level tables `text_content_id`, `text_vectors`, `text_word_pieces`
-    and `text_n_words_median`. `content_id` is never `0`, because `0` means "no stimulus" in the Rust `Readings`.
+    Each `.npz` is the readings archive `the embed` writes (`embeddings` and the plain columns `subject`, `task`,
+    `sentence_idx`, `n_words`, `content_id`), plus the word pieces and text table a case adds: `word_pieces` (one int16
+    row per reading, the sub-word count per word of that reading's text, `0` padding) and the text-level tables
+    `text_content_id`, `text_vectors`, `text_word_pieces` and `text_n_words_median`. `content_id` is never `0`,
+    because `0` means "no stimulus" to Verdict's readings.
 
 Example:
     >>> case = make_case(Spec(name='demo', n_subjects=3, n_texts=8, dim=4, seed=1))
@@ -23,14 +24,14 @@ import numpy as np
 type Duplicate = dict[str, str | int]
 """One planted exact duplicate: its kind, and the rows it was copied from and onto."""
 
+SEED: Final[int] = 20261114
+"""The base seed of every case; the second case uses the next one."""
+
 MIN_WORDS: Final[int] = 3
 """The fewest words a synthetic text has."""
 
 MAX_WORDS: Final[int] = 20
 """The most words a synthetic text has."""
-
-BINARY_RATE: Final[float] = 0.2
-"""The share of ones in the binary bootstrap vector."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,40 +58,6 @@ class Spec:
 
     missing: float = 0.1
     """Probability that a subject did not read a text."""
-
-
-@dataclass(frozen=True, slots=True)
-class Readings:
-    """The columns of a case that the reader galleries are scored on."""
-
-    embeddings: np.ndarray
-    """`(n, d)` reading embeddings."""
-
-    content_id: np.ndarray
-    """`(n,)` id of each reading's text."""
-
-    subjects: np.ndarray
-    """`(n,)` subject of each reading."""
-
-    n_words: np.ndarray
-    """`(n,)` word count of each reading."""
-
-
-@dataclass(frozen=True, slots=True)
-class TextTable:
-    """What the brain-free floors need to know about each distinct text."""
-
-    content_id: np.ndarray
-    """`(n_texts,)` int64 id of each text."""
-
-    n_words_median: np.ndarray
-    """`(n_texts,)` median over the readings of the text's word counts."""
-
-    word_pieces: np.ndarray
-    """`(n_texts, max_words)` int16 sub-word counts per word of each text."""
-
-    vectors: np.ndarray | None = None
-    """`(n_texts, d)` float32 text vectors, the gallery of a text encoder, when the archive has them."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +102,21 @@ class Case:
 
     text_n_words_median: np.ndarray
     """`(n_texts,)` median over the readings of the text's word counts."""
+
+
+def specs(seed: int = SEED) -> list[Spec]:
+    """The cases written: a realistic one and a small one made to tie heavily.
+
+    Args:
+        seed (int): The base seed.
+
+    Returns:
+        list[Spec]: The recipes.
+    """
+    return [
+        Spec(name='main', n_subjects=6, n_texts=40, dim=16, seed=seed),
+        Spec(name='ties', n_subjects=3, n_texts=14, dim=3, seed=seed + 1, quantise=True, missing=0.15),
+    ]
 
 
 def piece_row(rng: np.random.Generator, n_words: int) -> np.ndarray:
@@ -212,8 +194,8 @@ def make_case(spec: Spec) -> Case:
     text_words = rng.integers(MIN_WORDS, MAX_WORDS + 1, size=n_texts)
     text_pieces = np.stack([piece_row(rng, int(w)) for w in text_words])
 
-    # Texts 3 and 11 (and 5 and 8) are twins: the same vector, and for the second pair the same pieces, so the Text
-    # gallery and the signature oracle both see exact ties. They also share a length, as a collision.
+    # Texts 3 and 11 (and 5 and 8) are twins: the same vector, length and pieces, so the text gallery, the length floor
+    # and the signature floors all see exact ties.
     for first, second in ((3, 11), (5, 8)):
         if second < n_texts:
             text_vec[second] = text_vec[first]
@@ -274,23 +256,19 @@ def make_case(spec: Spec) -> Case:
 
 
 def save_case(case: Case, path: Path) -> None:
-    """Writes a case as a `zte-extract`-shaped `.npz`.
+    """Writes a case as the readings archive `the embed` writes, plus the word pieces and text table a case adds.
 
     Args:
         case (Case): The case.
         path (Path): The `.npz` file.
     """
-    columns = {
+    arrays: dict[str, np.ndarray] = {
+        'embeddings': case.embeddings,
         'subject': case.subjects,
         'task': case.tasks,
         'sentence_idx': case.sentence_idx,
         'n_words': case.n_words,
         'content_id': case.content_id,
-    }
-    arrays: dict[str, np.ndarray] = {
-        'embeddings': case.embeddings,
-        'meta_columns': np.array(list(columns)),
-        **{f'meta__{name}': values for name, values in columns.items()},
         'word_pieces': case.word_pieces,
         'text_content_id': case.text_content_id,
         'text_vectors': case.text_vectors,

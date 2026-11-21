@@ -1,4 +1,4 @@
-//! [`NpzReadings`]: readings, embeddings and piece counts from an extract `.npz` (sentence level).
+//! [`NpzReadings`]: readings, embeddings and piece counts from the readings archive `the embed` writes.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -9,9 +9,8 @@ use crate::{Embeddings, NpzError, PieceCounts, ReadingColumns, Readings, Verdict
 /// The task name given to every reading when the archive has no task column.
 const NO_TASK: &str = "all";
 
-/// What an extract `.npz` holds: one row per reading.
+/// What the readings archive `the embed` writes holds: one row per reading, each column under its plain name.
 ///
-/// Columns are looked up as `meta__<name>` (the extract format) and then as `<name>`:
 ///
 /// | Column | Use |
 /// | --- | --- |
@@ -98,12 +97,6 @@ impl NpzReadings {
     }
 
     let column = |name: &str| -> Result<Option<NpyArray>, VerdictError> {
-      let meta = format!("meta__{name}");
-
-      if npz.contains(&meta) {
-        return npz.array(&meta).map(Some);
-      }
-
       if npz.contains(name) {
         npz.array(name).map(Some)
       } else {
@@ -122,7 +115,7 @@ impl NpzReadings {
     };
 
     let subject_names =
-      column(NpzReadings::SUBJECT)?.ok_or_else(|| npz.error(NpzError::Missing("meta__subject".into())))?;
+      column(NpzReadings::SUBJECT)?.ok_or_else(|| npz.error(NpzError::Missing(NpzReadings::SUBJECT.into())))?;
     length_of(NpzReadings::SUBJECT, &subject_names)?;
     let subject_names = subject_names
       .to_strings()

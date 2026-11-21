@@ -1,9 +1,9 @@
-//! Exact binomial upper tails: Python's form (for parity) and a tail summed in log space (for metrics).
+//! Exact binomial upper tails, summed in log space.
 
 use super::as_f64;
 use super::lgamma::lgamma;
 
-/// Rounds half to even, as Python's `round` does: `round_half_even(2.5) == 2.0`, `round_half_even(3.5) == 4.0`.
+/// Rounds half to even (banker's rounding): `round_half_even(2.5) == 2.0`, `round_half_even(3.5) == 4.0`.
 ///
 /// # Examples
 ///
@@ -19,76 +19,13 @@ pub fn round_half_even(x: f64) -> f64 {
   x.round_ties_even()
 }
 
-/// The log of the binomial probability of `i` successes in `n` trials, with `ln p` and `ln (1 - p)` given, in the
-/// order Python evaluates `lgamma(n + 1) - lgamma(i + 1) - lgamma(n - i + 1) + i ln p + (n - i) ln q`.
+/// The log of the binomial probability of `i` successes in `n` trials, with `ln p` and `ln (1 - p)` given:
+/// `lgamma(n + 1) - lgamma(i + 1) - lgamma(n - i + 1) + i ln p + (n - i) ln q`, evaluated left to right.
 fn log_pmf(log_n: f64, n: u64, i: u64, log_p: f64, log_q: f64) -> f64 {
   #[expect(clippy::cast_precision_loss, reason = "trial counts stay far below 2^53")]
   let (n_f, i_f) = (n as f64, i as f64);
 
   log_n - lgamma(i_f + 1.0) - lgamma(n_f - i_f + 1.0) + i_f * log_p + (n_f - i_f) * log_q
-}
-
-/// Python's `sum` over floats (3.12 and later): Neumaier's compensated summation, the compensation added last only
-/// when it is finite and non-zero.
-fn neumaier_sum(values: impl Iterator<Item = f64>) -> f64 {
-  let (mut sum, mut compensation) = (0.0_f64, 0.0_f64);
-
-  for x in values {
-    let t = sum + x;
-
-    if sum.abs() >= x.abs() {
-      compensation += (sum - t) + x;
-    } else {
-      compensation += (x - t) + sum;
-    }
-
-    sum = t;
-  }
-
-  if compensation != 0.0 && compensation.is_finite() {
-    sum + compensation
-  } else {
-    sum
-  }
-}
-
-/// The probability of `hits` or more successes in `n` trials at rate `p`, exactly as the Python reference computes
-/// it: one minus the lower tail, so values below about 1e-16 collapse to 0.
-///
-/// The same early returns: 1 when `n <= 0`, `p` is not finite or not positive, or `hits <= 0`; `p` is clipped to 1,
-/// and 1 is returned there. Use [`binomial_tail`] for metrics; this one exists to reproduce reported numbers.
-///
-/// # Examples
-///
-/// ```
-/// use the_verdict::binomial_tail_python;
-///
-/// // Three or more heads in three fair tosses.
-/// assert!((binomial_tail_python(3, 3, 0.5) - 0.125).abs() < 1e-15);
-/// assert_eq!(binomial_tail_python(0, 3, 0.5), 1.0);
-/// ```
-#[must_use]
-pub fn binomial_tail_python(hits: i64, n: i64, p: f64) -> f64 {
-  if n <= 0 || !p.is_finite() || p <= 0.0 || hits <= 0 {
-    return 1.0;
-  }
-
-  let p = p.min(1.0);
-
-  if p >= 1.0 {
-    return 1.0;
-  }
-
-  // Both are positive here.
-  let (n, hits) = (n.unsigned_abs(), hits.unsigned_abs());
-  let (log_p, log_q) = (p.ln(), (1.0 - p).ln());
-
-  #[expect(clippy::cast_precision_loss, reason = "trial counts stay far below 2^53")]
-  let log_n = lgamma(n as f64 + 1.0);
-
-  let below = neumaier_sum((0..hits.min(n + 1)).map(|i| log_pmf(log_n, n, i, log_p, log_q).exp()));
-
-  (1.0 - below).clamp(0.0, 1.0)
 }
 
 /// The probability of `hits` or more successes in `n` trials at rate `p`, summed over the upper tail in log space,

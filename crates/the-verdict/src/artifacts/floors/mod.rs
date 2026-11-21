@@ -1,8 +1,18 @@
-//! The `verdict.floor` artifact: one floor's ranking of one gallery, made once.
+//! The `verdict.floor` artifact: one floor's ranking of one gallery, made once; a gallery's floors read or ranked
+//! together ([`batch`]).
+
+mod batch;
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use the_store::{Cancel, Outcome, Recipe, Store, producer};
+
+pub(crate) use batch::Meter;
+pub(super) use batch::{Batch, batch, no_tail};
 
 use super::{FLOOR_VERSION, produce, read_json, write_json};
 use crate::{Fit, FloorInputs, FloorSpec, Gallery, Ranking, VerdictError, floor_ranking};
@@ -98,30 +108,7 @@ impl<'a> FloorCache<'a> {
     fit: &Fit,
     cancel: &Cancel,
   ) -> Result<CachedFloor, VerdictError> {
-    self.keyed_ranking(spec, inputs_digest(spec, gallery, inputs), gallery, inputs, fit, cancel)
-  }
-
-  /// [`FloorCache::ranking`] with the digest of `spec`'s inputs ([`inputs_digest`]) already made by the caller.
-  fn keyed_ranking(
-    self,
-    spec: &FloorSpec,
-    digest: Option<String>,
-    gallery: &Gallery,
-    inputs: &FloorInputs<'_>,
-    fit: &Fit,
-    cancel: &Cancel,
-  ) -> Result<CachedFloor, VerdictError> {
-    // The fit is read only by the floors fitted on features; hashing it for a length or a signature would rank them
-    // again.
-    let fitted = matches!(spec, FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. });
-    let fit_key = fitted.then(|| fit_digest(fit));
-    let recipe = Recipe::new("verdict.floor", producer!("the-verdict/floor", FLOOR_VERSION)).params(&(
-      gallery.key(),
-      gallery_extras(gallery),
-      spec,
-      digest,
-      fit_key,
-    ))?;
+    let recipe = recipe(spec, inputs_digest(spec, gallery, inputs).as_deref(), gallery, fit)?;
 
     let (artifact, outcome) = produce(self.store, &recipe, |dir| {
       write_json(dir, FILE, &floor_ranking(spec, gallery, inputs, fit, cancel)?)
@@ -148,47 +135,64 @@ impl FloorCache<'_> {
     fit: &Fit,
     cancel: &Cancel,
   ) -> Result<CachedFloors, VerdictError> {
-    let keyed: Vec<(&FloorSpec, Option<String>)> = specs
-      .iter()
-      .map(|spec| (spec, inputs_digest(spec, gallery, inputs)))
-      .collect();
-
-    self.keyed_rankings(&keyed, gallery, inputs, fit, cancel)
+    self.rankings_counted(specs, gallery, inputs, fit, cancel, &AtomicUsize::new(0))
   }
 
-  /// [`FloorCache::rankings`] with each floor's input digest ([`inputs_digest`]) already made by the caller, so a
-  /// scorecard that keyed itself on them does not hash the same tables again.
-  pub(super) fn keyed_rankings(
+  /// [`FloorCache::rankings`], adding one to `passes` for each query whose candidates it lists.
+  pub(crate) fn rankings_counted(
     self,
-    specs: &[(&FloorSpec, Option<String>)],
+    specs: &[FloorSpec],
     gallery: &Gallery,
     inputs: &FloorInputs<'_>,
     fit: &Fit,
     cancel: &Cancel,
+    passes: &AtomicUsize,
   ) -> Result<CachedFloors, VerdictError> {
-    let mut found = CachedFloors {
-      rankings: Vec::with_capacity(specs.len()),
-      outcomes: Vec::with_capacity(specs.len()),
-      hits: 0,
-      made: 0,
-    };
+    let meter = Meter::default();
+    let found = self.rankings_metered(specs, gallery, inputs, fit, cancel, &meter);
 
-    // One floor at a time: each ranking already runs on all cores, and a floor that fails stops the rest.
-    for &(spec, ref digest) in specs {
-      let cached = self.keyed_ranking(spec, digest.clone(), gallery, inputs, fit, cancel)?;
+    passes.fetch_add(meter.passes(), Ordering::Relaxed);
 
-      if cached.outcome == Outcome::Hit {
-        found.hits += 1;
-      } else {
-        found.made += 1;
-      }
-
-      found.outcomes.push(cached.outcome);
-      found.rankings.push((spec.clone(), cached.ranking));
-    }
-
-    Ok(found)
+    found
   }
+
+  /// [`FloorCache::rankings`], counting what it ranks and publishes into `meter`.
+  pub(crate) fn rankings_metered(
+    self,
+    specs: &[FloorSpec],
+    gallery: &Gallery,
+    inputs: &FloorInputs<'_>,
+    fit: &Fit,
+    cancel: &Cancel,
+    meter: &Meter,
+  ) -> Result<CachedFloors, VerdictError> {
+    let keyed: Vec<(&FloorSpec, Option<String>)> = specs
+      .iter()
+      .map(|spec| (spec, inputs_digest(spec, gallery, inputs)))
+      .collect();
+    let Batch { floors, .. } = batch(self.store, &keyed, gallery, inputs, fit, cancel, None, no_tail, meter)?;
+
+    Ok(floors)
+  }
+}
+
+/// The recipe of floor `spec` on `gallery`: the gallery's key and what its key leaves out, the floor, the digest of
+/// what the floor reads besides the gallery, and for a floor fitted on features the fit.
+fn recipe(spec: &FloorSpec, digest: Option<&str>, gallery: &Gallery, fit: &Fit) -> Result<Recipe, VerdictError> {
+  // The fit is read only by the floors fitted on features; hashing it for a length or a signature would rank them
+  // again.
+  let fitted = matches!(spec, FloorSpec::Features { .. } | FloorSpec::FeaturesToText { .. });
+  let fit_key = fitted.then(|| fit_digest(fit));
+
+  Ok(
+    Recipe::new("verdict.floor", producer!("the-verdict/floor", FLOOR_VERSION)).params(&(
+      gallery.key(),
+      gallery_extras(gallery),
+      spec,
+      digest,
+      fit_key,
+    ))?,
+  )
 }
 
 /// What a ranking records of its gallery that the gallery's key does not digest: the rows dropped before scoring.

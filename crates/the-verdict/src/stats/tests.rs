@@ -33,40 +33,6 @@ fn lgamma_matches_cpython_bit_for_bit() {
 }
 
 #[test]
-fn the_python_binomial_tail_matches_cpython_bit_for_bit() {
-  // `_binom_tail_p(hits, n, p).hex()` printed by the reference implementation.
-  let reference = [
-    (3, 10, 0.1, "0x1.1f806a7de0198p-4"),
-    (5, 384, 0.014_836_795_252_225_518, "0x1.5938c581b0638p-1"),
-    (20, 700, 0.001_428_571_428_571_428_6, "0x1.2780000000000p-44"),
-    (1, 700, 0.001_428_571_428_571_428_6, "0x1.43c7c4b1131c6p-1"),
-    (40, 384, 0.05, "0x1.9c9b830a90000p-17"),
-    (12, 384, 0.148_367_952_522_255_18, "0x1.fffffffffffd2p-1"),
-  ];
-
-  for (hits, n, p, hex) in reference {
-    assert_eq!(
-      binomial_tail_python(hits, n, p),
-      parse_hex(hex),
-      "tail({hits}, {n}, {p})"
-    );
-  }
-}
-
-#[test]
-fn the_python_binomial_tail_keeps_its_early_returns() {
-  assert_eq!(binomial_tail_python(3, 0, 0.5), 1.0);
-  assert_eq!(
-    binomial_tail_python(3, 10, 0.0),
-    1.0,
-    "a non-positive rate returns 1, as the reference does"
-  );
-  assert_eq!(binomial_tail_python(3, 10, f64::NAN), 1.0);
-  assert_eq!(binomial_tail_python(0, 10, 0.5), 1.0);
-  assert_eq!(binomial_tail_python(3, 10, 1.5), 1.0, "clipped to 1");
-}
-
-#[test]
 fn the_log_space_tail_matches_exact_rational_tails() {
   // Exact tails from rational arithmetic (`fractions.Fraction`, every term summed), rounded to f64.
   let exact = [
@@ -76,19 +42,14 @@ fn the_log_space_tail_matches_exact_rational_tails() {
 
   for (hits, n, p, tail) in exact {
     let summed = binomial_tail(hits, n, p);
-    let python = binomial_tail_python(hits.cast_signed(), n.cast_signed(), p);
 
     assert!(
       (summed - tail).abs() <= 1e-11 * tail,
       "{hits} of {n} at {p}: {summed} against {tail}"
     );
-    assert!(
-      (python - tail).abs() <= 1e-7 * tail,
-      "one minus the lower sum keeps fewer digits, but not none"
-    );
   }
 
-  // The reference collapses below about 1e-16 (it reports 2^-44 here); the upper sum keeps every digit.
+  // Far below 1e-16, where one minus a lower sum would collapse, the upper sum keeps every digit.
   let small = binomial_tail(20, 700, 1.0 / 700.0);
   assert!(
     (small - 1.239_508_511_656_998_1e-19).abs() <= 1e-11 * small,
@@ -113,7 +74,7 @@ fn round_half_even_is_bankers_rounding() {
 }
 
 #[test]
-fn quantile_interpolates_like_numpy() {
+fn quantile_interpolates_linearly_between_order_statistics() {
   let sorted = [1.0, 2.0, 4.0, 8.0, 16.0];
 
   // numpy.quantile([1, 2, 4, 8, 16], [0, 0.025, 0.3, 0.5, 0.975, 1]).
@@ -283,7 +244,7 @@ fn label_permutation_refuses_too_few_items_or_singleton_groups() -> Result<(), c
 }
 
 #[test]
-fn median_follows_numpy() {
+fn median_is_the_middle_value_or_the_mean_of_the_two() {
   assert_eq!(median(&mut [3.0, 1.0, 2.0]), 2.0);
   assert_eq!(median(&mut [4.0, 1.0, 3.0, 2.0]), 2.5);
   assert!(median(&mut []).is_nan());
@@ -308,78 +269,4 @@ fn parse_hex(text: &str) -> f64 {
   let value = value * 2_f64.powi(exponent);
 
   if negative { -value } else { value }
-}
-
-#[test]
-fn numpy_rng_seeds_draws_and_bounds_as_numpy_does() {
-  // `np.random.default_rng(seed)`: `bit_generator.state`, `random_raw()` and `integers(0, bound, size=k)` printed by
-  // numpy 2.5.
-  assert_eq!(
-    NumpyRng::new(0).state(),
-    (
-      35_399_562_948_360_463_058_890_781_895_381_311_971,
-      87_136_372_517_582_989_555_478_159_403_783_844_777
-    )
-  );
-  assert_eq!(
-    NumpyRng::new((1 << 40) + 3).state(),
-    (
-      94_011_117_801_370_930_250_866_704_679_616_638_292,
-      275_560_129_307_091_723_105_438_643_693_801_968_191
-    )
-  );
-
-  let mut raw = NumpyRng::new(0);
-  let draws: Vec<u64> = (0..3).map(|_| raw.next_u64()).collect();
-  assert_eq!(
-    draws,
-    vec![
-      11_749_869_230_777_074_271,
-      4_976_686_463_289_251_617,
-      755_828_109_848_996_024
-    ]
-  );
-
-  let integers = |seed: u64, bound: u64, count: usize| {
-    let mut rng = NumpyRng::new(seed);
-
-    (0..count).map(|_| rng.integer(bound)).collect::<Vec<u64>>()
-  };
-
-  // 32-bit draws, two per 64-bit draw, the low half first.
-  assert_eq!(
-    integers(0, 240, 12),
-    vec![204, 152, 122, 64, 73, 9, 18, 3, 42, 195, 155, 219]
-  );
-  assert_eq!(integers(7, 7, 10), vec![6, 4, 4, 6, 4, 5, 5, 1, 0, 2]);
-  assert_eq!(
-    integers(3, 3_000_000_000, 4),
-    vec![2_434_513_622, 256_947_500, 538_322_202, 710_431_519]
-  );
-  // A range of exactly 2^32 values takes the raw 32-bit draws.
-  assert_eq!(
-    integers(1, 1 << 32, 3),
-    vec![2_032_329_983, 2_198_257_139, 3_243_419_750]
-  );
-  // Past 32 bits, 64-bit draws.
-  assert_eq!(
-    integers(1, (1 << 33) + 5, 4),
-    vec![4_396_514_281, 8_164_420_988, 1_238_321_644, 8_148_836_706]
-  );
-  // One value draws nothing.
-  assert_eq!(integers(0, 1, 3), vec![0, 0, 0]);
-}
-
-#[test]
-fn numpy_sum_adds_pairwise_as_numpy_does() {
-  // Added one at a time, each 1.0 rounds away against 1e16; numpy's eight lanes and halves keep most of them.
-  let mut values = vec![1.0; 200];
-  values[0] = 1e16;
-
-  let plain: f64 = values.iter().sum();
-  let pairwise = numpy::numpy_sum(&values);
-
-  // `np.add.reduce(v)` with `v = np.ones(200); v[0] = 1e16`, printed by numpy 2.5.
-  assert_eq!(pairwise, 10_000_000_000_000_188.0);
-  assert_eq!(plain, 1e16, "a plain left-to-right sum loses every 1.0");
 }

@@ -139,8 +139,8 @@ pub enum NpzError {
     method: u16,
   },
 
-  /// The archive has no `content_id` column (`meta__content_id` or `content_id`), so which readings share a text
-  /// is unknown; a stimulus is never guessed from a task and a sentence index.
+  /// The archive has no `content_id` column, so which readings share a text is unknown; a stimulus is never guessed
+  /// from a task and a sentence index.
   #[error("no `content_id` column: the archive cannot say which readings share a text (its exporter writes one)")]
   NoContentId,
 
