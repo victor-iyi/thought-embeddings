@@ -43,8 +43,9 @@ pub fn harmonic_index(l: usize, m: isize) -> usize {
 /// ```
 ///
 /// so `Y_00 = 1 / (2 sqrt pi)`, `(Y_1-1, Y_10, Y_11) = sqrt(3 / (4 pi)) (y, z, x)` and `Y_22 = sqrt(15 / (16 pi))
-/// (x^2 - y^2)`, each orthonormal over the sphere. This is the Python system's basis (its `scipy` complex harmonics
-/// carry the phase, which its `(-1)^m` cancels).
+/// (x^2 - y^2)`, each orthonormal over the sphere. They are the real parts (`m > 0`) and imaginary parts (`m < 0`) of the
+/// complex harmonics `scipy` names, scaled by `sqrt 2`, with the complex harmonics' Condon-Shortley phase `(-1)^m`
+/// cancelled, so `Y_11` is positive along `x`.
 ///
 /// It is computed without `sin`, `cos`, `atan2` or `acos`: `sin^m theta cos(m phi)` and `sin^m theta sin(m phi)` are
 /// the real and imaginary parts of `(x + i y)^m`, and `P_l^m(z) / sin^m theta` is a polynomial in `z` by the usual

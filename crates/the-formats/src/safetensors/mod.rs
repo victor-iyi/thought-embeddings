@@ -7,6 +7,8 @@
 mod write;
 
 use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -55,6 +57,38 @@ impl Header {
   pub fn views<'a>(&'a self, file: &'a [u8]) -> Result<Vec<TensorView<'a>>, FormatsError> {
     tensor_views(FORMAT, &self.tensors, file)
   }
+}
+
+/// Reads the header from the start of `reader`, a file of `len` bytes, reading only as far as its 8-byte length
+/// announces; `path` names the file in a read error.
+///
+/// A length above [`MAX_HEADER_BYTES`] or past `len` is refused from the prefix alone, before any large read.
+///
+/// # Errors
+///
+/// [`FormatsError::Read`] when `reader` fails, and the errors of [`header`].
+pub fn read_header(reader: &mut impl Read, len: u64, path: &Path) -> Result<Header, FormatsError> {
+  let failed = |source| FormatsError::Read {
+    path: path.to_owned(),
+    source,
+  };
+
+  let mut bytes = Vec::with_capacity(8);
+  reader.by_ref().take(8).read_to_end(&mut bytes).map_err(failed)?;
+
+  if let Some(prefix) = bytes.first_chunk::<8>() {
+    let announced = u64::from_le_bytes(*prefix);
+
+    if announced <= MAX_HEADER_BYTES && announced.saturating_add(8) <= len {
+      reader
+        .by_ref()
+        .take(announced)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    }
+  }
+
+  header(&bytes)
 }
 
 /// Reads the header at the start of `bytes`, which may be only a prefix of the file.

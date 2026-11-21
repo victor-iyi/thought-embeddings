@@ -21,7 +21,7 @@ pub const CLIP_EPSILON: f64 = 1e-6;
 ///         candidates the k with candidate[k, i], and the logits are l[j, i]
 /// ```
 ///
-/// The transpose is the Python system's (`logits.T` with `cand.T`); for the symmetric masks a batch builds, it is
+/// The transpose is `logits.T` with `cand.T`; for the symmetric masks a batch builds, it is
 /// "the same with the roles of z and t exchanged". An anchor with no positive (a padding row) is left out; with no
 /// anchors at all a direction is zero. Log-sum-exp subtracts its maximum first, so no logit overflows.
 ///
@@ -147,8 +147,8 @@ pub fn info_nce_unique(
 /// L_cov = (1 / dim) sum_{a != b} Cov_ab^2              Cov unbiased: divided by N - 1
 /// ```
 ///
-/// The divisors are the Python system's (`var(unbiased=False)`, then `/ (n - 1)`). Fewer than two rows give `(0, 0)`,
-/// as there.
+/// The divisors are the population variance (`unbiased = false`), then `/ (n - 1)` for the covariance. Fewer than two
+/// rows give `(0, 0)`.
 ///
 /// # Panics
 ///

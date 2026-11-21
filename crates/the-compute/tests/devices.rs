@@ -1,6 +1,11 @@
 //! Device names parse and the error lists the choices; `auto` never picks a backend that is not compiled in; a missing
 //! backend's error is the cargo command; an argument outranks `THE_DEVICE`.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;

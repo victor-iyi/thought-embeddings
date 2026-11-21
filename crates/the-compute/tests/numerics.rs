@@ -1,5 +1,10 @@
 //! The numerics epoch matches the locked Burn and CubeCL minor versions, and `sum_all` equals `sum` on Flex.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::path::PathBuf;
 
 use burn::tensor::{Device, Int, Tensor, TensorData};

@@ -214,17 +214,14 @@ fn is_safetensors(start: &[u8], len: u64) -> bool {
 
 /// A safetensors file: its header, checked against the file's length.
 fn read_safetensors<R: Read + Seek>(source: &mut Source<R>) -> Result<Contents, FormatsError> {
-  let prefix = source.read_at(0, 8)?;
-  let needed = prefix
-    .first_chunk::<8>()
-    .map_or(8, |prefix| 8_u64.saturating_add(u64::from_le_bytes(*prefix)));
-  // A length above the limit or past the end is refused by `header` from the prefix alone, before any large read.
-  let bytes = if needed <= 8 + safetensors::MAX_HEADER_BYTES && needed <= source.len() {
-    source.read_at(0, needed)?
-  } else {
-    prefix
-  };
-  let header = safetensors::header(&bytes)?;
+  let len = source.len();
+  let reader = &mut source.reader;
+  reader.seek(SeekFrom::Start(0)).map_err(|error| FormatsError::Read {
+    path: "<source>".into(),
+    source: error,
+  })?;
+
+  let header = safetensors::read_header(reader, len, Path::new("<source>"))?;
 
   if header.file_len() != source.len() {
     return Err(FormatsError::malformed(

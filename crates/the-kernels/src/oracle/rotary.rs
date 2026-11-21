@@ -18,7 +18,7 @@ pub const ROTARY_BASE: f64 = 10_000.0;
 /// ```
 ///
 /// That is `x cos + rotate_half(x) sin` with `rotate_half(x) = [-x2, x1]`: a counter-clockwise turn of the plane
-/// `(x[i], x[i + rot/2])`, the convention of the Python system's `_apply_rope`. A query at `p` and a key at `q` then
+/// `(x[i], x[i + rot/2])` by `p * theta_i`. A query at `p` and a key at `q` then
 /// score as a function of `p - q` alone. The rotation is not counted: the closed forms leave it out.
 ///
 /// # Panics

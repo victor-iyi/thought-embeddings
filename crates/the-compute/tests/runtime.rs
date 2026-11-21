@@ -2,6 +2,11 @@
 //! a `burn.toml` cannot turn on Burn's own log, a second `init` with other settings is refused, and the tuning report
 //! says what the folder holds, with the digest a run records.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

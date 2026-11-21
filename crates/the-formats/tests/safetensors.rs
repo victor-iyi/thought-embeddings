@@ -162,6 +162,37 @@ fn a_prefix_short_of_the_header_says_how_many_bytes_to_read() -> TestResult {
 }
 
 #[test]
+fn a_header_read_from_a_reader_takes_only_the_header_and_refuses_a_length_past_the_file() -> TestResult {
+  let file = fixture("burn_model.safetensors")?;
+  let len = u64::try_from(file.len())?;
+  let mut reader = std::io::Cursor::new(&file);
+
+  let header = safetensors::read_header(&mut reader, len, Path::new("burn_model.safetensors"))?;
+
+  assert_eq!(header, safetensors::header(&file)?);
+  assert_eq!(reader.position(), header.data_start, "nothing past the header is read");
+
+  let mut short = std::io::Cursor::new(&file);
+  let error = refused(safetensors::read_header(
+    &mut short,
+    header.data_start - 1,
+    Path::new("cut"),
+  ))?;
+
+  assert!(
+    matches!(error, FormatsError::Truncated { needed, have: 8, .. } if needed == header.data_start),
+    "{error}"
+  );
+  assert_eq!(
+    short.position(),
+    8,
+    "a length past the file is refused from the prefix alone"
+  );
+
+  Ok(())
+}
+
+#[test]
 fn a_header_length_above_the_limit_is_refused_before_anything_is_read() -> TestResult {
   let mut file = u64::MAX.to_le_bytes().to_vec();
   file.extend_from_slice(b"{}");
