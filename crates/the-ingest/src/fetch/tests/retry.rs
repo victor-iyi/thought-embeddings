@@ -1,8 +1,10 @@
 //! Retries: which failures are tried again, how long the pauses are, and that a cancellation ends a pause.
 
+use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 use the_adapter::IngestError;
+use the_store::Cancel;
 
 use super::{BODY, Bench, FAST, Reply, TestResult, published, serve};
 use crate::fetch::retry::{Failure, Retry};
@@ -121,29 +123,98 @@ fn pauses_double_from_the_base_and_saturate() {
 }
 
 #[test]
-fn a_transient_failure_is_one_another_attempt_may_not_see() {
-  let transient = |error: ureq::Error| Failure::request("u", &error).transient;
+fn a_transient_failure_is_one_another_attempt_may_not_see() -> TestResult {
+  // Statuses, answered as asked: `/503` is answered 503.
+  let (statuses, _statuses) =
+    serve(|request, _| Reply::status(request.path.trim_start_matches('/').parse().unwrap_or(500)));
 
-  for code in [408, 429, 500, 503, 599] {
-    assert!(transient(ureq::Error::StatusCode(code)), "{code}");
-  }
+  // A port nobody listens on: the connection is refused.
+  let refused = {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
 
-  for code in [400, 401, 403, 404, 410, 416] {
-    assert!(!transient(ureq::Error::StatusCode(code)), "{code}");
-  }
+    format!("http://{}/file.csv", listener.local_addr()?)
+  };
 
-  assert!(transient(ureq::Error::ConnectionFailed));
-  assert!(transient(ureq::Error::HostNotFound));
+  // A host that reads the request and says nothing.
+  let (silent, quiet) = serve(|_, _| Reply::ok(BODY));
+  quiet.set_silent(true);
+  quiet.set_hold(Some(Duration::from_secs(5)));
 
-  for timeout in [
-    ureq::Timeout::Connect,
-    ureq::Timeout::RecvResponse,
-    ureq::Timeout::RecvBody,
-  ] {
-    assert!(transient(ureq::Error::Timeout(timeout)), "{timeout:?}");
-  }
+  // A body that breaks off before its declared length.
+  let (broken, _broken) = serve(|_, _| Reply {
+    headers: vec![("content-length", "40".to_owned())],
+    ..Reply::cut(BODY)
+  });
 
-  assert!(transient(ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into())));
-  assert!(!transient(ureq::Error::BadUri("x".to_owned())));
+  let http = crate::net::build(None)?;
+  let cancel = Cancel::new();
+
+  let classes = the_io::block_on(
+    async move {
+      let transient = |error: &reqwest::Error| Failure::request("u", error).transient;
+      let mut classes = Vec::new();
+
+      for code in [408, 429, 500, 503, 599, 400, 401, 403, 404, 410, 416] {
+        let reply = http.get(format!("{statuses}/{code}")).send().await?;
+        let error = reply.error_for_status().err().ok_or("a refusal is an error")?;
+
+        classes.push((code.to_string(), transient(&error)));
+      }
+
+      let error = http.get(&refused).send().await.err().ok_or("refused")?;
+      classes.push(("refused".to_owned(), transient(&error)));
+
+      let error = http
+        .get(format!("{silent}/file.csv"))
+        .timeout(Duration::from_millis(200))
+        .send()
+        .await
+        .err()
+        .ok_or("silent")?;
+      classes.push(("silent".to_owned(), transient(&error)));
+
+      let mut cut = http.get(format!("{broken}/file.csv")).send().await?;
+      let error = loop {
+        match cut.chunk().await {
+          Ok(Some(_)) => {}
+          Ok(None) => return Err("the cut body ended cleanly".into()),
+          Err(error) => break error,
+        }
+      };
+      classes.push(("cut".to_owned(), transient(&error)));
+
+      let error = http.get("not a url").send().await.err().ok_or("malformed")?;
+      classes.push(("malformed".to_owned(), transient(&error)));
+
+      Ok::<_, Box<dyn std::error::Error + Send + Sync>>(classes)
+    },
+    &cancel,
+  )?
+  .map_err(|error| error.to_string())?;
+
+  let expected: Vec<(String, bool)> = [
+    ("408", true),
+    ("429", true),
+    ("500", true),
+    ("503", true),
+    ("599", true),
+    ("400", false),
+    ("401", false),
+    ("403", false),
+    ("404", false),
+    ("410", false),
+    ("416", false),
+    ("refused", true),
+    ("silent", true),
+    ("cut", true),
+    ("malformed", false),
+  ]
+  .into_iter()
+  .map(|(name, transient)| (name.to_owned(), transient))
+  .collect();
+
+  assert_eq!(classes, expected);
   assert!(!Failure::from(IngestError::Cancelled).transient);
+
+  Ok(())
 }

@@ -2,6 +2,7 @@
 //! credited to the progress bar once.
 
 use std::fs;
+use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -11,9 +12,10 @@ use the_store::{Cancel, Key};
 
 use super::{BODY, Bench, FAST, Reply, TestResult, honest, published, serve, stream};
 use crate::fetch::Fetched;
+use crate::fetch::hashes::Hashes;
 use crate::fetch::partial::partial_path;
 use crate::fetch::retry::Retry;
-use crate::fetch::state::state_path;
+use crate::fetch::state::{save, state_path};
 use crate::testing::{Seen, sha256};
 
 #[test]
@@ -672,6 +674,106 @@ fn bytes_changed_on_disk_between_two_fetches_are_never_vouched_for_by_the_saved_
     Some(Key::from(blake3::hash(&body))),
     "the fingerprint recorded is that of the bytes on disk"
   );
+
+  Ok(())
+}
+
+/// A partial file as a download killed outright leaves it: `body[..checkpoint]` saved at a checkpoint (flushed, its
+/// hashes and stamp saved), then `more` bytes written after it with no save.
+fn killed_after_a_checkpoint(bench: &Bench, body: &[u8], checkpoint: usize, more: usize) -> TestResult {
+  let partial = partial_path(&bench.root().join("file.csv"));
+  fs::write(&partial, &body[..checkpoint])?;
+
+  let mut hashes = Hashes::new();
+  hashes.update(&body[..checkpoint]);
+  save(&partial, &hashes, &fs::metadata(&partial)?)?;
+
+  fs::OpenOptions::new()
+    .append(true)
+    .open(&partial)?
+    .write_all(&body[checkpoint..checkpoint + more])?;
+
+  Ok(())
+}
+
+/// A body, the length of its checkpoint, and the address of the host that serves it with the host itself.
+type Killed = (Arc<Vec<u8>>, usize, String, crate::testing::Server);
+
+// The partial file is written by hand, so its checkpoint can be any whole number of blocks: four is past several
+// blocks and costs little memory.
+/// A download the size of one checkpoint and a few blocks more, its checkpoint, and a host that serves it honestly.
+fn killed_download() -> Killed {
+  let checkpoint = 4 << 20;
+  let body = Arc::new(stream(checkpoint + (3 << 20)));
+
+  let (address, server) = {
+    let body = Arc::clone(&body);
+
+    serve(move |request, _| Reply::file(&body, request.range))
+  };
+
+  (body, checkpoint, address, server)
+}
+
+#[test]
+fn a_killed_download_resumes_from_its_last_checkpoint() -> TestResult {
+  let (body, checkpoint, address, server) = killed_download();
+  let bench = Bench::new()?;
+  killed_after_a_checkpoint(&bench, &body, checkpoint, 2 << 20)?;
+
+  let file = RemoteFile {
+    path: "file.csv".to_owned(),
+    url: format!("{address}/file.csv"),
+    bytes: Some(body.len() as u64),
+    sha256: Some(sha256(&body)),
+  };
+
+  let fetched = bench.fetch_file(&file, &FAST)?;
+
+  assert_eq!(fetched.outcome, Fetched::Resumed);
+  assert_eq!(
+    server.seen().into_iter().map(|seen| seen.range).collect::<Vec<_>>(),
+    [Some(checkpoint as u64)]
+  );
+  assert_eq!(
+    bench.transferred(),
+    (body.len() - checkpoint) as u64,
+    "what was asked for after the kill is the total less the checkpoint"
+  );
+  assert_eq!(bench.read()?, *body);
+
+  Ok(())
+}
+
+#[test]
+fn a_prefix_changed_after_the_kill_is_refused_not_trusted() -> TestResult {
+  let (body, checkpoint, address, server) = killed_download();
+  let bench = Bench::new()?;
+  killed_after_a_checkpoint(&bench, &body, checkpoint, 2 << 20)?;
+
+  // A byte inside the checkpointed prefix changes on disk, in place.
+  let partial = partial_path(&bench.root().join("file.csv"));
+  let mut changed = fs::OpenOptions::new().write(true).open(&partial)?;
+  std::io::Seek::seek(&mut changed, std::io::SeekFrom::Start(1000))?;
+  changed.write_all(&[body[1000].wrapping_add(1)])?;
+  drop(changed);
+
+  let file = RemoteFile {
+    path: "file.csv".to_owned(),
+    url: format!("{address}/file.csv"),
+    bytes: Some(body.len() as u64),
+    sha256: Some(sha256(&body)),
+  };
+
+  let fetched = bench.fetch_file(&file, &FAST)?;
+
+  // The prefix was hashed from the disk, so the resumed file failed its check and came again from its start.
+  assert_eq!(fetched.outcome, Fetched::Downloaded);
+  assert_eq!(
+    server.seen().into_iter().map(|seen| seen.range).collect::<Vec<_>>(),
+    [Some(checkpoint as u64), None]
+  );
+  assert_eq!(bench.read()?, *body);
 
   Ok(())
 }

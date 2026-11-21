@@ -40,7 +40,7 @@ pub const DEFAULT_JOBS: usize = 4;
 /// It is one figure for every dataset: an adapter cannot yet state what its own parse needs.
 pub(crate) const JOB_MEMORY: u64 = 640 << 20;
 
-/// How to run the engine: [`build`](crate::build), [`verify`](crate::verify) and [`fetch`](crate::fetch()).
+/// How to run the engine: [`build`](crate::build), [`verify`](crate::verify) and [`fetch`](mod@crate::fetch).
 ///
 /// # Examples
 ///
@@ -65,11 +65,27 @@ pub struct Options {
   /// A build or a parity check also runs no more units at once than the rayon pool it is called on has threads. A
   /// fetch does not read this: see [`Options::downloads`].
   pub jobs: usize,
-  /// Files a fetch downloads at once, on threads of its own; 0 counts as 1, and more than [`MAX_DOWNLOADS`] counts
-  /// as that many.
+  /// Files this call downloads at once; 0 counts as 1, and more than [`MAX_DOWNLOADS`] counts as that many. The
+  /// process as a whole never runs more than `THE_DOWNLOADS` exchanges at once.
   pub downloads: usize,
   /// Polled by every unit's work; a cancelled run publishes nothing half-done.
   pub cancel: Cancel,
+  /// Whether a fetch lists an OSF project even when the pinned source index names every file present at its size
+  /// (default `false`: such a fetch asks the host nothing).
+  ///
+  /// Without it, a file added upstream since the last build is not noticed. A file that vanishes between that check
+  /// and the fetch's own look at it fails with [`IngestError::Fetch`] naming no URL; a rerun with `refresh` lists
+  /// again.
+  pub refresh: bool,
+  /// Whether a build hashes a source beside its parse rather than in the same pass, for a parse that reads by address
+  /// ([`Native::reads_by_address`](the_adapter::Native::reads_by_address)); default `false`.
+  ///
+  /// It changes only a unit whose source's fingerprint is unknown and whose parse says it reads by address (MAT
+  /// v7.3): the parse then reads the file by address and the hash reads it once, side by side, where a hash in the
+  /// pass reads the gaps in order and the parse reads much of the file again. Fingerprints and keys are the same
+  /// either way. Asking the parse costs one short read of the file's header, so a unit hashed in its own pass (MAT
+  /// v5) reads only that header more.
+  pub hash_beside_parse: bool,
 }
 
 impl Options {
@@ -80,6 +96,8 @@ impl Options {
       jobs: default_jobs(),
       downloads: MAX_DOWNLOADS,
       cancel,
+      refresh: false,
+      hash_beside_parse: false,
     }
   }
 
@@ -95,6 +113,20 @@ impl Options {
   #[must_use]
   pub fn with_downloads(mut self, downloads: Option<usize>) -> Self {
     self.downloads = downloads.unwrap_or(MAX_DOWNLOADS).clamp(1, MAX_DOWNLOADS);
+    self
+  }
+
+  /// Lists an OSF project on every fetch when `refresh`, even when the pinned source index covers every file.
+  #[must_use]
+  pub const fn with_refresh(mut self, refresh: bool) -> Self {
+    self.refresh = refresh;
+    self
+  }
+
+  /// Hashes a source beside a parse that reads by address when `on` ([`Options::hash_beside_parse`]).
+  #[must_use]
+  pub const fn with_hash_beside_parse(mut self, on: bool) -> Self {
+    self.hash_beside_parse = on;
     self
   }
 }
@@ -121,10 +153,34 @@ impl Default for Options {
 /// ```
 #[must_use]
 pub fn default_jobs() -> usize {
-  let cores = thread::available_parallelism().map_or(DEFAULT_JOBS, std::num::NonZero::get);
+  jobs_cap(total_memory(), cores(), 0)
+}
 
-  let by_memory = total_memory().map_or(usize::MAX, |bytes| {
-    usize::try_from(bytes / 2 / JOB_MEMORY).unwrap_or(usize::MAX)
+/// The machine's parallelism, or [`DEFAULT_JOBS`] when it cannot be read.
+pub(crate) fn cores() -> usize {
+  thread::available_parallelism().map_or(DEFAULT_JOBS, std::num::NonZero::get)
+}
+
+// A download holds a few buffers in memory while its writer catches up; when units and downloads run in one call,
+// they share the half of memory given to jobs.
+/// Bytes one download stream holds at most: its buffers ([`STREAM_BUFFERS`] of [`STREAM_CHUNK`]).
+pub(crate) const STREAM_BYTES: u64 = (STREAM_BUFFERS * STREAM_CHUNK) as u64;
+
+/// Buffers one download stream holds at most.
+pub(crate) const STREAM_BUFFERS: usize = 4;
+
+/// The bytes of one download buffer (1 MiB).
+pub(crate) const STREAM_CHUNK: usize = 1 << 20;
+
+/// Units run at once given `memory` bytes (`None`: unknown, so memory caps nothing), `cores` and `streams` downloads.
+///
+/// Half of `memory`, less what the streams' buffers hold ([`STREAM_BYTES`] each), at `JOB_MEMORY` per job, capped by
+/// `cores`; never less than 1.
+pub(crate) fn jobs_cap(memory: Option<u64>, cores: usize, streams: usize) -> usize {
+  let by_memory = memory.map_or(usize::MAX, |bytes| {
+    let buffers = STREAM_BYTES.saturating_mul(streams as u64);
+
+    usize::try_from((bytes / 2).saturating_sub(buffers) / JOB_MEMORY).unwrap_or(usize::MAX)
   });
 
   cores.min(by_memory).max(1)
@@ -134,7 +190,7 @@ pub fn default_jobs() -> usize {
 /// The memory this process may use, in bytes, if the platform says.
 ///
 /// It is the machine's physical memory, or on Linux the limit of the process's control group when that is smaller.
-fn total_memory() -> Option<u64> {
+pub(crate) fn total_memory() -> Option<u64> {
   /// The answer, read on first use.
   static TOTAL: OnceLock<Option<u64>> = OnceLock::new();
 

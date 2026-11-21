@@ -3,8 +3,6 @@
 //!
 //! `cargo test --release -p the-data --test zuco_corpus -- --ignored`
 
-#![expect(clippy::unwrap_used, reason = "tests fail loudly on any unexpected error")]
-
 mod corpus;
 mod rebuild;
 

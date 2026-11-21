@@ -4,23 +4,29 @@
 //! The rules that keep a state honest:
 //!
 //! - It is written only after the bytes it covers are flushed to disk, with the partial file's stamp at that moment:
-//!   its size, modification and change times, inode and device.
+//!   its size, modification and change times, inode and device. A download saves one every so many bytes and once
+//!   more when it stops writing.
 //! - It is removed before its partial file is removed, cut back or started anew.
 //! - A state is used only while the partial file's stamp is the one it was saved with: the file was not written,
 //!   grown, cut or replaced since. A state that is missing, torn, of another format, or saved for another stamp is
 //!   not used. It is removed before the file is added to.
+//! - One case is reclaimed rather than read in full: the same file (device and inode) that only grew past the length
+//!   its stamp records, as a process killed in the middle of a stream leaves it. The bytes after that length were
+//!   never flushed under a state, so the download cuts them off ([`reclaim`]), reads what is left from its first byte,
+//!   and goes on from there.
 //!
 //! So a state that cannot be used costs a full read of the partial file, never a wrong hash. The bytes a state
 //! covers are not read again: their file's stamp vouches for them, as it vouches for a source's fingerprint in the
 //! store.
 
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use the_adapter::IngestError;
+use the_store::io::HASH;
 
 use super::PARTIAL;
 use super::hashes::{BLOCK, CHUNK, Hashes, Saved};
@@ -122,9 +128,9 @@ pub(super) fn is_remains(name: &str) -> bool {
 
 /// Saves the hashes of the whole blocks of `partial` with `file`, the partial file's metadata.
 ///
-/// Call it only once every byte hashed is flushed to disk, and before anything else is written to the file: `file`
-/// must be its metadata after the last write. Nothing is written before the first block is closed, so a small file
-/// never has a state.
+/// Call it only once every byte hashed is flushed to disk, with `file` its metadata after the last write. A later
+/// write changes the stamp; a resume then trusts only the length it records. Nothing is written before the first
+/// block is closed, so a small file never has a state.
 ///
 /// # Errors
 ///
@@ -210,6 +216,51 @@ fn load(partial: &Path, meta: &Metadata) -> Option<Hashes> {
   Hashes::resume(&state.hashes, BLOCK)
 }
 
+/// Cuts `partial` back to the length its saved state's stamp records, when the file only grew since that save.
+///
+/// That is the same file (device and inode), at least as long as the stamp says, as a download stopped without its
+/// closing save leaves it: the bytes past the stamp were written after the last flush the state vouches for. The
+/// state itself is no longer used for those bytes: the file's stamp changes with the cut, so [`hash_partial`] then
+/// reads what is left from its first byte. Any other file is left as it is. Returns whether it cut.
+///
+/// # Errors
+///
+/// [`IngestError::Io`] if the file cannot be cut.
+pub(super) fn reclaim(partial: &Path) -> Result<bool, IngestError> {
+  let Ok(meta) = fs::metadata(partial) else {
+    return Ok(false);
+  };
+
+  let Some(state) = fs::read(state_path(partial))
+    .ok()
+    .and_then(|text| serde_json::from_slice::<State>(&text).ok())
+  else {
+    return Ok(false);
+  };
+
+  let now = Stamp::of(&meta);
+
+  // Equal stamps are used as they are; another file, or a shorter one, is not the one the state was saved for. Where
+  // the platform gives no inode (0), no file can be told to be the same one.
+  if state.file == now
+    || now.inode == 0
+    || (state.file.device, state.file.inode) != (now.device, now.inode)
+    || now.bytes < state.file.bytes
+  {
+    return Ok(false);
+  }
+
+  let io = |source| IngestError::io(partial, source);
+
+  OpenOptions::new()
+    .write(true)
+    .open(partial)
+    .and_then(|file| file.set_len(state.file.bytes))
+    .map_err(io)?;
+
+  Ok(true)
+}
+
 /// The hashes of a partial download as it is on disk, reading only the bytes that follow its saved state.
 ///
 /// A `partial` file that is not there hashes to nothing: nothing was downloaded yet. One longer than the `published`
@@ -276,7 +327,10 @@ fn read_rest(reader: &mut File, hashes: &mut Hashes, buffer: &mut [u8]) -> std::
       }
     }
 
+    // The permit is held around the hashing only, never around a read.
+    let permit = HASH.acquire_blocking();
     hashes.update(&buffer[..filled]);
+    drop(permit);
 
     if filled < buffer.len() {
       return Ok(());

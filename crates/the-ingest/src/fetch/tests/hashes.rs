@@ -2,7 +2,7 @@
 //! whole block pick up to the hashes of the whole stream.
 
 use super::{direct, stream};
-use crate::fetch::hashes::{BLOCK, Hashes, JOIN_HASHES, Saved};
+use crate::fetch::hashes::{BLOCK, Hashes, Saved};
 
 /// The smallest block BLAKE3 can hash as a subtree: with it a few kibibytes cross many block boundaries.
 const SMALL: u64 = 1024;
@@ -23,11 +23,14 @@ fn feed(hashes: &mut Hashes, data: &[u8], sizes: &[usize]) {
 }
 
 #[test]
-fn both_hashes_cover_every_byte_whether_or_not_they_run_side_by_side() {
-  let data = stream(3 * JOIN_HASHES + 17);
+fn both_hashes_cover_every_byte_for_any_split_into_pieces() {
+  /// A piece of a quarter block: the sizes below fall below, at and above it.
+  const PIECE: usize = 256 << 10;
+
+  let data = stream(3 * PIECE + 17);
 
   // One small piece, one exactly at the threshold, one above it, and the small tail.
-  let pieces = [10, JOIN_HASHES, 2 * JOIN_HASHES - 3, 10];
+  let pieces = [10, PIECE, 2 * PIECE - 3, 10];
   let mut hashes = Hashes::new();
 
   feed(&mut hashes, &data, &pieces);

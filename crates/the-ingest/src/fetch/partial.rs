@@ -1,17 +1,19 @@
 //! One file's `.part` download across its attempts: where its bytes go, the hashes of what it holds, how far it ever
 //! got, and its share of the whole fetch's progress bar.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use the_adapter::IngestError;
+use tracing::Span;
 use tracing_indicatif::span_ext::IndicatifSpanExt as _;
 
 use super::PARTIAL;
+use super::disk;
 use super::download::Fetcher;
 use super::hashes::Hashes;
-use super::state::{discard, hash_partial, save};
+use super::stream::Credit;
 
 /// `<target>.part`: where `target` is written until it is complete and checked.
 pub(super) fn partial_path(target: &Path) -> PathBuf {
@@ -32,44 +34,46 @@ pub(super) struct Partial<'a> {
   /// The most bytes the file ever held: an attempt that gets well past it made progress.
   most: u64,
   /// Bytes this file has credited to the whole fetch's bar, taken back if they are dropped.
-  credited: u64,
+  credited: Arc<AtomicU64>,
   /// The fetch the file belongs to, for its progress bar.
-  fetcher: &'a Fetcher<'a>,
+  fetcher: &'a Fetcher,
 }
 
 impl<'a> Partial<'a> {
-  /// The partial download of `target` as an earlier run left it, or an empty one.
+  /// The partial download of `target` whose bytes on disk hash to `hashes` (none, for a file not started).
   ///
-  /// Bytes on disk are hashed (only those their saved hashes do not cover), so the download can resume after them;
-  /// they are credited to the whole fetch's bar. A partial file longer than the `published` size, if there is one,
-  /// is dropped.
-  ///
-  /// # Errors
-  ///
-  /// [`IngestError::Io`] if the partial file cannot be read or removed.
-  pub(super) fn open(target: &Path, published: Option<u64>, fetcher: &'a Fetcher<'a>) -> Result<Self, IngestError> {
-    let path = partial_path(target);
-    let hashes = hash_partial(&path, published)?;
-
-    let mut partial = Self {
+  /// The bytes on disk are credited to the whole fetch's bar, so the download can resume after them.
+  pub(super) fn new(target: &Path, hashes: Hashes, fetcher: &'a Fetcher) -> Self {
+    let partial = Self {
       most: hashes.bytes,
+      path: partial_path(target),
       hashes,
-      path,
       restarted: false,
-      credited: 0,
+      credited: Arc::new(AtomicU64::new(0)),
       fetcher,
     };
 
     partial.credit(partial.hashes.bytes);
 
-    Ok(partial)
+    partial
   }
 
   /// Advances the whole fetch's bar by `bytes` of this file.
-  pub(super) fn credit(&mut self, bytes: u64) {
-    self.credited += bytes;
+  pub(super) fn credit(&self, bytes: u64) {
+    self.credited.fetch_add(bytes, Ordering::Relaxed);
     self.fetcher.credited.fetch_add(bytes, Ordering::Relaxed);
     self.fetcher.overall.pb_inc(bytes);
+  }
+
+  /// Where the writer of an attempt credits the bytes it writes: this file's share, the fetch's, and `span`.
+  pub(super) fn credit_to(&self, span: &Span) -> Credit {
+    Credit {
+      file: Arc::clone(&self.credited),
+      all: Arc::clone(&self.fetcher.credited),
+      transferred: Arc::clone(&self.fetcher.transferred),
+      overall: self.fetcher.overall.clone(),
+      span: span.clone(),
+    }
   }
 
   // Without this, a resumed file whose host then refuses the range would count its partial bytes twice: once found on
@@ -81,21 +85,20 @@ impl<'a> Partial<'a> {
   ///
   /// # Errors
   ///
-  /// [`IngestError::Io`] if the file or its saved hashes exist and cannot be removed.
-  pub(super) fn restart(&mut self) -> Result<(), IngestError> {
+  /// [`IngestError::Io`] if the file or its saved hashes exist and cannot be removed; [`IngestError::Cancelled`] if
+  /// the fetch was cancelled first.
+  pub(super) async fn restart(&mut self) -> Result<(), IngestError> {
     self.hashes = Hashes::new();
     self.restarted = true;
 
-    let before = self.fetcher.credited.fetch_sub(self.credited, Ordering::Relaxed);
+    let mine = self.credited.swap(0, Ordering::Relaxed);
+    let before = self.fetcher.credited.fetch_sub(mine, Ordering::Relaxed);
 
-    self
-      .fetcher
-      .overall
-      .pb_set_position(before.saturating_sub(self.credited));
+    self.fetcher.overall.pb_set_position(before.saturating_sub(mine));
 
-    self.credited = 0;
+    let path = self.path.clone();
 
-    discard(&self.path)
+    self.fetcher.leaf(move || disk::drop_partial(&path)).await
   }
 
   // The bytes dropped were not this file's (the start of an older version of it, say), so they say nothing about how
@@ -106,10 +109,10 @@ impl<'a> Partial<'a> {
   /// # Errors
   ///
   /// As [`Partial::restart`].
-  pub(super) fn renew(&mut self) -> Result<(), IngestError> {
+  pub(super) async fn renew(&mut self) -> Result<(), IngestError> {
     self.most = 0;
 
-    self.restart()
+    self.restart().await
   }
 
   /// Whether the file now holds at least `step` bytes more than it ever did; remembers the most it held.
@@ -119,27 +122,5 @@ impl<'a> Partial<'a> {
     self.most = self.most.max(held);
 
     advanced
-  }
-
-  // The order matters: the hashes are saved only for bytes already flushed, so after a power cut the saved state
-  // never covers bytes the disk lost. The state carries the file's stamp after its last write, and is used only
-  // while the file keeps it, so it is saved once, when the writing stops: a state saved in the middle of a stream
-  // would be out of date at the next write. A process killed outright saves nothing, and the next fetch reads its
-  // partial file once in full.
-  /// Flushes the file to disk, then saves the hashes of its whole blocks beside it, with its stamp.
-  ///
-  /// Call it once nothing more is written to `out` in this attempt.
-  ///
-  /// # Errors
-  ///
-  /// [`IngestError::Io`] if the flush, the file's metadata or the save fails.
-  pub(super) fn checkpoint(&self, out: &File) -> Result<(), IngestError> {
-    let io = |source| IngestError::io(&self.path, source);
-
-    out.sync_all().map_err(io)?;
-
-    let meta = out.metadata().map_err(io)?;
-
-    save(&self.path, &self.hashes, &meta)
   }
 }

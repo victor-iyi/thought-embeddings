@@ -37,6 +37,25 @@ impl Seen {
   }
 }
 
+/// Asks a native parse whether it reads its sources by address
+/// ([`Native::reads_by_address`](the_adapter::Native::reads_by_address)).
+pub(super) type ByAddress<'a> = dyn Fn() -> Result<bool, IngestError> + 'a;
+
+/// What one stage of a unit gives [`from_sources`] beside the unit itself.
+#[derive(Clone, Copy)]
+pub(super) struct Stage<'a> {
+  /// The artifact kind. It names the staging entry while the key is not yet known.
+  pub(super) kind: &'a str,
+  /// The unit's source records in the last pinned source index, if it had any. They are used only if they name the
+  /// unit's files, in the same order.
+  pub(super) previous: Option<&'a [SourceRecord]>,
+  /// The unit's job: a hash that stands in for the parse checks its cancellation and reports its progress.
+  pub(super) job: &'a Job<'a>,
+  /// With the option to hash beside the parse on: whether the parse reads by address. `None` leaves the stage as it
+  /// is.
+  pub(super) beside: Option<&'a ByAddress<'a>>,
+}
+
 // A fingerprint is cached under its file's stamp (path, size, times, inode, device), so a folder mounted again,
 // copied or restored, a `chmod` or a `touch` loses the fingerprint without changing a byte. Two things can still
 // say what the fingerprint most likely is. The cache's own record, when the file's size and modification time are
@@ -102,10 +121,7 @@ fn seen(
 ///
 /// # Arguments
 ///
-/// * `kind` - the artifact kind. It names the staging entry while the key is not yet known.
-/// * `previous` - the unit's source records in the last pinned source index, if it had any. They are used only if
-///   they name the unit's files, in the same order.
-/// * `job` - the unit's job: a hash that stands in for the parse checks its cancellation and reports its progress.
+/// * `stage` - the artifact kind, the unit's last records, its job, and whether to hash beside the parse.
 ///
 /// # Errors
 ///
@@ -113,20 +129,21 @@ fn seen(
 /// [`StoreError::SourceChanged`] (in [`IngestError::Store`]) if a source changed while it was read,
 /// [`IngestError::Cancelled`] if the job is cancelled while a source is hashed, or [`IngestError::Store`] if the
 /// store fails.
-#[expect(
-  clippy::too_many_arguments,
-  reason = "one call site per stage; a struct would only rename them"
-)]
 pub(super) fn from_sources(
   store: &Store,
   root: &Path,
   unit: &Unit,
-  kind: &str,
-  previous: Option<&[SourceRecord]>,
-  job: &Job<'_>,
+  stage: Stage<'_>,
   recipe: impl Fn(&[SourceRecord]) -> Result<Recipe, IngestError> + Sync,
   produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError> + Send,
 ) -> Result<(Artifact, Outcome, Vec<SourceRecord>), IngestError> {
+  let Stage {
+    kind,
+    previous,
+    job,
+    beside,
+  } = stage;
+
   // A record speaks for its own file only: the same files in the same order, or the records are not used.
   let previous = previous.filter(|records| records.iter().map(|record| &record.path).eq(&unit.files));
 
@@ -160,6 +177,16 @@ pub(super) fn from_sources(
     })?;
 
     return Ok((artifact, outcome, records));
+  }
+
+  // Asked only here, where a fingerprint is unknown, and only with the option on.
+  let beside = match beside {
+    Some(reads_by_address) => reads_by_address()?,
+    None => false,
+  };
+
+  if beside {
+    return hash_beside(store, root, unit, kind, &files, job, &recipe, produce);
   }
 
   let mut records = Vec::with_capacity(files.len());
@@ -321,6 +348,105 @@ fn hash(store: &Store, path: &Path, job: &Job<'_>, done: &AtomicU64) -> Result<(
 /// (and never empty, so a file that grew is still read to its end).
 fn piece_len(bytes: u64) -> usize {
   usize::try_from(bytes).map_or(HASH_PIECE, |bytes| bytes.clamp(1, HASH_PIECE))
+}
+
+// The parse reads every source plain, by address, while the unknown ones are hashed side by side on the unit's lent
+// pool: each file is read once by the hash and once (in part) by the parse, where a hash in the parse's pass reads
+// the gaps in order and the parse much of the file again. A plain read checks nothing, so a file rewritten while the
+// parse read it is caught by its stamp, taken before the reads and again after, and by its cached fingerprint.
+/// [`from_sources`]'s path when the fingerprint of some source is unknown and the parse reads by address: the
+/// sources opened plain, and the unknown ones hashed beside the parse.
+///
+/// # Errors
+///
+/// As [`from_sources`]; [`StoreError::SourceChanged`] (in [`IngestError::Store`]) if a source was rewritten while
+/// it was read.
+#[expect(
+  clippy::too_many_arguments,
+  reason = "the one call site hands over what it already holds; a struct would only rename them"
+)]
+fn hash_beside(
+  store: &Store,
+  root: &Path,
+  unit: &Unit,
+  kind: &str,
+  files: &[Seen],
+  job: &Job<'_>,
+  recipe: &(impl Fn(&[SourceRecord]) -> Result<Recipe, IngestError> + Sync),
+  produce: impl FnOnce(&mut [Source], &Path) -> Result<Vec<FileEntry>, IngestError> + Send,
+) -> Result<(Artifact, Outcome, Vec<SourceRecord>), IngestError> {
+  let hint = format!("{kind}/{}", unit.name);
+  let mut records = Vec::with_capacity(files.len());
+
+  let (artifact, outcome) = store.create_keyed_after(&hint, Determinism::Exact, |dir| {
+    let unknown: Vec<usize> = (0..files.len()).filter(|&at| files[at].known().is_none()).collect();
+    let path = |at: usize| root.join(&unit.files[at]);
+
+    let before = unknown
+      .iter()
+      .map(|&at| stamp(&path(at)))
+      .collect::<Result<Vec<_>, _>>()
+      .map_err(box_error)?;
+
+    let mut sources = open_sources(store, root, unit, |_| true).map_err(box_error)?;
+    let done = AtomicU64::new(0);
+
+    let (entries, hashed) = rayon::join(
+      || produce(&mut sources, dir),
+      || {
+        unknown
+          .par_iter()
+          .map(|&at| hash(store, &path(at), job, &done))
+          .collect::<Vec<_>>()
+      },
+    );
+
+    drop(sources);
+
+    let entries = entries.map_err(box_error)?;
+    let mut hashed = hashed.into_iter();
+
+    for (at, file) in files.iter().enumerate() {
+      let record = if let Some(record) = file.known() {
+        record.clone()
+      } else {
+        let (blake3, bytes) = hashed.next().ok_or("a source was not hashed")?.map_err(box_error)?;
+
+        SourceRecord {
+          path: unit.files[at].clone(),
+          blake3,
+          bytes,
+        }
+      };
+
+      records.push(record);
+    }
+
+    for (&at, before) in unknown.iter().zip(before) {
+      if stamp(&path(at)).map_err(box_error)? != before {
+        return Err(box_error(IngestError::from(StoreError::SourceChanged(path(at)))));
+      }
+    }
+
+    for record in &records {
+      unchanged(store, root, record).map_err(box_error)?;
+    }
+
+    Ok((recipe(&records).map_err(box_error)?, entries))
+  })?;
+
+  Ok((artifact, outcome, records))
+}
+
+/// A file's size and modification time: what a write changes.
+///
+/// # Errors
+///
+/// [`IngestError::Io`] if its metadata cannot be read.
+fn stamp(path: &Path) -> Result<(u64, Option<std::time::SystemTime>), IngestError> {
+  let meta = std::fs::metadata(path).map_err(|error| IngestError::io(path, error))?;
+
+  Ok((meta.len(), meta.modified().ok()))
 }
 
 // The stamp a cached fingerprint is held under covers the file's size, times and inode, so a rewrite between the

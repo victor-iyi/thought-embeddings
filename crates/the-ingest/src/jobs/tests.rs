@@ -319,3 +319,33 @@ fn options_download_the_cap_at_once_unless_asked_for_fewer() {
     MAX_DOWNLOADS
   );
 }
+
+#[test]
+fn default_jobs_is_unchanged() {
+  // What it was before downloads shared the budget: the cores, capped by half the memory at one budget per job.
+  let cores = cores();
+  let by_memory = total_memory().map_or(usize::MAX, |bytes| {
+    usize::try_from(bytes / 2 / JOB_MEMORY).unwrap_or(usize::MAX)
+  });
+
+  assert_eq!(default_jobs(), cores.min(by_memory).max(1));
+  assert_eq!(jobs_cap(total_memory(), cores, 0), default_jobs());
+}
+
+#[test]
+fn buffers_lower_the_jobs_cap() {
+  // Ten jobs' worth of memory, given to jobs as one half; the buffers of streams come out of that half.
+  let memory = Some(2 * 10 * JOB_MEMORY);
+
+  assert_eq!(STREAM_BYTES, 4 << 20, "four buffers of a mebibyte per stream");
+  assert_eq!(jobs_cap(memory, 64, 0), 10);
+  assert_eq!(jobs_cap(memory, 64, 1), 9, "one stream's buffers cost a job");
+  assert_eq!(jobs_cap(memory, 64, MAX_DOWNLOADS), 9);
+  assert_eq!(jobs_cap(memory, 4, MAX_DOWNLOADS), 4, "the cores still cap it");
+  assert_eq!(
+    jobs_cap(Some(STREAM_BYTES), 64, MAX_DOWNLOADS),
+    1,
+    "never less than one"
+  );
+  assert_eq!(jobs_cap(None, 3, MAX_DOWNLOADS), 3, "unknown memory caps nothing");
+}

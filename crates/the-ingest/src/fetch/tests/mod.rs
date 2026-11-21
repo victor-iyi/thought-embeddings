@@ -1,10 +1,14 @@
 //! The fetch's tests, and what they share: a local server started with a handler, a toy adapter, a bench (a store
 //! and a source folder), and a stream of bytes with its hashes.
 
+mod checkpoints;
 mod checks;
 mod files;
+mod fixture;
 mod hashes;
 mod listing;
+mod lock;
+mod net;
 mod resume;
 mod retry;
 mod run;
@@ -12,6 +16,7 @@ mod state;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -21,10 +26,11 @@ use the_store::{Cancel, FileEntry, Key, Producer, Store, producer};
 use tracing::Span;
 
 use super::download::Fetcher;
+use super::lock::Writes;
 use super::partial::partial_path;
 use super::retry::Retry;
 use super::state::state_path;
-use super::{FetchedFile, agent};
+use super::{FetchedFile, agent, wait_for};
 use crate::test_support::TestResult;
 use crate::testing::{Reply, Seen, Server, sha256};
 
@@ -40,6 +46,60 @@ const FAST: Retry = Retry {
 
 /// The bytes every test file holds: 20 of them.
 const BODY: &[u8] = b"0123456789abcdefghij";
+
+/// The variable that tells a re-run test binary which test it runs as a child.
+const CHILD: &str = "THE_INGEST_FETCH_CHILD";
+
+/// Runs `body` in a child process of this test binary: the test `name` of `module` (`module_path!()`), alone.
+///
+/// The child runs with `THE_NO_DOTENV=1`, without `THE_DOWNLOADS`, at `workers` runtime workers (the default for
+/// `None`), and with `env` set (`Some`) or removed (`None`). The runtime and the process's permits are made once per
+/// process, so a test that needs its own counts them in a process of its own. In the child, `body` runs.
+fn in_child(
+  module: &str,
+  name: &str,
+  workers: Option<usize>,
+  env: &[(&str, Option<&str>)],
+  body: impl FnOnce() -> TestResult,
+) -> TestResult {
+  let test = format!("{}::{name}", module.split_once("::").map_or(module, |(_, rest)| rest));
+
+  if std::env::var(CHILD).is_ok_and(|child| child == test) {
+    return body();
+  }
+
+  let mut command = std::process::Command::new(std::env::current_exe()?);
+
+  command
+    .args([test.as_str(), "--exact", "--test-threads", "1", "--nocapture"])
+    .env(CHILD, &test)
+    .env("THE_NO_DOTENV", "1")
+    .env_remove("THE_DOWNLOADS");
+
+  match workers {
+    Some(workers) => command.env("THE_IO_WORKERS", workers.to_string()),
+    None => command.env_remove("THE_IO_WORKERS"),
+  };
+
+  for (name, value) in env {
+    match value {
+      Some(value) => command.env(name, value),
+      None => command.env_remove(name),
+    };
+  }
+
+  let output = command.output()?;
+  let (out, err) = (
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr),
+  );
+
+  if !output.status.success() || !out.contains("1 passed") {
+    return Err(format!("{test} failed in its child process:\n{out}\n{err}").into());
+  }
+
+  Ok(())
+}
 
 /// Starts a local server that answers with `handler(request, nth request)`; returns its address beside it.
 fn serve(handler: impl Fn(&Seen, usize) -> Reply + Send + Sync + 'static) -> (String, Server) {
@@ -153,9 +213,9 @@ struct Bench {
   /// Checked by every fetch of this bench.
   cancel: Cancel,
   /// What the fetches of this bench credited to the whole fetch's progress bar.
-  credited: AtomicU64,
+  credited: Arc<AtomicU64>,
   /// The bytes the fetches of this bench received from their hosts.
-  transferred: AtomicU64,
+  transferred: Arc<AtomicU64>,
 }
 
 impl Bench {
@@ -169,8 +229,8 @@ impl Bench {
       work,
       store,
       cancel: Cancel::new(),
-      credited: AtomicU64::new(0),
-      transferred: AtomicU64::new(0),
+      credited: Arc::new(AtomicU64::new(0)),
+      transferred: Arc::new(AtomicU64::new(0)),
     })
   }
 
@@ -185,22 +245,35 @@ impl Bench {
   }
 
   /// Fetches one file with `retry`, stopped by `cancel` rather than the bench's own flag.
+  ///
+  /// It blocks as the public forms do: on the runtime, and until the download's writes have ended.
   fn fetch_file_until(&self, file: &RemoteFile, retry: &Retry, cancel: &Cancel) -> Result<FetchedFile, IngestError> {
-    let (agent, root, overall) = (agent(retry.stall), self.root(), Span::none());
+    let writes = Writes::default();
+    let fetcher = self.fetcher(retry, cancel, &writes);
+    let file = file.clone();
 
-    let fetcher = Fetcher {
-      store: Some(&self.store),
-      agent: &agent,
-      root: &root,
+    wait_for(
+      async move { fetcher.fetch_file(&file).await },
       cancel,
-      retry,
-      header: None,
-      overall: &overall,
-      credited: &self.credited,
-      transferred: &self.transferred,
-    };
+      &self.root(),
+      "the bench",
+      &writes,
+    )
+  }
 
-    fetcher.fetch_file(file)
+  /// A fetcher of one file into this bench, with `retry`, stopped by `cancel`, its writes counted in `writes`.
+  fn fetcher(&self, retry: &Retry, cancel: &Cancel, writes: &Writes) -> Fetcher {
+    Fetcher {
+      store: Some(self.store.clone()),
+      client: agent(retry.stall),
+      root: self.root(),
+      cancel: cancel.clone(),
+      retry: *retry,
+      overall: Span::none(),
+      credited: Arc::clone(&self.credited),
+      transferred: Arc::clone(&self.transferred),
+      writes: writes.clone(),
+    }
   }
 
   /// The fetched file's bytes.

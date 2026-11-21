@@ -1,6 +1,6 @@
 //! Downloads a dataset's published files into its source folder.
 //!
-//! [`fetch`] runs several downloads at once, the largest first. Each download is checked against the size and
+//! `fetch` runs several downloads at once, the largest first. Each download is checked against the size and
 //! SHA-256 its host publishes. Its BLAKE3 fingerprint is computed from the same bytes as they arrive, so the engine
 //! never reads a downloaded file again just to hash it.
 //!
@@ -10,22 +10,26 @@
 //! `429` reply, a body cut short. The retry resumes where the last attempt stopped, after a pause that doubles with
 //! each failure in a row, or the longer pause the host asks for. Such a failure is final after `ATTEMPTS` attempts
 //! in a row that each added less than a mebibyte past the most the file ever held. A failure that will not pass (a
-//! `404`, a local disk error) fails at once. A cancellation is honoured before every read of a reply and during a
-//! pause.
+//! `404`, a local disk error) fails at once. A cancellation ends every wait at once: a reply, a pause, a lock.
 //!
 //! # Resuming
 //!
-//! While a file downloads, its bytes are in `<file>.part`. When an attempt stops (the body ends, the connection
-//! breaks, the fetch is cancelled), the file is flushed to disk. If it is larger than a mebibyte, the hashes of its
-//! whole mebibytes are then saved in `<file>.part.state`, with the file's size, times and inode. An interrupted
-//! fetch leaves both. A process killed outright saves no new state.
+//! While a file downloads, its bytes are in `<file>.part`. Every 64 MiB written, and once more when an attempt stops
+//! (the body ends, the connection breaks, the fetch is cancelled), the file is flushed to disk and, once it is larger
+//! than a mebibyte, the hashes of its whole mebibytes are saved in `<file>.part.state`, with the file's size, times
+//! and inode. An interrupted fetch leaves both. A process killed outright keeps its last save: the next fetch cuts
+//! the partial file back to the size saved then, reads it once, and resumes from there.
 //!
 //! The next fetch restores the hashes, reads only the end of the partial file that the state does not cover, and
 //! asks the host for the rest with an HTTP range request. The state is used only if the file's size, times and
 //! inode are still the ones saved with it. A state that is missing, or saved before the file last changed, costs
 //! one full read of the partial file. A host that will not resume sends the file again from its start.
 //!
-//! Both files are gone once the download is complete, checked and renamed into place.
+//! That read, and every buffer's write and hash, run on the store's leaf lane. With `THE_IO_THREADS=1` the lane has
+//! one thread, so while a resumed download reads its partial file no other download writes a buffer.
+//!
+//! Both files are gone once the download is complete, checked and renamed into place. A fetch holds
+//! `<file>.part.lock` while it writes `<file>.part`; a second fetch of the same file waits for it.
 //!
 //! # Examples
 //!
@@ -70,65 +74,101 @@
 //! # }
 //! ```
 
+#[cfg_attr(
+  not(feature = "net"),
+  expect(dead_code, reason = "the joint SHA-256 and BLAKE3 read serves the downloads alone")
+)]
 mod digest;
+#[cfg(feature = "net")]
+mod disk;
+#[cfg(feature = "net")]
 mod download;
 mod files;
+#[cfg(all(test, feature = "net"))]
+mod gauge;
+#[cfg_attr(
+  not(feature = "net"),
+  expect(dead_code, reason = "the block hashes of a partial file serve the downloads alone")
+)]
 mod hashes;
+#[cfg(feature = "net")]
 mod listing;
+#[cfg_attr(
+  not(feature = "net"),
+  expect(dead_code, reason = "only a download takes a partial file's lock")
+)]
 mod lock;
+#[cfg(feature = "net")]
 mod partial;
+#[cfg(feature = "net")]
 mod request;
-mod retry;
+#[cfg(feature = "net")]
+pub(crate) mod retry;
+#[cfg(feature = "net")]
+mod run;
+#[cfg_attr(
+  not(feature = "net"),
+  expect(dead_code, reason = "only a download saves or restores a partial file's state")
+)]
 mod state;
+#[cfg(feature = "net")]
+mod stream;
+#[cfg(feature = "net")]
+pub(crate) mod transport;
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::Serialize;
-use the_adapter::{Adapter, IngestError, Remote, RemoteFile};
-use the_store::Store;
-use tracing::field::Empty;
-use tracing::{info, info_span, warn};
-use tracing_indicatif::span_ext::IndicatifSpanExt as _;
 
-use crate::jobs::{Options, run, settle};
 pub use digest::{sha256_file, sha256_hex};
-use download::Fetcher;
-pub use files::{FetchOptions, Obtained, fetch_files};
+pub use files::{FetchOptions, Obtained};
+#[cfg(feature = "net")]
+pub use files::{fetch_files, fetch_files_async};
 pub use hashes::hex;
-use listing::{MAX_PAGES, OSF_API, list_osf, osf_listing};
-use retry::Retry;
-use state::is_remains;
-
-// A log filter and a host's logger name are made from an event's target, so the fetch's events keep this one
-// whichever of its files their code is in.
-/// The `tracing` target of every event and span of a fetch.
-const TARGET: &str = module_path!();
+#[cfg(feature = "net")]
+pub(crate) use run::fetch_error;
+#[cfg(feature = "net")]
+pub use run::{fetch, fetch_async};
+// The fetch side of a build that runs while its files download.
+#[cfg(feature = "net")]
+pub(crate) use {
+  listing::listed_blocking,
+  run::{fetch_dataset, fetch_listed},
+};
+// What the download modules share; without `net` this module keeps its plain data, constants and digests.
+#[cfg(test)]
+use run::agent;
+#[cfg(feature = "net")]
+use {
+  retry::Retry,
+  run::{TARGET, refuse_shared_paths},
+};
 
 // The host's bandwidth, not the cores, bounds a download; a few streams at once fill a link without tripping a host's
 // per-client limits.
-/// Downloads run at once at most, whatever [`Options::downloads`] says; also its default.
+/// Downloads run at once at most, whatever [`Options::downloads`](crate::Options::downloads) says; also its default.
 pub const MAX_DOWNLOADS: usize = 6;
+
+// The runtime bounds the downloads of the whole process by its own copy; the two must agree.
+#[cfg(feature = "net")]
+const _: () = assert!(MAX_DOWNLOADS == the_io::MAX_DOWNLOADS);
+
+// How long a `done` callback may take before a warning names its file: it runs on a thread of the runtime, where it
+// should only mark or send.
+/// The longest a `done` callback of a fetch runs before it is warned about.
+#[cfg(feature = "net")]
+const DONE_WARN_AFTER: Duration = Duration::from_millis(250);
 
 /// Attempts in a row, at a listing page or a file, that may fail before the failure is final.
 ///
 /// Only failures that may pass are counted (a dropped connection, a `503`); one that will not pass is final at once.
 /// An attempt that added at least a mebibyte past the most its file ever held starts the count over.
+#[cfg_attr(not(feature = "net"), expect(dead_code, reason = "only the downloads retry"))]
 pub(crate) const ATTEMPTS: u32 = 4;
 
 /// The suffix of a file being downloaded (`S1.mat.part`); it is renamed into place once complete and checked.
 pub const PARTIAL: &str = ".part";
-
-// A host that accepts a connection and then never answers would otherwise hang the fetch for good. The body has no
-// overall limit, since a large file legitimately streams for hours; each read of it has one (`Retry::stall`).
-/// The longest wait for a reply's headers once a request is sent.
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// The longest wait to connect to a host.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How one file was obtained. Serialised in `snake_case`, the form [`Fetched::name`] returns.
 ///
@@ -178,7 +218,7 @@ pub struct FetchedFile {
   pub outcome: Fetched,
 }
 
-/// What [`fetch`] did.
+/// What `fetch` did.
 #[derive(Debug, Clone)]
 pub struct FetchSummary {
   /// The source folder the files were placed under.
@@ -205,274 +245,82 @@ pub struct FetchSummary {
   pub elapsed: Duration,
 }
 
-/// Downloads every published file `adapter` reads that `root` lacks.
+/// What a fetch is given beyond its options: how it retries, where the OSF API is, and the count of its downloads
+/// still writing.
 ///
-/// The adapter's [`Remote`] says where the files are: fixed URLs, or an OSF project whose storage is listed. Of a
-/// listing, only the folders [`Adapter::descend`] accepts are read, and only the files [`Adapter::place`] maps to a
-/// local path are downloaded. `root` and the folders under it are created as needed.
-///
-/// At most `options.downloads` files download at once, and never more than [`MAX_DOWNLOADS`], the largest first. They
-/// run on threads of the fetch's own, so neither the machine's cores nor the rayon pool the caller runs on bound
-/// them.
-///
-/// A file already at its published size is kept unread. A `<file>.part` left by an interrupted run is resumed with
-/// an HTTP range request, after reading only the end of it that its saved hashes (`<file>.part.state`) do not
-/// cover. A host that ignores the range sends the file again from its start.
-///
-/// Every download is checked against its published size and SHA-256 as it arrives. Its BLAKE3 fingerprint is
-/// recorded in the store's source cache from the same bytes, so a later [`build`](crate::build) does not read the
-/// file to hash it.
-///
-/// A host that stops sending in the middle of a reply is given up on after a minute, and the download is retried
-/// from where it stopped. A cancellation therefore takes effect within that minute at the latest, and at once
-/// while bytes arrive or a retry pauses.
-///
-/// # Errors
-///
-/// - [`IngestError::NoRemote`] if the adapter names no remote source.
-/// - [`IngestError::Fetch`] if the listing cannot be read after `ATTEMPTS` tries, or is malformed.
-/// - [`IngestError::Unrecognised`] if two published files are placed at the same path.
-/// - [`IngestError::Files`] if any file failed, naming each with its error. The other files are kept. A file fails
-///   when:
-///   - its download still fails after `ATTEMPTS` tries in a row that got no further, or fails for good;
-///   - it is already there at another size than the published one ([`IngestError::Unrecognised`]; the file is left
-///     alone);
-///   - its bytes do not match the published checksum ([`IngestError::Checksum`]; the partial file is removed, after
-///     one more download from the start if it had been resumed);
-///   - the filesystem fails, or the store cannot record the fingerprint.
-/// - [`IngestError::Io`] if the fetch's threads cannot be started.
-/// - [`IngestError::Cancelled`] if `options.cancel` fires; finished files are kept and partial ones resume next time.
-///
-/// One case cannot be detected. A file published with neither a size nor a SHA-256, and served with neither a
-/// `content-length` nor chunked encoding, ends only when the host closes the connection. A connection dropped early
-/// then looks like the end of the file, and the short file is kept. OSF publishes both size and checksum, so only
-/// [`Remote::Files`] entries that give neither run this risk.
-///
-/// # Examples
-///
-/// The [module's example](self) downloads a file from a local host and fetches again. The `resume_build` example
-/// (`cargo run -p the-ingest --example resume_build`) shows a build picking up after an interrupted one.
-pub fn fetch(
-  store: &Store,
-  adapter: &dyn Adapter,
-  root: &Path,
-  options: &Options,
-) -> Result<FetchSummary, IngestError> {
-  fetch_with(store, adapter, root, options, &Retry::DEFAULT, OSF_API)
+/// The public forms pass [`Settings::default`]; the tests pass a fast retry policy and a local API root.
+#[cfg(feature = "net")]
+#[derive(Debug, Clone)]
+pub(crate) struct Settings {
+  /// How a failure that may pass is retried, and how long a silent host is waited for.
+  pub(super) retry: Retry,
+  /// The OSF API root, with no trailing slash, that a [`Remote::Osf`](the_adapter::Remote::Osf) project is listed
+  /// under.
+  pub(super) osf_api: String,
+  /// The downloads that may still write: a blocking caller waits for none to be left before it returns.
+  pub(super) writes: lock::Writes,
 }
 
-/// [`fetch`] with its retry policy and OSF API root given, so tests can run it fast against a local server.
-///
-/// # Arguments
-///
-/// * `retry` - how often and after what pause a failure that may pass is retried, and how long a silent host is
-///   waited for.
-/// * `osf_api` - the OSF API root, with no trailing slash, that a [`Remote::Osf`] project is listed under.
-///
-/// # Errors
-///
-/// As [`fetch`].
-fn fetch_with(
-  store: &Store,
-  adapter: &dyn Adapter,
-  root: &Path,
-  options: &Options,
-  retry: &Retry,
-  osf_api: &str,
-) -> Result<FetchSummary, IngestError> {
-  let started = Instant::now();
-
-  let Some(remote) = adapter.remote() else {
-    return Err(IngestError::NoRemote(adapter.id().to_owned()));
-  };
-
-  options.cancel.check()?;
-
-  let agent = agent(retry.stall);
-  let streams = options.downloads.clamp(1, MAX_DOWNLOADS);
-
-  let pool = download_pool(streams, "the-ingest fetch", root)?;
-
-  let mut files = match remote {
-    Remote::Osf { project } => pool.install(|| {
-      list_osf(
-        &agent,
-        adapter,
-        &osf_listing(osf_api, project),
-        retry,
-        &options.cancel,
-        MAX_PAGES,
-      )
-    })?,
-    Remote::Files(files) => files,
-  };
-
-  refuse_shared_paths(&files, root)?;
-  // Largest first, so the longest download does not start last.
-  files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
-
-  let total: u64 = files.iter().filter_map(|f| f.bytes).sum();
-  info!(dataset = adapter.id(), files = files.len(), bytes = total, root = %root.display(), "fetching");
-
-  let overall = info_span!("fetch", dataset = adapter.id(), indicatif.pb_show = Empty);
-  overall.pb_set_length(total);
-
-  let entered = overall.enter();
-  let (credited, transferred) = (AtomicU64::new(0), AtomicU64::new(0));
-
-  let downloads = Fetcher {
-    store: Some(store),
-    agent: &agent,
-    root,
-    cancel: &options.cancel,
-    retry,
-    header: None,
-    overall: &overall,
-    credited: &credited,
-    transferred: &transferred,
-  };
-
-  let results = pool.install(|| run(&files, streams, &options.cancel, |file| downloads.fetch_file(file)));
-  drop(entered);
-
-  let mut fetched = settle(&files, results, &options.cancel, |file| file.path.clone())?;
-  fetched.sort_by(|a, b| a.path.cmp(&b.path));
-
-  let downloaded = fetched
-    .iter()
-    .filter(|f| f.outcome != Fetched::Present)
-    .map(|f| f.bytes)
-    .sum();
-
-  let summary = FetchSummary {
-    root: root.to_path_buf(),
-    leftovers: leftovers(root, &fetched),
-    files: fetched,
-    downloaded,
-    transferred: transferred.load(Ordering::Relaxed),
-    elapsed: started.elapsed(),
-  };
-
-  for leftover in &summary.leftovers {
-    warn!(root = %root.display(), file = %leftover, "a partial download no fetched file will complete; remove it");
-  }
-
-  info!(
-    files = summary.files.len(),
-    downloaded = summary.downloaded,
-    transferred = summary.transferred,
-    seconds = summary.elapsed.as_secs_f64(),
-    "fetched"
-  );
-
-  Ok(summary)
-}
-
-/// The HTTP client every request of one fetch shares; it pools connections per host.
-///
-/// `stall` is the longest it waits for the next bytes of a reply.
-fn agent(stall: Duration) -> ureq::Agent {
-  ureq::Agent::config_builder()
-    .timeout_connect(Some(CONNECT_TIMEOUT))
-    .timeout_recv_response(Some(RESPONSE_TIMEOUT))
-    .timeout_per_read(Some(stall))
-    .user_agent(concat!("thought-embeddings/", env!("CARGO_PKG_VERSION")))
-    .build()
-    .into()
-}
-
-// Every file of the fetch is in place by now: each download renamed its partial file away and removed the hashes
-// saved beside it. Whatever is still named like one belongs to a file that is no longer published, or to one that
-// was put in place by hand while a download of it had been interrupted.
-/// The partial downloads left in the folders of `fetched` once every one of those files is in place.
-///
-/// Only the folders the fetched files are in are listed, each once; a folder that cannot be listed reports nothing.
-fn leftovers(root: &Path, fetched: &[FetchedFile]) -> Vec<String> {
-  let placed: BTreeSet<&str> = fetched.iter().map(|file| file.path.as_str()).collect();
-
-  let folders: BTreeSet<&str> = placed
-    .iter()
-    .map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder))
-    .collect();
-
-  let mut left = Vec::new();
-
-  // Sequential: a fetch has a handful of folders, and each costs one listing.
-  for folder in folders {
-    let Ok(entries) = fs::read_dir(root.join(folder)) else {
-      continue;
-    };
-
-    for entry in entries.flatten() {
-      let Ok(name) = entry.file_name().into_string() else {
-        continue;
-      };
-
-      let path = if folder.is_empty() {
-        name
-      } else {
-        format!("{folder}/{name}")
-      };
-
-      if is_remains(&path) && !placed.contains(path.as_str()) {
-        left.push(path);
-      }
+#[cfg(feature = "net")]
+impl Default for Settings {
+  /// [`Retry::DEFAULT`], the real OSF API, and a fresh count.
+  fn default() -> Self {
+    Self {
+      retry: Retry::DEFAULT,
+      osf_api: listing::OSF_API.to_owned(),
+      writes: lock::Writes::default(),
     }
   }
-
-  left.sort_unstable();
-
-  left
 }
 
-/// An [`IngestError::Fetch`] naming `url` and `reason`.
-fn fetch_error(url: &str, reason: &dyn std::fmt::Display) -> IngestError {
-  IngestError::Fetch {
-    url: url.to_owned(),
-    reason: reason.to_string(),
-  }
-}
-
-// A download waits on the network, not on a core, and each one blocks its thread. On threads of their own, the
-// downloads are as many as asked for however few threads the caller's pool has, and take none of its threads.
-/// A pool of `streams` download threads named `name` and their index; `at` names the folder in the error.
+/// Runs `work` on the runtime and blocks this thread until it ends or `cancel` fires, then until every download of
+/// it that still writes (`writes`) has written its last buffer and given up its lock.
+///
+/// The caller's tracing subscriber and span go with `work`, so what the fetch logs reaches the caller's log. `at`
+/// names the work in an error; `instead` is the async form a refusal names.
 ///
 /// # Errors
 ///
-/// [`IngestError::Io`] at `at` if the threads cannot be started.
-fn download_pool(streams: usize, name: &'static str, at: &Path) -> Result<rayon::ThreadPool, IngestError> {
-  rayon::ThreadPoolBuilder::new()
-    .num_threads(streams)
-    .thread_name(move |index| format!("{name} {index}"))
-    .build()
-    .map_err(|error| IngestError::io(at, std::io::Error::other(error)))
+/// What `work` returns; [`IngestError::Cancelled`](the_adapter::IngestError::Cancelled) once `cancel` fires;
+/// [`IngestError::WrongThread`](the_adapter::IngestError::WrongThread) on a thread of the runtime or of a rayon pool.
+#[cfg(feature = "net")]
+fn wait_for<T: Send + 'static>(
+  work: impl std::future::Future<Output = Result<T, the_adapter::IngestError>> + Send + 'static,
+  cancel: &the_store::Cancel,
+  at: &std::path::Path,
+  instead: &'static str,
+  writes: &lock::Writes,
+) -> Result<T, the_adapter::IngestError> {
+  use tracing::Instrument as _;
+  use tracing::instrument::WithSubscriber as _;
+
+  let work = work.in_current_span().with_current_subscriber();
+  let outcome = the_io::block_on(work, cancel).map_err(|error| crate::net::from_io(error.instead(instead), at));
+
+  writes.wait();
+
+  outcome?
 }
 
-// Two downloads placed at one path would write one `.part` file at once and interleave their bytes.
-/// Refuses a listing that places two files at the same local path; `files` keeps its order.
-///
-/// `root` is the source folder, used only to name the shared path in the error.
-///
-/// # Errors
-///
-/// [`IngestError::Unrecognised`] naming the first path two files share.
-fn refuse_shared_paths(files: &[RemoteFile], root: &Path) -> Result<(), IngestError> {
-  // Sorted references, so the caller's list keeps its order and no file is copied.
-  let mut sorted: Vec<&RemoteFile> = files.iter().collect();
-  sorted.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+/// Calls `done` with the result at `index` of a fetch, from the runtime thread that finished it, and warns when it
+/// takes longer than [`DONE_WARN_AFTER`]: it should only mark or send. `file` names it in the warning.
+#[cfg(feature = "net")]
+fn report<T, F: FnMut(usize, &T)>(done: &std::sync::Mutex<F>, index: usize, value: &T, file: &str) {
+  debug_assert!(
+    rayon::current_thread_index().is_none(),
+    "a fetch's `done` callback runs on the runtime, never on a rayon thread"
+  );
 
-  match sorted.windows(2).find(|pair| pair[0].path == pair[1].path) {
-    Some(pair) => Err(IngestError::Unrecognised {
-      path: root.join(&pair[0].path),
-      reason: format!(
-        "two published files are placed here: {} and {}",
-        pair[0].url, pair[1].url
-      ),
-    }),
-    None => Ok(()),
+  let began = std::time::Instant::now();
+
+  (done.lock().unwrap_or_else(std::sync::PoisonError::into_inner))(index, value);
+
+  let took = began.elapsed();
+
+  if took > DONE_WARN_AFTER {
+    tracing::warn!(target: TARGET, file, ms = took.as_millis(), "a fetch's `done` callback took long; it should only mark or send");
   }
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "tests fail loudly on any unexpected result")]
 mod tests;

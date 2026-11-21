@@ -5,7 +5,8 @@
 //!   sentence and the samples recorded over it. [`lower_text`] is its lowering, for adapters built on top of it.
 //! - [`CheckedDemo`] is the demo with a native parse and an independent check of it: what a parity check needs.
 //! - [`Server`] answers HTTP on localhost with whatever its handler returns ([`Reply`]) and remembers every request
-//!   ([`Seen`]). [`sha256`] gives the checksum a host would publish for a file.
+//!   ([`Seen`]). It can delay its replies, go silent, keep connections alive, and count requests, connections, body
+//!   bytes and replies in flight ([`Counts`]). [`sha256`] gives the checksum a host would publish for a file.
 //!
 //! A normal build holds none of this. A crate that wants it asks for the feature in its dev-dependencies:
 //! `the-ingest = { workspace = true, features = ["testing"] }`.
@@ -19,7 +20,7 @@ mod server;
 
 pub use checked::CheckedDemo;
 pub use demo::{Demo, lower_text};
-pub use server::{Reply, Seen, Server, Wait, sha256};
+pub use server::{Counts, Reply, Seen, Server, Wait, sha256};
 
 #[cfg(test)]
 mod tests;

@@ -88,3 +88,118 @@ fn the_producer_names_versions_and_params_of_both_corpora_are_the_ones_their_art
     assert_eq!(corpus.card().adapter_version.to_string(), version);
   }
 }
+
+#[test]
+fn a_zuco_unit_waits_for_its_results_file_only() -> Result<(), Box<dyn std::error::Error>> {
+  let work = tempfile::tempdir()?;
+  let folder = work.path().join(super::MATLAB_FILES);
+  std::fs::create_dir_all(&folder)?;
+  std::fs::write(folder.join("resultsZAB_NR.mat"), b"bytes")?;
+  std::fs::write(folder.join("resultsZDN_SR.mat"), b"more bytes")?;
+
+  for unit in ZUCO1.discover(work.path())? {
+    assert_eq!(ZUCO1.unit_sources(&unit), [format!("Matlab files/{}", unit.name)]);
+    assert_eq!(ZUCO1.unit_sources(&unit), unit.files);
+  }
+
+  Ok(())
+}
+
+/// A source folder under `work` named `name`, holding one results file of `corpus` (one sentence).
+fn one_file(corpus: &Corpus, work: &Path, name: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+  let root = work.join(name);
+  std::fs::create_dir_all(&root)?;
+
+  let sentence = crate::zuco::testing::one_sentence("Hello there", 3);
+  std::fs::write(
+    root.join("resultsZAB_NR.mat"),
+    crate::zuco::testing::results_file(corpus, &sentence)?,
+  )?;
+
+  Ok(root)
+}
+
+/// The keys a build of `root` gave: the fingerprint of its one file, its native and recording keys, the source and
+/// dataset indexes' keys.
+fn keys(
+  store: &the_store::Store,
+  root: &Path,
+  built: &the_ingest::BuildSummary,
+) -> Result<impl PartialEq + std::fmt::Debug + use<>, Box<dyn std::error::Error>> {
+  let unit = built.source.units.first().ok_or("one unit")?;
+  let fingerprint = store.cached_fingerprint(root.join("resultsZAB_NR.mat"))?;
+
+  Ok((
+    fingerprint,
+    unit.sources.clone(),
+    unit.native,
+    built.units[0].recording,
+    built.source_key,
+    built.key,
+  ))
+}
+
+#[test]
+fn the_fingerprint_and_every_key_are_the_same_with_the_hash_beside_or_inside() -> Result<(), Box<dyn std::error::Error>>
+{
+  use the_ingest::Options;
+
+  for corpus in [&ZUCO2, &ZUCO1] {
+    let work = tempfile::tempdir()?;
+    let root = one_file(corpus, work.path(), "source")?;
+
+    let inside = the_store::Store::open(work.path().join("inside"))?;
+    let beside = the_store::Store::open(work.path().join("beside"))?;
+
+    let in_pass = the_ingest::build(&inside, corpus, &root, &Options::default())?;
+    let hashed_beside = the_ingest::build(&beside, corpus, &root, &Options::default().with_hash_beside_parse(true))?;
+
+    assert_eq!((in_pass.parsed(), hashed_beside.parsed()), (1, 1), "{}", corpus.dataset);
+    assert!(
+      keys(&inside, &root, &in_pass)?.eq(&keys(&beside, &root, &hashed_beside)?),
+      "{}",
+      corpus.dataset
+    );
+    assert!(beside.cached_fingerprint(root.join("resultsZAB_NR.mat"))?.is_some());
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_mat_v5_unit_adds_only_a_header_read_with_the_hash_beside_on() -> Result<(), Box<dyn std::error::Error>> {
+  use the_ingest::Options;
+  use the_store::testing::reads;
+
+  let work = tempfile::tempdir()?;
+
+  // The header says which parse reads by address: MAT v7.3 does, MAT v5 does not.
+  for (corpus, by_address) in [(&ZUCO1, false), (&ZUCO2, true)] {
+    let root = one_file(corpus, work.path(), corpus.dataset)?;
+    let unit = corpus.discover(&root)?.pop().ok_or("one unit")?;
+
+    assert_eq!(corpus.reads_by_address(&unit, &root)?, by_address, "{}", corpus.dataset);
+  }
+
+  reads::record()?;
+
+  let off = one_file(&ZUCO1, work.path(), "off")?;
+  let on = one_file(&ZUCO1, work.path(), "on")?;
+
+  let store_off = the_store::Store::open(work.path().join("store-off"))?;
+  let store_on = the_store::Store::open(work.path().join("store-on"))?;
+
+  let built_off = the_ingest::build(&store_off, &ZUCO1, &off, &Options::default())?;
+  let built_on = the_ingest::build(&store_on, &ZUCO1, &on, &Options::default().with_hash_beside_parse(true))?;
+
+  let (read_off, read_on) = (reads::under(&off), reads::under(&on));
+  let source = |root: &Path| root.join("resultsZAB_NR.mat");
+
+  // One open per source of the unit with the option off; the same opens and one header read with it on.
+  assert_eq!(read_off, [source(&off)], "N = 1: the unit's one source, opened once");
+  assert_eq!(read_on.len(), read_off.len() + 1, "{read_on:?}");
+  assert!(read_on.iter().all(|path| *path == source(&on)), "{read_on:?}");
+  assert!(keys(&store_off, &off, &built_off)?.eq(&keys(&store_on, &on, &built_on)?));
+
+  Ok(())
+}

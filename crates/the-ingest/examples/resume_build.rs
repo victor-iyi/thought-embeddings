@@ -28,7 +28,7 @@ use the_store::{Cancel, FileEntry, Outcome, Producer, Store};
 
 fn main() -> Result<(), Box<dyn Error>> {
   // A source folder of three subjects, and a store, in a scratch folder that is removed at the end.
-  let work = scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let root = work.path().join(Demo::ID);
   fs::create_dir_all(&root)?;
   fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
@@ -44,7 +44,10 @@ fn main() -> Result<(), Box<dyn Error>> {
   let options = Options::new(cancel.clone()).with_jobs(Some(1));
   let interrupted = Interrupted::new(cancel);
 
-  let error = build(&store, &interrupted, &root, &options).expect_err("the first build is cancelled");
+  let Err(error) = build(&store, &interrupted, &root, &options) else {
+    return Err("the first build was meant to be cancelled, yet it finished".into());
+  };
+
   assert!(error.is_cancelled(), "{error}");
 
   println!(
@@ -141,15 +144,4 @@ impl Adapter for Interrupted {
 
     Ok(entries)
   }
-}
-
-/// A scratch folder under the workspace's `res/tmp`, removed when the value is dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }

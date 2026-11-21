@@ -333,6 +333,11 @@ impl Adapter for Corpus {
 
     Ok(entries)
   }
+
+  /// The unit's one results file: its parse reads nothing else, so it starts once that file is in place.
+  fn unit_sources(&self, unit: &Unit) -> Vec<String> {
+    unit.files.clone()
+  }
 }
 
 impl Native for Corpus {
@@ -395,6 +400,29 @@ impl Native for Corpus {
 
   fn parity(&self) -> Option<&dyn Parity> {
     Some(self)
+  }
+
+  // A MAT v7.3 file is HDF5, which the reader follows by address; a MAT v5 file is read front to back and hashed in
+  // the same pass. The header says which, whatever the corpus: a file of the other format still parses as the
+  // reader decides.
+  /// Whether the unit's results file is MAT v7.3 (it starts with [`MAGIC`](the_adapter::mat73::MAGIC)); reads that
+  /// many bytes of it.
+  fn reads_by_address(&self, unit: &Unit, root: &Path) -> Result<bool, IngestError> {
+    let Some(file) = unit.files.first() else {
+      return Ok(false);
+    };
+
+    let path = root.join(file);
+    let magic = the_adapter::mat73::MAGIC.as_bytes();
+    tracing::trace!(target: the_store::READS, path = %path.display(), "reading a results file's header");
+
+    let mut header = Vec::with_capacity(magic.len());
+
+    fs::File::open(&path)
+      .and_then(|opened| opened.take(magic.len() as u64).read_to_end(&mut header))
+      .map_err(|error| IngestError::io(&path, error))?;
+
+    Ok(header == magic)
   }
 }
 

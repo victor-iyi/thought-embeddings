@@ -1,4 +1,5 @@
-//! Tests of the source readers: hashing in place of a parse, piece sizes and what a rehash reports.
+//! Tests of the source readers: hashing in place of a parse, piece sizes, what a rehash reports, and a hash beside a
+//! parse that reads by address.
 
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -205,6 +206,171 @@ fn a_file_is_hashed_in_place_of_a_parse_only_when_the_store_holds_what_its_expec
   );
 
   assert_eq!(store.cached_fingerprint(&path)?, Some(key));
+
+  Ok(())
+}
+
+/// A dataset of `<subject>.csv` files with a native parse that reads by address: it copies its one source into
+/// `text.txt`, and the lowering is the demo's, over that text.
+struct ByAddress {
+  /// Whether the parse rewrites its source, at the same size, after reading it.
+  rewrite: bool,
+}
+
+impl the_adapter::Adapter for ByAddress {
+  fn id(&self) -> &'static str {
+    crate::testing::Demo::ID
+  }
+
+  fn card(&self) -> the_ir::DatasetCard {
+    crate::testing::Demo::default().card()
+  }
+
+  fn expected(&self) -> &'static str {
+    crate::testing::Demo::default().expected()
+  }
+
+  fn discover(&self, root: &std::path::Path) -> Result<Vec<Unit>, IngestError> {
+    crate::testing::Demo::default().discover(root)
+  }
+
+  fn native(&self) -> Option<&dyn the_adapter::Native> {
+    Some(self)
+  }
+
+  fn lowering(&self) -> the_store::Producer {
+    producer!("the-ingest/test-by-address-lower", 1)
+  }
+
+  fn lower(
+    &self,
+    input: &the_adapter::Lowering<'_>,
+    _: &mut [the_adapter::Source],
+    dir: &std::path::Path,
+    job: &Job<'_>,
+  ) -> Result<Vec<the_store::FileEntry>, IngestError> {
+    let native = input
+      .native
+      .ok_or("no native artifact")
+      .map_err(|reason| IngestError::Unrecognised {
+        path: dir.to_path_buf(),
+        reason: reason.to_owned(),
+      })?;
+
+    let path = native.dir.join("text.txt");
+    let text = fs::read_to_string(&path).map_err(|error| IngestError::io(&path, error))?;
+
+    crate::testing::lower_text(input, &text, dir, job)
+  }
+}
+
+impl the_adapter::Native for ByAddress {
+  fn kind(&self) -> &'static str {
+    "demo.text"
+  }
+
+  fn producer(&self) -> the_store::Producer {
+    producer!("the-ingest/test-by-address-parse", 1)
+  }
+
+  fn parse(
+    &self,
+    unit: &Unit,
+    sources: &mut [the_adapter::Source],
+    dir: &std::path::Path,
+    _: &Job<'_>,
+  ) -> Result<Vec<the_store::FileEntry>, IngestError> {
+    use std::io::Read as _;
+
+    let source = the_adapter::Source::single(sources, unit)?;
+    let path = source.path().to_path_buf();
+
+    let mut text = String::new();
+    source
+      .read_to_string(&mut text)
+      .map_err(|error| IngestError::io(&path, error))?;
+
+    if self.rewrite {
+      // Other bytes of the same size, and a modification time of their own.
+      fs::write(&path, text.to_uppercase()).map_err(|error| IngestError::io(&path, error))?;
+
+      fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1)))
+        .map_err(|error| IngestError::io(&path, error))?;
+    }
+
+    let out = dir.join("text.txt");
+    fs::write(&out, text).map_err(|error| IngestError::io(&out, error))?;
+
+    Ok(Vec::new())
+  }
+
+  fn reads_by_address(&self, _: &Unit, _: &std::path::Path) -> Result<bool, IngestError> {
+    Ok(true)
+  }
+}
+
+/// A source folder of two demo files under `work`.
+fn by_address_source(work: &std::path::Path) -> Result<std::path::PathBuf, std::io::Error> {
+  let root = work.join("source");
+  fs::create_dir_all(&root)?;
+  fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\n")?;
+  fs::write(root.join("S2.csv"), "A dog ran.;5 6 7\nThe end.;8 9\n")?;
+
+  Ok(root)
+}
+
+#[test]
+fn a_hash_beside_finishes_on_a_pool_of_one() -> TestResult {
+  let work = tempfile::tempdir()?;
+  let root = by_address_source(work.path())?;
+  let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+  let adapter = ByAddress { rewrite: false };
+
+  let inside = Store::open(work.path().join("inside"))?;
+  let beside = Store::open(work.path().join("beside"))?;
+
+  let options = crate::Options::default();
+  let in_pass = pool.install(|| crate::build(&inside, &adapter, &root, &options))?;
+  let hashed_beside =
+    pool.install(|| crate::build(&beside, &adapter, &root, &options.clone().with_hash_beside_parse(true)))?;
+
+  assert_eq!(hashed_beside.parsed(), 2);
+  assert_eq!(
+    (hashed_beside.source_key, hashed_beside.key),
+    (in_pass.source_key, in_pass.key)
+  );
+
+  for file in ["S1.csv", "S2.csv"] {
+    let cached = beside.cached_fingerprint(root.join(file))?;
+
+    assert!(cached.is_some(), "{file} was hashed beside its parse");
+    assert_eq!(cached, inside.cached_fingerprint(root.join(file))?);
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_source_that_changes_under_a_hash_beside_fails_the_unit() -> TestResult {
+  let work = tempfile::tempdir()?;
+  let root = by_address_source(work.path())?;
+  let store = Store::open(work.path().join("store"))?;
+  let options = crate::Options::default().with_hash_beside_parse(true);
+
+  let failed = crate::build(&store, &ByAddress { rewrite: true }, &root, &options);
+
+  match failed {
+    Err(IngestError::Files { total, failures }) => {
+      assert_eq!((total, failures.len()), (2, 2), "{failures:?}");
+      assert!(failures.iter().all(|(_, why)| why.contains("changed")), "{failures:?}");
+    }
+    other => panic!("both units fail: {other:?}"),
+  }
+
+  assert!(crate::pinned_dataset(&store, crate::testing::Demo::ID)?.is_none());
 
   Ok(())
 }

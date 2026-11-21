@@ -2,8 +2,6 @@
 //!
 //! `cargo test --release -p the-data --test mat_corpus -- --ignored`
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 mod corpus;
 
 use corpus::corpus_file;

@@ -12,6 +12,16 @@ authors.workspace = true
 # `mat73::testing` from the-adapter (MAT v5 and v7.3 writers used to build edge-case files for tests), and the-store's
 # read log.
 testing = ["the-adapter/testing", "the-store/testing"]
+# The downloads: the HTTP client and the async runtime. Off by default, so no producer closure holds a socket stack;
+# the facade turns it on.
+net = [
+  "dep:reqwest",
+  "dep:rustls",
+  "dep:webpki-roots",
+  "dep:bytes",
+  "dep:the-io",
+  "dep:tokio",
+]
 
 [dependencies]
 blake3.workspace = true
@@ -21,15 +31,21 @@ serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
 tracing-indicatif.workspace = true
-ureq.workspace = true
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 the-adapter.workspace = true
 the-ir.workspace = true
 the-store.workspace = true
+the-io = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
-# The crate's own tests, doctests and examples use the demo dataset and the local server behind `testing`.
-the-ingest = { workspace = true, features = ["testing"] }
+# The crate's own tests, doctests and examples use the demo dataset and the local server behind `testing`, and the
+# downloads behind `net`.
+the-ingest = { workspace = true, features = ["testing", "net"] }
 
 [lints]
 workspace = true

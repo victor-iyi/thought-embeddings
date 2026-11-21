@@ -59,7 +59,7 @@ fn main() -> Result<()> {
   };
 
   // 1. Parse the file into an L2 artifact. The report counts what the parse kept.
-  let work = common::scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let dir = work.path().join("l2");
   let started = Instant::now();
 

@@ -48,7 +48,7 @@ fn main() -> Result<()> {
     return Ok(());
   };
 
-  let work = common::scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
 
   // 1. Write the results file in the corpus's own format, into a source folder.
   let source = work.path().join(corpus.dataset);

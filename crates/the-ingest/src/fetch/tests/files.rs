@@ -4,6 +4,7 @@
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use the_adapter::{IngestError, RemoteFile};
 use the_store::Cancel;
@@ -13,7 +14,7 @@ use tracing::{Event, Metadata, Subscriber};
 
 use super::{BODY, FAST, Reply, TestResult, honest, serve};
 use crate::fetch::files::{fetch_files_with, in_place};
-use crate::fetch::lock::PartLock;
+use crate::fetch::lock::{PartLock, Taken};
 use crate::fetch::partial::partial_path;
 use crate::fetch::state::state_path;
 use crate::fetch::{FetchOptions, Obtained};
@@ -459,27 +460,38 @@ impl Subscriber for Capture {
 }
 
 #[test]
-fn a_file_another_fetch_is_downloading_is_refused_and_its_partial_file_left_alone() -> TestResult {
+fn a_file_another_fetch_is_downloading_is_waited_for_and_its_partial_file_left_alone_meanwhile() -> TestResult {
   let (address, server) = serve(honest);
   let dest = tempfile::tempdir()?;
   leave_partial(dest.path(), "file.csv", 8)?;
 
   // Another fetch of this folder holds the file's lock.
-  let held = PartLock::take(&dest.path().join("file.csv"))?;
-  assert!(held.is_some(), "the filesystem under the temporary folder has locks");
+  let held = match PartLock::try_take(&dest.path().join("file.csv"))? {
+    Taken::Locked(lock) => lock,
+    other => return Err(format!("the filesystem under the temporary folder has locks, yet: {other:?}").into()),
+  };
 
   let file = listed(&address, "file.csv", Some(20), Some(sha256(BODY)));
-  let error = get(std::slice::from_ref(&file), dest.path(), &FetchOptions::default()).unwrap_err();
 
-  assert!(matches!(error, IngestError::Unrecognised { .. }), "{error}");
+  let waiting = std::thread::spawn({
+    let (file, dest) = (file.clone(), dest.path().to_path_buf());
+
+    move || get(&[file], &dest, &FetchOptions::default())
+  });
+
+  // Nothing happens while the lock is held: an absence, so it is watched for a while.
+  std::thread::sleep(Duration::from_millis(300));
+
+  assert!(!waiting.is_finished(), "the second fetch waits");
   assert!(server.seen().is_empty(), "nothing was asked of the host");
   assert_eq!(fs::read(partial_path(&dest.path().join("file.csv")))?, &BODY[..8]);
 
-  // Once the other fetch lets go, this one completes the file.
+  // Once the other fetch lets go, this one completes the file from where it was left.
   drop(held);
 
-  let got = get(&[file], dest.path(), &FetchOptions::default())?;
+  let got = waiting.join().map_err(|_| "the fetch panicked")??;
   assert_eq!(fs::read(&got[0].path)?, BODY);
+  assert_eq!(server.seen()[0].range, Some(8));
 
   Ok(())
 }

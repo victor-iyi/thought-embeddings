@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use the_adapter::IngestError;
 use the_store::Cancel;
 
-use super::{FAST, Reply, TestResult, Toy, serve, serve_at};
+use super::{FAST, Reply, TestResult, Toy, in_child, serve, serve_at};
 use crate::fetch::agent;
-use crate::fetch::listing::{MAX_PAGES, list_osf, osf_listing};
+use crate::fetch::listing::{MAX_PAGES, list_async, list_osf, osf_listing};
 use crate::testing::Seen;
 
 #[test]
@@ -321,19 +321,15 @@ fn the_listings_of_sibling_folders_are_read_side_by_side_and_their_files_come_ou
     })
   };
 
-  // As inside a fetch: on a pool with a thread per download.
-  let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build()?;
-
-  let files = pool.install(|| {
-    list_osf(
-      &agent(FAST.stall),
-      &Toy { remote: None },
-      &format!("{address}/root"),
-      &FAST,
-      &Cancel::new(),
-      MAX_PAGES,
-    )
-  })?;
+  // As inside a fetch: from a plain thread, the pages of a round fetched on the runtime.
+  let files = list_osf(
+    &agent(FAST.stall),
+    &Toy { remote: None },
+    &format!("{address}/root"),
+    &FAST,
+    &Cancel::new(),
+    MAX_PAGES,
+  )?;
 
   assert_eq!(most.load(Ordering::SeqCst), 3, "the three folders were listed at once");
   assert_eq!(server.seen().len(), 4);
@@ -343,4 +339,99 @@ fn the_listings_of_sibling_folders_are_read_side_by_side_and_their_files_come_ou
   assert_eq!(listed, ["a/x.csv", "b/x.csv", "c/x.csv"]);
 
   Ok(())
+}
+
+/// A listing of `folders` folders under `/root`, each holding one `.csv` file named after it.
+fn folders(folders: usize) -> (String, crate::testing::Server) {
+  serve_at(move |base| {
+    move |request: &Seen, _| {
+      if request.path == "/root" {
+        let data: Vec<serde_json::Value> = (0..folders)
+          .map(|i| {
+            serde_json::json!({
+              "attributes": { "kind": "folder", "materialized_path": format!("/f{i:02}/") },
+              "relationships": { "files": { "links": { "related": { "href": format!("{base}/f{i:02}") } } } },
+            })
+          })
+          .collect();
+
+        return Reply::ok(serde_json::json!({ "data": data }).to_string());
+      }
+
+      let name = request.path.trim_start_matches('/');
+
+      Reply::ok(
+        serde_json::json!({ "data": [{
+          "attributes": { "kind": "file", "materialized_path": format!("/{name}/x.csv"), "size": 3 },
+          "links": { "download": format!("{base}/download/{name}") },
+        }]})
+        .to_string(),
+      )
+    }
+  })
+}
+
+#[test]
+fn the_listing_is_the_same_for_the_sync_and_async_drivers() -> TestResult {
+  /// The adapter the awaited listing reads, for as long as the process runs.
+  static TOY: Toy = Toy { remote: None };
+
+  let (address, _server) = folders(9);
+  let start = format!("{address}/root");
+
+  let sync = list_osf(
+    &agent(FAST.stall),
+    &Toy { remote: None },
+    &start,
+    &FAST,
+    &Cancel::new(),
+    MAX_PAGES,
+  )?;
+
+  let cancel = Cancel::new();
+  let flag = cancel.clone();
+
+  let awaited = the_io::block_on(
+    async move { list_async(&agent(FAST.stall), &TOY, &start, &FAST, &flag, MAX_PAGES).await },
+    &cancel,
+  )??;
+
+  let named = |files: &[the_adapter::RemoteFile]| -> Vec<(String, String, Option<u64>)> {
+    files.iter().map(|f| (f.path.clone(), f.url.clone(), f.bytes)).collect()
+  };
+
+  assert_eq!(named(&sync), named(&awaited));
+  assert_eq!(sync.len(), 9);
+
+  Ok(())
+}
+
+#[test]
+fn a_listing_round_has_at_most_six_pages_in_flight() -> TestResult {
+  // The process's network permits are shared by every test of the binary: counted in a process of its own.
+  in_child(
+    module_path!(),
+    "a_listing_round_has_at_most_six_pages_in_flight",
+    None,
+    &[],
+    || {
+      let (address, server) = folders(19);
+      server.set_delay(Duration::from_millis(50));
+
+      let files = list_osf(
+        &agent(FAST.stall),
+        &Toy { remote: None },
+        &format!("{address}/root"),
+        &FAST,
+        &Cancel::new(),
+        MAX_PAGES,
+      )?;
+
+      assert_eq!(files.len(), 19);
+      assert_eq!(server.counts().requests, 20, "the root and its nineteen folders");
+      assert_eq!(server.counts().most_in_flight, 6, "a round of six pages at a time");
+
+      Ok(())
+    },
+  )
 }

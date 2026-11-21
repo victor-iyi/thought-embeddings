@@ -34,7 +34,7 @@ use the_store::{FileEntry, Producer, Store, producer};
 
 fn main() -> Result<(), Box<dyn Error>> {
   // 1. A source folder of two subjects, and a store, in a scratch folder that is removed at the end.
-  let work = scratch()?;
+  let work = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let root = work.path().join(DATASET);
   fs::create_dir_all(&root)?;
   fs::write(root.join("S1.csv"), "The cat sat.;1 2 3 4\nA dog ran.;5 6 7\n")?;
@@ -268,15 +268,4 @@ impl Adapter for Csv {
     // Every file in `dir` is hashed by the store; none was hashed while written.
     Ok(Vec::new())
   }
-}
-
-/// A scratch folder under the workspace's `res/tmp`, removed when the value is dropped.
-fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  fs::create_dir_all(&tmp)?;
-
-  Ok(tempfile::tempdir_in(&tmp)?)
 }

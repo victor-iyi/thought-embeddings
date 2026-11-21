@@ -14,9 +14,8 @@ What to know about the two:
 - **`zuco2` adds 18 new subjects.** That allows training on one corpus and testing on the other.
 - **Some sentences are in both.** A text's id is a hash of its normalised text, so the same sentence has the same id
   in both datasets. 155 sentence texts are shared this way. The number is in `registry.toml`, in the `adapter_notes`
-  of `zuco2`. The commands that count it are in
-  [ZuCo](../docs/datasets/zuco/README.md#how-the-totals-were-counted). The paper counts 185 overlapping
-  sentences; not all of them are the same text.
+  of `zuco2`, and the snippet under [Counting the shared texts](#counting-the-shared-texts) prints it. The paper
+  counts 185 overlapping sentences; not all of them are the same text.
 - **The two share almost all their code.** ZuCo 2.0's files are MAT v7.3 and ZuCo 1.0's are MAT v5, but both readers
   give the same values. So both datasets use one native layout ([L2](../docs/glossary.md#l2)), one digest and one
   lowering: the module `the_data::zuco`. The modules `the_data::zuco1` and `the_data::zuco2` keep only what differs:
@@ -48,13 +47,7 @@ cannot drift from the data without anyone noticing.
 
 ## Adding a dataset
 
-```mermaid
-flowchart LR
-  a["registry.toml<br/>status = planned"] --> b["the-data/src/&lt;id&gt;<br/>impl Adapter"]
-  b --> c["the_data::ADAPTERS"]
-  c --> d["synthetic fixture test<br/>+ parity check"]
-  d --> e["status = implemented"]
-```
+The steps, with the path of each file, are in [Adding a dataset](../docs/data.md#adding-a-dataset).
 
 An [adapter](../docs/glossary.md#adapter) supplies only what is special about its dataset. The engine does the rest,
 the same way for every dataset:
@@ -72,5 +65,20 @@ Two rules:
 - No dataset code goes in `the-adapter`, `the-ingest`, `the-ir` or `the-view`.
 - A file-format reader that several datasets can share (EDF, BrainVision, ...) goes in `the-adapter`, beside `mat`.
 
-Experiments find a new dataset through its capabilities, so nothing else has to change. The steps are in
-[Adding a dataset](../docs/datasets/adding-a-dataset.md).
+Experiments find a new dataset through its capabilities, so nothing else has to change.
+
+## Counting the shared texts
+
+After both builds, run this from `bindings/python` with `uv run python`. It prints how many sentence texts and word
+texts the two ZuCo datasets share:
+
+```python
+import the
+
+store = the.Store()
+zuco1, zuco2 = the.ir.dataset(store, 'zuco1'), the.ir.dataset(store, 'zuco2')
+
+for level in ('sentence', 'word'):
+    ids = [{id for id, (unit_level, _) in d.texts().items() if unit_level == level} for d in (zuco1, zuco2)]
+    print(level, len(ids[0] & ids[1]))
+```

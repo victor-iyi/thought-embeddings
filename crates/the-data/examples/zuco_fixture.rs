@@ -21,9 +21,7 @@
 //! (kind `other`) and a slot with eye tracking but no EEG (kind `absent`).
 //!
 //! The parity fixture beside the committed files (`zuco-parity/*.source.json`) records each file's size and BLAKE3.
-//! The files were first written when the MAT test writer named itself `zte-ingest`, so this example keeps that header
-//! text rather than the writer's current one. The size and BLAKE3 it prints must equal `source_bytes` and
-//! `source_blake3` there.
+//! The size and BLAKE3 it prints must equal `source_bytes` and `source_blake3` there.
 
 mod common;
 
@@ -33,7 +31,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use the_adapter::mat::testing::{WriteOptions, header, variable_element};
+use the_adapter::mat::testing::{WriteOptions, write_mat};
 use the_adapter::mat::{ByteOrder, Value};
 use the_data::zuco::layout::{EEG_CHANNELS, ET_CHANNELS};
 use the_data::zuco::testing::{cell, double, nan, single, structure, text};
@@ -218,24 +216,7 @@ fn et(sentence: u16, rows: u16) -> Value {
   single(ET_CHANNELS, data)
 }
 
-/// The descriptive text of the committed fixtures' header, before [`header`]'s padding to 116 bytes.
-const HEADER_TEXT: &str = "MATLAB 5.0 MAT-file, Platform: zte-ingest testing, byte order Little";
-
-/// Bytes of a MAT v5 header's descriptive text field.
-const HEADER_TEXT_BYTES: usize = 116;
-
-/// A MAT file holding `sentences` as `sentenceData`, as the MAT test writer writes it but with [`HEADER_TEXT`] in
-/// its header.
+/// A MAT file holding `sentences` as `sentenceData`, written by the MAT test writer.
 fn fixture_file(sentences: &Value, options: WriteOptions) -> Result<Vec<u8>> {
-  let mut bytes = header(options.order);
-
-  let text = bytes
-    .get_mut(..HEADER_TEXT_BYTES)
-    .context("a MAT header is 128 bytes")?;
-
-  text.fill(b' ');
-  text[..HEADER_TEXT.len()].copy_from_slice(HEADER_TEXT.as_bytes());
-  bytes.extend(variable_element("sentenceData", sentences, options)?);
-
-  Ok(bytes)
+  Ok(write_mat(&[("sentenceData", sentences)], options)?)
 }

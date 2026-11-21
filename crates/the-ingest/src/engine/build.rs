@@ -5,23 +5,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Unit};
-use the_store::{Artifact, Cancel, Determinism, Key, Store};
+use the_store::{Artifact, Determinism, Key, Store};
 use tracing::field::Empty;
 use tracing::{Span, info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt as _;
 
 use super::publish::{Basis, publish_dataset, publish_source};
+use super::ready::Ready;
 use super::recipes::{lowering_inputs, lowering_recipe, native_recipe};
 use super::records::{bare_record, native_record};
-use super::sources::from_sources;
+use super::schedule::build_as_ready;
+use super::sources::{ByAddress, Stage, from_sources};
 use super::summary::{BuildSummary, StageTimes, UnitOutcome, produced};
 use super::{RECORDING_KIND, TARGET};
 use crate::index::{SourceIndex, UnitRecord, dataset_pin, pinned_source, source_pin};
-use crate::jobs::{Options, run, settle};
+use crate::jobs::{Options, Results, run, settle};
 use crate::util::box_error;
 
 /// One unit's finished work.
-struct Done {
+pub(super) struct Done {
   /// The unit's record in the source index.
   record: UnitRecord,
   /// What the unit's job did, for the summary.
@@ -105,6 +107,20 @@ pub fn build(
   root: &Path,
   options: &Options,
 ) -> Result<BuildSummary, IngestError> {
+  build_as_ready(store, adapter, root, options, &Ready::all())
+}
+
+/// [`build`] with every file in place: the units found once, run largest first on the pool this is called on.
+///
+/// # Errors
+///
+/// As [`build`].
+pub(super) fn build_present(
+  store: &Store,
+  adapter: &dyn Adapter,
+  root: &Path,
+  options: &Options,
+) -> Result<BuildSummary, IngestError> {
   let started = Instant::now();
   let dataset = adapter.id();
   let swept = store.sweep_staging()?;
@@ -132,12 +148,31 @@ pub fn build(
 
   let results = run(&order, options.jobs, &options.cancel, |unit| {
     let carried = previous.as_ref().and_then(|p| p.unit(&unit.name));
-    run_unit(store, adapter, root, unit, carried, &options.cancel, &overall)
+    run_unit(store, adapter, root, unit, carried, options, &overall)
   });
 
   drop(entered);
 
-  let mut done = settle(&order, results, &options.cancel, |unit| unit.name.clone())?;
+  finish(store, adapter, &order, results, options, started, swept)
+}
+
+/// The end of a build: settles the units' results (in `order`, the order they were started in), then publishes and
+/// pins both indexes and logs what was done.
+///
+/// # Errors
+///
+/// [`IngestError::Cancelled`] or [`IngestError::Files`] as `settle` decides, and the errors of publishing and pinning.
+pub(super) fn finish(
+  store: &Store,
+  adapter: &dyn Adapter,
+  order: &[&Unit],
+  results: Results<Done>,
+  options: &Options,
+  started: Instant,
+  swept: usize,
+) -> Result<BuildSummary, IngestError> {
+  let dataset = adapter.id();
+  let mut done = settle(order, results, &options.cancel, |unit| unit.name.clone())?;
   done.sort_by(|a, b| a.record.name.cmp(&b.record.name));
 
   let mut records = Vec::with_capacity(done.len());
@@ -207,7 +242,7 @@ pub fn build(
 ///
 /// [`IngestError::NoUnits`] if there are none, [`IngestError::Unrecognised`] if two share a name, or the adapter's
 /// own error.
-fn discover(adapter: &dyn Adapter, root: &Path) -> Result<Vec<Unit>, IngestError> {
+pub(super) fn discover(adapter: &dyn Adapter, root: &Path) -> Result<Vec<Unit>, IngestError> {
   let mut units = adapter.discover(root)?;
 
   if units.is_empty() {
@@ -235,7 +270,7 @@ fn discover(adapter: &dyn Adapter, root: &Path) -> Result<Vec<Unit>, IngestError
 /// # Errors
 ///
 /// As [`pinned_source`], except [`IngestError::LostIndex`], which reads as no index.
-fn previous_source(store: &Store, dataset: &str) -> Result<Option<SourceIndex>, IngestError> {
+pub(super) fn previous_source(store: &Store, dataset: &str) -> Result<Option<SourceIndex>, IngestError> {
   match pinned_source(store, dataset) {
     Ok(pinned) => Ok(pinned.map(|(_, index)| index)),
     Err(IngestError::LostIndex(key)) => {
@@ -260,20 +295,23 @@ fn credit(consumed: &AtomicU64, to: u64) -> u64 {
 ///
 /// * `previous` - the unit's record in the last pinned source index. Its parity may be carried, and its source
 ///   records say whether a file whose fingerprint was lost is unchanged.
+/// * `options` - its cancellation, and whether a parse that reads by address is hashed beside
+///   ([`Options::hash_beside_parse`]).
 /// * `overall` - the build's progress bar, advanced by the unit's source bytes as they are consumed.
 ///
 /// # Errors
 ///
 /// Any error of the parse, the lowering or the store; [`IngestError::Cancelled`] if `cancel` fires.
-fn run_unit(
+pub(super) fn run_unit(
   store: &Store,
   adapter: &dyn Adapter,
   root: &Path,
   unit: &Unit,
   previous: Option<&UnitRecord>,
-  cancel: &Cancel,
+  options: &Options,
   overall: &Span,
 ) -> Result<Done, IngestError> {
+  let cancel = &options.cancel;
   let span = info_span!(target: TARGET, parent: overall, "unit", unit = %unit.name, indicatif.pb_show = Empty);
   span.pb_set_length(unit.bytes);
 
@@ -292,13 +330,19 @@ fn run_unit(
   let (record, native, native_outcome) = if let Some(native) = adapter.native() {
     let stage = Instant::now();
 
+    let by_address = || native.reads_by_address(unit, root);
+    let beside: Option<&ByAddress<'_>> = options.hash_beside_parse.then_some(&by_address);
+
     let (artifact, outcome, sources) = from_sources(
       store,
       root,
       unit,
-      native.kind(),
-      earlier,
-      &job,
+      Stage {
+        kind: native.kind(),
+        previous: earlier,
+        job: &job,
+        beside,
+      },
       |sources| native_recipe(native, sources),
       |sources, dir| native.parse(unit, sources, dir, &job),
     )?;
@@ -332,9 +376,12 @@ fn run_unit(
       store,
       root,
       unit,
-      RECORDING_KIND,
-      earlier,
-      &job,
+      Stage {
+        kind: RECORDING_KIND,
+        previous: earlier,
+        job: &job,
+        beside: None,
+      },
       |sources| lowering_recipe(adapter, unit, &sources.iter().map(|s| s.blake3).collect::<Vec<_>>()),
       |sources, dir| adapter.lower(&input, sources, dir, &job),
     )?;

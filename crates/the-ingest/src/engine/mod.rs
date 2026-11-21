@@ -13,6 +13,9 @@
 //! and the artifact is keyed afterwards. A source whose fingerprint the store has lost (a folder mounted again, a
 //! copy, a restore) but whose bytes the store's record or the last index still describes is hashed, not parsed again.
 //!
+//! A build may also run while its files download ([`build_as_ready`], and with `net` `fetch_and_build`): each unit
+//! starts once its own files are in place ([`Ready`]).
+//!
 //! Every stage is a store artifact (`get_or_create`). A rerun on an unchanged source opens nothing but the indexes,
 //! and a build that was interrupted finds its finished units in the store.
 //!
@@ -55,16 +58,26 @@
 //! [`dataset_pin`]: crate::dataset_pin
 
 mod build;
+#[cfg(feature = "net")]
+mod pipeline;
 mod publish;
+mod ready;
 mod recipes;
 mod records;
 mod references;
+mod schedule;
 mod sources;
 mod summary;
+#[cfg(test)]
+mod test_adapter;
 mod verify;
 
 pub use build::build;
+#[cfg(feature = "net")]
+pub use pipeline::{fetch_and_build, fetch_and_build_blocking};
 pub use publish::{pinned_dataset, pinned_index};
+pub use ready::Ready;
+pub use schedule::build_as_ready;
 pub use summary::{BuildSummary, StageTimes, UnitOutcome};
 pub use verify::{UnitParity, VerifySummary, verify};
 

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
 use the_adapter::IngestError;
+use the_store::io::HASH;
 use the_store::{Cancel, Key};
 
 use super::hashes::{CHUNK, Hashes, hex};
@@ -101,7 +102,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// As [`sha256_file`].
 pub(super) fn both_digests(path: &Path, cancel: &Cancel) -> Result<(u64, Key, String), IngestError> {
   let mut hashes = Hashes::new();
-  let bytes = read_blocks(path, cancel, |block| hashes.update(block))?;
+
+  // A hashing permit around each block's two hashes, never around a read.
+  let bytes = read_blocks(path, cancel, |block| {
+    let permit = HASH.acquire_blocking();
+    hashes.update(block);
+    drop(permit);
+  })?;
 
   // Hashes that were not resumed always finish; the error only keeps this total.
   let Some((blake3, sha256)) = hashes.finish() else {
