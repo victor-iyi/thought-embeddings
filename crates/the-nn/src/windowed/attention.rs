@@ -1,5 +1,5 @@
-//! Multi-head self-attention as the Python model writes it, for its three uses: over the electrodes, over the samples
-//! of a window and over the words of a reading.
+//! Multi-head self-attention with its own `q`, `k`, `v` and `out` maps and dropout on the attention weights, for the
+//! windowed model's three uses: over the electrodes, over the samples of a window and over the words of a reading.
 
 use burn::module::Module;
 use burn::nn::Linear;
@@ -13,9 +13,9 @@ use crate::precision::{lin, linear_layer};
 
 /// `o(dropout(softmax(q k^T / sqrt(head) + mask)) v)` over the heads, with an optional rotary turn of queries and keys.
 ///
-/// The checkpoint's fused projection (`qkv` or `in_proj`) is held as three maps whose rows are its thirds. Dropout
-/// acts on the attention weights, as PyTorch's attention drops them. An additive mask of [`MASKED`] on every key of a
-/// row leaves that row's weights uniform over all keys, which is what the Python model gives such a row.
+/// Queries, keys and values come from three maps `q`, `k` and `v`, and the heads are merged by `out`. Dropout acts
+/// on the attention weights. A masked key adds [`MASKED`] to its score, which absorbs any score of a practical size,
+/// so a row whose keys are all masked has equal scores and weighs every key equally.
 ///
 /// [`MASKED`]: crate::blocks::MASKED
 #[derive(Module, Debug)]
@@ -84,8 +84,7 @@ impl Attention {
     let k = turn(split_heads(lin(&self.k, x.clone()), self.heads));
     let v = split_heads(lin(&self.v, x), self.heads);
 
-    // Unlike the shared block, the weights are dropped and a fully masked row keeps its uniform weights, as PyTorch's
-    // attention leaves them.
+    // The weights themselves are dropped, and a row whose keys are all masked keeps its uniform weights.
     let weights = self.drop.forward(softmax(scores(q, k, mask), 3), cx);
 
     lin(&self.out, merge_heads(weights, v))

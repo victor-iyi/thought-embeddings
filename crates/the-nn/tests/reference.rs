@@ -1,12 +1,31 @@
 //! Every module of the encoder against the f64 oracle of `the_kernels`, on Flex: in f32 within 1e-5 and in f64
 //! within 1e-10 of the largest reference value, on random lengths and on the default policy's ZuCo-shaped ones
 //! (windows of 121, 318 and 770 samples; readings of 11, 28 and 37 words). The `gradients` module holds autodiff to
-//! central differences.
+//! central differences. The `windowed` module holds the windowed model to its own f64 oracle (`windowed_oracle`)
+//! module by module and end to end over the batches of `windowed_inputs`, its closed forms to the oracle's counter,
+//! and `windowed_gradients` its autodiff to central differences of that oracle.
+
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
 
 mod common;
 
 #[path = "reference/gradients.rs"]
 mod gradients;
+
+#[path = "reference/windowed.rs"]
+mod windowed;
+
+#[path = "reference/windowed_oracle.rs"]
+mod windowed_oracle;
+
+#[path = "reference/windowed_inputs.rs"]
+mod windowed_inputs;
+
+#[path = "reference/windowed_gradients.rs"]
+mod windowed_gradients;
 
 use burn::module::Module;
 use burn::tensor::{DType, FloatDType, Tensor};

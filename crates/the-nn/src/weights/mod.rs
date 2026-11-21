@@ -11,6 +11,7 @@
 //! and the cursor under the metadata key `the.cursor`, and [`load_state`] rebuilds the optimiser's record for the
 //! ids of the module it is loaded into.
 
+mod batch;
 mod bpk;
 mod describe;
 mod error;
@@ -20,8 +21,6 @@ mod read;
 mod sidecar;
 mod staged;
 mod state;
-
-pub(crate) use read::place;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,10 +34,12 @@ use the_store::{FileEntry, FileWriter, Key, write_file};
 
 use crate::error::NnError;
 
+pub use batch::{ModuleSlot, OneRead, ReadBack};
 pub use bpk::{from_bpk, to_bpk, to_bpk_with_digest};
 pub use describe::describe;
 pub use error::WeightsError;
 pub use host::{OwnedTensor, tensors};
+pub use ids::named;
 pub(crate) use sidecar::write_card;
 pub use sidecar::{EXPORT_SCHEMA, Export, sidecar_name};
 pub use staged::save_staged;

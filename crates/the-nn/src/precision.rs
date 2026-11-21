@@ -14,7 +14,7 @@ use burn::tensor::{DType, Device, FloatDType, Tensor};
 #[derive(Debug, thiserror::Error)]
 pub enum PrecisionError {}
 
-// PyTorch's and Burn's default, and the Python system's: every norm of the models uses it.
+// PyTorch's and Burn's default: every norm of the models uses it.
 /// The epsilon inside the root of every layer norm the models build.
 pub const LN_EPSILON: f64 = 1e-5;
 

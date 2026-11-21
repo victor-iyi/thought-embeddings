@@ -12,13 +12,15 @@
 //! so a frame at another rate lands on the same scale. Word positions are the packed index `0, 1, 2 ..` of the words
 //! that have EEG, never a word's index in its sentence.
 
+mod constants;
 mod pool;
 mod projection;
 mod stem;
 
 use burn::module::Module;
-use burn::tensor::{Bool, DType, Device, FloatDType, Int, Tensor, TensorData};
+use burn::tensor::{Bool, Device, FloatDType, Int, Tensor};
 
+pub use constants::{Constants, MAX_HELD};
 pub use pool::{Head, WordPool};
 pub use projection::MontageProjection;
 pub use stem::Stem;
@@ -79,6 +81,9 @@ pub struct Encoder {
   pub head: Head,
   /// The frame's sample rate, which sets the temporal positions.
   pub(crate) rate_hz: f64,
+  /// The tables the forward uploads once per device and shape, shared by the encoder's clones.
+  #[module(skip)]
+  pub(crate) constants: Constants,
 }
 
 impl Encoder {
@@ -134,10 +139,14 @@ impl Encoder {
       sentence_pool: AttentivePool::new(words, device),
       head: Head::new(words, hidden as usize, text_dim, config.dropout, head_site, device)?,
       rate_hz,
+      constants: Constants::new(),
     })
   }
 
   /// The same weights over another montage at another rate: only the basis and the positions change.
+  ///
+  /// The holder of [`constants`](Self::constants) stays: a positions table is keyed by its step, so the new rate
+  /// builds its own.
   ///
   /// # Errors
   ///
@@ -156,6 +165,22 @@ impl Encoder {
   #[must_use]
   pub const fn rate_hz(&self) -> f64 {
     self.rate_hz
+  }
+
+  /// The holder of the tables the forward uploads once per device and shape.
+  #[must_use]
+  pub const fn constants(&self) -> &Constants {
+    &self.constants
+  }
+
+  /// The encoder with `constants` holding its tables in place of its own holder.
+  ///
+  /// [`Constants::unheld`] makes the forward build every table at each use; the bits of the forward are the same.
+  #[must_use]
+  pub fn with_constants(mut self, constants: Constants) -> Self {
+    self.constants = constants;
+
+    self
   }
 
   /// `[C, K]`: the montage's spatial filters in `dtype`, made once per step and shared by its tiles.
@@ -195,15 +220,19 @@ impl Encoder {
     let [windows, count, _] = tokens.dims();
     let mask = key_mask(self.stem.token_valid(valid, count));
     let positions = self.temporal_positions(windows, count, reduce_dtype(dtype), &tokens.device());
-    let tokens = self.temporal.forward(tokens, &positions, &mask, cx);
+    let tokens = self
+      .temporal
+      .forward_held(tokens, &positions, &mask, cx, &self.constants);
 
     self.word_pool.forward(tokens, &mask)
   }
 
   /// `[W, n]`: the temporal position of every token, `t * s * 125 / rate_hz`, the same for every window.
+  ///
+  /// The `[n]` table is uploaded once per device and shape through [`constants`](Self::constants), then broadcast.
   #[must_use]
   pub fn temporal_positions(&self, windows: usize, tokens: usize, dtype: FloatDType, device: &Device) -> Tensor<2> {
-    positions(windows, tokens, self.position_step(), dtype, device)
+    positions(&self.constants, windows, tokens, self.position_step(), dtype, device)
   }
 
   /// The temporal position one token moves by, `s * 125 / rate_hz`: the step the forward and the ONNX export share.
@@ -212,9 +241,11 @@ impl Encoder {
   }
 
   /// `[B, L]`: the position of every word slot, its packed index `0, 1, 2 ..`, the same for every reading.
+  ///
+  /// The `[L]` table is uploaded once per device and shape through [`constants`](Self::constants), then broadcast.
   #[must_use]
   pub fn word_positions(&self, rows: usize, words: usize, dtype: FloatDType, device: &Device) -> Tensor<2> {
-    positions(rows, words, 1.0, dtype, device)
+    positions(&self.constants, rows, words, 1.0, dtype, device)
   }
 
   /// `[N + 1, d_w]`: the step's word table, the word vectors of every tile in order, then one zero row that every
@@ -251,17 +282,25 @@ impl Encoder {
     let x = table.select(0, place.clone()).reshape([rows, words, width]);
     let mask = key_mask(word_mask.clone());
     let positions = self.word_positions(rows, words, reduce_dtype(dtype), &device);
-    let x = self.words.forward(x, &positions, &mask, cx);
+    let x = self.words.forward_held(x, &positions, &mask, cx, &self.constants);
 
-    self.head.forward(self.sentence_pool.forward(x, &mask), cx)
+    self
+      .head
+      .forward_held(self.sentence_pool.forward(x, &mask), cx, &self.constants)
   }
 }
 
-/// `[rows, count]`: position `j * step` in every row, made on the host from one short range and broadcast.
-fn positions(rows: usize, count: usize, step: f64, dtype: FloatDType, device: &Device) -> Tensor<2> {
-  let values: Vec<f64> = (0..count).map(|index| usize_f64(index) * step).collect();
-
-  Tensor::<1>::from_data(TensorData::new(values, [count]), (device, DType::from(dtype)))
+/// `[rows, count]`: position `j * step` in every row, the one short table `constants` holds, broadcast (a view).
+fn positions(
+  constants: &Constants,
+  rows: usize,
+  count: usize,
+  step: f64,
+  dtype: FloatDType,
+  device: &Device,
+) -> Tensor<2> {
+  constants
+    .positions(count, step, dtype, device)
     .reshape([1, count])
     .expand([rows, count])
 }
@@ -280,6 +319,9 @@ fn check_rate(rate_hz: f64) -> Result<(), NnError> {
   clippy::cast_precision_loss,
   reason = "token and word counts are far below 2^53, where f64 is exact"
 )]
-const fn usize_f64(count: usize) -> f64 {
+pub(super) const fn usize_f64(count: usize) -> f64 {
   count as f64
 }
+
+#[cfg(test)]
+mod tests;

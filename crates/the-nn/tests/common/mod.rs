@@ -1,27 +1,33 @@
 //! What the encoder tests share: deterministic inputs, a montage, the f64 oracle encoder assembled from
-//! `the_kernels::oracle`, and the tiles and fits a device pass reads.
+//! `the_kernels::oracle` and the parameter-level primitives of `params`, and the tiles and fits a device pass reads.
 
 #![allow(
   dead_code,
+  unused_imports,
   reason = "compiled into several test binaries; each uses a different part"
 )]
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
+pub mod params;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use burn::module::Module;
-use burn::store::{ModuleSnapshot, bridge};
 use burn::tensor::{Bool, DType, Device, Int, Tensor, TensorData};
 use the_compute::counter::draw;
 use the_compute::{Compute, Settings};
-use the_kernels::oracle::{Counter, attention, attentive_pool, conv1d, fit_zscore, gelu, layer_norm, linear, rotary};
+use the_kernels::oracle::{Counter, attention, conv1d, fit_zscore, gelu, linear, rotary};
 use the_nn::batch::{FitOp, FitScale, FitTables, Tile};
 use the_nn::config::{EncoderConfig, HeadConfig, StackConfig};
 use the_nn::dropout::{DropCx, Group, MaskSource, Mode};
 use the_nn::encoder::{Encoder, POSITIONS_PER_SECOND};
 use the_nn::harmonics::MontageBasis;
 use the_nn::init::{Scheme, fill};
-use the_nn::precision::LN_EPSILON;
+
+pub use params::{Params, add, get, head, params, transpose};
 
 /// The default policy's window lengths in samples: median, 99th percentile and longest.
 pub const ZUCO_WINDOWS: [usize; 3] = [121, 318, 770];
@@ -94,23 +100,6 @@ pub fn positions(n: usize) -> Vec<[f64; 3]> {
 /// The montage basis of `n` channels at degree `degree`.
 pub fn montage(n: usize, degree: u32) -> MontageBasis {
   MontageBasis::from_positions(&names(n), &positions(n), degree).expect("a valid montage")
-}
-
-/// The float parameters of `module` by path, as f64.
-pub fn params<M: Module>(module: &M) -> HashMap<String, Vec<f64>> {
-  module
-    .collect(None, None, false)
-    .into_iter()
-    .map(|tensor| {
-      let name = tensor.name.clone();
-      let values: Vec<f32> = bridge::into_data(tensor)
-        .expect("readable")
-        .try_to_vec()
-        .expect("f32 data");
-
-      (name, values.into_iter().map(f64::from).collect())
-    })
-    .collect()
 }
 
 /// Reads a tensor back as f64, whatever its float dtype.
@@ -376,24 +365,17 @@ impl Oracle {
 
   /// The parameter at `path`.
   pub fn get(&self, path: &str) -> &[f64] {
-    self.params.get(path).unwrap_or_else(|| panic!("no parameter {path}"))
+    get(&self.params, path)
   }
 
   /// The `Linear` at `prefix` applied to `rows` rows of `x`.
   pub fn linear(&mut self, prefix: &str, x: &[f64], rows: usize) -> Vec<f64> {
-    let weight = self.get(&format!("{prefix}.weight")).to_vec();
-    let bias = self.get(&format!("{prefix}.bias")).to_vec();
-    let inputs = x.len() / rows;
-
-    linear(x, rows, &transpose(&weight, inputs), Some(&bias), &mut self.count)
+    params::linear(&self.params, &mut self.count, prefix, x, rows)
   }
 
   /// The `LayerNorm` at `prefix` applied to rows of `width`.
   pub fn norm(&mut self, prefix: &str, x: &[f64], width: usize) -> Vec<f64> {
-    let gamma = self.get(&format!("{prefix}.gamma")).to_vec();
-    let beta = self.get(&format!("{prefix}.beta")).to_vec();
-
-    layer_norm(x, width, &gamma, &beta, LN_EPSILON, &mut self.count)
+    params::norm(&self.params, &mut self.count, prefix, x, width)
   }
 
   /// The rotary block at `prefix` of `heads` heads on one sequence `[n, d]`.
@@ -435,11 +417,7 @@ impl Oracle {
 
   /// The attentive pool at `prefix` over `valid` rows of `x`.
   pub fn pool(&mut self, prefix: &str, x: &[f64], valid: &[bool]) -> Vec<f64> {
-    let width = x.len() / valid.len();
-    let score = self.get(&format!("{prefix}.score.weight")).to_vec();
-    let bias = self.get(&format!("{prefix}.score.bias"))[0];
-
-    attentive_pool(x, [valid.len(), width], &score, bias, valid, &mut self.count)
+    params::pool(&self.params, &mut self.count, prefix, x, valid)
   }
 
   /// `A [C, K]`: the filters of the f32 basis `basis` `[C, H]`, `(Y diag(exp g)) P`.
@@ -528,25 +506,9 @@ impl Oracle {
     let shape = [config.words.heads as usize, config.words.layers as usize];
     let words = self.stack("words", x, shape, &positions, valid);
     let pooled = self.pool("sentence_pool", &words, valid);
-    let hidden = self.linear("head.fc1", &pooled, 1);
-    let hidden = gelu(&hidden, &mut self.count);
 
-    self.linear("head.fc2", &hidden, 1)
+    head(&self.params, &mut self.count, "head", &pooled, 1)
   }
-}
-
-/// `[in, out]` row-major to `[out, in]`, or back.
-pub fn transpose(weight: &[f64], inputs: usize) -> Vec<f64> {
-  let outputs = weight.len() / inputs;
-
-  (0..outputs * inputs)
-    .map(|at| weight[(at % inputs) * outputs + at / inputs])
-    .collect()
-}
-
-/// `a + b`, element by element.
-pub fn add(a: &[f64], b: &[f64]) -> Vec<f64> {
-  a.iter().zip(b).map(|(x, y)| x + y).collect()
 }
 
 /// The f32 basis of `montage`, widened: what the device's constant holds.

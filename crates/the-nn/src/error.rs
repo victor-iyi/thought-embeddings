@@ -35,9 +35,9 @@ pub enum NnError {
   #[error(transparent)]
   Encoder(#[from] crate::encoder::EncoderError),
 
-  /// An error of the `legacy` module.
+  /// An error of the `windowed` module.
   #[error(transparent)]
-  Legacy(#[from] crate::legacy::LegacyError),
+  Windowed(#[from] crate::windowed::WindowedError),
 
   /// An error of the `model` module.
   #[error(transparent)]

@@ -1,6 +1,11 @@
 //! A dropout mask is a function of (seed, update, site, row, element): equal on a second call, different across
 //! updates, the same in any tile and any chunk; host and device masks are bit-equal.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use burn::tensor::{Device, Tensor, TensorData};
 use the_compute::counter::{draw, lowbias32, stream};
 use the_nn::dropout::{

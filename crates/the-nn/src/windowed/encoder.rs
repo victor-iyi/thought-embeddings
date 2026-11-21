@@ -1,15 +1,15 @@
-//! The arm as one module: its parts under the Python model's own names, built from a [`LegacyConfig`].
+//! The windowed model as one module, built from a [`WindowedConfig`]: its parts' field names are its parameter paths.
 
 use burn::module::{Module, Param};
 use burn::tensor::{Device, FloatDType, Int, Tensor};
 
 use super::{
-  ConformerLayer, LegacyBatch, LegacyError, LegacyParams, RawConformer, SpatialMixer, WordLayer, WordStack,
+  ConformerLayer, RawConformer, SpatialMixer, WindowedBatch, WindowedError, WindowedParams, WordLayer, WordStack,
   largest_divisor,
 };
 use crate::batch::FitOp;
 use crate::blocks::{AttentivePool, key_mask};
-use crate::config::{HeadConfig, LegacyConfig};
+use crate::config::{HeadConfig, WindowedConfig};
 use crate::dropout::Mode;
 use crate::encoder::Head;
 use crate::error::NnError;
@@ -17,13 +17,14 @@ use crate::harmonics::MontageBasis;
 use crate::init::{self, Scheme};
 use crate::precision::{float_dtype, reduce_dtype};
 
-/// The path of the constant harmonics inside the arm.
-pub(super) const HARMONICS: &str = "frontend.spatial_mixer.pos.harmonics";
+/// The path of the constant harmonics inside the model.
+const HARMONICS: &str = "frontend.spatial_mixer.pos.harmonics";
 
-/// The Python-equivalent arm: `frontend` (the spatial mixer inside the raw conformer), `context_encoder` (the word
-/// stack), `pool` and `projection`, each named as the Python model names it.
+/// The windowed model: `frontend` (the spatial mixer inside the raw conformer: windows to word vectors),
+/// `context_encoder` (the rotary word stack over the slots), `pool` (the attentive pool) and `projection` (the head
+/// into the text width).
 #[derive(Module, Debug)]
-pub struct LegacyEncoder {
+pub struct WindowedEncoder {
   /// The spatial mixer and the raw conformer: windows to word vectors.
   pub frontend: RawConformer,
   /// The rotary word stack.
@@ -34,24 +35,29 @@ pub struct LegacyEncoder {
   pub projection: Head,
 }
 
-impl LegacyEncoder {
-  /// The arm `config` describes over `montage`, into a text width of `text_dim`, on `device`: every parameter zero
+impl WindowedEncoder {
+  /// The model `config` describes over `montage`, into a text width of `text_dim`, on `device`: every parameter zero
   /// (norm scales one) until [`init::fill`], the harmonics those of `montage` at the config's degree.
   ///
   /// Dropout sites are numbered in order: the mixer's from 0, then the conformer's, the word stack's and the head's.
   ///
   /// # Errors
   ///
-  /// The errors of [`LegacyConfig::validate`]; [`LegacyError::Channels`] for a montage of another channel count;
+  /// The errors of [`WindowedConfig::validate`]; [`WindowedError::Channels`] for a montage of another channel count;
   /// the errors of [`MontageBasis::from_positions`] when the montage's basis has to be made at the config's degree;
   /// and the errors of the parts' constructors.
-  pub fn new(config: &LegacyConfig, montage: &MontageBasis, text_dim: usize, device: &Device) -> Result<Self, NnError> {
+  pub fn new(
+    config: &WindowedConfig,
+    montage: &MontageBasis,
+    text_dim: usize,
+    device: &Device,
+  ) -> Result<Self, NnError> {
     config.validate()?;
 
     let channels = config.channels as usize;
     if montage.len() != channels {
       return Err(
-        LegacyError::Channels {
+        WindowedError::Channels {
           what: "the montage",
           expected: channels,
           found: montage.len(),
@@ -107,21 +113,21 @@ impl LegacyEncoder {
   ///
   /// The errors of [`new`](Self::new) and [`init::fill`].
   pub fn build(
-    config: &LegacyConfig,
+    config: &WindowedConfig,
     montage: &MontageBasis,
     text_dim: usize,
     seed: u64,
     device: &Device,
   ) -> Result<Self, NnError> {
-    let arm = Self::new(config, montage, text_dim, device)?;
-    let basis = arm.frontend.spatial_mixer.pos.harmonics.val();
-    let mut arm = init::fill(arm, seed, &scheme)?;
-    arm.frontend.spatial_mixer.pos.harmonics = constant(basis);
+    let model = Self::new(config, montage, text_dim, device)?;
+    let basis = model.frontend.spatial_mixer.pos.harmonics.val();
+    let mut model = init::fill(model, seed, &scheme)?;
+    model.frontend.spatial_mixer.pos.harmonics = constant(basis);
 
-    Ok(arm)
+    Ok(model)
   }
 
-  /// The channels the arm is tied to.
+  /// The channels the model is tied to.
   #[must_use]
   pub fn channels(&self) -> usize {
     self.frontend.spatial_mixer.pos.channels()
@@ -139,29 +145,20 @@ impl LegacyEncoder {
     self.frontend.spatial_mixer.pos.harmonics.val()
   }
 
-  /// Whether the harmonics came from a placeholder geometry (the Python system's coordinate-free fallback) rather
-  /// than a real montage: what the imported checkpoint said, or `None` for an arm no checkpoint was imported into.
-  ///
-  /// A weight file does not carry it: whoever imports a checkpoint records it beside the run.
-  #[must_use]
-  pub fn placeholder_montage(&self) -> Option<bool> {
-    self.frontend.spatial_mixer.pos.placeholder
-  }
-
-  /// The learned parameters: every float the arm holds but the constant harmonics, as the Python model counts them.
+  /// The learned parameters: every float the model holds but the constant harmonics.
   #[must_use]
   pub fn learned_params(&self) -> usize {
     self.num_params() - self.frontend.spatial_mixer.pos.constant_values()
   }
 
   /// The learned parameters part by part, counted on the built modules, to hold against
-  /// [`LegacyWithText::params_by_part`](super::LegacyWithText::params_by_part).
+  /// [`WindowedWithText::params_by_part`](super::WindowedWithText::params_by_part).
   #[must_use]
-  pub fn learned_params_by_part(&self) -> LegacyParams {
+  pub fn learned_params_by_part(&self) -> WindowedParams {
     let mixer = &self.frontend.spatial_mixer;
     let count = |params: usize| params as u64;
 
-    LegacyParams {
+    WindowedParams {
       mixer: count(mixer.num_params() - mixer.pos.constant_values()),
       conformer: count(self.frontend.num_params() - mixer.num_params()),
       words: count(self.context_encoder.num_params()),
@@ -170,20 +167,20 @@ impl LegacyEncoder {
     }
   }
 
-  /// Checks that `batch` is in the arm's fixed layout: `[B * L, T, C]` windows of its window and channels, and slot
+  /// Checks that `batch` is in the model's windowed layout: `[B * L, T, C]` windows of its window and channels, and slot
   /// masks of `[B, L]`.
   ///
   /// # Errors
   ///
-  /// [`LegacyError::Channels`] for windows of another channel count, [`LegacyError::Batch`] for any other shape.
-  pub fn check(&self, batch: &LegacyBatch) -> Result<(), NnError> {
+  /// [`WindowedError::Channels`] for windows of another channel count, [`WindowedError::Batch`] for any other shape.
+  pub fn check(&self, batch: &WindowedBatch) -> Result<(), NnError> {
     let (rows, words) = (batch.rows, batch.words);
     let windows = rows * words;
     let [_, _, channels] = batch.samples.dims();
 
     if channels != self.channels() {
       return Err(
-        LegacyError::Channels {
+        WindowedError::Channels {
           what: "the batch",
           expected: self.channels(),
           found: channels,
@@ -208,7 +205,7 @@ impl LegacyEncoder {
 
     for (field, expected, found) in shapes {
       if expected != found {
-        return Err(LegacyError::Batch { field, expected, found }.into());
+        return Err(WindowedError::Batch { field, expected, found }.into());
       }
     }
 
@@ -219,9 +216,9 @@ impl LegacyEncoder {
   ///
   /// # Panics
   ///
-  /// When `batch` is not in the arm's layout, which [`check`](Self::check) refuses with an error first.
+  /// When `batch` is not in the model's layout, which [`check`](Self::check) refuses with an error first.
   #[must_use]
-  pub fn encode(&self, batch: &LegacyBatch, fit: &FitOp, mode: Mode) -> Tensor<2> {
+  pub fn encode(&self, batch: &WindowedBatch, fit: &FitOp, mode: Mode) -> Tensor<2> {
     let windows = fit.forward(&batch.tile()).swap_dims(1, 2);
     let words = self.frontend.forward(windows, &batch.windows_cx(mode));
     let [_, width] = words.dims();
@@ -235,8 +232,8 @@ impl LegacyEncoder {
   }
 }
 
-/// The initial scheme of the arm: each degree's log-gain starts at zero, as in the Python model, and the harmonics
-/// are drawn as zeros only to be replaced; everything else by [`init::by_role`].
+/// The initial scheme of the model: each degree's log-gain starts at zero (every gain one), and the harmonics are
+/// drawn as zeros only to be replaced; everything else by [`init::by_role`].
 fn scheme(path: &str) -> Scheme {
   match path.rsplit('.').next() {
     Some("log_scale" | "harmonics") => Scheme::Zeros,

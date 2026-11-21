@@ -58,7 +58,7 @@ def parse_arguments() -> argparse.Namespace:
         '--fixtures',
         type=Path,
         nargs='+',
-        default=[root / 'crates/the-formats/tests/fixtures', root / 'crates/the-nn/tests/fixtures'],
+        default=[root / 'crates/the-formats/tests/fixtures'],
         help='folders searched, recursively, for .pt, .safetensors and .onnx files',
     )
     parser.add_argument('--onnx-dump', type=Path, help='the folder THE_ONNX_DUMP named for the `onnx-run` test')

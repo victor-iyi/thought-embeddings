@@ -4,7 +4,7 @@
 //!
 //! - The thought encoder: a per-sample NaN mask, a spherical-harmonic electrode basis, a stride-4 temporal stem, a
 //!   masked rotary temporal transformer, and a word transformer over packed indices.
-//! - The Python-equivalent arm.
+//! - The windowed model: one fixed window per word slot.
 //! - A native Qwen2.5-0.5B.
 //! - The Telepath bridge.
 //!
@@ -34,11 +34,11 @@ pub mod encoder;
 pub mod error;
 pub mod harmonics;
 pub mod init;
-pub mod legacy;
 pub mod model;
 pub mod onnx;
 pub mod precision;
 pub mod weights;
+pub mod windowed;
 
 /// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
 pub const STATUS: CrateStatus = CrateStatus {

@@ -90,7 +90,7 @@ pub struct ConformerStack {
 #[derive(Module, Debug)]
 pub struct RawConformer {
   /// The electrodes' code and the attention across them.
-  pub(crate) spatial_mixer: SpatialMixer,
+  pub spatial_mixer: SpatialMixer,
   /// The temporal convolution, `weight [F, C, k]`.
   pub(crate) temporal: Conv1d,
   /// The pointwise convolution, `weight [F, F, 1]`.
@@ -112,10 +112,7 @@ impl RawConformer {
   /// # Errors
   ///
   /// The errors of [`ConformerLayer::new`].
-  #[expect(
-    clippy::too_many_arguments,
-    reason = "the sizes of the Python module, each named by its config"
-  )]
+  #[expect(clippy::too_many_arguments, reason = "each size is a field of the config")]
   pub fn new(
     spatial_mixer: SpatialMixer,
     filters: usize,

@@ -138,14 +138,14 @@ impl Emit for Encoder {
   }
 }
 
-/// The thought encoder under its variant's name, as the model's weight files name its tensors; the
-/// Python-equivalent arm is refused with [`OnnxError::Unsupported`].
+/// The thought encoder under its variant's name, as the model's weight files name its tensors. The ONNX graph is
+/// written for the thought encoder only: a windowed model is refused with [`OnnxError::Unsupported`].
 impl Emit for Model {
   fn emit(&self, graph: &mut Graph<'_>, inputs: &[Value]) -> Vec<Value> {
     match self {
       Self::Encoder(encoder) => graph.scoped("Encoder", |graph| encoder.emit(graph, inputs)),
-      Self::Legacy(_) => {
-        graph.fail(OnnxError::Unsupported { kind: "legacy" });
+      Self::Windowed(_) => {
+        graph.fail(OnnxError::Unsupported { kind: "windowed" });
         Vec::new()
       }
     }

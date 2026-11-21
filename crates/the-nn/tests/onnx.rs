@@ -1,6 +1,11 @@
 //! The ONNX export: the graph passes `check` with the documented inputs, output and operators and carries the model's
-//! weights and its card; two exports are byte-identical; the legacy arm is refused; and under `onnx-run`, `tract`
+//! weights and its card; two exports are byte-identical; the windowed model is refused; and under `onnx-run`, `tract`
 //! computes what the Flex forward does on tiles of two shapes through one plan.
+
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
 
 mod common;
 
@@ -10,7 +15,7 @@ use std::path::Path;
 use burn::module::Module;
 use the_formats::onnx::{self, Dim, OPERATORS};
 use the_nn::batch::{FitScale, FitTables};
-use the_nn::config::{EncoderConfig, LegacyConfig, ModelConfig};
+use the_nn::config::{EncoderConfig, ModelConfig, WindowedConfig};
 use the_nn::error::NnError;
 use the_nn::harmonics::MontageBasis;
 use the_nn::model::Model;
@@ -224,30 +229,30 @@ fn two_exports_of_one_model_are_byte_identical() {
 }
 
 #[test]
-fn an_export_of_the_legacy_arm_is_refused_before_anything_is_written() {
+fn an_export_of_the_windowed_model_is_refused_before_anything_is_written() {
   let dir = tempfile::tempdir().expect("a temporary folder");
-  let config = LegacyConfig::default();
+  let config = WindowedConfig::default();
   let model = Model::build(
-    &ModelConfig::Legacy(config.clone()),
+    &ModelConfig::Windowed(config.clone()),
     &montage(config.channels as usize, config.degree),
     RATE_HZ,
     TEXT_DIM,
     5,
     compute(),
   )
-  .expect("the arm builds");
+  .expect("the model builds");
 
   let result = export(
     &model,
     &tables(config.channels as usize, 1),
-    &dir.path().join("arm.onnx"),
+    &dir.path().join("windowed.onnx"),
     &OnnxOptions::default(),
   );
 
   let Err(NnError::Onnx(OnnxError::Unsupported { kind })) = result else {
-    panic!("the arm is refused, not {result:?}");
+    panic!("the windowed model is refused, not {result:?}");
   };
-  assert_eq!(kind, "legacy");
+  assert_eq!(kind, "windowed");
   assert_eq!(
     std::fs::read_dir(dir.path()).expect("the folder lists").count(),
     0,

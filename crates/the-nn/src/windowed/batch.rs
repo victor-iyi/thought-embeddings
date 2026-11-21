@@ -1,17 +1,18 @@
-//! The device tensors the Python-equivalent arm reads: one fixed window per word slot, and the slot masks.
+//! The device tensors the windowed model reads: one fixed window per word slot, and the slot masks.
 
 use burn::tensor::{Bool, Int, Tensor};
 
 use crate::batch::Tile;
 use crate::dropout::{DropCx, Group, MaskSource, Mode};
 
-/// One step in the arm's fixed layout: every word slot of every reading holds one window of the same `T` samples.
+/// One step in the windowed layout: every word slot of every reading holds one window of the same `T` samples.
 ///
-/// Slot `j` of reading `b` is row `b * L + j` of the windows. A window is zero where it has no sample: past a
-/// fixation's end, for a word that was not fixated, and in every slot past the sentence's end. Nothing in the arm
-/// masks the time axis; `valid` only keeps those zeros zero through the fit.
+/// Slot `j` of reading `b` is row `b * L + j` of the windows. A window is zero where it has no sample: past its
+/// epoch's end, for a word that was not fixated, and in every slot past the sentence's end. Nothing in it masks time:
+/// a window shorter than `T` is padded with zeros, so each epoch's length is an input. `valid` only keeps those zeros
+/// zero through the fit.
 #[derive(Clone, Debug)]
-pub struct LegacyBatch {
+pub struct WindowedBatch {
   /// `[B * L, T, C]` f32 samples, the fit not applied, zero where there is no sample.
   pub samples: Tensor<3>,
   /// `[B * L, T]`: which samples are recorded ones; false in every zero of `samples`.
@@ -38,7 +39,7 @@ pub struct LegacyBatch {
   pub masks: MaskSource,
 }
 
-impl LegacyBatch {
+impl WindowedBatch {
   /// The windows as the one tile the fit reads: its samples, validity and classes.
   #[must_use]
   pub fn tile(&self) -> Tile {
@@ -47,7 +48,7 @@ impl LegacyBatch {
       valid: self.valid.clone(),
       class: self.class.clone(),
       keys: self.window_keys.clone(),
-      // The fixed layout has no tokens; the fit reads none.
+      // The windowed layout has no tokens; the fit reads none.
       tokens: 0,
       windows: self.rows * self.words,
     }
@@ -79,8 +80,8 @@ impl LegacyBatch {
     }
   }
 
-  /// `[B, L]`: the slots the word stack attends to and the pool weighs, as the Python model chose them: the fixated
-  /// words of the sentence, or every word of a sentence with none fixated.
+  /// `[B, L]`: the slots the word stack attends to and the pool weighs: the fixated words of the sentence, or every
+  /// word of a sentence with none fixated.
   #[must_use]
   pub fn word_mask(&self) -> Tensor<2, Bool> {
     let seen = self.slots.clone().bool_and(self.fixated.clone());

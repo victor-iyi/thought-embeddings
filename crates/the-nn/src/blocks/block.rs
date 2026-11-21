@@ -7,6 +7,7 @@ use burn::tensor::{Device, Tensor};
 
 use super::{BlocksError, Rotation, merge_heads, scores, split_heads, valid_keys};
 use crate::dropout::{DropCx, HashDropout};
+use crate::encoder::Constants;
 use crate::error::NnError;
 use crate::precision::{float_dtype, lin, linear_layer, ln, norm_layer, reduce_dtype};
 
@@ -102,25 +103,56 @@ impl RotaryBlock {
   /// The block with the rotation computed already, as a stack shares it between its blocks.
   #[must_use]
   pub fn forward_rotated(&self, x: Tensor<3>, rotation: &Rotation, mask: &Tensor<4>, cx: &DropCx<'_>) -> Tensor<3> {
-    let x = self.attention_half(x, rotation, mask, cx);
+    self.forward_rotated_held(x, rotation, mask, cx, &Constants::unheld())
+  }
 
-    self.feed_forward_half(x, cx)
+  /// [`forward_rotated`](Self::forward_rotated) with the dropout element steps held by `constants`.
+  pub(crate) fn forward_rotated_held(
+    &self,
+    x: Tensor<3>,
+    rotation: &Rotation,
+    mask: &Tensor<4>,
+    cx: &DropCx<'_>,
+    constants: &Constants,
+  ) -> Tensor<3> {
+    let x = self.attention_half_held(x, rotation, mask, cx, constants);
+
+    self.feed_forward_half_held(x, cx, constants)
   }
 
   /// The attention half of the block, `x + drop_a(o(attention(ln1 x)))`, with the rotation computed already.
   #[must_use]
   pub fn attention_half(&self, x: Tensor<3>, rotation: &Rotation, mask: &Tensor<4>, cx: &DropCx<'_>) -> Tensor<3> {
+    self.attention_half_held(x, rotation, mask, cx, &Constants::unheld())
+  }
+
+  /// [`attention_half`](Self::attention_half) with the dropout element steps held by `constants`.
+  pub(crate) fn attention_half_held(
+    &self,
+    x: Tensor<3>,
+    rotation: &Rotation,
+    mask: &Tensor<4>,
+    cx: &DropCx<'_>,
+    constants: &Constants,
+  ) -> Tensor<3> {
     let attended = self.attention(ln(&self.norm1, x.clone()), rotation, mask);
 
-    x + self.attention_drop.forward(lin(&self.o, attended), cx)
+    x + self.attention_drop.forward_held(lin(&self.o, attended), cx, constants)
   }
 
   /// The feed-forward half of the block, `x + drop_f(fc2(gelu(fc1(ln2 x))))`.
   #[must_use]
   pub fn feed_forward_half(&self, x: Tensor<3>, cx: &DropCx<'_>) -> Tensor<3> {
+    self.feed_forward_half_held(x, cx, &Constants::unheld())
+  }
+
+  /// [`feed_forward_half`](Self::feed_forward_half) with the dropout element steps held by `constants`.
+  pub(crate) fn feed_forward_half_held(&self, x: Tensor<3>, cx: &DropCx<'_>, constants: &Constants) -> Tensor<3> {
     let hidden = gelu(lin(&self.fc1, ln(&self.norm2, x.clone())));
 
-    x + self.feed_forward_drop.forward(lin(&self.fc2, hidden), cx)
+    x + self
+      .feed_forward_drop
+      .forward_held(lin(&self.fc2, hidden), cx, constants)
   }
 
   /// Multi-head attention of the normed input `h` `[W, n, d]`, before the output map.

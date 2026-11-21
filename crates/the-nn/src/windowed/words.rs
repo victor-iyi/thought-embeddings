@@ -12,7 +12,7 @@ use crate::dropout::{DropCx, HashDropout};
 use crate::error::NnError;
 use crate::precision::{float_dtype, lin, linear_layer, ln, norm_layer};
 
-/// `fc2(dropout(gelu(fc1(x))))`: the Python model's `mlp` sequence, its maps renamed from `0` and `3`.
+/// `fc2(dropout(gelu(fc1(x))))`: the feed-forward maps of a word layer.
 #[derive(Module, Debug)]
 pub struct Mlp {
   /// The map out to four times the width.
@@ -30,8 +30,7 @@ pub struct Mlp {
 /// x = x + drop_m(mlp(norm2 x))
 /// ```
 ///
-/// The Python layer applies one dropout module at both places, which draws a new mask each time; here each place has
-/// its own site, so the two masks differ as they do there.
+/// Each of the two dropout places has its own site, so the two masks differ.
 #[derive(Module, Debug)]
 pub struct WordLayer {
   /// The norm before the attention.
@@ -125,8 +124,8 @@ impl WordStack {
     })
   }
 
-  // The same loop as `RotaryStack::forward`, kept apart: its layers are another type, with the checkpoint's own
-  // names and the attention-weight dropout, and a trait shared for one fold would cost more than these lines.
+  // The same loop as `RotaryStack::forward`, kept apart: its layers are another type, with their own parameter names
+  // and the attention-weight dropout, and a trait shared for one fold would cost more than these lines.
   /// `[B, L, H]`: the stack over `x` `[B, L, H]` at `positions` `[B, L]`, masked by the key mask `[B, 1, 1, L]`.
   #[must_use]
   pub fn forward(&self, x: Tensor<3>, positions: &Tensor<2>, mask: &Tensor<4>, cx: &DropCx<'_>) -> Tensor<3> {

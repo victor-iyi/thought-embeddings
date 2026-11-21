@@ -7,6 +7,7 @@ use burn::tensor::{Device, Tensor};
 use super::{RotaryBlock, Rotation};
 use crate::config::StackConfig;
 use crate::dropout::DropCx;
+use crate::encoder::Constants;
 use crate::error::NnError;
 use crate::precision::{float_dtype, ln, norm_layer};
 
@@ -66,14 +67,27 @@ impl RotaryStack {
   /// The stack applied to `x` `[W, n, d]` at `positions` `[W, n]`, with the additive key mask `[W, 1, 1, n]`.
   #[must_use]
   pub fn forward(&self, x: Tensor<3>, positions: &Tensor<2>, mask: &Tensor<4>, cx: &DropCx<'_>) -> Tensor<3> {
+    self.forward_held(x, positions, mask, cx, &Constants::unheld())
+  }
+
+  /// [`forward`](Self::forward) with the rotary frequencies and the dropout element steps held by `constants`.
+  pub(crate) fn forward_held(
+    &self,
+    x: Tensor<3>,
+    positions: &Tensor<2>,
+    mask: &Tensor<4>,
+    cx: &DropCx<'_>,
+    constants: &Constants,
+  ) -> Tensor<3> {
     let Some(first) = self.blocks.first() else {
       return ln(&self.norm, x);
     };
-    let rotation = Rotation::new(positions, first.head_width(), float_dtype(&x));
-    let x = self
-      .blocks
-      .iter()
-      .fold(x, |x, block| block.forward_rotated(x, &rotation, mask, cx));
+    let head = first.head_width();
+    let frequencies = constants.frequencies(head, positions.dtype(), &positions.device());
+    let rotation = Rotation::from_frequencies(positions, &frequencies, head, float_dtype(&x));
+    let x = self.blocks.iter().fold(x, |x, block| {
+      block.forward_rotated_held(x, &rotation, mask, cx, constants)
+    });
 
     ln(&self.norm, x)
   }

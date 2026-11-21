@@ -1,6 +1,11 @@
 //! Parameter counts and multiply-adds against their closed forms: the built modules' parameters for a grid of
 //! configs, 3,855,145 at the defaults, the oracle's counters exactly, and the worked rows of a median, a 99th
-//! percentile and a longest window and reading; and the Python-equivalent arm's 4,351,680 and its worked rows.
+//! percentile and a longest window and reading; and the windowed model's 4,351,680 and its worked rows.
+
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
 
 mod common;
 
@@ -8,20 +13,20 @@ use burn::module::Module;
 use burn::store::ModuleSnapshot;
 use burn::tensor::Device;
 use the_kernels::oracle::Counter;
-use the_nn::config::{EncoderConfig, HeadConfig, LegacyConfig, ModelConfig, StackConfig};
+use the_nn::config::{EncoderConfig, HeadConfig, ModelConfig, StackConfig, WindowedConfig};
 use the_nn::cost::{ClosedForm, Cost, CostShape};
 use the_nn::encoder::Encoder;
 use the_nn::init;
-use the_nn::legacy::{LegacyEncoder, LegacyParams};
 use the_nn::model::Model;
+use the_nn::windowed::{WindowedEncoder, WindowedParams};
 
 use common::{Oracle, RATE_HZ, SEED, TEXT_DIM, basis, compute, encoder, montage, real, uniform};
 
 /// The default encoder's parameters at a text width of 768.
 const DEFAULT_PARAMS: u64 = 3_855_145;
 
-/// The Python model's raw-conformer flagship at a text width of 768, part by part, as its modules define them.
-const LEGACY_PARAMS: LegacyParams = LegacyParams {
+/// The windowed model at its defaults and a text width of 768, part by part.
+const WINDOWED_PARAMS: WindowedParams = WindowedParams {
   mixer: 509_607,
   conformer: 156_696,
   words: 3_159_552,
@@ -352,24 +357,25 @@ fn the_worked_rows_hold_in_closed_form() {
 }
 
 #[test]
-fn the_legacy_arm_has_4_351_680_parameters_built_and_in_closed_form() {
-  let config = LegacyConfig::default();
+fn the_windowed_model_has_4_351_680_parameters_built_and_in_closed_form() {
+  let config = WindowedConfig::default();
   let closed = config.with_text(768);
-  let arm = LegacyEncoder::new(&config, &montage(105, config.degree), 768, &Device::flex()).expect("the arm builds");
+  let model =
+    WindowedEncoder::new(&config, &montage(105, config.degree), 768, &Device::flex()).expect("the model builds");
 
-  assert_eq!(closed.params_by_part(), LEGACY_PARAMS);
+  assert_eq!(closed.params_by_part(), WINDOWED_PARAMS);
   assert_eq!(closed.params(), 4_351_680);
-  assert_eq!(LEGACY_PARAMS.total(), 4_351_680);
-  assert_eq!(arm.learned_params_by_part(), LEGACY_PARAMS);
-  assert_eq!(arm.learned_params() as u64, 4_351_680);
+  assert_eq!(WINDOWED_PARAMS.total(), 4_351_680);
+  assert_eq!(model.learned_params_by_part(), WINDOWED_PARAMS);
+  assert_eq!(model.learned_params() as u64, 4_351_680);
 
   // The harmonics ride along with the weights but are not learned: 105 channels by 49 columns.
-  assert_eq!(arm.num_params() as u64, 4_351_680 + 105 * 49);
+  assert_eq!(model.num_params() as u64, 4_351_680 + 105 * 49);
 }
 
 #[test]
-fn the_legacy_arms_worked_rows_hold_in_closed_form() {
-  let config = LegacyConfig::default();
+fn the_windowed_models_worked_rows_hold_in_closed_form() {
+  let config = WindowedConfig::default();
   let closed = config.with_text(768);
   let cost = |window_samples: &[u32], words_per_reading: &[u32]| {
     closed.forward(&CostShape {
@@ -385,7 +391,7 @@ fn the_legacy_arms_worked_rows_hold_in_closed_form() {
 
   // One window, layer by layer: the mixer's maps 4 C T^2 and its scores and their use 2 C^2 T; the temporal
   // convolution T F C k; the pointwise one T F^2; two post-norm layers of 4 T F^2 + 2 T F (4 F) + 2 T^2 F each;
-  // the map F d_w. Its length on record does not matter: the arm reads every window at 350 samples.
+  // the map F d_w. Its length on record does not matter: the model reads every window at 350 samples.
   let window = 59_167_500 + 36_750_000 + 560_000 + 2 * 16_520_000 + 10_240;
   assert_eq!(window, 129_527_740);
   assert_eq!(closed.window(105).macs, window);

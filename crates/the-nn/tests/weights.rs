@@ -1,6 +1,11 @@
 //! Weight files: `.bpk` keeps ids, safetensors in both namings, `PyTorch` state dicts load with nothing missing, and
 //! the optimiser follows the weights.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 mod common;
 
 use std::collections::BTreeMap;

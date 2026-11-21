@@ -6,6 +6,7 @@ use burn::nn::Linear;
 use burn::tensor::activation::gelu;
 use burn::tensor::{Device, Tensor};
 
+use super::Constants;
 use crate::blocks::AttentivePool;
 use crate::dropout::{DropCx, HashDropout};
 use crate::error::NnError;
@@ -75,6 +76,14 @@ impl Head {
   /// `[B, d_e]`: the sentence vectors `x` `[B, d_w]`, mapped; the rows of `x` are the rows of `cx`.
   #[must_use]
   pub fn forward(&self, x: Tensor<2>, cx: &DropCx<'_>) -> Tensor<2> {
-    lin(&self.fc2, self.drop.forward(gelu(lin(&self.fc1, x)), cx))
+    self.forward_held(x, cx, &Constants::unheld())
+  }
+
+  /// [`forward`](Self::forward) with its dropout's element steps held by `constants`.
+  pub(crate) fn forward_held(&self, x: Tensor<2>, cx: &DropCx<'_>, constants: &Constants) -> Tensor<2> {
+    lin(
+      &self.fc2,
+      self.drop.forward_held(gelu(lin(&self.fc1, x)), cx, constants),
+    )
   }
 }

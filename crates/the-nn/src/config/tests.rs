@@ -34,9 +34,9 @@ fn every_field_left_out_takes_its_default() {
 
   assert_eq!(config, ModelConfig::default());
 
-  let legacy = read(r#"{ "kind": "legacy" }"#).expect("a bare legacy kind reads");
-  assert_eq!(legacy, ModelConfig::Legacy(LegacyConfig::default()));
-  assert!(legacy.validate().is_ok());
+  let windowed = read(r#"{ "kind": "windowed" }"#).expect("a bare windowed kind reads");
+  assert_eq!(windowed, ModelConfig::Windowed(WindowedConfig::default()));
+  assert!(windowed.validate().is_ok());
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn an_unknown_field_is_refused_at_every_level() {
     r#"{ "kind": "encoder", "depth": 3 }"#,
     r#"{ "kind": "encoder", "temporal": { "width": 64, "heads": 8, "layers": 2, "dilation": 2 } }"#,
     r#"{ "kind": "encoder", "head": { "kind": "plain", "hidden": 512, "depth": 2 } }"#,
-    r#"{ "kind": "legacy", "filters": 40, "width": 3 }"#,
+    r#"{ "kind": "windowed", "filters": 40, "width": 3 }"#,
     r#"{ "kind": "transformer" }"#,
   ] {
     assert!(read(json).is_err(), "{json} must be refused");
@@ -77,7 +77,7 @@ fn impossible_sizes_are_refused_with_the_field_named() {
       r#"{ "kind": "encoder", "words": { "width": 256, "heads": 8, "layers": 0 } }"#,
       "words.layers",
     ),
-    (r#"{ "kind": "legacy", "kernel": 400 }"#, "kernel"),
+    (r#"{ "kind": "windowed", "kernel": 400 }"#, "kernel"),
   ];
 
   for (json, field) in cases {
@@ -138,7 +138,7 @@ fn the_default_encoder_has_the_closed_form_parameter_count_of_every_stage() {
 fn every_kind_is_listed_and_spelled_as_a_recipe_writes_it() {
   let configs = [
     ModelConfig::Encoder(EncoderConfig::default()),
-    ModelConfig::Legacy(LegacyConfig::default()),
+    ModelConfig::Windowed(WindowedConfig::default()),
   ];
 
   for (config, listed) in configs.iter().zip(ModelConfig::KINDS) {

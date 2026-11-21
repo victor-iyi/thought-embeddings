@@ -1,6 +1,11 @@
 //! Each block against the oracle: the rotary block, the stack and the attentive pool, in f32 and in f64 on Flex,
 //! with a window whose keys are all masked among them.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::collections::HashMap;
 
 use burn::tensor::{Bool, DType, Device, Int, Tensor, TensorData};

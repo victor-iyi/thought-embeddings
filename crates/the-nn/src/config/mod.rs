@@ -28,20 +28,20 @@ pub enum ConfigError {
 pub enum ModelConfig {
   /// The thought encoder.
   Encoder(EncoderConfig),
-  /// The Python-equivalent arm.
-  Legacy(LegacyConfig),
+  /// The windowed model: one fixed window per word slot.
+  Windowed(WindowedConfig),
 }
 
 impl ModelConfig {
   /// The `kind` of every model a recipe can name, in declaration order.
-  pub const KINDS: [&str; 2] = ["encoder", "legacy"];
+  pub const KINDS: [&str; 2] = ["encoder", "windowed"];
 
   /// This model's `kind`, as a recipe names it: one of [`ModelConfig::KINDS`].
   #[must_use]
   pub const fn kind(&self) -> &'static str {
     match self {
       Self::Encoder(_) => Self::KINDS[0],
-      Self::Legacy(_) => Self::KINDS[1],
+      Self::Windowed(_) => Self::KINDS[1],
     }
   }
 
@@ -53,7 +53,7 @@ impl ModelConfig {
   pub fn validate(&self) -> Result<(), NnError> {
     match self {
       Self::Encoder(config) => config.validate(),
-      Self::Legacy(config) => config.validate(),
+      Self::Windowed(config) => config.validate(),
     }
   }
 }
@@ -275,33 +275,34 @@ impl Default for HeadConfig {
   }
 }
 
-/// The Python-equivalent arm: the fixed sizes of the Python model, each with its value there as the default.
+/// The windowed model: one fixed window of `window` samples over `channels` electrodes per word slot, a spatial mixer,
+/// a conformer over time, then the word stack, pool and head.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LegacyConfig {
-  /// The fixed channel count the arm is tied to.
-  #[serde(default = "legacy::channels")]
+pub struct WindowedConfig {
+  /// The channel count the model is tied to.
+  #[serde(default = "windowed::channels")]
   pub channels: u32,
   /// The fixed window, in samples, of every word slot.
-  #[serde(default = "legacy::window")]
+  #[serde(default = "windowed::window")]
   pub window: u32,
   /// The degree of the harmonic encoding on the electrode axis.
   #[serde(default = "defaults::degree")]
   pub degree: u32,
   /// Heads of the spatial mixer's attention over the electrodes.
-  #[serde(default = "legacy::mixer_heads")]
+  #[serde(default = "windowed::mixer_heads")]
   pub mixer_heads: u32,
   /// Filters of the raw conformer.
-  #[serde(default = "legacy::filters")]
+  #[serde(default = "windowed::filters")]
   pub filters: u32,
   /// The temporal kernel of the conformer's first convolution.
-  #[serde(default = "legacy::kernel")]
+  #[serde(default = "windowed::kernel")]
   pub kernel: u32,
   /// Heads of the conformer's transformer layers.
-  #[serde(default = "legacy::conformer_heads")]
+  #[serde(default = "windowed::conformer_heads")]
   pub conformer_heads: u32,
   /// The conformer's transformer layers.
-  #[serde(default = "legacy::conformer_layers")]
+  #[serde(default = "windowed::conformer_layers")]
   pub conformer_layers: u32,
   /// The word transformer.
   #[serde(default = "StackConfig::words")]
@@ -314,15 +315,15 @@ pub struct LegacyConfig {
   pub dropout: f64,
 }
 
-impl LegacyConfig {
-  /// The version of the arm's definition; bumped by hand when a field or its meaning changes.
+impl WindowedConfig {
+  /// The version of the model's definition; bumped by hand when a field or its meaning changes.
   pub const VERSION: u32 = 1;
 
-  /// Checks every size the arm is built from.
+  /// Checks every size the model is built from.
   ///
   /// # Errors
   ///
-  /// [`ConfigError::Invalid`] naming the first field no arm can be built from.
+  /// [`ConfigError::Invalid`] naming the first field no model can be built from.
   pub fn validate(&self) -> Result<(), NnError> {
     for (value, field) in [
       (self.channels, "channels"),
@@ -353,17 +354,17 @@ impl LegacyConfig {
   }
 }
 
-impl Default for LegacyConfig {
+impl Default for WindowedConfig {
   fn default() -> Self {
     Self {
-      channels: legacy::channels(),
-      window: legacy::window(),
+      channels: windowed::channels(),
+      window: windowed::window(),
       degree: defaults::degree(),
-      mixer_heads: legacy::mixer_heads(),
-      filters: legacy::filters(),
-      kernel: legacy::kernel(),
-      conformer_heads: legacy::conformer_heads(),
-      conformer_layers: legacy::conformer_layers(),
+      mixer_heads: windowed::mixer_heads(),
+      filters: windowed::filters(),
+      kernel: windowed::kernel(),
+      conformer_heads: windowed::conformer_heads(),
+      conformer_layers: windowed::conformer_layers(),
       words: StackConfig::words(),
       head: HeadConfig::default(),
       dropout: defaults::dropout(),
@@ -376,7 +377,7 @@ impl Default for LegacyConfig {
 /// The highest harmonic degree a config may name.
 pub const MAX_DEGREE: u32 = 20;
 
-/// The defaults the encoder and the arm share.
+/// The defaults the encoder and the windowed model share.
 mod defaults {
   /// Degree 6: 49 basis functions.
   pub(super) const fn degree() -> u32 {
@@ -388,7 +389,7 @@ mod defaults {
     32
   }
 
-  /// Rate 0.1 at every site, as the Python system.
+  /// Rate 0.1 at every site.
   pub(super) const fn dropout() -> f64 {
     0.1
   }
@@ -399,9 +400,10 @@ mod defaults {
   }
 }
 
-/// The Python model's fixed sizes.
-mod legacy {
-  /// The 105 channels of its montage.
+/// The windowed model's defaults, sized for a 105-channel cap at 500 Hz; a recipe sets the channels and the window
+/// for its frame.
+mod windowed {
+  /// 105 channels: a 105-channel cap.
   pub(super) const fn channels() -> u32 {
     105
   }
@@ -411,7 +413,7 @@ mod legacy {
     350
   }
 
-  /// The heads it asks of the spatial mixer.
+  /// 8 heads asked of the spatial mixer, lowered to the largest divisor of the window.
   pub(super) const fn mixer_heads() -> u32 {
     8
   }
@@ -426,7 +428,7 @@ mod legacy {
     25
   }
 
-  /// 8 heads in the conformer.
+  /// 8 heads asked of the conformer, lowered to the largest divisor of its filters.
   pub(super) const fn conformer_heads() -> u32 {
     8
   }

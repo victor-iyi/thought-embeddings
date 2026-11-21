@@ -3,22 +3,22 @@
 
 use burn::module::{Module, Param};
 use burn::nn::{LayerNorm, Linear};
-use burn::tensor::{Device, Int, Tensor, TensorData};
+use burn::tensor::{Device, FloatDType, Int, Tensor, TensorData};
 
 use super::Attention;
 use crate::dropout::DropCx;
 use crate::error::NnError;
-use crate::precision::{float_dtype, lin, linear_layer, ln, norm_layer};
+use crate::precision::{float_dtype, lin, linear_layer, ln, norm_layer, reduce_dtype};
 
 /// `[C, T]`: `proj(harmonics * exp(log_scale)[degree of each column])`, the electrodes' positional code.
 ///
-/// `harmonics` `[C, (degree + 1)^2]` is a constant the arm carries with its weights and never trains: taken from a
-/// checkpoint, or computed from the frame's channel positions when the arm starts from scratch. Each degree has one
-/// learned gain, shared by its `2 l + 1` columns.
+/// `harmonics` `[C, (degree + 1)^2]` is the electrodes' code: a constant basis computed from the frame's channel
+/// positions, carried with the weights and never trained. Each degree has one learned gain, shared by its `2 l + 1`
+/// columns.
 #[derive(Module, Debug)]
 pub struct HarmonicEncoding {
   /// `[C, H]`: the real spherical harmonics of each electrode; never trained.
-  pub(crate) harmonics: Param<Tensor<2>>,
+  pub harmonics: Param<Tensor<2>>,
   /// `[degree + 1]`: the log of each degree's gain.
   pub(crate) log_scale: Param<Tensor<1>>,
   /// The map from the harmonics to the window's samples.
@@ -27,9 +27,6 @@ pub struct HarmonicEncoding {
   pub(crate) degrees: Tensor<1, Int>,
   /// The highest degree.
   pub(crate) degree: usize,
-  /// Whether the harmonics came from a placeholder geometry rather than a real montage, as a checkpoint says;
-  /// `None` when no checkpoint said. A constant, in no weight file.
-  pub(crate) placeholder: Option<bool>,
 }
 
 impl HarmonicEncoding {
@@ -54,7 +51,6 @@ impl HarmonicEncoding {
       proj: linear_layer(side * side, width, device),
       degrees: Tensor::from_data(TensorData::new(columns, [side * side]), device),
       degree,
-      placeholder: None,
     }
   }
 
@@ -70,13 +66,21 @@ impl HarmonicEncoding {
     self.harmonics.lazy_shape().num_elements()
   }
 
-  /// `[C, T]`: the code of every electrode, in f32.
+  /// `[C, T]`: the code of every electrode for activations of `dtype`, computed in f64 under f64 activations and in
+  /// f32 otherwise.
+  ///
+  /// The harmonics and the gains are cast to that type before their product, so an f64 pass carries no f32 rounding
+  /// of the code, and every narrower type keeps the f32 code.
   #[must_use]
-  pub fn forward(&self) -> Tensor<2> {
+  pub fn forward(&self, dtype: FloatDType) -> Tensor<2> {
+    let compute = reduce_dtype(dtype);
     let [count] = self.degrees.dims();
-    let gains = self.log_scale.val().exp().select(0, self.degrees.clone());
+    let gains = self.log_scale.val().cast(compute).exp().select(0, self.degrees.clone());
 
-    lin(&self.proj, self.harmonics.val() * gains.reshape([1, count]))
+    lin(
+      &self.proj,
+      self.harmonics.val().cast(compute) * gains.reshape([1, count]),
+    )
   }
 }
 
@@ -84,7 +88,7 @@ impl HarmonicEncoding {
 #[derive(Module, Debug)]
 pub struct SpatialMixer {
   /// The electrodes' positional code.
-  pub(crate) pos: HarmonicEncoding,
+  pub pos: HarmonicEncoding,
   /// The norm before the attention.
   pub(crate) norm: LayerNorm,
   /// The attention across electrodes.
@@ -118,7 +122,8 @@ impl SpatialMixer {
   #[must_use]
   pub fn forward(&self, x: Tensor<3>, cx: &DropCx<'_>) -> Tensor<3> {
     let [_, channels, window] = x.dims();
-    let code = self.pos.forward().cast(float_dtype(&x)).reshape([1, channels, window]);
+    let dtype = float_dtype(&x);
+    let code = self.pos.forward(dtype).cast(dtype).reshape([1, channels, window]);
     let x = x + code;
 
     x.clone() + self.attn.forward(ln(&self.norm, x), None, None, cx)

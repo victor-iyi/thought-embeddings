@@ -36,7 +36,7 @@ use crate::weights::{self, Export, Format, Naming, OwnedTensor, Saved, WeightsEr
 #[derive(Debug, thiserror::Error)]
 pub enum OnnxError {
   /// A model kind the export does not hold.
-  #[error("an ONNX export holds the thought encoder only; the `{kind}` arm is refused")]
+  #[error("an ONNX export holds the thought encoder only; the `{kind}` model is refused")]
   Unsupported {
     /// The kind refused.
     kind: &'static str,
@@ -139,14 +139,14 @@ pub struct OnnxOptions {
 ///
 /// # Errors
 ///
-/// [`OnnxError::Unsupported`] for the Python-equivalent arm, before anything is written; the errors of
-/// [`FitTables::check`]; [`OnnxError::Channels`] for a fit over another channel count than the montage;
-/// [`OnnxError::Montage`] when `options` names no montage or one whose basis is not the encoder's;
-/// [`WeightsError::Path`] for a path with no file name; the errors of reading the model's tensors, of
+/// [`OnnxError::Unsupported`] for a windowed model, before anything is written (the ONNX graph is written for the
+/// thought encoder only); the errors of [`FitTables::check`]; [`OnnxError::Channels`] for a fit over another channel
+/// count than the montage; [`OnnxError::Montage`] when `options` names no montage or one whose basis is not the
+/// encoder's; [`WeightsError::Path`] for a path with no file name; the errors of reading the model's tensors, of
 /// [`Graph::finish`], and of writing the files.
 pub fn export(model: &Model, fit: &FitTables, path: &Path, options: &OnnxOptions) -> Result<Saved, NnError> {
   let Model::Encoder(encoder) = model else {
-    return Err(OnnxError::Unsupported { kind: "legacy" }.into());
+    return Err(OnnxError::Unsupported { kind: "windowed" }.into());
   };
 
   fit.check()?;

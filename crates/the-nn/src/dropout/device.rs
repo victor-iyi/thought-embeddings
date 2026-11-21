@@ -9,6 +9,7 @@ use the_compute::counter::stream;
 use the_store::counter::stream_key;
 
 use super::{ELEMENT_STEP, site_seed, threshold};
+use crate::encoder::Constants;
 
 /// The mask of one 16-bit limb.
 const LIMB: i64 = 0xFFFF;
@@ -64,6 +65,19 @@ pub fn device_mask(
   [outer, width]: [usize; 2],
   rate: f64,
 ) -> Tensor<3, Bool> {
+  held_mask(&Constants::unheld(), seed, site, update, keys, [outer, width], rate)
+}
+
+/// [`device_mask`] with its element-step tables held by `constants`.
+pub(crate) fn held_mask(
+  constants: &Constants,
+  seed: u64,
+  site: u32,
+  update: u64,
+  keys: &Tensor<1, Int>,
+  [outer, width]: [usize; 2],
+  rate: f64,
+) -> Tensor<3, Bool> {
   let device = keys.device();
   let [rows] = keys.dims();
   let shape = [rows, outer, width];
@@ -72,8 +86,12 @@ pub fn device_mask(
     key.hi.reshape([rows, 1, 1]).expand(shape),
     key.lo.reshape([rows, 1, 1]).expand(shape),
   );
-  let (outer_hi, outer_lo) = steps(outer, width, [1, outer, 1], &device);
-  let (inner_hi, inner_lo) = steps(width, 1, [1, 1, width], &device);
+  let [outer_hi, outer_lo] = constants
+    .steps(outer, width, &device)
+    .map(|limb| limb.reshape([1, outer, 1]));
+  let [inner_hi, inner_lo] = constants
+    .steps(width, 1, &device)
+    .map(|limb| limb.reshape([1, 1, width]));
 
   // key + e * step, mod 2^32, with e = o * width + f: three limb sums and one carry.
   let lo = key_lo + outer_lo.expand(shape) + inner_lo.expand(shape);
@@ -87,8 +105,8 @@ pub fn device_mask(
   at_least(mixed, threshold(rate))
 }
 
-/// `(index * multiple * ELEMENT_STEP) mod 2^32` for `index` in `0..count`, as high and low limbs shaped `shape`.
-fn steps(count: usize, multiple: usize, shape: [usize; 3], device: &Device) -> (Tensor<3, Int>, Tensor<3, Int>) {
+/// `(index * multiple * ELEMENT_STEP) mod 2^32` for `index` in `0..count`, as its high and low limbs, each `[count]`.
+pub(crate) fn step_limbs(count: usize, multiple: usize, device: &Device) -> [Tensor<1, Int>; 2] {
   let mut hi = Vec::with_capacity(count);
   let mut lo = Vec::with_capacity(count);
 
@@ -103,10 +121,10 @@ fn steps(count: usize, multiple: usize, shape: [usize; 3], device: &Device) -> (
     lo.push(i32::from(value as u16));
   }
 
-  (
-    Tensor::from_data(TensorData::new(hi, shape), device),
-    Tensor::from_data(TensorData::new(lo, shape), device),
-  )
+  [
+    Tensor::from_data(TensorData::new(hi, [count]), device),
+    Tensor::from_data(TensorData::new(lo, [count]), device),
+  ]
 }
 
 /// The 32-bit row keys of `site`: `draw(site_seed(seed, site), DROPOUT, update * 2^32 + row)`, low half, per row id.

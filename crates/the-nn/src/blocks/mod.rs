@@ -16,7 +16,7 @@ use crate::precision::{float_dtype, matmul, reduce_dtype};
 pub use block::RotaryBlock;
 pub use pool::AttentivePool;
 pub use rotary::Rotation;
-pub(crate) use rotary::frequencies;
+pub(crate) use rotary::{frequencies, frequency_table};
 pub use stack::RotaryStack;
 
 /// The errors of the `blocks` module.

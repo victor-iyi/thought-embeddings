@@ -1,6 +1,11 @@
 //! Two processes build byte-identical weights, and the default encoder's initial-weight digest equals the committed
 //! one.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::path::Path;
 use std::process::Command;
 

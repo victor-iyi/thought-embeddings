@@ -27,9 +27,11 @@ use burn::module::Module;
 use burn::tensor::{Bool, Device, Int, Tensor, TensorData};
 use the_compute::counter::{draw, stream};
 
+use crate::encoder::Constants;
 use crate::error::NnError;
 
 pub use device::device_mask;
+pub(crate) use device::step_limbs;
 pub use host::host_mask;
 
 /// The errors of the `dropout` module.
@@ -211,6 +213,11 @@ impl HashDropout {
   /// device instead: the two give the same bits, and [`HostMasks::fallbacks`] counts it.
   #[must_use]
   pub fn forward<const D: usize>(&self, x: Tensor<D>, cx: &DropCx<'_>) -> Tensor<D> {
+    self.forward_held(x, cx, &Constants::unheld())
+  }
+
+  /// [`forward`](Self::forward) with the element steps of a device mask held by `constants`.
+  pub(crate) fn forward_held<const D: usize>(&self, x: Tensor<D>, cx: &DropCx<'_>, constants: &Constants) -> Tensor<D> {
     if cx.mode == Mode::Evaluate || self.rate == 0.0 {
       return x;
     }
@@ -235,7 +242,8 @@ impl HashDropout {
       MaskSource::Device => None,
     };
     let keep = host.unwrap_or_else(|| {
-      device_mask(
+      device::held_mask(
+        constants,
         cx.seed,
         self.site,
         cx.update,
@@ -309,3 +317,6 @@ pub fn upload_keys(rows: &[u32], device: &Device) -> Tensor<1, Int> {
 
   Tensor::from_data(TensorData::new(ids, [rows.len()]), device)
 }
+
+#[cfg(test)]
+mod tests;

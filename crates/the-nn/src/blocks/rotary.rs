@@ -1,7 +1,7 @@
 //! The rotary turn of queries and keys: each pair of channels of a head turns by the token's position times its
 //! frequency, so a query and a key score as a function of their distance alone.
 
-use burn::tensor::{FloatDType, Tensor, TensorData};
+use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
 use the_kernels::oracle::ROTARY_BASE;
 
 /// The cosines and sines of every token's angles, computed once per stack and shared by its blocks.
@@ -23,12 +23,21 @@ impl Rotation {
   /// positions' dtype; the tables are then cast to `dtype`.
   #[must_use]
   pub fn new(positions: &Tensor<2>, head: usize, dtype: FloatDType) -> Self {
+    let frequencies = frequency_table(head, positions.dtype(), &positions.device());
+
+    Self::from_frequencies(positions, &frequencies, head, dtype)
+  }
+
+  /// [`new`](Self::new) with the `[head / 2]` frequency table uploaded already, in the positions' dtype.
+  pub(crate) fn from_frequencies(
+    positions: &Tensor<2>,
+    frequencies: &Tensor<1>,
+    head: usize,
+    dtype: FloatDType,
+  ) -> Self {
     let [windows, tokens] = positions.dims();
     let half = head / 2;
-    let device = positions.device();
-
-    let frequencies = Tensor::<1>::from_data(TensorData::new(frequencies(head), [half]), (&device, positions.dtype()));
-    let angles = positions.clone().reshape([windows, 1, tokens, 1]) * frequencies.reshape([1, 1, 1, half]);
+    let angles = positions.clone().reshape([windows, 1, tokens, 1]) * frequencies.clone().reshape([1, 1, 1, half]);
 
     Self {
       cos: angles.clone().cos().cast(dtype),
@@ -67,6 +76,11 @@ impl Rotation {
 
     Tensor::cat(turned, 3)
   }
+}
+
+/// `[head / 2]`: [`frequencies`] of `head`, made on the host in f64 and uploaded in `dtype` on `device`.
+pub(crate) fn frequency_table(head: usize, dtype: DType, device: &Device) -> Tensor<1> {
+  Tensor::<1>::from_data(TensorData::new(frequencies(head), [head / 2]), (device, dtype))
 }
 
 /// The frequency of each channel pair of a head of width `head`, `10000^(-2i / rot)` in f64, `rot` the even part of

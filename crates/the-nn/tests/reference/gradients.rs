@@ -1,6 +1,11 @@
 //! Autodiff through the whole encoder against central differences of the oracle, in f64 on Flex: the gradient of
 //! one scalar loss with respect to sampled inputs and sampled parameters of every stage.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use burn::optim::GradientsParams;
 use burn::tensor::{DType, FloatDType, Tensor};
 use the_compute::ops::sum_all;

@@ -1,6 +1,11 @@
 //! `lin` and `ln` equal the stock layers in f32, a mixed-dtype call trips the assertion, and a cast graph passes
 //! gradients to f32 leaves. The `blocks` module holds every block to the oracle in f32 and f64.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use burn::module::Module;
 use burn::nn::{LayerNorm, Linear};
 use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};

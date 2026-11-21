@@ -7,7 +7,6 @@ environment, never in the package's, and nothing here is imported by the package
 | --- | --- |
 | `tiny_text.py` | Makes the tiny fixtures of `crates/the-text/tests/fixtures`: two small tokenisers, a tiny BERT and a tiny XLM-R with random weights, a static table, a GloVe-style file, and their PyTorch outputs |
 | `text_reference.py` | Writes the `.npz` a real model's parity gate reads (`the models parity NAME --reference FILE.npz`) |
-| `legacy_zte.py` | Makes the tiny zte checkpoints of `crates/the-nn/tests/fixtures/legacy` with zte's own modules: plain, with torch.compile's key prefix, and the reference outputs |
 | `texts.txt` | Texts every parity reference covers: short, long (cut at 512 tokens), accented, emoji, other scripts |
 
 ## Set up
@@ -46,9 +45,3 @@ longest text, cut at the maximum length, and the shortest. A mask bug shows only
 
 The gate then compares the Rust encoder with it, runs the four negative controls, and records every difference in
 a `text.parity` artifact.
-
-## The legacy fixtures
-
-```sh
-uv run --group legacy python legacy_zte.py --zte PATH/TO/zte/src --out ../../crates/the-nn/tests/fixtures/legacy
-```
