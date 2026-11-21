@@ -1,0 +1,217 @@
+# Models, training and runs
+
+How a model is built, trained, kept on disk, moved between formats and watched. Everything here reads
+[views](evaluation.md) of [THE-IR](data.md) and names no dataset.
+
+**Status.** The crates on this page (`the-compute`, `the-kernels`, `the-formats`, `the-hub`, `the-nn`, `the-text`,
+`the-runs`, `the-train`, `the-dash`) are implemented and tested, but none has passed its phase
+[gate](glossary.md#gate) yet. What has been exercised end to end is the synthetic
+[demo workspace](glossary.md#demo-workspace), so this page quotes no training or retrieval result. The `demo`
+commands below run inside it: [First run](guide.md#first-run) makes one.
+
+## The model
+
+![The thought encoder, stage by stage, with the shape after each](img/models-encoder.svg)
+
+The [thought encoder](glossary.md#thought-encoder) (`crates/the-nn/src/encoder/mod.rs`, `Encoder`) turns the EEG of one
+reading into one vector. It reads one window per fixated word. A window that is too long is refused and counted,
+never cut.
+
+![How a montage becomes spatial filters](img/models-montage.svg)
+
+The encoder never sees a channel index. Its filters are made from where each electrode sits, so a new cap replaces
+only the fixed basis and one set of weights runs on any montage
+([montage agnosticism](glossary.md#montage-agnosticism)).
+
+| Model | What it is | Trained? |
+| --- | --- | --- |
+| thought encoder (`model.kind = "encoder"`) | windows of their own length, any montage | yes |
+| [windowed model](glossary.md#windowed-model) (`"windowed"`) | one fixed window per word slot, tied to one cap | yes |
+| text model, named in `models/registry.toml` | a text -> its unit-length [text target](glossary.md#text-target) | no |
+
+The head maps into the frozen text model's width, so brain vectors and text targets share one space. Targets are built
+once per dataset and model, and a run finds them by key.
+
+```sh
+cargo run -p the-nn --example encoder_shapes     # the shape after every stage
+cargo run -p the-nn --example cost               # parameters and multiply-adds, from closed forms
+the models targets --dataset D --model M         # build, or find, the text targets
+```
+
+## What training optimises
+
+![Three readings pass through the trained encoder and three texts through a frozen text model: each reading is pulled
+to the text that was read, pushed from another text of about the same length, and never compared with a text outside
+the length band](img/training-objective.svg)
+
+The loss is a symmetric InfoNCE (`crates/the-train/src/objective/mod.rs`, `Objective`). The positives of a reading
+are the readings of the same text in its batch. Its negatives are the other texts within `loss.band` words of its
+length and, by default, in its task. Without the band a model could score by telling long sentences from short ones.
+
+## A recipe
+
+![The slots of a recipe: keyed slots, keyed plain fields, and the unkeyed exec table](img/training-slots.svg)
+
+A [recipe](glossary.md#training-recipe) is one TOML file read into one typed value
+(`crates/the-train/src/recipe/mod.rs`, `Recipe`). Each [slot](glossary.md#slot-recipe) holds one
+[part](glossary.md#training-part): a `kind` and that kind's fields. A table left out takes its defaults; an unknown
+field is a parse error. A part states the dataset [capabilities](glossary.md#capability) it needs, so a recipe is
+refused before anything trains when the built dataset lacks one.
+
+![What moves a run key, and what does not](img/training-keys.svg)
+
+The [run key](glossary.md#run-key) is taken on the typed value, so table order and written-out defaults change
+nothing, and `[exec]` (device, feed, checkpoint cadence) is never keyed.
+
+```sh
+the parts ls                         # every part: slot, kind, version, what it needs
+the parts show model.encoder         # one part's fields and defaults
+the train run --recipe FILE --scratch ... --set loss.band=2   # change one field; a catalogue run takes only exec.*
+cargo run -p the-train --features testing --example swap_a_part   # which keys move, one change at a time
+```
+
+Only experiments in `experiments/catalog.toml` are run; an arm there is the base recipe with a `set` of dotted paths.
+A recipe outside it runs only with `--scratch`, and its card and every number made from it are marked as a
+[scratch recipe](glossary.md#scratch-recipe) run.
+
+## Who may read which subject
+
+![Who may read which subject: the four roles of a fold and the two frames](img/training-guard.svg)
+
+The [held-out subject](glossary.md#held-out-subject) is kept out by type, not by care
+(`crates/the-train/src/guard/mod.rs`). The sampler, the feed, the fit and
+[model selection](glossary.md#model-selection) take a `TrainFrame`, which cannot yield a held-out row.
+
+- **Selection** scores validation subjects (named training subjects) through Verdict. A tie keeps the earlier state.
+- **The held-out report** is made once, after the record, with the selected weights. It is Verdict's own scorecard:
+  every number with its [gallery](glossary.md#gallery), [basis](glossary.md#basis),
+  [chance level](glossary.md#chance-level) and [floors](glossary.md#floor) ([Evaluation](evaluation.md)).
+- A held-out number never appears in a run's event stream or on a curve.
+
+## The life of a run
+
+![The life of a run, from its start to its record and held-out report](img/training-lifecycle.svg)
+
+A [plan](glossary.md#plan) expands one experiment on one dataset under one protocol into `arms x folds x seeds` runs
+and builds, or finds, every shared input first. Every start of a run is an [attempt](glossary.md#attempt): a finished
+run is a store hit and nothing trains; an unfinished one continues from its newest verified
+[state](glossary.md#state).
+
+```sh
+the train matrix demo --dataset demo --devices flex   # every run of the plan, one worker per device
+the runs summary --plan PLAN --label text             # Verdict's per-arm summary over folds
+```
+
+Planning, running, pausing and resuming one run are in [First run](guide.md#first-run).
+
+| Word | What happens | What it costs |
+| --- | --- | --- |
+| pause | finish the update, publish a state, [park](glossary.md#parked) with the device memory | nothing |
+| stop | finish the update, publish a state, leave | a reload on the next attempt |
+| crash | the lock is free and the run is [stale](glossary.md#stale-run) | the updates since the last state |
+
+Everything random is a pure function of integers a state already holds, so a resumed run draws the same batches and
+masks. On Flex a paused and resumed run ends on the same weights as an uninterrupted one
+(`cargo run -p the-train --features testing --example pause_resume`); no GPU backend carries that promise today.
+
+## A run on disk
+
+![What a run is on disk: a live folder, and a chain of artifacts in the store](img/runs-on-disk.svg)
+
+A run lives in two places (`crates/the-runs`). The live folder exists only while a trainer lives. Everything else is a
+store artifact found by key, and [pins](glossary.md#pin) name the newest of each.
+
+| Thing | What it is |
+| --- | --- |
+| [journal](glossary.md#journal) | the run's events since the last segment, one JSON line each |
+| [segment](glossary.md#segment-run) | closes a journal stretch and names a state; they form the [chain](glossary.md#chain) |
+| [bill of inputs](glossary.md#bill-of-inputs) | every artifact the run reads |
+| [record](glossary.md#record) | the finished run: its card and the selected weights |
+| [report](glossary.md#report) | the held-out evaluation, made once |
+
+![A run through a pause, a crash and a resume](img/runs-pause-resume.svg)
+
+Redone work is kept and marked as [lost work](glossary.md#lost-work), never removed. One reader, `RunReader`
+(`crates/the-runs/src/reader/mod.rs`), serves the command line, the dashboard, the exports and Python, so they cannot
+disagree about a run. Nothing is deleted when a run ends: `the runs rm` forgets its pins, and only a
+[collection](glossary.md#gc) removes artifacts.
+
+```sh
+the runs events RUN --kinds scalars,score --follow  # the log, live
+the runs verify RUN                                 # every link, every state's hash, the held-out guard
+cargo run -p the-runs --example read_events         # a crash, a resume and the lines marked lost
+```
+
+## Compute
+
+![How a batch reaches the device: plan, worker, ring, device thread](img/compute-feed.svg)
+
+`the-compute` is the only crate that names a backend (`crates/the-compute/src/device/mod.rs`, `Compute::resolve`).
+Nothing falls back to the CPU silently: a backend that is not compiled in is an error naming the cargo feature.
+
+| Device name | Means |
+| --- | --- |
+| `flex` | the pure-Rust CPU backend; always built; the only one CI runs |
+| `metal` | Apple GPUs; built into the Python package on macOS, behind the cargo feature `metal` elsewhere; run on the development laptop |
+| `cuda`, `vulkan` | built into the Python package on Linux and Windows, behind a feature of that name for the binary (`cuda:1` picks an index); compiled, never run here |
+| `rocm` | behind the cargo feature `rocm`, in no default build |
+| `auto` (the default; or `THE_DEVICE`) | the first compiled-in backend that opens a device, Flex last |
+
+The feed (`crates/the-train/src/feed/mod.rs`) packs batches off the device thread, as the figure shows. Ragged
+windows are rounded up into a few fixed shapes, because a GPU kernel is compiled per shape. Only `f32` runs today.
+
+```sh
+the devices ls                                 # backends compiled in, and each device
+the devices warm EXPERIMENT --dataset DATASET  # compile every shape of a run before it starts
+cargo run -p the-compute --example devices
+```
+
+## Weights and the model hub
+
+| Use | Container |
+| --- | --- |
+| resume a run | `.bpk` only |
+| share weights, with or without the optimiser state | safetensors |
+| hand a state dict to PyTorch (no pickled code, no optimiser) | `.pt` |
+| run the thought encoder elsewhere (inference only, fit and montage baked in) | ONNX, write only |
+
+```sh
+the weights formats                             # what each container reads, writes and carries
+the weights inspect FILE                        # header only; loads no tensor
+the weights export RUN --format F --out PATH    # a finished run's weights
+cargo run -p the-nn --example weight_formats    # every container gives one weights digest
+```
+
+Text models enter as pinned files from the Hugging Face Hub (`the-hub`). Only `models/registry.toml` names a model,
+always by commit, and every entry must carry a licence.
+
+Nothing downloads by itself: a run that finds a model's files missing stops and names the `the models fetch`
+command. A file with no recorded SHA-256 is refused before any request.
+
+## The dashboard
+
+![The pages of the dashboard and how one opens another](img/dashboard-pages.svg)
+
+The dashboard ships inside the `the` binary (`crates/the-dash`): no build step, no download. It reads the store
+through the same reader as the command line, and it can pause, resume, stop and seal a live run.
+
+```sh
+the dash                                # serves 127.0.0.1:7878 on the workspace's store, prints the address
+the dash --no-control                   # read only: shows the command to copy instead of a button
+the dash snapshot --run RUN_A RUN_B --out two-runs.html       # one offline file, no control
+cargo run -p the-dash --example serve_synthetic -- --serve    # look around without a store of your own
+```
+
+| Page | Answers |
+| --- | --- |
+| Now | what is live, and what needs you (failed, stale, scratch, a nearly full disk) |
+| Runs | every run, filtered and grouped; tick two to eight to compare |
+| Run | one run: is it learning, is the score honest, curves, checkpoints, recipe, log |
+| Matrix | a plan as folds by arms, with Verdict's own summary row |
+| Compare | what differs between runs, scored under one gallery key |
+| Devices, Models, Library, Store | the devices, the model registry, the parts and plans, any artifact by key |
+
+- A score is always a [score bar](glossary.md#score-bar) (`crates/the-dash/assets/parts/scorebar.js`): chance tick,
+  floor band, interval and basis line. It refuses to draw a bare number.
+- Held-out numbers appear once, stamped "held out, scored once", and never on a curve.
+- Redone work is drawn as a faint ghost behind the curve that replaced it, not hidden.

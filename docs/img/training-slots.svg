@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img" aria-labelledby="training-slots-title training-slots-desc">
   <title id="training-slots-title">The slots of a recipe</title>
-  <desc id="training-slots-desc">A recipe has one slot for each decision. The program slot holds contrastive. The view slot holds fixation or trial; the fit slot holds zscore, euclidean or none; the model slot holds encoder or legacy; the text slot holds registry; the sampler slot holds length_bands or uniform; the loss slot holds info_nce; the optim slot holds adamw; the schedule slot holds warmup_cosine or constant; the select slot holds rank_percentile; the eval slot holds verdict. Plain keyed fields are precision, replicate and budget. The exec table says how to run and is never keyed. Reserved kinds are refused with the phase that builds them.</desc>
+  <desc id="training-slots-desc">A recipe has one slot for each decision. The program slot holds contrastive. The view slot holds fixation or trial; the fit slot holds zscore, euclidean or none; the model slot holds encoder or windowed; the text slot holds registry; the sampler slot holds length_bands or uniform; the loss slot holds info_nce; the optim slot holds adamw; the schedule slot holds warmup_cosine or constant; the select slot holds rank_percentile; the eval slot holds verdict. Plain keyed fields are precision, replicate and budget. The exec table says how to run and is never keyed. Reserved kinds are refused with the phase that builds them.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -67,7 +67,7 @@
   <text class="cell sans" x="654" y="96">zscore | euclidean | none</text>
   <rect class="keybox" x="40" y="132" width="280" height="66" rx="8"/>
   <text class="name mono" x="54" y="154">model</text>
-  <text class="cell sans" x="54" y="174">encoder | legacy</text>
+  <text class="cell sans" x="54" y="174">encoder | windowed</text>
   <text class="muted sans" x="54" y="190">reserved: eegnet, deep_convnet</text>
   <rect class="keybox" x="340" y="132" width="280" height="66" rx="8"/>
   <text class="name mono" x="354" y="154">text</text>

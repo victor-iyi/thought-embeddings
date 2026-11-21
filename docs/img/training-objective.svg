@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="training-objective-title training-objective-desc">
+  <title id="training-objective-title">What training optimises: a reading is pulled to its own text and pushed from texts of about the same length</title>
+  <desc id="training-objective-desc">On the left, three readings: subjects S1 and S2 read "the cat sat" and subject S3 reads "a dog ran". The trained thought encoder turns each reading into one brain vector. On the right, a frozen text model turns each distinct text into one text vector: "the cat sat" with three words, "a dog ran" with three words and "we walked home in the rain" with six words. Solid lines pull each brain vector to the vector of the text that was read, so both readings of "the cat sat" meet at one text vector. A dashed line pushes the reading of "a dog ran" away from "the cat sat", a text of about the same length. A dotted line to the six-word text is marked never compared: a text outside the length band, set by loss.band in words, is not a candidate, so length cannot be the shortcut.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .brain { fill: #ddf4ff; stroke: #54aeff; }
+    .train { fill: #fff8c5; stroke: #9a6700; }
+    .text { fill: #dafbe1; stroke: #1a7f37; }
+    .wire { fill: none; stroke: #59636e; stroke-width: 1.5; }
+    .head { fill: #59636e; }
+    .pull { fill: none; stroke: #1a7f37; stroke-width: 2.5; }
+    .push { fill: none; stroke: #9a6700; stroke-width: 2; stroke-dasharray: 7 5; }
+    .skip { fill: none; stroke: #8c959f; stroke-width: 1.5; stroke-dasharray: 2 5; }
+    .pullink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
+    .pushink { fill: #9a6700; font-size: 11px; font-weight: 600; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .brain { fill: #121d2f; stroke: #1f6feb; }
+      .train { fill: #272115; stroke: #d29922; }
+      .text { fill: #12261e; stroke: #3fb950; }
+      .wire { stroke: #9198a1; }
+      .head { fill: #9198a1; }
+      .pull { stroke: #3fb950; }
+      .push { stroke: #d29922; }
+      .skip { stroke: #656c76; }
+      .pullink { fill: #3fb950; }
+      .pushink { fill: #d29922; }
+    }
+  </style>
+
+  <defs>
+    <marker id="training-objective-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+
+  <text class="row sans" x="30" y="40">READINGS</text>
+  <text class="row sans" x="400" y="40">BRAIN VECTORS</text>
+  <text class="row sans" x="590" y="40">TEXT VECTORS</text>
+  <text class="row sans" x="720" y="40">TEXTS</text>
+
+  <!-- readings -->
+  <rect class="chip" x="30" y="60" width="200" height="44" rx="8"/>
+  <text class="name sans" x="44" y="80">S1 reads</text>
+  <text class="cell mono" x="44" y="96">the cat sat</text>
+
+  <rect class="chip" x="30" y="120" width="200" height="44" rx="8"/>
+  <text class="name sans" x="44" y="140">S2 reads</text>
+  <text class="cell mono" x="44" y="156">the cat sat</text>
+
+  <rect class="chip" x="30" y="180" width="200" height="44" rx="8"/>
+  <text class="name sans" x="44" y="200">S3 reads</text>
+  <text class="cell mono" x="44" y="216">a dog ran</text>
+
+  <!-- the trained encoder -->
+  <rect class="train" x="262" y="60" width="116" height="164" rx="10"/>
+  <text class="name sans" x="320" y="134" text-anchor="middle">thought</text>
+  <text class="name sans" x="320" y="151" text-anchor="middle">encoder</text>
+  <text class="muted sans" x="320" y="172" text-anchor="middle">trained</text>
+
+  <line class="wire" x1="230" y1="82" x2="260" y2="82" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="230" y1="142" x2="260" y2="142" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="230" y1="202" x2="260" y2="202" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="378" y1="82" x2="428" y2="82" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="378" y1="142" x2="428" y2="142" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="378" y1="202" x2="428" y2="202" marker-end="url(#training-objective-arrow)"/>
+
+  <!-- pulls, the push and the pair never compared (drawn under the dots) -->
+  <line class="pull" x1="445" y1="82" x2="640" y2="82"/>
+  <line class="pull" x1="445" y1="142" x2="640" y2="82"/>
+  <line class="pull" x1="445" y1="202" x2="640" y2="202"/>
+  <line class="push" x1="445" y1="202" x2="640" y2="82"/>
+  <line class="skip" x1="445" y1="202" x2="640" y2="296"/>
+
+  <text class="pullink sans" x="542" y="72" text-anchor="middle">pull</text>
+  <text class="pushink sans" x="520" y="176">push</text>
+  <text class="muted sans" x="544" y="274" text-anchor="end">never compared</text>
+
+  <!-- brain vectors -->
+  <circle class="brain" cx="445" cy="82" r="14"/>
+  <circle class="brain" cx="445" cy="142" r="14"/>
+  <circle class="brain" cx="445" cy="202" r="14"/>
+
+  <!-- text vectors -->
+  <circle class="text" cx="640" cy="82" r="14"/>
+  <circle class="text" cx="640" cy="202" r="14"/>
+  <circle class="chip" cx="640" cy="296" r="14"/>
+
+  <!-- texts, through the frozen text model -->
+  <rect class="chip" x="720" y="60" width="210" height="44" rx="8"/>
+  <text class="cell mono" x="734" y="80">the cat sat</text>
+  <text class="muted sans" x="734" y="96">3 words</text>
+
+  <rect class="chip" x="720" y="180" width="210" height="44" rx="8"/>
+  <text class="cell mono" x="734" y="200">a dog ran</text>
+  <text class="muted sans" x="734" y="216">3 words</text>
+
+  <rect class="chip" x="720" y="274" width="210" height="44" rx="8"/>
+  <text class="cell mono" x="734" y="294">we walked home in the rain</text>
+  <text class="muted sans" x="734" y="310">6 words</text>
+
+  <line class="wire" x1="720" y1="82" x2="658" y2="82" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="720" y1="202" x2="658" y2="202" marker-end="url(#training-objective-arrow)"/>
+  <line class="wire" x1="720" y1="296" x2="658" y2="296" marker-end="url(#training-objective-arrow)"/>
+  <text class="muted sans" x="825" y="146" text-anchor="middle">a frozen text model,</text>
+  <text class="muted sans" x="825" y="162" text-anchor="middle">one vector per distinct text</text>
+
+  <!-- legend -->
+  <line class="pull" x1="30" y1="360" x2="70" y2="360"/>
+  <text class="cell sans" x="82" y="364">pull together: a reading and the text that was read. Two readers of one sentence meet at one vector.</text>
+  <line class="push" x1="30" y1="384" x2="70" y2="384"/>
+  <text class="cell sans" x="82" y="388">push apart: a reading and another text of about the same length, in the same task.</text>
+  <line class="skip" x1="30" y1="408" x2="70" y2="408"/>
+  <text class="cell sans" x="82" y="412">never compared: a text outside the length band (loss.band, in words), so length cannot be the shortcut.</text>
+</svg>

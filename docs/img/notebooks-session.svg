@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 484" width="960" height="484" role="img" aria-labelledby="notebooks-session-title notebooks-session-desc">
+  <title id="notebooks-session-title">One notebook session: the host passes each cell to the kernel that runs it</title>
+  <desc id="notebooks-session-desc">On the left, the cells of a notebook from top to bottom: a markdown header, the bootstrap cell, the setup cell, plain cells, shell and host cells, and the end-session cell. The bootstrap, setup, shell, host and end cells are coloured as the host; plain cells are coloured as a child. In the middle, the host kernel, which imports only the_colab and holds the bridge and the sampler. The bridge sends plain cells to one of two children on the right: the Python child, a Python 3.14 kernel that imports the and the_notebook, when the engine is python; or the evcxr child, a Rust kernel with the helper crate loaded as nb, when the engine is rust. Along the bottom, what the session keeps on disk: the products that setup finds or builds, the session folder that takes stage marks and sampler readings, the store and its tier that either child works through, and the results bundle that is exported.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .crate { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .host { fill: #fff8c5; stroke: #9a6700; }
+    .child { fill: #ddf4ff; stroke: #54aeff; }
+    .disk { fill: #dafbe1; stroke: #1a7f37; }
+    .wire { fill: none; stroke: #59636e; stroke-width: 1.5; }
+    .head { fill: #59636e; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .crate { stroke: #656c76; }
+      .host { fill: #272115; stroke: #d29922; }
+      .child { fill: #121d2f; stroke: #1f6feb; }
+      .disk { fill: #12261e; stroke: #3fb950; }
+      .wire { stroke: #9198a1; }
+      .head { fill: #9198a1; }
+    }
+  </style>
+
+  <defs>
+    <marker id="notebooks-session-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="483" rx="14"/>
+
+  <text class="row sans" x="30" y="34">ONE SESSION: THE HOST PASSES EACH CELL TO THE KERNEL THAT RUNS IT</text>
+
+  <!-- The notebook's coloured by where each runs -->
+  <rect class="crate" x="30" y="50" width="220" height="250" rx="10"/>
+  <text class="name sans" x="46" y="74">the notebook</text>
+  <text class="muted sans" x="46" y="92">coloured by where each runs</text>
+  <rect class="chip" x="46" y="104" width="188" height="26" rx="5"/>
+  <text class="cell sans" x="58" y="122">1  header (markdown)</text>
+  <rect class="host" x="46" y="136" width="188" height="26" rx="5"/>
+  <text class="cell sans" x="58" y="154">2  bootstrap cell</text>
+  <rect class="host" x="46" y="168" width="188" height="26" rx="5"/>
+  <text class="cell sans" x="58" y="186">3  setup cell (a form)</text>
+  <rect class="child" x="46" y="200" width="188" height="26" rx="5"/>
+  <text class="cell sans" x="58" y="218">plain cells: the work</text>
+  <rect class="host" x="46" y="232" width="188" height="26" rx="5"/>
+  <text class="cell sans" x="58" y="250">%%bash, %%host cells</text>
+  <rect class="host" x="46" y="264" width="188" height="26" rx="5"/>
+  <text class="cell sans" x="58" y="282">last: end the session</text>
+
+  <line class="wire" x1="250" y1="175" x2="298" y2="175" marker-end="url(#notebooks-session-arrow)"/>
+
+  <!-- The host kernel -->
+  <rect class="host" x="300" y="50" width="270" height="250" rx="10"/>
+  <text class="name sans" x="316" y="74">host kernel</text>
+  <text class="muted sans" x="316" y="92">the kernel the notebook opened with</text>
+  <rect class="chip" x="316" y="104" width="238" height="44" rx="5"/>
+  <text class="cell mono" x="328" y="122">the_colab</text>
+  <text class="muted sans" x="328" y="138">the only package it imports</text>
+  <rect class="chip" x="316" y="156" width="238" height="44" rx="5"/>
+  <text class="name sans" x="328" y="174">bridge</text>
+  <text class="muted sans" x="328" y="190">sends each cell to its kernel</text>
+  <rect class="chip" x="316" y="208" width="238" height="44" rx="5"/>
+  <text class="name sans" x="328" y="226">sampler</text>
+  <text class="muted sans" x="328" y="242">a process: CPU, RAM, disk, GPU</text>
+  <text class="muted sans" x="316" y="280">runs the bootstrap, setup, end cells</text>
+
+  <path class="wire" d="M570 170 L605 170 L605 108 L638 108" marker-end="url(#notebooks-session-arrow)"/>
+  <path class="wire" d="M570 186 L605 186 L605 242 L638 242" marker-end="url(#notebooks-session-arrow)"/>
+
+  <!-- The Python child -->
+  <rect class="child" x="640" y="50" width="290" height="115" rx="10"/>
+  <text class="name sans" x="656" y="74">Python child</text>
+  <text class="muted sans" x="656" y="92">a Python 3.14 kernel</text>
+  <rect class="chip" x="656" y="104" width="258" height="26" rx="5"/>
+  <text class="cell mono" x="668" y="122">import the, the_notebook</text>
+  <text class="muted sans" x="656" y="152">runs plain cells when engine='python'</text>
+
+  <!-- The evcxr child -->
+  <rect class="child" x="640" y="185" width="290" height="115" rx="10"/>
+  <text class="name sans" x="656" y="209">evcxr child</text>
+  <text class="muted sans" x="656" y="227">a Rust kernel, a pinned release</text>
+  <rect class="chip" x="656" y="239" width="258" height="26" rx="5"/>
+  <text class="cell mono" x="668" y="257">use the_notebook as nb;</text>
+  <text class="muted sans" x="656" y="287">runs plain cells when engine='rust'</text>
+
+  <!-- What the session keeps on disk -->
+  <path class="wire" d="M340 300 L340 325 L135 325 L135 348" marker-end="url(#notebooks-session-arrow)"/>
+  <text class="muted sans" x="150" y="319">setup finds or builds them</text>
+  <line class="wire" x1="400" y1="300" x2="400" y2="348" marker-end="url(#notebooks-session-arrow)"/>
+  <text class="muted sans" x="408" y="330">stage marks, readings</text>
+  <line class="wire" x1="670" y1="300" x2="670" y2="348" marker-end="url(#notebooks-session-arrow)"/>
+  <text class="muted sans" x="678" y="330">either child: plans, runs</text>
+  <line class="wire" x1="850" y1="300" x2="850" y2="348" marker-end="url(#notebooks-session-arrow)"/>
+  <text class="muted sans" x="858" y="330">export</text>
+
+  <rect class="disk" x="30" y="350" width="210" height="92" rx="8"/>
+  <text class="name sans" x="46" y="374">products</text>
+  <text class="cell sans" x="46" y="396">the wheel and the binary</text>
+  <text class="muted sans" x="46" y="416">built once per product key</text>
+
+  <rect class="disk" x="255" y="350" width="210" height="92" rx="8"/>
+  <text class="name sans" x="271" y="374">session folder</text>
+  <text class="cell sans" x="271" y="396">form values, stage marks,</text>
+  <text class="cell sans" x="271" y="412">sampler readings</text>
+
+  <rect class="disk" x="480" y="350" width="210" height="92" rx="8"/>
+  <text class="name sans" x="496" y="374">store, and its tier</text>
+  <text class="cell sans" x="496" y="396">every expensive result</text>
+  <text class="muted sans" x="496" y="416">a finished run is a hit</text>
+
+  <rect class="disk" x="705" y="350" width="225" height="92" rx="8"/>
+  <text class="name sans" x="721" y="374">results bundle</text>
+  <text class="cell sans" x="721" y="396">cards, reports, embeddings</text>
+  <text class="muted sans" x="721" y="416">read with no store or build</text>
+
+  <text class="muted sans" x="30" y="466">Everything a notebook makes is under res/notebooks/ in the workspace. On Colab with Drive, products and bundles go to Drive.</text>
+</svg>

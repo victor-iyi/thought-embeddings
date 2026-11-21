@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="notebooks-colab-title notebooks-colab-desc">
+  <title id="notebooks-colab-title">A Colab session, and what a lost VM loses</title>
+  <desc id="notebooks-colab-desc">Top: four boxes from left to right. On your machine, the train plan command with push-inputs makes a plan. It goes to Drive, whose store folder is the tier and which also holds the source bundle. A Colab VM opens the plan by its key, trains and scores it. Its states and the results bundle go back to Drive. Below, two panels. Left, on the VM's own disk and gone with the VM: the source, the Python environment and rustup, a build in progress, the work of a run in flight since its last state on the tier, the local store, and the demo and fixture workspaces. Right, on Drive and kept for the next VM: every product already published, finished runs, each session's resource ledger to its last closed stage, and results bundles already exported. A new VM at the same build key fetches the wheel and the binary; opening the same plan key finds finished runs as hits and trains the rest.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .card { fill: #ffffff; stroke: #d1d9e0; }
+    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
+    .cell { fill: #1f2328; font-size: 11.5px; }
+    .muted { fill: #59636e; font-size: 11px; }
+    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+    .lost { fill: #ffebe9; stroke: #cf222e; }
+    .kept { fill: #dafbe1; stroke: #1a7f37; }
+    .wire { fill: none; stroke: #59636e; stroke-width: 1.5; }
+    .head { fill: #59636e; }
+
+    @media (prefers-color-scheme: dark) {
+      .card { fill: #0d1117; stroke: #3d444d; }
+      .name, .cell { fill: #f0f6fc; }
+      .muted { fill: #9198a1; }
+      .row { fill: #656c76; }
+      .chip { fill: #151b23; stroke: #3d444d; }
+      .lost { fill: #25171c; stroke: #f85149; }
+      .kept { fill: #12261e; stroke: #3fb950; }
+      .wire { stroke: #9198a1; }
+      .head { fill: #9198a1; }
+    }
+  </style>
+
+  <defs>
+    <marker id="notebooks-colab-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="0.5" y="0.5" width="959" height="399" rx="14"/>
+
+  <text class="row sans" x="30" y="34">PLAN WHERE THE DATA IS, TRAIN ON COLAB</text>
+
+  <rect class="chip" x="30" y="50" width="210" height="78" rx="8"/>
+  <text class="name sans" x="42" y="72">1  your machine</text>
+  <text class="cell mono" x="42" y="92">the train plan</text>
+  <text class="cell mono" x="42" y="108">--push-inputs</text>
+  <line class="wire" x1="240" y1="89" x2="258" y2="89" marker-end="url(#notebooks-colab-arrow)"/>
+
+  <rect class="kept" x="260" y="50" width="210" height="78" rx="8"/>
+  <text class="name sans" x="272" y="72">2  Drive</text>
+  <text class="cell sans" x="272" y="92">store/ is the tier: the plan and</text>
+  <text class="cell sans" x="272" y="108">its inputs; the source bundle</text>
+  <line class="wire" x1="470" y1="89" x2="488" y2="89" marker-end="url(#notebooks-colab-arrow)"/>
+
+  <rect class="chip" x="490" y="50" width="210" height="78" rx="8"/>
+  <text class="name sans" x="502" y="72">3  Colab VM</text>
+  <text class="cell sans" x="502" y="92">opens the plan by its key,</text>
+  <text class="cell sans" x="502" y="108">trains and scores it</text>
+  <line class="wire" x1="700" y1="89" x2="718" y2="89" marker-end="url(#notebooks-colab-arrow)"/>
+
+  <rect class="kept" x="720" y="50" width="210" height="78" rx="8"/>
+  <text class="name sans" x="732" y="72">4  Drive</text>
+  <text class="cell sans" x="732" y="92">the runs' states on the tier,</text>
+  <text class="cell sans" x="732" y="108">the results bundle</text>
+
+  <text class="row sans" x="30" y="158">WHEN THE VM GOES AWAY</text>
+
+  <rect class="lost" x="30" y="172" width="440" height="198" rx="10"/>
+  <text class="name sans" x="46" y="196">On the VM's own disk: gone with the VM</text>
+  <text class="cell sans" x="46" y="220">the source, the Python 3.14 environment, rustup</text>
+  <text class="cell sans" x="46" y="240">a build in progress</text>
+  <text class="cell sans" x="46" y="260">a run in flight: its work since its last state on the tier</text>
+  <text class="cell sans" x="46" y="280">the local store (on Colab, the clone's own res/store)</text>
+  <text class="cell sans" x="46" y="300">the demo and fixture workspaces and their stores</text>
+  <text class="muted sans" x="46" y="328">A running run sends a state to the tier when it pauses,</text>
+  <text class="muted sans" x="46" y="344">stops or ends.</text>
+
+  <rect class="kept" x="490" y="172" width="440" height="198" rx="10"/>
+  <text class="name sans" x="506" y="196">On Drive: kept for the next VM</text>
+  <text class="cell sans" x="506" y="220">every product already published: the wheel, the binary</text>
+  <text class="cell sans" x="506" y="240">finished runs: their states are on the tier (store/)</text>
+  <text class="cell sans" x="506" y="260">each session's resource ledger, to its last closed stage</text>
+  <text class="cell sans" x="506" y="280">results bundles already exported</text>
+  <text class="muted sans" x="506" y="328">A new VM at the same build key fetches the wheel and the binary.</text>
+  <text class="muted sans" x="506" y="344">Open the same plan key: finished runs are hits, the rest train.</text>
+</svg>

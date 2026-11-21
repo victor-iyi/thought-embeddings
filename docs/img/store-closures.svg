@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="store-closures-title store-closures-desc">
   <title id="store-closures-title">A closure is what one crate alone compiles</title>
-  <desc id="store-closures-desc">Three crates, the-ingest, the-data and the-view, each with its own closure, drawn as boxes of packages. All three compile the-store, and the-data and the-view also compile the-ir. The-data compiles the-adapter and flate2 and not the-ingest. The-ingest compiles the download stack: ureq, rustls and sha2. The-view compiles the-ir and the-store and none of the adapter or engine packages. An upgrade of rustls changes the closure of the-ingest only, so only the artifacts the-ingest makes get new keys; the-data and the-view keep their keys. Test-only dependencies and features that another crate turns on are in no closure, and a workspace package counts by name, not version. The closures live in closures.lock.</desc>
+  <desc id="store-closures-desc">Three crates, the-ingest, the-data and the-view, each with its own closure, drawn as boxes of packages. All three compile the-store, and the-data and the-view also compile the-ir. The-data compiles the-adapter and flate2 and not the-ingest. The-ingest compiles blake3, sha2 and the-adapter and, with its default features, no download stack: the HTTP client and rustls sit behind the net feature, which only the facade turns on. The-view compiles the-ir and the-store and none of the adapter or engine packages. An upgrade of rustls changes the closures of the facade, the command line, the benchmarks and the Python package, which turn net on, and none of these three; the-ingest, the-data and the-view keep their keys. Test-only dependencies and features that another crate turns on are in no closure, and a workspace package counts by name, not version. The closures live in closures.lock.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -42,16 +42,16 @@
   <rect class="crate" x="30" y="50" width="280" height="190" rx="10"/>
   <text class="name sans" x="46" y="74">the-ingest</text>
   <text class="muted sans" x="46" y="92">the engine</text>
-  <rect class="moved" x="46" y="108" width="120" height="26" rx="5"/>
-  <text class="cell mono" x="58" y="126">rustls</text>
+  <rect class="chip" x="46" y="108" width="120" height="26" rx="5"/>
+  <text class="cell mono" x="58" y="126">blake3</text>
   <rect class="chip" x="176" y="108" width="120" height="26" rx="5"/>
-  <text class="cell mono" x="188" y="126">ureq</text>
+  <text class="cell mono" x="188" y="126">the-adapter</text>
   <rect class="chip" x="46" y="142" width="120" height="26" rx="5"/>
   <text class="cell mono" x="58" y="160">sha2</text>
   <rect class="shared" x="176" y="142" width="120" height="26" rx="5"/>
   <text class="cell mono" x="188" y="160">the-store</text>
-  <text class="muted sans" x="46" y="196">and the rest of the download stack</text>
-  <text class="movedink sans" x="46" y="222">upgrade rustls: new keys</text>
+  <text class="muted sans" x="46" y="196">no client stack by default (feature net)</text>
+  <text class="movedink sans" x="46" y="222">upgrade rustls: keys kept</text>
 
   <!-- the-data -->
   <rect class="crate" x="340" y="50" width="280" height="190" rx="10"/>
@@ -65,7 +65,7 @@
   <text class="cell mono" x="368" y="160">the-ir</text>
   <rect class="shared" x="486" y="142" width="120" height="26" rx="5"/>
   <text class="cell mono" x="498" y="160">the-store</text>
-  <text class="muted sans" x="356" y="196">not the-ingest, ureq, rustls, sha2</text>
+  <text class="muted sans" x="356" y="196">not the-ingest, rustls, reqwest, sha2</text>
   <text class="keptink sans" x="356" y="222">upgrade rustls: keys kept</text>
 
   <!-- the-view -->

@@ -4,8 +4,8 @@
 that they do not depend on who was recorded. It scores them against baselines that use no brain data. It then turns
 them back into text with a frozen language model.
 
-New here? The [glossary](docs/glossary.md) explains every special word, and [documentation index](docs/README.md) lists
-every page.
+New here? [docs/](docs/README.md) is seven short pages built around figures, and the [glossary](docs/glossary.md)
+explains every special word.
 
 ## One core, three ways to use it
 
@@ -20,9 +20,6 @@ The system is written once, in Rust. You can reach it in three ways:
 | pack a batch      | `the::view::Frame::pack`      | `frame.pack(rows, fit)`            | none: a model asks for it          |
 
 The Python package is `thought_embeddings`; `import the` is the same package under a short name.
-
-This is a new design, not a port. The earlier Python system, [`zte`](https://github.com/victor-iyi/zte), handles one
-dataset (ZuCo). It stays frozen as the reference behind the published results.
 
 ## What a thought embedding must be
 
@@ -40,25 +37,10 @@ Each dataset has its own file format. An [adapter](docs/glossary.md#adapter) rea
 the data in one common form, **THE-IR**. Everything after the adapter reads only THE-IR. So an experiment written
 once runs on any dataset that has what it needs.
 
-```mermaid
-flowchart LR
-  src["source files<br/>res/data/&lt;id&gt;"] --> adapter["adapter<br/>one per dataset"]
-  adapter --> l2["native parse<br/>lossless"]
-  l2 --> ir[("THE-IR<br/>streams · spans · events<br/>extents · features · texts")]
-  ir --> views["the-view<br/>epochs · masks · splits · batches"]
-  views --> verdict["the-verdict<br/>metric + basis + floor"]
-  views --> train["the-train<br/>the-nn"]
-  train --> verdict
-  train --> telepath["the-telepath<br/>decoder"]
-  store[["the-store: every box above is a stored artifact"]] -.- l2
-  store -.- ir
-  store -.- views
+![The system on one page: source files, ingest, THE-IR, views, training and Verdict over the store, coloured by the
+docs page that explains each](docs/img/system-map.svg)
 
-  classDef planned stroke-dasharray: 4 3
-  class train,telepath planned
-```
-
-Solid boxes work today. Dashed boxes are planned.
+The dashed box is planned. [Status](#status) says which crates are marked built.
 
 Three ideas hold it together:
 
@@ -87,6 +69,7 @@ is a join on that id, not a guess.
 | Crate          | Phase | Built | Summary                                                                                                             |
 | -------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------- |
 | `the-store`    | 0     | yes   | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                       |
+| `the-io`       | 0     | no    | The one async runtime, for sockets and timers                                                                       |
 | `the-ir`       | 1     | yes   | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities                   |
 | `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)                 |
 | `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity                    |
@@ -107,9 +90,10 @@ is a join on that id, not a guess.
 
 <!-- crates:end -->
 
-A crate is marked built once its phase's [gate](docs/glossary.md#gate) has passed. Phase 2's gate passed:
 `the-view` (epochs, masks, splits, frames, fitted transforms, resampling, band power, packed batches) and
-`the-verdict` (scores with their basis, floors, statistics) match the Python reference on a real checkpoint.
+`the-verdict` (scores with their basis, floors, statistics) are marked built in phase 2. Their tests hold every metric
+to brute-force computations on synthetic cases, on one thread and on many. Phase 2's pass condition waits for the
+owner's confirmation, so its [gate](docs/glossary.md#gate) is not yet counted as passed.
 
 Five more workspace members are not library crates: `the` (the Rust facade), `the-cli` (the binary), `the-bench`
 (the benchmarks), `the-py` (the Python package, in `bindings/python`) and `the-testguard` (the test runner, in
@@ -140,7 +124,7 @@ for event, samples in zuco.recording(0).epochs('fixation', 'eeg'):
     ...                                      # (samples, channels) float32; a view, no copy, if stored in one place
 ```
 
-**[Usage](docs/guide/usage.md)** has every command: builds, data, the store, benchmarks, Python, tests, logging.
+**[Guide](docs/guide.md)** has the rest: a first run with no data, the commands, Python, benchmarks, tests.
 
 ## The `the` binary
 
@@ -149,7 +133,7 @@ the datasets [--tier N] [--all]
 the ingest probe FILE | fetch | build [--fetch] | status | verify
 the store status | ls | verify [KEY] [--force] | pin NAME KEY | unpin NAME | pins | gc [--apply] | push
 the bench [--suite NAME] [--quick] [--no-save] [FILTER ...]
-the verdict score --embeddings FILE.npz | floors --dataset ID | parity --npz FILE.npz --expected FILE.json
+the verdict score --embeddings FILE.npz | floors --dataset ID
 the train plan | run | matrix | worker | resume
 the runs ls | show | events | diff | summary | verify | pause | resume | stop | seal | export | pin | unpin | rm | prune
 the dash [--bind ADDR] [--port P] [--no-control] | snapshot (--run RUN... | --plan PLAN) --out FILE
@@ -168,79 +152,31 @@ Two are implemented: ZuCo 1.0 (`zuco1`) and ZuCo 2.0 (`zuco2`). Both are EEG wit
 
 - The list of datasets: [`datasets/README.md`](datasets/README.md) and
   [`datasets/registry.toml`](datasets/registry.toml).
-- How to add one, step by step: [Adding a dataset](docs/datasets/adding-a-dataset.md).
-- The two ZuCo datasets in detail: [docs/datasets/](docs/datasets/).
-
-## The store
-
-```mermaid
-flowchart LR
-  ask["get_or_create(recipe)"] --> local{"in res/store?"}
-  local -- yes --> hit["hit"]
-  local -- no --> remote{"in remote tier?"}
-  remote -- yes --> fetched["fetched"]
-  remote -- no --> run["run producer<br/>(one per key at a time)"] --> created["created"]
-```
-
-A result's [key](docs/glossary.md#key) is a hash of the code that made it, its settings and its inputs. The store
-looks the key up before doing any work. [The store](docs/store/README.md) explains it.
-
-## Where files go
-
-```text
-res/                 git-ignored
-├── data/<id>/       source files, read only        $THE_DATA overrides the parent folder
-├── parity/<id>/     independent reader's digests   $THE_PARITY
-└── store/           every artifact                 $THE_STORE
-```
-
-Each folder also has a command-line flag, which wins over the variable. A `.env` file at the workspace root can set
-the variables. [Configuration](docs/guide/configuration.md) has the rules.
-
-## Benchmarks
-
-```sh
-cargo bench -p the-bench                 # every suite: time, throughput, heap, compared with the previous run
-cargo bench -p the-bench --bench store   # one suite, by its name
-the bench --quick                        # a smoke run from the binary: every benchmark once, nothing saved
-```
-
-[Performance](docs/design/performance.md) says how to read the table.
-[Speed and memory](docs/design/speed-and-memory.md) says what the design does to be fast.
-
-[Benchmarks](docs/guide/benchmarks.md) has every suite, the device they run on, and how to measure the Python `zte`.
+- How to add one, step by step: [Adding a dataset](docs/data.md#adding-a-dataset).
+- The two ZuCo datasets side by side: [ZuCo](docs/data.md#zuco).
 
 ## Experiments
 
 [`experiments/catalog.toml`](experiments/catalog.toml) holds the experiments: recipes that name no dataset, the way each
 is scored, and the datasets it runs on. Only what it lists is run. Its header describes the format, and the file also
-marks the workspace root. [Training](docs/training/README.md) says how a plan and a run are made from it.
-
-## Examples
-
-**[Examples](docs/guide/examples.md)** lists every example, Rust and Python. Almost all run with no data and no
-arguments. Six to start with:
-
-```sh
-cargo run -p the --example pipeline               # the whole system on a made-up dataset, stage by stage
-cargo run -p the-ingest --example csv_dataset     # the smallest complete adapter
-cargo run -p the-view --example fold_to_samples   # from a dataset to the samples a fold trains on
-cargo run -p the-view --example train_batches     # a frame, a fitted transform and packed batches for a model
-cargo run -p the-data --example zuco_walkthrough  # a made-up ZuCo file through the engine
-cargo run -p the-train --features testing --example scratch_run   # one run, trained and scored on synthetic data
-```
-
-To try training with no data and no download, [First run](docs/guide/first-run.md) walks through a demo workspace:
-plan, train, pause, resume and export a run.
+marks the workspace root. [Models, training and runs](docs/training.md) says how a plan and a run are made from it.
 
 ## Documentation
 
-**[documentation index](docs/README.md)** is the index. Start with the [glossary](docs/glossary.md) if a word is new.
+| Page | Read it to |
+| --- | --- |
+| [Guide](docs/guide.md) | run it: a first run with no data, the commands, where files go, Python, examples, tests |
+| [Getting a dataset in](docs/data.md) | see how any dataset becomes THE-IR, and add one |
+| [Views and Verdict](docs/evaluation.md) | cut a dataset into epochs, folds and batches, and score honestly |
+| [Models, training and runs](docs/training.md) | follow a recipe from a model to a run on disk and the dashboard |
+| [How it fits together](docs/architecture.md) | understand the store, keys and threads |
+| [Notebooks](docs/notebooks.md) | open, write and read the Jupyter notebooks, locally or on Colab |
+| [Glossary](docs/glossary.md) | look up a word |
 
 ## Development
 
 ```sh
-scripts/check.sh               # everything CI runs; details in docs/guide/usage.md
+scripts/check.sh               # everything CI runs; details in docs/guide.md
 ```
 
 ## Licence
