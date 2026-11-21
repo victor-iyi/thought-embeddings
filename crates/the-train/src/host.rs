@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use the_compute::{BUILT, DeviceIdentity, Settings, TuningReport, tuning_report};
+use the_compute::{BUILT, Compute, ComputeError, DeviceIdentity, Settings, TuningReport, tuning_report};
 use the_store::{Cancel, StoreError};
 
 use crate::error::TrainError;
@@ -112,41 +112,74 @@ fn entry(part: &PartInfo) -> PartEntry {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
+/// The name of the thread [`resolve_beside`] opens the device on.
+const DEVICE_THREAD: &str = "the-device";
 
-  #[test]
-  fn every_part_is_listed_once_under_its_slot_with_its_needs_and_only_given_defaults() {
-    let listed = parts_by_slot();
-    let slots = listed["slots"].as_array().cloned().unwrap_or_default();
-    let mut seen = 0;
-
-    assert_eq!(slots.len(), SLOTS.len());
-
-    for slot in &slots {
-      for part in slot["parts"].as_array().cloned().unwrap_or_default() {
-        let info = PARTS
-          .iter()
-          .find(|info| info.slot == slot["slot"] && info.kind == part["name"])
-          .expect("every listed part is one of PARTS");
-
-        assert_eq!(part["version"], info.version);
-        assert_eq!(part["needs"], json!(info.requires));
-
-        for (field, written) in info
-          .fields
-          .iter()
-          .zip(part["fields"].as_array().cloned().unwrap_or_default())
-        {
-          assert_eq!(written["name"], field.name);
-          assert_eq!(written.get("default").is_some(), !field.default.is_empty());
-        }
-
-        seen += 1;
-      }
-    }
-
-    assert_eq!(seen, PARTS.len());
-  }
+/// Opens the device `requested` names under `settings` on a thread of its own, named `the-device`, while `reads`
+/// (the host's spec, registry or run lookups) run on the calling thread: the device and the reads arrive together.
+///
+/// `reads` starts no device work and needs no [`Send`], so a host's reads may hold what only its own thread may
+/// hold. When both fail, the reads' error is the one returned, as a host that read first and opened the device after
+/// would have reported it.
+///
+/// # Errors
+///
+/// The reads' error; else the device's, as [`Compute::resolve`] reports it.
+///
+/// # Panics
+///
+/// When the device thread panics, the panic goes on on the calling thread.
+///
+/// # Examples
+///
+/// ```no_run
+/// use the_compute::Settings;
+///
+/// let settings = Settings::in_dir(std::env::temp_dir().join("the-tuning"));
+/// let (compute, spec) =
+///   the_train::host::resolve_beside(Some("flex"), &settings, || Ok::<_, the_train::error::TrainError>("a spec"))?;
+///
+/// assert_eq!(spec, "a spec");
+/// println!("{}", compute.identity().id);
+/// # Ok::<(), the_train::error::TrainError>(())
+/// ```
+pub fn resolve_beside<T, E, F>(requested: Option<&str>, settings: &Settings, reads: F) -> Result<(Compute, T), E>
+where
+  F: FnOnce() -> Result<T, E>,
+  E: From<ComputeError>,
+{
+  beside(|| Compute::resolve(requested, settings), reads)
 }
+
+/// [`resolve_beside`] over any way of opening a device: `open` on the device thread, `reads` on this one.
+///
+/// # Errors
+///
+/// As [`resolve_beside`].
+fn beside<T, E, F>(open: impl FnOnce() -> Result<Compute, ComputeError> + Send, reads: F) -> Result<(Compute, T), E>
+where
+  F: FnOnce() -> Result<T, E>,
+  E: From<ComputeError>,
+{
+  std::thread::scope(|scope| {
+    let device = std::thread::Builder::new()
+      .name(DEVICE_THREAD.to_owned())
+      .spawn_scoped(scope, open);
+
+    let read = reads();
+    let compute = match device {
+      Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+      Err(error) => Err(ComputeError::Spec(format!(
+        "the device thread could not start: {error}"
+      ))),
+    };
+
+    // The reads' error first: the one a host that read before it opened the device reported.
+    let read = read?;
+
+    Ok((compute?, read))
+  })
+}
+
+#[cfg(test)]
+mod tests;

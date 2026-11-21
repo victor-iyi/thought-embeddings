@@ -13,6 +13,9 @@ pub(crate) use gradcache::gradients_of;
 pub use gradcache::{StepGradients, cached_gradients, full_gradients};
 pub use moments::STATE_TENSORS;
 pub(crate) use moments::record_for;
+#[cfg(feature = "testing")]
+pub(crate) use ring::IssuedRead;
+pub(crate) use ring::lag_for;
 pub use schedule::rate;
 pub use stepper::{Stepper, parameters};
 
@@ -65,3 +68,6 @@ pub enum OptimError {
   #[error("optim: reading the training scalars: {0}")]
   Read(String),
 }
+
+#[cfg(test)]
+mod tests;

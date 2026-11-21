@@ -18,6 +18,9 @@ mod program;
 mod record;
 mod seal;
 mod selection;
+#[cfg(test)]
+mod tests;
+mod uploads;
 
 use std::time::Duration;
 
@@ -29,8 +32,9 @@ use the_runs::live::Holder;
 use the_runs::probe::Probe;
 use the_store::{Artifact, Cancel, Key, Recipe, Store};
 
-pub use program::{Boundary, Budget, Program, ProgramInfo, Progress, RunCx, Scored, Snapshot, StatePart, Unit};
+pub use program::{Best, Boundary, Budget, Program, ProgramInfo, Progress, RunCx, Scored, Snapshot, StatePart, Unit};
 pub use selection::{Selection, SelectionRule};
+pub use uploads::OpenUploads;
 
 use crate::error::TrainError;
 use crate::recipe::Exec;
@@ -82,6 +86,12 @@ pub enum LifecycleError {
     key: Key,
     /// What is wrong.
     reason: String,
+  },
+  /// A best the program said it kept on its device was not handed back at the seal.
+  #[error("the best of unit {unit} was kept on the device, but the program did not hand it back at the seal")]
+  BestLost {
+    /// The unit the best was found at.
+    unit: u64,
   },
   /// The artifact under a run's key is not a run's record.
   #[error("the artifact {key} is a `{kind}`, not a run's record")]
@@ -170,7 +180,7 @@ pub enum Supersession {
   },
 }
 
-/// How a call to [`Lifecycle::run`] ended.
+/// How a call to [`Lifecycle::run`] (or [`Lifecycle::run_deferred`]) ended.
 #[derive(Clone, Debug)]
 pub enum Outcome {
   /// The record existed: no work was done.
@@ -240,6 +250,10 @@ pub enum Point {
 /// What a test runs at each [`Point`]; an error ends the run there, as a failure would.
 pub type Hook<'a> = Box<dyn FnMut(Point) -> Result<(), TrainError> + Send + 'a>;
 
+/// What a host runs once, with the run's key, when an attempt has opened the run: from then on the run reads by that
+/// key.
+pub type OnOpen<'a> = Box<dyn FnOnce(&Key) + Send + 'a>;
+
 /// Drives one program to the end, or to a stop. Knows units, states and events; never a batch, a loss or a tensor.
 pub struct Lifecycle<'a> {
   /// The store, without its tier: every publish goes here.
@@ -262,6 +276,8 @@ pub struct Lifecycle<'a> {
   cadence_units: Option<u64>,
   /// What a test runs at each point; only a test build can set one.
   hook: Option<Hook<'a>>,
+  /// What runs once the attempt has opened the run.
+  on_open: Option<OnOpen<'a>>,
 }
 
 impl std::fmt::Debug for Lifecycle<'_> {
@@ -291,6 +307,7 @@ impl<'a> Lifecycle<'a> {
       cadence: Duration::from_secs(exec.checkpoint.secs),
       cadence_units: None,
       hook: None,
+      on_open: None,
     }
   }
 
@@ -345,6 +362,15 @@ impl<'a> Lifecycle<'a> {
     self
   }
 
+  /// Runs `on_open` once an attempt has opened the run (its lock, its pins and its journal written), before anything
+  /// trains; a run the store already holds, or that another process holds, opens no attempt and never calls it.
+  #[must_use]
+  pub fn with_on_open(mut self, on_open: OnOpen<'a>) -> Self {
+    self.on_open = Some(on_open);
+
+    self
+  }
+
   /// Runs `hook` at every [`Point`] of the loop.
   #[cfg(feature = "testing")]
   #[must_use]
@@ -366,7 +392,30 @@ impl<'a> Lifecycle<'a> {
     run: RunIdentity,
     build: impl FnOnce(&mut RunCx<'_>) -> Result<Box<dyn Program>, TrainError>,
   ) -> Result<Outcome, TrainError> {
-    attempt::run(self, run, build)
+    let (outcome, uploads) = self.run_deferred(run, build)?;
+
+    if let Some(uploads) = uploads {
+      uploads.close_now();
+    }
+
+    Ok(outcome)
+  }
+
+  /// As [`run`](Self::run), but the run's uploader comes back unclosed beside the outcome, for the caller to drain:
+  /// everything else an attempt does at its end (the record's last wait for the tier, the journal, the live folder)
+  /// is done before it returns. A caller releases the run's claim only after [`OpenUploads::close`].
+  ///
+  /// # Errors
+  ///
+  /// As [`run`](Self::run); on an error the uploader is closed before it returns.
+  pub fn run_deferred(
+    self,
+    run: RunIdentity,
+    build: impl FnOnce(&mut RunCx<'_>) -> Result<Box<dyn Program>, TrainError>,
+  ) -> Result<(Outcome, Option<OpenUploads>), TrainError> {
+    let (outcome, uploader) = attempt::run(self, run, build, true)?;
+
+    Ok((outcome, uploader.map(OpenUploads::new)))
   }
 
   /// Runs the hook at `point`, when there is one.

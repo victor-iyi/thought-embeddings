@@ -13,6 +13,7 @@ use burn::module::{Module, ModuleMapper, Param};
 use burn::optim::{AdamW, AdamWState, DynOptimizer, DynState, GradientsParams, StateSink, StateSource, join_path};
 use burn::store::burn_pack::{Reader, Scalar, Tensor as PackTensor, Writer};
 use burn::tensor::{Bytes, Device, Tensor, TensorData};
+use the_nn::weights::{OneRead, ReadBack};
 
 use super::OptimError;
 
@@ -178,6 +179,125 @@ impl Moments {
 
     Ok(devices)
   }
+}
+
+/// One parameter's moments registered in a [`OneRead`]: its id, rank, step count, path and the indices of its
+/// tensors, each with the leaf name its record gives it.
+#[derive(Clone, Debug)]
+pub(super) struct Registered {
+  /// The parameter id.
+  id: u64,
+  /// The state's rank.
+  rank: usize,
+  /// Updates the moments aggregate.
+  time: usize,
+  /// The parameter's module path.
+  path: String,
+  /// Each moment: its leaf name and its index in the read.
+  tensors: Vec<(&'static str, usize)>,
+}
+
+impl Moments {
+  /// Registers every state tensor in `read`, in rising parameter order, as [`record`](Self::record) writes them.
+  ///
+  /// # Errors
+  ///
+  /// [`OptimError::Record`] for a state of a rank no parameter here has (above 4).
+  pub(super) fn register(&self, read: &mut OneRead) -> Result<Vec<Registered>, OptimError> {
+    let mut registered = Vec::with_capacity(self.slots.len());
+
+    for (id, slot) in &self.slots {
+      let rank = slot.state.rank();
+      let (time, tensors) = match rank {
+        1 => register_moments::<1>(&slot.state, read),
+        2 => register_moments::<2>(&slot.state, read),
+        3 => register_moments::<3>(&slot.state, read),
+        4 => register_moments::<4>(&slot.state, read),
+        rank => return Err(OptimError::Record(format!("parameter {id} has a state of rank {rank}"))),
+      };
+
+      registered.push(Registered {
+        id: *id,
+        rank,
+        time,
+        path: slot.path.clone(),
+        tensors,
+      });
+    }
+
+    Ok(registered)
+  }
+}
+
+/// The record [`Moments::record`] writes, from the moments `registered` and the host data `back` read for them.
+///
+/// # Errors
+///
+/// [`OptimError::Record`] when a registered tensor was not read back or the record cannot be written.
+pub(super) fn record_from(registered: &[Registered], back: &ReadBack) -> Result<Vec<u8>, OptimError> {
+  let mut tensors = Vec::new();
+  let mut writer_scalars: BTreeMap<String, Scalar> = BTreeMap::new();
+
+  // `AdamW`'s state flattens as `<id>.momentum.time` (a scalar), then each moment as `<id>.momentum.<leaf>`.
+  for moments in registered {
+    let prefix = moments.id.to_string();
+    let momentum = join_path(&prefix, MOMENTUM);
+
+    writer_scalars.insert(join_path(&momentum, TIME), Scalar::from(moments.time));
+    writer_scalars.insert(join_path(&prefix, RANK_KEY), Scalar::from(moments.rank));
+
+    for &(leaf, index) in &moments.tensors {
+      let data = back
+        .tensor(index)
+        .ok_or_else(|| OptimError::Record(format!("parameter {}'s `{leaf}` was not read back", moments.id)))?;
+      let (bytes, shape, dtype) = data.clone().into_parts();
+
+      tensors.push(PackTensor::new(
+        join_path(&momentum, leaf),
+        dtype,
+        shape,
+        Some(moments.id),
+        bytes,
+      ));
+    }
+  }
+
+  let mut writer = Writer::new(tensors);
+
+  for (key, value) in &writer_scalars {
+    writer = writer.with_scalar(key, *value);
+  }
+
+  for moments in registered {
+    writer = writer.with_metadata(&moments.id.to_string(), &moments.path);
+  }
+
+  let bytes = writer
+    .into_bytes()
+    .map_err(|error| OptimError::Record(error.to_string()))?;
+
+  Ok(bytes.to_vec())
+}
+
+/// The field of `AdamW`'s state that holds its moments.
+const MOMENTUM: &str = "momentum";
+
+/// The scalar of the moments that counts the updates they aggregate.
+const TIME: &str = "time";
+
+/// Registers the moments of an `AdamW` state of rank `D` in `read`: their step count and each moment's leaf and index.
+fn register_moments<const D: usize>(state: &DynState, read: &mut OneRead) -> (usize, Vec<(&'static str, usize)>) {
+  let momentum = &state.downcast_ref::<AdamWState<D>>().momentum;
+  let mut tensors = vec![
+    ("moment_1", read.tensor(momentum.moment_1.clone())),
+    ("moment_2", read.tensor(momentum.moment_2.clone())),
+  ];
+
+  if let Some(max) = &momentum.max_moment_2 {
+    tensors.push(("max_moment_2", read.tensor(max.clone())));
+  }
+
+  (momentum.time, tensors)
 }
 
 /// The optimiser record `bytes` narrowed to the parameters whose id `keep` holds: their tensors, their scalars and

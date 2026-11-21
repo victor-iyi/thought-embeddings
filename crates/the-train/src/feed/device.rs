@@ -1,18 +1,20 @@
-//! The device side of the feed: the resident [`Arena`], and a step's upload into a [`DeviceBatch`].
+//! The device side of the feed: the resident [`Arena`], and a step's [`DeviceBatch`] made from its side table and
+//! samples.
 
 use burn::tensor::{Bool, Device, Int, Tensor, TensorData};
 use rayon::prelude::*;
 use the_compute::Compute;
 use the_compute::ops::rows_index;
 use the_nn::batch::{DeviceBatch, Tile};
-use the_nn::dropout::{HostMasks, MaskSource, upload_keys};
+use the_nn::dropout::{HostMasks, MaskSource};
 use the_store::{Cancel, Key};
 use the_view::{Batch, UNSET};
 
-use super::FeedError;
 use super::host::HostTile;
 use super::masks::HostMaskBuffers;
 use super::plan::{StepPlan, TilePlan};
+use super::side::DeviceSide;
+use super::{FeedError, FeedUploads};
 use crate::error::TrainError;
 use crate::guard::TrainFrame;
 
@@ -256,17 +258,21 @@ impl Arena {
     arena_bytes(self.rows, self.channels)
   }
 
-  /// Tile `tile` gathered from the arena: `samples [W, T, C]` and `valid [W, T]`, `T` the shape's samples.
+  /// Tile `tile` gathered from the arena, each window's first row and length given on the device: `samples
+  /// [W, T, C]` and `valid [W, T]`, `T` the shape's samples.
   ///
   /// The index is `where(0 <= t < len, start + t, R)` with `t = column - lead`, built from two short tensors and a
   /// broadcast, never from one `arange` as long as the output.
-  fn gather(&self, tile: &TilePlan, device: &Device) -> (Tensor<3>, Tensor<2, Bool>) {
+  pub(super) fn gather(
+    &self,
+    tile: &TilePlan,
+    (start, len): (Tensor<1, Int>, Tensor<1, Int>),
+    device: &Device,
+  ) -> (Tensor<3>, Tensor<2, Bool>) {
     let windows = tile.windows();
     let (samples, lead) = (tile.shape.samples(), tile.shape.lead());
     let pad = i64::try_from(self.rows).unwrap_or(i64::MAX);
 
-    let start = ints(&tile.start, device);
-    let len = ints(&tile.len, device);
     let (inner, _) = rows_index(start, len, samples - lead, 0, pad);
     let lead = Tensor::<2, Int>::full([windows, lead], pad, device);
     let index = Tensor::cat(vec![lead, inner], 1).reshape([windows * samples]);
@@ -296,21 +302,24 @@ pub(crate) enum Samples<'a> {
   Resident(&'a Arena),
 }
 
-/// Uploads `plan` as a [`DeviceBatch`] on the device of `compute`: its samples from `samples`, its masks from
-/// `masks` (`None`: the device builds them from the keys).
+/// Makes `plan`'s [`DeviceBatch`] on the device of `compute`: its integer tables cut from `side` (the step's side
+/// table, at this batch's tables), its samples from `samples`, its masks from `masks` (`None`: the device builds them
+/// from the keys).
 ///
 /// Host buffers are moved into the tensors, never copied here: this runs on the device thread, which the worker
 /// exists to keep free of packing and allocation.
 ///
 /// # Errors
 ///
-/// The errors of [`HostMasks::upload`].
-pub(crate) fn upload(
+/// The errors of [`DeviceSide::ints`] and of [`HostMasks::upload`].
+pub(crate) fn assemble(
   plan: &StepPlan,
   mut samples: Samples<'_>,
   masks: Option<&mut HostMaskBuffers>,
+  side: &mut DeviceSide,
   (seed, channels): (u64, usize),
   compute: &Compute,
+  uploads: &mut FeedUploads,
 ) -> Result<DeviceBatch, TrainError> {
   let device = compute.device();
   let mut tiles = Vec::with_capacity(plan.tiles.len());
@@ -319,6 +328,9 @@ pub(crate) fn upload(
     let (windows, length) = (tile.windows(), tile.shape.samples());
     let (x, valid) = match &mut samples {
       Samples::Stream(host) => {
+        side.skip();
+        side.skip();
+
         let buffers = &mut host[index];
         let x = Tensor::from_data(
           TensorData::new(std::mem::take(&mut buffers.samples), [windows, length, channels]),
@@ -328,36 +340,32 @@ pub(crate) fn upload(
           TensorData::new(std::mem::take(&mut buffers.valid), [windows, length]),
           device,
         );
+        uploads.samples += 2;
 
         (x, valid)
       }
-      Samples::Resident(arena) => arena.gather(tile, device),
+      Samples::Resident(arena) => {
+        let start = side.ints([windows])?;
+        let len = side.ints([windows])?;
+
+        arena.gather(tile, (start, len), device)
+      }
     };
 
     tiles.push(Tile {
       samples: x,
       valid,
-      class: Tensor::from_data(
-        TensorData::new(
-          tile.class.iter().map(|&class| i32::from(class)).collect::<Vec<i32>>(),
-          [windows],
-        ),
-        device,
-      ),
-      keys: upload_keys(&tile.keys, device),
+      class: side.ints([windows])?,
+      keys: side.ints([windows])?,
       tokens: tile.shape.tokens as usize,
       windows,
     });
   }
 
   let (rows, slots) = (plan.rows(), plan.slots as usize);
-
-  // Sequential: `B * L` flags are far too few to pay for a dispatch, and this is the device thread.
-  let word_mask: Vec<bool> = plan
-    .words
-    .iter()
-    .flat_map(|&words| (0..slots).map(move |slot| slot < usize::from(words)))
-    .collect();
+  let place = side.ints([rows * slots])?;
+  let word_mask = side.flags([rows, slots])?;
+  let keys = side.ints([rows])?;
 
   let source = match masks {
     Some(buffers) => {
@@ -371,6 +379,7 @@ pub(crate) fn upload(
           [mask.rows, mask.per_row],
           device,
         )?;
+        uploads.masks += 1;
       }
 
       MaskSource::Host(host)
@@ -380,20 +389,15 @@ pub(crate) fn upload(
 
   Ok(DeviceBatch {
     tiles,
-    place: ints(&plan.place, device),
-    word_mask: Tensor::from_data(TensorData::new(word_mask, [rows, slots]), device),
-    keys: upload_keys(&plan.units, device),
+    place,
+    word_mask,
+    keys,
     rows,
     words: slots,
     update: plan.update,
     seed,
     masks: source,
   })
-}
-
-/// `values` as an integer tensor on `device`, each kept bit for bit as a 32-bit integer.
-fn ints(values: &[u32], device: &Device) -> Tensor<1, Int> {
-  upload_keys(values, device)
 }
 
 /// `flags` (one byte each, non-zero true) as a boolean tensor of `shape` on `device`.

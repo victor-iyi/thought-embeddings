@@ -1,35 +1,46 @@
 //! [`work`]: one long-lived worker on one device. It walks a published plan once, skips the runs that are finished
 //! here or on the tier, claims the next free one on the tier, checks its inputs against the plan's bill and trains
-//! it; `slots` runs at a time, each on its own thread, with the device's allocator cleaned up once no slot is busy.
-//! It opens the plan's dataset once per task set and shares each fold's resident arena between the runs it starts.
+//! it; `slots` runs at a time, each on its own thread, with the device's allocator cleaned up once no slot is busy
+//! and its fold ends. It opens the plan's dataset once per task set and shares each fold's resident arena between the
+//! runs it starts. Each slot hands a trained run's scoring, uploads and claim to a tail thread of its own
+//! ([`Overlap`]), and with one slot prepares the next run's host work while one trains.
 
+mod early;
 mod options;
+mod pick;
+mod prepare;
 mod run;
 mod settle;
+mod tail;
+#[cfg(all(test, feature = "testing"))]
+mod tests;
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::Scope;
 
-use the_compute::{Compute, NUMERICS_EPOCH};
-use the_runs::artifacts::report_recipe;
-use the_runs::claims::{Claimer, LIFETIME, Note, Taken};
-use the_runs::list::State;
-use the_store::{Cancel, Store, Tier};
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use the_compute::Compute;
+use the_runs::claims::{Claimer, LIFETIME};
+use the_store::{Cancel, Publisher, Store, Tier};
 use the_verdict::artifacts::text::TextProvider;
 use the_view::View;
 
+pub(crate) use options::SlotParts;
 #[cfg(feature = "testing")]
 pub use options::Steer;
-pub use options::{Configure, WorkOptions, WorkOutcome};
+pub use options::{Configure, Overlap, WorkOptions, WorkOutcome};
 
 use super::read::pin;
 use super::walk::Walk;
 use super::{Arenas, MatrixError};
 use crate::contrastive::on_tasks;
 use crate::error::TrainError;
-use crate::lifecycle::find_finished;
+use crate::feed::FeedOptions;
 use crate::plan::{Plan, PlannedRun};
+use early::{Early, Ready};
 use options::Steering;
-use settle::settle;
+use prepare::Ahead;
+use tail::{Entry, Tail};
 
 /// One worker: walks `plan` once and trains every run that is neither finished nor taken, on `compute`, `slots` at a
 /// time, until the walk ends or `cancel` stops it.
@@ -41,7 +52,14 @@ use settle::settle;
 /// per call: one that ends failed or superseded is not taken again.
 ///
 /// A finished run's record that its uploader could not push is pushed again before the claim is given back; one
-/// still not on the tier is listed in [`WorkOutcome::unpushed`].
+/// still not on the tier is listed in [`WorkOutcome::unpushed`]. Working through a tier, the worker's store uploads
+/// what it makes in the background ([`Publisher`]); a run's claim is given back only after its uploader drained, its
+/// record reached the tier and the store's uploads were flushed, and the worker flushes them once more before it
+/// returns.
+///
+/// Each slot trains and embeds on its own thread; scoring, the report, the run's uploads and its claim follow on a
+/// tail thread while the slot starts the next run, and with one slot the next run's inputs, recordings and scorer are
+/// prepared while one trains. The outcome lists every run in the order the walk took it, as one thread would.
 ///
 /// The worker opens the plan's dataset once for each set of tasks its runs read, and every run on those tasks reads
 /// that one view. In resident mode the runs of one fold share one arena on the device ([`Arenas`]): it is built and
@@ -88,6 +106,31 @@ pub fn work(
   let steering = Steering {
     lifetime: LIFETIME,
     configure: None,
+    overlap: Overlap::default(),
+  };
+
+  Worker::new(store, plan, compute, options, provider, cancel, steering)?.work()
+}
+
+/// [`work`], its runs overlapped as `overlap` says: a test's way to compare every setting with every other.
+///
+/// # Errors
+///
+/// As [`work`].
+#[cfg(feature = "testing")]
+pub fn work_overlapped(
+  store: &Store,
+  plan: &Plan,
+  compute: &Compute,
+  options: &WorkOptions,
+  provider: &dyn TextProvider,
+  cancel: &Cancel,
+  overlap: Overlap,
+) -> Result<WorkOutcome, TrainError> {
+  let steering = Steering {
+    lifetime: LIFETIME,
+    configure: None,
+    overlap,
   };
 
   Worker::new(store, plan, compute, options, provider, cancel, steering)?.work()
@@ -111,6 +154,7 @@ pub fn work_with(
   let steering = Steering {
     lifetime: steer.lifetime,
     configure: Some(steer.configure),
+    overlap: Overlap::default(),
   };
 
   Worker::new(store, plan, compute, options, provider, cancel, steering)?.work()
@@ -163,10 +207,29 @@ type ViewCell = Arc<Mutex<Option<Arc<View>>>>;
 /// A run picked from the walk, with its claim when the tier keeps claims.
 #[derive(Clone, Copy)]
 struct Pick<'w> {
+  /// The run's index in the plan.
+  index: usize,
   /// The run.
   run: &'w PlannedRun,
   /// Its claim.
   claimer: Option<Claimer<'w>>,
+}
+
+/// What one slot keeps between the runs it trains.
+struct SlotState<'s, 'w> {
+  /// Its tail: the thread, or the slot itself, that finishes each run it trains.
+  tail: Tail<'s, 'w>,
+  /// The next run, prepared while this one trains.
+  ahead: Option<Ahead<'s>>,
+  /// The feed pool every run of the slot starts its feed on.
+  pool: Option<Arc<ThreadPool>>,
+  /// The next pick, taken while the last run read its last held-out batch.
+  early: Option<Early<'w>>,
+  /// That pick's run, checked, loaded and built before its turn.
+  ready: Option<Ready>,
+  /// What the walk found since the last run handed to the tail (hits, runs claimed by another worker): recorded
+  /// before that run's entries, in pick order.
+  pending: Vec<Entry>,
 }
 
 impl<'w> Worker<'w> {
@@ -194,8 +257,10 @@ impl<'w> Worker<'w> {
     } else {
       None
     };
+    // Through a tier, what the worker makes reaches it in the background, and every slot waits for its own uploads
+    // before it gives a claim back.
     let reading = if options.remote {
-      store.clone()
+      store.clone().with_publisher(Publisher::default())
     } else {
       store.without_tier()
     };
@@ -244,20 +309,27 @@ impl<'w> Worker<'w> {
       "worker started"
     );
 
-    // One slot runs on the caller's thread, on the caller's pool; more each get a thread of their own.
-    if slots == 1 {
-      self.slot();
-    } else {
-      std::thread::scope(|scope| {
-        for _ in 0..slots {
-          scope.spawn(|| self.slot());
+    // One slot runs on the caller's thread, on the caller's pool; more each get a thread of their own. A slot's tail
+    // and its prepared run live in the same scope, so none outlives the call.
+    std::thread::scope(|scope| {
+      if slots == 1 {
+        self.slot(scope, 0);
+      } else {
+        for index in 0..slots {
+          let worker = &self;
+
+          scope.spawn(move || worker.slot(scope, index));
         }
-      });
-    }
+      }
+    });
 
     // Every slot is idle: the arenas go, then the allocator gives back what they held.
     if self.arenas.clear() > 0 {
       the_compute::measure::cleanup(self.compute);
+    }
+
+    if let Err(error) = self.reading.flush_uploads(self.cancel) {
+      tracing::warn!(%error, "the worker's last uploads did not all reach the tier; `the store push` sends them");
     }
 
     let arenas = self.arenas.tally();
@@ -324,17 +396,80 @@ impl<'w> Worker<'w> {
     Ok(view)
   }
 
-  /// One slot: picks runs and trains them until the walk ends.
-  fn slot(&self) {
+  /// One slot: picks runs and trains them until the walk ends, its tail joined on every way out.
+  fn slot<'s>(&'s self, scope: &'s Scope<'s, '_>, index: usize) {
+    let mut slot = SlotState {
+      tail: Tail::start(self, scope, index),
+      ahead: None,
+      pool: self.feed_pool(index),
+      early: None,
+      ready: None,
+      pending: Vec::new(),
+    };
+
+    // An error ends the walk for every slot at once; this slot's tail still finishes what it holds.
     loop {
-      let picked = match self.pick() {
+      let next = match slot.early.take() {
+        Some(early) => {
+          slot.pending.extend(early.found);
+          early.pick
+        }
+        None => self.pick(&mut slot.pending),
+      };
+      let picked = match next {
         Ok(Some(pick)) => pick,
-        Ok(None) => return,
-        Err(error) => return self.end(Some(error)),
+        Ok(None) => break,
+        Err(error) => break self.end(Some(error)),
       };
 
-      if let Err(error) = self.train(picked) {
-        return self.end(Some(error));
+      if let Err(error) = self.train(picked, &mut slot, scope) {
+        break self.end(Some(error));
+      }
+    }
+
+    // A pick taken early that the walk's end left untrained gives its claim back through the tail, in its place.
+    if let Some(early) = slot.early.take() {
+      slot.pending.extend(early.found);
+
+      if let Ok(Some(pick)) = early.pick {
+        self.idle(pick.run);
+        slot.tail.hand(tail::TailJob {
+          run: pick.run,
+          claimer: pick.claimer,
+          before: std::mem::take(&mut slot.pending),
+          ended: tail::Ended::Nothing,
+          uploads: None,
+        });
+      }
+    }
+
+    drop(slot.ready.take());
+
+    if let Some(ahead) = slot.ahead.take() {
+      ahead.drop_unused();
+    }
+
+    slot.tail.close(std::mem::take(&mut slot.pending));
+  }
+
+  /// The feed pool of slot `index`, shared by every run it trains; `None` when it cannot be built (each feed then
+  /// builds its own).
+  fn feed_pool(&self, index: usize) -> Option<Arc<ThreadPool>> {
+    let threads = FeedOptions {
+      threads: self.options.exec.feed_threads,
+      ..FeedOptions::default()
+    }
+    .pool_threads();
+
+    match ThreadPoolBuilder::new()
+      .num_threads(threads)
+      .thread_name(move |thread| format!("feed-{index}-{thread}"))
+      .build()
+    {
+      Ok(pool) => Some(Arc::new(pool)),
+      Err(error) => {
+        tracing::warn!(%error, "the slot's feed pool could not be built; each run's feed builds its own");
+        None
       }
     }
   }
@@ -347,141 +482,6 @@ impl<'w> Worker<'w> {
 
     if shared.error.is_none() {
       shared.error = error;
-    }
-  }
-
-  /// The next run to train: finished ones are counted as hits, claimed ones as busy; `None` when the walk is over.
-  ///
-  /// # Errors
-  ///
-  /// The store's errors, and the claims' for a caller's own mistake.
-  fn pick(&self) -> Result<Option<Pick<'w>>, TrainError> {
-    loop {
-      let index = {
-        let mut shared = self.shared();
-
-        if shared.ended || self.cancel.is_cancelled() {
-          return Ok(None);
-        }
-
-        let Some(index) = shared.walk.next() else {
-          return Ok(None);
-        };
-
-        index
-      };
-      let run = &self.plan.runs[index];
-
-      if self.reading.manifest(&run.key)?.is_some() {
-        self.hit(run)?;
-        continue;
-      }
-
-      let Some(tier) = self.tier else {
-        return Ok(Some(self.busy(Pick { run, claimer: None })));
-      };
-
-      let claimer = Claimer::new(tier, run.key, &self.options.owner).with_lifetime(self.steering.lifetime);
-      let note = Note {
-        status: Some(State::Claimed),
-        ..Note::default()
-      };
-
-      match claimer.claim(&note)? {
-        Taken::Mine | Taken::TakenOver { .. } => {
-          return Ok(Some(self.busy(Pick {
-            run,
-            claimer: Some(claimer),
-          })));
-        }
-        Taken::Theirs(holder) => {
-          tracing::info!(run = %run.name, holder = %holder.who(), host = %holder.host, "run claimed by another worker");
-          self.shared().outcome.skipped_busy.push(run.key);
-        }
-        Taken::Unsupported => {
-          if self
-            .shared()
-            .walk
-            .permute(index, &self.options.owner, self.plan.runs.len())
-          {
-            tracing::info!(
-              owner = %self.options.owner,
-              "the tier keeps no claims: this worker walks the plan in an order of its own, seeded by its name"
-            );
-            continue;
-          }
-
-          return Ok(Some(self.busy(Pick { run, claimer: None })));
-        }
-      }
-    }
-  }
-
-  /// Counts one more slot as busy with `pick`.
-  fn busy(&self, pick: Pick<'w>) -> Pick<'w> {
-    self.shared().busy += 1;
-
-    pick
-  }
-
-  /// Counts one slot as no longer busy, and cleans the device's allocator up when no other slot is. Under the lock,
-  /// so no slot starts on the device while the pool is given back; a slot still working keeps its allocations warm.
-  pub(super) fn idle(&self) {
-    let mut shared = self.shared();
-    shared.busy = shared.busy.saturating_sub(1);
-
-    if shared.busy == 0 {
-      the_compute::measure::cleanup(self.compute);
-    }
-  }
-
-  /// Counts `run` as a hit, evaluating it first when the options ask and no held-out report exists yet; a record
-  /// this store holds and the tier lacks is pushed.
-  ///
-  /// # Errors
-  ///
-  /// The store's errors.
-  fn hit(&self, run: &PlannedRun) -> Result<(), TrainError> {
-    // The report's key alone answers whether there is work: the record, maybe the tier's, is fetched only for it.
-    if self.options.evaluate
-      && self
-        .reading
-        .manifest(&report_recipe(&run.key, NUMERICS_EPOCH)?.key())?
-        .is_none()
-      && let Some(done) = find_finished(&self.reading, &run.key)?
-    {
-      // The evaluation embeds on the device, so it counts as busy: no other slot cleans the allocator under it.
-      self.shared().busy += 1;
-      self.evaluated(&done);
-      self.idle();
-    }
-
-    if self.tier.is_some() && self.reading.without_tier().manifest(&run.key)?.is_some() {
-      self.pushed(run);
-    }
-
-    self.shared().outcome.hits.push(run.key);
-
-    Ok(())
-  }
-
-  /// Puts `run`'s record on the tier when it is not there yet, or lists it as unpushed.
-  fn pushed(&self, run: &PlannedRun) {
-    if !settle(&self.reading, &run.key) {
-      tracing::warn!(run = %run.name, "the record is not on the tier: other machines will not see the run finished");
-      self.shared().outcome.unpushed.push(run.key);
-    }
-  }
-
-  /// Evaluates a finished run on its held-out subject; a failure is counted against the run, never the walk.
-  fn evaluated(&self, done: &crate::lifecycle::FinishedRun) {
-    if let Err(error) = crate::evaluate(&self.reading, done, self.compute, self.cancel) {
-      tracing::warn!(run = %done.key(), %error, "the held-out evaluation failed");
-      self
-        .shared()
-        .outcome
-        .failed
-        .push((done.key(), format!("evaluation: {error}")));
     }
   }
 }

@@ -7,7 +7,7 @@
 //!
 //! | Part | What it holds |
 //! | --- | --- |
-//! | Model | the encoder (or the Python-equivalent arm), on the training device |
+//! | Model | the encoder (or the windowed model), on the training device |
 //! | Objective | the learned logit scale and the loss's weights |
 //! | Stepper | `AdamW`, the schedule, clipping, accumulation, the scalar ring |
 //! | Feed | the sampler's batches as device tensors, started at the cursor |
@@ -18,11 +18,13 @@ mod feeding;
 mod fold;
 mod inputs;
 mod load;
+mod pass;
 mod plain;
 mod program;
 mod run;
 mod schedule;
 mod score;
+mod startup;
 mod state;
 mod warm;
 
@@ -37,11 +39,12 @@ use the_nn::model::Model;
 use the_store::Key;
 use the_verdict::ModelFit;
 
+pub use embed::QueuedEmbedding;
 pub use load::{LoadedModel, OptimiserState, Weights, last_state, load_model};
 pub use plain::{FrameModel, MODEL_EMBEDDINGS_KIND, ModelEmbedded, embed_with, model_for};
 #[cfg(feature = "testing")]
-pub use run::run_with;
-pub use run::{run, run_bill, run_key, stopped_spec};
+pub use run::program;
+pub use run::{Prepared, prepare_run, run, run_bill, run_key, run_prepared, run_with, stopped_spec};
 pub use warm::{WarmReport, WarmShape, WarmTile, warm, warm_runs};
 
 pub(crate) use inputs::{Inputs, Text, montage, on_tasks, prepare};
@@ -50,7 +53,7 @@ pub(crate) use run::{card_spec, planned_inputs, run_planned, text_table};
 pub(crate) use score::{Ask, Scorer, label};
 pub(crate) use state::read as read_state_file;
 
-use crate::feed::{Arena, Feed, FeedOptions, FeedSource, legacy::LegacyHost};
+use crate::feed::{Arena, Feed, FeedOptions, FeedSource, windowed::WindowedHost};
 use crate::matrix::Arenas;
 use crate::objective::Objective;
 use crate::optim::Stepper;
@@ -178,6 +181,8 @@ pub struct ContrastiveFit {
   arena: Option<Arc<Arena>>,
   /// The model; out only while a step holds it.
   model: Option<Model>,
+  /// The newest best not yet sealed: a device clone of the model then, and the cursor of that moment.
+  best: Option<(Model, serde_json::Value)>,
   /// The objective; out only while a step holds it.
   objective: Option<Objective>,
   /// The optimiser.
@@ -198,8 +203,8 @@ pub struct ContrastiveFit {
   log_every: u64,
   /// Readings per `GradCache` chunk; 0 is off.
   chunk: usize,
-  /// The Python-equivalent arm's window and buffers, for that arm.
-  legacy: Option<(usize, LegacyHost)>,
+  /// The windowed model's window and buffers, for that model.
+  windowed: Option<(usize, WindowedHost)>,
   /// Readings packed by role.
   packed: [u64; 4],
   /// The validation scorer.
@@ -234,10 +239,10 @@ struct Validation {
   resamples: u32,
 }
 
-/// The Python-equivalent arm's window and fresh buffers, `None` for the encoder.
-pub(crate) fn legacy_layout(config: &ModelConfig) -> Option<(usize, LegacyHost)> {
+/// The windowed model's window and fresh buffers, `None` for the encoder.
+pub(crate) fn windowed_layout(config: &ModelConfig) -> Option<(usize, WindowedHost)> {
   match config {
     ModelConfig::Encoder(_) => None,
-    ModelConfig::Legacy(legacy) => Some((legacy.window as usize, LegacyHost::default())),
+    ModelConfig::Windowed(windowed) => Some((windowed.window as usize, WindowedHost::default())),
   }
 }

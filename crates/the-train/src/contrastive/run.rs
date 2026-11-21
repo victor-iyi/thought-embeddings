@@ -1,30 +1,35 @@
 //! [`run`]: one contrastive run from its spec to its record: inputs, bill and key, then the lifecycle.
 
-use std::collections::BTreeMap;
+mod card;
+
 use std::sync::Arc;
 
 use burn::tensor::{Tensor, TensorData};
-use serde_json::{Value, json};
-use the_compute::{Compute, NUMERICS_EPOCH};
-use the_runs::artifacts::{CARD, publish_inputs, read_json, run_recipe};
-use the_runs::event::{Fold, Host, Open, SCHEMA};
+use rayon::ThreadPool;
+use serde_json::Value;
+use the_compute::Compute;
+use the_runs::artifacts::{CARD, publish_inputs, read_json};
 use the_runs::live::host_name;
 use the_runs::pins::Pin;
 use the_runs::probe::Probe;
 use the_store::{Cancel, Key, Store};
-use the_verdict::artifacts::text::{TextHandle, TextProvider};
+use the_verdict::artifacts::text::TextProvider;
 use the_verdict::artifacts::unit_readings;
 use the_view::{UNSET, View};
 
 use super::inputs::{Inputs, Text, prepare, prepare_in};
 use super::score::Scorer;
 use super::{ContrastiveError, ContrastiveFit};
+use card::{card_field, identity};
+
 use crate::error::TrainError;
+use crate::feed::{FeedMode, resolved_mode};
 use crate::guard::TrainFrame;
-use crate::keys::{InputLine, InputsBill, RunSpec};
-use crate::lifecycle::{FinishedRun, Lifecycle, Outcome, RunIdentity, SelectionRule, Unit};
-use crate::matrix::Arenas;
+use crate::keys::{InputsBill, RunSpec};
+use crate::lifecycle::{Lifecycle, OpenUploads, Outcome, RunIdentity};
+use crate::matrix::SlotParts;
 use crate::recipe::Exec;
+pub(crate) use card::card_spec;
 
 /// Runs `spec` to its record, or to a stop: the one entry point for a first start, a resume and a hit.
 ///
@@ -70,7 +75,7 @@ pub fn run(
   probe: Option<Box<dyn Probe>>,
   cancel: &Cancel,
 ) -> Result<Outcome, TrainError> {
-  run_on(store, spec, compute, exec, provider, cancel, |lifecycle| match probe {
+  run_with(store, spec, compute, exec, provider, cancel, |lifecycle| match probe {
     Some(probe) => lifecycle.with_probe(probe),
     None => lifecycle,
   })
@@ -103,13 +108,12 @@ pub fn run_bill(
   Ok((inputs.bill, inputs.key))
 }
 
-/// [`run`], with the lifecycle set up further by `configure` (a cadence in units, a hook at each point): what a test
-/// steps in with. A host has no use for it.
+/// [`run`], with the lifecycle set up further by `configure`: a probe, or what a host runs once the attempt opens
+/// ([`Lifecycle::with_on_open`]); in a test build also a cadence in units or a hook at each point.
 ///
 /// # Errors
 ///
 /// As [`run`].
-#[cfg(feature = "testing")]
 pub fn run_with<'a>(
   store: &'a Store,
   spec: &RunSpec,
@@ -119,7 +123,69 @@ pub fn run_with<'a>(
   cancel: &'a Cancel,
   configure: impl FnOnce(Lifecycle<'a>) -> Lifecycle<'a>,
 ) -> Result<Outcome, TrainError> {
-  run_on(store, spec, compute, exec, provider, cancel, configure)
+  let inputs = prepare(store, spec, Text::Provider(provider), cancel)?;
+
+  run_inputs(store, &inputs, compute, exec, cancel, configure)
+}
+
+/// A run's inputs built or found once (as [`run`] does before anything trains), with the key they make: what a host
+/// names the run by before handing the same inputs to [`run_prepared`].
+#[derive(Debug)]
+pub struct Prepared(Inputs);
+
+impl Prepared {
+  /// The key the run runs under.
+  #[must_use]
+  pub fn key(&self) -> Key {
+    self.0.key
+  }
+}
+
+/// Builds, or finds, the inputs `spec` reads and the key it runs under, for [`run_prepared`].
+///
+/// # Errors
+///
+/// The errors of preparing the inputs.
+pub fn prepare_run(
+  store: &Store,
+  spec: &RunSpec,
+  provider: &dyn TextProvider,
+  cancel: &Cancel,
+) -> Result<Prepared, TrainError> {
+  Ok(Prepared(prepare(store, spec, Text::Provider(provider), cancel)?))
+}
+
+/// [`run_with`] on inputs already prepared by [`prepare_run`]: nothing is prepared a second time.
+///
+/// # Errors
+///
+/// As [`run`], less the errors of preparing the inputs.
+pub fn run_prepared<'a>(
+  store: &'a Store,
+  prepared: &Prepared,
+  compute: &'a Compute,
+  exec: &'a Exec,
+  cancel: &'a Cancel,
+  configure: impl FnOnce(Lifecycle<'a>) -> Lifecycle<'a>,
+) -> Result<Outcome, TrainError> {
+  run_inputs(store, &prepared.0, compute, exec, cancel, configure)
+}
+
+/// The program [`run_prepared`] builds for `prepared`, at update 0 and outside any lifecycle: for a benchmark that
+/// steps it and reads its state by hand.
+///
+/// # Errors
+///
+/// The errors of reading the frame's readings, of loading the scorer and of building the program.
+#[cfg(feature = "testing")]
+pub fn program(
+  store: &Store,
+  prepared: &Prepared,
+  compute: &Compute,
+  exec: &Exec,
+  cancel: &Cancel,
+) -> Result<ContrastiveFit, TrainError> {
+  fit(store, &prepared.0, compute, exec, cancel, None)
 }
 
 /// The inputs of a planned run on any machine, every one built or found (here or on the tier) in `view`, the
@@ -139,8 +205,10 @@ pub(crate) fn planned_inputs(
   prepare_in(store, view, spec, Text::Provider(provider), cancel)
 }
 
-/// [`run`] on inputs already prepared ([`planned_inputs`]), its resident arena leased from `arenas` (the worker's
-/// pool), with the lifecycle set up further by `configure` (the worker's owner and claim).
+/// [`run`] on inputs already prepared ([`planned_inputs`]), its resident arena leased from the worker's arenas and
+/// its feed on the slot's pool (`slot`), with the lifecycle set up further by `configure` (the worker's owner and
+/// claim). The run's uploader comes back still open beside the outcome ([`Lifecycle::run_deferred`]): the caller
+/// drains it before it gives the claim back. A scorer handed in is dropped unread when the run is not trained.
 ///
 /// # Errors
 ///
@@ -151,33 +219,63 @@ pub(crate) fn run_planned<'a>(
   compute: &'a Compute,
   exec: &'a Exec,
   cancel: &'a Cancel,
-  arenas: &Arc<Arenas>,
+  slot: SlotParts<'_>,
   configure: impl FnOnce(Lifecycle<'a>) -> Lifecycle<'a>,
-) -> Result<Outcome, TrainError> {
-  run_inputs(store, inputs, compute, exec, cancel, Some(arenas), configure)
+) -> Result<(Outcome, Option<OpenUploads>), TrainError> {
+  let SlotParts {
+    arenas,
+    pool,
+    scorer,
+    program,
+  } = slot;
+  let (identity, lifecycle) = begin(store, inputs, compute, exec, cancel)?;
+
+  configure(lifecycle).run_deferred(identity, |_| {
+    let program = match program {
+      Some(program) => program,
+      None => on_pool(
+        fit(store, inputs, compute, exec, cancel, scorer)?.sharing(Some(Arc::clone(arenas))),
+        pool,
+      ),
+    };
+
+    Ok(Box::new(program) as Box<dyn crate::lifecycle::Program>)
+  })
 }
 
-/// The run: inputs, bill and identity, then the lifecycle `configure` finishes setting up.
-///
-/// # Errors
-///
-/// As [`run`].
-fn run_on<'a>(
-  store: &'a Store,
-  spec: &RunSpec,
-  compute: &'a Compute,
-  exec: &'a Exec,
-  provider: &dyn TextProvider,
-  cancel: &'a Cancel,
-  configure: impl FnOnce(Lifecycle<'a>) -> Lifecycle<'a>,
-) -> Result<Outcome, TrainError> {
-  let inputs = prepare(store, spec, Text::Provider(provider), cancel)?;
+impl ContrastiveFit {
+  /// The program of the planned run on `inputs`, made before its lifecycle starts: built on the device, on the
+  /// slot's pool, its resident arena leased from the worker's arenas when its feed reads one. What a slot makes for
+  /// its next run while the run before it reads its last held-out batch; [`run_planned`] then runs it as it would
+  /// have built it.
+  ///
+  /// # Errors
+  ///
+  /// As the program's build in [`run_planned`], and the errors of [`Arenas::lease`](crate::matrix::Arenas::lease).
+  pub(crate) fn ahead(
+    store: &Store,
+    inputs: &Inputs,
+    compute: &Compute,
+    exec: &Exec,
+    cancel: &Cancel,
+    slot: SlotParts<'_>,
+  ) -> Result<Self, TrainError> {
+    let SlotParts {
+      arenas, pool, scorer, ..
+    } = slot;
+    let fitted = fit(store, inputs, compute, exec, cancel, scorer)?;
+    let mut program = on_pool(fitted.sharing(Some(Arc::clone(arenas))), pool);
 
-  run_inputs(store, &inputs, compute, exec, cancel, None, configure)
+    if resolved_mode(&program.source, &program.options, &program.compute) == FeedMode::Resident {
+      program.arena = Some(arenas.lease(&program.source, &program.compute, cancel)?);
+    }
+
+    Ok(program)
+  }
 }
 
 /// The run on its prepared inputs: the bill and the identity, then the lifecycle `configure` finishes setting up. The
-/// program leases its resident arena from `arenas` when it is given a pool, and builds its own otherwise.
+/// program builds its own resident arena.
 ///
 /// # Errors
 ///
@@ -188,9 +286,29 @@ fn run_inputs<'a>(
   compute: &'a Compute,
   exec: &'a Exec,
   cancel: &'a Cancel,
-  arenas: Option<&Arc<Arenas>>,
   configure: impl FnOnce(Lifecycle<'a>) -> Lifecycle<'a>,
 ) -> Result<Outcome, TrainError> {
+  let (identity, lifecycle) = begin(store, inputs, compute, exec, cancel)?;
+
+  configure(lifecycle).run(identity, |_| {
+    let program = fit(store, inputs, compute, exec, cancel, None)?;
+
+    Ok(Box::new(program) as Box<dyn crate::lifecycle::Program>)
+  })
+}
+
+/// A run's identity and its lifecycle, before `configure`: the bill published, the tier set when the store has one.
+///
+/// # Errors
+///
+/// The store's errors, and those of [`identity`].
+fn begin<'a>(
+  store: &'a Store,
+  inputs: &Inputs,
+  compute: &'a Compute,
+  exec: &'a Exec,
+  cancel: &'a Cancel,
+) -> Result<(RunIdentity, Lifecycle<'a>), TrainError> {
   let (bill, _) = publish_inputs(&store.without_tier(), &inputs.bill.lines())?;
   let identity = identity(inputs, bill.manifest.key, compute, exec)?;
 
@@ -200,158 +318,44 @@ fn run_inputs<'a>(
     lifecycle = lifecycle.with_remote(store, host_name());
   }
 
-  // What only training reads is loaded once the lifecycle builds the program: a run the store already holds never
-  // reads its text vectors or makes its gaze features.
-  configure(lifecycle).run(identity, |_| {
-    let stored = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
-    let scorer = Scorer::load(store, inputs, stored, cancel)?;
-
-    let program = ContrastiveFit::new(inputs, scorer, exec, compute)?.sharing(arenas.cloned());
-
-    Ok(Box::new(program) as Box<dyn crate::lifecycle::Program>)
-  })
+  Ok((identity, lifecycle))
 }
 
-/// Who and what the run is, before anything exists: its keyed recipe, its bill, its `open` line and its card.
-///
-/// The card carries the spec (its `[exec]` the one the run was started with) and the bill, so a finished run's record
-/// says what to rebuild for its held-out evaluation, and on which device.
+// What only training reads is loaded once the lifecycle builds the program: a run the store already holds never
+// reads its text vectors or makes its gaze features.
+/// The run's program, on `scorer` when one was loaded ahead, else on one loaded now.
 ///
 /// # Errors
 ///
-/// The store's error for a parameter that is not finite, and [`ContrastiveError::Read`] for a spec that does not
-/// serialise.
-fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exec) -> Result<RunIdentity, TrainError> {
-  let spec = &inputs.spec;
-  let named: Vec<Key> = inputs.bill.reads.iter().map(InputLine::named_by).collect();
-  let recipe = run_recipe(&spec.params(&inputs.bill), &named, NUMERICS_EPOCH)?;
-  let key = recipe.key();
+/// The errors of reading the frame's readings, of [`Scorer::load`] and of [`ContrastiveFit::new`].
+fn fit(
+  store: &Store,
+  inputs: &Inputs,
+  compute: &Compute,
+  exec: &Exec,
+  cancel: &Cancel,
+  scorer: Option<Scorer>,
+) -> Result<ContrastiveFit, TrainError> {
+  if let Some(scorer) = scorer {
+    return ContrastiveFit::new(inputs, scorer, exec, compute);
+  }
 
-  let fold = inputs
-    .splits
-    .folds()
-    .iter()
-    .find(|fold| fold.held_out == spec.held_out)
-    .map_or_default(|fold| Fold {
-      held_out: vec![fold.held_out.clone()],
-      validation: fold.validation.clone(),
-      train: fold.train.clone(),
-    });
+  let stored = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
+  let scorer = Scorer::load(store, inputs, stored, cancel)?;
 
-  let build = json!({ "numerics": NUMERICS_EPOCH, "version": env!("CARGO_PKG_VERSION") });
-  let device = serde_json::to_value(compute.identity()).unwrap_or(Value::Null);
-  // `[exec]` never moves the key, so the card records the one the run was started with, not the recipe file's.
-  let mut started = spec.clone();
-  started.recipe.exec = exec.clone();
-  let spec_value = serde_json::to_value(&started).map_err(|error| ContrastiveError::Read(error.to_string()))?;
-  let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-
-  let open = Open {
-    schema: SCHEMA.to_owned(),
-    run: key,
-    attempt: 0,
-    id: String::new(),
-    name: spec.name(),
-    experiment: spec.experiment.clone(),
-    arm: spec.arm.clone(),
-    scratch: spec.scratch,
-    dataset: spec.dataset.clone(),
-    tasks: spec.tasks.clone(),
-    protocol: spec.protocol.name.clone(),
-    seed: spec.seed,
-    fold: fold.clone(),
-    recipe: spec.recipe.keyed(),
-    exec: serde_json::to_value(exec).unwrap_or(Value::Null),
-    inputs: bill,
-    unit: Unit::Update.name().to_owned(),
-    total: None,
-    build: build.clone(),
-    host: Host {
-      name: host_name().to_owned(),
-      os: std::env::consts::OS.to_owned(),
-      cores: u32::try_from(cores).unwrap_or(u32::MAX),
-      memory_bytes: 0,
-    },
-    device: device.clone(),
-    numerics: json!({ "precision": spec.recipe.precision, "masks": exec.masks, "feed": exec.feed }),
-    text: inputs.text.card.clone(),
-    refused: BTreeMap::new(),
-    pid: 0,
-  };
-
-  let card = json!({
-    "name": spec.name(),
-    "experiment": spec.experiment,
-    "arm": spec.arm,
-    "dataset": spec.dataset,
-    "scratch": spec.scratch,
-    "seed": spec.seed,
-    "fold": fold,
-    "build": build,
-    "device": device,
-    "text": inputs.text.card,
-    "spec": spec_value,
-    "bill": bill,
-    "targets": Targets {
-      key: inputs.text.targets,
-      vectors: inputs.text.vectors,
-      dim: inputs.text.dim,
-      pieces: inputs.text.pieces,
-      spec: inputs.text.spec.clone(),
-    },
-  });
-
-  Ok(RunIdentity {
-    recipe,
-    bill,
-    open,
-    card,
-    epoch: NUMERICS_EPOCH,
-    selection: SelectionRule {
-      metric: "rank_percentile".to_owned(),
-      patience: spec.recipe.budget.patience,
-    },
-  })
+  ContrastiveFit::new(inputs, scorer, exec, compute)
 }
 
-/// The field `name` of `artifact`'s card, read as a `T`; `key` names the run in the refusal.
-///
-/// # Errors
-///
-/// [`ContrastiveError::Record`] when the card lacks the field or it does not read, and the errors of reading the card.
-fn card_field<T: serde::de::DeserializeOwned>(card: &Value, key: Key, name: &str) -> Result<T, ContrastiveError> {
-  let value = card.get(name).cloned().ok_or_else(|| ContrastiveError::Record {
-    key,
-    reason: format!("its card has no `{name}`"),
-  })?;
+/// `program`, its feed started on `pool` when one is given.
+fn on_pool(mut program: ContrastiveFit, pool: Option<&Arc<ThreadPool>>) -> ContrastiveFit {
+  if let Some(pool) = pool {
+    #[cfg(all(test, feature = "testing"))]
+    crate::matrix::logged::saw_pool(pool);
 
-  serde_json::from_value(value).map_err(|error| ContrastiveError::Record {
-    key,
-    reason: format!("its card's `{name}` does not read: {error}"),
-  })
-}
+    program.options.pool = Some(Arc::clone(pool));
+  }
 
-/// The spec and the text targets a finished run's record carries in its card: what its held-out evaluation rebuilds.
-///
-/// # Errors
-///
-/// [`ContrastiveError::Record`] when the card lacks them, and the errors of reading it.
-pub(crate) fn card_spec(run: &FinishedRun) -> Result<(RunSpec, TextHandle), TrainError> {
-  let card: Value = read_json(run.artifact(), CARD)?;
-  let spec: RunSpec = card_field(&card, run.key(), "spec")?;
-  let targets: Targets = card_field(&card, run.key(), "targets")?;
-
-  Ok((
-    spec,
-    TextHandle {
-      targets: targets.key,
-      vectors: targets.vectors,
-      dim: targets.dim,
-      pieces: targets.pieces,
-      card: card.get("text").cloned().unwrap_or(Value::Null),
-      spec: targets.spec,
-    },
-  ))
+  program
 }
 
 /// The spec the newest state of the unfinished run `run` records in its card: what starting it again runs. `None` when
@@ -388,21 +392,6 @@ pub fn stopped_spec(store: &Store, run: &Key) -> Result<Option<RunSpec>, TrainEr
   let card: Value = read_json(&artifact, CARD)?;
 
   Ok(Some(card_field(&card, *run, "spec")?))
-}
-
-/// The text targets a run read, as its card records them.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Targets {
-  /// The targets' key.
-  key: Key,
-  /// The group hash of their vectors.
-  vectors: Key,
-  /// Their width.
-  dim: usize,
-  /// The piece counts' key.
-  pieces: Option<Key>,
-  /// The encoder's keyed spec.
-  spec: Value,
 }
 
 /// The text targets on the device, `[stimuli, d_e]`: row `i` the vector of the splits' stimulus row `i`, zero for a

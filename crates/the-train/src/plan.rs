@@ -99,7 +99,7 @@ type TextAsk = (String, Vec<String>, String, TextLevel);
 /// ```no_run
 /// use the_store::{Cancel, Store};
 /// use the_train::catalog::{Catalog, PlanOptions};
-/// use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider};
+/// use the_verdict::artifacts::text::TextProvider;
 ///
 /// /// Prints every run of the demo plan with its key.
 /// fn show(store: &Store, provider: &dyn TextProvider) -> Result<(), the_train::error::TrainError> {

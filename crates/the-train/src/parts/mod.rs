@@ -7,7 +7,7 @@
 //! | `eval` | `verdict` | |
 //! | `fit` | `euclidean` (only under the `enrollment` protocol), `none`, `zscore` | |
 //! | `loss` | `info_nce` | `consensus`, `masked_latent` |
-//! | `model` | `encoder`, `legacy` | `deep_convnet`, `eegnet` |
+//! | `model` | `encoder`, `windowed` | `deep_convnet`, `eegnet` |
 //! | `optim` | `adamw` | |
 //! | `program` | `contrastive` | `bridge`, `policy` |
 //! | `sampler` | `length_bands`, `uniform` | `hard_negatives` |

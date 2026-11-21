@@ -12,6 +12,9 @@ use crate::error::TrainError;
 use crate::lifecycle::FinishedRun;
 use crate::recipe::EvalDevice;
 
+/// What runs beside a held-out embedding's last device read: the next run's build, on the same thread.
+pub(crate) type Next<'n> = &'n mut dyn FnMut() -> Result<(), TrainError>;
+
 /// Stored embeddings of a fold's readings, a run's or a plain model's (see [`key`](Self::key)): the rows asked for,
 /// in unit order.
 #[derive(Clone, Debug)]
@@ -45,13 +48,13 @@ pub struct Embedded {
 
 /// What a held-out evaluation reads: the run's inputs rebuilt, the readings of its frame, and every reading's
 /// embedding.
-pub(super) struct HeldOut {
+pub(crate) struct HeldOut {
   /// The inputs, rebuilt from the record and checked to make the run's key.
-  pub inputs: Inputs,
+  pub(crate) inputs: Inputs,
   /// One reading per unit of the frame, every role, as stored.
-  pub readings: StoredUnitReadings,
+  pub(crate) readings: StoredUnitReadings,
   /// Every reading's embedding.
-  pub embeddings: StoredEmbeddings,
+  pub(crate) embeddings: StoredEmbeddings,
 }
 
 /// The embeddings of the readings of `roles` of `run`'s fold, by its selected weights: the stored
@@ -85,7 +88,7 @@ pub fn embed_with_readings(
 ) -> Result<Embedded, TrainError> {
   let HeldOut {
     readings, embeddings, ..
-  } = held_out(store, run, compute, cancel)?;
+  } = held_out(store, run, compute, cancel, None)?;
   let all = embeddings;
   let keep: Vec<usize> = (0..all.units.len())
     .filter(|&row| all.roles[row].is_some_and(|role| roles.contains(&role)))
@@ -131,16 +134,18 @@ pub(crate) fn subset(all: &UnitReadings, keep: &[usize]) -> Result<UnitReadings,
   })
 }
 
-/// `run`'s inputs rebuilt from its record, and every reading of its fold embedded.
+/// `run`'s inputs rebuilt from its record, and every reading of its fold embedded. `next` runs once, while the last
+/// read of the embedding is queued on the device, or after the stored embedding was found.
 ///
 /// # Errors
 ///
-/// As [`embed`].
+/// As [`embed`], and the error of `next`.
 pub(super) fn held_out(
   store: &Store,
   run: &FinishedRun,
   compute: &Compute,
   cancel: &Cancel,
+  next: Option<Next<'_>>,
 ) -> Result<HeldOut, TrainError> {
   let inputs = rebuilt(store, run, cancel)?;
   let readings = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
@@ -150,6 +155,11 @@ pub(super) fn held_out(
     let embeddings = stored_embeddings(&found)?;
     readings.readings.check_order(&embeddings.units)?;
 
+    // A stored embedding queues nothing: what was to run beside its last read runs now.
+    if let Some(next) = next {
+      next()?;
+    }
+
     return Ok(HeldOut {
       inputs,
       readings,
@@ -157,7 +167,7 @@ pub(super) fn held_out(
     });
   }
 
-  let embeddings = make(store, run, &inputs, &readings, compute, cancel)?;
+  let embeddings = make(store, run, (&inputs, &readings), compute, cancel, next)?;
 
   Ok(HeldOut {
     inputs,
@@ -170,18 +180,19 @@ pub(super) fn held_out(
 /// row per reading of `stored`.
 ///
 /// The device is the one the run was started with in mind: `compute`'s, or Flex when its `exec.eval_device` (as the
-/// run's record names it) says so.
+/// run's record names it) says so. `next` runs while the last group's read is queued on the device.
 ///
 /// # Errors
 ///
-/// The errors of the feed, the model and the store; Verdict's for rows that are not the readings' units.
+/// The errors of the feed, the model and the store; Verdict's for rows that are not the readings' units; the error
+/// of `next`.
 fn make(
   store: &Store,
   run: &FinishedRun,
-  inputs: &Inputs,
-  stored: &StoredUnitReadings,
+  (inputs, stored): (&Inputs, &StoredUnitReadings),
   compute: &Compute,
   cancel: &Cancel,
+  next: Option<Next<'_>>,
 ) -> Result<StoredEmbeddings, TrainError> {
   let flex;
   let compute = match inputs.spec.recipe.exec.eval_device {
@@ -194,7 +205,13 @@ fn make(
 
   let readings = &stored.readings;
   let mut loaded = LoadedModel::on(run, inputs, Weights::Selected, compute)?;
-  let vectors = loaded.embed(&readings.units, cancel)?;
+  let queued = loaded.embed_queued(&readings.units, cancel)?;
+
+  if let Some(next) = next {
+    next()?;
+  }
+
+  let vectors = queued.resolve()?;
   let dim = vectors.len().checked_div(readings.units.len()).unwrap_or(0);
 
   let roles: Vec<u8> = readings

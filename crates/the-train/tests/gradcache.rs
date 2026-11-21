@@ -1,5 +1,10 @@
 //! `GradCache` within 1e-5 of the full batch at dropout 0.1 on Flex, for chunks of 2 and 4 readings and for any
-//! layout of consecutive chunks.
+//! layout of consecutive chunks; and a windowed run asked for chunks is refused when it starts, before any batch.
+
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -12,11 +17,15 @@ use the_nn::config::{EncoderConfig, HeadConfig, ModelConfig, StackConfig};
 use the_nn::dropout::MaskSource;
 use the_nn::harmonics::MontageBasis;
 use the_nn::model::{Input, Model};
+use the_store::{Cancel, Store};
 use the_train::feed::StepPlan;
+use the_train::lifecycle::Outcome;
 use the_train::objective::{Objective, StepMasks};
 use the_train::optim::{StepGradients, Stepper, cached_gradients, full_gradients};
 use the_train::parts::{InfoNce, LossPart, OptimPart, SchedulePart};
-use the_train::testing::flex_compute;
+use the_train::recipe::Exec;
+use the_train::testing::{HashedText, flex_compute, scratch_spec, windowed_recipe};
+use the_view::testing;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -381,6 +390,41 @@ fn dropout_is_on_in_both_passes() -> Result<()> {
 
   assert_ne!(before, after, "the logit scale took a gradient in pass 2 and moved");
   assert_eq!(scalars.len(), 1);
+
+  Ok(())
+}
+
+#[test]
+fn grad_cache_chunks_are_refused_for_the_windowed_model() -> Result<()> {
+  let root = testing::tempdir()?;
+  let store = Store::open(root.path().join("store"))?;
+  testing::cap_reading_cohort(&store, "reading", 1)?;
+
+  let recipe = windowed_recipe(&store, "reading")?.with("optim.grad_cache.chunk", serde_json::json!(2))?;
+  let spec = scratch_spec(&store, "reading", &["read"], recipe, 0, 1)?;
+
+  // The program refuses as it is built, after the model and before its feed starts: no batch is made.
+  let started = the_train::run(
+    &store,
+    &spec,
+    flex_compute()?,
+    &Exec::default(),
+    &HashedText,
+    None,
+    &Cancel::new(),
+  );
+
+  let message = match started {
+    Err(error) => error.to_string(),
+    Ok(Outcome::Finished(_)) => return Err("the run trained".into()),
+    Ok(other) => format!("{other:?}"),
+  };
+  println!("refused: {message}");
+
+  assert!(
+    message.contains("optim.grad_cache.chunk") && message.contains("windowed"),
+    "{message}"
+  );
 
   Ok(())
 }

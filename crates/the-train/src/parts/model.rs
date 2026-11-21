@@ -1,6 +1,6 @@
-//! The `model` slot: the thought encoder and the Python-equivalent arm, whose configs `the_nn::config` owns.
+//! The `model` slot: the thought encoder and the windowed model, whose configs `the_nn::config` owns.
 
-use the_nn::config::{EncoderConfig, LegacyConfig};
+use the_nn::config::{EncoderConfig, WindowedConfig};
 
 use super::{FieldInfo, Fields, slot};
 
@@ -43,9 +43,9 @@ impl Fields for EncoderConfig {
   ];
 }
 
-impl Fields for LegacyConfig {
+impl Fields for WindowedConfig {
   const FIELDS: &'static [FieldInfo] = &[
-    field("channels", "u32", "105", "The fixed channel count the arm is tied to"),
+    field("channels", "u32", "105", "The channel count the model is tied to"),
     field(
       "window",
       "u32",
@@ -110,9 +110,9 @@ slot! {
     /// The thought encoder.
     Encoder(EncoderConfig) = "encoder", version 2, requires ["montage.positions"],
       "The thought encoder: a harmonic montage basis, a temporal stack per window, a word stack per reading";
-    /// The Python model, on the new instrument.
-    Legacy(LegacyConfig) = "legacy", version 2, requires ["montage.positions"],
-      "The Python architecture: fixed channels and one fixed window per word slot";
+    /// The windowed model.
+    Windowed(WindowedConfig) = "windowed", version 3, requires ["montage.positions"],
+      "The windowed model: one fixed window per word slot, attention across the electrodes, a conformer over time";
   }
 }
 
@@ -128,7 +128,7 @@ impl ModelPart {
   pub fn config(&self) -> the_nn::config::ModelConfig {
     match self {
       Self::Encoder(config) => the_nn::config::ModelConfig::Encoder(config.clone()),
-      Self::Legacy(config) => the_nn::config::ModelConfig::Legacy(config.clone()),
+      Self::Windowed(config) => the_nn::config::ModelConfig::Windowed(config.clone()),
     }
   }
 }

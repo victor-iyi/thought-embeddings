@@ -126,7 +126,7 @@ impl Default for LossPart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decay {
-  /// Every parameter, norms and biases included: the Python system's rule.
+  /// Every parameter, norms and biases included.
   All,
   /// Weight matrices only: no norm gain and no bias.
   Matrices,

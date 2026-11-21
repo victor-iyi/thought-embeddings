@@ -44,13 +44,13 @@ impl StemGeometry {
     stride: Tile::DEFAULT_STRIDE as u32,
   };
 
-  /// The stem of `config`'s temporal stack; the default one for a model with no stem (the legacy arm, whose windows
-  /// the feed does not lay out in tiles) or a config that names none.
+  /// The stem of `config`'s temporal stack; the default one for a model with no stem (the windowed model, whose
+  /// windows the feed does not lay out in tiles) or a config that names none.
   #[must_use]
   pub fn of(config: &ModelConfig) -> Self {
     match config {
       ModelConfig::Encoder(encoder) => Self::of_encoder(encoder),
-      ModelConfig::Legacy(_) => Self::DEFAULT,
+      ModelConfig::Windowed(_) => Self::DEFAULT,
     }
   }
 

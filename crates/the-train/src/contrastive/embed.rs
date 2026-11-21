@@ -1,6 +1,8 @@
 //! Readings through the model with dropout off, a batch at a time, back on the host: what validation and the
 //! held-out evaluation score.
 
+use std::collections::VecDeque;
+
 use burn::tensor::Tensor;
 use the_compute::Compute;
 use the_nn::batch::{DeviceBatch, FitOp};
@@ -8,15 +10,17 @@ use the_nn::model::{Mode, Model};
 use the_store::Cancel;
 
 use super::ContrastiveError;
+use super::state::count_reads;
 use crate::error::TrainError;
-use crate::feed::legacy::LegacyHost;
+use crate::feed::windowed::WindowedHost;
 use crate::feed::{Feed, FeedError, Ladder, StepPlan};
+use crate::optim::ring::{IssuedRead, resolve_all};
 
-/// How a batch reaches the model: the encoder's packed tiles, or the Python-equivalent arm's fixed windows.
+/// How a batch reaches the model: the encoder's packed tiles, or the windowed model's fixed windows.
 pub(crate) struct Layout<'a> {
-  /// The arm's window and its buffers; `None` for the encoder.
-  pub legacy: Option<&'a mut (usize, LegacyHost)>,
-  /// The tile shapes, which also round the arm's word axis.
+  /// The windowed model's window and its buffers; `None` for the encoder.
+  pub windowed: Option<&'a mut (usize, WindowedHost)>,
+  /// The tile shapes, which also round the windowed model's word axis.
   pub ladder: &'a Ladder,
   /// The run's seed.
   pub seed: u64,
@@ -25,11 +29,11 @@ pub(crate) struct Layout<'a> {
 }
 
 /// The sentence vectors `[B, d_e]` of one step in `mode`: `batch` itself for the encoder, the step's fixed windows for
-/// the Python-equivalent arm, which lays them out from the plan alone and reads no batch.
+/// the windowed model, which lays them out from the plan alone and reads no batch.
 ///
 /// # Errors
 ///
-/// [`FeedError::Batch`] for the encoder with no batch; the errors of the arm's layout.
+/// [`FeedError::Batch`] for the encoder with no batch; the errors of the windowed layout.
 pub(crate) fn encode(
   model: &Model,
   feed: &Feed,
@@ -38,7 +42,7 @@ pub(crate) fn encode(
   layout: &mut Layout<'_>,
   mode: Mode,
 ) -> Result<Tensor<2>, TrainError> {
-  match layout.legacy.as_deref_mut() {
+  match layout.windowed.as_deref_mut() {
     None => {
       let batch = batch.ok_or_else(|| FeedError::Batch("the encoder reads a packed step, not a plan".to_owned()))?;
 
@@ -68,20 +72,94 @@ pub(crate) fn embed_units(
   rows: usize,
   cancel: &Cancel,
 ) -> Result<Vec<f32>, TrainError> {
+  queue_units(model, feed, fit, layout, units, rows, cancel)?.resolve()
+}
+
+/// [`embed_units`] with the last group's read still on the device: every batch queued, every group but the last
+/// read back, each once the group after it was queued.
+///
+/// # Errors
+///
+/// As [`embed_units`].
+pub(crate) fn queue_units(
+  model: &Model,
+  feed: &mut Feed,
+  fit: &FitOp,
+  layout: &mut Layout<'_>,
+  units: &[u32],
+  rows: usize,
+  cancel: &Cancel,
+) -> Result<QueuedEmbedding, TrainError> {
   let rows = rows.max(1);
-  let mut values = Vec::new();
+  let mut queued = QueuedEmbedding {
+    values: Vec::new(),
+    groups: VecDeque::with_capacity(GROUPS_ON_DEVICE + 1),
+    total: units.len(),
+  };
+
+  // The windowed model lays its fixed windows out itself: its readings are planned, never packed into tiles or
+  // uploaded, so only the encoder's batches are packed ahead.
+  let ahead = layout.windowed.is_none() && !serial();
+  let queued_all = queue_batches(model, feed, fit, layout, units, rows, ahead, cancel, &mut queued);
+
+  // Every pack job is joined before the feed's pool goes back to the caller, whatever the loop's outcome.
+  let joined = if ahead { feed.forget_ahead() } else { Ok(()) };
+
+  queued_all?;
+  joined?;
+  queued.resolve_past(1)?;
+
+  Ok(queued)
+}
+
+/// Queues every batch of `units` into `queued`, `rows` readings a batch, issuing each group's read once its last
+/// batch is queued; with `ahead`, each batch is packed on the feed's pool while the one before it is encoded.
+///
+/// # Errors
+///
+/// As [`embed_units`].
+#[expect(
+  clippy::too_many_arguments,
+  reason = "the loop of `queue_units`, which owns the outcome of its pack jobs"
+)]
+fn queue_batches(
+  model: &Model,
+  feed: &mut Feed,
+  fit: &FitOp,
+  layout: &mut Layout<'_>,
+  units: &[u32],
+  rows: usize,
+  ahead: bool,
+  cancel: &Cancel,
+  queued: &mut QueuedEmbedding,
+) -> Result<(), TrainError> {
+  let depth = if serial() { 1 } else { GROUPS_ON_DEVICE };
   let mut parts = Vec::with_capacity(READ_EVERY);
   let mut pending = 0;
+  let mut chunks = units.chunks(rows).peekable();
+
+  if ahead && let Some(first) = chunks.peek() {
+    feed.pack_ahead(first)?;
+  }
 
   // In order on the one device thread: each batch queues device work and its rows follow the units' order. Rows stay
-  // on the device and are read back `READ_EVERY` batches at a time, so a batch rarely waits for the one before it and
-  // the device holds a bounded share of the output.
-  for chunk in units.chunks(rows) {
+  // on the device and are read back `READ_EVERY` batches at a time; a group's read is issued as soon as its last
+  // batch is queued and waited for only once the next group is queued too, so the device is never idle while the
+  // host waits, and holds at most `GROUPS_ON_DEVICE` groups of the output.
+  while let Some(chunk) = chunks.next() {
     cancel.check().map_err(|_| TrainError::Cancelled)?;
 
-    // The arm lays its fixed windows out itself: its readings are planned, never packed into tiles or uploaded.
-    let (batch, plan) = if layout.legacy.is_some() {
+    let (batch, plan) = if layout.windowed.is_some() {
       (None, feed.plan_of(chunk)?)
+    } else if ahead {
+      let (batch, plan) = feed.take_ahead()?;
+
+      // The next batch is planned and packed on the pool while this one is encoded; its upload waits for its turn.
+      if let Some(next) = chunks.peek() {
+        feed.pack_ahead(next)?;
+      }
+
+      (Some(batch), plan)
     } else {
       let (batch, plan) = feed.batch_of(chunk)?;
 
@@ -99,54 +177,133 @@ pub(crate) fn embed_units(
     feed.recycle(plan);
 
     if parts.len() == READ_EVERY {
-      read_into(&mut values, &mut parts, pending, units.len())?;
+      queued.issue(&mut parts, pending);
       pending = 0;
+      queued.resolve_past(depth - 1)?;
     }
   }
 
-  read_into(&mut values, &mut parts, pending, units.len())?;
-
-  Ok(values)
-}
-
-/// Batches whose rows are read back to the host together.
-const READ_EVERY: usize = 16;
-
-/// Reads `parts` (`rows` rows in all) into `values`, reserved for `total` rows once the width is known.
-///
-/// # Errors
-///
-/// [`ContrastiveError::Read`] when the rows cannot be read back.
-fn read_into(values: &mut Vec<f32>, parts: &mut Vec<Tensor<2>>, rows: usize, total: usize) -> Result<(), TrainError> {
-  if parts.is_empty() {
-    return Ok(());
-  }
-
-  let read = read_rows(Tensor::cat(std::mem::take(parts), 0), rows)?;
-
-  if values.is_empty() {
-    values.reserve_exact((read.len() / rows.max(1)) * total);
-  }
-
-  values.extend(read);
+  queued.issue(&mut parts, pending);
 
   Ok(())
 }
 
-/// The first `rows` rows of `z` on the host.
-///
-/// # Errors
-///
-/// [`ContrastiveError::Read`] when the tensor cannot be read back.
-pub(crate) fn read_rows(z: Tensor<2>, rows: usize) -> Result<Vec<f32>, TrainError> {
-  let [_, dim] = z.dims();
-  let mut values = z
-    .into_data()
-    .convert::<f32>()
-    .try_into_vec::<f32>()
-    .map_err(|error| ContrastiveError::Read(format!("{error:?}")))?;
+/// Batches whose rows are read back to the host together: one group.
+const READ_EVERY: usize = 16;
 
-  values.truncate(rows * dim);
+/// Groups whose reads may be on the device at once: the newest, queued, and the one before it, still being read.
+const GROUPS_ON_DEVICE: usize = 2;
 
-  Ok(values)
+#[cfg(test)]
+thread_local! {
+  /// Whether embeddings made on this thread read each group back before the next is queued.
+  static SERIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// Runs `run` with every embedding on this thread reading each group back at once, as a serial reference.
+#[cfg(test)]
+pub(crate) fn serially<T>(run: impl FnOnce() -> T) -> T {
+  /// Puts the overlap back when dropped.
+  struct Restore;
+
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      SERIAL.set(false);
+    }
+  }
+
+  SERIAL.set(true);
+  let _restore = Restore;
+
+  run()
+}
+
+/// Whether a test asked this thread for the serial path.
+fn serial() -> bool {
+  #[cfg(test)]
+  let serial = SERIAL.get();
+  #[cfg(not(test))]
+  let serial = false;
+
+  serial
+}
+
+/// An embedding whose last group's read is still on the device: the rows read so far, in the units' order, and the
+/// reads issued after them.
+pub struct QueuedEmbedding {
+  /// The rows read back so far.
+  values: Vec<f32>,
+  /// The groups issued and not yet read, oldest first: each read and its rows.
+  groups: VecDeque<(IssuedRead, usize)>,
+  /// The rows of the whole embedding.
+  total: usize,
+}
+
+impl std::fmt::Debug for QueuedEmbedding {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("QueuedEmbedding")
+      .field("values", &self.values.len())
+      .field("groups", &self.groups.len())
+      .field("total", &self.total)
+      .finish()
+  }
+}
+
+impl QueuedEmbedding {
+  /// Resolves the last read on the calling thread (the step thread) and returns every row, in the units' order.
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Read`] when a vector cannot be read back.
+  pub fn resolve(mut self) -> Result<Vec<f32>, TrainError> {
+    self.resolve_past(0)?;
+
+    Ok(self.values)
+  }
+
+  /// Issues the read of `parts` (`rows` rows in all) as one group, behind the groups already issued.
+  fn issue(&mut self, parts: &mut Vec<Tensor<2>>, rows: usize) {
+    if parts.is_empty() {
+      return;
+    }
+
+    let read = IssuedRead::issue(Tensor::cat(std::mem::take(parts), 0));
+
+    self.groups.push_back((read, rows));
+  }
+
+  /// Reads back the oldest groups until at most `keep` stay on the device, one wait each.
+  ///
+  /// # Errors
+  ///
+  /// [`ContrastiveError::Read`] when a vector cannot be read back.
+  fn resolve_past(&mut self, keep: usize) -> Result<(), TrainError> {
+    while self.groups.len() > keep {
+      let Some((read, rows)) = self.groups.pop_front() else {
+        break;
+      };
+      let mut reads = [read];
+
+      resolve_all(&mut reads);
+      count_reads(1);
+
+      let [read] = reads;
+      let data = read.into_result().map_err(ContrastiveError::Read)?;
+      let values = data
+        .convert::<f32>()
+        .try_into_vec::<f32>()
+        .map_err(|error| ContrastiveError::Read(format!("{error:?}")))?;
+
+      if self.values.is_empty() {
+        self.values.reserve_exact((values.len() / rows.max(1)) * self.total);
+      }
+
+      self.values.extend(values);
+    }
+
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests;

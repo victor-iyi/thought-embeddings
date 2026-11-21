@@ -1,5 +1,10 @@
 //! The loss in both forms against the oracle, a near-duplicate is never a negative, and short bands are counted.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::error::Error;
 use std::sync::Arc;
 

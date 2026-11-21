@@ -1,6 +1,7 @@
 //! The run matrix and its workers: [`work`] is one long-lived worker on one device, which walks a published plan,
 //! skips finished runs and trains the others one after another (or `slots` at a time); [`matrix`] starts one worker
-//! process per device and waits for them; [`summary`] reads a plan's reports as Verdict's summary.
+//! process per device and waits for them; [`summary`] reads a plan's reports as Verdict's summary, and [`summaries`]
+//! does it for several gallery labels with each report read once.
 //!
 //! Correctness never rests on a claim or on the walk's order: a run's record is published once (the first copy
 //! wins), and a worker that loses a race for a segment stops that run as superseded and moves on.
@@ -12,6 +13,7 @@
 //! | [`Arenas`] | the resident arenas a worker shares between the runs of one fold, at most one per slot |
 //! | [`matrix`] | one `the train worker` child per device, the disk bound, the first interrupt forwarded, a listing |
 //! | [`summary`] | Verdict's per-arm and per-seed leave-one-subject-out summary over the plan's cells |
+//! | [`summaries`] | that summary for several gallery labels, each cell's report read once |
 //!
 //! What this machine cannot test: two GPUs (every test trains on Flex), a second machine (the tests share a folder
 //! between two stores of one machine), and the semantics of a network or synced mount (a publish shown late, a
@@ -21,21 +23,24 @@ mod arenas;
 mod bound;
 mod fleet;
 mod inputs;
+#[cfg(all(test, feature = "testing"))]
+pub(crate) mod logged;
 mod read;
 mod walk;
 mod work;
 
 use the_runs::plan::cells;
 use the_store::{Cancel, Key, Store};
-use the_verdict::{PlanCell, PlanSummary, plan_summary};
+use the_verdict::{PlanCell, PlanSummary, plan_summaries, plan_summary};
 
 pub use arenas::{ArenaTally, Arenas};
 pub use bound::{Bound, StateSizes, bound};
 pub use fleet::{Fleet, MatrixOutcome, WorkerExit, matrix};
 pub use walk::order;
+pub(crate) use work::SlotParts;
 pub use work::{Configure, WorkOptions, WorkOutcome, work};
 #[cfg(feature = "testing")]
-pub use work::{Steer, work_with};
+pub use work::{Overlap, Steer, work_overlapped, work_with};
 
 use crate::error::TrainError;
 use crate::plan::Plan;
@@ -113,13 +118,6 @@ pub enum MatrixError {
     runs: usize,
   },
 
-  /// The bound cannot be computed for a model kind.
-  #[error("the disk bound cannot be computed for model kind {kind}: start with --force to skip it")]
-  NoBound {
-    /// The model kind.
-    kind: String,
-  },
-
   /// A worker process could not be started or waited for.
   #[error("worker {device}: {reason}")]
   Worker {
@@ -150,15 +148,53 @@ pub enum MatrixError {
 /// }
 /// ```
 pub fn summary(store: &Store, plan: &Plan, label: &str, cancel: &Cancel) -> Result<PlanSummary, TrainError> {
-  let cells: Vec<PlanCell> = cells(store, &plan.key)?
-    .into_iter()
-    .map(|cell| PlanCell {
-      arm: cell.arm,
-      seed: cell.seed,
-      held_out: cell.held_out,
-      report: cell.report,
-    })
-    .collect();
+  Ok(plan_summary(store, &plan_cells(store, plan)?, label, cancel)?)
+}
 
-  Ok(plan_summary(store, &cells, label, cancel)?)
+/// [`summary`] of `plan` for each gallery label of `labels`, in the order given, with each cell's report read once.
+///
+/// Asking [`summary`] for `n` labels reads every report `n` times; this reads each once.
+///
+/// # Errors
+///
+/// As [`summary`].
+///
+/// # Examples
+///
+/// ```no_run
+/// use the_store::{Cancel, Store};
+///
+/// /// Prints the summaries of a plan on two galleries.
+/// fn show(store: &Store, plan: &the_train::Plan) -> Result<(), the_train::error::TrainError> {
+///   let labels = ["text".to_owned(), "cross_reader".to_owned()];
+///
+///   println!("{:?}", the_train::summaries(store, plan, &labels, &Cancel::new())?);
+///
+///   Ok(())
+/// }
+/// ```
+pub fn summaries(
+  store: &Store,
+  plan: &Plan,
+  labels: &[String],
+  cancel: &Cancel,
+) -> Result<Vec<PlanSummary>, TrainError> {
+  let read = |report: &Key| tracing::debug!(%report, "reading a plan cell's report");
+
+  Ok(plan_summaries(store, &plan_cells(store, plan)?, labels, &read, cancel)?)
+}
+
+/// The cells of `plan` as Verdict summarises them, in the plan's cell order.
+fn plan_cells(store: &Store, plan: &Plan) -> Result<Vec<PlanCell>, TrainError> {
+  Ok(
+    cells(store, &plan.key)?
+      .into_iter()
+      .map(|cell| PlanCell {
+        arm: cell.arm,
+        seed: cell.seed,
+        held_out: cell.held_out,
+        report: cell.report,
+      })
+      .collect(),
+  )
 }

@@ -7,8 +7,11 @@
 //!   stream:    Frame::pack(rows, None) -> tiles, zero padded       host f32
 //!   resident:  nothing to pack: each window's (start, length)      host integers
 //!   both:      dropout masks on the host, unless the device builds them
+//!   both:      every integer table of the step, its loss masks' too, packed into one side table
+//!   GradCache: the step cut into chunks, each planned, packed and tabled as a step is
 //!   -> bounded channel of `prefetch` steps, a ring of `prefetch + 2` reused buffers
-//! device thread: Feed::next uploads a step (or gathers it from the arena) into a DeviceBatch
+//! device thread: Feed::next_fed uploads the side table once and cuts it, uploads the samples (or gathers them from
+//!   the arena), and makes the DeviceBatch (or the chunks) and the StepMasks
 //! ```
 //!
 //! Samples are packed without the fit; [`FitOp`](the_nn::batch::FitOp) applies it on the device from the tables
@@ -20,9 +23,10 @@ mod fit;
 mod host;
 mod job;
 mod ladder;
-pub mod legacy;
 mod masks;
 mod plan;
+mod side;
+pub mod windowed;
 mod worker;
 
 use std::sync::Arc;
@@ -40,7 +44,7 @@ pub use fit::{FitClasses, fit_classes};
 pub use ladder::{LEAD, Ladder, Rungs, STRIDE, Shape, StemGeometry, TILE_TOKENS};
 pub use masks::MaskSites;
 pub use plan::{LossMasks, StepPlan, TilePlan};
-pub use worker::Feed;
+pub use worker::{FedStep, Feed};
 
 use device::ArenaPlan;
 
@@ -80,9 +84,10 @@ pub enum FeedError {
   #[error("feed: the worker's pool: {0}")]
   Pool(String),
 
-  /// A batch the Python-equivalent arm's layout cannot hold.
-  #[error("feed: the fixed-window layout: {0}")]
-  Legacy(String),
+  /// A batch the windowed layout cannot hold: a reading without words (the windowed layout is tied to words) or an
+  /// epoch with no word index.
+  #[error("feed: the windowed layout is tied to words: {0}")]
+  Windowed(String),
 }
 
 /// What a feed reads: a fold as training may see it, each window's fit class, and the fit's device tables.
@@ -153,6 +158,19 @@ impl FeedSource {
   }
 }
 
+/// Uploads a feed made to the device, by kind: the counts a step costs the device thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeedUploads {
+  /// Integer side tables: tile classes, keys and starts, word places and masks, reading keys, loss masks.
+  pub side: u64,
+  /// Streamed samples and their validity.
+  pub samples: u64,
+  /// Host dropout masks, one per site and tile.
+  pub masks: u64,
+  /// Tables uploaded once per feed.
+  pub constants: u64,
+}
+
 /// How a feed runs: its mode, its pool, its ring, its tiles, its masks and the loss's mask rules.
 #[derive(Clone, Debug)]
 pub struct FeedOptions {
@@ -174,9 +192,17 @@ pub struct FeedOptions {
   pub seed: u64,
   /// Stops the worker between two tiles.
   pub cancel: Cancel,
-  /// Whether the worker only plans: a caller that packs each step itself, in pieces (`GradCache`'s chunks), takes the
-  /// plans with [`Feed::next_plan`], so no step is packed or uploaded twice.
+  /// Whether the worker only plans: a caller that packs each step itself takes the plans with [`Feed::next_plan`], so
+  /// no step is packed or uploaded twice.
   pub plan_only: bool,
+  /// Readings per `GradCache` chunk: above 0 the worker cuts each step into chunks of this many readings and packs
+  /// each, never the whole step ([`Feed::next_fed`]); 0 packs the step whole. Not read when the feed only plans.
+  pub chunk: u32,
+  /// Whether the worker builds each step's loss masks ([`Feed::next_fed`]).
+  pub step_masks: bool,
+  /// A pool the worker runs on, shared with other feeds (a matrix slot's, for every run it trains); `None` builds
+  /// one of [`pool_threads`](Self::pool_threads) threads for this feed alone.
+  pub pool: Option<Arc<rayon::ThreadPool>>,
 }
 
 impl Default for FeedOptions {
@@ -192,6 +218,9 @@ impl Default for FeedOptions {
       seed: 0,
       cancel: Cancel::new(),
       plan_only: false,
+      chunk: 0,
+      step_masks: false,
+      pool: None,
     }
   }
 }
@@ -204,7 +233,7 @@ impl FeedOptions {
     let config = recipe.model.config();
     let max_tokens = match &config {
       ModelConfig::Encoder(encoder) => encoder.max_tokens,
-      ModelConfig::Legacy(_) => Ladder::default().max_tokens,
+      ModelConfig::Windowed(_) => Ladder::default().max_tokens,
     };
     let LossPart::InfoNce(loss) = &recipe.loss;
 
@@ -223,6 +252,9 @@ impl FeedOptions {
       seed,
       cancel: Cancel::new(),
       plan_only: false,
+      chunk: 0,
+      step_masks: false,
+      pool: None,
     }
   }
 
@@ -276,3 +308,6 @@ pub fn resolved_mode(source: &FeedSource, options: &FeedOptions, compute: &Compu
 fn to_usize(offset: u64) -> usize {
   usize::try_from(offset).unwrap_or(usize::MAX)
 }
+
+#[cfg(test)]
+mod tests;

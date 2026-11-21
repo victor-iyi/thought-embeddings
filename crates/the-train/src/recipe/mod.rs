@@ -216,7 +216,7 @@ impl Recipe {
     Ok(recipe)
   }
 
-  /// The same recipe with the value at a dotted path replaced (`"loss.band"` = 2, `"model.kind"` = `"legacy"`).
+  /// The same recipe with the value at a dotted path replaced (`"loss.band"` = 2, `"model.kind"` = `"windowed"`).
   ///
   /// Setting a `kind` swaps the part: its table takes the new part's defaults. Arms and `extends` vary a recipe this
   /// way and no other.
@@ -319,10 +319,13 @@ impl Recipe {
 
     let OptimPart::Adamw(optim) = &self.optim;
 
+    // Every trainable parameter of the windowed model decays, norm gains and biases included, as in every model
+    // today (`matrices` is reserved and refused when a run starts); this check keeps the kind at `all` even if
+    // `matrices` is ever allowed.
     check(
-      !matches!(self.model, ModelPart::Legacy(_)) || optim.decay == Decay::All,
+      !matches!(self.model, ModelPart::Windowed(_)) || optim.decay == Decay::All,
       "optim.decay",
-      "must be \"all\" under model.kind = \"legacy\": the arm keeps the Python system's rule",
+      "must be \"all\" under model.kind = \"windowed\": the windowed model decays every parameter",
     )?;
     check(optim.accumulate >= 1, "optim.accumulate", "must be at least 1")?;
     check(self.sampler.batch() >= 1, "sampler.batch", "must be at least 1")?;

@@ -21,6 +21,7 @@ use the_compute::Compute;
 
 pub use loss::VARIANCE_EPSILON;
 pub use masks::StepMasks;
+pub(crate) use masks::{MaskTables, MaskTensors};
 
 use crate::parts::{InfoNce, LossPart};
 

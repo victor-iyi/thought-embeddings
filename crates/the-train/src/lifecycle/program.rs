@@ -10,6 +10,8 @@ use the_store::{Artifact, Cancel, Key, Store};
 
 pub use the_runs::artifacts::StatePart;
 
+use super::LifecycleError;
+use super::attempt::Attempt;
 use crate::error::TrainError;
 use crate::parts::PartRef;
 
@@ -57,6 +59,16 @@ pub trait Program: Send {
   /// The program's own.
   fn evaluate(&mut self, cx: &mut RunCx<'_>) -> Result<Vec<Scored>, TrainError>;
 
+  /// Writes every scalar still on the device, so the journal holds them before a seal, an evaluation or an end. A
+  /// program whose lines are all written as it goes has nothing to settle.
+  ///
+  /// # Errors
+  ///
+  /// The program's own, and the journal's.
+  fn settle(&mut self, _cx: &mut RunCx<'_>) -> Result<(), TrainError> {
+    Ok(())
+  }
+
   /// [`StatePart::Full`]: everything needed to continue from here, as bytes already on the host, plus a small
   /// cursor. [`StatePart::Weights`]: the model alone, with the cursor; the optimiser stays on the device. That is
   /// what the lifecycle keeps for a new best.
@@ -65,6 +77,37 @@ pub trait Program: Send {
   ///
   /// The program's own.
   fn snapshot(&mut self, part: StatePart) -> Result<Snapshot, TrainError>;
+
+  /// Keeps the model as it is now as the run's new best, at a selection boundary. The default takes its
+  /// [`StatePart::Weights`] snapshot to the host at once; a program may instead keep it on its device and hand it
+  /// back, read in the same read as the full state, from [`snapshot_with_best`](Self::snapshot_with_best).
+  ///
+  /// # Errors
+  ///
+  /// The program's own.
+  fn keep_best(&mut self) -> Result<Best, TrainError> {
+    Ok(Best::Taken(self.snapshot(StatePart::Weights)?))
+  }
+
+  /// The snapshot of `part`, and with `best` the [`StatePart::Weights`] snapshot of the best
+  /// [`keep_best`](Self::keep_best) kept, `None` when it kept none. The default keeps none.
+  ///
+  /// # Errors
+  ///
+  /// The program's own.
+  fn snapshot_with_best(&mut self, part: StatePart, _best: bool) -> Result<(Snapshot, Option<Snapshot>), TrainError> {
+    Ok((self.snapshot(part)?, None))
+  }
+
+  /// Gets ready for the first slice, once the program is built and any state put back: a program may start what
+  /// feeds it here, so it fills while the lifecycle writes its phase line. The default does nothing.
+  ///
+  /// # Errors
+  ///
+  /// The program's own; an error after an interrupt ends the attempt as a stop.
+  fn ready(&mut self, _cx: &mut RunCx<'_>) -> Result<(), TrainError> {
+    Ok(())
+  }
 
   /// Puts back a snapshot this program wrote: the state artifact, whose `cursor.json` is the snapshot's cursor.
   ///
@@ -146,6 +189,15 @@ pub struct Scored {
   pub value: f64,
 }
 
+/// A new best as [`Program::keep_best`] kept it.
+#[derive(Clone, Debug)]
+pub enum Best {
+  /// Its [`StatePart::Weights`] snapshot, taken to the host when it was found.
+  Taken(Snapshot),
+  /// Held on the device by the program, and read at the next seal with the full state.
+  Kept,
+}
+
 /// A program's state as bytes on the host.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -171,4 +223,26 @@ pub struct RunCx<'a> {
   pub events: &'a mut EventSink,
   /// The store, for reads only: `get` and `manifest`.
   pub store: &'a Store,
+}
+
+impl Attempt<'_> {
+  /// Has the program write every scalar still on the device: called before every line a scalar must come before (a
+  /// state, a score, a control answer, the end).
+  ///
+  /// # Errors
+  ///
+  /// [`LifecycleError::Unbuilt`] before the program is built, and the program's errors.
+  pub(super) fn settle(&mut self) -> Result<(), TrainError> {
+    let Some(program) = self.program.as_mut() else {
+      return Err(LifecycleError::Unbuilt.into());
+    };
+    let mut cx = RunCx {
+      compute: self.life.compute,
+      cancel: self.life.cancel,
+      events: &mut self.sink,
+      store: &self.life.store,
+    };
+
+    program.settle(&mut cx)
+  }
 }

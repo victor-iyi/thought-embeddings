@@ -8,7 +8,7 @@ use the_verdict::artifacts::text::{read_pieces, read_text_vectors};
 use the_verdict::{
   Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, GAZE_WIDTH, Gallery, GallerySpec,
   GazeFeatures, ModelFit, NamedFeatures, Normalised, PieceCounts, ScorecardRequest, ScoringContext, TextTargets,
-  TextVectors, TooFewTexts, UnitReadings, cached_scorecard, features_to_text_rows, gaze_features, has_gaze_route,
+  TextVectors, TooFewTexts, UnitReadings, cached_scorecard, features_to_text_rows, has_gaze_route, stored_gaze,
 };
 use the_view::Role;
 
@@ -71,7 +71,7 @@ pub(crate) struct Built {
 
 impl Scorer {
   /// The scorer of `inputs`' run over `stored`, the readings of its frame: its text vectors and piece counts read
-  /// from the store, and the gaze features of the frame (made here: they are not stored).
+  /// from the store, and the gaze features of the frame (`verdict.gaze`, made once per fold), the three side by side.
   ///
   /// # Errors
   ///
@@ -84,26 +84,8 @@ impl Scorer {
     cancel: &Cancel,
   ) -> Result<Self, TrainError> {
     let handle = &inputs.text;
-    let targets = store.get(&handle.targets)?.ok_or(ContrastiveError::Missing {
-      what: "text targets",
-      key: handle.targets,
-    })?;
-    let vectors = read_text_vectors(&targets)?;
-    let pieces = match handle.pieces {
-      Some(key) => {
-        let artifact = store.get(&key)?.ok_or(ContrastiveError::Missing {
-          what: "piece counts",
-          key,
-        })?;
-
-        Some(read_pieces(&artifact)?)
-      }
-      None => None,
-    };
-
-    let readings = stored.readings;
     let routed = has_gaze_route(&inputs.frame);
-    let rows = |role: Role| readings.with_role(role);
+    let rows = |role: Role| stored.readings.with_role(role);
 
     // A z-score is fitted on the training readings; so is the gaze floor. Euclidean alignment reads each subject's
     // own epochs, the held-out subject's calibration units included.
@@ -121,11 +103,46 @@ impl Scorer {
     // cards declare another fit cannot list one, so none is asked for, its features are never built, and the report
     // says why.
     let floored = routed && matches!(fit, Fit::TrainSplit { .. });
-    let gaze = if floored {
-      gaze_features(&inputs.view, &inputs.frame, &readings, cancel)?
-    } else {
-      None
-    };
+
+    // The three reads are independent; their errors are taken in the order they were read one after another.
+    let (vectors, (pieces, gaze)) = rayon::join(
+      || -> Result<TextVectors, TrainError> {
+        let targets = store.get(&handle.targets)?.ok_or(ContrastiveError::Missing {
+          what: "text targets",
+          key: handle.targets,
+        })?;
+
+        Ok(read_text_vectors(&targets)?)
+      },
+      || {
+        rayon::join(
+          || -> Result<Option<PieceCounts>, TrainError> {
+            let Some(key) = handle.pieces else {
+              return Ok(None);
+            };
+            let artifact = store.get(&key)?.ok_or(ContrastiveError::Missing {
+              what: "piece counts",
+              key,
+            })?;
+
+            Ok(Some(read_pieces(&artifact)?))
+          },
+          || -> Result<Option<GazeFeatures>, TrainError> {
+            if !floored {
+              return Ok(None);
+            }
+
+            let found = stored_gaze(store, &inputs.view, &inputs.frame, &stored, cancel)?;
+
+            Ok(found.map(|gaze| gaze.features))
+          },
+        )
+      },
+    );
+    let (vectors, pieces, gaze) = (vectors?, pieces?, gaze?);
+
+    let readings = stored.readings;
+    let rows = |role: Role| readings.with_role(role);
     let unfloored = if routed && !floored {
       Some(format!(
         "{GAZE}: the gaze floors need a fit on the train split; this run's fit is {}",
@@ -384,3 +401,6 @@ pub(crate) fn placed(readings: usize, dim: usize, at: &[usize], values: &[f32]) 
 
   Ok(Normalised::new(Embeddings::new(data, dim)?))
 }
+
+#[cfg(all(test, feature = "testing"))]
+mod tests;

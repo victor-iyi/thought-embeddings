@@ -6,15 +6,20 @@ use burn::tensor::{Device, Tensor};
 use the_compute::Compute;
 use the_nn::batch::FitOp;
 use the_nn::model::{Input, Model};
+use the_nn::weights::{OneRead, ReadBack};
 
 use super::clip::Factor;
 use super::gradcache::{StepGradients, cached_gradients, gradients_of};
-use super::moments::{Moments, STATE_TENSORS};
+use super::moments::{Moments, Registered, STATE_TENSORS, record_from};
 use super::ring::{self, Entry, Ring, Scalars};
 use super::{OptimError, clip, rate};
 use crate::error::TrainError;
 use crate::objective::{Objective, StepMasks, Terms};
 use crate::parts::{Adamw, Decay, OptimPart, SchedulePart};
+
+/// The optimiser state tensors a [`OneRead`] holds, as the stepper registered them.
+#[derive(Clone, Debug)]
+pub(crate) struct MomentSlots(Vec<Registered>);
 
 /// Gradients summed over the batches of an update not yet made.
 #[derive(Debug)]
@@ -28,8 +33,9 @@ struct Pending {
 /// Turns a step's loss into an update: `AdamW` at the scheduled rate, after `accumulate` batches, the whole gradient
 /// clipped to one global norm; and queues the step's scalars on the device.
 ///
-/// Nothing in a step reads the device: the loss terms, the gradient norm and the scale go to a ring that
-/// [`drain`](Self::drain) reads in one transaction between steps.
+/// Nothing in a step waits on the device: the loss terms, the gradient norm and the scale go to a ring that issues
+/// each step's read as it is queued; [`drain_lagged`](Self::drain_lagged) resolves the older ones between steps, and
+/// [`drain`](Self::drain) every one.
 pub struct Stepper {
   /// `AdamW` and its moments.
   moments: Moments,
@@ -47,6 +53,8 @@ pub struct Stepper {
   ring: Ring,
   /// The run's device: where every optimiser state lives.
   device: Device,
+  /// Updates a lagged drain leaves queued.
+  lag: usize,
 }
 
 impl Stepper {
@@ -82,7 +90,24 @@ impl Stepper {
       pending: None,
       ring: Ring::new(2 * log_every as usize),
       device: compute.device().clone(),
+      lag: 0,
     })
+  }
+
+  /// The same stepper, its lagged drains (and a full ring) leaving the last `lag` updates queued; 0 resolves every
+  /// step, as [`drain`](Self::drain) does.
+  #[must_use]
+  pub fn with_lag(mut self, lag: usize) -> Self {
+    self.lag = lag;
+    self.ring.set_lag(lag);
+
+    self
+  }
+
+  /// Updates a lagged drain leaves queued.
+  #[must_use]
+  pub const fn lag(&self) -> usize {
+    self.lag
   }
 
   /// Backward from `terms.total`, then one update at update index `update` of `total`: accumulation, the global
@@ -199,14 +224,35 @@ impl Stepper {
     self.pending.is_none()
   }
 
-  /// Reads the ring once (the only host read of training scalars): every step's scalars since the last drain, by
-  /// update. Call it between steps, every `log_every` steps.
+  /// Reads the ring once, waiting for the newest step: every step's scalars since the last drain, by update. Call
+  /// it between steps, where every scalar must be on the host.
   ///
   /// # Errors
   ///
   /// [`OptimError::Read`] when a read of the device failed since the last drain; those steps' scalars are lost.
   pub fn drain(&mut self) -> Result<Scalars, TrainError> {
     self.ring.drain().map_err(|reason| OptimError::Read(reason).into())
+  }
+
+  /// Reads the ring once, the last [`lag`](Self::lag) updates left queued: every older step's scalars since the last
+  /// drain, by update, read without waiting for the step the device is computing. At lag 0 it is
+  /// [`drain`](Self::drain). Call it between steps, every `log_every` steps.
+  ///
+  /// # Errors
+  ///
+  /// As [`drain`](Self::drain).
+  pub fn drain_lagged(&mut self) -> Result<Scalars, TrainError> {
+    self
+      .ring
+      .drain_lagged(self.lag)
+      .map_err(|reason| OptimError::Read(reason).into())
+  }
+
+  /// The sync points of the ring so far.
+  #[cfg(feature = "testing")]
+  #[must_use]
+  pub const fn sync_points(&self) -> ring::SyncPoints {
+    self.ring.sync_points()
   }
 
   /// Steps whose scalars were dropped because no drain took them in time.
@@ -223,6 +269,29 @@ impl Stepper {
   /// [`OptimError::Record`] when the record cannot be written.
   pub fn record(&self) -> Result<Vec<u8>, TrainError> {
     Ok(self.moments.record()?)
+  }
+
+  /// Registers every optimiser state tensor in `read`, for [`record_from`](Self::record_from) once it is read.
+  ///
+  /// # Errors
+  ///
+  /// [`OptimError::Record`] for a state of a rank above 4.
+  pub(crate) fn register(&self, read: &mut OneRead) -> Result<MomentSlots, TrainError> {
+    Ok(MomentSlots(self.moments.register(read)?))
+  }
+
+  /// The bytes [`record`](Self::record) writes, from the state tensors [`register`](Self::register) registered and
+  /// `read` read back.
+  ///
+  /// # Errors
+  ///
+  /// [`OptimError::Record`] when a registered tensor was not read back or the record cannot be written.
+  #[expect(
+    clippy::unused_self,
+    reason = "the record is the stepper's, as `record` is; the slots and the read hold all it needs"
+  )]
+  pub(crate) fn record_from(&self, slots: &MomentSlots, read: &ReadBack) -> Result<Vec<u8>, TrainError> {
+    Ok(record_from(&slots.0, read)?)
   }
 
   /// Replaces the optimiser's state with the record `bytes`, every tensor made on the device of `compute`, and checks

@@ -12,7 +12,7 @@ use the_runs::upload::StateKind;
 use the_store::Artifact;
 
 use super::attempt::{Attempt, Sealed};
-use super::{Point, Snapshot, StatePart};
+use super::{Best, LifecycleError, Point, Snapshot, StatePart};
 use crate::error::TrainError;
 use crate::recipe;
 
@@ -29,16 +29,27 @@ impl Attempt<'_> {
     self.seal_segment(why, &state, best.as_ref())
   }
 
-  /// Publishes the waiting best as a `Weights` state, then a full state of the current unit. Returns the full state
-  /// and the best with its unit.
+  /// Publishes the waiting best as a `Weights` state, then a full state of the current unit, both read before either
+  /// is published. Returns the full state and the best with its unit.
   ///
   /// # Errors
   ///
   /// The program's errors and the store's.
   pub(super) fn publish_states(&mut self, why: Why) -> Result<(Artifact, Option<(Artifact, u64)>), TrainError> {
-    let best = match self.pending_best.take() {
-      Some((unit, snapshot)) => {
-        let state = self.publish(unit, StatePart::Weights, snapshot, Why::Best)?;
+    // A best the program keeps on its device is read in the same read as the full state.
+    let pending = self.pending_best.take();
+    let kept = matches!(pending, Some((_, Best::Kept)));
+    let (snapshot, kept_best) = self.program()?.snapshot_with_best(StatePart::Full, kept)?;
+
+    let waiting = match pending {
+      Some((unit, Best::Taken(weights))) => Some((unit, weights)),
+      Some((unit, Best::Kept)) => Some((unit, kept_best.ok_or(LifecycleError::BestLost { unit })?)),
+      None => None,
+    };
+
+    let best = match waiting {
+      Some((unit, weights)) => {
+        let state = self.publish(unit, StatePart::Weights, weights, Why::Best)?;
         self.selection.published(state.manifest.key);
         self.life.at(Point::BestPublished { unit })?;
 
@@ -47,7 +58,6 @@ impl Attempt<'_> {
       None => None,
     };
 
-    let snapshot = self.program()?.snapshot(StatePart::Full)?;
     let state = self.publish(self.unit, StatePart::Full, snapshot, why)?;
     self.life.at(Point::StatePublished { unit: self.unit, why })?;
 

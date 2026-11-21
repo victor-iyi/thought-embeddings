@@ -9,14 +9,22 @@ use the_compute::Compute;
 use the_nn::batch::DeviceBatch;
 use the_store::Cancel;
 
-use super::device::{Arena, Samples, upload};
+use burn::tensor::Tensor;
+
+use super::device::Arena;
 use super::host::HostStep;
 use super::job::{Hold, Job, Message};
 use super::masks::MaskSites;
 use super::plan::{PlanScratch, Planner, StepPlan};
-use super::{FeedError, FeedMode, FeedOptions, FeedSource, MaskSource, resolved_mode};
+use super::{FeedError, FeedMode, FeedOptions, FeedSource, FeedUploads, MaskSource, resolved_mode};
 use crate::error::TrainError;
 use crate::sampler::Sampler;
+
+mod ahead;
+mod fed;
+mod oneoff;
+
+pub use fed::FedStep;
 
 /// The channels between the device thread and the worker; dropped first when the feed is, so the worker stops.
 struct Channels {
@@ -28,7 +36,8 @@ struct Channels {
   plans: SyncSender<StepPlan>,
 }
 
-/// Batches of a sampler as device tensors, planned and packed ahead on a worker thread, uploaded on the device thread.
+/// Batches of a sampler as device tensors, planned and packed ahead on a worker thread, uploaded on the device thread:
+/// every integer table of a step (and its loss masks', when the feed builds them) in one side table, uploaded once.
 ///
 /// The worker runs on its own pool of `threads` threads, never the caller's: a step slowed by about half while every
 /// core built batches, because the device thread and the backend's own threads were starved. A ring of
@@ -78,6 +87,16 @@ pub struct Feed {
   plan_only: bool,
   /// Set while the worker holds before its next step.
   hold: Arc<Hold>,
+  /// Uploads made so far, by kind.
+  uploads: FeedUploads,
+  /// Readings per `GradCache` chunk the worker cuts each step into; 0 makes each step's batch whole.
+  chunk: usize,
+  /// The most readings a step holds: the last row of the log table.
+  most: usize,
+  /// The log table of the loss masks' offsets, uploaded once, at the first step that needs it.
+  ln_table: Option<Tensor<1>>,
+  /// The one-off batch being packed ahead on the pool, if any.
+  ahead: Option<ahead::Ahead>,
 }
 
 impl Feed {
@@ -138,13 +157,16 @@ impl Feed {
       _ => None,
     };
 
-    let pool = Arc::new(
-      ThreadPoolBuilder::new()
-        .num_threads(options.pool_threads())
-        .thread_name(|index| format!("feed-{index}"))
-        .build()
-        .map_err(|error| FeedError::Pool(error.to_string()))?,
-    );
+    let pool = match &options.pool {
+      Some(pool) => Arc::clone(pool),
+      None => Arc::new(
+        ThreadPoolBuilder::new()
+          .num_threads(options.pool_threads())
+          .thread_name(|index| format!("feed-{index}"))
+          .build()
+          .map_err(|error| FeedError::Pool(error.to_string()))?,
+      ),
+    };
     let arena = match (mode, given) {
       (FeedMode::Resident, Some(arena)) => Some(arena),
       (FeedMode::Resident, None) => {
@@ -173,18 +195,23 @@ impl Feed {
     }
 
     let stop = Cancel::new();
-    let hold = Arc::new(Hold::default());
+    let hold = Arc::new(Hold::new(stop.clone()));
+    let chunk = if options.plan_only { 0 } else { options.chunk as usize };
+    let most = sampler.batch_size() as usize;
     let job = Job {
       planner: planner.clone(),
       sampler,
       from,
       pool: Arc::clone(&pool),
-      sites: if host_masks && !options.plan_only {
+      sites: if host_masks && !options.plan_only && chunk == 0 {
         options.sites.clone()
       } else {
         None
       },
       stream: mode != FeedMode::Resident && !options.plan_only,
+      batches: !options.plan_only,
+      chunk,
+      step_masks: options.step_masks,
       seed: options.seed,
       cancel: options.cancel.clone(),
       stop: stop.clone(),
@@ -216,6 +243,11 @@ impl Feed {
       scratch_bytes: 0,
       plan_only: options.plan_only,
       hold,
+      uploads: FeedUploads::default(),
+      chunk,
+      most,
+      ln_table: None,
+      ahead: None,
     })
   }
 
@@ -226,7 +258,8 @@ impl Feed {
   ///
   /// # Errors
   ///
-  /// The worker's error, which stops it; [`FeedError::Stopped`] once it has stopped.
+  /// The worker's error, which stops it; [`FeedError::Stopped`] once it has stopped; [`FeedError::Batch`] for a feed
+  /// that only plans, or that cuts its steps into chunks.
   #[expect(
     clippy::should_implement_trait,
     reason = "a feed's `None` ends an epoch, not the sequence, and each step can fail"
@@ -238,35 +271,18 @@ impl Feed {
       );
     }
 
-    let channels = self.channels.as_ref().ok_or(FeedError::Stopped)?;
-    let message = channels.ready.recv().map_err(|_| FeedError::Stopped)?;
-
-    match message {
-      Message::Step(mut slot, plan, scratch_bytes) => {
-        let width = self.source.frame().channels().len();
-        let HostStep { tiles, masks, .. } = &mut *slot;
-        let samples = match self.arena.as_deref() {
-          Some(arena) => Samples::Resident(arena),
-          None => Samples::Stream(tiles),
-        };
-        let masks = self.host_masks.then_some(masks);
-        let batch = upload(&plan, samples, masks, (self.seed, width), &self.compute)?;
-
-        self.refused += u64::from(plan.refused);
-        self.scratch_bytes = scratch_bytes;
-
-        if let Some(bytes) = self.slots.get_mut(slot.id) {
-          *bytes = slot.capacity();
-        }
-
-        // The worker may have stopped after sending; the slot is then dropped here.
-        let _ = channels.free.try_send(slot);
-
-        Ok(Some((batch, Arc::new(*plan))))
-      }
-      Message::End => Ok(None),
-      Message::Failed(error) => Err(error),
+    if self.chunk > 0 {
+      return Err(
+        FeedError::Batch("a feed that cuts its steps into chunks hands them out with `next_fed`".to_owned()).into(),
+      );
     }
+
+    let Some(fed) = self.next_fed()? else {
+      return Ok(None);
+    };
+    let batch = fed.batch.ok_or(FeedError::Stopped)?;
+
+    Ok(Some((batch, fed.plan)))
   }
 
   /// The next step's plan alone, or `None` at the end of the epoch, from a feed started with
@@ -322,101 +338,6 @@ impl Feed {
     }
   }
 
-  /// A one-off batch of `units` for evaluation (dropout off: the masks are left to the device and never drawn),
-  /// through the same tiles, on the calling thread with the worker's pool.
-  ///
-  /// # Errors
-  ///
-  /// [`GuardError::Role`](crate::guard::GuardError::Role) for a unit that is not a training or validation unit; the
-  /// errors of packing and uploading.
-  pub fn batch_of(&mut self, units: &[u32]) -> Result<(DeviceBatch, Arc<StepPlan>), TrainError> {
-    self.batch_padded(units, units.len())
-  }
-
-  /// [`batch_of`](Self::batch_of) padded with empty readings up to `rows`: the last chunk of a short step that
-  /// `GradCache` cuts, whose padding rows the full step also holds.
-  ///
-  /// # Errors
-  ///
-  /// As [`batch_of`](Self::batch_of), and [`FeedError::Batch`] for more units than `rows`.
-  pub fn batch_padded(&mut self, units: &[u32], rows: usize) -> Result<(DeviceBatch, Arc<StepPlan>), TrainError> {
-    let mut plan = self.spare.take().unwrap_or_default();
-    let (step, scratch) = &mut self.eval;
-    let stream = self.arena.is_none();
-
-    self.pool.install(|| -> Result<(), TrainError> {
-      self.planner.plan((0, 0, 0), units, rows, &mut plan, scratch)?;
-
-      if stream {
-        step.pack(self.source.frame(), &plan, &self.cancel)?;
-      }
-
-      Ok(())
-    })?;
-
-    let samples = match self.arena.as_deref() {
-      Some(arena) => Samples::Resident(arena),
-      None => Samples::Stream(&mut step.tiles),
-    };
-    let channels = self.source.frame().channels().len();
-    let batch = upload(&plan, samples, None, (self.seed, channels), &self.compute)?;
-
-    Ok((batch, Arc::new(plan)))
-  }
-
-  /// The plan of a one-off batch of `units`, laid out as [`batch_of`](Self::batch_of) lays it out, with nothing packed
-  /// or uploaded: for a caller that lays the readings out itself.
-  ///
-  /// # Errors
-  ///
-  /// [`GuardError::Role`](crate::guard::GuardError::Role) for a unit that is not a training or validation unit.
-  pub(crate) fn plan_of(&mut self, units: &[u32]) -> Result<Arc<StepPlan>, TrainError> {
-    let mut plan = self.spare.take().unwrap_or_default();
-    let (_, scratch) = &mut self.eval;
-
-    self
-      .pool
-      .install(|| self.planner.plan((0, 0, 0), units, units.len(), &mut plan, scratch))?;
-
-    Ok(Arc::new(plan))
-  }
-
-  /// The device batch of `plan`, a step this feed planned, packed and uploaded on the calling thread as the worker
-  /// would have made it: its samples, and its dropout masks when they are drawn on the host.
-  ///
-  /// # Errors
-  ///
-  /// The errors of packing and uploading.
-  pub(crate) fn packed(&mut self, plan: &StepPlan) -> Result<DeviceBatch, TrainError> {
-    let (step, _) = &mut self.eval;
-    let stream = self.arena.is_none();
-
-    self.pool.install(|| -> Result<(), TrainError> {
-      if stream {
-        step.pack(self.source.frame(), plan, &self.cancel)?;
-      }
-
-      step.masks(self.sites.as_ref(), plan, self.seed);
-
-      Ok(())
-    })?;
-
-    let HostStep { tiles, masks, .. } = step;
-    let samples = match self.arena.as_deref() {
-      Some(arena) => Samples::Resident(arena),
-      None => Samples::Stream(tiles),
-    };
-    let channels = self.source.frame().channels().len();
-
-    upload(
-      plan,
-      samples,
-      self.host_masks.then_some(masks),
-      (self.seed, channels),
-      &self.compute,
-    )
-  }
-
   /// The mode in use: [`FeedMode::Resident`] or [`FeedMode::Stream`].
   #[must_use]
   pub const fn mode(&self) -> FeedMode {
@@ -433,6 +354,13 @@ impl Feed {
   #[must_use]
   pub fn arena(&self) -> Option<&Arena> {
     self.arena.as_deref()
+  }
+
+  /// Uploads made so far, by kind.
+  #[cfg(feature = "testing")]
+  #[must_use]
+  pub const fn uploads(&self) -> FeedUploads {
+    self.uploads
   }
 
   /// Windows refused for their length in the steps received so far.

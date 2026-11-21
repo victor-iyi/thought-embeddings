@@ -2,10 +2,12 @@
 //! worker` once per device with the host pool split between them, forwards the first interrupt, waits, and lists the
 //! plan's runs.
 
+mod wait;
+
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
 
+use rayon::prelude::*;
 use the_runs::list::RunSummary;
 use the_runs::live::host_name;
 use the_store::{Cancel, GcOptions, Key, Store};
@@ -16,9 +18,6 @@ use super::read::pin;
 use crate::error::TrainError;
 use crate::plan::{Plan, PlannedRun};
 use crate::recipe::Exec;
-
-/// How often the launcher looks at its children and its interrupt.
-const POLL: Duration = Duration::from_millis(100);
 
 /// Where a matrix runs: one worker process per device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,8 +79,8 @@ pub struct MatrixOutcome {
 ///
 /// # Errors
 ///
-/// [`MatrixError::Disk`] when the bound does not fit, [`MatrixError::NoBound`] for a model with no closed form,
-/// [`MatrixError::Worker`] when a child cannot be started or waited for, and the store's errors.
+/// [`MatrixError::Disk`] when the bound does not fit, [`MatrixError::Worker`] when a child cannot be started or waited
+/// for, and the store's errors.
 pub fn matrix(
   store: &Store,
   plan: &Plan,
@@ -99,12 +98,13 @@ pub fn matrix(
   let rows = the_runs::plan::read(store, &plan.key)?.runs;
   pin(store, plan)?;
 
+  let keys: Vec<Key> = plan.runs.iter().map(|run| run.key).collect();
+  let held = prescan(&reading, &keys, fleet.remote, cancel)?;
   let mut hits = Vec::new();
   let mut pending: Vec<&PlannedRun> = Vec::new();
 
-  // One manifest read per run, local then the tier's, in plan order.
-  for run in &plan.runs {
-    if reading.manifest(&run.key)?.is_some() {
+  for (run, held) in plan.runs.iter().zip(held) {
+    if held {
       hits.push(run.key);
     } else {
       pending.push(run);
@@ -213,7 +213,10 @@ fn launch(store: &Store, plan: &Plan, fleet: &Fleet, cancel: &Cancel) -> Result<
         child,
       )),
       Err(error) => {
-        interrupt(&mut children);
+        // The started ones are interrupted and waited for, so none is left running unwatched.
+        if let Err(waited) = wait::interrupt_all(children, cancel) {
+          tracing::warn!(%waited, "a worker started before the failed one could not be waited for");
+        }
 
         return Err(
           MatrixError::Worker {
@@ -228,60 +231,33 @@ fn launch(store: &Store, plan: &Plan, fleet: &Fleet, cancel: &Cancel) -> Result<
 
   tracing::info!(workers = children.len(), threads, plan = %plan.key, "matrix started");
 
-  let mut forwarded = false;
-  let mut exits: Vec<Option<WorkerExit>> = vec![None; children.len()];
-
-  while exits.iter().any(Option::is_none) {
-    if cancel.is_cancelled() && !forwarded {
-      forwarded = true;
-      tracing::info!("interrupt: forwarded once to every worker; waiting for them to stop");
-      interrupt(&mut children);
-    }
-
-    for ((exit, child), done) in children.iter_mut().zip(exits.iter_mut()) {
-      if done.is_some() {
-        continue;
-      }
-
-      let status = child.try_wait().map_err(|error| MatrixError::Worker {
-        device: exit.device.clone(),
-        reason: format!("cannot wait for it: {error}"),
-      })?;
-
-      if let Some(status) = status {
-        tracing::info!(device = %exit.device, owner = %exit.owner, code = ?status.code(), "worker ended");
-        *done = Some(WorkerExit {
-          code: status.code(),
-          ..exit.clone()
-        });
-      }
-    }
-
-    std::thread::sleep(POLL);
-  }
-
-  Ok(exits.into_iter().flatten().collect())
+  wait::wait_all(children, cancel, Child::wait)
 }
 
-/// Asks every child that is still running to stop as an interrupt would: `SIGINT` on Unix, where the worker seals
-/// and leaves; elsewhere the child is ended.
-fn interrupt(children: &mut [(WorkerExit, Child)]) {
-  for (exit, child) in children {
-    if matches!(child.try_wait(), Ok(Some(_))) {
-      continue;
-    }
+/// Whether each of `keys` has its record: in the local store, then, for `remote` on a store with a tier, on the
+/// tier, asked for every key the local store lacks at once. Rows in the order of `keys`.
+///
+/// # Errors
+///
+/// The store's errors.
+fn prescan(reading: &Store, keys: &[Key], remote: bool, cancel: &Cancel) -> Result<Vec<bool>, TrainError> {
+  let local = reading.without_tier();
+  let mut held: Vec<bool> = keys
+    .par_iter()
+    .map(|key| local.manifest(key).map(|manifest| manifest.is_some()))
+    .collect::<Result<_, _>>()?;
 
-    let sent = if cfg!(unix) {
-      Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .is_ok_and(|status| status.success())
-    } else {
-      child.kill().is_ok()
-    };
+  if remote && reading.has_remote() {
+    let absent: Vec<usize> = (0..keys.len()).filter(|&row| !held[row]).collect();
+    let asked: Vec<Key> = absent.iter().map(|&row| keys[row]).collect();
 
-    if !sent {
-      tracing::warn!(device = %exit.device, pid = child.id(), "the interrupt could not be forwarded");
+    for (&row, found) in absent.iter().zip(reading.tier_manifests(&asked, cancel)?) {
+      held[row] = found.is_some();
     }
   }
+
+  Ok(held)
 }
+
+#[cfg(all(test, feature = "testing"))]
+mod tests;

@@ -61,8 +61,7 @@ pub struct Bound {
 ///
 /// # Errors
 ///
-/// [`MatrixError::NoBound`] for a model kind with no closed-form parameter count, and the errors of reading the
-/// plan's runs and text targets.
+/// The errors of reading the plan's runs and text targets.
 pub fn bound(store: &Store, plan: &Plan, pending: &[&PlannedRun], exec: &Exec) -> Result<Bound, TrainError> {
   let rows = the_runs::plan::read(store, &plan.key)?.runs;
 
@@ -112,24 +111,22 @@ pub(super) fn bound_of(
   })
 }
 
-/// The state sizes of `run`'s model, from the closed form of its parameters at its text targets' width.
+/// The state sizes of `run`'s model, from the closed form of what its states store at its text targets' width.
+///
+/// The encoder stores its parameters; the windowed model also stores its constant harmonics, which its optimiser
+/// moments do not hold, so three tensors of that size bound a full state from above.
 ///
 /// # Errors
 ///
-/// [`MatrixError::NoBound`] for a model with no closed form, and the errors of reading the targets.
-fn sizes(store: &Store, run: &PlannedRun) -> Result<StateSizes, TrainError> {
-  let ModelConfig::Encoder(encoder) = run.spec.recipe.model.config() else {
-    return Err(
-      MatrixError::NoBound {
-        kind: "legacy".to_owned(),
-      }
-      .into(),
-    );
+/// The errors of reading the targets.
+pub(super) fn sizes(store: &Store, run: &PlannedRun) -> Result<StateSizes, TrainError> {
+  let width = text_width(store, run)?;
+  let values = match run.spec.recipe.model.config() {
+    ModelConfig::Encoder(encoder) => encoder.with_text(width).params(),
+    ModelConfig::Windowed(windowed) => windowed.with_text(width).stored_values(),
   };
 
-  let width = text_width(store, run)?;
-
-  Ok(StateSizes::of(encoder.with_text(width).params()))
+  Ok(StateSizes::of(values))
 }
 
 /// The width of the text vectors `run` trains towards, read from the header of its targets' vectors file.

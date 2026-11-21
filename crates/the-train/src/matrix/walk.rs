@@ -68,6 +68,11 @@ impl Walk {
     self.left.pop_front()
   }
 
+  /// The run [`next`](Self::next) gives next, left unvisited.
+  pub(super) fn peek(&self) -> Option<usize> {
+    self.left.front().copied()
+  }
+
   /// Puts `run` back unvisited and walks what is left in `owner`'s own order, once: what a worker does when the tier
   /// answers that it keeps no claims. `false`, with `run` left visited, when the walk was already in that order.
   pub(super) fn permute(&mut self, run: usize, owner: &str, runs: usize) -> bool {

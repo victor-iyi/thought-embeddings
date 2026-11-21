@@ -1,14 +1,10 @@
-//! The layout the Python-equivalent arm reads: one fixed window per word slot of each sentence, from the same packed
-//! epochs as the tiles.
-//!
-//! Slot `j` of reading `b` is window `b * L + j`: the first `window` samples of the epoch of word `j` (zero padded or
-//! truncated), a zero window for a word that was not fixated and for every slot past the sentence's end. No time mask
-//! reaches the arm; `valid` only keeps those zeros zero through the fit.
+//! The layout the windowed model reads: one fixed window per word slot of each sentence, from the same packed epochs
+//! as the tiles. [`WindowedHost`] states what each slot holds.
 
 use burn::tensor::{Tensor, TensorData};
 use the_compute::Compute;
 use the_nn::dropout::{MaskSource, upload_keys};
-use the_nn::legacy::LegacyBatch;
+use the_nn::windowed::WindowedBatch;
 use the_view::{Batch, UNSET};
 
 use super::device::{bools, roles_allowed};
@@ -19,10 +15,15 @@ use super::{FeedError, FeedSource, to_usize};
 use crate::error::TrainError;
 use crate::guard::GuardError;
 
-/// One step in the arm's layout, on the host, in buffers kept from step to step (the samples and their validity
+/// One step in the windowed layout, on the host, in buffers kept from step to step (the samples and their validity
 /// move to the device).
+///
+/// Slot `j` of reading `b` is window `b * L + j`: the first `window` samples of the first epoch of word `j` in the
+/// reading (a longer epoch cut, a shorter one padded with zeros), a zero window for a word that was not fixated and
+/// for every slot past the sentence's end. Nothing masks time, so each epoch's length reaches the model (under a view
+/// of each fixation's own length, its gaze duration); `valid` only keeps the zeros zero through the fit.
 #[derive(Clone, Debug, Default)]
-pub struct LegacyHost {
+pub struct WindowedHost {
   /// `[B * L, window, C]` samples, the fit not applied.
   pub samples: Vec<f32>,
   /// `[B * L, window]`: true where a sample is a recorded one.
@@ -47,12 +48,12 @@ pub struct LegacyHost {
   batch: Batch,
 }
 
-impl LegacyHost {
+impl WindowedHost {
   /// Lays out the readings of `plan` from `source`: `window` samples a window, the word axis rounded up by `ladder`.
   ///
   /// # Errors
   ///
-  /// [`FeedError::Legacy`] for a reading without words (a trial: the layout is tied to words) or an epoch with no
+  /// [`FeedError::Windowed`] for a reading without words (a trial: the layout is tied to words) or an epoch with no
   /// word index; [`GuardError::Role`] for a unit that is not a training or validation unit; [`FeedError::Role`] for
   /// a packed epoch outside those roles; the errors of [`Frame::pack`](the_view::Frame::pack).
   pub fn build(
@@ -73,8 +74,8 @@ impl LegacyHost {
 
       if info.words == 0 {
         return Err(
-          FeedError::Legacy(format!(
-            "unit {unit} has no word count: the layout is one window per word slot, tied to words, and a trial has none"
+          FeedError::Windowed(format!(
+            "unit {unit} has no word count: the layout is one window per word slot, and a trial has none"
           ))
           .into(),
         );
@@ -91,7 +92,7 @@ impl LegacyHost {
     for (reading, &unit) in plan.units.iter().enumerate().filter(|(_, unit)| **unit != UNSET) {
       for &row in frame.members(unit) {
         let slot = view.word_index(row).ok_or_else(|| {
-          FeedError::Legacy(format!(
+          FeedError::Windowed(format!(
             "epoch {row} has no word index: the layout needs each epoch's word"
           ))
         })? as usize;
@@ -161,16 +162,16 @@ impl LegacyHost {
     Ok(())
   }
 
-  /// The layout as the arm's device batch, on the device of `compute`; its dropout masks are built on the device.
+  /// The layout as the windowed model's device batch, on the device of `compute`; its dropout masks are built on the device.
   ///
   /// The samples and their validity move into the batch without a copy, so [`samples`](Self::samples) and
   /// [`valid`](Self::valid) are empty afterwards until the next [`build`](Self::build).
   #[must_use]
-  pub fn upload(&mut self, plan: &StepPlan, seed: u64, compute: &Compute) -> LegacyBatch {
+  pub fn upload(&mut self, plan: &StepPlan, seed: u64, compute: &Compute) -> WindowedBatch {
     let device = compute.device();
     let windows = self.rows * self.words;
 
-    LegacyBatch {
+    WindowedBatch {
       samples: Tensor::from_data(
         TensorData::new(std::mem::take(&mut self.samples), [windows, self.window, self.channels]),
         device,

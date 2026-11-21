@@ -15,8 +15,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use burn::module::Module;
 use the_nn::config::ModelConfig;
 use the_nn::cost::ClosedForm;
+use the_nn::harmonics::MontageBasis;
+use the_nn::model::Model;
 use the_store::{BoxError, Cancel, Key, Store};
 use the_train::catalog::Catalog;
 use the_train::error::TrainError;
@@ -234,6 +237,48 @@ fn a_matrix_refuses_to_start_when_the_disk_bound_exceeds_the_free_space() -> Tes
   }
 
   assert!(!store.contains(&plan.runs[0].key), "nothing was trained");
+
+  Ok(())
+}
+
+/// The channel count of the demo's cap.
+const DEMO_CHANNELS: u32 = 4;
+
+/// A windowed recipe's disk bound counts every value its states store, the constant harmonics included: it is held
+/// to the tensors of the windowed model the run would train, counted on the built model, not to a closed form.
+#[test]
+fn the_disk_bound_of_a_windowed_recipe_counts_every_stored_value() -> TestResult {
+  let root = testing::tempdir()?;
+  let (store, plan) = planned(&root.path().join("store"), 1, &[1])?;
+  let exec = Exec::default();
+
+  let mut run = plan.runs[0].clone();
+  run.spec.recipe = run
+    .spec
+    .recipe
+    .with("model.kind", serde_json::json!("windowed"))?
+    .with("model.channels", serde_json::json!(DEMO_CHANNELS))?;
+  let found = bound(&store, &plan, &[&run], &exec)?;
+
+  // The windowed model the run trains, built on the test device: `num_params` counts every collected tensor, the
+  // constant harmonics included.
+  let config = run.spec.recipe.model.config();
+  let ModelConfig::Windowed(windowed) = &config else {
+    return Err("the recipe builds the windowed model".into());
+  };
+  let names: Vec<String> = (0..DEMO_CHANNELS).map(|channel| format!("E{channel}")).collect();
+  let xyz: Vec<[f64; 3]> = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]].to_vec();
+  let montage = MontageBasis::from_positions(&names, &xyz, windowed.degree)?;
+  let model = Model::build(&config, &montage, 500.0, HASHED_DIM, 1, &test_compute()?)?;
+  let values = model.num_params() as u64;
+  let sizes = StateSizes::of(values);
+
+  // Four bytes a value; a full state holds the model and two optimiser moments, three tensors of that size, and a
+  // `Weights` state the model alone. One pending run, two states of each before any run of the plan has finished:
+  // 2 * (3 * 4 * n + 4 * n) bytes.
+  assert_eq!(found.states, 2);
+  assert_eq!(sizes.weights, 4 * values);
+  assert_eq!(found.bytes, 2 * (3 * 4 * values + 4 * values));
 
   Ok(())
 }

@@ -18,7 +18,7 @@ use the_store::{Artifact, Key, Store};
 use super::drive::Ended;
 use super::probe::Sampler;
 use super::{
-  FinishedRun, Lifecycle, LifecycleError, Outcome, Program, RunCx, RunIdentity, Selection, Snapshot, Supersession,
+  Best, FinishedRun, Lifecycle, LifecycleError, Outcome, Program, RunCx, RunIdentity, Selection, Supersession,
   find_finished,
 };
 use crate::error::TrainError;
@@ -76,8 +76,8 @@ pub(super) struct Attempt<'a> {
   pub(super) unit: u64,
   /// Units planned.
   pub(super) total: Option<u64>,
-  /// A best not yet published: its unit and the weights snapshot, kept in host memory.
-  pub(super) pending_best: Option<(u64, Snapshot)>,
+  /// A best not yet published: its unit, and its weights snapshot or the program's word that it keeps it.
+  pub(super) pending_best: Option<(u64, Best)>,
   /// The newest full state.
   pub(super) last_state: Option<Artifact>,
   /// The segments this attempt sealed.
@@ -102,7 +102,7 @@ pub(super) struct Attempt<'a> {
   pub(super) early: Option<Value>,
 }
 
-/// Runs one attempt of `id`'s run, or answers without one.
+/// Runs one attempt of `id`'s run, or answers without one; with `defer`, the attempt's uploader comes back unclosed.
 ///
 /// # Errors
 ///
@@ -111,23 +111,24 @@ pub(super) fn run(
   lifecycle: Lifecycle<'_>,
   id: RunIdentity,
   build: impl FnOnce(&mut RunCx<'_>) -> Result<Box<dyn Program>, TrainError>,
-) -> Result<Outcome, TrainError> {
+  defer: bool,
+) -> Result<(Outcome, Option<Uploader>), TrainError> {
   let key = id.key();
 
   if let Some(found) = had(&lifecycle, &key)? {
-    return Ok(Outcome::Hit(found));
+    return Ok((Outcome::Hit(found), None));
   }
 
   let live = match Live::open(&lifecycle.store, &key)? {
     Opened::Mine(live) => live,
-    Opened::Busy(holder) => return Ok(Outcome::Busy(holder)),
+    Opened::Busy(holder) => return Ok((Outcome::Busy(holder), None)),
   };
 
   // The holder before may have finished between the look and the lock: its record is the answer.
   if let Some(found) = had(&lifecycle, &key)? {
     live.remove()?;
 
-    return Ok(Outcome::Hit(found));
+    return Ok((Outcome::Hit(found), None));
   }
 
   let mut attempt = Attempt::start(lifecycle, id, key, live)?;
@@ -141,7 +142,7 @@ pub(super) fn run(
     Err(error) => Err(error),
   };
 
-  attempt.end(ended)
+  attempt.end(ended, defer)
 }
 
 /// The run's record, when this store or its tier has it.
@@ -195,6 +196,10 @@ impl<'a> Attempt<'a> {
       "train run started"
     );
 
+    if let Some(on_open) = lifecycle.on_open.take() {
+      on_open(&key);
+    }
+
     Ok(Self {
       life: lifecycle,
       id,
@@ -227,7 +232,8 @@ impl<'a> Attempt<'a> {
     })
   }
 
-  /// Builds the program and puts back the restored state, with the selection its cursor holds.
+  /// Builds the program, puts back the restored state with the selection its cursor holds, and has the program get
+  /// ready for its first slice.
   ///
   /// # Errors
   ///
@@ -268,6 +274,14 @@ impl<'a> Attempt<'a> {
         .into(),
       );
     }
+
+    let mut cx = RunCx {
+      compute: self.life.compute,
+      cancel: self.life.cancel,
+      events: &mut self.sink,
+      store: &self.life.store,
+    };
+    program.ready(&mut cx)?;
 
     self.total = info.total;
     self.program = Some(program);

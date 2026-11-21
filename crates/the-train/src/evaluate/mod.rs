@@ -17,8 +17,8 @@ use the_verdict::artifacts::report::{Report as VerdictReport, ReportNotes, read_
 use the_verdict::{Embeddings, ModelFit, Normalised, VerdictError, length_probe};
 use the_view::Role;
 
-pub(crate) use embed::subset;
 pub use embed::{Embedded, StoredEmbeddings, embed, embed_with_readings};
+pub(crate) use embed::{HeldOut, Next, subset};
 
 #[cfg(all(test, feature = "testing"))]
 mod tests;
@@ -155,15 +155,65 @@ impl Report {
 /// [`EvaluateError::Inputs`] when the store's inputs are not the run's, and the errors of the view, the model,
 /// Verdict and the store.
 pub fn evaluate(store: &Store, run: &FinishedRun, compute: &Compute, cancel: &Cancel) -> Result<Report, TrainError> {
+  match embed_leg(store, run, compute, cancel, None)? {
+    HeldOutLeg::Reported(report) => Ok(*report),
+    HeldOutLeg::Embedded(held) => score_leg(store, run, *held, cancel),
+  }
+}
+
+/// How far the device leg of a held-out evaluation got: the report the store already held, or every reading
+/// embedded, for [`score_leg`] to score.
+pub(crate) enum HeldOutLeg {
+  /// The store held the run's report, now pinned.
+  Reported(Box<Report>),
+  /// The run's inputs rebuilt, its readings and their embeddings.
+  Embedded(Box<HeldOut>),
+}
+
+/// The device leg of [`evaluate`]: the stored report when there is one (pinned), else every reading of the fold
+/// embedded on the device. `next` runs once, on this thread, while the embedding's last read is queued (after a
+/// stored embedding is found, or a stored report): `None` everywhere but a worker that builds its next run there.
+///
+/// # Errors
+///
+/// As [`evaluate`], less Verdict's scoring; the error of `next`.
+pub(crate) fn embed_leg(
+  store: &Store,
+  run: &FinishedRun,
+  compute: &Compute,
+  cancel: &Cancel,
+  next: Option<Next<'_>>,
+) -> Result<HeldOutLeg, TrainError> {
   let recipe = report_recipe(&run.key(), NUMERICS_EPOCH)?;
 
   if let Some(found) = store.get(&recipe.key())? {
     the_runs::pins::reported(store, &run.key(), &found.key())?;
 
-    return Report::read(&found, Outcome::Hit);
+    if let Some(next) = next {
+      next()?;
+    }
+
+    return Ok(HeldOutLeg::Reported(Box::new(Report::read(&found, Outcome::Hit)?)));
   }
 
-  let held = embed::held_out(store, run, compute, cancel)?;
+  Ok(HeldOutLeg::Embedded(Box::new(embed::held_out(
+    store, run, compute, cancel, next,
+  )?)))
+}
+
+/// The host leg of [`evaluate`]: `held`, the run's embedded readings, scored on every gallery with its floors and
+/// probes, and the report published and pinned. It reads no device.
+///
+/// # Errors
+///
+/// The errors of Verdict and the store.
+pub(crate) fn score_leg(
+  store: &Store,
+  run: &FinishedRun,
+  held: HeldOut,
+  cancel: &Cancel,
+) -> Result<Report, TrainError> {
+  let recipe = report_recipe(&run.key(), NUMERICS_EPOCH)?;
   let spec = &held.inputs.spec;
   let scorer = Scorer::load(store, &held.inputs, held.readings, cancel)?;
   let readings = &scorer.readings;

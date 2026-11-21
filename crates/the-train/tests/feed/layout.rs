@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use the_train::feed::legacy::LegacyHost;
+use the_train::feed::windowed::WindowedHost;
 use the_train::feed::{Feed, FeedMode, FeedSource, Ladder, MaskSource};
 use the_train::testing::flex_compute;
 use the_view::{Batch, Fit, UNSET};
@@ -143,7 +143,7 @@ fn the_fixed_window_layout_holds_one_window_per_word_slot() -> Result<()> {
   for window in [350, 4] {
     for units in sampler.plan(0).batches() {
       let (_, plan) = feed.batch_of(units)?;
-      let mut host = LegacyHost::default();
+      let mut host = WindowedHost::default();
       host.build(&source, &plan, window, &ladder)?;
 
       let words = host.words;
@@ -192,10 +192,10 @@ fn the_fixed_window_layout_holds_one_window_per_word_slot() -> Result<()> {
         }
       }
 
-      let legacy = host.upload(&plan, SEED, flex_compute()?);
+      let windowed = host.upload(&plan, SEED, flex_compute()?);
 
-      assert_eq!(legacy.samples.dims(), [units.len() * words, window, channels]);
-      assert_eq!(legacy.slots.dims(), [units.len(), words]);
+      assert_eq!(windowed.samples.dims(), [units.len() * words, window, channels]);
+      assert_eq!(windowed.slots.dims(), [units.len(), words]);
     }
   }
 
@@ -210,8 +210,8 @@ fn the_fixed_window_layout_holds_one_window_per_word_slot() -> Result<()> {
     flex_compute()?,
   )?;
   let (_, plan) = feed.batch_of(sampler.plan(0).batch(0))?;
-  let Err(refused) = LegacyHost::default().build(&source, &plan, 350, &ladder) else {
-    return Err("trials are refused by the fixed-window layout".into());
+  let Err(refused) = WindowedHost::default().build(&source, &plan, 350, &ladder) else {
+    return Err("trials are refused by the windowed layout".into());
   };
   let refused = refused.to_string();
 

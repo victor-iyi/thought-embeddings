@@ -185,7 +185,7 @@ pub(crate) fn folded(view: &View, spec: &RunSpec) -> Result<Folded, TrainError> 
 pub(crate) fn montage(frame: &Frame, config: &ModelConfig) -> Result<MontageBasis, TrainError> {
   let degree = match config {
     ModelConfig::Encoder(encoder) => encoder.degree,
-    ModelConfig::Legacy(legacy) => legacy.degree,
+    ModelConfig::Windowed(windowed) => windowed.degree,
   };
   let positions = frame.positions()?;
 

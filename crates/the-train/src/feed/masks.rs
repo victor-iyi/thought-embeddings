@@ -25,8 +25,8 @@ pub struct MaskSites {
 }
 
 impl MaskSites {
-  /// The sites of the model `config` builds; `None` for a model whose masks the device builds (the
-  /// Python-equivalent arm), which gives the same bits at the device's cost.
+  /// The sites of the model `config` builds; `None` for a model whose masks the device builds (the windowed model),
+  /// which gives the same bits at the device's cost.
   #[must_use]
   pub fn of(config: &ModelConfig) -> Option<Self> {
     let ModelConfig::Encoder(encoder) = config else {

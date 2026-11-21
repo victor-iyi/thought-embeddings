@@ -6,15 +6,17 @@ use serde_json::Value;
 use the_compute::Compute;
 use the_nn::batch::FitTables;
 use the_nn::harmonics::MontageBasis;
+use the_nn::init::skeleton;
 use the_nn::model::Model;
 use the_nn::weights::from_bpk;
 use the_runs::artifacts::{CURSOR, SELECTED_MODEL, read_json};
 use the_store::{Cancel, Store};
 
+use super::embed::QueuedEmbedding;
 use super::fold::FoldEmbedder;
 use super::inputs::{Inputs, Text, prepare};
-use super::plain::{FrameModel, built_over};
-use super::{ContrastiveError, card_spec, read_state_file};
+use super::plain::FrameModel;
+use super::{ContrastiveError, card_spec, montage, read_state_file};
 use crate::error::TrainError;
 use crate::evaluate::EvaluateError;
 use crate::guard::HeldOutFrame;
@@ -203,14 +205,19 @@ pub(crate) fn model_only(
     );
   }
 
-  let spec = &inputs.spec;
-  let built = built_over(&inputs.frame, &spec.recipe, inputs.text.dim, spec.seed, compute)?;
+  // The weights are loaded over a skeleton: the model's shape and constants with no initial draw and no throw-away
+  // upload, its config and montage as `built_over` makes them.
+  let config = inputs.spec.recipe.model.config();
+  let montage = montage(&inputs.frame, &config)?;
+  let rate_hz = inputs.frame.rate_hz();
+  let skeleton = skeleton(&config, &montage, rate_hz, inputs.text.dim, compute)?;
   let bytes = read_state_file(run.artifact(), weights.file())?;
-  let (model, _) = from_bpk(built.model, &bytes, compute)?;
+  let (model, _) = from_bpk(skeleton, &bytes, compute)?;
 
   Ok(FrameModel {
     model: model.valid(),
-    ..built
+    montage,
+    rate_hz,
   })
 }
 
@@ -254,7 +261,18 @@ impl LoadedModel {
   /// [`TrainError::Cancelled`] when `cancel` fires between two batches; the feed's errors for a unit the fold does
   /// not hold; [`ContrastiveError::Read`] when a vector cannot be read back.
   pub fn embed(&mut self, units: &[u32], cancel: &Cancel) -> Result<Vec<f32>, TrainError> {
-    self.embedder.embed(units, cancel)
+    self.embed_queued(units, cancel)?.resolve()
+  }
+
+  /// Queues every batch of `units` and resolves all but the last group's read; [`QueuedEmbedding::resolve`]
+  /// finishes it. The queued embedding borrows nothing, so the caller may queue other device work (the next run's
+  /// build) before it resolves.
+  ///
+  /// # Errors
+  ///
+  /// As [`embed`](Self::embed).
+  pub fn embed_queued(&mut self, units: &[u32], cancel: &Cancel) -> Result<QueuedEmbedding, TrainError> {
+    self.embedder.embed_queued(units, cancel)
   }
 
   /// The run.

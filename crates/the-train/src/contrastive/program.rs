@@ -1,164 +1,34 @@
 //! [`ContrastiveFit`] built from a run's inputs, and its slices: updates, the scalars they leave, and validation.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Instant;
 
 use burn::module::Module;
 use serde_json::value::RawValue;
-use the_compute::Compute;
-use the_nn::batch::{DeviceBatch, FitOp};
-use the_nn::model::{Input, Mode, Model};
-use the_nn::weights::{from_bpk, to_bpk};
+use the_nn::model::Model;
 use the_runs::event::{Event, ScalarName};
 use the_store::{Artifact, Cancel};
-use the_verdict::{MetricName, ModelFit};
-use the_view::{Role, UNSET};
+use the_verdict::MetricName;
 
-use super::embed::{Layout, embed_units, encode};
-use super::feeding::{next_plan, next_step};
-use super::schedule::Schedule;
-use super::score::{Scorer, label, placed};
-use super::{ContrastiveError, ContrastiveFit, Inputs, Validation, legacy_layout, montage, text_table};
+use super::embed::{Layout, embed_units};
+use super::pass::Pass;
+use super::score::{label, placed};
+use super::{ContrastiveError, ContrastiveFit};
 use crate::error::TrainError;
-use crate::feed::{FeedMode, FeedOptions, FeedSource, StepPlan};
-use crate::guard::TrainFrame;
-use crate::lifecycle::{Boundary, Budget, Program, ProgramInfo, Progress, RunCx, Scored, Snapshot, StatePart, Unit};
-use crate::objective::{Objective, StepMasks};
-use crate::optim::{StepGradients, Stepper, cached_gradients, gradients_of};
-use crate::parts::{OptimPart, SelectPart};
-use crate::recipe::Exec;
-use crate::sampler::sampler;
+use crate::feed::{FedStep, Feed};
+use crate::lifecycle::{
+  Best, Boundary, Budget, Program, ProgramInfo, Progress, RunCx, Scored, Snapshot, StatePart, Unit,
+};
+use crate::objective::Objective;
+use crate::optim::ring::Scalars;
 
 /// The scalar every evaluation writes: how long it took, embedding and scoring together.
 const EVALUATE_MS: &str = "time/evaluate_ms";
-
-/// The next step of a feed: its batch (none when the worker only plans) and its plan.
-pub(super) type Step = (Option<DeviceBatch>, Arc<StepPlan>);
-
-/// What a pass does with its gradients.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Pass {
-  /// The stepper's share of the update: a training step.
-  Step,
-  /// Nothing: the gradients are handed back, and no optimiser state moves.
-  Warm,
-}
 
 /// The program's name, as a recipe's `program` slot writes it.
 const NAME: &str = "contrastive";
 
 impl ContrastiveFit {
-  /// The program for `inputs` under `exec` on `compute`, scoring through `scorer`: the model built from the recipe
-  /// and the frame's montage with the run's seed, at update 0.
-  ///
-  /// # Errors
-  ///
-  /// [`ContrastiveError::Empty`] for a run with no update or no validation reading, [`ContrastiveError::Unsupported`]
-  /// for `GradCache` on the Python-equivalent arm, and the errors of the guard, the sampler, the feed, the model, the
-  /// objective and the stepper.
-  pub(crate) fn new(inputs: &Inputs, scorer: Scorer, exec: &Exec, compute: &Compute) -> Result<Self, TrainError> {
-    let mut recipe = inputs.spec.recipe.clone();
-    recipe.exec = exec.clone();
-    let seed = inputs.spec.seed;
-
-    let OptimPart::Adamw(adamw) = &recipe.optim;
-    let SelectPart::RankPercentile(select) = &recipe.select;
-    let chunk = adamw.grad_cache.chunk as usize;
-
-    let frame = Arc::new(TrainFrame::new(inputs.frame.clone(), &inputs.splits)?);
-    let source = FeedSource::new(Arc::clone(&frame), inputs.fitted.as_ref())?;
-    let sampler = sampler(&frame, &recipe.sampler, seed)?;
-    let config = recipe.model.config();
-    let legacy = legacy_layout(&config);
-
-    // A batch has its own interrupt: a stop is answered between slices, never inside a batch the feed builds (the
-    // run's interrupt reaches only the build of a resident arena, through `feed`). Under `GradCache` each chunk is
-    // packed on its own, and the fixed-window arm lays its fixed windows out from the plan, so in both the
-    // worker only plans; the arm reads no tile, so it never builds a resident arena either.
-    let from_recipe = FeedOptions::from_recipe(&recipe, seed);
-    let options = FeedOptions {
-      cancel: Cancel::new(),
-      plan_only: chunk > 0 || legacy.is_some(),
-      mode: if legacy.is_some() {
-        FeedMode::Stream
-      } else {
-        from_recipe.mode
-      },
-      ..from_recipe
-    };
-
-    let montage = montage(&inputs.frame, &config)?;
-    let built = Model::build(&config, &montage, frame.rate_hz(), inputs.text.dim, seed, compute)?;
-    // A model built fresh names its parameters by its encoder's paths, one loaded from a state by its own. Loading
-    // the built weights back names them as every restore will, so the optimiser's state (keyed by parameter id)
-    // finds its parameters after a resume.
-    let bytes = to_bpk(&built)?;
-    let (model, _) = from_bpk(built, &bytes, compute)?;
-    let objective = Objective::new(&recipe.loss, compute)?;
-    let stepper = Stepper::new(&recipe.optim, &recipe.schedule, compute, exec.log_every)?;
-    let fit = FitOp::new(source.fit_tables(), compute)?;
-
-    let texts = text_table(inputs, &frame, &scorer, compute)?;
-
-    let schedule = Schedule::new(
-      &*sampler,
-      u64::from(recipe.budget.epochs),
-      u64::from(adamw.accumulate),
-      u64::from(select.every),
-    );
-
-    if schedule.total == 0 {
-      return Err(
-        ContrastiveError::Empty(format!(
-          "{} batches in {} epochs",
-          schedule.ends.last().copied().unwrap_or(0),
-          recipe.budget.epochs
-        ))
-        .into(),
-      );
-    }
-
-    if chunk > 0 && legacy.is_some() {
-      return Err(
-        ContrastiveError::Unsupported(
-          "optim.grad_cache.chunk under model.kind = \"legacy\": the arm's fixed windows are not cut into chunks"
-            .to_owned(),
-        )
-        .into(),
-      );
-    }
-
-    let validation = validation(&scorer, select.gallery, recipe.eval.monitor_resamples)?;
-
-    Ok(Self {
-      seed,
-      compute: compute.clone(),
-      source,
-      sampler,
-      options,
-      feed: None,
-      arenas: None,
-      arena: None,
-      model: Some(model),
-      objective: Some(objective),
-      stepper,
-      fit,
-      texts,
-      montage,
-      schedule,
-      done: 0,
-      step: 0,
-      log_every: u64::from(exec.log_every.max(1)),
-      chunk,
-      legacy,
-      packed: [0; 4],
-      scorer,
-      validation,
-      recipe,
-    })
-  }
-
   /// The model and the objective.
   ///
   /// # Errors
@@ -176,7 +46,7 @@ impl ContrastiveFit {
   /// # Errors
   ///
   /// The errors of the feed, the loss masks and the model.
-  fn update(&mut self, cancel: &Cancel) -> Result<(), TrainError> {
+  pub(super) fn update(&mut self, cancel: &Cancel) -> Result<(), TrainError> {
     for _ in 0..self.schedule.accumulate {
       self.batch(cancel)?;
     }
@@ -192,132 +62,46 @@ impl ContrastiveFit {
   ///
   /// The errors of the feed, the loss masks and the model.
   fn batch(&mut self, cancel: &Cancel) -> Result<(), TrainError> {
-    let step = self
-      .next_batch(true, cancel)?
-      .ok_or_else(|| ContrastiveError::Empty("the feed ended without a batch".to_owned()))?;
+    let step = next_fed(self.feed(cancel)?)?;
     self.step += 1;
 
-    for (count, &packed) in self.packed.iter_mut().zip(&step.1.packed_by_role) {
+    for (count, &packed) in self.packed.iter_mut().zip(&step.plan.packed_by_role) {
       *count += u64::from(packed);
     }
 
-    self.pass(step, Pass::Step).map(drop)
+    self.pass_fed(step, Pass::Step).map(drop)
   }
 
-  /// The next step of the feed: its batch (none when the worker only plans: under `GradCache`, for the
-  /// fixed-window arm, and while warming) and its plan. Past the end of an epoch when `past_epoch`; else `None`
-  /// at its end. `cancel` reaches the feed's start.
-  ///
-  /// # Errors
-  ///
-  /// The feed's errors.
-  pub(super) fn next_batch(&mut self, past_epoch: bool, cancel: &Cancel) -> Result<Option<Step>, TrainError> {
-    let planned = self.options.plan_only;
-    let feed = self.feed(cancel)?;
-
-    Ok(match (planned, past_epoch) {
-      (true, true) => Some((None, next_plan(feed)?)),
-      (true, false) => feed.next_plan()?.map(|plan| (None, plan)),
-      (false, true) => {
-        let (batch, plan) = next_step(feed)?;
-        Some((Some(batch), plan))
-      }
-      (false, false) => feed.next()?.map(|(batch, plan)| (Some(batch), plan)),
-    })
-  }
-
-  /// One forward and backward pass over `step`: for [`Pass::Step`], the stepper's share of the update; for
-  /// [`Pass::Warm`], nothing but the gradients, handed back so the caller decides when they are dropped. A step with
-  /// no batch is packed here a chunk at a time under `GradCache`; the fixed-window arm lays it out from its plan.
-  ///
-  /// # Errors
-  ///
-  /// The errors of the feed, the loss masks and the model.
-  pub(super) fn pass(&mut self, (batch, plan): Step, pass: Pass) -> Result<Option<StepGradients>, TrainError> {
-    let (update, total) = (self.done, self.schedule.total);
-    let device = self.compute.device().clone();
-
-    let masks = StepMasks::new(&plan, &device)?;
-    let texts = masks.texts(&self.texts);
-    let model = self.model.take().ok_or(ContrastiveError::Taken)?;
-    let objective = self.objective.take().ok_or(ContrastiveError::Taken)?;
-    let mut gradients = None;
-
-    let (model, objective) = match batch {
-      None if self.chunk > 0 => {
-        let feed = self.feed.as_mut().ok_or(ContrastiveError::Taken)?;
-        let mut chunks: Vec<DeviceBatch> = Vec::new();
-
-        // The worker only planned this step; each chunk is packed and uploaded here, once. They stay on the step
-        // thread: a chunk's tiles are cut from its own readings, and the ring holds one host step per slot.
-        // A short batch's padding rows come last; a chunk holds its real readings and is padded to its size.
-        for units in plan.units.chunks(self.chunk) {
-          let real = units.iter().take_while(|&&unit| unit != UNSET).count();
-          let (mut chunk, spent) = feed.batch_padded(&units[..real], units.len())?;
-          chunk.update = plan.update;
-          feed.recycle(spent);
-          chunks.push(chunk);
-        }
-
-        let inputs: Vec<Input<'_>> = chunks.iter().map(Input::from).collect();
-
-        match pass {
-          Pass::Step => self
-            .stepper
-            .grad_cache(model, objective, &inputs, &self.fit, &texts, &masks, (update, total)),
-          Pass::Warm => {
-            gradients = Some(cached_gradients(&model, &objective, &inputs, &self.fit, &texts, &masks).0);
-
-            (model, objective)
-          }
-        }
-      }
-      batch => {
-        let feed = self.feed.as_ref().ok_or(ContrastiveError::Taken)?;
-        let mut layout = Layout {
-          legacy: self.legacy.as_mut(),
-          ladder: &self.options.ladder,
-          seed: self.seed,
-          compute: &self.compute,
-        };
-        let z = encode(
-          &model,
-          feed,
-          (batch.as_ref(), &plan),
-          &self.fit,
-          &mut layout,
-          Mode::Train,
-        )?;
-        let terms = objective.forward(z, texts, &masks);
-
-        match pass {
-          Pass::Step => self.stepper.step(model, objective, terms, update, total),
-          Pass::Warm => {
-            gradients = Some(gradients_of(&terms.total, &model, &objective));
-
-            (model, objective)
-          }
-        }
-      }
-    };
-
-    self.model = Some(model);
-    self.objective = Some(objective);
-
-    if let Some(feed) = self.feed.as_mut() {
-      feed.recycle(plan);
-    }
-
-    Ok(gradients)
-  }
-
-  /// Writes every step's scalars the ring holds, each at the unit its update finished.
+  /// Writes the scalars of every step the ring holds but the last updates its lag leaves queued, each at the unit
+  /// its update finished: a read that never waits for the step the device is computing.
   ///
   /// # Errors
   ///
   /// The stepper's error for a failed read, and the journal's.
   fn flush(&mut self, cx: &mut RunCx<'_>) -> Result<(), TrainError> {
-    for (update, values) in self.stepper.drain()? {
+    let scalars = self.stepper.drain_lagged()?;
+
+    self.write(cx, scalars)
+  }
+
+  /// Writes every step's scalars the ring holds, the newest included, each at the unit its update finished.
+  ///
+  /// # Errors
+  ///
+  /// As [`flush`](Self::flush).
+  fn flush_all(&mut self, cx: &mut RunCx<'_>) -> Result<(), TrainError> {
+    let scalars = self.stepper.drain()?;
+
+    self.write(cx, scalars)
+  }
+
+  /// Writes `scalars`, each step's at the unit its update finished, in the epoch of its last batch.
+  ///
+  /// # Errors
+  ///
+  /// The journal's errors.
+  fn write(&self, cx: &mut RunCx<'_>, scalars: Scalars) -> Result<(), TrainError> {
+    for (update, values) in scalars {
       let v = values
         .into_iter()
         .map(|(name, value)| Ok((ScalarName::new(name)?, value)))
@@ -335,7 +119,7 @@ impl ContrastiveFit {
   /// # Errors
   ///
   /// The errors of the feed and the model, and [`ContrastiveError::Read`].
-  fn validation_vectors(&mut self, cancel: &Cancel) -> Result<the_verdict::Normalised, TrainError> {
+  pub(super) fn validation_vectors(&mut self, cancel: &Cancel) -> Result<the_verdict::Normalised, TrainError> {
     let rows = self.sampler.batch_size() as usize;
     let units = self.validation.units.clone();
     let model = self.modules()?.0.valid();
@@ -353,7 +137,7 @@ impl ContrastiveFit {
 
     let feed = self.feed.as_mut().ok_or(ContrastiveError::Taken)?;
     let mut layout = Layout {
-      legacy: self.legacy.as_mut(),
+      windowed: self.windowed.as_mut(),
       ladder: &self.options.ladder,
       seed: self.seed,
       compute: &self.compute,
@@ -363,6 +147,22 @@ impl ContrastiveFit {
     let dim = values.len().checked_div(units.len()).unwrap_or(0);
 
     placed(self.scorer.readings.units.len(), dim, &self.validation.rows, &values)
+  }
+}
+
+#[cfg(feature = "testing")]
+impl ContrastiveFit {
+  /// One update, then every scalar the ring holds read and dropped, for a benchmark that steps the program by hand:
+  /// when it returns, no update and no scalar read is still queued on the device.
+  ///
+  /// # Errors
+  ///
+  /// The errors of the feed, the loss masks and the model, and the stepper's error for a failed read.
+  pub fn update_settled(&mut self, cancel: &Cancel) -> Result<(), TrainError> {
+    self.update(cancel)?;
+    self.stepper.drain()?;
+
+    Ok(())
   }
 }
 
@@ -491,8 +291,24 @@ impl Program for ContrastiveFit {
     }])
   }
 
+  fn settle(&mut self, cx: &mut RunCx<'_>) -> Result<(), TrainError> {
+    self.flush_all(cx)
+  }
+
+  fn ready(&mut self, cx: &mut RunCx<'_>) -> Result<(), TrainError> {
+    self.start_early(cx.cancel)
+  }
+
   fn snapshot(&mut self, part: StatePart) -> Result<Snapshot, TrainError> {
     self.state(part)
+  }
+
+  fn keep_best(&mut self) -> Result<Best, TrainError> {
+    self.keep()
+  }
+
+  fn snapshot_with_best(&mut self, part: StatePart, best: bool) -> Result<(Snapshot, Option<Snapshot>), TrainError> {
+    self.state_with_best(part, best)
   }
 
   fn restore(&mut self, state: &Artifact) -> Result<(), TrainError> {
@@ -504,36 +320,17 @@ impl Program for ContrastiveFit {
   }
 }
 
-/// What validation scores for `select`'s gallery, built once: the validation readings as queries, the training and
-/// validation readings as candidates, the training subjects as the model fit.
+/// The next step of `feed` as its worker made it, past the end of an epoch.
 ///
 /// # Errors
 ///
-/// [`ContrastiveError::Empty`] when the fold has no validation reading; the errors of building the gallery.
-fn validation(scorer: &Scorer, spec: the_verdict::GallerySpec, resamples: u32) -> Result<Validation, TrainError> {
-  let readings = &scorer.readings;
-  let queries = readings.with_role(Role::Validation);
-
-  if queries.is_empty() {
-    return Err(ContrastiveError::Empty("the fold has no validation reading to select on".to_owned()).into());
+/// The feed's errors, and [`ContrastiveError::Empty`] when two epochs in a row hold no batch.
+fn next_fed(feed: &mut Feed) -> Result<FedStep, TrainError> {
+  for _ in 0..2 {
+    if let Some(step) = feed.next_fed()? {
+      return Ok(step);
+    }
   }
 
-  let mut candidates = readings.with_role(Role::Train);
-  candidates.extend(&queries);
-  candidates.sort_unstable();
-
-  let rows = if spec.is_text() {
-    queries.clone()
-  } else {
-    candidates.clone()
-  };
-  let units = rows.iter().map(|&row| readings.units[row]).collect();
-
-  Ok(Validation {
-    built: scorer.build(spec, &queries, &candidates)?,
-    rows,
-    units,
-    model: ModelFit::declared(scorer.subjects(&[Role::Train])),
-    resamples,
-  })
+  Err(ContrastiveError::Empty("the feed ended two epochs in a row without a batch".to_owned()).into())
 }

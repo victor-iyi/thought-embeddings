@@ -13,7 +13,7 @@ use the_verdict::artifacts::unit_readings;
 
 use super::ContrastiveFit;
 use super::inputs::{Text, prepare};
-use super::program::Pass;
+use super::pass::Pass;
 use super::score::Scorer;
 use crate::error::TrainError;
 use crate::feed::{Shape, StepPlan};
@@ -133,9 +133,9 @@ pub fn warm(
       continue;
     }
 
-    // `GradCache` packs its chunks inside the pass, and the fixed-window arm lays its windows out from the plan;
+    // `GradCache` packs its chunks inside the pass, and the windowed model lays its windows out from the plan;
     // every other step is packed here as the worker would have packed it.
-    let batch = if program.chunk > 0 || program.legacy.is_some() {
+    let batch = if program.chunk > 0 || program.windowed.is_some() {
       None
     } else {
       Some(program.feed(cancel)?.packed(&plan)?)

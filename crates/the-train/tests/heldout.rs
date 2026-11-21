@@ -11,7 +11,7 @@
 //! - A full state holds every part's files; a weights state only the model's.
 //! - What a host calls on a finished run: `find_finished` finds a trained run and neither an unstarted nor a failed
 //!   one; embeddings come with one reading per row, in the same order; a loaded model embeds a batch to the stored
-//!   values; every export format reads back, and a refused one writes nothing (a legacy run's ONNX export is refused
+//!   values; every export format reads back, and a refused one writes nothing (a windowed run's ONNX export is refused
 //!   from its record, before any input is read); `warm` runs one pass per distinct shape and, once the run trained,
 //!   adds no artifact.
 //! - A model that is not a run's: a run's selected weights loaded into the model the recipe describes embed the fold
@@ -738,22 +738,22 @@ fn every_export_format_reads_back_and_a_refused_one_writes_nothing() -> TestResu
 }
 
 #[test]
-fn a_legacy_run_is_refused_an_onnx_export_from_its_record_before_any_input_is_read() -> TestResult {
+fn a_windowed_run_is_refused_an_onnx_export_from_its_record_before_any_input_is_read() -> TestResult {
   let (root, store, spec) = demo()?;
   let trained = train(&store, &spec)?;
   let compute = test_compute()?;
-  let path = root.path().join("legacy.onnx");
+  let path = root.path().join("windowed.onnx");
 
-  // The demo has no words, which the legacy arm needs to train: a record whose card names that arm is enough here,
-  // since the refusal reads the card and nothing else.
-  let legacy = RunSpec {
-    recipe: spec.recipe.with("model.kind", serde_json::json!("legacy"))?,
+  // The demo has no fixated words, which the windowed model needs to train: a record whose card names it is enough
+  // here, since the refusal reads the card and nothing else.
+  let windowed = RunSpec {
+    recipe: spec.recipe.with("model.kind", serde_json::json!("windowed"))?,
     ..spec
   };
   let mut card: serde_json::Value = read_json(trained.artifact(), CARD)?;
-  card["spec"] = serde_json::to_value(&legacy)?;
+  card["spec"] = serde_json::to_value(&windowed)?;
 
-  let recipe = the_store::Recipe::new(RUN_KIND, the_store::Producer::built_in("heldout-legacy-record", "1"));
+  let recipe = the_store::Recipe::new(RUN_KIND, the_store::Producer::built_in("heldout-windowed-record", "1"));
   let (record, _) = store.get_or_create(&recipe, the_store::Determinism::Exact, |dir| {
     std::fs::write(dir.join(CARD), serde_json::to_vec(&card)?)?;
 
@@ -774,7 +774,7 @@ fn a_legacy_run_is_refused_an_onnx_export_from_its_record_before_any_input_is_re
       assert_eq!(format, "onnx");
       assert!(limit.contains("thought encoder only"), "{limit}");
     }
-    other => return Err(format!("a legacy ONNX export was not refused: {other:?}").into()),
+    other => return Err(format!("a windowed ONNX export was not refused: {other:?}").into()),
   }
 
   assert_eq!(store.keys()?, before, "a refused export adds no artifact");

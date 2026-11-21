@@ -29,12 +29,7 @@ impl ContrastiveFit {
   /// [`Arenas::lease`].
   pub(super) fn feed(&mut self, cancel: &Cancel) -> Result<&mut Feed, TrainError> {
     if self.feed.is_none() {
-      if self.arena.is_none()
-        && let Some(arenas) = &self.arenas
-        && resolved_mode(&self.source, &self.options, &self.compute) == FeedMode::Resident
-      {
-        self.arena = Some(arenas.lease(&self.source, &self.compute, cancel)?);
-      }
+      self.lease(cancel)?;
 
       let from = self.schedule.position(self.step);
       let feed = Feed::start_cancellable(
@@ -51,6 +46,45 @@ impl ContrastiveFit {
     }
 
     self.feed.as_mut().ok_or_else(|| ContrastiveError::Taken.into())
+  }
+}
+
+impl ContrastiveFit {
+  /// Leases the resident arena from the worker's pool, once per run, when the feed reads one and a pool is given.
+  ///
+  /// # Errors
+  ///
+  /// The errors of [`Arenas::lease`]; [`TrainError::Cancelled`] when `cancel` fires while the arena is built.
+  fn lease(&mut self, cancel: &Cancel) -> Result<(), TrainError> {
+    if self.arena.is_none()
+      && let Some(arenas) = &self.arenas
+      && resolved_mode(&self.source, &self.options, &self.compute) == FeedMode::Resident
+    {
+      self.arena = Some(arenas.lease(&self.source, &self.compute, cancel)?);
+    }
+
+    Ok(())
+  }
+
+  /// Gets the feed going before the first slice: the arena leased from the worker's pool, and the feed started at
+  /// the cursor, so its worker fills the prefetch while the lifecycle writes its phase line. A feed that would build
+  /// its own resident arena over the whole fold is left to the first slice, where the run's interrupt is answered
+  /// between slices.
+  ///
+  /// # Errors
+  ///
+  /// As [`feed`](Self::feed).
+  pub(super) fn start_early(&mut self, cancel: &Cancel) -> Result<(), TrainError> {
+    self.lease(cancel)?;
+
+    let builds_its_own =
+      self.arena.is_none() && resolved_mode(&self.source, &self.options, &self.compute) == FeedMode::Resident;
+
+    if !builds_its_own {
+      self.feed(cancel)?;
+    }
+
+    Ok(())
   }
 }
 

@@ -1,5 +1,11 @@
 //! Global-norm clipping against the oracle, the schedule's closed form, `AdamW` as Burn's module optimiser steps it,
-//! accumulation, the scalar ring, and a restore that checks its count and lands on the run's device.
+//! accumulation, the scalar ring, and a restore that checks its count and lands on the run's device. The `decay`
+//! module holds the windowed model's decay of every trainable parameter and none of its constant harmonics.
+
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
 
 use std::error::Error;
 use std::ops::Range;
@@ -17,6 +23,9 @@ use the_train::optim::{STATE_TENSORS, Stepper, clip_global, parameters, rate, ri
 use the_train::parts::{Adamw, Constant, Decay, InfoNce, LossPart, OptimPart, SchedulePart, WarmupCosine};
 use the_train::testing::flex_compute;
 use the_view::testing;
+
+#[path = "optim/decay.rs"]
+mod decay;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

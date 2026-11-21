@@ -2,8 +2,7 @@
 //! waits on.
 
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::ThreadPool;
 use the_store::Cancel;
@@ -11,6 +10,7 @@ use the_store::Cancel;
 use super::host::HostStep;
 use super::masks::MaskSites;
 use super::plan::{PlanScratch, Planner, StepPlan};
+use super::side::real_units;
 use crate::error::TrainError;
 use crate::sampler::Sampler;
 
@@ -24,35 +24,49 @@ pub(super) enum Message {
   Failed(TrainError),
 }
 
-/// A flag the worker waits on between two steps, so a caller that needs every core (an evaluation) has them.
-#[derive(Debug, Default)]
+/// A hold the worker waits on between two steps, so a caller that needs every core (an evaluation) has them.
+///
+/// A hold is a child of the feed's `stop`: lifting it fires it, and so does a stop, so the worker sleeps until one
+/// of the two and never wakes to look.
+#[derive(Debug)]
 pub(super) struct Hold {
-  /// Whether the worker holds.
-  held: Mutex<bool>,
-  /// Wakes the worker when the hold is lifted.
-  lifted: Condvar,
+  /// Fires when the feed is dropped.
+  stop: Cancel,
+  /// The hold in force, if any: a child of `stop`, fired when lifted.
+  held: Mutex<Option<Cancel>>,
 }
 
 impl Hold {
-  /// Waits while the hold is set, waking at least every 50 ms to see whether `stop` fired.
-  pub(super) fn wait(&self, stop: &Cancel) {
-    let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-
-    while *held && !stop.is_cancelled() {
-      held = self
-        .lifted
-        .wait_timeout(held, Duration::from_millis(50))
-        .unwrap_or_else(PoisonError::into_inner)
-        .0;
+  /// No hold, under the feed's `stop`.
+  pub(super) fn new(stop: Cancel) -> Self {
+    Self {
+      stop,
+      held: Mutex::new(None),
     }
   }
 
-  /// Sets or lifts the hold.
-  pub(super) fn set(&self, on: bool) {
-    *self.held.lock().unwrap_or_else(PoisonError::into_inner) = on;
+  /// Waits while a hold is set and `stop` has not fired; a hold set again while the worker woke is waited on too.
+  pub(super) fn wait(&self) {
+    loop {
+      let current = self.held.lock().unwrap_or_else(PoisonError::into_inner).clone();
 
-    if !on {
-      self.lifted.notify_all();
+      match current {
+        Some(hold) if !self.stop.is_cancelled() && !hold.is_cancelled() => hold.wait(),
+        _ => return,
+      }
+    }
+  }
+
+  /// Sets the hold (`true`) or lifts it, waking the worker at once (`false`).
+  pub(super) fn set(&self, on: bool) {
+    let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if on {
+      if held.as_ref().is_none_or(Cancel::is_cancelled) {
+        *held = Some(self.stop.child());
+      }
+    } else if let Some(hold) = held.take() {
+      hold.cancel();
     }
   }
 }
@@ -71,6 +85,12 @@ pub(super) struct Job {
   pub(super) sites: Option<MaskSites>,
   /// Whether samples are packed on the host.
   pub(super) stream: bool,
+  /// Whether the step's batch (or its chunks) is made at all: false when the feed only plans.
+  pub(super) batches: bool,
+  /// Readings per `GradCache` chunk; 0 makes the step's batch whole.
+  pub(super) chunk: usize,
+  /// Whether the step's loss masks are built here.
+  pub(super) step_masks: bool,
   /// The run's seed.
   pub(super) seed: u64,
   /// The run's cancel token, polled between tiles.
@@ -94,7 +114,7 @@ impl Job {
       let len = self.sampler.epoch_len(epoch);
 
       while index < len {
-        self.hold.wait(&self.stop);
+        self.hold.wait();
 
         let Ok(mut slot) = free.recv() else {
           return;
@@ -105,17 +125,10 @@ impl Job {
         self.sampler.batch(epoch, index, &mut units);
 
         let built = self.pool.install(|| -> Result<(), TrainError> {
-          self
-            .planner
-            .plan((epoch, index, update), &units, rows, &mut plan, &mut scratch)?;
+          let at = (epoch, index, update);
 
-          if self.stream {
-            slot.pack(&self.planner.frame, &plan, &self.cancel)?;
-          }
-
-          slot.masks(self.sites.as_ref(), &plan, self.seed);
-
-          Ok(())
+          self.planner.plan(at, &units, rows, &mut plan, &mut scratch)?;
+          self.build(&mut slot, &plan, at, &mut scratch)
         });
 
         let message = match built {
@@ -141,5 +154,63 @@ impl Job {
       epoch += 1;
       index = 0;
     }
+  }
+
+  /// Fills `slot` for `plan`, the step at `at`: its loss masks' tables, then its batch (packed, its dropout masks
+  /// drawn, its tables written) or each of its `GradCache` chunks (planned at the step's position, packed, its tables
+  /// written).
+  ///
+  /// # Errors
+  ///
+  /// The errors of the loss masks, of planning a chunk and of packing.
+  fn build(
+    &self,
+    slot: &mut HostStep,
+    plan: &StepPlan,
+    at: (u64, u64, u64),
+    scratch: &mut PlanScratch,
+  ) -> Result<(), TrainError> {
+    slot.side.clear();
+    slot.loss = None;
+    slot.used = 0;
+
+    if self.step_masks {
+      slot.loss = Some(slot.side.masks(plan, self.sampler.batch_size() as usize)?);
+    }
+
+    if !self.batches {
+      return Ok(());
+    }
+
+    if self.chunk == 0 {
+      if self.stream {
+        slot.pack(&self.planner.frame, plan, &self.cancel)?;
+      }
+
+      slot.masks(self.sites.as_ref(), plan, self.seed);
+      slot.side.batch(plan);
+
+      return Ok(());
+    }
+
+    // A short batch's padding rows come last; a chunk holds its real readings and is padded to its size.
+    for (index, units) in plan.units.chunks(self.chunk).enumerate() {
+      let real = real_units(units);
+      let chunk = slot.chunk(index);
+
+      self
+        .planner
+        .plan(at, &units[..real], units.len(), &mut chunk.plan, scratch)?;
+
+      if self.stream {
+        slot.pack_chunk(index, &self.planner.frame, &self.cancel)?;
+      }
+
+      let HostStep { chunks, side, .. } = &mut *slot;
+      side.batch(&chunks[index].plan);
+      slot.used = index + 1;
+    }
+
+    Ok(())
   }
 }

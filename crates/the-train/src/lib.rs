@@ -48,7 +48,7 @@ pub use evaluate::{Embedded, Report, StoredEmbeddings, embed, embed_with_reading
 pub use export::{ExportOptions, ExportReport, export};
 pub use keys::RunSpec;
 pub use lifecycle::{FinishedRun, Outcome, find_finished};
-pub use matrix::{matrix, summary, work};
+pub use matrix::{matrix, summaries, summary, work};
 pub use plan::{Plan, PlannedRun, plan};
 pub use recipe::{Exec, Recipe};
 

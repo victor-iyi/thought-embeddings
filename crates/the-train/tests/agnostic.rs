@@ -36,7 +36,7 @@ use the_train::lifecycle::{FinishedRun, Outcome};
 use the_train::recipe::{Exec, Recipe};
 use the_train::sampler::sampler;
 use the_train::testing::{
-  DEMO_RECIPE, HASHED_DIM, HashedText, demo_catalogue, demo_stores, pause_once_at, test_compute,
+  DEMO_RECIPE, HASHED_DIM, HashedText, demo_catalogue, demo_stores, pause_once_at, test_compute, word_recipe,
 };
 use the_verdict::artifacts::report::GazeNote;
 use the_verdict::{FloorOutcome, FloorSpec, GAZE_WIDTH, GazeFeatures, Readings, Scorecard, gaze_features};
@@ -367,23 +367,6 @@ fn reading_store(repeats: usize) -> Result<(tempfile::TempDir, Store), Box<dyn E
   testing::cap_reading_cohort(&store, "reading", repeats)?;
 
   Ok((root, store))
-}
-
-/// The demo recipe on fixated words: one epoch per fixated word, selected on the length-banded text gallery, scored
-/// on that gallery too, with the length probe.
-fn word_recipe() -> Result<Recipe, Box<dyn Error>> {
-  let band = serde_json::json!({ "kind": "text_length_band", "tol": 1 });
-
-  Ok(
-    Recipe::parse(DEMO_RECIPE)?
-      .with("view.kind", serde_json::json!("fixation"))?
-      .with("select.gallery", band.clone())?
-      .with(
-        "eval.galleries",
-        serde_json::json!([{ "kind": "text" }, band, { "kind": "cross_reader" }]),
-      )?
-      .with("eval.probes", serde_json::json!(["length"]))?,
-  )
 }
 
 /// Whether `floors` hold the gaze features' floor of the kind `text` says: mapped to texts, or compared as readings.

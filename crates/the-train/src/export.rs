@@ -194,12 +194,12 @@ pub fn export(
     None
   };
 
-  // The record's card names the model: the legacy arm is refused before anything is built.
-  if format == Format::Onnx && matches!(card_spec(run)?.0.recipe.model.config(), ModelConfig::Legacy(_)) {
+  // The record's card names the model: a windowed model is refused before anything is built.
+  if format == Format::Onnx && matches!(card_spec(run)?.0.recipe.model.config(), ModelConfig::Windowed(_)) {
     return Err(
       ExportError::Refused {
         format: format.name(),
-        limit: "an ONNX export holds the thought encoder only; this run trained the Python-equivalent arm".to_owned(),
+        limit: "an ONNX export holds the thought encoder only; this run trained the windowed model".to_owned(),
       }
       .into(),
     );

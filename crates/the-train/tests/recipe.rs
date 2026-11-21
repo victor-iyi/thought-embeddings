@@ -215,6 +215,57 @@ fn two_spellings_of_berger_have_one_key() -> TestResult {
   Ok(())
 }
 
+/// Renaming the windowed kind moves no byte of an encoder recipe: `berger`'s run key, its model part and the
+/// encoder's row of the parts listing stay where they were.
+#[test]
+fn renaming_the_windowed_kind_moves_no_encoder_key() -> TestResult {
+  let berger = Recipe::parse(&berger_text()?)?;
+
+  let (_root, _store, spec) = demo_run()?;
+  let bill = InputsBill {
+    reads: Vec::new(),
+    text: json!({}),
+  };
+  let key = |recipe: &Recipe| -> Result<Key, BoxError> {
+    let spec = RunSpec {
+      recipe: recipe.clone(),
+      ..spec.clone()
+    };
+
+    Ok(spec.key(&bill)?)
+  };
+
+  let encoder = key(&berger)?;
+  println!("berger's run key: {}", encoder.to_hex());
+
+  assert_eq!(
+    encoder.to_hex(),
+    "d763d2c0c4af8d2ad2e913ff268beec0ff37e1fb3fff627393d99aaf50f6f0db",
+    "berger's run key"
+  );
+
+  let model = |recipe: &Recipe| recipe.parts().into_iter().find(|part| part.slot == "model");
+  let part = model(&berger).ok_or("berger has a model part")?;
+
+  assert_eq!((part.slot, part.kind, part.version), ("model", "encoder", 2));
+
+  let listed: Vec<(&str, u32)> = PARTS
+    .iter()
+    .filter(|part| part.slot == "model")
+    .map(|part| (part.kind, part.version))
+    .collect();
+
+  assert_eq!(listed, [("encoder", 2), ("windowed", 3)]);
+
+  let windowed = berger.with("model.kind", json!("windowed"))?;
+  let part = model(&windowed).ok_or("the windowed recipe has a model part")?;
+
+  assert_ne!(key(&windowed)?, encoder, "another kind, another key");
+  assert_eq!((part.slot, part.kind, part.version), ("model", "windowed", 3));
+
+  Ok(())
+}
+
 #[test]
 fn a_recipe_written_as_toml_reads_back_with_the_same_key() -> TestResult {
   let (_root, _store, spec) = demo_run()?;
@@ -289,11 +340,11 @@ fn a_reserved_kind_names_its_phase() -> TestResult {
 }
 
 #[test]
-fn the_legacy_arm_keeps_the_python_decay_rule() -> TestResult {
+fn matrices_only_decay_is_refused_under_the_windowed_kind() -> TestResult {
   let berger = Recipe::parse(&berger_text()?)?;
-  let legacy = berger.with("model.kind", json!("legacy"))?;
+  let windowed = berger.with("model.kind", json!("windowed"))?;
 
-  assert!(legacy.with("optim.decay", json!("matrices")).is_err());
+  assert!(windowed.with("optim.decay", json!("matrices")).is_err());
   assert!(berger.with("optim.decay", json!("matrices")).is_ok());
 
   Ok(())
@@ -302,13 +353,13 @@ fn the_legacy_arm_keeps_the_python_decay_rule() -> TestResult {
 #[test]
 fn a_swap_resets_the_slot_and_an_unknown_path_is_refused() -> TestResult {
   let berger = Recipe::parse(&berger_text()?)?;
-  let legacy = berger.with("model.kind", json!("legacy"))?;
+  let windowed = berger.with("model.kind", json!("windowed"))?;
 
-  // The arm takes its own defaults: the Python model's 40 filters, not the encoder's 32.
-  assert_eq!(legacy.keyed()["model"]["filters"], json!(40));
+  // The windowed model takes its own defaults: 40 filters, not the encoder's 32.
+  assert_eq!(windowed.keyed()["model"]["filters"], json!(40));
   assert!(
     berger
-      .diff(&legacy)
+      .diff(&windowed)
       .iter()
       .all(|difference| difference.path.starts_with("/model"))
   );

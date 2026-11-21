@@ -7,9 +7,11 @@ use the_view::Batch;
 use super::device::roles_allowed;
 use super::masks::{HostMaskBuffers, MaskSites};
 use super::plan::StepPlan;
+use super::side::SideTable;
 use super::{FeedError, to_usize};
 use crate::error::TrainError;
 use crate::guard::TrainFrame;
+use crate::objective::MaskTables;
 
 /// One tile's samples and validity, zero padded: `[W, T, C]` f32 and `[W, T]` flags.
 ///
@@ -36,7 +38,17 @@ pub(crate) fn zeroed<T: Clone>(buffer: &mut Vec<T>, len: usize, zero: T) {
   }
 }
 
-/// One ring slot: a step's tiles and masks as host bytes, and the packing buffer they are made from.
+/// One chunk of a step `GradCache` cuts: its plan, and its tiles packed for the stream feed.
+#[derive(Debug, Default)]
+pub(crate) struct HostChunk {
+  /// The chunk's plan: its readings padded to the chunk, at the step's position.
+  pub(crate) plan: StepPlan,
+  /// Its tiles; unused by the resident feed.
+  pub(crate) tiles: Vec<HostTile>,
+}
+
+/// One ring slot: a step's tiles, masks and side table as host bytes, its chunks under `GradCache`, and the packing
+/// buffer they are made from.
 #[derive(Debug, Default)]
 pub(crate) struct HostStep {
   /// The slot's place in the ring, so the feed can tell its slots apart.
@@ -45,6 +57,14 @@ pub(crate) struct HostStep {
   pub(crate) tiles: Vec<HostTile>,
   /// The host dropout masks.
   pub(crate) masks: HostMaskBuffers,
+  /// Every integer table of the step: its loss masks', then its batch's or each chunk's.
+  pub(crate) side: SideTable,
+  /// The host half of the step's loss masks, when the feed builds them.
+  pub(crate) loss: Option<MaskTables>,
+  /// The chunks made so far; the first `used` are this step's.
+  pub(crate) chunks: Vec<HostChunk>,
+  /// Chunks in use this step; 0 when the step is not cut.
+  pub(crate) used: usize,
   /// The packing buffer.
   batch: Batch,
 }
@@ -55,86 +75,134 @@ impl HostStep {
     Self { id, ..Self::default() }
   }
 
-  /// Bytes the slot's buffers hold: its tile and mask lists, and whatever tile or mask bytes it still holds (none
-  /// once a step was uploaded: they moved into the device batch). The packing buffer's are not readable.
+  /// Bytes the slot's buffers hold: its tile and mask lists, its side table, its chunks' plans and tile lists, and
+  /// whatever tile or mask bytes it still holds (none once a step was uploaded: they moved into the device batch).
+  /// The packing buffer's are not readable.
   pub(crate) fn capacity(&self) -> usize {
-    self.tiles.capacity() * size_of::<HostTile>()
-      + self
-        .tiles
-        .iter()
-        .map(|tile| tile.samples.capacity() * size_of::<f32>() + tile.valid.capacity())
-        .sum::<usize>()
+    tiles_capacity(self.tiles.capacity(), &self.tiles)
       + self.masks.capacity()
+      + self.side.capacity()
+      + self.chunks.capacity() * size_of::<HostChunk>()
+      + self
+        .chunks
+        .iter()
+        .map(|chunk| chunk.plan.capacity() + tiles_capacity(chunk.tiles.capacity(), &chunk.tiles))
+        .sum::<usize>()
   }
 
-  /// Packs the tiles of `plan` from `frame` without the fit, each window after the stem's lead and zero padded;
-  /// `cancel` is polled before each tile. Runs on the current rayon pool.
+  /// Chunk `index` of the step, made when the slot has none there yet.
+  pub(crate) fn chunk(&mut self, index: usize) -> &mut HostChunk {
+    if self.chunks.len() <= index {
+      self.chunks.resize_with(index + 1, HostChunk::default);
+    }
+
+    &mut self.chunks[index]
+  }
+
+  /// Packs the tiles of `plan` from `frame` into the slot's tiles; see [`pack_tiles`].
   ///
   /// # Errors
   ///
-  /// [`TrainError::Cancelled`] when `cancel` fires; [`FeedError::Role`] for a packed epoch outside the training and
-  /// validation roles; [`FeedError::Batch`] when a packed epoch's length is not its plan's; the errors of
-  /// [`Frame::pack`](the_view::Frame::pack).
+  /// As [`pack_tiles`].
   pub(crate) fn pack(&mut self, frame: &TrainFrame, plan: &StepPlan, cancel: &Cancel) -> Result<(), TrainError> {
-    let channels = frame.channels().len();
+    pack_tiles(frame, plan, cancel, &mut self.tiles, &mut self.batch)
+  }
 
-    if self.tiles.len() < plan.tiles.len() {
-      self.tiles.resize_with(plan.tiles.len(), HostTile::default);
-    }
+  /// Packs the tiles of chunk `index`'s plan from `frame` into that chunk's tiles; see [`pack_tiles`].
+  ///
+  /// # Errors
+  ///
+  /// As [`pack_tiles`].
+  pub(crate) fn pack_chunk(&mut self, index: usize, frame: &TrainFrame, cancel: &Cancel) -> Result<(), TrainError> {
+    let Self { chunks, batch, .. } = self;
+    let chunk = &mut chunks[index];
 
-    for (tile, buffers) in plan.tiles.iter().zip(&mut self.tiles) {
-      cancel.check().map_err(|_| TrainError::Cancelled)?;
-
-      let real = tile.epochs.iter().take_while(|&&row| row != the_view::UNSET).count();
-      let (length, lead) = (tile.shape.samples(), tile.shape.lead());
-
-      frame.frame().pack(&tile.epochs[..real], None, &mut self.batch)?;
-
-      if !roles_allowed(frame, &self.batch) {
-        return Err(FeedError::Role.into());
-      }
-
-      zeroed(&mut buffers.samples, tile.windows() * length * channels, 0.0);
-      zeroed(&mut buffers.valid, tile.windows() * length, false);
-
-      let batch = &self.batch;
-      let offsets = batch.offsets();
-
-      buffers
-        .samples
-        .par_chunks_mut(length * channels)
-        .zip(buffers.valid.par_chunks_mut(length))
-        .take(real)
-        .enumerate()
-        .try_for_each(|(at, (samples, valid))| {
-          let (first, end) = (to_usize(offsets[at]), to_usize(offsets[at + 1]));
-
-          if end - first != tile.len[at] as usize || lead + end - first > length {
-            return Err(FeedError::Batch(format!(
-              "epoch {} packed {} rows where its plan holds {} in {length} samples",
-              tile.epochs[at],
-              end - first,
-              tile.len[at]
-            )));
-          }
-
-          samples[lead * channels..(lead + end - first) * channels].copy_from_slice(batch.epoch(at));
-          for (flag, &packed) in valid[lead..lead + end - first]
-            .iter_mut()
-            .zip(&batch.valid()[first..end])
-          {
-            *flag = packed != 0;
-          }
-
-          Ok(())
-        })?;
-    }
-
-    Ok(())
+    pack_tiles(frame, &chunk.plan, cancel, &mut chunk.tiles, batch)
   }
 
   /// Builds the host masks of `plan` at `sites` under `seed`, on the current rayon pool.
   pub(crate) fn masks(&mut self, sites: Option<&MaskSites>, plan: &StepPlan, seed: u64) {
     self.masks.build(sites, plan, seed);
   }
+}
+
+/// Packs the tiles of `plan` from `frame` into `tiles` through the packing buffer `batch`, without the fit, each window
+/// after the stem's lead and zero padded; `cancel` is polled before each tile. Runs on the current rayon pool.
+///
+/// # Errors
+///
+/// [`TrainError::Cancelled`] when `cancel` fires; [`FeedError::Role`] for a packed epoch outside the training and
+/// validation roles; [`FeedError::Batch`] when a packed epoch's length is not its plan's; the errors of
+/// [`Frame::pack`](the_view::Frame::pack).
+fn pack_tiles(
+  frame: &TrainFrame,
+  plan: &StepPlan,
+  cancel: &Cancel,
+  tiles: &mut Vec<HostTile>,
+  batch: &mut Batch,
+) -> Result<(), TrainError> {
+  let channels = frame.channels().len();
+
+  if tiles.len() < plan.tiles.len() {
+    tiles.resize_with(plan.tiles.len(), HostTile::default);
+  }
+
+  for (tile, buffers) in plan.tiles.iter().zip(tiles.iter_mut()) {
+    cancel.check().map_err(|_| TrainError::Cancelled)?;
+
+    let real = tile.epochs.iter().take_while(|&&row| row != the_view::UNSET).count();
+    let (length, lead) = (tile.shape.samples(), tile.shape.lead());
+
+    frame.frame().pack(&tile.epochs[..real], None, batch)?;
+
+    if !roles_allowed(frame, batch) {
+      return Err(FeedError::Role.into());
+    }
+
+    zeroed(&mut buffers.samples, tile.windows() * length * channels, 0.0);
+    zeroed(&mut buffers.valid, tile.windows() * length, false);
+
+    let batch = &*batch;
+    let offsets = batch.offsets();
+
+    buffers
+      .samples
+      .par_chunks_mut(length * channels)
+      .zip(buffers.valid.par_chunks_mut(length))
+      .take(real)
+      .enumerate()
+      .try_for_each(|(at, (samples, valid))| {
+        let (first, end) = (to_usize(offsets[at]), to_usize(offsets[at + 1]));
+
+        if end - first != tile.len[at] as usize || lead + end - first > length {
+          return Err(FeedError::Batch(format!(
+            "epoch {} packed {} rows where its plan holds {} in {length} samples",
+            tile.epochs[at],
+            end - first,
+            tile.len[at]
+          )));
+        }
+
+        samples[lead * channels..(lead + end - first) * channels].copy_from_slice(batch.epoch(at));
+        for (flag, &packed) in valid[lead..lead + end - first]
+          .iter_mut()
+          .zip(&batch.valid()[first..end])
+        {
+          *flag = packed != 0;
+        }
+
+        Ok(())
+      })?;
+  }
+
+  Ok(())
+}
+
+/// Bytes a tile list of `capacity` tiles holds, the buffers of its `tiles` included.
+fn tiles_capacity(capacity: usize, tiles: &[HostTile]) -> usize {
+  capacity * size_of::<HostTile>()
+    + tiles
+      .iter()
+      .map(|tile| tile.samples.capacity() * size_of::<f32>() + tile.valid.capacity())
+      .sum::<usize>()
 }

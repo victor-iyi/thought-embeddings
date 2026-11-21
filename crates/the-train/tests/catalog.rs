@@ -65,20 +65,20 @@ fn unmet(store: &Store, id: &str, requires: &[Requirement]) -> Result<Vec<String
 fn the_real_catalogue_parses() -> TestResult {
   let catalog = Catalog::load(&workspace()?)?;
   let berger = catalog.experiment("berger")?;
-  let legacy = catalog.experiment("berger-legacy")?;
+  let windowed = catalog.experiment("berger-windowed")?;
 
   let arms: Vec<&str> = berger.arms.iter().map(|arm| arm.name.as_str()).collect();
   assert_eq!(arms, ["base", "fixed"]);
 
   // `extends` copies the recipe, arms, seeds and tasks; `set` swaps the model alone.
   assert_eq!(
-    (&legacy.arms, &legacy.seeds, &legacy.tasks),
+    (&windowed.arms, &windowed.seeds, &windowed.tasks),
     (&berger.arms, &berger.seeds, &berger.tasks)
   );
 
   let differences = catalog
     .recipe("berger", None)?
-    .diff(&catalog.recipe("berger-legacy", None)?);
+    .diff(&catalog.recipe("berger-windowed", None)?);
   assert!(
     !differences.is_empty()
       && differences

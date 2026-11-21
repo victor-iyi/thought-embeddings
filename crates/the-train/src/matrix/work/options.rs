@@ -1,13 +1,17 @@
-//! What a worker is told and what it reports: [`WorkOptions`], [`WorkOutcome`], and the steering a test hands in.
+//! What a worker is told and what it reports: [`WorkOptions`], [`WorkOutcome`], how it overlaps its runs
+//! ([`Overlap`]), and the steering a test hands in.
 
-#[cfg(feature = "testing")]
 use std::time::Duration;
 
+use std::sync::Arc;
+
+use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
 use the_store::Key;
 
+use crate::contrastive::{ContrastiveFit, Scorer};
 use crate::lifecycle::Lifecycle;
-use crate::matrix::ArenaTally;
+use crate::matrix::{ArenaTally, Arenas};
 use crate::recipe::Exec;
 
 /// How one worker works.
@@ -69,6 +73,61 @@ pub struct WorkOutcome {
   pub arenas: ArenaTally,
 }
 
+/// How a worker overlaps the runs it trains; never part of a key, and every setting gives the same results.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Overlap {
+  /// Scoring, the report, the uploader's drain, the record's push, the flush and the claim release run on a tail
+  /// thread per slot.
+  pub tail: bool,
+  /// With one slot, the next run's host work is prepared on a thread of its own while this one trains.
+  pub prepare: bool,
+  /// With one slot, the slot builds the next run's model and leases its arena while this run's last held-out read is
+  /// queued.
+  pub uploads: bool,
+  /// How long the tail sleeps before each job: zero, except in a test that slows the tail down.
+  delay: Duration,
+}
+
+impl Default for Overlap {
+  /// The tail and the run prepared one ahead on; the next run's uploads from the slot thread off.
+  fn default() -> Self {
+    Self {
+      tail: true,
+      prepare: true,
+      uploads: false,
+      delay: Duration::ZERO,
+    }
+  }
+}
+
+impl Overlap {
+  /// How long the tail sleeps before each job.
+  pub(super) const fn tail_delay(&self) -> Duration {
+    self.delay
+  }
+}
+
+#[cfg(feature = "testing")]
+impl Overlap {
+  /// Every overlap off: a worker that runs each step of a run after the one before it, on its slot's thread.
+  #[must_use]
+  pub const fn none() -> Self {
+    Self {
+      tail: false,
+      prepare: false,
+      uploads: false,
+      delay: Duration::ZERO,
+    }
+  }
+
+  /// The same overlap, its tail sleeping `delay` before each job: a slow tail, for a test.
+  #[must_use]
+  pub const fn with_tail_delay(self, delay: Duration) -> Self {
+    Self { delay, ..self }
+  }
+}
+
 /// Sets up each run's lifecycle further; only a test build hands one in.
 pub type Configure = dyn for<'x> Fn(Lifecycle<'x>) -> Lifecycle<'x> + Sync;
 
@@ -81,11 +140,27 @@ pub struct Steer<'s> {
   pub configure: &'s Configure,
 }
 
-/// What a worker is steered by: the claims' lifetime and an optional set-up of each lifecycle.
+/// What a worker is steered by: the claims' lifetime, an optional set-up of each lifecycle, and its overlap.
 #[derive(Clone, Copy)]
 pub(super) struct Steering<'s> {
   /// How long a claim lives unless renewed.
-  pub(super) lifetime: std::time::Duration,
+  pub(super) lifetime: Duration,
   /// The set-up a test hands in.
   pub(super) configure: Option<&'s Configure>,
+  /// How the worker overlaps its runs.
+  pub(super) overlap: Overlap,
+}
+
+/// What a worker's slot hands a planned run beside its inputs: the worker's arenas, the slot's feed pool, and the
+/// run's scorer when it was loaded ahead.
+pub(crate) struct SlotParts<'p> {
+  /// The worker's pool of resident arenas.
+  pub(crate) arenas: &'p Arc<Arenas>,
+  /// The slot's feed pool, shared by every run it trains; `None` gives each feed a pool of its own.
+  pub(crate) pool: Option<&'p Arc<ThreadPool>>,
+  /// The run's scorer, loaded while the run before it trained; `None` loads it when the program is built.
+  pub(crate) scorer: Option<Scorer>,
+  /// The run's program, built while the run before it read its last held-out batch; `None` builds it in the
+  /// lifecycle.
+  pub(crate) program: Option<ContrastiveFit>,
 }

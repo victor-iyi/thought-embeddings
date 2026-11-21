@@ -30,10 +30,7 @@ const EVERY: u64 = 50;
 const SEED: u64 = 7;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let res = the_store::workspace_res()?.ok_or("run the example inside the workspace")?;
-  let scratch = res.join("tmp");
-  std::fs::create_dir_all(&scratch)?;
-  let root = tempfile::tempdir_in(&scratch)?;
+  let root = tempfile::tempdir_in(the_store::scratch_root()?)?;
 
   let store = Store::open(root.path())?;
   let (exec, cancel) = (Exec::default(), Cancel::new());

@@ -1,5 +1,10 @@
 //! The folds, feeds, samplers and checks every module of this binary shares.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 use std::error::Error;
 use std::sync::Arc;
 

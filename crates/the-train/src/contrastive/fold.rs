@@ -9,10 +9,10 @@ use the_nn::model::Model;
 use the_store::Cancel;
 use the_view::Fitted;
 
-use super::embed::{Layout, embed_units};
-use super::{ContrastiveError, legacy_layout};
+use super::embed::{Layout, QueuedEmbedding, queue_units};
+use super::{ContrastiveError, windowed_layout};
 use crate::error::TrainError;
-use crate::feed::legacy::LegacyHost;
+use crate::feed::windowed::WindowedHost;
 use crate::feed::{Feed, FeedMode, FeedOptions, FeedSource};
 use crate::guard::TrainFrame;
 use crate::keys::RunSpec;
@@ -34,9 +34,9 @@ pub(crate) struct FoldEmbedder {
   options: FeedOptions,
   /// The feed, started by the first embedding.
   feed: Option<Feed>,
-  /// The Python-equivalent arm's window and buffers.
-  legacy: Option<(usize, LegacyHost)>,
-  /// The seed the arm's windows are laid out with.
+  /// The windowed model's window and buffers.
+  windowed: Option<(usize, WindowedHost)>,
+  /// The seed the windowed model's windows are laid out with.
   seed: u64,
   /// The rows of one batch: the recipe's batch size.
   rows: usize,
@@ -82,7 +82,7 @@ impl FoldEmbedder {
       sampler,
       options,
       feed: None,
-      legacy: legacy_layout(&recipe.model.config()),
+      windowed: windowed_layout(&recipe.model.config()),
       seed: spec.seed,
       rows: recipe.sampler.batch() as usize,
       compute: compute.clone(),
@@ -97,6 +97,15 @@ impl FoldEmbedder {
   /// [`TrainError::Cancelled`] when `cancel` fires between two batches; the feed's errors for a unit the fold does
   /// not hold; [`ContrastiveError::Read`] when a vector cannot be read back.
   pub(crate) fn embed(&mut self, units: &[u32], cancel: &Cancel) -> Result<Vec<f32>, TrainError> {
+    self.embed_queued(units, cancel)?.resolve()
+  }
+
+  /// [`embed`](Self::embed) with the last group's read still on the device, for the caller to resolve.
+  ///
+  /// # Errors
+  ///
+  /// As [`embed`](Self::embed).
+  pub(crate) fn embed_queued(&mut self, units: &[u32], cancel: &Cancel) -> Result<QueuedEmbedding, TrainError> {
     if self.feed.is_none() {
       let feed = Feed::start(
         self.source.clone(),
@@ -111,13 +120,13 @@ impl FoldEmbedder {
 
     let feed = self.feed.as_mut().ok_or(ContrastiveError::Taken)?;
     let mut layout = Layout {
-      legacy: self.legacy.as_mut(),
+      windowed: self.windowed.as_mut(),
       ladder: &self.options.ladder,
       seed: self.seed,
       compute: &self.compute,
     };
 
-    embed_units(&self.model, feed, &self.fit, &mut layout, units, self.rows, cancel)
+    queue_units(&self.model, feed, &self.fit, &mut layout, units, self.rows, cancel)
   }
 
   /// The model, recording no graph.

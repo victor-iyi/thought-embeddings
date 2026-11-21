@@ -10,10 +10,11 @@ use the_runs::claims::{Note, RENEW_EVERY, Renewed};
 use the_runs::control::Request;
 use the_runs::event::{Event, Origin, Purpose, Why};
 use the_runs::live::{State, Status, host_name};
+use the_runs::upload::Uploader;
 
 use super::attempt::Attempt;
 use super::selection::metric_of;
-use super::{Boundary, Budget, LAST_UPLOAD, LifecycleError, Outcome, Point, RunCx, SLICE, StatePart, Supersession};
+use super::{Boundary, Budget, LAST_UPLOAD, LifecycleError, Outcome, Point, RunCx, SLICE, Supersession};
 use crate::error::TrainError;
 
 /// How often the heartbeat is rewritten, at most, while nothing changes.
@@ -21,6 +22,9 @@ const HEARTBEAT: Duration = Duration::from_secs(1);
 
 /// The counter of the system samples a full queue dropped, the probe's and the journal's.
 const DROPPED: &str = "system/dropped";
+
+/// The answers to control requests.
+mod answer;
 
 /// How an attempt's loop ended.
 #[derive(Debug)]
@@ -101,12 +105,16 @@ impl Attempt<'_> {
           return Ok(Ended::Stopped { from, kept: true });
         }
         Some((Request::Seal, from)) => {
+          self.settle()?;
           self.control_line(Request::Seal, from, State::Running)?;
           self.seal(Why::Request)?;
           self.answered(State::Running)?;
         }
         Some((Request::Resume, _)) => self.answered(State::Running)?,
-        None if self.cadence_due() => self.seal(Why::Cadence)?,
+        None if self.cadence_due() => {
+          self.settle()?;
+          self.seal(Why::Cadence)?;
+        }
         None => {}
       }
 
@@ -216,12 +224,14 @@ impl Attempt<'_> {
   }
 
   /// Scores the program at a selection boundary: a score line per card, a selection line for the first, and a new
-  /// best's weights kept in host memory. `true` when patience is spent.
+  /// best kept until the next seal (in host memory, or on the device by the program). `true` when patience is spent.
   ///
   /// # Errors
   ///
   /// The program's errors and the journal's.
   fn evaluate(&mut self) -> Result<bool, TrainError> {
+    self.settle()?;
+
     let Some(program) = self.program.as_mut() else {
       return Err(LifecycleError::Unbuilt.into());
     };
@@ -264,75 +274,12 @@ impl Attempt<'_> {
       if best {
         self.selection.keep_metric(named);
 
-        let weights = self.program()?.snapshot(StatePart::Weights)?;
-        self.pending_best = Some((self.unit, weights));
+        let best = self.program()?.keep_best()?;
+        self.pending_best = Some((self.unit, best));
       }
     }
 
     Ok(self.selection.exhausted())
-  }
-
-  /// A pause: a state and a segment, then park until a resume (`None`) or a stop.
-  ///
-  /// # Errors
-  ///
-  /// The errors of the seal and the heartbeat.
-  fn pause(&mut self, from: Origin) -> Result<Option<Ended>, TrainError> {
-    self.control_line(Request::Pause, from, State::Paused)?;
-    self.seal(Why::Pause)?;
-    self.answered(State::Paused)?;
-
-    loop {
-      match self.control.park() {
-        Request::Resume => {
-          self.control_line(Request::Resume, self.control.from(), State::Running)?;
-          self.answered(State::Running)?;
-          self.cadence_from = (Instant::now(), self.unit);
-
-          return Ok(None);
-        }
-        Request::Stop => {
-          let from = self.control.from();
-          self.stop(from)?;
-
-          return Ok(Some(Ended::Stopped { from, kept: true }));
-        }
-        Request::Pause | Request::Seal => {}
-      }
-    }
-  }
-
-  /// A stop: a state and a segment, answered.
-  ///
-  /// # Errors
-  ///
-  /// The errors of the seal and the heartbeat.
-  fn stop(&mut self, from: Origin) -> Result<(), TrainError> {
-    self.control_line(Request::Stop, from, State::Stopped)?;
-    self.seal(Why::Stop)?;
-    self.answered(State::Stopped)
-  }
-
-  /// Writes the `control` line of an answered request.
-  ///
-  /// # Errors
-  ///
-  /// The journal's errors.
-  fn control_line(&mut self, request: Request, from: Origin, state: State) -> Result<(), TrainError> {
-    self.sink.emit(self.unit, Event::Control { request, from, state })?;
-
-    Ok(())
-  }
-
-  /// Acknowledges the last request in the heartbeat, in `state`.
-  ///
-  /// # Errors
-  ///
-  /// The heartbeat's errors.
-  fn answered(&mut self, state: State) -> Result<(), TrainError> {
-    self.ack = self.control.seen();
-
-    self.heartbeat(state, true)
   }
 
   /// Rewrites `status.json` in `state`; at most once a second unless `now`.
@@ -393,18 +340,26 @@ impl Attempt<'_> {
       .or_else(|| self.claim_lost.clone())
   }
 
-  /// Ends the attempt as `ended` says: the record, a stop, a supersession or a failure.
+  /// Ends the attempt as `ended` says: the record, a stop, a supersession or a failure. With `defer`, the uploader
+  /// comes back unclosed beside the outcome (a failure still closes it here).
   ///
   /// # Errors
   ///
   /// The error that ended the attempt, written first as an `end` line in state `failed`; and the errors of the
   /// record and of closing the journal.
-  pub(super) fn end(mut self, ended: Result<Ended, TrainError>) -> Result<Outcome, TrainError> {
+  pub(super) fn end(
+    mut self,
+    ended: Result<Ended, TrainError>,
+    defer: bool,
+  ) -> Result<(Outcome, Option<Uploader>), TrainError> {
     let outcome = match ended {
-      Ok(Ended::Finished) => self.finish().map(|finished| match finished {
-        Ok(run) => (Outcome::Finished(run), true),
-        Err(lost) => (Outcome::Superseded(lost), false),
-      }),
+      Ok(Ended::Finished) => self
+        .settle()
+        .and_then(|()| self.finish())
+        .map(|finished| match finished {
+          Ok(run) => (Outcome::Finished(run), true),
+          Err(lost) => (Outcome::Superseded(lost), false),
+        }),
       Ok(Ended::Stopped { from, kept }) => {
         let _idle = self.uploader.settle(LAST_UPLOAD);
 
@@ -441,14 +396,14 @@ impl Attempt<'_> {
           self.heartbeat(State::Stopped, true)?;
         }
 
-        self.close(finished)?;
+        let uploader = self.close(finished, defer)?;
 
-        Ok(outcome)
+        Ok((outcome, uploader))
       }
       Err(error) => {
         self.fail(&error);
 
-        if let Err(closing) = self.close(false) {
+        if let Err(closing) = self.close(false, false) {
           tracing::warn!(%closing, "closing a failed attempt failed too");
         }
 
@@ -477,12 +432,13 @@ impl Attempt<'_> {
     }
   }
 
-  /// Stops the side threads and the journal; a finished run's live folder goes with its lock.
+  /// Stops the side threads and the journal; a finished run's live folder goes with its lock. The uploader is
+  /// closed here, or with `defer` handed back still pushing.
   ///
   /// # Errors
   ///
   /// The journal's errors, and [`RunsError::Io`] if the live folder cannot be removed.
-  fn close(self, finished: bool) -> Result<(), TrainError> {
+  fn close(self, finished: bool, defer: bool) -> Result<Option<Uploader>, TrainError> {
     let Attempt {
       live,
       sink,
@@ -493,8 +449,14 @@ impl Attempt<'_> {
 
     drop(sampler);
 
-    let counts = uploader.close();
-    tracing::info!(?counts, "the uploader closed");
+    let uploader = if defer {
+      Some(uploader)
+    } else {
+      let counts = uploader.close();
+      tracing::info!(?counts, "the uploader closed");
+
+      None
+    };
 
     sink.close()?;
 
@@ -502,6 +464,6 @@ impl Attempt<'_> {
       live.remove()?;
     }
 
-    Ok(())
+    Ok(uploader)
   }
 }
