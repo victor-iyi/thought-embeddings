@@ -200,11 +200,10 @@ impl Split {
   }
 }
 
-// Python's parallax reported the same cell differently: exact matches by raw text (here by content id: NFC,
-// whitespace collapsed, and the level); canonical texts by NFKC and full case folding (here NFKC and lower-casing, so
-// `ß` stays `ß`); every subject's evaluated-task texts against every training-task text (here the held-out subject's
-// qualifying test stimuli against the training and validation subjects'); and novelty from the exact and normalised
-// counts alone (here near-duplicates also make a cell not novel).
+// Exact matches are by content id (NFC, whitespace collapsed, and the level); canonical texts by NFKC and
+// lower-casing, so `ß` stays `ß`; the comparison is the held-out subject's qualifying test stimuli against the
+// training and validation subjects'; and near-duplicates, as well as exact and normalised matches, make a cell not
+// novel.
 /// How one evaluated task's test stimuli relate to what trained and validated, for [`Protocol::TransferTask`]: the
 /// held-out subject's qualifying test stimuli against the qualifying stimuli of the training and validation subjects.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

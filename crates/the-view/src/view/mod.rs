@@ -1,6 +1,8 @@
 //! A [`View`]: one dataset's recordings, optionally narrowed to some tasks, from which every view is made.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
@@ -12,6 +14,10 @@ use crate::error::ViewError;
 use crate::masks::MaskTables;
 use crate::nan_runs::NanTable;
 use crate::splits::UnitTable;
+
+mod prepare;
+
+pub use prepare::Prepared;
 
 // Opening a view's tables maps them and checks every row its accessors rely on, so asking a `View` for the same view
 // again (a training loop that asks per step, masks asking for the NaN runs) would walk every row each time. The store
@@ -82,8 +88,8 @@ impl<K: PartialEq + Clone, V> Opened<K, V> {
 
 /// One dataset in a store, narrowed to the recordings a study uses; views are made from it.
 ///
-/// Each selected recording is opened (mapped and checked) once per `View`, when a view first needs it, and kept while
-/// the `View` lives; two `View`s of one dataset open their recordings separately. The tables of the views it made
+/// Every recording a build reads is opened (mapped and checked) once per `View`, when a view first needs it, and kept
+/// while the `View` lives; two `View`s of one dataset open their recordings separately. The tables of the views it made
 /// last are kept open the same way, so asking again for a view costs one store lookup, not a walk over its rows.
 ///
 /// # Examples
@@ -129,6 +135,11 @@ pub struct View {
   pub(crate) split_units: Arc<Opened<EventKind, UnitTable>>,
   /// Polled by every build the view starts, and handed to the frames it makes.
   cancel: Cancel,
+  /// How many recordings this `View` (and those sharing its slots) opened from the store.
+  opens: Arc<AtomicUsize>,
+  /// How many resampling builds and calls ran at once.
+  #[cfg(test)]
+  pub(crate) flights: Arc<crate::resample::Flights>,
 }
 
 impl View {
@@ -182,6 +193,9 @@ impl View {
       nan: Arc::new(Opened::new()),
       split_units: Arc::new(Opened::new()),
       cancel: Cancel::new(),
+      opens: Arc::new(AtomicUsize::new(0)),
+      #[cfg(test)]
+      flights: Arc::default(),
     }
   }
 
@@ -269,6 +283,9 @@ impl View {
       nan: Arc::clone(&self.nan),
       split_units: Arc::clone(&self.split_units),
       cancel: cancel.clone(),
+      opens: Arc::clone(&self.opens),
+      #[cfg(test)]
+      flights: Arc::clone(&self.flights),
     }
   }
 
@@ -414,6 +431,7 @@ impl View {
     // Opened under the slot's lock, so once (on a store with stale stamps an open re-hashes the recording, on all
     // cores), and apart: this thread then takes no job that could ask for the slot while that hashing runs.
     let entry = &self.dataset.index().recordings[position];
+    self.opens.fetch_add(1, Ordering::Relaxed);
 
     let opened =
       apart(|| self.dataset.recording(&self.store, entry)).map_err(|source| IrError::io(self.dataset.dir(), source))?;
@@ -424,30 +442,36 @@ impl View {
     Ok(recording)
   }
 
-  /// Every recording of the index, opened on all cores, for a build: the selected ones are kept with the `View`, the
-  /// others dropped with the returned vector.
+  /// The positions in the index of every recording a cold build reads: the epochs, masks, NaN runs and split units
+  /// builds read them all, and a frame reads the selected ones among them.
+  pub(crate) fn build_positions(&self) -> Range<usize> {
+    0..self.dataset.index().recordings.len()
+  }
+
+  /// Every recording of [`View::build_positions`], opened on all cores and kept with the `View`, for a build.
   ///
   /// # Errors
   ///
-  /// As [`Dataset::recording`].
+  /// As [`Dataset::recording`]: the error of the lowest position that failed.
   pub(crate) fn every_recording(&self) -> Result<Vec<Arc<Recording>>, ViewError> {
-    let index = self.dataset.index();
-    let selected = self.selection();
-
-    (0..index.recordings.len())
+    let opened: Vec<Result<Arc<Recording>, ViewError>> = self
+      .build_positions()
       .into_par_iter()
       .map(|position| {
         self.cancel.check()?;
 
-        if selected[position] {
-          self.recording(position)
-        } else {
-          Ok(Arc::new(
-            self.dataset.recording(&self.store, &index.recordings[position])?,
-          ))
-        }
+        self.recording(position)
       })
-      .collect()
+      .collect();
+
+    opened.into_iter().collect()
+  }
+
+  /// The number of recordings this `View` has opened from the store.
+  #[cfg(feature = "testing")]
+  #[must_use]
+  pub fn recording_opens(&self) -> usize {
+    self.opens.load(Ordering::Relaxed)
   }
 
   /// The store the view reads and writes.
@@ -474,59 +498,4 @@ impl View {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn opened_tables_are_kept_up_to_a_bound_and_the_least_recently_used_goes_first() -> Result<(), ViewError> {
-    let kept: Opened<usize, usize> = Opened::new();
-    let opens = std::cell::Cell::new(0);
-
-    let open = |key: usize| {
-      kept.get_or_open(&key, || {
-        opens.set(opens.get() + 1);
-
-        Ok(key * 10)
-      })
-    };
-
-    for key in 0..Opened::<usize, usize>::KEPT {
-      assert_eq!(*open(key)?, key * 10);
-    }
-
-    assert!(
-      Arc::ptr_eq(&open(0)?, &open(0)?),
-      "asked again: the same tables, not opened again"
-    );
-
-    assert_eq!(opens.get(), Opened::<usize, usize>::KEPT);
-
-    // One more than the bound: key 1 is now the least recently used (key 0 was just asked for) and is dropped.
-    open(1000)?;
-
-    assert_eq!(
-      kept.held.lock().unwrap_or_else(PoisonError::into_inner).len(),
-      Opened::<usize, usize>::KEPT
-    );
-
-    open(0)?;
-    assert_eq!(opens.get(), Opened::<usize, usize>::KEPT + 1, "key 0 was kept");
-
-    open(1)?;
-
-    assert_eq!(
-      opens.get(),
-      Opened::<usize, usize>::KEPT + 2,
-      "key 1 was dropped and is opened again"
-    );
-
-    let failed = kept.get_or_open(&77, || Err(ViewError::Request("no".into())));
-
-    assert!(
-      failed.is_err() && kept.find(&77).is_none(),
-      "a failed open keeps nothing"
-    );
-
-    Ok(())
-  }
-}
+mod tests;

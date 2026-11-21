@@ -111,7 +111,8 @@ pub fn nan_with_own_scans(view: &crate::View, stream: &str, own_bytes: u64) -> R
 ///
 /// # Errors
 ///
-/// [`std::io::Error`] if this crate is not inside a thought-embeddings workspace or the folder cannot be made.
+/// [`std::io::Error`] if no thought-embeddings workspace encloses the working directory or the executable, or the
+/// folder cannot be made.
 ///
 /// # Examples
 ///
@@ -121,12 +122,5 @@ pub fn nan_with_own_scans(view: &crate::View, stream: &str, own_bytes: u64) -> R
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn tempdir() -> std::io::Result<tempfile::TempDir> {
-  // Found from this crate's folder, fixed at compile time, so a test run from any directory uses the same `res/tmp`.
-  let workspace = the_store::find_workspace(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-    .ok_or_else(|| std::io::Error::other("the-view is not inside a thought-embeddings workspace"))?;
-
-  let tmp = workspace.join(the_store::RES_DIR).join("tmp");
-  std::fs::create_dir_all(&tmp)?;
-
-  tempfile::tempdir_in(&tmp)
+  tempfile::tempdir_in(the_store::scratch_root().map_err(std::io::Error::other)?)
 }

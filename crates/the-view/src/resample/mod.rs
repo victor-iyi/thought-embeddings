@@ -256,13 +256,28 @@ fn write(
 }
 
 impl View {
+  // A build ends in a publish (a durable commit of several flushes) that needs no core, so a caller resampling
+  // several recordings starts the next one as soon as this one's samples are computed.
   /// The selected recording at `position` in the index, its stream `stream` resampled from its own rate by `ratio`:
   /// built on all cores the first time, mapped after.
+  ///
+  /// `computed` is called once the samples are computed and only the publish is left, from the thread that built
+  /// them, and again when this returns `Ok`: a caller that waits for the first call keeps it and ignores the second.
+  /// It is not called when the build fails.
   ///
   /// # Errors
   ///
   /// As the store and the IR fail.
-  pub(crate) fn resampled(&self, position: usize, stream: usize, ratio: Ratio) -> Result<Arc<Resampled>, ViewError> {
+  pub(crate) fn resampled(
+    &self,
+    position: usize,
+    stream: usize,
+    ratio: Ratio,
+    computed: &(dyn Fn() + Sync),
+  ) -> Result<Arc<Resampled>, ViewError> {
+    #[cfg(test)]
+    let _flight = self.flights.enter_flight();
+
     self.cancel().check()?;
 
     let entry = &self.dataset().index().recordings[position];
@@ -275,17 +290,76 @@ impl View {
       .params(&(&meta.name, ratio.up, ratio.down))?;
 
     let (artifact, _) = produce(self.store(), &recipe, |dir| {
-      write(&recording, stream, ratio, self.cancel(), dir)
+      let written = {
+        #[cfg(test)]
+        let _computing = self.flights.enter_compute();
+
+        write(&recording, stream, ratio, self.cancel(), dir)
+      };
+
+      if written.is_ok() {
+        computed();
+      }
+
+      written
     })?;
 
     let spans = recording.spans(stream)?.len();
 
-    Ok(Arc::new(Resampled::open(
-      &artifact.dir,
-      artifact.key(),
-      ratio,
-      channels,
-      spans,
-    )?))
+    let opened = Arc::new(Resampled::open(&artifact.dir, artifact.key(), ratio, channels, spans)?);
+
+    computed();
+
+    Ok(opened)
+  }
+}
+
+/// How many resampling builds ran at once, and how many were in flight (asked for and not yet returned), and the
+/// most of each seen: what the tests of a frame's pipeline read.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct Flights {
+  /// Builds computing samples now.
+  computing: std::sync::atomic::AtomicUsize,
+  /// Calls of [`View::resampled`] under way now.
+  in_flight: std::sync::atomic::AtomicUsize,
+  /// The most builds seen computing at once.
+  pub(crate) most_computing: std::sync::atomic::AtomicUsize,
+  /// The most calls seen in flight at once.
+  pub(crate) most_in_flight: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl Flights {
+  /// Counts one more build computing until the guard drops.
+  fn enter_compute(&self) -> Leave<'_> {
+    Leave::enter(&self.computing, &self.most_computing)
+  }
+
+  /// Counts one more call in flight until the guard drops.
+  fn enter_flight(&self) -> Leave<'_> {
+    Leave::enter(&self.in_flight, &self.most_in_flight)
+  }
+}
+
+/// Takes one off a [`Flights`] counter when dropped.
+#[cfg(test)]
+struct Leave<'a>(&'a std::sync::atomic::AtomicUsize);
+
+#[cfg(test)]
+impl<'a> Leave<'a> {
+  /// One more on `now`, with `most` raised to it.
+  fn enter(now: &'a std::sync::atomic::AtomicUsize, most: &std::sync::atomic::AtomicUsize) -> Self {
+    let held = now.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    most.fetch_max(held, std::sync::atomic::Ordering::SeqCst);
+
+    Self(now)
+  }
+}
+
+#[cfg(test)]
+impl Drop for Leave<'_> {
+  fn drop(&mut self) {
+    self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
   }
 }

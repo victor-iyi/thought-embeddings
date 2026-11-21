@@ -1,4 +1,5 @@
-//! Opens a view's frame: checks and plans every selected recording, then opens its source.
+//! Opens a view's frame: checks and plans every selected recording, then opens its source, resampling those that
+//! need it.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -9,12 +10,14 @@ use crate::resample::Ratio;
 use crate::signal::{Kept, Signal, kept};
 use crate::view::View;
 
+use super::pipeline::{Job, Resampler, resample};
 use super::{Frame, Source, UNSET};
 
 impl View {
   /// The frame that reads `epochs` as `signal` says, over the view's selected recordings.
   ///
   /// Resampling, when asked for, builds one artifact per recording the first time (on all cores) and maps it after.
+  /// One recording computes at a time; its publish overlaps the next recording's build.
   ///
   /// # Errors
   ///
@@ -26,6 +29,15 @@ impl View {
   ///
   /// See [`Frame`].
   pub fn frame(&self, epochs: &Epochs, signal: &Signal) -> Result<Frame, ViewError> {
+    self.frame_by(epochs, signal, resample)
+  }
+
+  /// [`View::frame`], with the recordings that need it resampled by `resample`.
+  ///
+  /// # Errors
+  ///
+  /// As [`View::frame`].
+  pub(super) fn frame_by(&self, epochs: &Epochs, signal: &Signal, resample: Resampler) -> Result<Frame, ViewError> {
     if epochs.dataset() != self.key() {
       return Err(ViewError::Request(format!(
         "the epochs were made over dataset index {}, not {}",
@@ -55,12 +67,31 @@ impl View {
 
     let (channels, rate_hz, plans) = plan(epochs, signal, &subjects)?;
 
-    // One recording at a time: a resampling build is parallel inside and holds one bounded batch, so building them
-    // side by side would multiply the memory by the cores. Opening a source that is not resampled costs nothing.
-    let sources = plans
+    // Opening a source that is not resampled costs nothing; the others are resampled one computing at a time, each
+    // publish overlapping the next build.
+    let jobs: Vec<Job> = plans
+      .iter()
+      .filter_map(|plan| {
+        plan.ratio.map(|ratio| Job {
+          position: plan.source.position,
+          stream: plan.source.stream,
+          ratio,
+        })
+      })
+      .collect();
+
+    let mut resampled = resample(self, &jobs)?.into_iter();
+
+    let sources: Vec<Source> = plans
       .into_iter()
-      .map(|plan| plan.open(self))
-      .collect::<Result<Vec<Source>, ViewError>>()?;
+      .map(|mut plan| {
+        if plan.ratio.is_some() {
+          plan.source.resampled = resampled.next();
+        }
+
+        plan.source
+      })
+      .collect();
 
     Ok(
       Frame::derive(
@@ -83,17 +114,6 @@ struct Plan {
   source: Source,
   /// The ratio from its rate to the frame's, when it differs.
   ratio: Option<Ratio>,
-}
-
-impl Plan {
-  /// The source, its stream resampled when planned.
-  fn open(mut self, view: &View) -> Result<Source, ViewError> {
-    if let Some(ratio) = self.ratio {
-      self.source.resampled = Some(view.resampled(self.source.position, self.source.stream, ratio)?);
-    }
-
-    Ok(self.source)
-  }
 }
 
 /// The kept channels, the frame's rate and each selected recording's plan, checked against `signal`.

@@ -17,6 +17,9 @@
 //! - [`View::frame`]: a [`Frame`], the epochs read one way ([`Signal`]: kept channels, [`Reference`], rate), and with
 //!   [`Frame::fold`] inside one fold of a split. Resampling, when asked for, is an artifact per recording.
 //!
+//! - [`View::prepare`]: all of the above for one fold in one call, the legs that need nothing of each other built side
+//!   by side, with [`Frame::folds`] for one frame in many folds of a split, each with its fit.
+//!
 //! Each is computed once per (spec, input artifact) on all cores, published to the store, and mapped on every later
 //! call. The type each call returns ([`Epochs`], [`Nan`], [`Masks`], [`Splits`]) lists the files of its artifact.
 //!
@@ -40,8 +43,8 @@
 //! - [`Frame::positions`]: where the kept channels sit ([`Positions`]), and [`Frame::good_channels`] per recording;
 //! - [`Frame::reads`]: every store artifact a batch's bytes come from ([`Read`]).
 //!
-//! **Status:** built in phase 2. Its gate passed: the views ran on both real ZuCo corpora, and the scores built on
-//! them match the Python reference.
+//! **Status:** built in phase 2. Its tests run every view on a synthetic reading dataset (words, fixations, gaze) and
+//! on a synthetic cued-trials dataset (class labels, no gaze, 1 kHz).
 //!
 //! # Examples
 //!
@@ -78,6 +81,7 @@ mod lineage;
 mod masks;
 mod nan_runs;
 mod pack;
+mod prefetch;
 mod produce;
 mod resample;
 mod signal;
@@ -89,12 +93,13 @@ mod transform;
 mod view;
 
 pub use band::{BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, Band, BandPower, BandReport, Bands, Measure};
+pub use batch::ahead::{Ahead, Next, Place, RING, Reservation, Ring};
 pub use epochs::{
   Containment, EPOCHS, EPOCHS_VERSION, Epoch, EpochReport, Epochs, OUTSIDE, Policy, RECORDINGS, REPORT,
   RecordingEpochs, SEGMENTS, Window, epoch, recording, segment,
 };
 pub use error::ViewError;
-pub use frame::{FRAME_VERSION, Frame, Positions, Read, UNSET, UnitMembers};
+pub use frame::{FRAME_VERSION, FoldFrame, Frame, Positions, Read, UNSET, UnitMembers};
 pub use masks::{
   MASKS_VERSION, MaskReport, Masks, NAN, NAN_RUNS, NO_UNIT, OWNERS, UNIT_EPOCH_OFFSETS, UNIT_EPOCHS, UNITS, nan, run,
   unit,
@@ -113,9 +118,9 @@ pub use transform::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
   Per, Transform,
 };
-pub use view::View;
+pub use view::{Prepared, View};
 
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
+/// This crate's status: its name, the phase that builds it, whether it is built, and its purpose.
 pub const STATUS: CrateStatus = CrateStatus {
   name: "the-view",
   phase: 2,

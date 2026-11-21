@@ -1,0 +1,664 @@
+//! Tests of fitted transforms: a group without rows, and per-subject fits built from stored partials.
+
+use std::collections::BTreeSet;
+use std::error::Error;
+
+use rayon::prelude::*;
+use the_ir::{EventKind, IrError};
+use the_store::{Cancel, Key, NpyWriter, Outcome, Recipe, Store, producer};
+
+use super::build::digest;
+use super::moments::{prepared, sum_groups};
+use super::partial::{Moments, PARTIAL_COUNT, PARTIAL_MEAN, PARTIAL_REPORT, PARTIAL_SECOND, read_log, read_partial};
+use super::*;
+use crate::testing::{self, CohortSize};
+use crate::{Epoch, Frame, Masks, Protocol, Signal, Split, Splits, View, ViewError};
+
+/// Any error, sendable between threads.
+type Failure = Box<dyn Error + Send + Sync>;
+
+/// What a test returns: any error fails it.
+type TestResult = Result<(), Failure>;
+
+/// An artifact's files, sorted by name, with their bytes.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// A fixture's builder.
+type Build = fn(&Store, &str) -> Result<Key, IrError>;
+
+/// A fixture, the events its epochs are anchored on, and the unit its splits place.
+#[derive(Clone, Copy)]
+struct Shape {
+  /// The dataset id it is written under.
+  name: &'static str,
+  /// Writes it.
+  build: Build,
+  /// The epochs' anchor.
+  anchor: EventKind,
+  /// The split's unit.
+  unit: EventKind,
+}
+
+/// The reading cohort of twelve subjects: twelve leave-one-subject-out folds.
+fn twelve(store: &Store, id: &str) -> Result<Key, IrError> {
+  testing::cohort(
+    store,
+    id,
+    CohortSize {
+      subjects: 12,
+      ..CohortSize::SMALL
+    },
+  )
+}
+
+/// Trials of five subjects (KaraOne-shaped).
+const TRIALS: Shape = Shape {
+  name: "trials",
+  build: testing::trial_cohort,
+  anchor: EventKind::Trial,
+  unit: EventKind::Trial,
+};
+
+/// Fixations of four readers (ZuCo-shaped).
+const READING: Shape = Shape {
+  name: "reading",
+  build: testing::reading_cohort,
+  anchor: EventKind::Fixation,
+  unit: EventKind::Sentence,
+};
+
+/// Fixations of twelve readers (ZuCo-shaped).
+const TWELVE: Shape = Shape {
+  name: "twelve",
+  build: twelve,
+  anchor: EventKind::Fixation,
+  unit: EventKind::Sentence,
+};
+
+/// A frame of a fixture and a split of it, in a store of their own.
+struct Sweep {
+  /// The scratch folder, removed when dropped.
+  _root: Option<tempfile::TempDir>,
+  /// The store.
+  store: Store,
+  /// The frame outside any fold.
+  frame: Frame,
+  /// The masks the folds are cut with.
+  masks: Masks,
+  /// The split.
+  splits: Splits,
+}
+
+impl Sweep {
+  /// `shape` written into a fresh store, split by `protocol`.
+  fn new(shape: Shape, protocol: Protocol) -> Result<Self, Failure> {
+    let root = testing::tempdir()?;
+    let store = Store::open(root.path())?;
+    (shape.build)(&store, shape.name)?;
+
+    Ok(Self {
+      _root: Some(root),
+      ..Self::open(&store, shape, protocol)?
+    })
+  }
+
+  /// Fresh frames of `shape`, already in `store`, split by `protocol`.
+  fn open(store: &Store, shape: Shape, protocol: Protocol) -> Result<Self, Failure> {
+    let view = View::open(store, shape.name)?;
+    let epochs = view.epochs(&Epoch::new(shape.anchor, "eeg"))?;
+    let masks = view.masks(&epochs, shape.unit)?;
+    let splits = view.splits(&Split::new(protocol, shape.unit))?;
+    let frame = view.frame(&epochs, &Signal::default())?;
+
+    Ok(Self {
+      _root: None,
+      store: store.clone(),
+      frame,
+      masks,
+      splits,
+    })
+  }
+
+  /// How many folds the split has.
+  fn folds(&self) -> usize {
+    self.splits.folds().len()
+  }
+
+  /// The frame inside fold `fold`.
+  fn fold(&self, fold: usize) -> Result<Frame, ViewError> {
+    self.frame.clone().fold(&self.masks, &self.splits, fold)
+  }
+
+  /// Epochs prepared so far by fits in this store.
+  fn prepared(&self) -> u64 {
+    prepared::count(self.store.root())
+  }
+
+  /// Every partial in the store: its key, kind, subject and row digest.
+  fn partials(&self) -> Result<Vec<(Key, String, u64, String)>, Failure> {
+    artifacts(&self.store, "view.fit_partial")?
+      .into_iter()
+      .map(|(key, params)| {
+        let kind = params[0].as_str().ok_or("a moment kind")?.to_owned();
+        let subject = params[1].as_u64().ok_or("a subject")?;
+        let digest = params[2].as_str().ok_or("a digest")?.to_owned();
+
+        Ok((key, kind, subject, digest))
+      })
+      .collect()
+  }
+}
+
+/// Each published artifact of `kind` in `store`: its key and its recipe's parameters.
+fn artifacts(store: &Store, kind: &str) -> Result<Vec<(Key, serde_json::Value)>, Failure> {
+  Ok(
+    store
+      .list()?
+      .into_iter()
+      .filter(|manifest| manifest.recipe.kind == kind)
+      .map(|manifest| (manifest.key, manifest.recipe.params))
+      .collect(),
+  )
+}
+
+/// A per-subject fit of `transform` on the training and validation epochs.
+fn train_split(transform: Transform) -> Fit {
+  Fit::new(transform, &[Role::Train, Role::Validation], Per::Subject)
+}
+
+/// The per-subject fits every fold is checked with.
+fn per_subject_fits() -> [Fit; 4] {
+  [
+    Fit::zscore().per_of(Per::Subject),
+    train_split(Transform::Euclidean { shrinkage: 0.0 }),
+    train_split(Transform::Euclidean { shrinkage: 0.1 }),
+    Fit::euclidean(0.0),
+  ]
+}
+
+/// Every file of an artifact folder, sorted by name, with its bytes.
+fn files_in(dir: &std::path::Path) -> Result<Files, Failure> {
+  let mut files = std::fs::read_dir(dir)?
+    .map(|entry| {
+      let entry = entry?;
+
+      Ok((
+        entry.file_name().to_string_lossy().into_owned(),
+        std::fs::read(entry.path())?,
+      ))
+    })
+    .collect::<Result<Vec<_>, Failure>>()?;
+
+  files.retain(|(name, _)| name != "manifest.json");
+  files.sort();
+
+  Ok(files)
+}
+
+/// The files a fit's artifact publishes.
+fn published(store: &Store, fitted: &Fitted) -> Result<Files, Failure> {
+  let artifact = store.get(&fitted.key())?.ok_or("the fit is published")?;
+
+  files_in(&artifact.dir)
+}
+
+/// What `fit` writes in `frame` when every group is summed from the samples in one pass, and the key its recipe has.
+fn from_samples(frame: &Frame, fit: &Fit) -> Result<(Key, Files), Failure> {
+  let (rows, basis) = frame.fitted_rows(fit);
+  let groups = frame.groups(&rows, fit.per());
+  let digests: Vec<(u32, String)> = groups.iter().map(|(subject, rows)| (*subject, digest(rows))).collect();
+
+  let key = Recipe::new("view.fit", producer!("the-view/fit", FIT_VERSION))
+    .input(frame.base_id())
+    .input(frame.epochs().key())
+    .params(&(fit, basis, digests))?
+    .key();
+
+  let scratch = testing::tempdir()?;
+  let totals = sum_groups(frame, fit.transform(), &groups)?;
+  frame.write_parameters(fit, basis, &groups, &totals, scratch.path())?;
+
+  Ok((key, files_in(scratch.path())?))
+}
+
+/// The subjects of `frame`'s test epochs: the fold's held-out subject.
+fn held_out(frame: &Frame) -> BTreeSet<u32> {
+  frame
+    .role(Role::Test)
+    .iter()
+    .filter_map(|&row| frame.subject(row))
+    .collect()
+}
+
+/// The distinct epochs, with a subject, that `fit` sees over every fold of `sweep`, and the sum over folds of each
+/// fold's count.
+fn seen(sweep: &Sweep, fit: &Fit) -> Result<(u64, u64), Failure> {
+  let (mut union, mut total) = (BTreeSet::new(), 0_u64);
+
+  for fold in 0..sweep.folds() {
+    let frame = sweep.fold(fold)?;
+    let (rows, _) = frame.fitted_rows(fit);
+    let rows: Vec<u32> = rows.into_iter().filter(|&row| frame.subject(row).is_some()).collect();
+
+    total += rows.len() as u64;
+    union.extend(rows);
+  }
+
+  Ok((union.len() as u64, total))
+}
+
+/// Runs `work` inside a pool of one thread and inside the default pool, and returns both results.
+fn in_both_pools<R: Send>(work: impl Fn() -> R + Sync) -> Result<[R; 2], rayon::ThreadPoolBuildError> {
+  let one = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+
+  Ok([one.install(&work), work()])
+}
+
+#[test]
+fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
+  let group = |subject: &str, rows| GroupReport {
+    subject: Some(subject.into()),
+    epochs: 1,
+    rows,
+    skipped: 0,
+  };
+
+  let fitted = Fitted {
+    key: Key::from_bytes([0; 32]),
+    outcome: Outcome::Created,
+    frame: Key::from_bytes([0; 32]),
+    report: FitReport {
+      fit: Fit::zscore().per_of(Per::Subject),
+      basis: Basis::TrainSplit,
+      frame: String::new(),
+      channels: vec!["a".into()],
+      rate_hz: 1.0,
+      groups: vec![group("S1", 10), group("S2", 0)],
+    },
+    groups: vec![0, 1],
+    channels: 1,
+    shift: vec![0.0; 2],
+    matrix: vec![1.0, 0.0],
+  };
+
+  assert_eq!(fitted.group_of(0), Some(0));
+  assert_eq!(fitted.group_of(1), None, "every row of S2 was a gap");
+  assert_eq!(fitted.group_of(2), None, "not fitted");
+}
+
+#[test]
+fn per_subject_fits_are_bit_equal_to_fits_summed_from_samples() -> TestResult {
+  for shape in [TRIALS, READING, TWELVE] {
+    let sweep = Sweep::new(shape, Protocol::Loso)?;
+
+    for fold in 0..sweep.folds() {
+      let frame = sweep.fold(fold)?;
+
+      for fit in per_subject_fits() {
+        let fitted = frame.fit(&fit)?;
+        let (key, expected) = from_samples(&frame, &fit)?;
+
+        assert_eq!(fitted.key(), key, "{} fold {fold} {fit:?}: the key", shape.name);
+        assert_eq!(
+          published(&sweep.store, &fitted)?,
+          expected,
+          "{} fold {fold} {fit:?}: the bytes",
+          shape.name
+        );
+      }
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_loso_sweep_sums_each_subjects_epochs_once() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let fit = Fit::zscore().per_of(Per::Subject);
+
+  assert_eq!(sweep.folds(), 12);
+
+  for fold in 0..sweep.folds() {
+    assert_eq!(sweep.fold(fold)?.fit(&fit)?.outcome(), Outcome::Created);
+  }
+
+  // Each training epoch summed once, where one pass per fold would sum it once for every fold that trains on it.
+  let (distinct, per_fold) = seen(&sweep, &fit)?;
+
+  assert_eq!(sweep.prepared(), distinct);
+  assert_eq!(
+    (distinct, per_fold),
+    (576, 5184),
+    "576 epochs, each training in 9 of the 12 folds on average"
+  );
+  assert!(per_fold > distinct);
+
+  // Fresh frames over the same store: every fit is found and nothing is summed.
+  let again = Sweep::open(&sweep.store, TWELVE, Protocol::Loso)?;
+
+  for fold in 0..again.folds() {
+    assert_eq!(again.fold(fold)?.fit(&fit)?.outcome(), Outcome::Hit);
+  }
+
+  assert_eq!(sweep.prepared(), distinct);
+
+  // Another fit over the same subjects' epochs: new fits, every subject's partial already stored.
+  let wider = Fit::new(Transform::ZScore, &[Role::Train, Role::Validation], Per::Subject);
+  let partials = again.partials()?.len();
+
+  for fold in 0..again.folds() {
+    let fitted = again.fold(fold)?.fit(&wider)?;
+
+    assert_eq!(fitted.outcome(), Outcome::Created);
+  }
+
+  assert_eq!(sweep.prepared(), distinct);
+  assert_eq!(again.partials()?.len(), partials);
+
+  Ok(())
+}
+
+#[test]
+fn folds_built_side_by_side_sum_each_partial_once() -> TestResult {
+  let fit = Fit::zscore().per_of(Per::Subject);
+  let every: Vec<usize> = (0..12).collect();
+
+  let counts = in_both_pools(|| -> Result<[u64; 2], Failure> {
+    let side_by_side = Sweep::new(TWELVE, Protocol::Loso)?;
+
+    let fitted = (0..side_by_side.folds())
+      .into_par_iter()
+      .map(|fold| -> Result<Fitted, ViewError> { side_by_side.fold(fold)?.fit(&fit) })
+      .collect::<Result<Vec<_>, _>>()?;
+
+    assert_eq!(fitted.len(), 12);
+
+    let in_order = Sweep::new(TWELVE, Protocol::Loso)?;
+    let folded = in_order
+      .frame
+      .folds(&in_order.masks, &in_order.splits, &every, Some(&fit))?;
+
+    assert_eq!(folded.len(), 12);
+
+    Ok([side_by_side.prepared(), in_order.prepared()])
+  })?;
+
+  for count in counts {
+    assert_eq!(count?, [576, 576], "every epoch summed once, at one thread and at many");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_train_split_fit_never_reads_the_held_out_subjects_partial() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+
+  for fold in 0..sweep.folds() {
+    let frame = sweep.fold(fold)?;
+    let held = held_out(&frame);
+
+    assert_eq!(held.len(), 1);
+
+    for fit in [
+      Fit::zscore().per_of(Per::Subject),
+      train_split(Transform::Euclidean { shrinkage: 0.0 }),
+    ] {
+      let before = read_log::read(sweep.store.root()).len();
+      let fitted = frame.fit(&fit)?;
+      assert_eq!(fitted.basis(), Basis::TrainSplit);
+
+      let read: Vec<u32> = read_log::read(sweep.store.root())[before..]
+        .iter()
+        .map(|&(id, subject)| {
+          assert_eq!(id, frame.id());
+          subject
+        })
+        .collect();
+
+      assert!(
+        read.iter().all(|subject| !held.contains(subject)),
+        "fold {fold}: {read:?}"
+      );
+      assert_eq!(read, fitted.groups(), "fold {fold}: the fit's groups, in subject order");
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn an_enrollment_fit_reads_the_held_out_subjects_own_partial_as_it_reads_its_epochs_today() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let frame = sweep.fold(0)?;
+  let held = held_out(&frame);
+  let fit = Fit::euclidean(0.0);
+
+  let before = read_log::read(sweep.store.root()).len();
+  let fitted = frame.fit(&fit)?;
+  let read: Vec<u32> = read_log::read(sweep.store.root())[before..]
+    .iter()
+    .map(|&(_, subject)| subject)
+    .collect();
+
+  assert_eq!(fitted.basis(), Basis::Enrollment);
+  assert!(held.iter().all(|subject| fitted.groups().contains(subject)));
+  assert!(held.iter().all(|subject| read.contains(subject)));
+  assert_eq!(read, fitted.groups());
+
+  let (key, expected) = from_samples(&frame, &fit)?;
+
+  assert_eq!(fitted.key(), key);
+  assert_eq!(published(&sweep.store, &fitted)?, expected);
+
+  Ok(())
+}
+
+#[test]
+fn two_shrinkages_share_their_partials_and_a_pooled_fit_makes_none() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let frame = sweep.fold(0)?;
+
+  frame.fit(&train_split(Transform::Euclidean { shrinkage: 0.0 }))?;
+  let partials = sweep.partials()?;
+
+  assert_eq!(partials.len(), 11, "one per training subject");
+  assert!(partials.iter().all(|(_, kind, _, _)| kind == "covariance"));
+
+  let shrunk = frame.fit(&train_split(Transform::Euclidean { shrinkage: 0.1 }))?;
+
+  assert_eq!(shrunk.outcome(), Outcome::Created);
+  assert_eq!(sweep.partials()?, partials);
+
+  let pooled = frame.fit(&Fit::zscore())?;
+
+  assert_eq!(sweep.partials()?, partials);
+
+  let (key, expected) = from_samples(&frame, &Fit::zscore())?;
+
+  assert_eq!(pooled.key(), key);
+  assert_eq!(published(&sweep.store, &pooled)?, expected);
+
+  Ok(())
+}
+
+#[test]
+fn a_partial_is_keyed_on_its_subjects_rows_not_on_the_fold() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let fit = Fit::zscore().per_of(Per::Subject);
+  let (first, second) = (sweep.fold(0)?, sweep.fold(1)?);
+
+  // A subject that trains in both folds.
+  let subject = (0..12_u32)
+    .find(|&subject| {
+      [&first, &second].iter().all(|frame| {
+        frame
+          .role(Role::Train)
+          .iter()
+          .any(|&row| frame.subject(row) == Some(subject))
+      })
+    })
+    .ok_or("a subject training in both folds")?;
+
+  let rows_of = |frame: &Frame| -> Vec<u32> {
+    frame
+      .role(Role::Train)
+      .iter()
+      .copied()
+      .filter(|&row| frame.subject(row) == Some(subject))
+      .collect()
+  };
+
+  first.fit(&fit)?;
+  second.fit(&fit)?;
+
+  let of_subject = |sweep: &Sweep| -> Result<usize, Failure> {
+    Ok(
+      sweep
+        .partials()?
+        .iter()
+        .filter(|(_, _, found, _)| *found == u64::from(subject))
+        .count(),
+    )
+  };
+
+  assert_eq!(rows_of(&first), rows_of(&second));
+  assert_eq!(of_subject(&sweep)?, 1, "one partial for the two folds");
+
+  // A fold that holds out some stimuli trains on fewer of the subject's epochs: another partial.
+  let dropped = Sweep::open(&sweep.store, TWELVE, Protocol::LosoStimulus { percent: 50 })?;
+  let other = (0..dropped.folds())
+    .map(|fold| dropped.fold(fold))
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .find(|frame| !rows_of(frame).is_empty())
+    .ok_or("a fold training on the subject")?;
+
+  assert_ne!(rows_of(&other), rows_of(&first), "the row sets differ");
+
+  other.fit(&fit)?;
+
+  assert_eq!(of_subject(&sweep)?, 2);
+
+  Ok(())
+}
+
+#[test]
+fn a_cancelled_per_subject_fit_publishes_no_fit_and_the_rerun_keeps_finished_partials() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let fit = Fit::zscore().per_of(Per::Subject);
+  let cancel = Cancel::new();
+  let frame = sweep.fold(0)?.with_cancel(cancel.clone());
+
+  read_log::fire_after_next(sweep.store.root(), cancel);
+
+  assert!(matches!(frame.fit(&fit), Err(ViewError::Cancelled)));
+  assert!(artifacts(&sweep.store, "view.fit")?.is_empty(), "no fit published");
+  assert_eq!(sweep.partials()?.len(), 1, "the first subject's partial stays");
+
+  let first = sweep.prepared();
+  let rerun = frame.with_cancel(Cancel::new());
+  let (rows, _) = rerun.fitted_rows(&fit);
+  let groups = rerun.groups(&rows, Per::Subject);
+
+  assert_eq!(first, groups[0].1.len() as u64);
+
+  let fitted = rerun.fit(&fit)?;
+
+  assert_eq!(fitted.outcome(), Outcome::Created);
+  assert_eq!(
+    sweep.prepared(),
+    rows.len() as u64,
+    "the rerun sums only the subjects not finished"
+  );
+  assert_eq!(sweep.partials()?.len(), groups.len());
+
+  Ok(())
+}
+
+#[test]
+fn fits_and_partials_are_the_same_bytes_on_one_thread_as_on_many() -> TestResult {
+  let fits = [
+    Fit::zscore().per_of(Per::Subject),
+    train_split(Transform::Euclidean { shrinkage: 0.0 }),
+    train_split(Transform::Euclidean { shrinkage: 0.1 }),
+    Fit::euclidean(0.0),
+    Fit::zscore(),
+  ];
+
+  let [one, many] = in_both_pools(|| -> Result<Vec<(Key, Key)>, Failure> {
+    let mut outputs = Vec::new();
+
+    for shape in [TRIALS, READING, TWELVE] {
+      let sweep = Sweep::new(shape, Protocol::Loso)?;
+
+      for fold in 0..sweep.folds() {
+        let frame = sweep.fold(fold)?;
+
+        for fit in &fits {
+          frame.fit(fit)?;
+        }
+      }
+
+      for kind in ["view.fit", "view.fit_partial"] {
+        for (key, _) in artifacts(&sweep.store, kind)? {
+          let manifest = sweep.store.manifest(&key)?.ok_or("published")?;
+
+          outputs.push((key, manifest.output));
+        }
+      }
+    }
+
+    outputs.sort();
+
+    Ok(outputs)
+  })?;
+
+  let (one, many) = (one?, many?);
+
+  assert_ne!(one.len(), 0);
+  assert_eq!(one, many);
+
+  Ok(())
+}
+
+#[test]
+fn a_corrupt_partial_is_refused() -> TestResult {
+  let scratch = testing::tempdir()?;
+  let dir = scratch.path();
+
+  let report = serde_json::json!({
+    "subject": "S1",
+    "moments": "channel",
+    "channels": 2,
+    "epochs": 1,
+    "rows": 3,
+    "skipped": 0,
+  });
+
+  std::fs::write(dir.join(PARTIAL_REPORT), serde_json::to_vec(&report)?)?;
+  NpyWriter::write_vec(dir, PARTIAL_COUNT, &[3_u64, 3])?;
+  NpyWriter::write_vec(dir, PARTIAL_MEAN, &[1.0_f64, 2.0])?;
+  NpyWriter::write_vec(dir, PARTIAL_SECOND, &[0.5_f64, 0.25])?;
+
+  let whole = read_partial(dir, Moments::Channel, 2)?;
+
+  assert_eq!(
+    (whole.epochs, whole.rows, whole.count, whole.mean),
+    (1, 3, vec![3, 3], vec![1.0, 2.0])
+  );
+
+  // Another kind or another channel count is refused, as is a file short of values.
+  assert!(matches!(
+    read_partial(dir, Moments::Covariance, 2),
+    Err(ViewError::Ir(_))
+  ));
+  assert!(matches!(read_partial(dir, Moments::Channel, 3), Err(ViewError::Ir(_))));
+
+  NpyWriter::write_vec(dir, PARTIAL_MEAN, &[1.0_f64])?;
+
+  assert!(matches!(read_partial(dir, Moments::Channel, 2), Err(ViewError::Ir(_))));
+
+  Ok(())
+}

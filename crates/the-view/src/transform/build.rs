@@ -6,7 +6,8 @@ use std::path::Path;
 use rayon::prelude::*;
 use the_store::{FileEntry, NpyWriter, Recipe, producer};
 
-use super::moments::{Partial, Scratch, add_epoch, parameters};
+use super::moments::{Partial, parameters, sum_groups};
+use super::partial::Moments;
 use super::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
   Per, Transform,
@@ -18,29 +19,15 @@ use crate::produce::produce;
 use crate::splits::Role;
 use crate::table::code;
 
-// Chunks and batches are counted in epochs, not threads, so the order sums are folded in, and with it every bit of
-// the result, is the same on any machine.
-/// Epochs summed into one partial before partials are folded.
-const CHUNK_EPOCHS: usize = 32;
-
-/// Chunks computed side by side before they are folded in order.
-const BATCH_CHUNKS: usize = 64;
-
-/// One chunk of one group's epochs.
-#[derive(Debug, Clone, Copy)]
-struct Chunk<'a> {
-  /// The group.
-  group: usize,
-  /// Its epochs, as rows of the epochs table.
-  rows: &'a [u32],
-}
-
 impl Frame {
   /// `fit` fitted in this frame: on the epochs of its roles in the frame's fold (every epoch, outside a fold), pooled
   /// or per subject.
   ///
   /// It is one store artifact per (frame, spec), computed on all cores the first time and read after. Rows with a
   /// non-finite value in a good channel are skipped and counted; bad channels are left out of every statistic.
+  ///
+  /// A per-subject fit takes each subject's sums from a stored partial, keyed on that subject's epochs, so a
+  /// subject's epochs are summed once however many folds train on it.
   ///
   /// # Errors
   ///
@@ -101,15 +88,36 @@ impl Frame {
     let recipe = Recipe::new("view.fit", producer!("the-view/fit", FIT_VERSION))
       .input(self.base_id())
       .input(self.epochs().key())
-      .params(&(fit, basis, digests))?;
+      .params(&(fit, basis, &digests))?;
 
-    let (artifact, outcome) = produce(self.store(), &recipe, |dir| self.write_fit(fit, basis, &groups, dir))?;
+    let (artifact, outcome) = produce(self.store(), &recipe, |dir| {
+      let totals = match fit.per() {
+        Per::Pool => sum_groups(self, fit.transform(), &groups)?,
+        // One subject at a time: this runs under the fit's lock, apart, where producers side by side could each
+        // hold a key's lock on a thread the other's jobs reach. Each partial still sums its chunks on every core.
+        Per::Subject => {
+          let moments = Moments::of(fit.transform());
+
+          groups
+            .iter()
+            .zip(&digests)
+            .map(|((subject, rows), (_, digest))| {
+              self.cancel().check()?;
+
+              self.partial(moments, *subject, rows, digest)
+            })
+            .collect::<Result<Vec<_>, ViewError>>()?
+        }
+      };
+
+      self.write_parameters(fit, basis, &groups, &totals, dir)
+    })?;
 
     Fitted::open(&artifact.dir, artifact.key(), outcome, self.id())
   }
 
   /// The epochs `fit` sees, rising, and the basis that makes: every epoch outside a fold; its roles' epochs inside.
-  fn fitted_rows(&self, fit: &Fit) -> (Vec<u32>, Basis) {
+  pub(super) fn fitted_rows(&self, fit: &Fit) -> (Vec<u32>, Basis) {
     if self.folded().is_none() {
       return (self.all().to_vec(), Basis::Unsplit);
     }
@@ -131,7 +139,7 @@ impl Frame {
   }
 
   /// The fit's groups: the pooled one, or one per subject in subject order; each with its rows, rising.
-  fn groups(&self, rows: &[u32], per: Per) -> Vec<(u32, Vec<u32>)> {
+  pub(super) fn groups(&self, rows: &[u32], per: Per) -> Vec<(u32, Vec<u32>)> {
     match per {
       Per::Pool => vec![(UNSET, rows.to_vec())],
       Per::Subject => {
@@ -156,52 +164,17 @@ impl Frame {
     }
   }
 
-  /// Computes the fit over `groups` and writes it into `dir`.
-  fn write_fit(
+  /// Writes the fit of `groups` from each group's `totals` into `dir`: its parameters, and the report of what each
+  /// group saw.
+  pub(super) fn write_parameters(
     &self,
     fit: &Fit,
     basis: Basis,
     groups: &[(u32, Vec<u32>)],
+    totals: &[Partial],
     dir: &Path,
   ) -> Result<Vec<FileEntry>, ViewError> {
     let (transform, width) = (fit.transform(), self.channels().len());
-
-    let chunks: Vec<Chunk<'_>> = groups
-      .iter()
-      .enumerate()
-      .flat_map(|(group, (_, rows))| rows.chunks(CHUNK_EPOCHS).map(move |rows| Chunk { group, rows }))
-      .collect();
-
-    let mut totals: Vec<Partial> = groups.iter().map(|_| Partial::empty(transform, width)).collect();
-
-    for batch in chunks.chunks(BATCH_CHUNKS) {
-      self.cancel().check()?;
-
-      let partials = batch
-        .par_iter()
-        .map_init(Scratch::default, |scratch, chunk| -> Result<Partial, ViewError> {
-          let mut partial = Partial::empty(transform, width);
-
-          for &row in chunk.rows {
-            self.cancel().check()?;
-
-            let length = self.length(row).unwrap_or(0);
-            scratch.rows.resize(length * width, 0.0);
-            scratch.valid.resize(length, 0);
-            self.prepare(row, &mut scratch.rows, &mut scratch.valid)?;
-
-            let good = self.source(row).map_or(&[][..], |source| source.kept.good());
-            add_epoch(&mut partial, scratch, good, transform, width);
-          }
-
-          Ok(partial)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-      for (chunk, partial) in batch.iter().zip(&partials) {
-        totals[chunk.group].merge(partial, transform);
-      }
-    }
 
     // Each group's parameters on its own core (an alignment's eigendecomposition is the costly part), joined in group
     // order, so the bytes do not depend on the thread count.
@@ -235,7 +208,7 @@ impl Frame {
       rate_hz: self.rate_hz(),
       groups: groups
         .iter()
-        .zip(&totals)
+        .zip(totals)
         .map(|((subject, _), total)| GroupReport {
           subject: self.subjects().get(*subject as usize).cloned(),
           epochs: total.epochs,
@@ -252,7 +225,7 @@ impl Frame {
 }
 
 /// A digest of a group's epoch rows: equal row sets, and only those, give equal digests.
-fn digest(rows: &[u32]) -> String {
+pub(super) fn digest(rows: &[u32]) -> String {
   let mut hasher = blake3::Hasher::new();
   let mut block = [0_u8; 4096];
 

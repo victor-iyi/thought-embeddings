@@ -12,6 +12,7 @@
 mod build;
 mod eigen;
 mod moments;
+mod partial;
 
 use std::path::Path;
 
@@ -382,38 +383,4 @@ impl Fitted {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
-    let group = |subject: &str, rows| GroupReport {
-      subject: Some(subject.into()),
-      epochs: 1,
-      rows,
-      skipped: 0,
-    };
-
-    let fitted = Fitted {
-      key: Key::from_bytes([0; 32]),
-      outcome: Outcome::Created,
-      frame: Key::from_bytes([0; 32]),
-      report: FitReport {
-        fit: Fit::zscore().per_of(Per::Subject),
-        basis: Basis::TrainSplit,
-        frame: String::new(),
-        channels: vec!["a".into()],
-        rate_hz: 1.0,
-        groups: vec![group("S1", 10), group("S2", 0)],
-      },
-      groups: vec![0, 1],
-      channels: 1,
-      shift: vec![0.0; 2],
-      matrix: vec![1.0, 0.0],
-    };
-
-    assert_eq!(fitted.group_of(0), Some(0));
-    assert_eq!(fitted.group_of(1), None, "every row of S2 was a gap");
-    assert_eq!(fitted.group_of(2), None, "not fitted");
-  }
-}
+mod tests;

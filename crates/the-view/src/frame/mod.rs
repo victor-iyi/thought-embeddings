@@ -7,7 +7,9 @@
 mod accessors;
 mod build;
 mod fold;
+mod folds;
 mod open;
+mod pipeline;
 mod positions;
 mod read;
 mod reads;
@@ -22,6 +24,7 @@ use crate::epochs::Epochs;
 use crate::signal::Signal;
 
 pub(crate) use fold::Folded;
+pub use folds::FoldFrame;
 pub use positions::Positions;
 pub use reads::Read;
 pub(crate) use source::Source;
@@ -109,3 +112,6 @@ pub struct Frame {
   /// Polled by the frame's builds (fits, band power): the view's token, unless replaced.
   cancel: Cancel,
 }
+
+#[cfg(test)]
+mod tests;

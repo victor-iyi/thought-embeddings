@@ -98,3 +98,131 @@ fn a_fired_token_stops_the_build_before_any_item_and_between_batches() {
   assert!(matches!(stopped, Err(ViewError::Cancelled)));
   assert_eq!(appended, 1, "one batch finished, the rest never started");
 }
+
+/// Runs `work` inside a pool of one thread and inside the default pool, and returns both results.
+fn at_one_thread_and_all<R: Send>(work: impl Fn() -> R + Sync) -> Result<[R; 2], rayon::ThreadPoolBuildError> {
+  let one = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+
+  Ok([one.install(&work), work()])
+}
+
+#[test]
+fn at_most_two_batches_are_alive() -> Result<(), Box<dyn std::error::Error>> {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  // An item that counts itself alive from its build to its drop.
+  struct Held<'a>(&'a AtomicUsize);
+
+  impl Drop for Held<'_> {
+    fn drop(&mut self) {
+      self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+  }
+
+  // Four items close a batch, so two batches alive hold at most eight.
+  let weights = vec![BATCH_CLOSE_ROWS / 4; 40];
+
+  for peak in at_one_thread_and_all(|| {
+    let (alive, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+
+    in_batches(
+      &weights,
+      &Cancel::new(),
+      |_| {
+        let now = alive.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(now, Ordering::SeqCst);
+
+        Ok(Held(&alive))
+      },
+      |_, held| {
+        drop(held);
+
+        Ok(())
+      },
+    )
+    .map(|()| peak.load(Ordering::SeqCst))
+  })? {
+    let peak = peak?;
+
+    assert!((4..=8).contains(&peak), "{peak} items alive at once");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn appends_stay_in_index_order_when_build_and_append_overlap() -> Result<(), Box<dyn std::error::Error>> {
+  // Uneven weights: batches of one to several items, and a build that takes longer the later its index.
+  let weights: Vec<u64> = (0..64_u64).map(|i| (i % 7 + 1) * (BATCH_CLOSE_ROWS / 9)).collect();
+
+  for seen in at_one_thread_and_all(|| {
+    let mut seen = Vec::new();
+
+    in_batches(
+      &weights,
+      &Cancel::new(),
+      |index| {
+        std::thread::sleep(std::time::Duration::from_micros(50 * (index as u64 % 5)));
+
+        Ok(index * 3)
+      },
+      |index, tripled| {
+        seen.push((index, tripled));
+
+        Ok(())
+      },
+    )
+    .map(|()| seen)
+  })? {
+    assert_eq!(seen?, (0..64).map(|i| (i, i * 3)).collect::<Vec<_>>());
+  }
+
+  Ok(())
+}
+
+#[test]
+fn an_append_error_wins_over_a_later_build_error() -> Result<(), Box<dyn std::error::Error>> {
+  // One item per batch: appending item 0 overlaps building item 1, and both fail.
+  let weights = [BATCH_CLOSE_ROWS; 3];
+
+  for refused in at_one_thread_and_all(|| {
+    in_batches(
+      &weights,
+      &Cancel::new(),
+      |index| {
+        if index == 1 {
+          Err(ViewError::Request("build one".into()))
+        } else {
+          Ok(index)
+        }
+      },
+      |index, _| Err(ViewError::Request(format!("append {index}"))),
+    )
+  })? {
+    assert!(
+      matches!(&refused, Err(ViewError::Request(reason)) if reason == "append 0"),
+      "{refused:?}"
+    );
+  }
+
+  // When the append succeeds, the later build's error is the one returned.
+  let refused = in_batches(
+    &weights,
+    &Cancel::new(),
+    |index| {
+      if index == 1 {
+        Err(ViewError::Request("build one".into()))
+      } else {
+        Ok(index)
+      }
+    },
+    |_, _| Ok(()),
+  );
+
+  assert!(
+    matches!(&refused, Err(ViewError::Request(reason)) if reason == "build one"),
+    "{refused:?}"
+  );
+
+  Ok(())
+}
