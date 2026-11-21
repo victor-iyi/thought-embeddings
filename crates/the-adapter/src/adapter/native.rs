@@ -157,4 +157,21 @@ pub trait Native: Sync {
   fn parity(&self) -> Option<&dyn Parity> {
     None
   }
+
+  /// Whether this parse, given plain sources, reads `unit`'s files under `root` by address rather than front to back,
+  /// so a hash in the same pass would read a file twice.
+  ///
+  /// The engine asks only when a build hashes beside the parse (an option that starts off) and a source's
+  /// fingerprint is unknown. On `true` it opens the sources plain and hashes them beside the parse; on `false`, the
+  /// default, the parse hashes in its own pass and the option leaves the unit alone. An answer may cost one short
+  /// read of a file's header.
+  ///
+  /// # Errors
+  ///
+  /// [`IngestError::Io`] if a file the answer reads cannot be opened or read.
+  fn reads_by_address(&self, unit: &Unit, root: &Path) -> Result<bool, IngestError> {
+    let _ = (unit, root);
+
+    Ok(false)
+  }
 }

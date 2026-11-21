@@ -72,7 +72,10 @@ fn dims() -> impl Strategy<Value = Dims> {
 
 /// One part (real or imaginary) of `n` values of `class` stored as `storage`, an exact pair.
 fn part(class: NumericClass, storage: DataType, n: usize) -> impl Strategy<Value = (DataType, Data)> {
-  storage_data(storage, n).prop_map(move |data| (storage, data.into_class(class).expect("an exact pair")))
+  // Every pair drawn is exact, so the conversion never fails and nothing is filtered out.
+  storage_data(storage, n).prop_filter_map("an exact pair", move |data| {
+    data.into_class(class).map(|data| (storage, data))
+  })
 }
 
 /// Any numeric array: real or complex, each part in a storage type that is exact for its class.

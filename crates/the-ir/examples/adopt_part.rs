@@ -25,13 +25,7 @@ const ROWS: u16 = 12;
 
 /// Runs each step in a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
-  let root = tempfile::tempdir_in(&tmp)?;
+  let root = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let (source, recording) = (root.path().join("source"), root.path().join("recording"));
   std::fs::create_dir_all(&recording)?;
 

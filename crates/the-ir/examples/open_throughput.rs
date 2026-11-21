@@ -39,11 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sizes
   };
 
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
+  let tmp = the_store::scratch_root()?;
 
   println!(
     "threads: {}; best of {RUNS} runs, in microseconds\n",

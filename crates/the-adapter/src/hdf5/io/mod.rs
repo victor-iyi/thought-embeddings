@@ -13,6 +13,7 @@
 //! operating system's cache, or from disk once more: about twice the file's bytes are read (the `mat73_read` example
 //! prints the count for any file). A caller that is not fingerprinting opens the reader out of order and skips the
 //! gaps, reading a little more than the file's bytes.
+//! The engine's `Options::hash_beside_parse` (off by default) opens it so and hashes the file beside the parse.
 
 mod cursor;
 

@@ -3,8 +3,6 @@
 //! A cut file fails with a typed error, never a panic; and a parse through a source that fingerprints what it reads
 //! leaves the fingerprint nothing to read again.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 use std::io::Cursor;
 
 use proptest::prelude::*;

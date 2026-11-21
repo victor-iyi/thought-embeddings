@@ -198,6 +198,22 @@ pub enum IngestError {
     /// Why it failed.
     reason: String,
   },
+  /// A blocking call made on a thread where waiting could stall or deadlock: an async runtime's worker, or a rayon
+  /// worker. Its async form runs there instead.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_adapter::IngestError;
+  ///
+  /// let error = IngestError::WrongThread { use_instead: "the_ingest::fetch_async" };
+  /// assert_eq!(error.to_string(), "this call cannot run on this thread; use the_ingest::fetch_async");
+  /// ```
+  #[error("this call cannot run on this thread; use {use_instead}")]
+  WrongThread {
+    /// The call to use on such a thread.
+    use_instead: &'static str,
+  },
   /// A downloaded file's bytes do not match the checksum its source publishes.
   #[error("{}: {algorithm} {actual} does not match the published {expected}", path.display())]
   Checksum {

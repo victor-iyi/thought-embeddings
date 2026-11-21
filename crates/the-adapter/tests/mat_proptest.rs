@@ -2,8 +2,6 @@
 //!
 //! That holds in every layout, whole or streamed, however the input arrives.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 mod common;
 
 use std::io::{BufReader, Cursor};

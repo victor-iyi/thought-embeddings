@@ -3,8 +3,6 @@
 //! Groups listed by several symbol nodes under a B-tree of several levels, and object headers continued in further
 //! blocks. Values read back the same from each.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 use std::io::Cursor;
 
 use the_adapter::hdf5::Hdf5File;

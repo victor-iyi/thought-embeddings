@@ -13,8 +13,6 @@
 //!
 //! Each carries a `MATLAB_class` attribute; MATLAB's dims are the HDF5 shape reversed.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 use std::io::Cursor;
 
 use the_adapter::mat::{Data, Numeric, Value};

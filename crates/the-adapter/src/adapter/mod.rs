@@ -204,4 +204,16 @@ pub trait Adapter: Sync {
     dir: &Path,
     job: &Job<'_>,
   ) -> Result<Vec<FileEntry>, IngestError>;
+
+  /// The files `unit` reads, relative to the source folder as [`Adapter::place`] writes them
+  /// (`Matlab files/resultsZAB_SR.mat`).
+  ///
+  /// A build that runs while its files download starts a unit once every file named here is in place. The default,
+  /// an empty list, means "every file of the fetch": such a unit waits for the whole fetch, since its parse or its
+  /// lowering may read a file it shares with other units.
+  fn unit_sources(&self, unit: &Unit) -> Vec<String> {
+    let _ = unit;
+
+    Vec::new()
+  }
 }

@@ -1,7 +1,5 @@
 //! The MAT vocabulary converts to and from its codes exactly, and values convert between classes only without loss.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 use proptest::prelude::*;
 use the_adapter::mat::{
   ArrayClass, ArrayFlags, ByteOrder, Cell, Char, Data, DataType, Dims, Logical, Numeric, NumericClass, Struct, Value,

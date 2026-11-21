@@ -31,14 +31,8 @@ const BLOCK: usize = 1000;
 
 /// Runs each step in a temporary directory in `res/tmp`, removed at the end.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let tmp = the_store::workspace_res()?
-    .ok_or("run inside the thought-embeddings workspace, whose res/tmp holds the scratch")?
-    .join("tmp");
-
-  std::fs::create_dir_all(&tmp)?;
-
   // 1. A recording with one stream, as for any other span.
-  let dir = tempfile::tempdir_in(&tmp)?;
+  let dir = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let id = RecordingId::new("demo", "S01", "listening");
   let provenance = Provenance::new("the_ir::examples::stream_span", 1, "session.raw");
   let mut writer = RecordingWriter::create(dir.path(), id, SignalForm::Continuous, provenance, vec![])?;

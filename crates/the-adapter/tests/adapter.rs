@@ -1,7 +1,5 @@
 //! The adapter contract: what a job reports, what an adapter gets by default, and how errors classify themselves.
 
-#![expect(clippy::unwrap_used, reason = "a test fails loudly on any error")]
-
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
