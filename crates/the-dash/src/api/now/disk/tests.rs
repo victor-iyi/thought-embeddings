@@ -287,6 +287,7 @@ fn the_now_answer_carries_a_full_disk_as_a_store_warning_with_its_words_and_live
     attention: Vec::new(),
     store_attention: warnings(&watch, Some(&disk), 1),
     just_finished: Vec::new(),
+    trails: None,
   };
   let json = serde_json::to_value(&now).expect("serialises");
   let items = json["store_attention"]

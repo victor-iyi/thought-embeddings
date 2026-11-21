@@ -14,26 +14,31 @@ mod restrict;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use collect::Asking;
+use futures_util::FutureExt as _;
 use serde::Serialize;
 use serde_json::{Value, json};
+use the_io::IoError;
 use the_store::{Cancel, Determinism, Key, Outcome, Recipe, Store, producer};
 
 use crate::error::DashError;
-use crate::http::{DashOptions, HostInfo, Limits};
+use crate::http::{DashOptions, HostInfo, Limits, Shared};
 
 /// The artifact kind a published snapshot has.
 pub const KIND: &str = "runs.export";
 
 /// The version of the snapshot's producer; bump it when the document changes for the same answers.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 4;
 
 // A stored snapshot inlines every asset, and its key holds `VERSION`, not the assets: a changed asset with the same
 // version would hand out the old page. A test pins this digest with the version, so changing either alone fails.
 /// The BLAKE3 of every embedded asset's path and bytes, as of [`VERSION`].
 #[cfg(test)]
-const PAGE_DIGEST: &str = "22b7548dfd35cfe957c3dd293a94c95800acbaa0fcd44c78770c7be731e0038c";
+const PAGE_DIGEST: &str = "a4078c2cc97748319c14e9f90bbe22162aac96e0a9d4a860eba8a3189aacf902";
 
 /// The file a snapshot artifact holds.
 pub const FILE: &str = "snapshot.html";
@@ -77,6 +82,9 @@ pub enum SnapshotError {
   /// The answers do not serialise.
   #[error("the answers do not serialise: {0}")]
   Json(#[source] serde_json::Error),
+  /// The answers could not be asked on the runtime: on one of its own threads, or when it fails.
+  #[error("the snapshot could not be collected: {0}")]
+  Io(#[source] IoError),
   /// The file could not be written.
   #[error("cannot write {path}: {source}")]
   Write {
@@ -148,12 +156,17 @@ pub fn snapshot(
     ..options.clone()
   };
   // Nothing binds the address: the request checks it names are never run, since no request comes over a socket.
-  let shared = crate::http::shared(store, host, &serving, SocketAddr::new(serving.bind, 0))?;
+  let shared = Arc::new(crate::http::shared(
+    store,
+    host,
+    &serving,
+    SocketAddr::new(serving.bind, 0),
+  )?);
 
   // A served page sees the tier's claims once the server has listed them; list them now, once.
   shared.claims.poll(Instant::now());
 
-  let collected = collect::collect(&shared, selection, cancel)?;
+  let collected = collected(&shared, selection, cancel)?;
   let selected = match selection {
     Selection::Runs(_) => json!({ "kind": "runs", "runs": collected.runs }),
     Selection::Plan(name) => json!({ "kind": "plan", "plan": name, "runs": collected.runs }),
@@ -194,10 +207,44 @@ pub fn snapshot(
   })
 }
 
+/// The answers of a snapshot of `selection`: asked on the runtime from this plain thread, plans and runs a few at a
+/// time; on a pool's thread, which may not wait on the runtime, one after another here. A runtime thread is refused.
+///
+/// # Errors
+///
+/// As [`collect::collect`], and [`SnapshotError::Io`] on a runtime thread or when the runtime fails.
+fn collected(shared: &Arc<Shared>, selection: &Selection, cancel: &Cancel) -> Result<collect::Collected, DashError> {
+  let asked = collect::collect(Arc::clone(shared), selection.clone(), cancel.clone(), Asking::Runtime);
+
+  match the_io::block_on(asked, cancel) {
+    Ok(collected) => collected,
+    Err(IoError::SyncOnWorker { .. }) => {
+      let here = collect::collect(Arc::clone(shared), selection.clone(), cancel.clone(), Asking::Here);
+
+      // Asked here, every request is answered on this thread: the future never waits, so one poll ends it.
+      here
+        .now_or_never()
+        .unwrap_or_else(|| Err(SnapshotError::Io(IoError::Closed).into()))
+    }
+    Err(IoError::Cancelled | IoError::Closed) => Err(DashError::Cancelled),
+    Err(error) => Err(SnapshotError::Io(error).into()),
+  }
+}
+
 /// Copies `from` to `out` through a sibling written first and renamed onto `out`, so a copy cut short never leaves a
-/// part of a page at `out`; the sibling is removed when the copy fails.
+/// part of a page at `out`; the sibling is removed when the copy fails. Each call names its own sibling, so two
+/// copies to one `out` never write the same one.
 fn copy_whole(from: &Path, out: &Path) -> std::io::Result<u64> {
-  let partial = out.with_extension("html.partial");
+  static COPIES: AtomicU64 = AtomicU64::new(0);
+
+  let name = out
+    .file_name()
+    .map_or_default(|name| name.to_string_lossy().into_owned());
+  let partial = out.with_file_name(format!(
+    ".{name}.{}.{}.partial",
+    std::process::id(),
+    COPIES.fetch_add(1, Ordering::Relaxed)
+  ));
   let copied = std::fs::copy(from, &partial).and_then(|bytes| std::fs::rename(&partial, out).map(|()| bytes));
 
   if copied.is_err() {
@@ -221,43 +268,4 @@ struct Data<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::{PAGE_DIGEST, VERSION, copy_whole};
-
-  #[test]
-  fn the_version_is_bumped_with_every_change_of_an_embedded_asset() {
-    let mut hasher = blake3::Hasher::new();
-
-    for (path, bytes) in crate::assets::FILES {
-      hasher.update(&(path.len() as u64).to_le_bytes());
-      hasher.update(path.as_bytes());
-      hasher.update(&(bytes.len() as u64).to_le_bytes());
-      hasher.update(bytes);
-    }
-
-    assert_eq!(
-      (VERSION, hasher.finalize().to_hex().as_str()),
-      (2, PAGE_DIGEST),
-      "an asset changed: bump `VERSION`, and pin it here with the new digest"
-    );
-  }
-
-  #[test]
-  fn a_failed_copy_leaves_the_file_at_out_as_it_was_and_no_part_beside_it() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let (from, out) = (dir.path().join("stored.html"), dir.path().join("snapshot.html"));
-    std::fs::write(&out, b"an earlier snapshot")?;
-
-    assert!(copy_whole(&from, &out).is_err(), "there is nothing to copy");
-    assert_eq!(std::fs::read(&out)?, b"an earlier snapshot");
-    assert!(!out.with_extension("html.partial").exists());
-
-    std::fs::write(&from, b"<!doctype html>")?;
-
-    assert_eq!(copy_whole(&from, &out)?, 15);
-    assert_eq!(std::fs::read(&out)?, b"<!doctype html>");
-    assert!(!out.with_extension("html.partial").exists(), "renamed onto `out`");
-
-    Ok(())
-  }
-}
+mod tests;

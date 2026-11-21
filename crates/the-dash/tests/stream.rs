@@ -293,3 +293,54 @@ fn a_stream_of_more_runs_than_the_bound_is_refused() -> Checked {
 
   Ok(())
 }
+
+#[test]
+fn a_stream_whose_client_left_gives_its_connection_back_at_once() -> Checked {
+  /// Connections the server keeps open at once.
+  const CONNECTIONS: usize = 4;
+
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let options = DashOptions {
+    limits: Limits {
+      connections: CONNECTIONS,
+      ..options().limits
+    },
+    ..options()
+  };
+  let (dashboard, address) = serve(&store, &options)?;
+  let started = Instant::now();
+
+  // Three times as many streams as connections, each opened and left: none sends a byte after its opening, so only
+  // the end of its socket can give its connection back, well before the first keep-alive.
+  for opened in 0..3 * CONNECTIONS {
+    let deadline = Instant::now() + PATIENCE;
+
+    loop {
+      match Events::open(&address, "runs=", None) {
+        Ok(events) => {
+          drop(events);
+          break;
+        }
+        Err(error) if Instant::now() < deadline => {
+          println!("stream {opened}: {error}; trying again");
+          std::thread::sleep(Duration::from_millis(20));
+        }
+        Err(error) => return Err(format!("stream {opened} never opened: {error}").into()),
+      }
+    }
+  }
+
+  let answered = support::get(&address, "/api/meta")?;
+
+  assert_eq!(answered.status, 200, "{}", answered.text());
+  assert!(
+    started.elapsed() < Duration::from_secs(10),
+    "every stream gave its connection back before a keep-alive: {:?}",
+    started.elapsed()
+  );
+
+  dashboard.stop()?;
+
+  Ok(())
+}

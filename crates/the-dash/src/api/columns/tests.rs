@@ -1,7 +1,6 @@
 //! Tests of the column store and its reduction.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use the_runs::event::{Event, Line, Same, ScalarName};
 use the_runs::testing::{self, Synthetic};
@@ -43,19 +42,15 @@ fn resume(attempt: u32, seq: u64) -> Line {
 }
 
 #[test]
-fn only_columns_without_a_record_are_growing_each_with_where_its_read_ended() {
+fn only_views_without_a_record_are_growing_each_with_the_insert_that_kept_it() {
   let [open, sealed] = [1, 2].map(|byte| Key::from_bytes([byte; 32]));
-  let from = BTreeMap::from([(PathBuf::from("events-000000.jsonl"), 42)]);
 
   let mut columns = Columns::new(8, usize::MAX);
-  let _ = columns.insert(open, RunColumns::default().tailed_from(from.clone(), false));
-  let _ = columns.insert(sealed, RunColumns::default().tailed_from(from.clone(), true));
+  let _ = columns.insert(open, RunColumns::default().with_sealed(false));
+  let _ = columns.insert(sealed, RunColumns::default().with_sealed(true));
 
-  let growing: Vec<(Key, BTreeMap<PathBuf, u64>)> = columns
-    .growing()
-    .map(|(run, growing)| (*run, growing.tail_from.clone()))
-    .collect();
-  assert_eq!(growing, [(open, from)], "a run with a record gains no line");
+  let growing: Vec<Key> = columns.growing().map(|(run, _)| *run).collect();
+  assert_eq!(growing, [open], "a run with a record gains no line");
   assert!(columns.growing_one(&sealed).is_none());
 }
 

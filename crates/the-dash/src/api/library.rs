@@ -3,13 +3,16 @@
 //! key.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use the_hub::Registry;
-use the_runs::list::State;
+use the_runs::list::{RunSummary, State};
+use the_store::io::Lane;
 use the_store::{GcOptions, Key, Store};
 
 use super::now::is_live;
 use super::sourced::Source;
+use super::view::io_failure;
 use super::{ApiError, ok};
 use crate::error::DashError;
 use crate::http::Shared;
@@ -25,6 +28,31 @@ const REACH_MANIFESTS: usize = 4096;
 /// drops a background reading that is no longer fresh rather than send it as this moment's); each claim carries the
 /// tier's, stamped when the tier was listed.
 pub(super) fn devices(shared: &Shared) -> Result<Response, DashError> {
+  devices_of(shared, super::list_runs(&shared.store)?)
+}
+
+/// [`devices`] on the runtime: who holds a device from the scan's list once it caught up with the store, else from a
+/// listing; the sample and the reply on the call lane.
+///
+/// # Errors
+///
+/// As [`devices`], and [`DashError::Cancelled`] once the server stops.
+pub(super) async fn devices_async(shared: &Arc<Shared>) -> Result<Response, DashError> {
+  let listed = crate::stream::caught_up(shared)
+    .await
+    .map(|scanned| scanned.listed.clone());
+  let (cancel, shared) = (shared.cancel.clone(), Arc::clone(shared));
+
+  the_io::blocking(Lane::Call, &cancel, move |_| match listed {
+    Some(listed) => devices_of(&shared, listed),
+    None => devices(&shared),
+  })
+  .await
+  .map_err(io_failure)?
+}
+
+/// The devices page, with who holds each device read from `listed`, the run summaries as listed.
+fn devices_of(shared: &Shared, listed: Vec<RunSummary>) -> Result<Response, DashError> {
   let sample = crate::locked(&shared.probe)
     .get_or_insert_with(crate::probe::system)
     .sample();
@@ -38,7 +66,7 @@ pub(super) fn devices(shared: &Shared) -> Result<Response, DashError> {
   }
   sample["source"] = serde_json::json!(read);
 
-  let holders: Vec<serde_json::Value> = the_runs::list(&shared.store)?
+  let holders: Vec<serde_json::Value> = listed
     .into_iter()
     .filter(|summary| is_live(summary.state) && !summary.device.is_empty())
     .map(|summary| {
@@ -108,6 +136,27 @@ pub(super) fn models(shared: &Shared) -> Result<Response, DashError> {
 /// `GET /api/library`: the parts the host lists, the registry's models by role, and the plans this store pins with
 /// their matrix sizes.
 pub(super) fn library(shared: &Shared) -> Result<Response, DashError> {
+  library_of(shared, false)
+}
+
+/// [`library`] on the runtime: the plans the scan listed once it caught up with the store, else listed here; the
+/// registry and the reply on the call lane.
+///
+/// # Errors
+///
+/// As [`library`], and [`DashError::Cancelled`] once the server stops.
+pub(super) async fn library_async(shared: &Arc<Shared>) -> Result<Response, DashError> {
+  let scanned = crate::stream::caught_up(shared).await.is_some();
+  let (cancel, shared) = (shared.cancel.clone(), Arc::clone(shared));
+
+  the_io::blocking(Lane::Call, &cancel, move |_| library_of(&shared, scanned))
+    .await
+    .map_err(io_failure)?
+}
+
+/// The library page; `scanned` says a scan's pass listed the plan pins since the request came, so they are not listed
+/// again.
+fn library_of(shared: &Shared, scanned: bool) -> Result<Response, DashError> {
   let models = match registry(shared) {
     Ok(registry) => serde_json::json!(
       registry
@@ -122,9 +171,13 @@ pub(super) fn library(shared: &Shared) -> Result<Response, DashError> {
     Err(error) => serde_json::json!({ "error": error.to_string() }),
   };
 
-  let mut plans = super::now::Plans::default();
-  let plans: Vec<serde_json::Value> = plans
-    .pinned(&shared.store)?
+  let mut plans = crate::locked(&shared.plans);
+  let listed = if scanned {
+    plans.latest()
+  } else {
+    plans.pinned(&shared.store)?
+  };
+  let plans: Vec<serde_json::Value> = listed
     .into_iter()
     .map(|(pin, key, file)| {
       let arms: BTreeSet<&str> = file.runs.iter().map(|run| run.arm.as_str()).collect();

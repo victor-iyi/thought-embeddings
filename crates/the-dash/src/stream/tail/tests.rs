@@ -1,64 +1,236 @@
-//! The tailer's promises: where a tail starts, which journals it tails, and that kept columns miss no line.
+//! The tails' promises: which journals are tailed, what a stream gets of a run (its open stretch, then each new line
+//! once, a torn line only once whole), that kept columns miss no line, that a batch takes each lock once, and that
+//! the scan thread is its own and stops at once.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
-use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use the_runs::event::{Event, Line, ScalarName};
+use the_runs::event::{Event, Line, ScalarName, Why};
+use the_runs::reader;
+use the_runs::testing::{Attempt, Synthetic};
 use the_store::{Key, Store};
+use tokio::sync::mpsc::Receiver;
 
-use super::{BACK_CHUNK, Tail, plan_tails, read_new, stretch_ends, whole_end};
+use super::{Tail, Tailer, plan_tails, poll_tail};
 use crate::api::{Columns, RunColumns};
-use crate::stream::hub::Hub;
+use crate::http::Shared;
+use crate::stream::hub::{Hub, Message};
+use crate::stream::{counts, line_of};
 
 /// What every test returns.
 type Checked = Result<(), Box<dyn std::error::Error>>;
 
-#[test]
-fn whole_end_is_past_the_last_line_break_and_never_inside_a_torn_line() -> Checked {
-  let dir = tempfile::tempdir()?;
-  let path = dir.path().join("events-000000.jsonl");
-  let long = "x".repeat(usize::try_from(3 * BACK_CHUNK)?);
+/// Any error a helper meets.
+type Failure = Box<dyn std::error::Error>;
 
-  for (bytes, end) in [
-    (String::new(), 0),
-    ("{}\n".to_owned(), 3),
-    ("{}\n{\"torn".to_owned(), 3),
-    (format!("{{}}\n{long}"), 3),
-    (format!("{long}\n{long}\n"), 2 * long.len() + 2),
-    (long.clone(), 0),
-  ] {
-    std::fs::write(&path, &bytes)?;
-    assert_eq!(whole_end(&path)?, end as u64, "{} bytes", bytes.len());
+/// Lines of the batch whose locks are counted.
+const BATCH_LINES: u64 = 1_000;
+
+/// A live synthetic run, told apart by `seed`, and its store's local side.
+fn live(seed: u64) -> Result<(tempfile::TempDir, Store, Attempt), Failure> {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let attempt = Attempt::start(
+    &store,
+    &Synthetic {
+      seed,
+      ..Synthetic::default()
+    },
+  )?;
+  let local = store.without_tier();
+
+  Ok((root, local, attempt))
+}
+
+/// Every message queued for `receiver` now, as (`seq`, text, source) of its lines.
+fn drained(receiver: &mut Receiver<Message>) -> Vec<(u64, Arc<str>, reader::Source)> {
+  let mut lines = Vec::new();
+
+  while let Ok(message) = receiver.try_recv() {
+    if let Message::Line { seq, text, source, .. } = message {
+      lines.push((seq, text, source));
+    }
   }
+
+  lines
+}
+
+/// The non-lost lines of `run`'s reader now, by `seq`.
+fn read_seqs(store: &Store, run: &Key) -> Result<Vec<u64>, Failure> {
+  Ok(
+    the_runs::open(store, &run.to_hex())?
+      .lines()
+      .iter()
+      .filter(|line| !line.lost)
+      .map(|line| line.line.seq)
+      .collect(),
+  )
+}
+
+/// The events stretch files of `run`'s live folder, sorted; none when it has no live folder.
+fn stretch_files(store: &Store, run: &Key) -> Vec<std::path::PathBuf> {
+  let Ok(dir) = the_runs::live::folder(store, run) else {
+    return Vec::new();
+  };
+  let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).map_or_default(|listing| {
+    listing
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| {
+        let named = path
+          .file_name()
+          .and_then(|name| name.to_str())
+          .is_some_and(|name| name.starts_with("events-"));
+
+        named && path.extension().is_some_and(|extension| extension == "jsonl")
+      })
+      .collect()
+  });
+  files.sort();
+
+  files
+}
+
+/// The raw lines of `run`'s live events stretch files, by `seq`.
+fn journal_bytes(store: &Store, run: &Key) -> Result<BTreeMap<u64, String>, Failure> {
+  let mut raw = BTreeMap::new();
+
+  for path in stretch_files(store, run) {
+    for text in std::fs::read_to_string(&path)?.lines() {
+      if let Some(line) = line_of(text) {
+        raw.insert(line.seq, text.to_owned());
+      }
+    }
+  }
+
+  Ok(raw)
+}
+
+#[test]
+fn a_follower_tail_sends_the_open_stretch_then_each_new_line_once() -> Checked {
+  let (_root, store, mut attempt) = live(1801)?;
+  let run = attempt.run();
+  let columns = Mutex::new(Columns::new(4, usize::MAX));
+  let hub = Hub::new(1 << 12);
+  let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
+  let mut tail = Tail::default();
+  let mut sent = Vec::new();
+
+  poll_tail(&store, &columns, &hub, &run, &mut tail, true);
+  let first = drained(&mut receiver);
+  assert!(
+    first.iter().all(|(_, _, source)| *source == reader::Source::Journal),
+    "the first batch sends the open stretch alone"
+  );
+  sent.extend(first);
+
+  // The trainer writes, seals, writes; the tail polls between, and once only after a write and a seal.
+  attempt.work(5)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  attempt.seal(Why::Cadence)?;
+  attempt.work(3)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  attempt.work(2)?;
+  attempt.seal(Why::Cadence)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  attempt.work(4)?;
+  let raw = journal_bytes(&store, &run)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  sent.extend(drained(&mut receiver));
+
+  let seqs: Vec<u64> = sent.iter().map(|(seq, _, _)| *seq).collect();
+  let from = seqs.first().copied().ok_or("lines were sent")?;
+  let expected: Vec<u64> = read_seqs(&store, &run)?
+    .into_iter()
+    .filter(|seq| *seq >= from)
+    .collect();
+
+  assert_eq!(seqs, expected, "every line from the open stretch on, once, in order");
+
+  // What is sent is what the journal holds, byte for byte.
+  for (seq, text, _) in &sent {
+    if let Some(raw) = raw.get(seq) {
+      assert_eq!(&**text, raw.as_str(), "line {seq} as the journal holds it");
+    }
+  }
+
+  assert!(
+    sent.iter().any(|(seq, _, _)| raw.contains_key(seq)),
+    "lines were compared"
+  );
 
   Ok(())
 }
 
 #[test]
-fn a_stream_tail_starts_at_zero_and_one_for_kept_columns_alone_where_their_read_ended() {
-  let [streamed, kept, sealed, running, gone] = [1, 2, 3, 4, 5].map(|byte| Key::from_bytes([byte; 32]));
-  let from = |offset: u64| BTreeMap::from([(PathBuf::from("events-000000.jsonl"), offset)]);
+fn a_torn_last_line_is_streamed_only_once_it_is_whole() -> Checked {
+  let (_root, store, mut attempt) = live(1811)?;
+  let run = attempt.run();
+  let columns = Mutex::new(Columns::new(4, usize::MAX));
+  let hub = Hub::new(1 << 12);
+  let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
+  let mut tail = Tail::default();
 
+  attempt.work(2)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, true);
+  let _ = drained(&mut receiver);
+
+  // The next line, written in two parts the way a writer cut short leaves it.
+  let seq = attempt.last_seq() + 1;
+  let line = Line {
+    seq,
+    t: 0.0,
+    u: attempt.unit() + 1,
+    event: Event::Scalars {
+      epoch: None,
+      v: BTreeMap::from([(ScalarName::new("loss/total")?, 1.0)]),
+    },
+  };
+  let bytes = line.encode()?;
+  let (head, rest) = bytes.split_at(bytes.len() / 2);
+  let path = stretch_files(&store, &run)
+    .into_iter()
+    .last()
+    .ok_or("an open stretch")?;
+  let mut file = std::fs::OpenOptions::new().append(true).open(&path)?;
+
+  file.write_all(head)?;
+  file.flush()?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  assert!(drained(&mut receiver).is_empty(), "a torn line is not sent");
+
+  file.write_all(rest)?;
+  file.flush()?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+
+  let sent = drained(&mut receiver);
+  let whole = String::from_utf8(bytes[..bytes.len() - 1].to_vec())?;
+
+  assert_eq!(sent.len(), 1, "the whole line, once");
+  assert_eq!((sent[0].0, &*sent[0].1), (seq, whole.as_str()));
+
+  Ok(())
+}
+
+#[test]
+fn a_stream_tail_starts_at_the_open_stretch_and_a_kept_columns_tail_at_their_generation() -> Checked {
+  let [streamed, kept, sealed, running, gone] = [1, 2, 3, 4, 5].map(|byte| Key::from_bytes([byte; 32]));
   let mut columns = Columns::new(8, usize::MAX);
 
-  for (run, offset, is_sealed) in [
-    (streamed, 10, false),
-    (kept, 20, false),
-    (sealed, 30, true),
-    (running, 40, false),
-  ] {
-    let _ = columns.insert(run, RunColumns::default().tailed_from(from(offset), is_sealed));
+  for (run, is_sealed) in [(streamed, false), (kept, false), (sealed, true), (running, false)] {
+    let _ = columns.insert(run, RunColumns::default().with_sealed(is_sealed));
   }
 
   let mut tails = HashMap::from([
     (
       running,
       Tail {
-        offsets: from(90),
-        columns: None,
+        generation: Some(90),
+        ..Tail::default()
       },
     ),
     (gone, Tail::default()),
@@ -72,89 +244,206 @@ fn a_stream_tail_starts_at_zero_and_one_for_kept_columns_alone_where_their_read_
     [streamed, kept, running],
     "the sealed run and the run no one wants are not tailed"
   );
-
+  assert_eq!(
+    tails[&running].generation,
+    Some(90),
+    "a tail already running stays as it is"
+  );
   assert!(
-    tails[&streamed].offsets.is_empty(),
-    "a stream's tail starts at the open stretch's start"
+    tails[&kept].follower.is_none(),
+    "a new tail opens its follower when first polled"
+  );
+
+  // A run with a sealed segment and an open stretch, streamed and with its columns kept.
+  let (_root, store, mut attempt) = live(1821)?;
+  let run = attempt.run();
+  attempt.work(3)?;
+  attempt.seal(Why::Cadence)?;
+  attempt.work(4)?;
+
+  let columns = Mutex::new(Columns::new(4, usize::MAX));
+  let _ = crate::locked(&columns).insert(run, RunColumns::default().with_sealed(false));
+  let generation = crate::locked(&columns)
+    .growing_one(&run)
+    .map(|growing| growing.generation);
+  let hub = Hub::new(1 << 12);
+  let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
+  let mut tail = Tail::default();
+
+  poll_tail(&store, &columns, &hub, &run, &mut tail, true);
+
+  let sent: Vec<u64> = drained(&mut receiver).into_iter().map(|(seq, _, _)| seq).collect();
+  let open: Vec<u64> = the_runs::open(&store, &run.to_hex())?
+    .lines()
+    .iter()
+    .filter(|line| !line.lost && line.source == reader::Source::Journal)
+    .map(|line| line.line.seq)
+    .collect();
+
+  assert_eq!(sent, open, "a stream's tail starts at the open stretch's start");
+  assert!(
+    open.len() >= 4,
+    "the open stretch holds the four lines after the seal at least"
   );
   assert_eq!(
-    tails[&kept].offsets,
-    from(20),
-    "a tail for kept columns alone starts where their read ended"
+    tail.generation, generation,
+    "a kept-columns tail starts caught up with their insert"
   );
-  assert!(tails[&kept].columns.is_some(), "and starts caught up with them");
-  assert_eq!(
-    tails[&running].offsets,
-    from(90),
-    "a tail already running stays where it is"
-  );
+
+  Ok(())
+}
+
+/// The `seq` of each `loss/total` point `run`'s kept columns hold.
+fn kept_seqs(columns: &Mutex<Columns>, run: &Key) -> Result<Vec<u64>, Failure> {
+  Ok(
+    crate::locked(columns)
+      .read(run)
+      .ok_or("the columns are kept")?
+      .series("loss/total")
+      .iter()
+      .map(|point| point.seq)
+      .collect(),
+  )
+}
+
+/// The `seq` of each line of `run` that is not lost and holds `loss/total`.
+fn loss_seqs(store: &Store, run: &Key) -> Result<Vec<u64>, Failure> {
+  Ok(
+    the_runs::open(store, &run.to_hex())?
+      .lines()
+      .iter()
+      .filter(|line| !line.lost)
+      .filter(|line| match &line.line.event {
+        Event::Scalars { v, .. } => v.keys().any(|name| name.as_str() == "loss/total"),
+        _ => false,
+      })
+      .map(|line| line.line.seq)
+      .collect(),
+  )
 }
 
 #[test]
-fn a_tail_that_read_on_while_columns_were_built_catches_up_and_they_miss_no_line() -> Checked {
-  let root = tempfile::tempdir()?;
-  let store = Store::open(root.path())?;
-  let run = Key::from_bytes([7; 32]);
-  let folder = the_runs::live::folder(&store, &run)?;
-  std::fs::create_dir_all(&folder)?;
-  let path = folder.join("events-000000.jsonl");
-
-  let loss = ScalarName::new("loss/total")?;
-  let line = |seq: u64| Line {
-    seq,
-    t: 0.0,
-    u: seq,
-    event: Event::Scalars {
-      epoch: None,
-      v: BTreeMap::from([(loss.clone(), 1.0)]),
-    },
-  };
-  let write = |seqs: Range<u64>| -> Checked {
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-
-    for seq in seqs {
-      file.write_all(&line(seq).encode()?)?;
-    }
-
-    Ok(())
-  };
-
+fn kept_columns_miss_no_line_written_while_they_were_built() -> Checked {
+  let (_root, store, mut attempt) = live(1831)?;
+  let run = attempt.run();
   let columns = Mutex::new(Columns::new(4, usize::MAX));
   let hub = Hub::new(16);
   let mut tail = Tail::default();
 
   // A stream's tail reads the first lines; no columns are kept yet.
-  write(0..5)?;
-  read_new(&store, &columns, &hub, &run, &mut tail);
+  attempt.work(5)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, true);
 
-  // A series request reads the journal to line 4; while it builds, the tail reads lines 5 to 7, which no columns take.
-  let tail_from = stretch_ends(&store, &run);
-  let mut built = RunColumns::default();
+  // A series request reads the run; while it builds, the tail reads on past it, and no columns take those lines.
+  let built = RunColumns::from_lines(the_runs::open(&store, &run.to_hex())?.lines());
+  attempt.work(3)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  let _ = crate::locked(&columns).insert(run, built.with_sealed(false));
 
-  for seq in 0..5 {
-    built.push(&line(seq), false, None);
+  // The tail's next poll catches up with the columns kept since, with one read; then it goes on from there.
+  attempt.work(2)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  assert_eq!(
+    kept_seqs(&columns, &run)?,
+    loss_seqs(&store, &run)?,
+    "every line once, in order"
+  );
+
+  attempt.seal(Why::Cadence)?;
+  attempt.work(2)?;
+  poll_tail(&store, &columns, &hub, &run, &mut tail, false);
+  assert_eq!(
+    kept_seqs(&columns, &run)?,
+    loss_seqs(&store, &run)?,
+    "and on past a seal"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_batch_takes_each_lock_once() -> Checked {
+  let (_root, store, mut attempt) = live(1841)?;
+  let run = attempt.run();
+  attempt.work(BATCH_LINES)?;
+
+  let columns = Mutex::new(Columns::new(4, usize::MAX));
+  let _ = crate::locked(&columns).insert(run, RunColumns::default().with_sealed(false));
+  let hub = Hub::new(1 << 12);
+  let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
+  let mut tail = Tail::default();
+
+  poll_tail(&store, &columns, &hub, &run, &mut tail, true);
+
+  let sent = drained(&mut receiver);
+
+  assert!(sent.len() as u64 >= BATCH_LINES, "{} lines in one poll", sent.len());
+  assert_eq!(
+    counts::locks_of(&run),
+    (1, 1),
+    "one columns lock and one hub lock for the batch"
+  );
+
+  Ok(())
+}
+
+/// What a server over a scratch store shares, with no listener behind it.
+fn shared() -> Result<(tempfile::TempDir, Arc<Shared>), Failure> {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let options = crate::http::DashOptions {
+    port: 0,
+    registry: Some(the_hub::testing::registry()),
+    ..crate::http::DashOptions::default()
+  };
+  let host = crate::http::HostInfo::default();
+  let shared = crate::http::shared(&store, host, &options, SocketAddr::from(([127, 0, 0, 1], 0)))?;
+
+  Ok((root, Arc::new(shared)))
+}
+
+#[test]
+fn stop_returns_at_once_while_the_scan_waits_its_tick() -> Checked {
+  let (_root, shared) = shared()?;
+  let tailer = Tailer::with_tick(Arc::clone(&shared), Duration::from_secs(10))?;
+  std::thread::sleep(Duration::from_millis(100));
+
+  let started = Instant::now();
+  tailer.stop()?;
+
+  assert!(
+    started.elapsed() < Duration::from_secs(1),
+    "stopped in {:?}",
+    started.elapsed()
+  );
+
+  Ok(())
+}
+
+#[test]
+fn the_scan_runs_on_its_own_named_thread() -> Checked {
+  let (_root, shared) = shared()?;
+  let (_, _receiver) = shared.hub.subscribe(BTreeSet::new()).ok_or("subscribed")?;
+  let tailer = Tailer::with_tick(Arc::clone(&shared), Duration::from_millis(10))?;
+
+  let deadline = Instant::now() + Duration::from_secs(10);
+
+  while shared.hub.scanned().is_none() && Instant::now() < deadline {
+    std::thread::sleep(Duration::from_millis(10));
   }
 
-  write(5..8)?;
-  read_new(&store, &columns, &hub, &run, &mut tail);
-  let _ = columns
-    .lock()
-    .map_err(|_| "poisoned")?
-    .insert(run, built.tailed_from(tail_from, false));
+  tailer.stop()?;
 
-  // The tail's next read catches up with the columns kept since.
-  write(8..10)?;
-  read_new(&store, &columns, &hub, &run, &mut tail);
+  let scanned = shared.hub.scanned().ok_or("a scan was published")?;
+  assert_eq!(scanned.scan, 0, "the first scan");
+  assert!(scanned.summaries.is_empty() && scanned.rows.is_empty() && !scanned.now.is_empty());
 
-  let mut columns = columns.lock().map_err(|_| "poisoned")?;
-  let seqs: Vec<u64> = columns
-    .read(&run)
-    .ok_or("the columns are kept")?
-    .series("loss/total")
-    .iter()
-    .map(|point| point.seq)
-    .collect();
-  assert_eq!(seqs, (0..10).collect::<Vec<_>>(), "every line once, in order");
+  let threads = counts::scan_threads(shared.store.root());
+  assert!(!threads.is_empty(), "the scans ran");
+  assert!(
+    threads.iter().all(|name| name == "the-dash-scan"),
+    "on the scan thread alone: {threads:?}"
+  );
 
   Ok(())
 }

@@ -311,6 +311,15 @@ export function mount(root, context) {
     // Every run read again is carried on from its newest line that counts, with the stream reopened once for all.
     const rewinds = [];
 
+    // A run's first trail rides in `/api/now`: the one the page opened with, else one read of it for every run.
+    let given = null;
+    const givenTrails = async () => {
+      given ??= Promise.resolve(context.now?.trails ?? api.get('now').then((now) => now?.trails ?? []));
+      const list = await given;
+
+      return new Map((Array.isArray(list) ? list : []).map((trail) => [trail.run, trail.lines]));
+    };
+
     await Promise.all(
       fresh.map(async (row) => {
         const before = trails.get(row.key);
@@ -318,7 +327,8 @@ export function mount(root, context) {
         trails.set(row.key, null);
 
         try {
-          const reply = await api.get(`runs/${encodeURIComponent(row.key)}/events?kinds=score,selection,state`);
+          const first = before === undefined ? (await givenTrails()).get(row.key) : undefined;
+          const reply = first ? { lines: first } : await api.get(`runs/${encodeURIComponent(row.key)}/events?kinds=score,selection,state`);
           const lines = api.sourcedItems(reply.lines, 'event line').kept;
           const resumed = before && attempt > before.attempt;
           const settle = resumed ? 1 : Math.max(0, (before?.settle ?? 0) - 1);

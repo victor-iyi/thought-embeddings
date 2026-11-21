@@ -1,5 +1,7 @@
-//! A response: a status, headers and a body, written whole with `Connection: close`. No response carries an
-//! `Access-Control-Allow-*` header; every one carries the same few protective headers.
+//! A response: a status, headers and a body. The server hands it to hyper, which frames it on a kept-alive
+//! connection; [`Response::write_to`] writes it whole with `Connection: close`, for a refusal that ends its
+//! connection. No response carries an `Access-Control-Allow-*` header; every one carries the same few protective
+//! headers.
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -7,7 +9,7 @@ use std::io::Write;
 use serde::Serialize;
 
 /// The headers every response carries: no sniffing, no framing by another site, no referrer.
-const PROTECTIVE: [(&str, &str); 4] = [
+pub(crate) const PROTECTIVE: [(&str, &str); 4] = [
   ("X-Content-Type-Options", "nosniff"),
   ("X-Frame-Options", "DENY"),
   ("Content-Security-Policy", "frame-ancestors 'none'"),

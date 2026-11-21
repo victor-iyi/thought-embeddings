@@ -1,11 +1,25 @@
 //! The streams open now, each with the runs it carries and a bounded queue; a stream whose queue is full is dropped,
-//! and its client reconnects from its last id.
+//! and its client reconnects from its last id. The hub also holds what the newest scan of the run list saw, and the
+//! requests that wait for the scan to catch up with the store.
 
 use std::collections::BTreeSet;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 
-use the_store::Key;
+use the_runs::list::RunSummary;
+use the_runs::reader;
+use the_store::{Cancel, Key};
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::{Receiver, Sender, channel};
+use tokio::sync::oneshot;
+
+use crate::api::Now;
+
+// Far above the requests a page makes at once; a request past it lists the store itself, as with no scan.
+/// The most requests that wait at once for the scan to catch up.
+const ASKS: usize = 256;
+
+/// A request's wait for the scan to catch up: answered with what that pass saw.
+pub(crate) type Ask = oneshot::Sender<Arc<Scanned>>;
 
 /// One message for a stream.
 #[derive(Clone, Debug)]
@@ -18,11 +32,35 @@ pub(crate) enum Message {
     seq: u64,
     /// The line, without its newline.
     text: Arc<str>,
+    /// Where the tail read it: the live folder, or a segment sealed before the tail saw the line there.
+    source: reader::Source,
   },
   /// What changed in the run list: `{"changed": [...], "removed": [...]}`.
   Runs(Arc<str>),
   /// The counts, the heartbeat and the home page's panels.
   Now(Arc<str>),
+}
+
+/// What the newest scan of the run list saw, in [`the_runs::list()`]'s order.
+#[derive(Debug)]
+pub(crate) struct Scanned {
+  /// The summaries as listed, before claims are merged: who holds a device.
+  pub(crate) listed: Vec<RunSummary>,
+  /// The summaries, settled: claims merged and foreign runs marked.
+  pub(crate) summaries: Vec<RunSummary>,
+  /// Each summary's row as JSON, by index.
+  pub(crate) rows: Vec<Arc<str>>,
+  /// The `now` data, before any event is read.
+  pub(crate) head: Now,
+  /// The `now` data as it was sent.
+  #[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the stream sends its copy kept with the latest messages")
+  )]
+  pub(crate) now: Arc<str>,
+  /// The scans before this one.
+  #[cfg_attr(not(test), expect(dead_code, reason = "read by the tests, which count the scans"))]
+  pub(crate) scan: u64,
 }
 
 /// One open stream.
@@ -33,7 +71,7 @@ struct Subscriber {
   /// The runs it carries.
   runs: BTreeSet<Key>,
   /// Its queue.
-  queue: SyncSender<Message>,
+  queue: Sender<Message>,
 }
 
 /// What the hub holds.
@@ -49,6 +87,19 @@ struct Inner {
   runs: Option<Arc<str>>,
   /// The newest `now` message.
   now: Option<Arc<str>>,
+  /// What the newest scan saw.
+  scanned: Option<Arc<Scanned>>,
+  /// The requests waiting for the scan's next pass.
+  asks: Vec<Ask>,
+  /// Fired to wake the scan thread for a pass; `None` while no scan thread runs.
+  wake: Option<Cancel>,
+}
+
+impl Inner {
+  /// Lets go of every stream whose receiver is gone: a body that ended without unsubscribing leaves nothing behind.
+  fn prune(&mut self) {
+    self.subscribers.retain(|subscriber| !subscriber.queue.is_closed());
+  }
 }
 
 /// The streams open now.
@@ -61,11 +112,11 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-  /// No stream yet; each will hold at most `queue` waiting messages.
+  /// No stream yet; each will hold at most `queue` waiting messages (at least one).
   pub(crate) fn new(queue: usize) -> Self {
     Self {
       inner: Mutex::new(Inner::default()),
-      queue,
+      queue: queue.max(1),
     }
   }
 
@@ -77,7 +128,7 @@ impl Hub {
       return None;
     }
 
-    let (queue, receiver) = sync_channel(self.queue);
+    let (queue, receiver) = channel(self.queue);
     let id = inner.next;
     inner.next += 1;
     inner.subscribers.push(Subscriber { id, runs, queue });
@@ -98,16 +149,24 @@ impl Hub {
 
     inner.closed = true;
     inner.subscribers.clear();
+    inner.asks.clear();
+    inner.wake = None;
   }
 
   /// Whether any stream is open.
   pub(crate) fn subscribed(&self) -> bool {
-    !crate::locked(&self.inner).subscribers.is_empty()
+    let mut inner = crate::locked(&self.inner);
+    inner.prune();
+
+    !inner.subscribers.is_empty()
   }
 
   /// The runs some stream carries.
   pub(crate) fn wanted(&self) -> BTreeSet<Key> {
-    crate::locked(&self.inner)
+    let mut inner = crate::locked(&self.inner);
+    inner.prune();
+
+    inner
       .subscribers
       .iter()
       .flat_map(|subscriber| subscriber.runs.iter().copied())
@@ -135,25 +194,84 @@ impl Hub {
     inner.now = Some(now);
   }
 
-  /// Sends `message` to every stream that carries `run`, or to every stream when `run` is `None`; a stream whose
-  /// queue is full is dropped.
-  pub(crate) fn send(&self, run: Option<&Key>, message: &Message) {
+  /// Keeps what the newest scan saw, for readers of the run list.
+  pub(crate) fn publish(&self, scanned: Arc<Scanned>) {
+    crate::locked(&self.inner).scanned = Some(scanned);
+  }
+
+  /// What the newest scan saw; `None` before the first scan.
+  pub(crate) fn scanned(&self) -> Option<Arc<Scanned>> {
+    crate::locked(&self.inner).scanned.clone()
+  }
+
+  /// Asks the scan thread for a pass and wakes it: the receiver gets what that pass saw. `None` where no scan thread
+  /// runs, once the server stops, or past [`ASKS`] waiting requests; the receiver errs when the pass fails.
+  pub(crate) fn ask(&self) -> Option<oneshot::Receiver<Arc<Scanned>>> {
+    let mut inner = crate::locked(&self.inner);
+
+    if inner.closed || inner.asks.len() >= ASKS {
+      return None;
+    }
+
+    let wake = inner.wake.clone()?;
+    let (ask, answer) = oneshot::channel();
+    inner.asks.push(ask);
+    drop(inner);
+
+    wake.cancel();
+
+    Some(answer)
+  }
+
+  /// The scan thread's next round: `wake` is what a request fires from now on, and the requests that asked before are
+  /// taken, both under one lock, so no request is missed between two rounds. `None` says the scan thread leaves: the
+  /// requests waiting are let go, and their receivers err.
+  pub(crate) fn next_round(&self, wake: Option<Cancel>) -> Vec<Ask> {
+    let mut inner = crate::locked(&self.inner);
+
+    if inner.closed {
+      return Vec::new();
+    }
+
+    inner.wake = wake;
+
+    std::mem::take(&mut inner.asks)
+  }
+
+  /// Sends `messages`, in order, to every stream that carries `run` (every stream for `None`), under one lock: the
+  /// first message a stream's queue has no room for drops that stream, and a stream whose receiver is gone goes
+  /// silently. Never waits: the queues are bounded and only tried.
+  pub(crate) fn send_batch(&self, run: Option<&Key>, messages: &[Message]) {
+    if messages.is_empty() {
+      return;
+    }
+
+    #[cfg(test)]
+    if let Some(run) = run {
+      super::counts::locked_for(run, 0, 1);
+    }
+
     crate::locked(&self.inner).subscribers.retain(|subscriber| {
       if run.is_some_and(|run| !subscriber.runs.contains(run)) {
         return true;
       }
 
-      match subscriber.queue.try_send(message.clone()) {
-        Ok(()) => true,
-        Err(TrySendError::Full(_)) => {
-          tracing::info!(
-            stream = subscriber.id,
-            "a slow stream was dropped; its client reconnects"
-          );
-          false
+      for message in messages {
+        match subscriber.queue.try_send(message.clone()) {
+          Ok(()) => {}
+          Err(TrySendError::Full(_)) => {
+            tracing::info!(
+              stream = subscriber.id,
+              "a slow stream was dropped; its client reconnects"
+            );
+
+            return false;
+          }
+          Err(TrySendError::Closed(_)) => return false,
         }
-        Err(TrySendError::Disconnected(_)) => false,
       }
+
+      true
     });
   }
 }

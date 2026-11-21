@@ -9,7 +9,9 @@ use the_store::Key;
 
 use super::columns::{Axis, Point, RunColumns, Sent, reduce};
 use super::runs::px;
+use super::serve::ViewRoute;
 use super::sourced::Source;
+use super::view::Needs;
 use super::{ApiError, list_param};
 use crate::error::DashError;
 use crate::http::Shared;
@@ -18,7 +20,7 @@ use crate::http::response::Response;
 
 /// The reply of a series request.
 #[derive(Debug, Serialize)]
-struct SeriesReply {
+pub(crate) struct SeriesReply {
   /// The run.
   run: Key,
   /// The axis.
@@ -31,52 +33,67 @@ struct SeriesReply {
   series: BTreeMap<String, Vec<Sent>>,
 }
 
-/// `GET /api/runs/{id}/series?names=loss/total,lr&x=units&px=900`: the series named, from the column store, built
-/// from the run's reader the first time it is asked for.
-pub(super) fn series(shared: &Shared, id: &str, request: &Request) -> Result<Response, DashError> {
-  let run = the_runs::list::resolve(&shared.store, id)?;
-  let axis_name = request.param("x").unwrap_or("units");
-  let axis = Axis::parse(axis_name)
-    .ok_or_else(|| ApiError::BadRequest(format!("the axis `{axis_name}` is not units, epochs or time")))?;
-  let px = px(shared, request)?;
-  let names = list_param(request, "names");
-
-  let held = crate::locked(&shared.columns).holds(&run);
-
-  // Built outside the lock: a reader walks the chain and reads every segment, and other requests go on meanwhile.
-  // Columns too large to keep come back from the store and serve this reply alone.
-  let mut kept_out = None;
-
-  if !held {
-    let built = build(shared, &run)?;
-    kept_out = crate::locked(&shared.columns).insert(run, built);
-  }
-
-  let reply = if let Some(built) = &kept_out {
-    reply(run, axis, axis_name, px, &names, built)
-  } else {
-    let mut columns = crate::locked(&shared.columns);
-
-    if let Some(held) = columns.read(&run) {
-      reply(run, axis, axis_name, px, &names, held)
-    } else {
-      // Let go by another request's insert in between: read once more for this reply.
-      drop(columns);
-      reply(run, axis, axis_name, px, &names, &build(shared, &run)?)
-    }
-  };
-
-  Ok(Response::json(200, &reply))
+/// `GET /api/runs/{id}/series?names=loss/total,lr&x=units&px=900`: the series named, from the run's view.
+pub(crate) struct SeriesRoute {
+  /// The run as asked for.
+  id: String,
+  /// The axis, or why the request's does not read: refused once the run is found, as before.
+  axis: Result<(Axis, String), String>,
+  /// The width, or why the request's does not read.
+  px: Result<usize, String>,
+  /// The series asked for.
+  names: Vec<String>,
 }
 
-/// The columns of `run`, from its reader, with where a tail of its live journal starts.
-fn build(shared: &Shared, run: &Key) -> Result<RunColumns, DashError> {
-  // Taken before the reader opens: a line written in between is read twice and dropped by its `seq`, never missed.
-  let tail_from = crate::stream::stretch_ends(&shared.store, run);
-  let reader = the_runs::open(&shared.store, &run.to_hex())?;
-  let sealed = reader.record().is_some();
+impl SeriesRoute {
+  /// The route of run `id`'s series as `request` asks for them.
+  ///
+  /// # Errors
+  ///
+  /// None: a parameter that does not read is refused once the run is found, as it always was.
+  #[expect(clippy::unnecessary_wraps, reason = "every route maker returns a Result")]
+  pub(crate) fn new(shared: &Shared, id: &str, request: &Request) -> Result<Self, DashError> {
+    let axis_name = request.param("x").unwrap_or("units");
+    let axis = Axis::parse(axis_name)
+      .map(|axis| (axis, axis_name.to_owned()))
+      .ok_or_else(|| format!("the axis `{axis_name}` is not units, epochs or time"));
 
-  Ok(RunColumns::from_lines(reader.lines()).tailed_from(tail_from, sealed))
+    Ok(Self {
+      id: id.to_owned(),
+      axis,
+      px: px(shared, request).map_err(|error| error.to_string()),
+      names: list_param(request, "names").into_iter().map(str::to_owned).collect(),
+    })
+  }
+}
+
+impl ViewRoute for SeriesRoute {
+  type Picked = SeriesReply;
+
+  fn needs(&self) -> Needs {
+    Needs::Series
+  }
+
+  fn ids(&self) -> Vec<String> {
+    vec![self.id.clone()]
+  }
+
+  fn pick(&self, _: &Shared, run: &Key, view: &RunColumns) -> Result<SeriesReply, DashError> {
+    let (axis, axis_name) = self.axis.clone().map_err(ApiError::BadRequest)?;
+    let px = self.px.clone().map_err(ApiError::BadRequest)?;
+    let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+
+    Ok(reply(*run, axis, &axis_name, px, &names, view))
+  }
+
+  fn answer(&self, _: &Shared, picked: Vec<(Key, SeriesReply)>) -> Result<Response, DashError> {
+    let (_, reply) = picked
+      .into_iter()
+      .next()
+      .ok_or_else(|| ApiError::NotFound(self.id.clone()))?;
+
+    Ok(Response::json(200, &reply))
+  }
 }
 
 /// The reply for `names` of `columns`.
@@ -101,7 +118,7 @@ fn reply(run: Key, axis: Axis, axis_name: &str, px: usize, names: &[&str], colum
 
 /// `GET /api/runs/{id}/system?px=900`: the run's device samples over wall time, one series per reading, reduced.
 pub(super) fn system(shared: &Shared, id: &str, request: &Request) -> Result<Response, DashError> {
-  let reader = the_runs::open(&shared.store, id)?;
+  let reader = super::open_run(&shared.store, id, the_runs::ReadOptions::default())?;
   let run = *reader.run();
   let px = px(shared, request)?;
   let samples = reader.system();

@@ -4,6 +4,7 @@
 
 import { ApiError, Stream, control, controlToken, get, sourced, sourcedItems } from './api.js';
 import { ColumnStore } from './columns.js';
+import { inlined } from './snapshot.js';
 import { livePill, stateChip, STATES } from './parts/chips.js';
 import { applyTheme, count, cutParts, el, icon, pathIcon, storedTheme, themeSwitch } from './parts/dom.js';
 
@@ -23,6 +24,9 @@ const PAGES = [
 const INNER = { run: { view: 'run', within: 'runs', label: 'Run' } };
 
 /** The states the top bar counts, in the order it shows them. */
+/** How long the page waits for the stream's first `runs` and `now` messages before it reads them itself. */
+const FIRST_MESSAGES_MS = 3000;
+
 const COUNTED = ['running', 'paused', 'preparing', 'finishing', 'stale', 'failed', 'stopped'];
 
 /** The route the address's fragment names: `#/page/part/part?key=value`. */
@@ -240,7 +244,46 @@ async function navigate() {
   }
 }
 
-/** Starts the page: the theme, the shell, the three first reads, the stream, and the router. */
+/**
+ * The stream's first `runs` and `now` messages, which the server sends as a stream opens; `null` when the stream
+ * closes or they do not come in time, and at once in a snapshot, which has no stream.
+ */
+function firstMessages(stream) {
+  if (inlined()) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    const seen = { runs: false, now: null };
+    const listeners = [];
+    const finish = (value) => {
+      for (const [name, listener] of listeners) {
+        stream.removeEventListener(name, listener);
+      }
+
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const listen = (name, listener) => {
+      listeners.push([name, listener]);
+      stream.addEventListener(name, listener);
+    };
+    const timer = setTimeout(() => finish(null), FIRST_MESSAGES_MS);
+    const done = () => seen.runs && seen.now && finish(seen);
+
+    listen('runs', () => {
+      seen.runs = true;
+      done();
+    });
+    listen('now', (event) => {
+      seen.now = event.detail;
+      done();
+    });
+    listen('status', (event) => event.detail === 'closed' && finish(null));
+  });
+}
+
+/** Starts the page: the theme, the shell, the stream and its first messages (or the two reads they stand for), and the router. */
 async function start() {
   applyTheme(storedTheme());
   build(document.getElementById('app'));
@@ -253,20 +296,29 @@ async function start() {
   shell.stream.addEventListener('status', (event) => showStream(event.detail));
   shell.stream.addEventListener('line', (event) => shell.columns.add(event.detail));
 
-  // The page reads these once when it opens; from then on the stream's `runs` and `now` messages keep them current.
-  const [meta, now, runs] = await Promise.allSettled([get('meta'), get('now'), get('runs')]);
+  // The stream opens at once, and its first messages are the run list and the `now` data; from then on its `runs` and
+  // `now` messages keep them current. `meta` reads no store file and goes out beside it.
+  const first = firstMessages(shell.stream);
+  shell.stream.open();
+  const [meta, opened] = await Promise.allSettled([get('meta'), first]);
   shell.meta = meta.status === 'fulfilled' ? meta.value : null;
-  shell.now = now.status === 'fulfilled' ? now.value : null;
 
-  if (runs.status === 'fulfilled') {
-    shell.stream.seed(Array.isArray(runs.value) ? runs.value : (runs.value?.runs ?? []));
+  if (opened.status === 'fulfilled' && opened.value) {
+    shell.now = opened.value.now;
+  } else {
+    // Where the stream cannot open (and in a snapshot), the page reads both itself, as before.
+    const [now, runs] = await Promise.allSettled([get('now'), get('runs')]);
+    shell.now = now.status === 'fulfilled' ? now.value : null;
+
+    if (runs.status === 'fulfilled') {
+      shell.stream.seed(Array.isArray(runs.value) ? runs.value : (runs.value?.runs ?? []));
+    }
   }
 
   parts.version.textContent = shell.meta ? `version ${shell.meta.version}` : 'offline';
   showCounts(shell.now);
   showPill();
   showControl();
-  shell.stream.open();
 
   // The pill's age is the only thing a clock moves; it reads nothing from the server.
   setInterval(showPill, 1000);

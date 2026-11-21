@@ -21,25 +21,39 @@
 
 mod columns;
 mod compare;
+#[cfg(test)]
+pub(crate) mod counts;
 mod library;
 mod lineage;
 mod now;
 mod report;
 mod runs;
 mod series;
+mod serve;
 mod sourced;
+#[cfg(test)]
+mod tests;
+mod view;
 
 pub use columns::{Axis, Point, reduce};
 pub use now::free_bytes;
 
+pub(crate) use columns::Columns;
 #[cfg(test)]
 pub(crate) use columns::RunColumns;
-pub(crate) use columns::{Columns, Growing};
-pub(crate) use now::{JUST_FINISHED, Plans, StoreDisk, now_message};
+pub(crate) use now::{JUST_FINISHED, Now, Plans, StoreDisk, now_message};
 pub(crate) use runs::{encoded, now_unix_ms, settle};
+pub(crate) use serve::get_async;
 pub(crate) use sourced::{Row, Source};
+pub(crate) use view::{Built, Sent, lines_after};
 
-use the_runs::RunsError;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+use the_runs::list::RunSummary;
+use the_runs::plan::PlanFile;
+use the_runs::{ReadOptions, RunReader, RunsError};
+use the_store::{Key, Store};
 
 use crate::error::DashError;
 use crate::http::Shared;
@@ -55,25 +69,37 @@ pub enum ApiError {
   /// What the request names does not exist.
   #[error("{0}")]
   NotFound(String),
+  /// A read that several requests waited for failed: the one error each of them sees.
+  #[error(transparent)]
+  Shared(Arc<DashError>),
 }
 
-/// The answer to `GET /api/...`, `path` without its leading `api`.
+// One frees a request soon enough and keeps the global pool busy beside the other requests; more would only queue.
+/// Reads in flight per request, and per scan: of the matrix's reports, the trails, the attention and the snapshot.
+pub(crate) const FAN_OUT: NonZeroUsize = match NonZeroUsize::new(4) {
+  Some(limit) => limit,
+  None => NonZeroUsize::MIN,
+};
+
+/// The answer to `GET /api/...`, `path` without its leading `api`, read on this thread: views are built here rather
+/// than awaited, for a caller that may not wait on the runtime. A server answers the routes that read views with
+/// [`get_async`].
 pub(crate) fn get(shared: &Shared, path: &[&str], request: &Request) -> Response {
   let answer = match path {
     ["meta"] => now::meta(shared),
     ["now"] => now::now(shared),
     ["runs"] => runs::list(shared, request),
-    ["runs", id] => runs::run(shared, id),
-    ["runs", id, "series"] => series::series(shared, id, request),
+    ["runs", id] => serve::here(shared, Ok(runs::RunRoute::new(id))),
+    ["runs", id, "series"] => serve::here(shared, series::SeriesRoute::new(shared, id, request)),
     ["runs", id, "system"] => series::system(shared, id, request),
-    ["runs", id, "cards"] => runs::cards(shared, id, request),
+    ["runs", id, "cards"] => serve::here(shared, Ok(runs::CardsRoute::new(id, request))),
     ["runs", id, "report"] => report::report(shared, id),
-    ["runs", id, "events"] => runs::events(shared, id, request),
-    ["runs", id, "lineage"] => lineage::lineage(shared, id),
+    ["runs", id, "events"] => serve::here(shared, runs::EventsRoute::new(id, request)),
+    ["runs", id, "lineage"] => serve::here(shared, Ok(lineage::LineageRoute::new(id))),
     ["runs", id, "verify"] => lineage::verify(shared, id),
     ["runs", id, "export"] => lineage::export(shared, id, request),
-    ["diff"] => compare::diff(shared, request),
-    ["pair"] => compare::pair(shared, request),
+    ["diff"] => serve::here(shared, compare::DiffRoute::new(request)),
+    ["pair"] => serve::here(shared, compare::PairRoute::new(request)),
     ["matrix"] => compare::matrix(shared, request),
     ["devices"] => library::devices(shared),
     ["models"] => library::models(shared),
@@ -89,7 +115,11 @@ pub(crate) fn get(shared: &Shared, path: &[&str], request: &Request) -> Response
 /// The answer to a request that failed with `error`: 400 for a bad parameter, 404 for what does not exist, 409 for
 /// an ambiguous name, 500 for anything else.
 pub(crate) fn refusal(error: &DashError) -> Response {
-  let status = match error {
+  if let DashError::Cancelled = innermost(error) {
+    return Response::error(503, "the server is stopping");
+  }
+
+  let status = match innermost(error) {
     DashError::Api(ApiError::BadRequest(_)) => 400,
     DashError::Api(ApiError::NotFound(_)) | DashError::Runs(RunsError::UnknownRun { .. }) => 404,
     DashError::Runs(RunsError::AmbiguousRun { .. } | RunsError::NotLive { .. }) => 409,
@@ -101,6 +131,50 @@ pub(crate) fn refusal(error: &DashError) -> Response {
   }
 
   Response::error(status, &error.to_string())
+}
+
+/// The error a shared failure carries, however deep.
+fn innermost(error: &DashError) -> &DashError {
+  match error {
+    DashError::Api(ApiError::Shared(inner)) => innermost(inner),
+    error => error,
+  }
+}
+
+/// Opens the reader of run `id` with `options`: the one place the API opens a run, counted in tests.
+///
+/// # Errors
+///
+/// The errors of [`the_runs::open_with`].
+pub(crate) fn open_run(store: &Store, id: &str, options: ReadOptions) -> Result<RunReader, DashError> {
+  #[cfg(test)]
+  counts::opened(store.root());
+
+  Ok(the_runs::open_with(store, id, options)?)
+}
+
+/// Every run's summary, as [`the_runs::list()`] reads it: the one place the API lists runs, counted in tests.
+///
+/// # Errors
+///
+/// The errors of [`the_runs::list()`].
+pub(crate) fn list_runs(store: &Store) -> Result<Vec<RunSummary>, DashError> {
+  #[cfg(test)]
+  counts::listed(store.root());
+
+  Ok(the_runs::list(store)?)
+}
+
+/// The plan file `plan`: the one place the API reads one, counted in tests.
+///
+/// # Errors
+///
+/// The errors of [`the_runs::plan::read`].
+pub(crate) fn read_plan(store: &Store, plan: &Key) -> Result<PlanFile, DashError> {
+  #[cfg(test)]
+  counts::plan_read(store.root());
+
+  Ok(the_runs::plan::read(store, plan)?)
 }
 
 /// A required query parameter.

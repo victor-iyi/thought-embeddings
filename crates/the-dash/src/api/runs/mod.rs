@@ -1,14 +1,21 @@
 //! The run endpoints: the listing, one run, its score cards, its held-out report, its events, its lineage and
 //! `verify`, and its exports. A run is opened with the one reader, whose walk is `chain::read`; nothing is moved.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use serde_json::value::RawValue;
-use the_runs::event::{Event, Purpose};
+use the_runs::event::Event;
 use the_runs::list::{RunSummary, State};
-use the_runs::{RunReader, RunsError, live};
+use the_runs::segment::chain::Chain;
+use the_runs::{RunsError, live};
+use the_store::io::Lane;
 use the_store::{Artifact, Key, Store};
 
+use super::columns::RunColumns;
+use super::serve::ViewRoute;
 use super::sourced::{Row, Source, rows};
+use super::view::{Needs, io_failure};
 use super::{ApiError, list_param, number_param, ok};
 use crate::error::DashError;
 use crate::http::Shared;
@@ -18,24 +25,90 @@ use crate::http::response::Response;
 /// The most lines one events reply holds; the reply names the `seq` to ask after for the rest.
 const EVENTS_PAGE: usize = 5000;
 
+mod events;
+
+pub(crate) use events::{CardsRoute, EventRow, EventsRoute};
+
 /// `GET /api/runs?state=&q=&plan=`: run summaries, newest first, or a plan's in plan order.
 pub(super) fn list(shared: &Shared, request: &Request) -> Result<Response, DashError> {
   let store = &shared.store;
   let mut summaries = match request.param("plan").filter(|plan| !plan.is_empty()) {
     Some(plan) => {
-      let file = the_runs::plan::read(store, &plan_key(store, plan)?)?;
+      let file = super::read_plan(store, &plan_key(store, plan)?)?;
       the_runs::list::plan(store, &file.runs)?
     }
-    None => the_runs::list(store)?,
+    None => super::list_runs(store)?,
   };
 
   settle(shared, &mut summaries);
 
-  let states = list_param(request, "state");
-  let query = request.param("q").unwrap_or_default().to_lowercase();
+  let wanted = Wanted::of(request);
+  summaries.retain(|summary| wanted.keeps(summary));
 
-  summaries.retain(|summary| {
-    let state_ok = states.is_empty() || states.contains(&state_name(summary.state).as_str());
+  ok(&RunsReply {
+    runs: rows(store, summaries)?,
+  })
+}
+
+/// [`list`] on the runtime: without `plan`, the rows of the scan's list once it caught up with the store, joined as
+/// they were made; else, or where no scan runs, [`list`] on the call lane.
+///
+/// # Errors
+///
+/// As [`list`], and [`DashError::Cancelled`] once the server stops.
+pub(super) async fn list_async(shared: &Arc<Shared>, request: Request) -> Result<Response, DashError> {
+  let planned = request.param("plan").is_some_and(|plan| !plan.is_empty());
+  let scanned = if planned {
+    None
+  } else {
+    crate::stream::caught_up(shared).await
+  };
+
+  let Some(scanned) = scanned else {
+    let (cancel, shared) = (shared.cancel.clone(), Arc::clone(shared));
+
+    return the_io::blocking(Lane::Call, &cancel, move |_| list(&shared, &request))
+      .await
+      .map_err(io_failure)?;
+  };
+
+  let wanted = Wanted::of(&request);
+  let rows: Vec<&str> = scanned
+    .summaries
+    .iter()
+    .zip(&scanned.rows)
+    .filter(|(summary, _)| wanted.keeps(summary))
+    .map(|(_, row)| &**row)
+    .collect();
+
+  Ok(Response::new(
+    200,
+    "application/json",
+    format!(r#"{{"runs":[{}]}}"#, rows.join(",")).into_bytes(),
+  ))
+}
+
+/// What a listing keeps: the states asked for, and the runs whose fields or key match `q`.
+struct Wanted<'a> {
+  /// The states, by name; every state when empty.
+  states: Vec<&'a str>,
+  /// `q`, lowercased; every run when empty.
+  query: String,
+}
+
+impl<'a> Wanted<'a> {
+  /// What `request`'s `state` and `q` ask for.
+  fn of(request: &'a Request) -> Self {
+    Self {
+      states: list_param(request, "state"),
+      query: request.param("q").unwrap_or_default().to_lowercase(),
+    }
+  }
+
+  /// Whether the listing keeps `summary`.
+  fn keeps(&self, summary: &RunSummary) -> bool {
+    let query = &self.query;
+    let state_ok = self.states.is_empty() || self.states.contains(&state_name(summary.state).as_str());
     let query_ok = query.is_empty()
       || [
         &summary.name,
@@ -45,15 +118,11 @@ pub(super) fn list(shared: &Shared, request: &Request) -> Result<Response, DashE
         &summary.held_out,
       ]
       .iter()
-      .any(|field| field.to_lowercase().contains(&query))
-      || summary.key.to_hex().starts_with(&query);
+      .any(|field| field.to_lowercase().contains(query))
+      || summary.key.to_hex().starts_with(query);
 
     state_ok && query_ok
-  });
-
-  ok(&RunsReply {
-    runs: rows(store, summaries)?,
-  })
+  }
 }
 
 /// A listing as the server shows it: the tier's claims merged in, and runs of another numerics epoch marked foreign.
@@ -124,26 +193,6 @@ struct RunReply {
   control: serde_json::Value,
 }
 
-/// The reply of `GET /api/runs/{id}/cards`.
-#[derive(Debug, Serialize)]
-struct CardsReply {
-  /// The run.
-  run: Key,
-  /// Its score events.
-  cards: Vec<CardRow>,
-}
-
-/// The reply of `GET /api/runs/{id}/events`.
-#[derive(Debug, Serialize)]
-struct EventsReply {
-  /// The run.
-  run: Key,
-  /// The lines.
-  lines: Vec<EventRow>,
-  /// The `seq` to ask after for the next page; `None` on the last.
-  next: Option<u64>,
-}
-
 /// A JSON file kept as its bytes, with its source.
 #[derive(Debug, Serialize)]
 struct Document {
@@ -155,7 +204,7 @@ struct Document {
 
 /// One state a run published, as its `state` line says.
 #[derive(Debug, Serialize)]
-struct StateRow {
+pub(crate) struct StateRow {
   /// The line's `seq`.
   seq: u64,
   /// The state's key.
@@ -177,84 +226,128 @@ struct StateRow {
 }
 
 /// `GET /api/runs/{id}`: the summary, the record's card or `open.json`, the heartbeat, the states, the segments, the
-/// pins, and what a resume would do.
-pub(super) fn run(shared: &Shared, id: &str) -> Result<Response, DashError> {
-  let store = &shared.store;
-  let reader = the_runs::open(store, id)?;
-  let run = *reader.run();
+/// pins, and what a resume would do. The states, the segments and the record come from the run's view; the rest is read
+/// fresh.
+pub(crate) struct RunRoute {
+  /// The run as asked for.
+  id: String,
+}
 
-  let mut summary = the_runs::list::summary(store, &run)?.unwrap_or_else(|| RunSummary::bare(run, State::Pending));
-  foreign(shared, std::slice::from_mut(&mut summary));
-  let state = summary.state;
-  let row = Row::of(store, summary)?;
+impl RunRoute {
+  /// The route of run `id`.
+  pub(crate) fn new(id: &str) -> Self {
+    Self { id: id.to_owned() }
+  }
+}
 
-  let card = match reader.record() {
-    Some(record) => store
-      .get(record)?
-      .map(|artifact| document(&artifact, "card.json"))
-      .transpose()?,
-    None => None,
-  };
-  let dir = live::folder(store, &run)?;
-  let open = read_raw(&dir.join("open.json"))?.map(|json| Document {
-    source: Source::journal(run),
-    json,
-  });
+/// What `GET /api/runs/{id}` takes of a view.
+pub(crate) struct RunPicked {
+  /// Every state the run published.
+  states: Vec<StateRow>,
+  /// The chain's links.
+  segments: Vec<serde_json::Value>,
+  /// The record, once there is one.
+  record: Option<Key>,
+}
 
-  let states: Vec<StateRow> = reader
-    .lines()
-    .iter()
-    .filter_map(|line| match &line.line.event {
-      Event::State {
-        state,
-        output,
-        unit,
-        part,
-        bytes,
-        why,
-        ..
-      } => Some(StateRow {
-        seq: line.line.seq,
-        state: *state,
-        output: *output,
-        unit: *unit,
-        part: *part,
-        bytes: *bytes,
-        why: *why,
-        lost: line.lost,
-        source: Source::of_line(&run, line.source, line.line.seq),
-      }),
-      _ => None,
+impl ViewRoute for RunRoute {
+  type Picked = RunPicked;
+
+  fn needs(&self) -> Needs {
+    Needs::Lines
+  }
+
+  fn ids(&self) -> Vec<String> {
+    vec![self.id.clone()]
+  }
+
+  fn pick(&self, _: &Shared, run: &Key, view: &RunColumns) -> Result<RunPicked, DashError> {
+    let states = view
+      .lines()
+      .iter()
+      .map(|line| &line.line)
+      .filter_map(|line| match &line.line.event {
+        Event::State {
+          state,
+          output,
+          unit,
+          part,
+          bytes,
+          why,
+          ..
+        } => Some(StateRow {
+          seq: line.line.seq,
+          state: *state,
+          output: *output,
+          unit: *unit,
+          part: *part,
+          bytes: *bytes,
+          why: *why,
+          lost: line.lost,
+          source: Source::of_line(run, line.source, line.line.seq),
+        }),
+        _ => None,
+      })
+      .collect();
+
+    Ok(RunPicked {
+      states,
+      segments: view.chain().map_or_else(Vec::new, segments),
+      record: view.record().copied(),
     })
-    .collect();
+  }
 
-  let observed = reader.observed().map(|observed| {
-    serde_json::json!({
-      "live": observed.live,
-      "state": observed.state,
-      "status": observed.status,
-      "holder": observed.holder,
-      "source": Source::journal(run),
+  fn answer(&self, shared: &Shared, picked: Vec<(Key, RunPicked)>) -> Result<Response, DashError> {
+    let Some((run, picked)) = picked.into_iter().next() else {
+      return Err(ApiError::NotFound(format!("no run is known as `{}`", self.id)).into());
+    };
+    let store = &shared.store;
+
+    let mut summary = the_runs::list::summary(store, &run)?.unwrap_or_else(|| RunSummary::bare(run, State::Pending));
+    foreign(shared, std::slice::from_mut(&mut summary));
+    let state = summary.state;
+    let row = Row::of(store, summary)?;
+
+    let card = match picked.record {
+      Some(record) => store
+        .get(&record)?
+        .map(|artifact| document(&artifact, "card.json"))
+        .transpose()?,
+      None => None,
+    };
+    let dir = live::folder(store, &run)?;
+    let open = read_raw(&dir.join("open.json"))?.map(|json| Document {
+      source: Source::journal(run),
+      json,
+    });
+
+    let observed = live::observe(store, &run)?.map(|observed| {
+      serde_json::json!({
+        "live": observed.live,
+        "state": observed.state,
+        "status": observed.status,
+        "holder": observed.holder,
+        "source": Source::journal(run),
+      })
+    });
+    let claimed = shared.claims.holds(&run);
+
+    ok(&RunReply {
+      run: row,
+      card,
+      open,
+      observed,
+      states: picked.states,
+      segments: picked.segments,
+      pins: pins(store, &run)?,
+      control: serde_json::json!({ "on": shared.guard.control(), "resume": crate::control::resume_by(state, claimed) }),
     })
-  });
-  let claimed = shared.claims.holds(&run);
-
-  ok(&RunReply {
-    run: row,
-    card,
-    open,
-    observed,
-    states,
-    segments: segments(&reader),
-    pins: pins(store, &run)?,
-    control: serde_json::json!({ "on": shared.guard.control(), "resume": crate::control::resume_by(state, claimed) }),
-  })
+  }
 }
 
 /// The links of a run's chain, each its own source.
-pub(super) fn segments(reader: &RunReader) -> Vec<serde_json::Value> {
-  reader
-    .chain()
+pub(super) fn segments(chain: &Chain) -> Vec<serde_json::Value> {
+  chain
     .links
     .iter()
     .map(|link| {
@@ -302,122 +395,6 @@ fn read_raw(path: &std::path::Path) -> Result<Option<Box<RawValue>>, DashError> 
   RawValue::from_string(text)
     .map(Some)
     .map_err(|error| ApiError::NotFound(format!("{} is not JSON: {error}", path.display())).into())
-}
-
-/// One score event, its card byte for byte.
-#[derive(Debug, Serialize)]
-struct CardRow {
-  /// The line's `seq`.
-  seq: u64,
-  /// Units done.
-  u: u64,
-  /// Unix seconds.
-  t: f64,
-  /// What was scored.
-  label: String,
-  /// Why it was computed.
-  purpose: Purpose,
-  /// The scorecard artifact's key.
-  scorecard: Key,
-  /// Done again later.
-  lost: bool,
-  /// Where the line was read.
-  source: Source,
-  /// Verdict's JSON, as it was written.
-  card: Box<RawValue>,
-}
-
-/// `GET /api/runs/{id}/cards?purpose=&label=`: the run's score events, cards byte for byte.
-pub(super) fn cards(shared: &Shared, id: &str, request: &Request) -> Result<Response, DashError> {
-  let reader = the_runs::open(&shared.store, id)?;
-  let run = *reader.run();
-  let purpose = request.param("purpose").filter(|value| !value.is_empty());
-  let label = request.param("label").filter(|value| !value.is_empty());
-
-  let cards: Vec<CardRow> = reader
-    .lines()
-    .iter()
-    .filter_map(|line| match &line.line.event {
-      Event::Score {
-        purpose: kind,
-        label: scored,
-        scorecard,
-        card,
-        ..
-      } => {
-        let purpose_ok = purpose.is_none_or(|wanted| serde_json::to_value(kind).is_ok_and(|kind| kind == wanted));
-        let label_ok = label.is_none_or(|wanted| wanted == scored);
-
-        (purpose_ok && label_ok).then(|| CardRow {
-          seq: line.line.seq,
-          u: line.line.u,
-          t: line.line.t,
-          label: scored.clone(),
-          purpose: *kind,
-          scorecard: *scorecard,
-          lost: line.lost,
-          source: Source::of_line(&run, line.source, line.line.seq),
-          card: card.clone(),
-        })
-      }
-      _ => None,
-    })
-    .collect();
-
-  ok(&CardsReply { run, cards })
-}
-
-/// One line as an events reply sends it.
-#[derive(Debug, Serialize)]
-struct EventRow {
-  /// The line's `seq`.
-  seq: u64,
-  /// The attempt that wrote it.
-  attempt: u32,
-  /// Done again later.
-  lost: bool,
-  /// Where it was read.
-  source: Source,
-  /// The line as the journal holds it.
-  line: Box<RawValue>,
-}
-
-/// `GET /api/runs/{id}/events?after=SEQ&kinds=`: lines after `after`, of the kinds named, a page at a time.
-pub(super) fn events(shared: &Shared, id: &str, request: &Request) -> Result<Response, DashError> {
-  let reader = the_runs::open(&shared.store, id)?;
-  let run = *reader.run();
-  let after = request
-    .param("after")
-    .map(str::parse::<u64>)
-    .transpose()
-    .map_err(|_| DashError::from(ApiError::BadRequest("the parameter `after` is not a number".to_owned())))?;
-  let kinds = list_param(request, "kinds");
-
-  let mut rows = Vec::new();
-  let mut next = None;
-
-  for line in reader.lines() {
-    if after.is_some_and(|after| line.line.seq <= after)
-      || (!kinds.is_empty() && !kinds.contains(&line.line.event.kind()))
-    {
-      continue;
-    }
-
-    if rows.len() == EVENTS_PAGE {
-      next = rows.last().map(|row: &EventRow| row.seq);
-      break;
-    }
-
-    rows.push(EventRow {
-      seq: line.line.seq,
-      attempt: line.attempt,
-      lost: line.lost,
-      source: Source::of_line(&run, line.source, line.line.seq),
-      line: encoded(&line.line)?,
-    });
-  }
-
-  ok(&EventsReply { run, lines: rows, next })
 }
 
 /// A line as the journal writes it, without its newline.

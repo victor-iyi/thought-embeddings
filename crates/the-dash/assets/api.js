@@ -195,9 +195,18 @@ export class Stream extends EventTarget {
     source.addEventListener('line', (event) => this.onLine(event.data));
   }
 
-  /** Carries `runs` (keys or ids; at most {@link STREAM_RUNS}), reopening the stream only when the set changed. */
-  watch(runs) {
+  /**
+   * Carries `runs` (keys or ids; at most {@link STREAM_RUNS}), reopening the stream only when the set changed. `after`
+   * maps a run to the newest `seq` the page already read of it, so the stream sends only what came after.
+   */
+  watch(runs, after = new Map()) {
     const next = [...new Set(runs)].slice(0, STREAM_RUNS);
+
+    for (const [run, seq] of after) {
+      if (next.includes(run) && typeof seq === 'number' && (this.seqs.get(run) ?? -1) < seq) {
+        this.seqs.set(run, seq);
+      }
+    }
 
     if (runs.length > STREAM_RUNS) {
       console.warn(`one stream carries at most ${STREAM_RUNS} runs; the first ${STREAM_RUNS} are watched`);

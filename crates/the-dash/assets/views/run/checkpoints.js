@@ -28,7 +28,7 @@ const WEIGHT_EXPORTS = [
   ['bpk', 'bpk', 'Native: tensors with their parameter ids, the optimiser record and metadata; the only format a run resumes from'],
   ['safetensors', 'safetensors', 'Tensors and a metadata map, with Burn or PyTorch names; no graph and no parameter ids (they follow from the paths); with --state, the optimiser moments and the cursor'],
   ['torch', 'pt', 'A state dict only, never a pickled module or optimiser; little-endian; a file above 4 GiB is refused'],
-  ['onnx', 'onnx', 'Inference only, for the encoder (not the Python-equivalent arm); the fit and the training montage are baked in; no training graph'],
+  ['onnx', 'onnx', 'Inference only, for the encoder; the fit and the training montage are baked in; no training graph'],
 ];
 
 /** The lineage graph of a lineage reply: the bill, the segments in order, forks and losing copies, the record and report. */

@@ -29,6 +29,36 @@ pub type Failure = Box<dyn std::error::Error>;
 /// How long a test waits for something the server does on its own timer.
 pub const PATIENCE: Duration = Duration::from_secs(15);
 
+/// Runs `body` in a child process of this test binary, as the test `test` alone, with `env` added and `var` naming the
+/// test; in that child it runs `body` itself. The runtime and the store's lanes are sized once per process, and a
+/// thread count needs a process no other test shares.
+///
+/// # Errors
+///
+/// When the child cannot start, fails, or does not run exactly the one test; in the child, as `body` fails.
+pub fn in_child(var: &str, test: &str, env: &[(&str, &str)], body: impl FnOnce() -> Checked) -> Checked {
+  if std::env::var(var).is_ok_and(|child| child == test) {
+    return body();
+  }
+
+  let output = std::process::Command::new(std::env::current_exe()?)
+    .args([test, "--exact", "--test-threads", "1", "--nocapture"])
+    .env(var, test)
+    .env("THE_NO_DOTENV", "1")
+    .envs(env.iter().copied())
+    .output()?;
+  let (out, err) = (
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr),
+  );
+
+  if !output.status.success() || !out.contains("1 passed") {
+    return Err(format!("{test} failed in its child process:\n{out}\n{err}").into());
+  }
+
+  Ok(())
+}
+
 /// The options the tests serve with: a free port on loopback, the fixture registry, and the store's disk never read.
 #[must_use]
 pub fn options() -> DashOptions {
@@ -107,7 +137,9 @@ impl Reply {
   }
 }
 
-/// Sends `raw` to `address` and reads the whole answer.
+/// Sends `raw` to `address` and reads one answer: its head, then as many bytes as its length says (none for a
+/// `HEAD` request or a 1xx, 204 or 304 status), and to the close only when it states no length. The server keeps
+/// the connection open, so reading to the close would wait for it to close an idle connection.
 ///
 /// # Errors
 ///
@@ -118,7 +150,48 @@ pub fn exchange(address: &str, raw: &[u8]) -> Result<Reply, Failure> {
   stream.write_all(raw)?;
 
   let mut bytes = Vec::new();
-  stream.read_to_end(&mut bytes)?;
+  let mut chunk = [0_u8; 4096];
+
+  let end = loop {
+    if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+      break end + 4;
+    }
+
+    let read = stream.read(&mut chunk)?;
+
+    if read == 0 {
+      return parse_reply(&bytes);
+    }
+
+    bytes.extend_from_slice(&chunk[..read]);
+  };
+
+  let head = parse_reply(&bytes[..end])?;
+  let bodiless = raw.starts_with(b"HEAD ") || head.status < 200 || head.status == 204 || head.status == 304;
+  let length = match head.header("content-length") {
+    _ if bodiless => Some(0),
+    Some(length) => Some(length.parse::<usize>()?),
+    None => None,
+  };
+
+  match length {
+    Some(length) => {
+      while bytes.len() < end + length {
+        let read = stream.read(&mut chunk)?;
+
+        if read == 0 {
+          break;
+        }
+
+        bytes.extend_from_slice(&chunk[..read]);
+      }
+
+      bytes.truncate(end + length);
+    }
+    None => {
+      stream.read_to_end(&mut bytes)?;
+    }
+  }
 
   parse_reply(&bytes)
 }

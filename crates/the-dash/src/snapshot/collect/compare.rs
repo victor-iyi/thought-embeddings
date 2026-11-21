@@ -10,7 +10,7 @@ use crate::error::DashError;
 
 impl Reader<'_> {
   /// Each run against the base arm's run of the same experiment, dataset, fold and seed, which the Run page asks for.
-  pub(super) fn diffs(&mut self, rows: &[Value]) -> Result<(), DashError> {
+  pub(super) async fn diffs(&mut self, rows: &[Value]) -> Result<(), DashError> {
     for row in rows {
       let base = rows.iter().find(|other| {
         other["key"] != row["key"]
@@ -21,7 +21,9 @@ impl Reader<'_> {
       });
 
       if let (Some(base), Some(key)) = (base, row["key"].as_str()) {
-        self.maybe_keep(&format!("diff?runs={},{key}", base["key"].as_str().unwrap_or_default()))?;
+        self
+          .maybe_keep(&format!("diff?runs={},{key}", base["key"].as_str().unwrap_or_default()))
+          .await?;
       }
     }
 
@@ -31,7 +33,7 @@ impl Reader<'_> {
   /// What the Compare page asks for the runs it is opened on, in the order named, with its default metric: the recipe
   /// paths that differ, and each run's paired interval against the first run of its gallery key, for every label and
   /// role.
-  pub(super) fn compare(&mut self, runs: &[String]) -> Result<(), DashError> {
+  pub(super) async fn compare(&mut self, runs: &[String]) -> Result<(), DashError> {
     if runs.len() < 2 {
       return Ok(());
     }
@@ -43,7 +45,7 @@ impl Reader<'_> {
       return Ok(());
     }
 
-    self.maybe_keep(&diff)?;
+    self.maybe_keep(&diff).await?;
 
     for role in ["validation", "held_out"] {
       let mut by_label: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
@@ -61,10 +63,12 @@ impl Reader<'_> {
           let reference = *first.entry(gallery.as_str()).or_insert(key.as_str());
 
           if reference != key {
-            self.maybe_keep(&format!(
-              "pair?a={key}&b={reference}&label={}&metric=rank_percentile&role={role}",
-              encode(&label)
-            ))?;
+            self
+              .maybe_keep(&format!(
+                "pair?a={key}&b={reference}&label={}&metric=rank_percentile&role={role}",
+                encode(&label)
+              ))
+              .await?;
           }
         }
       }

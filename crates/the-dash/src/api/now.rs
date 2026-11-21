@@ -1,22 +1,30 @@
 //! The home page's data: `/api/meta`, `/api/now` (the live strip, matrices in motion, what needs attention, what just
 //! finished), and the `now` message the tailer sends on the stream once a second when it changed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Serialize;
+use the_io::IoError;
 use the_runs::event::Event;
 use the_runs::list::{RunSummary, State};
-use the_runs::plan::PlanFile;
+use the_runs::reader::ReadLine;
+use the_store::io::Lane;
 use the_store::{Key, Store};
 
 mod disk;
+mod plans;
 
 pub(crate) use self::disk::StoreDisk;
 pub use self::disk::free_bytes;
 use self::disk::{StoreAttention, store_warning};
-use super::ok;
-use super::runs::{settle, state_name};
+pub(crate) use self::plans::Plans;
+use self::plans::{Matrix, matrices};
+use super::columns::RunColumns;
+use super::runs::{EventRow, EventsRoute, settle, state_name};
 use super::sourced::{Row, Source};
+use super::view::{Needs, io_failure, view, view_here};
+use super::{FAN_OUT, ok};
 use crate::error::DashError;
 use crate::http::Shared;
 use crate::http::response::Response;
@@ -27,9 +35,6 @@ const ATTEMPTS_WARNED: u32 = 3;
 
 /// How many finished runs the home page shows.
 pub(crate) const JUST_FINISHED: usize = 5;
-
-/// The most plans whose files the tailer keeps read.
-const PLANS_KEPT: usize = 64;
 
 /// `GET /api/meta`: the store, the host, what this binary was built with, and whether control is on.
 pub(super) fn meta(shared: &Shared) -> Result<Response, DashError> {
@@ -122,16 +127,20 @@ pub(crate) fn attention_of(store: &Store, summaries: &[RunSummary]) -> Vec<Atten
   found
 }
 
-/// What a run's own events say needs attention: its warnings by code, a resume whose tuning digest changed, a score
-/// with no floor, and for a run that died, the units it did since its last state.
-fn attention_in_events(store: &Store, summary: &RunSummary) -> Result<Vec<Attention>, DashError> {
-  let reader = the_runs::open(store, &summary.key.to_hex())?;
+/// What a run's own events say needs attention, read from its view: its warnings by code, a resume whose tuning
+/// digest changed, a score with no floor, and for a run that died, the units it did since its last state.
+pub(crate) fn attention_in_view(view: &RunColumns, summary: &RunSummary) -> Vec<Attention> {
+  attention_in_lines(view.lines().iter().map(|line| &line.line), summary)
+}
+
+/// What `lines` say needs attention for `summary`'s run, in their order.
+fn attention_in_lines<'a>(lines: impl Iterator<Item = &'a ReadLine>, summary: &RunSummary) -> Vec<Attention> {
   let run = summary.key;
   let mut found = Vec::new();
   let mut last_state_unit = 0;
   let mut last_unit = 0;
 
-  for line in reader.lines().iter().filter(|line| !line.lost) {
+  for line in lines.filter(|line| !line.lost) {
     let source = Source::of_line(&run, line.source, line.line.seq);
     let mut add = |code: &str, text: String, count: Option<u64>| {
       found.push(Attention {
@@ -181,7 +190,16 @@ fn attention_in_events(store: &Store, summary: &RunSummary) -> Result<Vec<Attent
     });
   }
 
-  Ok(found)
+  found
+}
+
+/// What a run's own events say needs attention, from a reader of its own: the answer before views, which the tests
+/// compare the view's with.
+#[cfg(test)]
+pub(crate) fn attention_in_events(store: &Store, summary: &RunSummary) -> Result<Vec<Attention>, DashError> {
+  let reader = the_runs::open(store, &summary.key.to_hex())?;
+
+  Ok(attention_in_lines(reader.lines().iter(), summary))
 }
 
 /// Whether a card holds a metric with an empty list of floors.
@@ -195,158 +213,9 @@ fn no_floor(card: &str) -> bool {
   })
 }
 
-/// The files of the plans this store pins, read once each: a plan never changes under its key.
-#[derive(Debug, Default)]
-pub(crate) struct Plans {
-  /// Each plan read so far, by key, with the scan that last listed it.
-  read: HashMap<Key, (PlanFile, u64)>,
-  /// A counter that orders scans.
-  clock: u64,
-}
-
-impl Plans {
-  /// The pinned plans as (pin name, key, file), read from the local store; a plan that does not read is left out.
-  ///
-  /// # Errors
-  ///
-  /// The store's errors.
-  pub(crate) fn pinned(&mut self, store: &Store) -> Result<Vec<(String, Key, &PlanFile)>, DashError> {
-    let local = store.without_tier();
-    let pinned = local.pins_with_prefix(the_runs::pins::PLAN_PREFIX)?;
-    self.clock += 1;
-
-    for (_, key) in &pinned {
-      if let Some((_, used)) = self.read.get_mut(key) {
-        *used = self.clock;
-      } else if let Ok(file) = the_runs::plan::read(&local, key) {
-        self.read.insert(*key, (file, self.clock));
-      }
-    }
-
-    // Past the bound, the plans listed longest ago go first; those listed by this scan go last.
-    while self.read.len() > PLANS_KEPT.max(pinned.len()) {
-      let Some(oldest) = self.read.iter().min_by_key(|(_, (_, used))| *used).map(|(key, _)| *key) else {
-        break;
-      };
-
-      self.read.remove(&oldest);
-    }
-
-    Ok(
-      pinned
-        .into_iter()
-        .filter_map(|(name, key)| self.read.get(&key).map(|(file, _)| (name, key, file)))
-        .collect(),
-    )
-  }
-}
-
-/// One plan with unfinished runs.
-#[derive(Debug, Serialize)]
-struct Matrix {
-  /// Its pin.
-  pin: String,
-  /// Its key.
-  plan: Key,
-  /// The experiment.
-  experiment: String,
-  /// The dataset.
-  dataset: String,
-  /// Runs finished.
-  finished: usize,
-  /// Runs in all.
-  total: usize,
-  /// The mean wall time of a finished run, for the estimate of the rest.
-  mean_finished_ms: Option<u64>,
-  /// One cell per run, in plan order.
-  cells: Vec<serde_json::Value>,
-  /// Where the plan was read.
-  source: Source,
-}
-
-/// The plans with unfinished runs, with each run's state: its local summary's, except that a run this machine has not
-/// started is finished when `claims` last found its record on the tier. Those runs are handed to `claims` to ask the
-/// tier about at its own cadence, never in this scan.
-fn matrices(
-  store: &Store,
-  plans: &mut Plans,
-  summaries: &[RunSummary],
-  claims: Option<&ClaimsCache>,
-) -> Result<Vec<Matrix>, DashError> {
-  let by_key: BTreeMap<Key, &RunSummary> = summaries.iter().map(|summary| (summary.key, summary)).collect();
-  let on_tier = claims.map_or_default(ClaimsCache::finished_on_tier);
-  let mut unknown = BTreeSet::new();
-  let mut found = Vec::new();
-
-  // A planned run this machine has not started is listed as pending, or not at all.
-  let here = |run: &Key| by_key.get(run).filter(|summary| summary.state != State::Pending);
-
-  for (pin, key, file) in plans.pinned(store)? {
-    unknown.extend(file.runs.iter().map(|run| run.key).filter(|run| here(run).is_none()));
-
-    let states: Vec<State> = file
-      .runs
-      .iter()
-      .map(|run| match here(&run.key) {
-        Some(summary) => summary.state,
-        None if on_tier.contains(&run.key) => State::Finished,
-        None => State::Pending,
-      })
-      .collect();
-    let finished = states.iter().filter(|state| **state == State::Finished).count();
-
-    if finished == file.runs.len() {
-      continue;
-    }
-
-    let durations: Vec<u64> = file
-      .runs
-      .iter()
-      .filter_map(|run| by_key.get(&run.key))
-      .filter(|summary| summary.state == State::Finished && summary.started_unix_ms > 0)
-      .map(|summary| summary.updated_unix_ms.saturating_sub(summary.started_unix_ms))
-      .collect();
-    let mean_finished_ms = (!durations.is_empty()).then(|| durations.iter().sum::<u64>() / durations.len() as u64);
-
-    let cells = file
-      .runs
-      .iter()
-      .zip(&states)
-      .map(|(run, state)| {
-        let source = match here(&run.key) {
-          Some(summary) => Source::of_summary(store, summary),
-          None if *state == State::Finished => Source::artifact(run.key),
-          None => Source::journal(run.key),
-        };
-
-        serde_json::json!({ "arm": run.arm, "seed": run.seed, "held_out": run.held_out, "run": run.key,
-          "state": state, "source": source })
-      })
-      .collect();
-
-    found.push(Matrix {
-      pin,
-      plan: key,
-      experiment: file.experiment.clone(),
-      dataset: file.dataset.clone(),
-      finished,
-      total: file.runs.len(),
-      mean_finished_ms,
-      cells,
-      source: Source::artifact(key),
-    });
-  }
-
-  if let Some(claims) = claims {
-    claims.ask(unknown);
-  }
-
-  Ok(found)
-}
-
 /// The home page's data with no event read: counts, the newest heartbeat, live rows, matrices in motion, what the
 /// summaries say needs attention, and the runs just finished.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Now {
   /// Runs by state.
   counts: BTreeMap<String, usize>,
@@ -362,7 +231,22 @@ pub(crate) struct Now {
   store_attention: Vec<StoreAttention>,
   /// The last runs finished.
   just_finished: Vec<Row>,
+  /// Each open run's score, selection and state lines, as its events reply sends them; only in `/api/now`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  trails: Option<Vec<Trail>>,
 }
+
+/// One open run's trail: its `score`, `selection` and `state` lines, as `events?kinds=score,selection,state` sends them.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Trail {
+  /// The run.
+  run: Key,
+  /// Its lines, every page joined.
+  lines: Vec<EventRow>,
+}
+
+/// The kinds of line a trail holds.
+const TRAIL_KINDS: [&str; 3] = ["score", "selection", "state"];
 
 /// Whether a run in `state` is open: its trainer holds or is taking its lock.
 pub(crate) fn is_live(state: State) -> bool {
@@ -419,34 +303,146 @@ pub(crate) fn now_message(
     attention: attention_of(store, summaries),
     store_attention: store_warning(disk),
     just_finished: finished.into_iter().map(row_of).collect::<Result<_, _>>()?,
+    trails: None,
   })
 }
 
-/// `GET /api/now`: the `now` data, with what open, failed and stale runs' own events say needs attention.
-pub(super) fn now(shared: &Shared) -> Result<Response, DashError> {
+/// The runs whose own events `/api/now` reads for attention: the open, failed and stale ones.
+fn read_for_attention(summary: &RunSummary) -> bool {
+  is_live(summary.state) || matches!(summary.state, State::Failed | State::Stale)
+}
+
+/// `run`'s trail from its view.
+fn trail_of(run: &Key, view: &RunColumns) -> Trail {
+  let route = EventsRoute::of_kinds(&run.to_hex(), &TRAIL_KINDS);
+
+  Trail {
+    run: *run,
+    lines: route.page_up_to(run, view.lines().iter(), usize::MAX).0,
+  }
+}
+
+/// The `now` data of `/api/now` before any event is read, and the summaries it was made of.
+///
+/// # Errors
+///
+/// The errors of listing the runs and reading the plans.
+fn now_head(shared: &Shared) -> Result<(Now, Vec<RunSummary>), DashError> {
   let store = &shared.store;
-  let mut summaries = the_runs::list(store)?;
+  let mut summaries = super::list_runs(store)?;
   settle(shared, &mut summaries);
 
-  let mut now = now_message(
+  let now = now_message(
     store,
-    &mut Plans::default(),
+    &mut crate::locked(&shared.plans),
     &summaries,
     shared.disk.as_ref(),
     Some(&shared.claims),
     |summary| Row::of(store, summary.clone()),
   )?;
 
-  // One reader per open, failed or stale run: a handful, read when the page opens.
-  for summary in summaries
-    .iter()
-    .filter(|summary| is_live(summary.state) || matches!(summary.state, State::Failed | State::Stale))
-  {
-    match attention_in_events(store, summary) {
+  Ok((now, summaries))
+}
+
+/// `GET /api/now`: the `now` data, with what open, failed and stale runs' own events say needs attention, and each
+/// open run's trail, every view read here.
+pub(super) fn now(shared: &Shared) -> Result<Response, DashError> {
+  let (mut now, summaries) = now_head(shared)?;
+
+  for summary in summaries.iter().filter(|summary| read_for_attention(summary)) {
+    match view_here(shared, summary.key, Needs::Lines, |view| {
+      attention_in_view(view, summary)
+    }) {
       Ok(found) => now.attention.extend(found),
       Err(error) => tracing::warn!(run = %summary.key, %error, "a run's events did not read"),
     }
   }
 
+  let mut trails = Vec::new();
+
+  for summary in summaries.iter().filter(|summary| is_live(summary.state)) {
+    match view_here(shared, summary.key, Needs::Lines, |view| trail_of(&summary.key, view)) {
+      Ok(trail) => trails.push(trail),
+      Err(error) => tracing::warn!(run = %summary.key, %error, "a run's trail did not read"),
+    }
+  }
+
+  now.trails = Some(trails);
+
   ok(&now)
+}
+
+/// [`now`] on the runtime: the scan's `now` data once it caught up with the store, else a listing on the call lane;
+/// then the views of the runs it reads, at most [`FAN_OUT`] at once, and the reply made on the call lane.
+///
+/// # Errors
+///
+/// The errors of listing the runs and reading the plans, and [`DashError::Cancelled`] once the server stops.
+pub(super) async fn now_async(shared: &Arc<Shared>) -> Result<Response, DashError> {
+  let cancel = shared.cancel.clone();
+  let (mut now, summaries) = if let Some(scanned) = crate::stream::caught_up(shared).await {
+    (scanned.head.clone(), scanned.summaries.clone())
+  } else {
+    let shared = Arc::clone(shared);
+
+    the_io::blocking(Lane::Call, &cancel, move |_| now_head(&shared))
+      .await
+      .map_err(io_failure)??
+  };
+
+  let wanted: Vec<&RunSummary> = summaries.iter().filter(|summary| read_for_attention(summary)).collect();
+  let found = the_io::ordered(wanted.len(), FAN_OUT, cancel.child(), |at, child| {
+    let summary = wanted.get(at).copied();
+
+    async move {
+      let Some(summary) = summary else {
+        return Ok(Vec::new());
+      };
+
+      match view(shared, summary.key, Needs::Lines, &child, |view| {
+        attention_in_view(view, summary)
+      })
+      .await
+      {
+        Ok(found) => Ok(found),
+        Err(DashError::Cancelled) => Err(IoError::Cancelled),
+        Err(error) => {
+          tracing::warn!(run = %summary.key, %error, "a run's events did not read");
+          Ok(Vec::new())
+        }
+      }
+    }
+  })
+  .await
+  .map_err(io_failure)?;
+  now.attention.extend(found.into_iter().flatten());
+
+  let live: Vec<Key> = summaries
+    .iter()
+    .filter(|summary| is_live(summary.state))
+    .map(|summary| summary.key)
+    .collect();
+  let trails = the_io::ordered(live.len(), FAN_OUT, cancel.child(), |at, child| {
+    let run = live.get(at).copied();
+
+    async move {
+      let Some(run) = run else { return Ok(None) };
+
+      match view(shared, run, Needs::Lines, &child, |view| trail_of(&run, view)).await {
+        Ok(trail) => Ok(Some(trail)),
+        Err(DashError::Cancelled) => Err(IoError::Cancelled),
+        Err(error) => {
+          tracing::warn!(%run, %error, "a run's trail did not read");
+          Ok(None)
+        }
+      }
+    }
+  })
+  .await
+  .map_err(io_failure)?;
+  now.trails = Some(trails.into_iter().flatten().collect());
+
+  the_io::blocking(Lane::Call, &cancel, move |_| ok(&now))
+    .await
+    .map_err(io_failure)?
 }

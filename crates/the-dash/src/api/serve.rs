@@ -1,0 +1,172 @@
+//! The routes that read a run's view, and the ones that wait on views, on the scan or on several reads at once, served
+//! on the runtime: each resolves its runs on the call lane, awaits the views or the scan on the-io, and makes its
+//! reply on the call lane.
+//! The same routes answer through [`super::get`] too, for a caller that may not wait on the runtime.
+
+use std::sync::Arc;
+
+use the_io::IoError;
+use the_store::Key;
+use the_store::io::Lane;
+
+use super::columns::RunColumns;
+use super::view::{Needs, io_failure, view, view_here};
+use super::{FAN_OUT, compare, library, lineage, now, runs, series};
+use crate::error::DashError;
+use crate::http::Shared;
+use crate::http::request::Request;
+use crate::http::response::Response;
+
+/// A route that reads the views of the runs it names: what it takes of each under the column store's lock, then its
+/// reply, made with the lock let go.
+pub(crate) trait ViewRoute: Send + Sync + 'static {
+  /// What it takes of one run's view.
+  type Picked: Send + 'static;
+
+  /// What it reads of a view.
+  fn needs(&self) -> Needs;
+
+  /// The runs it reads, as the request names them.
+  fn ids(&self) -> Vec<String>;
+
+  /// What it takes of `run`'s view: only clones of what the reply needs.
+  ///
+  /// # Errors
+  ///
+  /// The route's refusal of what it found.
+  fn pick(&self, shared: &Shared, run: &Key, view: &RunColumns) -> Result<Self::Picked, DashError>;
+
+  /// The reply, from what it took of each run, in the order of [`ViewRoute::ids`].
+  ///
+  /// # Errors
+  ///
+  /// The route's refusal, and the errors of the files it reads beside the views.
+  fn answer(&self, shared: &Shared, picked: Vec<(Key, Self::Picked)>) -> Result<Response, DashError>;
+}
+
+/// A failure of one of the reads a route runs at once.
+enum Failed {
+  /// The pool or the runtime gave up.
+  Io(IoError),
+  /// The read failed.
+  Dash(Box<DashError>),
+}
+
+impl From<IoError> for Failed {
+  fn from(error: IoError) -> Self {
+    Self::Io(error)
+  }
+}
+
+impl From<Failed> for DashError {
+  fn from(failed: Failed) -> Self {
+    match failed {
+      Failed::Io(error) => io_failure(error),
+      Failed::Dash(error) => *error,
+    }
+  }
+}
+
+/// The answer of `route` for a caller that may not wait on the runtime: each run resolved and its view read here.
+///
+/// # Errors
+///
+/// The route's refusal, and the errors of resolving, building and reading.
+pub(super) fn here<R: ViewRoute>(shared: &Shared, route: Result<R, DashError>) -> Result<Response, DashError> {
+  let route = route?;
+  let mut picked = Vec::new();
+
+  for id in route.ids() {
+    let run = the_runs::list::resolve(&shared.store, &id)?;
+    let taken = view_here(shared, run, route.needs(), |held| route.pick(shared, &run, held))??;
+    picked.push((run, taken));
+  }
+
+  route.answer(shared, picked)
+}
+
+/// The answer of `route` on the runtime: its runs resolved on the call lane, at most [`FAN_OUT`] at once, each view
+/// awaited, the reply made on the call lane.
+///
+/// # Errors
+///
+/// As [`here`], and [`DashError::Cancelled`] once the server stops.
+pub(crate) async fn served<R: ViewRoute>(
+  shared: &Arc<Shared>,
+  route: Result<R, DashError>,
+) -> Result<Response, DashError> {
+  let route = Arc::new(route?);
+  let ids = route.ids();
+  let cancel = shared.cancel.clone();
+
+  let picked = the_io::ordered(ids.len(), FAN_OUT, cancel.child(), |at, child| {
+    let (shared, route) = (Arc::clone(shared), Arc::clone(&route));
+    let id = ids.get(at).cloned().unwrap_or_default();
+
+    async move {
+      let run = resolve(&shared, id, &child).await?;
+      let taken = view(&shared, run, route.needs(), &child, |held| {
+        route.pick(&shared, &run, held)
+      })
+      .await
+      .map_err(|error| Failed::Dash(Box::new(error)))?
+      .map_err(|error| Failed::Dash(Box::new(error)))?;
+
+      Ok::<_, Failed>((run, taken))
+    }
+  })
+  .await?;
+
+  let shared = Arc::clone(shared);
+
+  the_io::blocking(Lane::Call, &cancel, move |_| route.answer(&shared, picked))
+    .await
+    .map_err(io_failure)?
+}
+
+/// The run `id` names, resolved on the call lane.
+async fn resolve(shared: &Shared, id: String, cancel: &the_store::Cancel) -> Result<Key, Failed> {
+  let store = shared.store.clone();
+  let resolved = the_io::blocking(Lane::Call, cancel, move |_| the_runs::list::resolve(&store, &id)).await?;
+
+  resolved.map_err(|error| Failed::Dash(Box::new(error.into())))
+}
+
+/// The answer to `GET /api/...` for a route that reads views or waits on several reads, `path` without its leading
+/// `api`; any other route is answered by [`super::get`] on the call lane.
+pub(crate) async fn get_async(shared: Arc<Shared>, path: Vec<String>, request: Request) -> Response {
+  let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+
+  let answer = match parts.as_slice() {
+    ["runs", id] => served(&shared, Ok(runs::RunRoute::new(id))).await,
+    ["runs", id, "events"] => served(&shared, runs::EventsRoute::new(id, &request)).await,
+    ["runs", id, "cards"] => served(&shared, Ok(runs::CardsRoute::new(id, &request))).await,
+    ["runs", id, "series"] => served(&shared, series::SeriesRoute::new(&shared, id, &request)).await,
+    ["runs", id, "lineage"] => served(&shared, Ok(lineage::LineageRoute::new(id))).await,
+    ["diff"] => served(&shared, compare::DiffRoute::new(&request)).await,
+    ["pair"] => served(&shared, compare::PairRoute::new(&request)).await,
+    ["matrix"] => compare::matrix_async(&shared, request).await,
+    ["now"] => now::now_async(&shared).await,
+    ["runs"] => runs::list_async(&shared, request).await,
+    ["devices"] => library::devices_async(&shared).await,
+    ["library"] => library::library_async(&shared).await,
+    _ => {
+      let read = {
+        let (shared, path) = (Arc::clone(&shared), path.clone());
+
+        move |_: &the_store::Cancel| super::get(&shared, &parts_of(&path), &request)
+      };
+
+      return the_io::blocking(Lane::Call, &shared.cancel, read)
+        .await
+        .unwrap_or_else(|error| crate::http::failed(&error));
+    }
+  };
+
+  answer.unwrap_or_else(|error| super::refusal(&error))
+}
+
+/// `path`'s segments as the dispatcher takes them.
+fn parts_of(path: &[String]) -> Vec<&str> {
+  path.iter().map(String::as_str).collect()
+}

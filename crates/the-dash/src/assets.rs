@@ -36,8 +36,9 @@ macro_rules! embed {
       pub const $name: &[u8] = include_bytes!(concat!("../assets/", $path));
     )+
 
-    /// Every embedded file: its path under `assets/` (and under `/assets/` on the server) and its bytes.
-    pub const FILES: &[(&str, &[u8])] = &[$(($path, $name)),+];
+    /// Every embedded file: its path under `assets/` (and under `/assets/` on the server) and its bytes. A static,
+    /// so its slices have one address the server's answers share.
+    pub static FILES: &[(&str, &[u8])] = &[$(($path, $name)),+];
   };
 }
 

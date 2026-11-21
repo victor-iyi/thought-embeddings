@@ -102,7 +102,7 @@ impl ParseError {
 }
 
 /// Where the head ends in `bytes`: the index after its blank line.
-fn head_end(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn head_end(bytes: &[u8]) -> Option<usize> {
   bytes
     .windows(4)
     .position(|window| window == b"\r\n\r\n")
@@ -200,7 +200,7 @@ impl Read for Deadline<'_> {
 ///
 /// [`ParseError::Malformed`] for a length that is not a number or a chunked body, [`ParseError::BodyTooLarge`] past
 /// the limit.
-fn content_length(request: &Request) -> Result<usize, ParseError> {
+pub(crate) fn content_length(request: &Request) -> Result<usize, ParseError> {
   if request.header("transfer-encoding").is_some() {
     return Err(ParseError::Malformed("a transfer encoding is not accepted"));
   }
@@ -235,7 +235,7 @@ pub fn parse_head(bytes: &[u8]) -> Result<Request, ParseError> {
 /// # Errors
 ///
 /// As [`parse_head`].
-fn parse_head_within(bytes: &[u8], head_limit: usize) -> Result<Request, ParseError> {
+pub(crate) fn parse_head_within(bytes: &[u8], head_limit: usize) -> Result<Request, ParseError> {
   if bytes.len() > head_limit {
     return Err(ParseError::TooLarge);
   }
@@ -276,6 +276,44 @@ fn parse_head_within(bytes: &[u8], head_limit: usize) -> Result<Request, ParseEr
   })
 }
 
+/// A request rebuilt from parts another parser already split: its method, its target as sent, its headers as
+/// name and value, and its body. The target and the headers go through the same rules as [`parse_head`], so the
+/// segments, query and headers are the values a head read here would give.
+///
+/// # Errors
+///
+/// [`ParseError::Malformed`] as [`parse_head`] gives it, [`ParseError::TooLarge`] past [`HEADER_COUNT`] headers, and
+/// [`ParseError::BodyTooLarge`] for a body past [`BODY_LIMIT`].
+pub(crate) fn from_parts(
+  method: &str,
+  target: &str,
+  headers: Vec<(String, String)>,
+  body: Vec<u8>,
+) -> Result<Request, ParseError> {
+  if headers.len() > HEADER_COUNT {
+    return Err(ParseError::TooLarge);
+  }
+
+  if body.len() > BODY_LIMIT {
+    return Err(ParseError::BodyTooLarge);
+  }
+
+  let method = method_of(method)?;
+  let (segments, query) = parse_target(target)?;
+  let headers = headers
+    .into_iter()
+    .map(|(name, value)| header(&name, &value))
+    .collect::<Result<Vec<_>, _>>()?;
+
+  Ok(Request {
+    method,
+    segments,
+    query,
+    headers,
+    body,
+  })
+}
+
 /// The method a token names.
 ///
 /// # Errors
@@ -306,6 +344,15 @@ fn parse_header(line: &str) -> Result<(String, String), ParseError> {
     .split_once(':')
     .ok_or(ParseError::Malformed("a header without a colon"))?;
 
+  header(name, value)
+}
+
+/// One header's name and value, lower-cased and trimmed.
+///
+/// # Errors
+///
+/// [`ParseError::Malformed`] for a name that is not a token, or a value with a control character.
+fn header(name: &str, value: &str) -> Result<(String, String), ParseError> {
   if name.is_empty() || !name.bytes().all(is_token) {
     return Err(ParseError::Malformed("a header name that is not a token"));
   }

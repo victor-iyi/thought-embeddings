@@ -245,7 +245,7 @@
           el('div', { class: 'panel' }, scoreBar(notCleared, { source: { artifact: REPORT }, role: 'held_out', label: 'evaluated once' })),
           el('div', { class: 'panel' }, scoreBar(topK, { source, role: 'validation' })),
           el('div', { class: 'panel' }, scoreBar(unknown, { source, role: 'validation', label: 'value, interval and chance written as null' })),
-          el('div', { class: 'panel' }, scoreBar(flagged, { source, role: 'validation', scratch: true, unverified: true, stale: true })),
+          el('div', { class: 'panel' }, scoreBar(flagged, { source, role: 'validation', scratch: true, unverified: true })),
           el(
             'div',
             { class: 'grid' },

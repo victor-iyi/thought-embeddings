@@ -1,19 +1,21 @@
-//! The column store: each recently read run's series, by name, built once from its reader and extended by the tailer;
-//! bounded in runs and bytes, least recently read out first. A later attempt's `resume` lets a run's columns go, so the
-//! next request reads which of their points that attempt does again.
+//! The column store: each recently read run's view (its series by name, and the lines, chain and record its reader
+//! read), built once from its reader and extended by the tailer; bounded in runs and bytes, least recently read out
+//! first. A later attempt's `resume` lets a run's view go, so the next request reads which of its lines that attempt
+//! does again.
 
 mod reduce;
 #[cfg(test)]
 mod tests;
+mod view;
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::collections::HashMap;
 
 use the_runs::event::{Event, Line};
-use the_runs::reader::{ReadLine, Source as ReadSource};
 use the_store::Key;
 
 pub use reduce::{Sent, reduce};
+pub use view::RunColumns;
+pub(crate) use view::ViewLine;
 
 /// One value of a series: where it sits on each axis, the value, and the line it came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,171 +73,6 @@ impl Axis {
   }
 }
 
-/// One run's columns.
-#[derive(Debug, Default)]
-pub struct RunColumns {
-  /// Each series by name, in sequence order.
-  series: BTreeMap<String, Vec<Point>>,
-  /// The newest sequence number held.
-  last_seq: Option<u64>,
-  /// The bytes held.
-  bytes: usize,
-  /// When it was last read out, by the store's own clock.
-  used: u64,
-  /// Where a tail of the run's live stretch files starts so that it reads no line these columns hold and misses
-  /// none: each file's end of whole lines before the columns were read.
-  tail_from: BTreeMap<PathBuf, u64>,
-  /// The run has a record: it gains no line, and its columns need no tail.
-  sealed: bool,
-  /// Which insert kept these columns: a tail that read on before them catches up from `tail_from` first.
-  generation: u64,
-  /// The newest attempt whose lines they hold: a `resume` of a later one makes some of them lost.
-  attempt: u32,
-}
-
-/// The bytes one point takes in its vector.
-const POINT_BYTES: usize = size_of::<Point>();
-
-/// The bytes a series takes beside its points: its map entry and its vector's header.
-const SERIES_BYTES: usize = 64;
-
-impl RunColumns {
-  /// The columns of every line a reader read, each vector cut to its length.
-  #[must_use]
-  pub fn from_lines(lines: &[ReadLine]) -> Self {
-    let mut columns = Self::default();
-
-    // In the reader's order: a lost line sits beside the one that did its work again.
-    for line in lines {
-      let artifact = match line.source {
-        ReadSource::Artifact(key) => Some(key),
-        ReadSource::Journal => None,
-      };
-      columns.push_attempt(&line.line, line.lost, artifact, line.attempt);
-
-      if !line.lost {
-        columns.attempt = columns.attempt.max(line.attempt);
-      }
-    }
-
-    columns.shrink();
-
-    columns
-  }
-
-  /// The same columns, read from a journal whose live stretch files ended at `tail_from` (by file) before the read;
-  /// `sealed` when the run has a record.
-  #[must_use]
-  pub(crate) fn tailed_from(mut self, tail_from: BTreeMap<PathBuf, u64>, sealed: bool) -> Self {
-    self.tail_from = tail_from;
-    self.sealed = sealed;
-
-    self
-  }
-
-  /// Frees every vector's spare capacity, and counts the bytes again.
-  fn shrink(&mut self) {
-    let mut bytes = 0;
-
-    for (name, points) in &mut self.series {
-      points.shrink_to_fit();
-      bytes += SERIES_BYTES + name.len() + points.capacity() * POINT_BYTES;
-    }
-
-    self.bytes = bytes;
-  }
-
-  /// Adds the values of `line`, read from `artifact` (or the journal), of an attempt nothing names.
-  pub fn push(&mut self, line: &Line, lost: bool, artifact: Option<Key>) {
-    self.push_attempt(line, lost, artifact, 0);
-  }
-
-  /// Adds the values of `line`, written by `attempt` and read from `artifact` (or the journal).
-  fn push_attempt(&mut self, line: &Line, lost: bool, artifact: Option<Key>, attempt: u32) {
-    // The bytes are each vector's capacity, not its length: a vector grows by doubling.
-    let mut add = |name: &str, y: f64, epoch: Option<u64>| {
-      let point = Point {
-        u: line.u,
-        epoch,
-        t: line.t,
-        y,
-        seq: line.seq,
-        lost,
-        attempt,
-        artifact,
-      };
-
-      // The name is allocated only for a series not held yet.
-      if !self.series.contains_key(name) {
-        self.bytes += SERIES_BYTES + name.len();
-        self.series.insert(name.to_owned(), Vec::new());
-      }
-
-      let Some(points) = self.series.get_mut(name) else {
-        return;
-      };
-      let before = points.capacity();
-      points.push(point);
-      self.bytes += (points.capacity() - before) * POINT_BYTES;
-    };
-    let mut prefixed = String::new();
-
-    match &line.event {
-      Event::Scalars { epoch, v } => {
-        for (name, value) in v {
-          add(name.as_str(), *value, *epoch);
-        }
-      }
-      Event::Counter { v } => {
-        for (name, value) in v {
-          prefixed.clear();
-          prefixed.push_str("counter/");
-          prefixed.push_str(name);
-
-          #[expect(
-            clippy::cast_precision_loss,
-            reason = "a counter is drawn as a float; counts past 2^52 do not occur"
-          )]
-          add(&prefixed, *value as f64, None);
-        }
-      }
-      Event::Episode { v } => {
-        for (name, value) in v {
-          prefixed.clear();
-          prefixed.push_str("episode/");
-          prefixed.push_str(name);
-
-          add(&prefixed, *value, None);
-        }
-      }
-      _ => {}
-    }
-
-    if !lost {
-      self.last_seq = Some(self.last_seq.map_or(line.seq, |last| last.max(line.seq)));
-    }
-  }
-
-  /// The bytes held.
-  #[cfg(test)]
-  #[must_use]
-  pub fn bytes(&self) -> usize {
-    self.bytes
-  }
-
-  /// The names of every series held.
-  #[must_use]
-  pub fn names(&self) -> Vec<&str> {
-    self.series.keys().map(String::as_str).collect()
-  }
-
-  /// The points of series `name`.
-  #[must_use]
-  pub fn series(&self, name: &str) -> &[Point] {
-    self.series.get(name).map_or(&[], Vec::as_slice)
-  }
-}
-
 /// The columns of recently read runs: at most `runs` runs and `bytes` bytes, least recently read out first.
 #[derive(Debug)]
 pub struct Columns {
@@ -253,13 +90,11 @@ pub struct Columns {
   generations: u64,
 }
 
-/// What a tail needs of kept columns that can still grow: which insert kept them, and where their read ended.
+/// What a tail needs of a kept view that can still grow: which insert kept it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Growing<'a> {
-  /// Which insert kept them.
+pub(crate) struct Growing {
+  /// Which insert kept it.
   pub(crate) generation: u64,
-  /// Each live stretch file's end of whole lines before the columns were read.
-  pub(crate) tail_from: &'a BTreeMap<PathBuf, u64>,
 }
 
 impl Columns {
@@ -305,22 +140,22 @@ impl Columns {
     Some(columns)
   }
 
-  /// The kept runs that can still gain lines, each with where a new tail of its journal starts.
-  pub(crate) fn growing(&self) -> impl Iterator<Item = (&Key, Growing<'_>)> {
+  /// The kept runs that can still gain lines, each with the insert that kept it.
+  pub(crate) fn growing(&self) -> impl Iterator<Item = (&Key, Growing)> {
     self.runs.keys().filter_map(|run| Some((run, self.growing_one(run)?)))
   }
 
   /// `run`'s kept columns, when they can still gain lines.
-  pub(crate) fn growing_one(&self, run: &Key) -> Option<Growing<'_>> {
+  pub(crate) fn growing_one(&self, run: &Key) -> Option<Growing> {
     let columns = self.runs.get(run).filter(|columns| !columns.sealed)?;
 
     Some(Growing {
       generation: columns.generation,
-      tail_from: &columns.tail_from,
     })
   }
 
   /// Whether `run`'s columns are kept.
+  #[cfg(test)]
   #[must_use]
   pub fn holds(&self, run: &Key) -> bool {
     self.runs.contains_key(run)
@@ -334,6 +169,17 @@ impl Columns {
     columns.used = clock;
 
     Some(columns)
+  }
+
+  /// `run`'s view, marked as just read, when kept and, for `lines`, holding its lines; else `None`.
+  pub(crate) fn serving(&mut self, run: &Key, lines: bool) -> Option<&RunColumns> {
+    let held = self.runs.get(run).is_some_and(|columns| !lines || columns.has_lines());
+
+    if !held {
+      return None;
+    }
+
+    self.read(run)
   }
 
   /// Keeps `columns` as `run`'s, marked as just read, then lets the least recently read runs go until both bounds
@@ -415,8 +261,8 @@ impl Columns {
     }
 
     let before = columns.bytes;
-    columns.push(line, false, None);
-    self.total += columns.bytes - before;
+    columns.push_tailed(line);
+    self.total = self.total + columns.bytes - before;
 
     if self.total > self.max_bytes {
       let columns = self.remove(run).unwrap_or_default();

@@ -102,10 +102,6 @@ function badges(metric, options, full) {
     found.push(badge('scratch', null, 'a recipe outside the catalogue'));
   }
 
-  if (options.stale) {
-    found.push(badge('stale', null, 'measured under the mis-fitted length projection'));
-  }
-
   return found;
 }
 
@@ -309,7 +305,7 @@ function wireTips(figure, track) {
  * The full score bar of one Verdict metric.
  *
  * `options`: `source` (required: where the metric was read), `scorecard` (the key the provenance chip names; else the
- * source's artifact), `role` (`validation` or `held_out`), `label`, `scratch`, `unverified`, `stale`, `onProvenance`,
+ * source's artifact), `role` (`validation` or `held_out`), `label`, `scratch`, `unverified`, `onProvenance`,
  * and `strict` (throw on a refusal whatever the page's mode).
  */
 export function scoreBar(metric, options = {}) {

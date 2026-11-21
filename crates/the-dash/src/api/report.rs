@@ -1,6 +1,7 @@
 //! A run's held-out report, its cards sent byte for byte as the stored report holds them.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -69,16 +70,33 @@ pub(super) struct ReportCard {
 ///
 /// [`ApiError::NotFound`] when its `report.json` does not read or is not a report, and the store's errors.
 pub(super) fn read_report(store: &Store, report: &Key) -> Result<Option<ReportFile>, DashError> {
+  let Some((path, bytes)) = read_report_bytes(store, report)? else {
+    return Ok(None);
+  };
+
+  serde_json::from_slice(&bytes)
+    .map(Some)
+    .map_err(|error| ApiError::NotFound(format!("{} is not a report: {error}", path.display())).into())
+}
+
+/// The bytes of the report `report`'s `report.json`, with its path; `None` when the store does not hold it.
+///
+/// # Errors
+///
+/// [`ApiError::NotFound`] when it does not read, and the store's errors.
+pub(super) fn read_report_bytes(store: &Store, report: &Key) -> Result<Option<(PathBuf, Vec<u8>)>, DashError> {
   let Some(artifact) = store.get(report)? else {
     return Ok(None);
   };
   let path = artifact.path(REPORT_JSON)?;
-  let text = std::fs::read_to_string(&path)
-    .map_err(|error| ApiError::NotFound(format!("{} does not read: {error}", path.display())))?;
 
-  serde_json::from_str(&text)
-    .map(Some)
-    .map_err(|error| ApiError::NotFound(format!("{} is not a report: {error}", path.display())).into())
+  #[cfg(test)]
+  super::counts::report_read(store.root());
+
+  let bytes =
+    std::fs::read(&path).map_err(|error| ApiError::NotFound(format!("{} does not read: {error}", path.display())))?;
+
+  Ok(Some((path, bytes)))
 }
 
 /// One gallery's card as a reply sends it.

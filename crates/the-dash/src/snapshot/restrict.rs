@@ -106,6 +106,12 @@ pub(super) fn restrict_now(
   let attention = raw(&kept_items(&now, "attention", "run", runs))?;
   let matrices = raw(&kept_items(&now, "matrices", "plan", plans))?;
 
+  // A trail is a run's own lines: a run the selection leaves out leaves its trail out too.
+  if now.contains_key("trails") {
+    let trails = raw(&kept_items(&now, "trails", "run", runs))?;
+    now.insert("trails".to_owned(), trails);
+  }
+
   now.insert("live".to_owned(), live);
   now.insert("just_finished".to_owned(), finished);
   now.insert("attention".to_owned(), attention);

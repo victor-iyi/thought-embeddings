@@ -21,6 +21,12 @@ tracing.workspace = true
 sysinfo.workspace = true
 # Loads NVIDIA's library at run time and fails softly without it, so it is here on every target.
 nvml-wrapper.workspace = true
+# The server moves onto the one runtime: axum serves the routes, tokio and the-io run it, and `futures-util` builds
+# the streamed bodies (already in the lock through the-io and axum).
+axum.workspace = true
+tokio.workspace = true
+the-io.workspace = true
+futures-util.workspace = true
 
 # `statvfs`: the free space of the file system that holds the store, for the disk warning.
 [target.'cfg(unix)'.dependencies]

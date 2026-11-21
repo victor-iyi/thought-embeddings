@@ -2,11 +2,11 @@
 //! sampler must stay on the thread that made it, so one thread owns it and hands each reading over, stamped with the
 //! time it was taken.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use the_runs::probe::DeviceSample;
+use the_store::Cancel;
 
 use super::Stamped;
 
@@ -34,20 +34,20 @@ pub(super) struct Reading {
 pub(super) struct Mac {
   /// The latest reading, with the time it was taken.
   latest: Arc<Mutex<Option<Stamped<Reading>>>>,
-  /// Set when the probe goes.
-  stop: Arc<AtomicBool>,
+  /// Fired when the probe goes: the thread leaves at once, a backoff's wait included.
+  stop: Cancel,
 }
 
 impl Mac {
   /// Starts the sampler's thread; `None`, with one log line, when the sampler cannot start.
   pub(super) fn start() -> Option<Self> {
     let latest = Arc::new(Mutex::new(None));
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = Cancel::new();
     let (ready, started) = std::sync::mpsc::sync_channel::<bool>(1);
 
     let spawned = {
       let latest = Arc::clone(&latest);
-      let stop = Arc::clone(&stop);
+      let stop = stop.clone();
 
       std::thread::Builder::new()
         .name("the-dash-macmon".to_owned())
@@ -69,12 +69,12 @@ impl Mac {
 
 impl Drop for Mac {
   fn drop(&mut self) {
-    self.stop.store(true, Ordering::SeqCst);
+    self.stop.cancel();
   }
 }
 
 /// The sampler's thread: says whether the sampler started, then reads until told to stop.
-fn sample(latest: &Mutex<Option<Stamped<Reading>>>, stop: &AtomicBool, ready: &std::sync::mpsc::SyncSender<bool>) {
+fn sample(latest: &Mutex<Option<Stamped<Reading>>>, stop: &Cancel, ready: &std::sync::mpsc::SyncSender<bool>) {
   let mut sampler = match macmon::Sampler::new() {
     Ok(sampler) => sampler,
     Err(error) => {
@@ -85,7 +85,7 @@ fn sample(latest: &Mutex<Option<Stamped<Reading>>>, stop: &AtomicBool, ready: &s
   };
   let _ = ready.send(true);
 
-  while !stop.load(Ordering::SeqCst) {
+  while !stop.is_cancelled() {
     match sampler.get_metrics(WINDOW_MS) {
       Ok(metrics) => {
         let reading = Reading {
@@ -106,7 +106,10 @@ fn sample(latest: &Mutex<Option<Stamped<Reading>>>, stop: &AtomicBool, ready: &s
       }
       Err(error) => {
         tracing::debug!(%error, "a macmon reading failed");
-        std::thread::sleep(BACKOFF);
+
+        if stop.wait_timeout(BACKOFF) {
+          return;
+        }
       }
     }
   }

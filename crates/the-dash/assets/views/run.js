@@ -183,7 +183,10 @@ export async function mount(root, context) {
         view.data = null;
         body.replaceChildren(el('p', { class: 'muted', text: 'Reading the run…' }));
         view.data = await load(id, context);
-        context.stream.watch([view.data.row.key]);
+
+        // The stream carries the run on from the newest line read here, so what it sends first is only what came since.
+        const newest = [...view.data.seqs].reduce((most, seq) => Math.max(most, seq), -1);
+        context.stream.watch([view.data.row.key], newest >= 0 ? new Map([[view.data.row.key, newest]]) : new Map());
       }
 
       context.setTitle(`Run ${view.data.row.name}`);

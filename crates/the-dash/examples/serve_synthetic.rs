@@ -43,10 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     None => DEFAULT_PORT,
   };
 
-  let res = the_store::workspace_res()?.ok_or("run the example inside the workspace")?;
-  let scratch = res.join("tmp");
-  std::fs::create_dir_all(&scratch)?;
-  let root = tempfile::tempdir_in(&scratch)?;
+  let root = tempfile::tempdir_in(the_store::scratch_root()?)?;
   let store = Store::open(root.path())?;
 
   let specs = synthetic();
@@ -423,7 +420,10 @@ fn finished_plan() -> Vec<Synthetic> {
 fn ask(address: &str, path: &str) -> std::io::Result<String> {
   let mut stream = TcpStream::connect(address)?;
   stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-  write!(stream, "GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n")?;
+  write!(
+    stream,
+    "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+  )?;
 
   let mut answer = String::new();
   stream.read_to_string(&mut answer)?;

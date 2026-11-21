@@ -1,6 +1,11 @@
 //! Every embedded asset is listed, served with its `ETag`, the page and the kit link the same stylesheets in the same
 //! order, the page names no external URL, and the score bar has words for every tag Verdict writes.
 
+#![expect(
+  clippy::expect_used,
+  reason = "a test helper panics with its reason, as the test it serves does"
+)]
+
 mod support;
 
 use std::path::{Path, PathBuf};

@@ -1,101 +1,162 @@
-//! One connection: read its request, run the checks, route it to a page, a file, the API, the event stream or control,
-//! and write the answer.
+//! The route table: which answer a request gets, and how heavy each `GET /api/...` read is, which says where it runs.
+//! The checks, the files and `/api/meta` are answered in memory on the runtime; a cheap read runs on the store's call
+//! lane; a heavy one (a run reader, a chain walk, a verify, the store listing) on the global rayon pool under the
+//! server's heavy-read permits.
 
-use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use super::request::{Method, Request, read_request_until};
+use super::Shared;
+use super::handler::{self, Reply};
+use super::request::{Method, Request};
 use super::response::Response;
-use super::{Open, Shared, TOKEN_PARAM};
 
-/// How long writing a reply may block.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Serves one connection; `open` counts it until it closes.
-pub(super) fn handle(shared: &Arc<Shared>, mut stream: TcpStream, open: Open) {
-  let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-
-  // One deadline for the whole request, so a client that sends a byte at a time cannot hold a worker.
-  let deadline = Instant::now() + shared.limits.read_timeout;
-  let request = match read_request_until(&mut stream, shared.limits.header_bytes, deadline) {
-    Ok(request) => request,
-    Err(error) => {
-      let _ = Response::error(error.status(), &error.to_string()).write_to(&mut stream, true);
-      let _ = stream.shutdown(Shutdown::Both);
-
-      return;
-    }
-  };
-
-  let set_cookie = match shared.guard.admit(&request) {
-    Ok(set_cookie) => set_cookie,
-    Err(refusal) => {
-      let _ = refusal.write_to(&mut stream, true);
-      let _ = stream.shutdown(Shutdown::Both);
-
-      return;
-    }
-  };
-
-  if request.method == Method::Get && request.path() == ["api", "stream"] {
-    // The stream holds its own thread for as long as the client listens, and its connection stays counted.
-    let shared = Arc::clone(shared);
-    let spawned = std::thread::Builder::new()
-      .name("the-dash-stream".to_owned())
-      .spawn(move || {
-        crate::stream::serve_stream(&shared, &request, stream);
-        drop(open);
-      });
-
-    if let Err(error) = spawned {
-      tracing::warn!(%error, "an event stream could not start");
-    }
-
-    return;
-  }
-
-  let mut response = route(shared, &request);
-
-  if set_cookie && let Some(token) = shared.guard.url_token() {
-    response = response.with(
-      "Set-Cookie",
-      format!("{TOKEN_PARAM}={token}; Path=/; HttpOnly; SameSite=Strict"),
-    );
-  }
-
-  let _ = response.write_to(&mut stream, request.method != Method::Head);
-  let _ = stream.shutdown(Shutdown::Both);
+/// Where a `GET /api/...` read runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Weight {
+  /// In memory, on the runtime.
+  Inline,
+  /// A few file or tier calls, on the store's call lane.
+  Cheap,
+  /// A run reader, a chain walk, a verify or the store listing: on the global rayon pool, under a heavy permit.
+  Heavy,
+  /// A read of runs' views, of the scan's list, or of several things at once: awaited on the runtime, its file calls
+  /// on the call lane and its view builds as heavy reads.
+  Views,
 }
 
-/// The answer to a request that passed [`super::checks::Guard::admit`].
-fn route(shared: &Shared, request: &Request) -> Response {
+/// How heavy the read of `GET /api/{path}` is, `path` without its leading `api`.
+pub(super) fn weight(path: &[&str]) -> Weight {
+  match path {
+    ["meta"] => Weight::Inline,
+    ["now" | "runs" | "devices" | "library" | "diff" | "pair" | "matrix"]
+    | ["runs", _]
+    | ["runs", _, "events" | "cards" | "series" | "lineage"] => Weight::Views,
+    ["store"] => Weight::Heavy,
+    ["runs", _, tail] if *tail != "report" => Weight::Heavy,
+    _ => Weight::Cheap,
+  }
+}
+
+/// Where a request that passed [`super::checks::Guard::admit`] goes.
+enum Route {
+  /// An embedded file, by its path under `/assets/`.
+  File(String),
+  /// `GET /api/stream`: an event stream, its body streamed.
+  Stream,
+  /// `GET /api/...`, read at its weight.
+  Api(Weight),
+  /// `POST /api/runs/{id}/control`.
+  Control(String),
+  /// A refusal, already made.
+  Refused(Response),
+}
+
+/// Where `request` goes.
+fn route_of(shared: &Shared, request: &Request) -> Route {
   let path = request.path();
 
   match request.method {
     Method::Get | Method::Head => match path.as_slice() {
-      [] => shared.files.answer("index.html", request).unwrap_or_else(not_found),
-      ["assets", rest @ ..] => shared.files.answer(&rest.join("/"), request).unwrap_or_else(not_found),
-      ["api", ..] => crate::api::get(shared, &path[1..], request),
-      _ => not_found(),
+      [] => Route::File("index.html".to_owned()),
+      ["assets", rest @ ..] => Route::File(rest.join("/")),
+      ["api", "stream"] if request.method == Method::Get => Route::Stream,
+      ["api", rest @ ..] => Route::Api(weight(rest)),
+      _ => Route::Refused(not_found()),
     },
     Method::Post => {
       if let Err(refusal) = shared.guard.admit_post(request) {
-        return refusal;
+        return Route::Refused(refusal);
       }
 
       match path.as_slice() {
-        ["api", "runs", id, "control"] => crate::control::post(shared, id, &request.body),
-        _ => not_found(),
+        ["api", "runs", id, "control"] => Route::Control((*id).to_owned()),
+        _ => Route::Refused(not_found()),
       }
     }
     Method::Options | Method::Other(_) => {
-      Response::error(405, "only GET and one POST are served").with("Allow", "GET, HEAD, POST")
+      Route::Refused(Response::error(405, "only GET and one POST are served").with("Allow", "GET, HEAD, POST"))
     }
+  }
+}
+
+/// The answer to a request that passed [`super::checks::Guard::admit`].
+pub(super) async fn route(shared: &Arc<Shared>, request: Request) -> Reply {
+  match route_of(shared, &request) {
+    Route::File(path) => match shared.files.answer(&path, &request) {
+      Some((head, body)) => Reply::shared(head, body),
+      None => Reply::from(not_found()),
+    },
+    Route::Stream => {
+      let (head, body) = crate::stream::serve_stream(shared, request).await;
+
+      Reply::streamed(head, body)
+    }
+    Route::Api(Weight::Inline) => {
+      let path = request.path();
+
+      Reply::from(crate::api::get(shared, &path[1..], &request))
+    }
+    Route::Api(Weight::Cheap) => Reply::from(handler::cheap(shared, request).await),
+    Route::Api(Weight::Heavy) => Reply::from(handler::heavy(shared, request).await),
+    Route::Api(Weight::Views) => {
+      let path = request.path()[1..]
+        .iter()
+        .map(|segment| (*segment).to_owned())
+        .collect();
+
+      Reply::from(crate::api::get_async(Arc::clone(shared), path, request).await)
+    }
+    Route::Control(id) => Reply::from(crate::control::post(Arc::clone(shared), id, request.body).await),
+    Route::Refused(refusal) => Reply::from(refusal),
   }
 }
 
 /// The 404 answer.
 pub(crate) fn not_found() -> Response {
   Response::error(404, "no such path")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Weight, weight};
+
+  #[test]
+  fn reads_of_views_are_awaited_those_that_walk_a_run_or_the_store_are_heavy_and_the_rest_cheap() {
+    for views in [
+      &["now"][..],
+      &["runs"],
+      &["devices"],
+      &["library"],
+      &["diff"],
+      &["pair"],
+      &["matrix"],
+      &["runs", "a"],
+      &["runs", "a", "series"],
+      &["runs", "a", "events"],
+      &["runs", "a", "cards"],
+      &["runs", "a", "lineage"],
+    ] {
+      assert_eq!(weight(views), Weight::Views, "{views:?}");
+    }
+
+    for heavy in [
+      &["store"][..],
+      &["runs", "a", "verify"],
+      &["runs", "a", "export"],
+      &["runs", "a", "system"],
+    ] {
+      assert_eq!(weight(heavy), Weight::Heavy, "{heavy:?}");
+    }
+
+    for cheap in [
+      &["runs", "a", "report"][..],
+      &["models"],
+      &["report"],
+      &["artifacts", "k"],
+    ] {
+      assert_eq!(weight(cheap), Weight::Cheap, "{cheap:?}");
+    }
+
+    assert_eq!(weight(&["meta"]), Weight::Inline);
+  }
 }

@@ -63,36 +63,41 @@ impl ClaimsCache {
 
   /// Lists the claims when `now` is at least the period after the last listing (or nothing was listed yet); `true`
   /// when it listed. A tier that fails is logged, and its last listing kept.
+  ///
+  /// The period is checked and taken under the lock, then the tier is listed and asked with no lock held, so a page
+  /// that reads the claims meanwhile never waits on the tier; the lock is taken again only to keep what came back.
   pub fn poll(&self, now: Instant) -> bool {
     let Some(tier) = &self.tier else {
       return false;
     };
-    let mut latest = crate::locked(&self.latest);
 
-    if latest
-      .at
-      .is_some_and(|at| now.saturating_duration_since(at) < self.every)
-    {
-      return false;
-    }
+    let known = {
+      let mut latest = crate::locked(&self.latest);
 
-    latest.at = Some(now);
-
-    match the_runs::claims::listed(tier.as_ref()) {
-      Ok(listed) => {
-        latest.listed = Arc::new(listed);
-        latest.at_unix_ms = Some(crate::api::now_unix_ms());
+      if latest
+        .at
+        .is_some_and(|at| now.saturating_duration_since(at) < self.every)
+      {
+        return false;
       }
-      Err(error) => tracing::warn!(%error, "listing the tier's claims failed; the last listing stands"),
-    }
 
-    // Asked outside the lock, so a page that reads the claims meanwhile does not wait; a later poll waits out the
-    // period that began above. A record found once stays: a finished run is never unfinished.
-    let known = Arc::clone(&latest.finished);
-    drop(latest);
+      // Taken before the lock goes: a second poll meanwhile waits out the period that begins here.
+      latest.at = Some(now);
 
+      Arc::clone(&latest.finished)
+    };
+
+    let listed = match the_runs::claims::listed(tier.as_ref()) {
+      Ok(listed) => Some(listed),
+      Err(error) => {
+        tracing::warn!(%error, "listing the tier's claims failed; the last listing stands");
+        None
+      }
+    };
+
+    // A record found once stays: a finished run is never unfinished.
     let asked = crate::locked(&self.asked).clone();
-    let finished = asked
+    let finished: BTreeSet<Key> = asked
       .into_iter()
       .filter(|run| {
         known.contains(run)
@@ -102,9 +107,26 @@ impl ClaimsCache {
           })
       })
       .collect();
-    crate::locked(&self.latest).finished = Arc::new(finished);
+
+    let mut latest = crate::locked(&self.latest);
+
+    if let Some(listed) = listed {
+      latest.listed = Arc::new(listed);
+      latest.at_unix_ms = Some(crate::api::now_unix_ms());
+    }
+
+    latest.finished = Arc::new(finished);
 
     true
+  }
+
+  /// Whether [`ClaimsCache::poll`] at `now` would list: a tier is set and the period has gone by since the last
+  /// listing began.
+  pub(crate) fn due(&self, now: Instant) -> bool {
+    self.tier.is_some()
+      && crate::locked(&self.latest)
+        .at
+        .is_none_or(|at| now.saturating_duration_since(at) >= self.every)
   }
 
   /// Sets the planned runs the next listings ask the tier about: the ones no local summary knows. Only the first
