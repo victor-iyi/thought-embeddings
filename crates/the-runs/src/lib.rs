@@ -14,7 +14,7 @@
 //! | Read a run's events | [`RunReader`] |
 //! | Follow a live run's new events | [`RunFollower`] |
 //! | Pause, resume, stop, seal | [`control`] |
-//! | List runs, open one, check its lineage | [`list()`], [`open`], [`verify`] |
+//! | List runs, open one, check its lineage | [`list()`], [`open`], [`open_with`], [`verify`], [`verify_many`] |
 //! | Move pins, forget and prune runs | [`pins`] |
 //! | Push to a tier in the background | [`upload::Uploader`] |
 //! | Claim a run on a tier | [`claims::Claimer`] |
@@ -58,8 +58,8 @@ pub mod upload;
 
 pub use control::request;
 pub use error::RunsError;
-pub use list::{list, open, verify};
-pub use reader::{RunFollower, RunReader};
+pub use list::{list, open, open_with, verify, verify_many};
+pub use reader::{ReadOptions, RunFollower, RunReader};
 
 /// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
 pub const STATUS: CrateStatus = CrateStatus {

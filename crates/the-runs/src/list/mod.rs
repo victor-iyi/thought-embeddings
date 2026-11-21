@@ -4,7 +4,7 @@
 //! `plan.*`, folders under the live area, and tier claims ([`crate::claims::merge`]). Per run a listing reads its pins,
 //! its live folder and one small JSON (the record's card), and shows the head pin and `status.json` as they are, for
 //! display: nothing acts on them. [`plan`] asks the tier one thing per planned run it does not know, whether its record
-//! exists. A run's chain is walked only when someone opens or verifies that run, with
+//! exists, a window of runs per call. A run's chain is walked only when someone opens or verifies that run, with
 //! [`chain::read`](crate::segment::chain::read), which moves nothing.
 
 mod open;
@@ -14,23 +14,22 @@ mod verify;
 
 use std::collections::BTreeMap;
 
-use rayon::prelude::*;
-
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use the_store::{Key, Store};
+use the_store::{Cancel, Key, Store};
 
 pub use crate::live::State;
 pub use crate::plan::PlannedRun as Planned;
 pub(crate) use open::epoch;
-pub use open::{open, plan_key, resolve};
+pub use open::{open, open_with, plan_key, resolve};
 pub use report::REPORT_JSON;
-pub use verify::{Break, Broken, LineageReport, verify};
+pub use verify::{Break, Broken, LineageReport, verify, verify_many};
 
 use crate::error::RunsError;
 use crate::event::Open;
 use crate::live::{self, Status};
 use crate::pins::{Pin, id};
+use crate::segment::chain::PROBE_WINDOW;
 use sources::{CardHead, Known};
 
 /// One run as a listing shows it.
@@ -212,17 +211,22 @@ pub fn plan(store: &Store, planned: &[Planned]) -> Result<Vec<RunSummary>, RunsE
     .map(|summary| (summary.key, summary))
     .collect();
 
-  // One manifest read on the tier for each run this machine does not know, on the caller's pool: each is a round
-  // trip. The answers come back in plan order and the first failure in that order is the one reported.
-  let unknown: Vec<&Planned> = planned.iter().filter(|run| !local.contains_key(&run.key)).collect();
-  let answers: Vec<_> = unknown
-    .par_iter()
-    .map(|run| store.tier_manifest(&run.key).map(|manifest| manifest.is_some()))
+  // The runs this machine does not know, asked of the tier a window at a time, the answers placed by index: the
+  // first failure in plan order is the one reported. The call takes a cancel that never fires: `plan` takes none.
+  let unknown: Vec<Key> = planned
+    .iter()
+    .map(|run| run.key)
+    .filter(|key| !local.contains_key(key))
     .collect();
+  let never = Cancel::new();
   let mut on_tier: BTreeMap<Key, bool> = BTreeMap::new();
 
-  for (run, answer) in unknown.into_iter().zip(answers) {
-    on_tier.insert(run.key, answer?);
+  for window in unknown.chunks(PROBE_WINDOW) {
+    let answers = store.tier_manifests(window, &never)?;
+
+    for (key, answer) in window.iter().zip(answers) {
+      on_tier.insert(*key, answer.is_some());
+    }
   }
 
   let mut rows = Vec::with_capacity(planned.len());
@@ -366,3 +370,6 @@ fn from_status(summary: &mut RunSummary, status: &Status) {
     device.clone_into(&mut summary.device);
   }
 }
+
+#[cfg(test)]
+mod tests;

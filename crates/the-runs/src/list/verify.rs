@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use rayon::prelude::*;
 use the_store::{Key, Manifest, Store};
 
 use super::open::{epoch, resolve};
@@ -17,7 +18,7 @@ use crate::error::RunsError;
 use crate::event::{Event, Purpose};
 use crate::live;
 use crate::pins::Pin;
-use crate::reader::{RunReader, Source};
+use crate::reader::{ReadOptions, RunReader, Source};
 use crate::segment::chain::Loser;
 
 /// What a check found broken.
@@ -164,7 +165,8 @@ impl LineageReport {
 pub fn verify(store: &Store, id: &str) -> Result<LineageReport, RunsError> {
   let run = resolve(store, id)?;
   let epoch = epoch(store, &run)?;
-  let reader = RunReader::open(store, &run, &epoch)?;
+  // No check looks at a system sample.
+  let reader = RunReader::open_with(store, &run, &epoch, ReadOptions { system: false })?;
   let chain = reader.chain();
 
   let mut breaks: Vec<Break> = chain
@@ -215,6 +217,27 @@ pub fn verify(store: &Store, id: &str) -> Result<LineageReport, RunsError> {
     breaks,
     losers: chain.losers.clone(),
   })
+}
+
+/// [`verify`] of each of `ids`, side by side on the caller's pool: every report in the order of `ids`.
+///
+/// # Errors
+///
+/// The error of the lowest index that failed, as [`verify`] gives it, whatever the number of threads.
+///
+/// # Panics
+///
+/// In debug builds, on an async runtime thread: it blocks.
+pub fn verify_many<S: AsRef<str> + Sync>(store: &Store, ids: &[S]) -> Result<Vec<LineageReport>, RunsError> {
+  debug_assert!(
+    !the_store::io::on_runtime(),
+    "`verify_many` blocks, and this is an async runtime thread"
+  );
+
+  // Collected by index first: a `Result` collected straight from a parallel iterator keeps whichever error came first.
+  let reports: Vec<Result<LineageReport, RunsError>> = ids.par_iter().map(|id| verify(store, id.as_ref())).collect();
+
+  reports.into_iter().collect()
 }
 
 /// The state, restored and sequence checks of every link.

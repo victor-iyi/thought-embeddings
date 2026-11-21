@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use the_store::{Artifact, BlobWriter, Determinism, FileEntry, Key, Outcome, Store, write_file};
 
 use super::chain::Joined;
@@ -107,6 +108,10 @@ pub fn publish_segment(
 
 /// Writes the segment's files into `dir` (emptied first) and returns their entries, sorted by path.
 ///
+/// The events, the system samples and each lost tail are compressed side by side on the caller's pool, each into a
+/// file of its own with the same bytes as one after another; the error of the first of them in that order is the one
+/// reported, whatever the number of threads.
+///
 /// # Errors
 ///
 /// [`RunsError::Io`] if a stretch file cannot be read or a file written.
@@ -114,14 +119,24 @@ fn prepare(dir: &Path, stretch: &Stretch, file: &SegmentFile) -> Result<Vec<File
   remove(dir)?;
   fs::create_dir_all(dir).map_err(io(dir))?;
 
-  let mut entries = vec![
-    compress(&stretch.events, dir, EVENTS)?,
-    compress(&stretch.system, dir, SYSTEM)?,
+  let mut jobs = vec![
+    (stretch.events.as_path(), EVENTS.to_owned()),
+    (stretch.system.as_path(), SYSTEM.to_owned()),
   ];
+  jobs.extend(
+    stretch
+      .lost
+      .iter()
+      .map(|(number, path)| (path.as_path(), lost_path(*number))),
+  );
 
-  for (number, path) in &stretch.lost {
-    entries.push(compress(path, dir, &lost_path(*number))?);
-  }
+  // By index, then the lowest-index error: a `Result` collected straight from a parallel iterator keeps whichever
+  // error came first.
+  let compressed: Vec<Result<FileEntry, RunsError>> = jobs
+    .par_iter()
+    .map(|(source, relative)| compress(source, dir, relative))
+    .collect();
+  let mut entries = compressed.into_iter().collect::<Result<Vec<_>, _>>()?;
 
   let bytes = serde_json::to_vec_pretty(file).map_err(crate::error::json(dir.join(SEGMENT_JSON)))?;
   entries.push(write_file(dir, SEGMENT_JSON, &bytes)?);
@@ -228,3 +243,6 @@ pub(crate) fn segment_ref(segment: &Artifact) -> Ref {
     output: segment.manifest.output,
   }
 }
+
+#[cfg(test)]
+mod tests;

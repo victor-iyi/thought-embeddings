@@ -1,26 +1,61 @@
-//! The uploader's thread: waits for work, pushes one artifact at a time without holding the queue, and reads each
-//! answer as the uploader's rules say.
+//! The uploader's thread: waits for work, pushes one artifact at a time without holding the queue, reads each
+//! answer as the uploader's rules say, and tries a failed push again on a timer that backs off.
+
+use std::time::{Duration, Instant};
 
 use the_store::{Key, Pushed, Store, StoreError};
 
 use super::queue::Item;
-use super::{Lost, Shared, Superseded};
+use super::{Lost, RETRY_MAX, Shared, Superseded};
 
-/// The thread's loop: push what can be pushed, then wait for something new; leave after one last try once closing.
-pub(super) fn run(shared: &Shared, store: &Store) {
+/// What one drain ended with.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Drained {
+  /// A push went through.
+  pub(super) pushed: bool,
+  /// The last push failed and waits to be tried again.
+  pub(super) failed: bool,
+}
+
+/// The thread's loop: push what can be pushed, then wait for something new, or for the time to try a failed push
+/// again; leave after one last try once closing.
+pub(super) fn run(shared: &Shared, store: &Store, retry_first: Duration) {
+  // Failed tries in a row: the wait before the next one doubles with each.
+  let mut failures = 0_u32;
+
   loop {
+    let due = (failures > 0).then(|| Instant::now() + backoff(retry_first, failures));
+
     let closing = {
       let mut queue = shared.lock();
 
       while !queue.closing && (!queue.fresh || queue.next().is_none()) {
+        // A retry is first in `next`, so trying it on the timer keeps the chain's order on the tier.
+        let retry = queue.retry.is_some() && queue.next().is_some();
+
+        if let Some(due) = due.filter(|_| retry)
+          && Instant::now() >= due
+        {
+          break;
+        }
+
         queue.fresh = false;
         queue.idle = true;
         shared.wake.notify_all();
 
-        queue = shared
-          .wake
-          .wait(queue)
-          .unwrap_or_else(std::sync::PoisonError::into_inner);
+        queue = match due.filter(|_| retry) {
+          Some(due) => {
+            shared
+              .wake
+              .wait_timeout(queue, due.saturating_duration_since(Instant::now()))
+              .unwrap_or_else(std::sync::PoisonError::into_inner)
+              .0
+          }
+          None => shared
+            .wake
+            .wait(queue)
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        };
       }
 
       queue.idle = false;
@@ -28,7 +63,7 @@ pub(super) fn run(shared: &Shared, store: &Store) {
       queue.closing
     };
 
-    drain(shared, store);
+    failures = failed_in_row(failures, drain(shared, store));
 
     if closing {
       let mut queue = shared.lock();
@@ -40,12 +75,32 @@ pub(super) fn run(shared: &Shared, store: &Store) {
   }
 }
 
+/// The wait before the next try after `failures` failed ones in a row: `first`, doubled after each failure after the
+/// first, never above [`RETRY_MAX`].
+pub(super) fn backoff(first: Duration, failures: u32) -> Duration {
+  let doublings = failures.saturating_sub(1).min(31);
+
+  first.saturating_mul(1 << doublings).min(RETRY_MAX.max(first))
+}
+
+/// The failed tries in a row after a drain that ended `drained`, `failures` before it: a push that went through resets
+/// the count, so a failure after it is the first again.
+pub(super) fn failed_in_row(failures: u32, drained: Drained) -> u32 {
+  match (drained.failed, drained.pushed) {
+    (false, _) => 0,
+    (true, true) => 1,
+    (true, false) => failures.saturating_add(1),
+  }
+}
+
 /// Pushes until nothing is left, a push fails, or the run is superseded.
-fn drain(shared: &Shared, store: &Store) {
+fn drain(shared: &Shared, store: &Store) -> Drained {
+  let mut drained = Drained::default();
+
   // One push at a time, in queue order: the order is the point (a segment before the ones after it, before the
   // state it names).
   loop {
-    let Some(item) = take(shared) else { return };
+    let Some(item) = take(shared) else { return drained };
     let key = item.key();
     let answer = store.push_one(&key);
 
@@ -54,10 +109,12 @@ fn drain(shared: &Shared, store: &Store) {
 
     match answer {
       Ok(Pushed::Uploaded) => {
+        drained.pushed = true;
         queue.counts.uploaded += 1;
         queue.done(item);
       }
       Ok(Pushed::Same) => {
+        drained.pushed = true;
         queue.counts.same += 1;
         queue.done(item);
       }
@@ -82,7 +139,7 @@ fn drain(shared: &Shared, store: &Store) {
             set_aside(shared, store, &key);
           }
 
-          return;
+          return drained;
         }
         Item::Best(_) | Item::State(_) => {
           queue.counts.corrupt += 1;
@@ -122,10 +179,11 @@ fn drain(shared: &Shared, store: &Store) {
         queue.retry = Some(item);
         queue.warn(
           "failed",
-          format!("pushing {key} failed, tried again with the next segment: {error}"),
+          format!("pushing {key} failed, tried again shortly, before anything after it: {error}"),
         );
+        drained.failed = true;
 
-        return;
+        return drained;
       }
     }
   }

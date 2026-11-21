@@ -10,8 +10,10 @@
 
 mod follow;
 mod live;
+mod options;
 mod refresh;
 mod tails;
+pub(crate) mod wake;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
@@ -29,7 +31,8 @@ use crate::probe::SystemSample;
 use crate::segment::chain::{self, Chain, Sides};
 use crate::segment::{EVENTS, SYSTEM};
 
-pub use follow::{FOLLOW_EVERY, Followed, Following, RunFollower};
+pub use follow::{FOLLOW_EVERY, FOLLOW_GAP, Followed, Following, RunFollower};
+pub use options::ReadOptions;
 pub use refresh::Refreshed;
 pub(crate) use tails::kept_tails;
 
@@ -62,6 +65,8 @@ pub struct RunReader {
   run: Key,
   /// The numerics epoch the run is keyed by.
   epoch: String,
+  /// What it reads beyond the events.
+  options: ReadOptions,
   /// Which sides the chain was walked on.
   sides: Sides,
   /// The chain as [`chain::read`] found it, and the links a refresh added.
@@ -104,6 +109,16 @@ impl RunReader {
   /// The errors of [`chain::read`], the store's errors, and [`RunsError::Io`] or [`RunsError::Json`] for a file that
   /// does not read. A whole line of the live folder that is not an event or a sample is skipped, with a warning.
   pub fn open(store: &Store, run: &Key, epoch: &str) -> Result<Self, RunsError> {
+    Self::open_with(store, run, epoch, ReadOptions::default())
+  }
+
+  /// [`open`](Self::open), reading what `options` asks beyond the events; [`refresh`](Self::refresh) keeps to it.
+  /// With `system: false` no system file is opened, sealed or live.
+  ///
+  /// # Errors
+  ///
+  /// As [`open`](Self::open).
+  pub fn open_with(store: &Store, run: &Key, epoch: &str, options: ReadOptions) -> Result<Self, RunsError> {
     let sides = if store.has_remote() {
       Sides::LocalAndTier
     } else {
@@ -129,9 +144,11 @@ impl RunReader {
         });
       }
 
-      system.extend(samples_of(record)?);
+      if options.system {
+        system.extend(samples_of(record)?);
+      }
     } else {
-      sealed(store, &chain, &mut pending, &mut system)?;
+      sealed(store, &chain, options, &mut pending, &mut system)?;
     }
 
     tails::losers(store, &chain, &mut pending)?;
@@ -151,7 +168,7 @@ impl RunReader {
       .filter(|link| !lost || link.attempt().is_some_and(|attempt| attempt.id == id))
       .find_map(|link| link.seq().map(|(_, last)| (link.ordinal, last)));
 
-    let mut journal = live::Journal::new(current, id, lost, head, system.len());
+    let mut journal = live::Journal::new(current, id, lost, head, system.len(), options.system);
     let fresh = journal.read(&dir, true, &mut pending)?;
     journal.place(&mut system, fresh);
 
@@ -168,6 +185,7 @@ impl RunReader {
     Ok(Self {
       run: *run,
       epoch: epoch.to_owned(),
+      options,
       sides,
       chain,
       record: record.map(|record| record.manifest.key),
@@ -232,6 +250,7 @@ impl RunReader {
 fn sealed(
   store: &Store,
   chain: &Chain,
+  options: ReadOptions,
   pending: &mut Vec<Pending>,
   system: &mut Vec<SystemSample>,
 ) -> Result<(), RunsError> {
@@ -242,7 +261,7 @@ fn sealed(
 
   // Each segment is read and decompressed on the caller's pool. The pieces come back in chain order and the first
   // failure in that order is the one reported, so the result is the same whatever the thread count.
-  let pieces: Vec<_> = links.par_iter().map(|link| segment(store, link)).collect();
+  let pieces: Vec<_> = links.par_iter().map(|link| segment(store, link, options)).collect();
   let pieces = pieces.into_iter().collect::<Result<Vec<_>, _>>()?;
 
   for piece in pieces.into_iter().flatten() {
@@ -261,12 +280,13 @@ struct Segment {
   samples: Vec<SystemSample>,
 }
 
-/// The segment `link` names, read; `None` for a link that names no segment, or whose copy the store no longer holds.
+/// The segment `link` names, read as `options` asks; `None` for a link that names no segment, or whose copy the store
+/// no longer holds.
 ///
 /// # Errors
 ///
 /// The store's errors, and those of a file that does not read.
-fn segment(store: &Store, link: &chain::Link) -> Result<Option<Segment>, RunsError> {
+fn segment(store: &Store, link: &chain::Link, options: ReadOptions) -> Result<Option<Segment>, RunsError> {
   if link.segment.is_none() {
     return Ok(None);
   }
@@ -280,15 +300,15 @@ fn segment(store: &Store, link: &chain::Link) -> Result<Option<Segment>, RunsErr
     return Ok(None);
   };
 
-  read_segment(&artifact, link)
+  read_segment(&artifact, link, options)
 }
 
-/// The segment `link` names, read from its copy `artifact`; `None` for a link that names no segment.
+/// The segment `link` names, read from its copy `artifact` as `options` asks; `None` for a link that names no segment.
 ///
 /// # Errors
 ///
 /// Those of a file that does not read.
-fn read_segment(artifact: &Artifact, link: &chain::Link) -> Result<Option<Segment>, RunsError> {
+fn read_segment(artifact: &Artifact, link: &chain::Link, options: ReadOptions) -> Result<Option<Segment>, RunsError> {
   let (Some(segment), Some(attempt)) = (&link.segment, link.attempt()) else {
     return Ok(None);
   };
@@ -305,10 +325,13 @@ fn read_segment(artifact: &Artifact, link: &chain::Link) -> Result<Option<Segmen
     });
   }
 
-  Ok(Some(Segment {
-    lines,
-    samples: samples_of(artifact)?,
-  }))
+  let samples = if options.system {
+    samples_of(artifact)?
+  } else {
+    Vec::new()
+  };
+
+  Ok(Some(Segment { lines, samples }))
 }
 
 /// Whether the live attempt `current` sealed a local copy that lost to the tier's: its loser's lines, read into
@@ -415,6 +438,11 @@ fn events_of(artifact: &Artifact, name: &str) -> Result<Vec<Line>, RunsError> {
 fn samples_of(artifact: &Artifact) -> Result<Vec<SystemSample>, RunsError> {
   let mut samples = Vec::new();
 
+  #[cfg(test)]
+  if artifact.manifest.files.iter().any(|file| file.path == SYSTEM) {
+    tests::opened::system(&artifact.dir.join(SYSTEM));
+  }
+
   each_line(artifact, SYSTEM, |raw, path| {
     samples.push(serde_json::from_slice(raw).map_err(crate::error::json(path))?);
 
@@ -461,3 +489,6 @@ fn each_line(
 
   Ok(())
 }
+
+#[cfg(test)]
+mod tests;

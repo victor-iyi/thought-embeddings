@@ -105,13 +105,23 @@ impl Live {
     let mut lock = loop {
       fs::create_dir_all(&dir).map_err(io(&dir))?;
 
-      let lock = OpenOptions::new()
+      let opened = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&path)
-        .map_err(io(&path))?;
+        .open(&path);
+
+      let lock = match opened {
+        Ok(lock) => lock,
+        // A finished run removed the folder between the two calls: it is made again, as one of the tries.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && tries + 1 < LOCK_TRIES => {
+          tries += 1;
+
+          continue;
+        }
+        Err(source) => return Err(RunsError::Io { path, source }),
+      };
 
       let taken = match lock.try_lock() {
         Ok(()) => names(&path, &lock)?,
@@ -177,7 +187,10 @@ impl Live {
     let path = self.dir.join(status::STATUS);
     let bytes = serde_json::to_vec(status).map_err(json(&path))?;
 
-    Ok(the_store::write_replacing(&path, &bytes, false)?)
+    the_store::write_replacing(&path, &bytes, false)?;
+    crate::reader::wake::notify(&self.run, crate::reader::wake::Signal::Status);
+
+    Ok(())
   }
 
   /// Removes the live folder and releases the lock: what a finished run leaves.

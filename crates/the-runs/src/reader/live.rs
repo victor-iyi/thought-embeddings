@@ -36,6 +36,8 @@ pub(super) struct Journal {
   pub(super) head: Option<(u64, u64)>,
   /// How many samples, the first ones of the reader's, come from published artifacts.
   sealed: usize,
+  /// Whether the system files are read at all.
+  samples: bool,
   /// The bytes of whole lines read from each events file, by ordinal.
   events: BTreeMap<u64, u64>,
   /// What was read from each system file, by ordinal.
@@ -44,14 +46,22 @@ pub(super) struct Journal {
 
 impl Journal {
   /// Nothing read yet of the live folder of attempt `current` (`id`), whose stretch follows `head`, after `sealed`
-  /// samples read from published artifacts.
-  pub(super) fn new(current: u32, id: String, lost: bool, head: Option<(u64, u64)>, sealed: usize) -> Self {
+  /// samples read from published artifacts; its system files are read only when `samples` holds.
+  pub(super) fn new(
+    current: u32,
+    id: String,
+    lost: bool,
+    head: Option<(u64, u64)>,
+    sealed: usize,
+    samples: bool,
+  ) -> Self {
     Self {
       current,
       id,
       lost,
       head,
       sealed,
+      samples,
       events: BTreeMap::new(),
       system: BTreeMap::new(),
     }
@@ -134,11 +144,15 @@ impl Journal {
     }
 
     let mut fresh = Vec::new();
+    let system: &[_] = if self.samples { &files.system } else { &[] };
 
-    for path in &files.system {
+    for path in system {
       let Some(ordinal) = ordinal_of(path).filter(|ordinal| !sealed(*ordinal)) else {
         continue;
       };
+
+      #[cfg(test)]
+      super::tests::opened::system(path);
 
       let offset = self.system.get(&ordinal).map_or(0, |samples| samples.offset);
       let (bytes, end) = read_past(path, offset)?;

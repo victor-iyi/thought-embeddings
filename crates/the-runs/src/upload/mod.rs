@@ -11,8 +11,9 @@
 //!   first, and on the record that another worker finished the run first: [`Uploader::superseded`] then answers, the
 //!   lost record is set aside so this store reads the tier's, and nothing more is pushed. A state cannot answer
 //!   `Differs` (its key holds its attempt): one that does is counted as corruption, in a warning.
-//! - An I/O failure is counted, kept in a warning and tried again first when the next segment arrives: segments reach
-//!   the tier in chain order, so it never holds one without those before it. A failed upload never fails a run.
+//! - An I/O failure is counted, kept in a warning and tried again first, after [`RETRY_FIRST`], then twice as long
+//!   after each failed try up to [`RETRY_MAX`], or at once when new work arrives: segments reach the tier in chain
+//!   order, so it never holds one without those before it. A failed upload never fails a run.
 
 mod queue;
 mod worker;
@@ -28,6 +29,13 @@ pub use queue::Counts;
 
 use crate::event::Event;
 use queue::{Queue, SEGMENTS_QUEUED, Waiting};
+
+// Long enough that a tier which is down is not hammered, short enough that a brief outage costs little.
+/// How long the uploader waits before it tries a failed push again the first time.
+pub const RETRY_FIRST: Duration = Duration::from_secs(1);
+
+/// The longest wait between two tries of a failed push; the wait doubles up to it.
+pub const RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// Why a state was published, as far as the uploader cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -98,13 +106,19 @@ impl Uploader {
   /// A store with no tier makes every push answer that there is none: nothing is uploaded and nothing fails.
   #[must_use]
   pub fn start(remote: &Store, tier_every: u32) -> Self {
+    Self::start_paced(remote, tier_every, RETRY_FIRST)
+  }
+
+  /// [`start`](Self::start), a failed push tried again first after `retry_first`.
+  #[must_use]
+  pub(crate) fn start_paced(remote: &Store, tier_every: u32, retry_first: Duration) -> Self {
     let shared = Arc::new(Shared::default());
     let store = remote.clone();
     let worker = Arc::clone(&shared);
 
     let thread = std::thread::Builder::new()
       .name("the-uploader".to_owned())
-      .spawn(move || worker::run(&worker, &store));
+      .spawn(move || worker::run(&worker, &store, retry_first));
 
     let thread = match thread {
       Ok(thread) => Some(thread),
@@ -259,3 +273,6 @@ impl Drop for Uploader {
     self.stop();
   }
 }
+
+#[cfg(test)]
+mod tests;

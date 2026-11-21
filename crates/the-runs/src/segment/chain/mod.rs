@@ -3,11 +3,12 @@
 //!
 //! Segment keys are pure: `K_0 = key(run, 0, none)` and `K_{i+1} = key(run, i + 1, K_i)`. The walk asks for each
 //! key's manifest locally and on the tier and stops at the first key neither holds. It trusts no pin and no claim.
+//! The tier is asked a window of keys at a time, computed ahead from the keys alone.
 
 mod join;
 
 use serde::{Deserialize, Serialize};
-use the_store::{Artifact, Key, Store};
+use the_store::{Artifact, Cancel, Key, Manifest, Store};
 
 pub use join::{Joined, Restore, join, restorable};
 
@@ -16,6 +17,11 @@ use crate::artifacts::{read_json, segment_recipe};
 use crate::error::RunsError;
 use crate::event::Parent;
 use crate::live::Live;
+
+// A run's chain is walked from its start: a window this size asks the tier once for most runs, and a probe past the
+// chain's end costs one key's manifest.
+/// How many keys a walk, or a plan, asks the tier for in one call.
+pub(crate) const PROBE_WINDOW: usize = 16;
 
 /// An attempt: its number, its id, and what it restored (`None`: the beginning).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,12 +167,25 @@ pub fn read(store: &Store, run: &Key, epoch: &str, sides: Sides) -> Result<Chain
   let mut chain = Chain::default();
   let mut previous: Option<Key> = None;
   let mut held_before: Option<Key> = None;
+  let mut ahead = Vec::new().into_iter();
 
   // In order: each key is a function of the one before it.
   for ordinal in 0_u64.. {
-    let key = segment_recipe(run, ordinal, previous, epoch)?.key();
+    let (key, theirs) = if tier {
+      if ahead.len() == 0 {
+        ahead = probe(store, run, epoch, ordinal, previous)?.into_iter();
+      }
+
+      match ahead.next() {
+        Some((key, Some(theirs))) => (key, theirs),
+        Some((key, None)) => (key, store.tier_manifest(&key)?),
+        None => break,
+      }
+    } else {
+      (segment_recipe(run, ordinal, previous, epoch)?.key(), None)
+    };
+
     let mine = local.manifest(&key)?;
-    let theirs = if tier { store.tier_manifest(&key)? } else { None };
 
     let (mine, theirs) = match (mine, theirs) {
       (None, None) => break,
@@ -285,6 +304,37 @@ pub fn set_aside_losers(store: &Store, live: &Live, losers: &[Loser]) -> Result<
   Ok(moved)
 }
 
+/// A key computed ahead, with the tier's manifest; `None` when it is to be asked alone.
+type Probed = (Key, Option<Option<Manifest>>);
+
+/// The [`PROBE_WINDOW`] segment keys from `ordinal` on, after the key `previous`, each with the tier's manifest; a
+/// manifest is `None` (to be asked alone) when the window's one call failed.
+///
+/// The call takes a cancel that never fires: [`read`] takes none.
+///
+/// # Errors
+///
+/// The store's error for a key that cannot be computed.
+fn probe(store: &Store, run: &Key, epoch: &str, ordinal: u64, previous: Option<Key>) -> Result<Vec<Probed>, RunsError> {
+  let mut keys = Vec::with_capacity(PROBE_WINDOW);
+  let mut before = previous;
+
+  for at in (ordinal..).take(PROBE_WINDOW) {
+    let key = segment_recipe(run, at, before, epoch)?.key();
+    keys.push(key);
+    before = Some(key);
+  }
+
+  // A failed call is asked again key by key as the walk reaches each one, so an error past the chain's end is never
+  // seen, as when every key was asked alone.
+  let answers = match store.tier_manifests(&keys, &Cancel::new()) {
+    Ok(answers) => answers.into_iter().map(Some).collect(),
+    Err(_) => vec![None; keys.len()],
+  };
+
+  Ok(keys.into_iter().zip(answers).collect())
+}
+
 /// The link of a segment read from `artifact`.
 fn link(ordinal: u64, artifact: &Artifact, held: Held, segment: SegmentFile) -> Link {
   Link {
@@ -295,3 +345,6 @@ fn link(ordinal: u64, artifact: &Artifact, held: Held, segment: SegmentFile) -> 
     segment: Some(segment),
   }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

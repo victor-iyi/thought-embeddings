@@ -2,8 +2,9 @@
 //! stretch, and sealed into a segment at each state.
 //!
 //! Events reach one writer thread through a bounded channel of [`QUEUE_LINES`] lines. A full channel blocks the
-//! emitter and never drops an event; system samples are dropped and counted instead. Every line is written with one
-//! `write` call to an unbuffered file, so it is on disk as soon as the writer takes it, and always before a seal.
+//! emitter and never drops an event; system samples are dropped and counted instead. The writer takes every line
+//! queued at once and writes them with one call per batch of whole lines to an unbuffered file, so a line is on disk
+//! as soon as the writer takes it, and always before a seal.
 
 mod stretch;
 mod writer;
@@ -90,10 +91,13 @@ impl EventSink {
     let (queue, receiver) = sync_channel(QUEUE_LINES);
 
     let writer = Writer {
+      run: *live.run(),
       dir: dir.clone(),
       events,
       system,
       failure: Arc::clone(&failure),
+      #[cfg(test)]
+      writes: Arc::default(),
     };
     let thread = std::thread::Builder::new()
       .name("the-journal".to_owned())

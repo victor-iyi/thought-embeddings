@@ -1,5 +1,6 @@
 //! A state: the checkpoint unit, written from bytes already on the host and published prehashed.
 
+use rayon::prelude::*;
 use the_store::{Artifact, Determinism, Key, Outcome, Store, write_file};
 
 use super::keys::{StatePart, state_recipe};
@@ -33,14 +34,17 @@ pub fn publish_state(
   let card = serde_json::to_vec_pretty(card).map_err(json(CARD))?;
 
   produce(store, &recipe, Determinism::Recipe, move |dir| {
-    let mut entries = Vec::with_capacity(files.len() + 1);
-
-    for (name, bytes) in &files {
-      entries.push(write_file(dir, name, bytes)?);
-    }
+    // Side by side on the caller's pool; each file makes its own folder, and the entries keep `files`' order.
+    let mut entries = files
+      .par_iter()
+      .map(|(name, bytes)| write_file(dir, name, bytes))
+      .collect::<Result<Vec<_>, _>>()?;
 
     entries.push(write_file(dir, CARD, &card)?);
 
     Ok(entries)
   })
 }
+
+#[cfg(test)]
+mod tests;

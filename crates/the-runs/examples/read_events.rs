@@ -22,10 +22,7 @@ use the_store::{Key, Store};
 const EPOCH: &str = "example-epoch";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let res = the_store::workspace_res()?.ok_or("run the example inside the workspace")?;
-  let scratch = res.join("tmp");
-  std::fs::create_dir_all(&scratch)?;
-  let root = tempfile::tempdir_in(&scratch)?;
+  let root = tempfile::tempdir_in(the_store::scratch_root()?)?;
 
   let store = Store::open(root.path())?;
   let run = run_recipe(&json!({ "name": "read_events" }), &[], EPOCH)?.key();

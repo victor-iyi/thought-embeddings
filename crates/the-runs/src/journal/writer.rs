@@ -1,5 +1,5 @@
-//! The journal's writer thread: emitters queue whole lines, one thread writes each with one `write` call, and a
-//! seal rotates the stretch files behind every line queued before it.
+//! The journal's writer thread: emitters queue whole lines, one thread writes them with one `write` call per batch
+//! of whole lines, and a seal rotates the stretch files behind every line queued before it.
 
 use std::fs::File;
 use std::io::Write;
@@ -7,7 +7,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 
+use the_store::Key;
+
+use super::QUEUE_LINES;
 use super::stretch::{create_stretch, events_name, system_name};
+use crate::reader::wake::{Signal, notify};
 
 /// What an emitter or a seal sends the writer thread.
 pub(super) enum Message {
@@ -33,6 +37,8 @@ pub(super) type Failure = Arc<Mutex<Option<String>>>;
 
 /// The writer thread's state: the open stretch files and where its failures go.
 pub(super) struct Writer {
+  /// The run whose journal it writes: its waiters in this process are woken after each write.
+  pub(super) run: Key,
   /// The live folder.
   pub(super) dir: PathBuf,
   /// The open events file.
@@ -41,29 +47,39 @@ pub(super) struct Writer {
   pub(super) system: File,
   /// The first failure, shared with the emitters.
   pub(super) failure: Failure,
+  /// The `write` calls made to the stretch files.
+  #[cfg(test)]
+  pub(super) writes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Which stretch file a batch of lines goes to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+  /// The events file.
+  Event,
+  /// The system file.
+  System,
 }
 
 impl Writer {
   /// Writes every queued line until a stop, or until every sender is gone.
   pub(super) fn drain(mut self, queue: &Receiver<Message>) {
-    while let Ok(message) = queue.recv() {
+    let mut batch = Vec::new();
+    let mut next = None;
+
+    loop {
+      let Some(message) = next.take().or_else(|| queue.recv().ok()) else {
+        break;
+      };
+
       match message {
-        // One `write_all` per line, on an unbuffered file: a line reaches the file as it is written, and a reader
-        // that meets a torn last line leaves it alone. After a failure nothing more is written: a line appended to a
-        // torn fragment would make one whole line that is not JSON.
         Message::Event(line) => {
-          if self.failed().is_ok()
-            && let Err(error) = self.events.write_all(&line)
-          {
-            self.fail(format!("writing an event line: {error}"));
-          }
+          next = gather(queue, Kind::Event, &line, &mut batch);
+          self.write(Kind::Event, &batch);
         }
         Message::System(line) => {
-          if self.failed().is_ok()
-            && let Err(error) = self.system.write_all(&line)
-          {
-            self.fail(format!("writing a system line: {error}"));
-          }
+          next = gather(queue, Kind::System, &line, &mut batch);
+          self.write(Kind::System, &batch);
         }
         Message::Rotate { ordinal, done } => {
           let rotated = self.rotate(ordinal);
@@ -72,6 +88,7 @@ impl Writer {
             self.fail(error.clone());
           }
 
+          notify(&self.run, Signal::Journal);
           let _gone = done.send(rotated.and_then(|()| self.failed()));
         }
         Message::Barrier(done) => {
@@ -80,6 +97,32 @@ impl Writer {
         Message::Stop => break,
       }
     }
+
+    notify(&self.run, Signal::Journal);
+  }
+
+  /// Writes `batch`, whole lines of `kind`, with one `write_all`, then wakes the run's waiters.
+  fn write(&mut self, kind: Kind, batch: &[u8]) {
+    // One call per batch, on an unbuffered file: the lines reach the file as they are written, and a reader that meets
+    // a torn last line leaves it alone. After a failure nothing more is written: a line appended to a torn fragment
+    // would make one whole line that is not JSON.
+    if self.failed().is_err() {
+      return;
+    }
+
+    let (file, what) = match kind {
+      Kind::Event => (&mut self.events, "an event line"),
+      Kind::System => (&mut self.system, "a system line"),
+    };
+
+    #[cfg(test)]
+    self.writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    if let Err(error) = file.write_all(batch) {
+      self.fail(format!("writing {what}: {error}"));
+    }
+
+    notify(&self.run, Signal::Journal);
   }
 
   /// Opens the stretch files of `ordinal` in place of the open ones.
@@ -112,3 +155,25 @@ impl Writer {
     }
   }
 }
+
+/// Fills `batch` with `first` and the lines of `kind` queued behind it, up to [`QUEUE_LINES`] in all; returns the
+/// first other message met, which is handled next, in its place.
+fn gather(queue: &Receiver<Message>, kind: Kind, first: &[u8], batch: &mut Vec<u8>) -> Option<Message> {
+  batch.clear();
+  batch.extend_from_slice(first);
+
+  for _ in 1..QUEUE_LINES {
+    match (queue.try_recv(), kind) {
+      (Ok(Message::Event(line)), Kind::Event) | (Ok(Message::System(line)), Kind::System) => {
+        batch.extend_from_slice(&line);
+      }
+      (Ok(other), _) => return Some(other),
+      (Err(_), _) => return None,
+    }
+  }
+
+  None
+}
+
+#[cfg(test)]
+mod tests;

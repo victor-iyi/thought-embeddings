@@ -8,7 +8,7 @@ use crate::error::RunsError;
 use crate::live;
 use crate::pins::PLAN_PREFIX;
 use crate::plan;
-use crate::reader::RunReader;
+use crate::reader::{ReadOptions, RunReader};
 
 /// The run `id` names: a whole run key, `PLAN#index` (a plan by its pin name, its key or a unique prefix of it, and
 /// a run's place in it, from 0), a run's name, or a unique prefix of a run key this machine knows.
@@ -132,10 +132,19 @@ fn plan_named(store: &Store, plan: &str, id: &str) -> Result<Key, RunsError> {
 /// The errors of [`resolve`], [`RunsError::NoEpoch`] when nothing here says under which numerics epoch the run was
 /// keyed, and those of [`RunReader::open`].
 pub fn open(store: &Store, id: &str) -> Result<RunReader, RunsError> {
+  open_with(store, id, ReadOptions::default())
+}
+
+/// [`open`], reading what `options` asks beyond the events ([`RunReader::open_with`]).
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn open_with(store: &Store, id: &str, options: ReadOptions) -> Result<RunReader, RunsError> {
   let run = resolve(store, id)?;
   let epoch = epoch(store, &run)?;
 
-  RunReader::open(store, &run, &epoch)
+  RunReader::open_with(store, &run, &epoch, options)
 }
 
 /// The numerics epoch of `run`, from the record, the head segment or `open.json`, local or on the tier.

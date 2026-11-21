@@ -162,9 +162,12 @@ fn two_clients_at_once_are_each_answered_for_the_request_they_sent() -> Checked 
   let live = mine(&store, &run)?;
   live.write_status(&status(State::Running, 0, 0))?;
 
+  // Made before any client writes: a request already in the file counts as answered, so a trainer that started late
+  // would never answer it.
+  let mut control = Control::new(&live, Cancel::new())?;
+
   // A slow trainer: it looks at the request file only every 200 ms and answers each request it reads.
   let trainer = std::thread::spawn(move || -> Result<Vec<Request>, RunsError> {
-    let mut control = Control::new(&live, Cancel::new())?;
     let mut seen = Vec::new();
     let started = std::time::Instant::now();
 

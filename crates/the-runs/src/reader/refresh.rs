@@ -66,7 +66,7 @@ impl RunReader {
   /// The errors of [`open`](Self::open).
   fn reread(&mut self, store: &Store) -> Result<Refreshed, RunsError> {
     let held: HashSet<(u64, u32)> = self.lines.iter().map(|line| (line.line.seq, line.attempt)).collect();
-    let fresh = Self::open(store, &self.run, &self.epoch)?;
+    let fresh = Self::open_with(store, &self.run, &self.epoch, self.options)?;
 
     let added = fresh
       .lines
@@ -210,7 +210,7 @@ impl RunReader {
   ///
   /// Those of a file that does not read.
   fn absorb(&mut self, link: Link, artifact: &Artifact, pending: &mut Vec<Pending>) -> Result<(), RunsError> {
-    let Some(piece) = read_segment(artifact, &link)? else {
+    let Some(piece) = read_segment(artifact, &link, self.options)? else {
       return Ok(());
     };
 

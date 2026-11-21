@@ -1,5 +1,7 @@
 //! A refresh reads only what is new and then holds what a fresh reading holds, across a seal and a finish; a follower
-//! sees every line of a run another thread writes once, in `seq` order, and ends with it; a cancel ends a wait.
+//! sees every line of a run another thread writes once, in `seq` order, and ends with it; a cancel ends a wait; a
+//! follower that waits for a taker opens a run once it has a log, and reads on into the next attempt of a run that
+//! ended, each line once.
 
 mod common;
 
@@ -233,5 +235,111 @@ fn a_cancel_ends_a_wait_on_a_live_run_that_writes_nothing() -> Checked {
   assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 
   drop(attempt);
+  Ok(())
+}
+
+#[test]
+fn a_follower_waiting_for_a_taker_opens_a_run_once_it_has_a_log_and_refuses_without_one() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let run = run_key("awaited")?;
+  let cancel = Cancel::new();
+
+  assert!(
+    RunFollower::open_taken(&store, &run, &cancel, || false).is_err(),
+    "no log and no taker: the open's own refusal"
+  );
+
+  let (opened, attempt) = std::thread::scope(|scope| {
+    let starter = scope.spawn(|| -> Result<_, String> {
+      std::thread::sleep(Duration::from_millis(100));
+      let attempt = start(&store, &store, &run).map_err(|error| error.to_string())?;
+      attempt.sink.flush().map_err(|error| error.to_string())?;
+
+      Ok(attempt)
+    });
+
+    let opened = RunFollower::open_taken(&store, &run, &cancel, || true);
+
+    (opened, starter.join())
+  });
+
+  let attempt = attempt.map_err(|_| "the starter panicked")??;
+
+  assert!(opened?.is_some(), "opened once the taker wrote its log");
+
+  drop(attempt);
+  Ok(())
+}
+
+#[test]
+fn a_follower_waiting_for_a_taker_reads_on_into_the_next_attempt_each_line_once() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let run = run_key("taken")?;
+
+  // The first attempt ends before the follower opens: the run reads as ended.
+  let mut first = start(&store, &store, &run)?;
+  work(&mut first, 0)?;
+  work(&mut first, 1)?;
+  seal(&store, &mut first, 1)?;
+  first.sink.close()?;
+  drop(first.live);
+
+  let cancel = Cancel::new();
+  let mut follower = RunFollower::open_taken(&store, &run, &cancel, || true)?.ok_or("cancelled")?;
+
+  let writer = std::thread::spawn({
+    let store = store.clone();
+
+    move || -> Result<(), String> {
+      std::thread::sleep(Duration::from_millis(600));
+      let mut attempt = start(&store, &store, &run).map_err(|error| error.to_string())?;
+
+      for unit in 2..=20 {
+        work(&mut attempt, unit).map_err(|error| error.to_string())?;
+        attempt.sink.flush().map_err(|error| error.to_string())?;
+        std::thread::sleep(Duration::from_millis(5));
+      }
+
+      attempt.sink.close().map_err(|error| error.to_string())?;
+      drop(attempt.live);
+
+      Ok(())
+    }
+  });
+
+  let started = Instant::now();
+  let mut seen = Vec::new();
+  let mut ended = None;
+
+  while ended.is_none() && started.elapsed() < Duration::from_secs(60) {
+    let batch = follower.wait_taken(Duration::from_secs(5), &cancel, || !writer.is_finished())?;
+    seen.extend(batch.lines.iter().map(|read| (read.line.seq, read.attempt)));
+
+    if let Following::Ended(state) = batch.following {
+      ended = Some(state);
+    }
+  }
+
+  writer.join().map_err(|_| "the writer panicked")??;
+
+  let every: Vec<(u64, u32)> = RunReader::open(&store, &run, EPOCH)?
+    .lines()
+    .iter()
+    .map(|read| (read.line.seq, read.attempt))
+    .collect();
+  let attempts: std::collections::BTreeSet<u32> = every.iter().map(|(_, attempt)| *attempt).collect();
+  seen.sort_unstable();
+  let mut sorted = every.clone();
+  sorted.sort_unstable();
+
+  assert_eq!(
+    ended,
+    Some(State::Stale),
+    "it ends once no taker is left and no trainer holds the run"
+  );
+  assert!(attempts.len() >= 2, "both attempts wrote: {attempts:?}");
+  assert_eq!(seen, sorted, "every line of both attempts, once");
   Ok(())
 }
