@@ -3,11 +3,29 @@
 //! The Hub is asked three things, and only these: which commit a revision is (`revision_url`), which files that
 //! commit holds (`tree_url`), and a file's bytes (`resolve_url`). Every call that moves bytes names a commit.
 
+#[cfg(feature = "net")]
 mod answers;
+#[cfg(feature = "net")]
 mod header;
+#[cfg(feature = "net")]
 mod pin;
 
-pub use pin::{ShapeCheck, pin};
+#[cfg(feature = "net")]
+pub use pin::pin;
+
+use the_formats::safetensors::Header;
+
+use crate::source::ModelEntry;
+
+/// The tensors a model's weights must hold, checked on the header alone before any weights are downloaded.
+pub trait ShapeCheck {
+  /// Checks the header of `path` (a `.safetensors` file of `entry`).
+  ///
+  /// # Errors
+  ///
+  /// A sentence that says which tensor is missing or has the wrong shape.
+  fn check(&self, entry: &ModelEntry, path: &str, header: &Header) -> Result<(), String>;
+}
 
 /// Percent-encodes `text`, keeping `/` when `keep_slash` says so.
 fn encode(text: &str, keep_slash: bool) -> String {

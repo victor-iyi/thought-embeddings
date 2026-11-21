@@ -222,3 +222,61 @@ impl From<StoreError> for HubError {
     }
   }
 }
+
+/// A refusal or failure of the async runtime as this crate's error, with `path` naming the work in an I/O error.
+///
+/// It goes through the engine's own mapping: a cancel and a closed task are [`HubError::Cancelled`], everything else
+/// is [`HubError::Ingest`] (a call refused on a runtime or rayon thread is [`IngestError::WrongThread`]).
+#[cfg(feature = "net")]
+pub(crate) fn from_io(error: the_io::IoError, path: &std::path::Path) -> HubError {
+  the_ingest::from_io(error, path).into()
+}
+
+// `the_io::ordered` asks for this conversion and gives no path, so a panic or a runtime that cannot start names none.
+#[cfg(feature = "net")]
+impl From<the_io::IoError> for HubError {
+  fn from(error: the_io::IoError) -> Self {
+    from_io(error, std::path::Path::new(""))
+  }
+}
+
+#[cfg(all(test, feature = "net"))]
+mod tests {
+  use the_ingest::IngestError;
+  use the_io::IoError;
+
+  use super::{HubError, from_io};
+
+  #[test]
+  fn io_errors_map_through_the_ingest_mapping() {
+    assert!(matches!(from_io(IoError::Cancelled, "x".as_ref()), HubError::Cancelled));
+    assert!(matches!(HubError::from(IoError::Closed), HubError::Cancelled));
+
+    let refused = HubError::from(IoError::SyncOnWorker {
+      use_instead: "the_hub::fetch_async",
+    });
+
+    assert!(
+      matches!(
+        refused,
+        HubError::Ingest(IngestError::WrongThread {
+          use_instead: "the_hub::fetch_async"
+        })
+      ),
+      "{refused}"
+    );
+
+    let inside = from_io(IoError::SyncInsideRuntime { use_instead: "x" }, "x".as_ref());
+
+    assert!(matches!(inside, HubError::Ingest(IngestError::WrongThread { .. })));
+
+    let panicked = from_io(
+      IoError::Panicked {
+        what: "boom".to_owned(),
+      },
+      "models/a".as_ref(),
+    );
+
+    assert!(matches!(&panicked, HubError::Ingest(IngestError::Io { path, .. }) if path.ends_with("models/a")));
+  }
+}

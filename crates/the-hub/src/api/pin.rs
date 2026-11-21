@@ -1,18 +1,17 @@
 //! `pin`: resolve a revision to a commit and write down each file's size and checksum.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::Path;
+use std::num::NonZeroUsize;
 
 use serde::de::DeserializeOwned;
-use the_formats::safetensors::Header;
-use the_ingest::{FetchOptions, RemoteFile, fetch_files};
+use the_ingest::{Client, Obtained, RemoteFile, fetch_files_async};
+use the_io::MAX_DOWNLOADS;
 use the_store::{Cancel, Store};
 use tracing::{info, warn};
 
 use super::answers::{Revision, TreeEntry};
-use super::header::read_header;
-use super::{resolve_url, revision_url, tree_url};
+use super::header::{parse, read_header};
+use super::{ShapeCheck, resolve_url, revision_url, tree_url};
 use crate::HubError;
 use crate::fetch::HubOptions;
 use crate::licence::classify;
@@ -20,35 +19,16 @@ use crate::registry::{is_commit, render};
 use crate::scratch::Scratch;
 use crate::source::{ModelEntry, SourceFile};
 
-/// The tensors a model's weights must hold, checked on the header alone before any weights are downloaded.
-pub trait ShapeCheck {
-  /// Checks the header of `path` (a `.safetensors` file of `entry`).
-  ///
-  /// # Errors
-  ///
-  /// A sentence that says which tensor is missing or has the wrong shape.
-  fn check(&self, entry: &ModelEntry, path: &str, header: &Header) -> Result<(), String>;
-}
+// Far above any revision or tree the Hub sends for a model, and still a bound on what a host can make us hold.
+/// The most bytes a JSON answer of the Hub may hold.
+pub(super) const ANSWER_CAP: u64 = 64 << 20;
 
-/// Asks the Hub for `url` and reads the JSON it answers.
-fn get_json<T: DeserializeOwned>(
-  url: &str,
-  what: &str,
-  dir: &Path,
-  options: &FetchOptions,
-  cancel: &Cancel,
-) -> Result<T, HubError> {
-  let file = RemoteFile {
-    path: format!("{what}.json"),
-    url: url.to_owned(),
-    bytes: None,
-    sha256: None,
-  };
+/// What a refused `pin` names: it has no async form, since it borrows the caller's shape check.
+const PIN_ELSEWHERE: &str = "`the_hub::pin` on a thread of its own";
 
-  let got = fetch_files(&[file], dir, options, cancel)?;
-  let path = &got[0].path;
-
-  let bytes = fs::read(path).map_err(|source| HubError::io(path, source))?;
+/// Asks the Hub for `url` and reads the JSON it answers, in memory.
+async fn answer<T: DeserializeOwned>(client: &Client, url: &str, what: &str, cancel: &Cancel) -> Result<T, HubError> {
+  let bytes = client.get_bytes(url, ANSWER_CAP, cancel).await?;
 
   serde_json::from_slice(&bytes).map_err(|error| HubError::Answer {
     what: what.to_owned(),
@@ -56,21 +36,32 @@ fn get_json<T: DeserializeOwned>(
   })
 }
 
+/// Runs `work` on the runtime while this thread waits.
+fn round<T: Send + 'static>(
+  work: impl Future<Output = Result<T, HubError>> + Send + 'static,
+  cancel: &Cancel,
+) -> Result<T, HubError> {
+  the_io::block_on(work, cancel).map_err(|error| HubError::from(error.instead(PIN_ELSEWHERE)))?
+}
+
 /// Resolves `revision` of `entry` to a commit and returns the entry as TOML with sizes and hashes filled in.
 ///
 /// Four things are asked: the revision (the commit, the licence, whether the repository is gated), the tree at that
 /// commit (each file's size and, for a file the Hub keeps outside git, its SHA-256), the bytes of each small file
 /// that has no recorded SHA-256 (hashed here, and marked `pinned_by = "first-use"`), and, if `shapes` is given, the
-/// header of each `.safetensors` file. Without `shapes` the header check is skipped and the output says so.
+/// header of each `.safetensors` file, by a range request for its first bytes. The small files and the headers are
+/// asked for side by side; `shapes` checks the headers in the registry's order on this thread. Without `shapes` the
+/// header check is skipped and the output says so. The token of `options` goes with every request.
 ///
-/// Nothing is written to the registry or the store: what is downloaded to be read waits in a scratch folder of
-/// `store`'s downloads area, removed before this returns.
+/// Nothing is written to the registry or the store: the small files wait in a scratch folder of `store`'s downloads
+/// area, removed before this returns. It waits for the async runtime, so a thread of that runtime or of a rayon pool
+/// is refused; it has no async form, since it borrows `shapes`.
 ///
 /// # Errors
 ///
 /// [`HubError::Answer`] if the Hub's answer lacks what is needed (no such file at the commit, a size that differs
-/// from the tree's), [`HubError::Shapes`] if `shapes` refuses a header, [`HubError::Ingest`] if a request fails, and
-/// [`HubError::Cancelled`] if `cancel` fires.
+/// from the tree's), [`HubError::Shapes`] if `shapes` refuses a header, [`HubError::Ingest`] if a request fails or the
+/// thread must not wait ([`the_ingest::IngestError::WrongThread`]), and [`HubError::Cancelled`] if `cancel` fires.
 ///
 /// # Examples
 ///
@@ -101,50 +92,105 @@ pub fn pin(
   cancel.check()?;
 
   let source = &entry.source;
-  let base = options.base(&source.endpoint);
+  let base = options.base(&source.endpoint).to_owned();
   let transport = options.transport();
-  let scratch = Scratch::new(store)?;
-  let dir = scratch.path();
+  let client = Client::shared().with_header(transport.header.clone());
 
-  let answer: Revision = get_json(
-    &revision_url(base, &source.repo, revision),
-    "revision",
-    dir,
-    &transport,
-    cancel,
-  )?;
+  // Round 1: the revision, then the tree at its commit, both read into memory.
+  let (answer, tree): (Revision, Vec<TreeEntry>) = {
+    let (client, revision_url, base, repo, stop) = (
+      client.clone(),
+      revision_url(&base, &source.repo, revision),
+      base.clone(),
+      source.repo.clone(),
+      cancel.clone(),
+    );
 
-  if !is_commit(&answer.sha) {
-    return Err(HubError::Answer {
-      what: "revision".to_owned(),
-      reason: format!("the sha {:?} is not a 40-digit commit", answer.sha),
-    });
-  }
+    round(
+      async move {
+        let answer: Revision = answer(&client, &revision_url, "revision", &stop).await?;
+
+        if !is_commit(&answer.sha) {
+          return Err(HubError::Answer {
+            what: "revision".to_owned(),
+            reason: format!("the sha {:?} is not a 40-digit commit", answer.sha),
+          });
+        }
+
+        let tree = answer_tree(&client, &tree_url(&base, &repo, &answer.sha), &stop).await?;
+
+        Ok((answer, tree))
+      },
+      cancel,
+    )?
+  };
 
   let commit = answer.sha.clone();
   info!(model = %entry.name, %commit, "resolved the revision");
 
-  let tree: Vec<TreeEntry> = get_json(&tree_url(base, &source.repo, &commit), "tree", dir, &transport, cancel)?;
-
-  let (mut files, downloads) = listed(entry, &tree, &commit, base)?;
+  let (mut files, downloads) = listed(entry, &tree, &commit, &base)?;
 
   // A file the Hub records no checksum for is small by construction; its hash is of the bytes read now.
   let first_use: BTreeSet<String> = downloads.iter().map(|remote| remote.path.clone()).collect();
 
-  if !downloads.is_empty() {
-    let got = fetch_files(&downloads, &dir.join("files"), &transport, cancel)?;
+  let headers: Vec<(String, String)> = match shapes {
+    Some(_) => files
+      .iter()
+      .filter(|file| file.path.ends_with(".safetensors"))
+      .map(|file| (file.path.clone(), resolve_url(&base, &source.repo, &commit, &file.path)))
+      .collect(),
+    None => Vec::new(),
+  };
 
-    for (remote, obtained) in downloads.iter().zip(got) {
-      if let Some(file) = files.iter_mut().find(|file| file.path == remote.path) {
-        file.sha256 = obtained.sha256;
-      }
+  // Round 2: the first-use files and every header, side by side.
+  let scratch = if downloads.is_empty() {
+    None
+  } else {
+    Some(Scratch::new(store)?)
+  };
+  let dest = scratch.as_ref().map(|scratch| scratch.path().join("files"));
+  let urls: Vec<String> = headers.iter().map(|(_, url)| url.clone()).collect();
+
+  let (got, read) = {
+    let (downloads, stop) = (downloads.clone(), cancel.clone());
+
+    round(
+      async move {
+        let batch = async {
+          match dest {
+            Some(dest) => fetch_files_async(downloads, dest, transport, stop.clone(), |_, _| {}).await,
+            None => Ok(Vec::new()),
+          }
+        };
+
+        Ok(tokio::join!(batch, headers_of(client, urls, stop.clone())))
+      },
+      cancel,
+    )?
+  };
+
+  // Today's order of errors: the first-use files first, then the headers in the registry's order.
+  let got: Vec<Obtained> = got?;
+
+  for (remote, obtained) in downloads.iter().zip(got) {
+    if let Some(file) = files.iter_mut().find(|file| file.path == remote.path) {
+      file.sha256 = obtained.sha256;
     }
   }
+
+  drop(scratch);
 
   let mut notes = Vec::new();
 
   if let Some(check) = shapes {
-    check_headers(entry, &files, &commit, base, check, dir, &transport, cancel)?;
+    for ((path, _), bytes) in headers.iter().zip(read?) {
+      let header = parse(&bytes?, path)?;
+
+      check.check(entry, path, &header).map_err(|reason| HubError::Shapes {
+        path: path.clone(),
+        reason,
+      })?;
+    }
   } else {
     warn!(model = %entry.name, "no shape check was given: the safetensors headers were not read");
     notes.push("# The safetensors headers were not checked: no shape check was given.".to_owned());
@@ -164,6 +210,31 @@ pub fn pin(
       .chain(std::iter::once(block))
       .collect(),
   )
+}
+
+/// The tree at `url`.
+async fn answer_tree(client: &Client, url: &str, cancel: &Cancel) -> Result<Vec<TreeEntry>, HubError> {
+  answer(client, url, "tree", cancel).await
+}
+
+/// The header bytes of each of `urls`, in their order, at most [`MAX_DOWNLOADS`] at once; each read keeps its own
+/// result, so a failure at one index is reported only after the headers below it are checked.
+///
+/// # Errors
+///
+/// [`HubError::Cancelled`] once `cancel` fires.
+async fn headers_of(
+  client: Client,
+  urls: Vec<String>,
+  cancel: Cancel,
+) -> Result<Vec<Result<Vec<u8>, HubError>>, HubError> {
+  let limit = NonZeroUsize::new(MAX_DOWNLOADS).unwrap_or(NonZeroUsize::MIN);
+  let (client, urls) = (&client, &urls);
+
+  the_io::ordered(urls.len(), limit, cancel, |index, child| async move {
+    Ok::<_, HubError>(read_header(client, &urls[index], &child).await)
+  })
+  .await
 }
 
 /// The registry's files with the size and checksum the tree records, and the downloads of those it records none for.
@@ -223,36 +294,6 @@ fn listed(
   Ok((files, downloads))
 }
 
-/// Reads the header of each `.safetensors` file and hands it to `check`.
-#[expect(
-  clippy::too_many_arguments,
-  reason = "each argument is a distinct part of one pin's context"
-)]
-fn check_headers(
-  entry: &ModelEntry,
-  files: &[SourceFile],
-  commit: &str,
-  base: &str,
-  check: &dyn ShapeCheck,
-  dir: &Path,
-  transport: &FetchOptions,
-  cancel: &Cancel,
-) -> Result<(), HubError> {
-  for file in files.iter().filter(|file| file.path.ends_with(".safetensors")) {
-    let url = resolve_url(base, &entry.source.repo, commit, &file.path);
-    let header = read_header(&url, &file.path, &dir.join("headers"), transport, cancel)?;
-
-    check
-      .check(entry, &file.path, &header)
-      .map_err(|reason| HubError::Shapes {
-        path: file.path.clone(),
-        reason,
-      })?;
-  }
-
-  Ok(())
-}
-
 /// Takes the gate, the languages and the licence the Hub states, and says so when the licence changed.
 fn apply_card(pinned: &mut ModelEntry, answer: &Revision, notes: &mut Vec<String>) {
   pinned.card.gated = answer.is_gated();
@@ -275,3 +316,6 @@ fn apply_card(pinned: &mut ModelEntry, answer: &Revision, notes: &mut Vec<String
     pinned.card.license = license;
   }
 }
+
+#[cfg(test)]
+mod tests;

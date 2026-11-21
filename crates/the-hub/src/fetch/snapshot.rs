@@ -43,7 +43,7 @@ impl Snapshot {
   ///
   /// assert!(the_hub::fetch::Snapshot::open(&store, entry).is_err(), "nothing is here yet");
   ///
-  /// the_hub::fetch::add(&store, entry, folder.path())?;
+  /// the_hub::fetch::add(&store, entry, folder.path(), &the_store::Cancel::new())?;
   /// let snapshot = the_hub::fetch::Snapshot::open(&store, entry)?;
   ///
   /// assert!(snapshot.path("config.json")?.is_file());

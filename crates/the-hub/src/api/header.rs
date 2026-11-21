@@ -1,120 +1,82 @@
-//! Reading a safetensors header from the start of a download that is stopped as soon as the header is in.
+//! Reading a safetensors header with a range request for the first bytes of the file, and a second one only when the
+//! header is longer than those.
 
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-
+use the_formats::FormatsError;
 use the_formats::safetensors::{self, Header, MAX_HEADER_BYTES};
-use the_ingest::fetch::PARTIAL;
-use the_ingest::{FetchOptions, IngestError, RemoteFile, fetch_files};
+use the_ingest::Client;
 use the_store::Cancel;
 
 use crate::HubError;
 
-/// How often the download's size is looked at.
-const POLL: Duration = Duration::from_millis(2);
+// Large enough for the header of nearly any model in one request, small enough that a host which ignores the range
+// sends little before the connection is dropped.
+/// The bytes asked for first from the start of a safetensors file.
+pub(super) const HEADER_PROBE: u64 = 64 << 10;
 
-/// The header of the safetensors file at `url`, saved as `dir/path` while it is read.
+/// The first bytes of the safetensors file at `url`, as far as its header goes: the 8-byte length and the header it
+/// announces.
 ///
-/// The download stops once the header's bytes are on disk, so a large file is not fetched whole: the engine has no
-/// range request of its own, and a stopped download keeps what it had in `<path>.part`. A file small enough to
-/// arrive before the stop is read in place.
-pub(super) fn read_header(
-  url: &str,
-  path: &str,
-  dir: &Path,
-  options: &FetchOptions,
-  cancel: &Cancel,
-) -> Result<Header, HubError> {
-  let file = RemoteFile {
-    path: path.to_owned(),
-    url: url.to_owned(),
-    bytes: None,
-    sha256: None,
+/// One range request asks for [`HEADER_PROBE`] bytes; a header longer than that takes one more for the rest. A host
+/// that ignores the range and answers `200` is read only up to the bytes asked for, and the connection is dropped.
+/// What comes back may be shorter than the header says (the file ends first); [`parse`] reports that.
+///
+/// # Errors
+///
+/// [`HubError::Ingest`] if a request fails, [`HubError::Answer`] if the host answers the second range from another
+/// offset, and [`HubError::Cancelled`] once `cancel` fires.
+pub(super) async fn read_header(client: &Client, url: &str, cancel: &Cancel) -> Result<Vec<u8>, HubError> {
+  let first = client.get_range(url, 0..HEADER_PROBE, HEADER_PROBE, cancel).await?;
+  let mut bytes = first.bytes.to_vec();
+
+  let Some(prefix) = bytes.first_chunk::<8>() else {
+    return Ok(bytes);
   };
 
-  let whole = dir.join(path);
-  let partial = {
-    let mut name = whole.clone().into_os_string();
-    name.push(PARTIAL);
+  let needed = u64::from_le_bytes(*prefix).saturating_add(8);
+  let got = bytes.len() as u64;
 
-    std::path::PathBuf::from(name)
-  };
+  // A header above the limit is reported by the parser from its length alone; a file shorter than the probe ended.
+  if got >= needed || needed > MAX_HEADER_BYTES + 8 || got < HEADER_PROBE {
+    bytes.truncate(usize::try_from(needed).unwrap_or(usize::MAX));
 
-  let enough = Cancel::new();
-  let finished = AtomicBool::new(false);
-
-  let outcome = std::thread::scope(|scope| {
-    scope.spawn(|| {
-      while !finished.load(Ordering::Acquire) {
-        if cancel.is_cancelled() || has_header(&partial) {
-          enough.cancel();
-
-          return;
-        }
-
-        std::thread::sleep(POLL);
-      }
-    });
-
-    let outcome = fetch_files(&[file], dir, options, &enough);
-    finished.store(true, Ordering::Release);
-
-    outcome
-  });
-
-  match outcome {
-    Ok(_) => {}
-    Err(IngestError::Cancelled) if !cancel.is_cancelled() => {}
-    Err(error) => return Err(error.into()),
+    return Ok(bytes);
   }
 
-  cancel.check()?;
+  let rest = client.get_range(url, got..needed, MAX_HEADER_BYTES + 8, cancel).await?;
 
-  let source = if whole.exists() { &whole } else { &partial };
-
-  parse(source, path)
-}
-
-/// Whether the partial file already holds the whole header it announces.
-fn has_header(partial: &Path) -> bool {
-  let Ok(mut file) = File::open(partial) else {
-    return false;
-  };
-
-  let mut prefix = [0_u8; 8];
-
-  if file.read_exact(&mut prefix).is_err() {
-    return false;
+  match rest.start {
+    0 => bytes = rest.bytes.to_vec(),
+    start if start == got => bytes.extend_from_slice(&rest.bytes),
+    start => {
+      return Err(HubError::Answer {
+        what: url_path(url).to_owned(),
+        reason: format!("asked for the header from byte {got}, the host sent from byte {start}"),
+      });
+    }
   }
 
-  let needed = u64::from_le_bytes(prefix).saturating_add(8);
+  bytes.truncate(usize::try_from(needed).unwrap_or(usize::MAX));
 
-  // A header above the limit is reported by the parser; stop early so it can say so.
-  file
-    .metadata()
-    .is_ok_and(|meta| meta.len() >= needed || needed > MAX_HEADER_BYTES + 8)
+  Ok(bytes)
 }
 
-/// Parses the header at the start of `source`, reading only as far as it announces.
-fn parse(source: &Path, path: &str) -> Result<Header, HubError> {
-  let io = |error| HubError::io(source, error);
+/// The URL without its query, which may carry a signature: what an error may name.
+fn url_path(url: &str) -> &str {
+  url.split_once('?').map_or(url, |(path, _)| path)
+}
 
-  let mut file = File::open(source).map_err(io)?;
-  let mut prefix = [0_u8; 8];
-
-  file.read_exact(&mut prefix).map_err(|_| HubError::Answer {
-    what: path.to_owned(),
-    reason: "the file ends before its 8-byte header length".to_owned(),
-  })?;
-
-  let announced = u64::from_le_bytes(prefix);
-  let wanted = announced.saturating_add(8).min(MAX_HEADER_BYTES + 8);
-
-  let mut bytes = prefix.to_vec();
-  file.take(wanted - 8).read_to_end(&mut bytes).map_err(io)?;
-
-  Ok(safetensors::header(&bytes)?)
+/// Parses the header at the start of `bytes` (the file `path` of the repository).
+///
+/// # Errors
+///
+/// [`HubError::Answer`] if the bytes end before the 8-byte length, and [`HubError::Formats`] if the header is too
+/// large, cut short or malformed.
+pub(super) fn parse(bytes: &[u8], path: &str) -> Result<Header, HubError> {
+  match safetensors::header(bytes) {
+    Err(FormatsError::Truncated { needed: 8, have, .. }) if have < 8 => Err(HubError::Answer {
+      what: path.to_owned(),
+      reason: "the file ends before its 8-byte header length".to_owned(),
+    }),
+    other => Ok(other?),
+  }
 }

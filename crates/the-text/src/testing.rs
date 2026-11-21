@@ -30,7 +30,10 @@ pub fn tiny_bert() -> TestResult<ModelEntry> {
   let mut entry = registry.get("tiny-bert")?.clone();
 
   for path in ["model.safetensors", "config.json", "tokenizer.json"] {
-    entry.source.files.push(SourceFile::measure(&dir, path)?);
+    entry
+      .source
+      .files
+      .push(SourceFile::measure(&dir, path, &the_store::Cancel::new())?);
   }
 
   Ok(entry)
@@ -46,7 +49,7 @@ pub fn store_with_tiny_bert() -> TestResult<(tempfile::TempDir, Store, ModelEntr
   let store = Store::open(root.path())?;
   let entry = tiny_bert()?;
 
-  the_hub::add(&store, &entry, &tiny_bert_dir())?;
+  the_hub::add(&store, &entry, &tiny_bert_dir(), &the_store::Cancel::new())?;
 
   Ok((root, store, entry))
 }

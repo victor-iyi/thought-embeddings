@@ -20,7 +20,8 @@ pub struct HubOptions {
   pub endpoint: Option<String>,
   /// The access token, sent as one `Authorization` header and nowhere else.
   pub token: Option<String>,
-  /// Files downloaded at once; 0 counts as 1.
+  /// Files this call downloads at once; 0 counts as 1. The process as a whole never runs more than `THE_DOWNLOADS`
+  /// exchanges at once (at most [`MAX_DOWNLOADS`](the_ingest::fetch::MAX_DOWNLOADS)), so the smaller of the two wins.
   pub jobs: usize,
 }
 
@@ -36,7 +37,8 @@ impl fmt::Debug for HubOptions {
 
 impl HubOptions {
   /// The options the environment asks for: `THE_HF_TOKEN` and `THE_HF_ENDPOINT`, read through
-  /// [`the_store::env_var`]. No other Hugging Face variable or cache is read.
+  /// [`the_store::env_var`], and [`MAX_DOWNLOADS`](the_ingest::fetch::MAX_DOWNLOADS) files at once. No other Hugging
+  /// Face variable or cache is read.
   #[must_use]
   pub fn from_env() -> Self {
     let read = |name: &str| {
@@ -49,7 +51,7 @@ impl HubOptions {
     Self {
       endpoint: read(ENDPOINT_ENV),
       token: read(TOKEN_ENV),
-      jobs: 0,
+      jobs: the_ingest::fetch::MAX_DOWNLOADS,
     }
   }
 

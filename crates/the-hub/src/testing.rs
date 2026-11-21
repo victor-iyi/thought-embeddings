@@ -8,10 +8,11 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::json;
 use the_formats::{Dtype, TensorView, safetensors};
-use the_ingest::testing::{Reply, Server, sha256};
+use the_ingest::testing::{Reply, Seen, Server, sha256};
 
 use crate::fetch::HubOptions;
 use crate::registry::Registry;
@@ -19,6 +20,21 @@ use crate::source::{
   Card, Family, LicenseClass, ModelEntry, ModelSource, ModelSpec, Pooling, PoolingKind, Prefixes, Role, SourceFile,
   Status,
 };
+
+/// Every source byte `add` and `SourceFile::measure` read through this crate in this process, plus the length of
+/// each source file handed to a copying publish (the store reads it again).
+static SOURCE_BYTES_READ: AtomicU64 = AtomicU64::new(0);
+
+/// How many source bytes this process has read for `add` and `SourceFile::measure` so far; see the counter's doc.
+#[must_use]
+pub fn source_bytes_read() -> u64 {
+  SOURCE_BYTES_READ.load(Ordering::Relaxed)
+}
+
+/// Counts `bytes` source bytes read.
+pub(crate) fn count_source_bytes(bytes: u64) {
+  SOURCE_BYTES_READ.fetch_add(bytes, Ordering::Relaxed);
+}
 
 /// The fixture repository.
 pub const REPO: &str = "fixture/tiny-encoder";
@@ -162,7 +178,9 @@ pub fn registry() -> Registry {
 /// A local server that answers as the Hub does for [`REPO`] at [`COMMIT`], serving `files`.
 ///
 /// `main` and the commit both resolve to [`COMMIT`]. A file named `*.safetensors` is listed with a large-file record
-/// (its SHA-256), as the Hub does; the others carry only a size. Every other path is a `404`.
+/// (its SHA-256), as the Hub does; the others carry only a size. Every other path is a `404`. A range from a byte
+/// after the first is answered from there to the end; a range from the first byte is answered with the whole file
+/// and a `200`, as a host may: the server sees where a range starts, not where it ends.
 ///
 /// # Panics
 ///
@@ -172,9 +190,57 @@ where
   N: AsRef<str>,
   B: Into<Vec<u8>>,
 {
+  hub_with(files, Vec::<(String, Vec<u8>)>::new())
+}
+
+/// [`hub`], also serving each of `extra` at `/<name>`: one host for a model's files and a dataset's, so one server
+/// counts every request of a call that obtains both.
+///
+/// # Panics
+///
+/// If a local port cannot be bound.
+pub fn hub_with<N, B, M, C>(files: impl IntoIterator<Item = (N, B)>, extra: impl IntoIterator<Item = (M, C)>) -> Server
+where
+  N: AsRef<str>,
+  B: Into<Vec<u8>>,
+  M: AsRef<str>,
+  C: Into<Vec<u8>>,
+{
+  hub_replying(files, extra, |request, _, body| answer(request, body))
+}
+
+/// How [`hub`] answers a request for a file's bytes: see there.
+pub(crate) fn answer(request: &Seen, body: &[u8]) -> Reply {
+  match request.range {
+    Some(0) => Reply::ok(body),
+    range => Reply::file(body, range),
+  }
+}
+
+/// [`hub_with`], with each file's bytes answered by `reply` (the request, its number, the file's bytes).
+///
+/// # Panics
+///
+/// If a local port cannot be bound.
+pub(crate) fn hub_replying<N, B, M, C>(
+  files: impl IntoIterator<Item = (N, B)>,
+  extra: impl IntoIterator<Item = (M, C)>,
+  reply: impl Fn(&Seen, usize, &[u8]) -> Reply + Send + Sync + 'static,
+) -> Server
+where
+  N: AsRef<str>,
+  B: Into<Vec<u8>>,
+  M: AsRef<str>,
+  C: Into<Vec<u8>>,
+{
   let files: Vec<(String, Vec<u8>)> = files
     .into_iter()
     .map(|(name, body)| (name.as_ref().to_owned(), body.into()))
+    .collect();
+
+  let extra: Vec<(String, Vec<u8>)> = extra
+    .into_iter()
+    .map(|(name, body)| (format!("/{}", name.as_ref()), body.into()))
     .collect();
 
   let tree: Vec<serde_json::Value> = files
@@ -204,7 +270,7 @@ where
   let listing = format!("/api/models/{REPO}/tree/{COMMIT}?recursive=true");
   let resolve = format!("/{REPO}/resolve/{COMMIT}/");
 
-  Server::start(move |request, _| {
+  Server::start(move |request, nth| {
     let path = request.path.as_str();
 
     if revisions.iter().any(|known| known == path) {
@@ -215,7 +281,9 @@ where
       files
         .iter()
         .find(|(file, _)| file == name)
-        .map_or_else(|| Reply::status(404), |(_, body)| Reply::file(body, request.range))
+        .map_or_else(|| Reply::status(404), |(_, body)| reply(request, nth, body))
+    } else if let Some((_, body)) = extra.iter().find(|(file, _)| file == path) {
+      reply(request, nth, body)
     } else {
       Reply::status(404)
     }

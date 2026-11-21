@@ -10,7 +10,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use key::{HUB_FILE_VERSION, endpoint_host, file_recipe};
-pub(crate) use measure::{regular_file, sha256_file, sha256_hex};
+pub(crate) use measure::regular_file;
+#[cfg(feature = "net")]
+pub(crate) use measure::sha256_hex;
 
 /// How far a registry entry has been checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

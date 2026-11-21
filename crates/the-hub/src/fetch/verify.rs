@@ -34,7 +34,7 @@ use crate::source::ModelEntry;
 ///
 /// let root = tempfile::tempdir()?;
 /// let store = Store::open(root.path())?;
-/// the_hub::fetch::add(&store, entry, folder.path())?;
+/// the_hub::fetch::add(&store, entry, folder.path(), &Cancel::new())?;
 ///
 /// assert!(the_hub::fetch::verify(&store, entry, &Cancel::new())?.complete());
 /// # Ok::<(), Box<dyn std::error::Error>>(())

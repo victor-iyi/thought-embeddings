@@ -16,7 +16,6 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use rayon::prelude::*;
-use the_formats::FormatsError;
 use the_formats::safetensors;
 use the_store::{Artifact, Cancel};
 
@@ -217,23 +216,7 @@ fn read_table(path: &Path) -> Result<(Vec<f32>, usize, usize), TextError> {
   let mut file = File::open(path).map_err(io)?;
   let file_len = file.metadata().map_err(io)?.len();
 
-  // The first eight bytes say how long the header is; the parser reports how many bytes it needs and bounds them.
-  let mut head = vec![0_u8; 8];
-
-  file.read_exact(&mut head).map_err(io)?;
-
-  let header = match safetensors::header(&head) {
-    Err(FormatsError::Truncated { needed, .. }) if needed <= file_len => {
-      head.resize(
-        usize::try_from(needed).map_err(|_| TextError::Shape(format!("{needed} does not fit memory")))?,
-        0,
-      );
-      file.read_exact(&mut head[8..]).map_err(io)?;
-
-      safetensors::header(&head)?
-    }
-    other => other?,
-  };
+  let header = safetensors::read_header(&mut file, file_len, path)?;
 
   let [info] = header.tensors.as_slice() else {
     return Err(TextError::Shape(format!(

@@ -2,7 +2,11 @@
 //! readers and writers of the reference arrays.
 
 // Each test binary compiles this module and uses part of it, so `expect` cannot hold in every one of them.
-#![allow(dead_code, reason = "each test binary uses part of the shared helpers")]
+#![allow(
+  dead_code,
+  unused_imports,
+  reason = "each test binary uses part of the shared helpers"
+)]
 
 pub mod npz;
 
@@ -12,7 +16,6 @@ use std::sync::OnceLock;
 use the_compute::{Compute, Settings};
 use the_store::Npy;
 
-#[allow(unused_imports, reason = "each test binary uses part of the shared helpers")]
 pub use the_text::testing::{TestResult, store_with_tiny_bert, tiny_bert};
 
 /// The prefix the reference outputs were made with.

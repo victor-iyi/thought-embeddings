@@ -1,5 +1,7 @@
 //! What of a model is in the store.
 
+use std::borrow::Borrow;
+
 use serde::Serialize;
 use the_store::{Key, Store};
 
@@ -122,4 +124,56 @@ pub fn status(store: &Store, entry: &ModelEntry) -> Result<ModelState, HubError>
     name: entry.name.clone(),
     files,
   })
+}
+
+/// [`status`] of each entry, in order: what a fetch plans from, asked once per entry. Reads no network.
+///
+/// Takes `&[ModelEntry]` and `&[&ModelEntry]` alike.
+///
+/// # Errors
+///
+/// As [`status`], for the first entry that fails.
+///
+/// # Examples
+///
+/// ```
+/// let registry = the_hub::testing::registry();
+///
+/// let root = tempfile::tempdir()?;
+/// let store = the_store::Store::open(root.path())?;
+///
+/// let states = the_hub::fetch::status_many(&store, registry.entries())?;
+///
+/// assert_eq!(states.len(), registry.entries().len());
+/// assert_eq!(states[0], the_hub::fetch::status(&store, &registry.entries()[0])?);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn status_many<E: Borrow<ModelEntry>>(store: &Store, entries: &[E]) -> Result<Vec<ModelState>, HubError> {
+  entries.iter().map(|entry| status(store, entry.borrow())).collect()
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+  use the_store::Store;
+
+  use super::{status, status_many};
+
+  #[test]
+  fn status_many_equals_status_per_entry() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path().join("store"))?;
+    let registry = crate::testing::registry();
+    let entries = registry.entries();
+
+    let each: Vec<_> = entries
+      .iter()
+      .map(|entry| status(&store, entry))
+      .collect::<Result<_, _>>()?;
+    let borrowed: Vec<_> = entries.iter().collect();
+
+    assert_eq!(status_many(&store, entries)?, each);
+    assert_eq!(status_many(&store, &borrowed)?, each);
+
+    Ok(())
+  }
 }

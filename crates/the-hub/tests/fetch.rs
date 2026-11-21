@@ -83,7 +83,7 @@ fn only_the_missing_files_are_requested_and_only_at_the_commit() -> TestResult {
   testing::write_files(folder.path())?;
   let mut only_config = entry.clone();
   only_config.source.files.retain(|file| file.path == "config.json");
-  add(&store, &only_config, folder.path())?;
+  add(&store, &only_config, folder.path(), &the_store::Cancel::new())?;
 
   fetch(&store, &[&entry], &testing::options(&server), &Cancel::new())?;
 
@@ -115,7 +115,7 @@ fn a_fetched_and_an_added_file_have_one_key() -> TestResult {
   let (_b, added) = common::scratch_store()?;
   let folder = tempfile::tempdir()?;
   testing::write_files(folder.path())?;
-  add(&added, &entry, folder.path())?;
+  add(&added, &entry, folder.path(), &the_store::Cancel::new())?;
 
   let (from_fetch, from_add) = (status(&fetched, &entry)?, status(&added, &entry)?);
 
@@ -139,7 +139,7 @@ fn a_measured_file_is_accepted_by_add_under_the_key_the_registry_gives() -> Test
   std::fs::create_dir_all(folder.path().join("sub"))?;
   std::fs::write(folder.path().join("sub/vocab.txt"), "never on the Hub\n")?;
 
-  let measured = SourceFile::measure(folder.path(), "sub/vocab.txt")?;
+  let measured = SourceFile::measure(folder.path(), "sub/vocab.txt", &the_store::Cancel::new())?;
 
   assert_eq!(measured.bytes, 17);
 
@@ -149,7 +149,7 @@ fn a_measured_file_is_accepted_by_add_under_the_key_the_registry_gives() -> Test
   let expected = file_recipe(&entry.source, &measured)?.key();
 
   let (_root, store) = common::scratch_store()?;
-  let state = add(&store, &entry, folder.path())?;
+  let state = add(&store, &entry, folder.path(), &the_store::Cancel::new())?;
 
   assert!(state.complete());
   assert_eq!(state.files[0].key, Some(expected));
@@ -164,21 +164,21 @@ fn a_measured_file_that_is_not_a_plain_regular_file_is_refused() -> TestResult {
   std::fs::write(folder.path().join("real.txt"), "x")?;
 
   assert!(matches!(
-    SourceFile::measure(folder.path(), "../real.txt"),
+    SourceFile::measure(folder.path(), "../real.txt", &the_store::Cancel::new()),
     Err(HubError::NotRegular { .. })
   ));
   assert!(matches!(
-    SourceFile::measure(folder.path(), "/etc/hosts"),
+    SourceFile::measure(folder.path(), "/etc/hosts", &the_store::Cancel::new()),
     Err(HubError::NotRegular { .. })
   ));
-  assert!(SourceFile::measure(folder.path(), "missing.txt").is_err());
+  assert!(SourceFile::measure(folder.path(), "missing.txt", &the_store::Cancel::new()).is_err());
 
   #[cfg(unix)]
   {
     std::os::unix::fs::symlink(folder.path().join("real.txt"), folder.path().join("link.txt"))?;
 
     assert!(matches!(
-      SourceFile::measure(folder.path(), "link.txt"),
+      SourceFile::measure(folder.path(), "link.txt", &the_store::Cancel::new()),
       Err(HubError::NotRegular { .. })
     ));
   }
@@ -261,7 +261,11 @@ fn a_cut_download_resumes_from_where_it_stopped() -> TestResult {
   std::fs::write(folder.path().join("blob.bin"), &body)?;
 
   let mut entry = testing::entry();
-  entry.source.files = vec![SourceFile::measure(folder.path(), "blob.bin")?];
+  entry.source.files = vec![SourceFile::measure(
+    folder.path(),
+    "blob.bin",
+    &the_store::Cancel::new(),
+  )?];
 
   let cancel = Cancel::new();
   let flag = cancel.clone();
@@ -432,7 +436,7 @@ fn add_refuses_a_wrong_file_and_publishes_nothing() -> TestResult {
   let wrong = vec![b'x'; std::fs::read(&config)?.len()];
   std::fs::write(&config, wrong)?;
 
-  let error = add(&store, &entry, folder.path()).expect_err("the call fails");
+  let error = add(&store, &entry, folder.path(), &the_store::Cancel::new()).expect_err("the call fails");
 
   assert!(matches!(error, HubError::Checksum { .. }), "{error}");
   assert!(store.keys()?.is_empty(), "the good files were not published either");
@@ -440,13 +444,16 @@ fn add_refuses_a_wrong_file_and_publishes_nothing() -> TestResult {
   // A file of another size is refused before it is hashed twice.
   std::fs::write(&config, "short")?;
 
-  assert!(matches!(add(&store, &entry, folder.path()), Err(HubError::Size { .. })));
+  assert!(matches!(
+    add(&store, &entry, folder.path(), &the_store::Cancel::new()),
+    Err(HubError::Size { .. })
+  ));
 
   // A missing file is an I/O error naming it.
   std::fs::remove_file(&config)?;
 
   assert!(
-    matches!(add(&store, &entry, folder.path()), Err(HubError::Io { path, .. }) if path.ends_with("config.json"))
+    matches!(add(&store, &entry, folder.path(), &the_store::Cancel::new()), Err(HubError::Io { path, .. }) if path.ends_with("config.json"))
   );
 
   Ok(())
@@ -470,7 +477,7 @@ fn add_never_takes_a_link() -> TestResult {
   )?;
 
   assert!(matches!(
-    add(&store, &entry, folder.path()),
+    add(&store, &entry, folder.path(), &the_store::Cancel::new()),
     Err(HubError::NotRegular { .. })
   ));
   assert_eq!(store.keys()?.len(), 0);
@@ -485,7 +492,7 @@ fn verify_passes_stored_files_and_names_one_that_was_changed() -> TestResult {
 
   let folder = tempfile::tempdir()?;
   testing::write_files(folder.path())?;
-  add(&store, &entry, folder.path())?;
+  add(&store, &entry, folder.path(), &the_store::Cancel::new())?;
 
   assert!(verify(&store, &entry, &Cancel::new())?.complete());
 
@@ -528,7 +535,7 @@ fn verify_reads_each_stored_file_once_for_both_digests() -> TestResult {
 
   let folder = tempfile::tempdir()?;
   testing::write_files(folder.path())?;
-  add(&store, &entry, folder.path())?;
+  add(&store, &entry, folder.path(), &the_store::Cancel::new())?;
 
   let before = the_store::testing::reads::under(root.path()).len();
 
@@ -587,7 +594,7 @@ fn a_verify_that_is_cancelled_stops() -> TestResult {
 
   let folder = tempfile::tempdir()?;
   testing::write_files(folder.path())?;
-  add(&store, &entry, folder.path())?;
+  add(&store, &entry, folder.path(), &the_store::Cancel::new())?;
 
   let cancel = Cancel::new();
   cancel.cancel();
@@ -608,7 +615,7 @@ fn a_snapshot_names_the_file_it_does_not_hold() -> TestResult {
 
   let folder = tempfile::tempdir()?;
   testing::write_files(folder.path())?;
-  add(&store, &entry, folder.path())?;
+  add(&store, &entry, folder.path(), &the_store::Cancel::new())?;
 
   let snapshot = Snapshot::open(&store, &entry)?;
 

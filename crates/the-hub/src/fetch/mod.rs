@@ -1,22 +1,33 @@
 //! Downloads of pinned files into `hub.file` artifacts.
 //!
-//! [`fetch`] is the only function that reaches the network for weights. It downloads the files of an entry that the
-//! store lacks, checks each against the registry's size and SHA-256 as the bytes arrive, and publishes each as an
-//! artifact whose key the registry alone determines. [`add`] imports the same files from a folder, and [`verify`]
+//! `fetch` is the only function that reaches the network for weights. It downloads the files of its entries that
+//! the store lacks, as one work list, checks each against the registry's size and SHA-256 as the bytes arrive, and
+//! publishes each as an artifact whose key the registry alone determines, as soon as it is checked. [`add`] imports the same files from a folder, and [`verify`]
 //! hashes the stored ones again. Nothing here runs by itself: the owner calls it.
 
 mod add;
+#[cfg(feature = "net")]
 mod download;
+#[cfg_attr(
+  not(feature = "net"),
+  expect(
+    dead_code,
+    reason = "the Hub's base and the download settings are read by `pin` and `fetch` alone"
+  )
+)]
 mod options;
 mod snapshot;
 mod state;
 mod verify;
 
 pub use add::add;
-pub use download::fetch;
+#[cfg(feature = "net")]
+pub(crate) use download::fetch_core;
+#[cfg(feature = "net")]
+pub use download::{fetch, fetch_async, fetch_planned};
 pub use options::{ENDPOINT_ENV, HubOptions, TOKEN_ENV};
 pub use snapshot::Snapshot;
-pub use state::{FileState, ModelState, status};
+pub use state::{FileState, ModelState, status, status_many};
 pub use verify::verify;
 
 use std::fs::{self, File};
@@ -53,6 +64,9 @@ pub(crate) fn publish(
     }
 
     if keep_source {
+      #[cfg(feature = "testing")]
+      crate::testing::count_source_bytes(fs::metadata(&from)?.len());
+
       let mut writer = FileWriter::create(staging, &relative)?;
 
       io::copy(&mut File::open(&from)?, &mut writer)?;
@@ -84,3 +98,6 @@ pub(crate) fn publish(
 
   Ok(made)
 }
+
+#[cfg(all(test, feature = "net"))]
+mod tests;

@@ -11,6 +11,9 @@ authors.workspace = true
 # Exposes `testing`: a fixture registry and replayed Hub answers, served by the local HTTP server of the-ingest's own
 # `testing` feature, and the-store's read log.
 testing = ["the-ingest/testing", "the-store/testing"]
+# `pin` and `fetch`: the Hub's answers and downloads, through the engine's client and the async runtime. Off by
+# default, so no producer closure holds a socket stack; the facade turns it on.
+net = ["the-ingest/net", "dep:the-io", "dep:tokio"]
 
 [dependencies]
 the-store.workspace = true
@@ -23,10 +26,13 @@ toml = { workspace = true, features = ["display"] }
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+the-io = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
-# The crate's own tests use the fixture registry and the replayed answers behind `testing`.
-the-hub = { workspace = true, features = ["testing"] }
+# The crate's own tests use the fixture registry and the replayed answers behind `testing`, and `pin` and `fetch`
+# behind `net`.
+the-hub = { workspace = true, features = ["testing", "net"] }
 tempfile.workspace = true
 
 [lints]

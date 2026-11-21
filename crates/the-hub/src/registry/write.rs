@@ -61,7 +61,7 @@ fn comment_run_start(lines: &[&str], opening: usize) -> usize {
     .map_or(opening, |first| opening - run + first)
 }
 
-/// Writes `block` (one `[[model]]` table, as [`pin`](crate::pin) returns it) over the table for `name` in the
+/// Writes `block` (one `[[model]]` table, as `pin` returns it with the `net` feature) over the table for `name` in the
 /// registry of the workspace at `workspace`, and returns the file's path.
 ///
 /// The new text is written beside the file and renamed over it, so a reader sees the old file or the new one.

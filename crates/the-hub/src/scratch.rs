@@ -1,4 +1,5 @@
-//! A folder for what `pin` downloads to read, inside the store's downloads area, removed when it goes out of scope.
+//! A folder for files on their way into the store (what `pin` downloads to read, what `add` copies before it
+//! publishes), inside the store's downloads area, removed when it goes out of scope.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +18,7 @@ impl Scratch {
   /// Creates the folder.
   pub(crate) fn new(store: &Store) -> Result<Self, HubError> {
     let path = store.local(the_store::areas::DOWNLOADS)?.join(format!(
-      "pin-{}-{}",
+      "scratch-{}-{}",
       std::process::id(),
       COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
@@ -47,7 +48,7 @@ mod tests {
   use super::Scratch;
 
   #[test]
-  fn the_folder_a_pin_downloads_into_is_removed_when_it_is_dropped() -> Result<(), Box<dyn std::error::Error>> {
+  fn a_scratch_folder_is_removed_when_it_is_dropped() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let store = Store::open(root.path())?;
     let scratch = Scratch::new(&store)?;
