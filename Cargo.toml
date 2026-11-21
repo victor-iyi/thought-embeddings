@@ -8,6 +8,7 @@ members = [
 ]
 default-members = [
   "crates/the-store",
+  "crates/the-io",
   "crates/the-ir",
   "crates/the-adapter",
   "crates/the-ingest",
@@ -42,6 +43,7 @@ authors = [
 [workspace.dependencies]
 # Internal crates.
 the-store = { path = "crates/the-store" }
+the-io = { path = "crates/the-io" }
 the-ir = { path = "crates/the-ir" }
 the-adapter = { path = "crates/the-adapter" }
 the-ingest = { path = "crates/the-ingest" }
@@ -67,7 +69,7 @@ the-bench = { path = "crates/the-bench", default-features = false }
 # External crates.
 anyhow = "1.0.104"
 blake3 = { version = "1.8.7", features = ["rayon"] }
-clap = { version = "4.6.8", features = ["derive", "wrap_help"] }
+clap = { version = "4.6.9", features = ["derive", "wrap_help"] }
 pyo3 = "0.30.1"
 pyo3-build-config = "0.30.1"
 pyo3-introspection = "0.30.1"
@@ -80,7 +82,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
 # Manifests, the registry and the catalogue are only read, never written: no `display`.
-toml = { version = "1.2.1", default-features = false, features = [
+toml = { version = "1.2.2", default-features = false, features = [
   "std",
   "serde",
   "parse",
@@ -109,8 +111,28 @@ flate2 = { version = "1.1.11", default-features = false, features = [
 memmap2 = "0.9.12"
 # Dense f64 products for retrieval scores (a block of queries times the gallery); pure Rust, no BLAS to link.
 matrixmultiply = "0.3.11"
-# Downloads of a dataset's published files: blocking (each runs on its own job thread), rustls, no async runtime.
-ureq = "3.5.2"
+# The one HTTP client, on the async runtime: no default TLS provider (that would pull aws-lc-rs), HTTP/2 offered by
+# ALPN, and no `stream`, `json` or `system-proxy` (the proxy variables are read without it).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+# The TLS stack the client is handed ready made: ring as its crypto provider, TLS 1.2 kept for older hosts.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+# The Mozilla root certificates, compiled in, so a download trusts the same hosts on every machine.
+webpki-roots = "1.0.12"
+# The byte buffers a reply's body arrives in, shared with the client without a copy.
+bytes = "1.12.2"
+# The one async runtime, for sockets and timers. No `fs`: file calls stay on the store's own threads.
+tokio = { version = "1.54.1", default-features = false, features = [
+  "rt-multi-thread",
+  "sync",
+  "time",
+  "net",
+  "io-util",
+  "macros",
+] }
+# Futures and streams without an executor: the runtime's helpers and the dashboard's streamed bodies.
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+# The dashboard's server. It keeps its own query parser and serde_json bodies: no `query` or `json` extractor.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 # The checksum dataset hosts (OSF, Zenodo, OpenNeuro) publish for each file, checked as the file streams in.
 sha2 = "0.11.1"
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
