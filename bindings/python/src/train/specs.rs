@@ -172,8 +172,8 @@ impl PyRunSpec {
   #[getter]
   fn protocol(&self) -> String {
     match &*self.inner {
-      Spec::Ready(spec) => spec.protocol.name.clone(),
-      Spec::Scratch(scratch) => scratch.protocol.name.clone(),
+      Spec::Ready(spec) => spec.protocol.name.name().to_owned(),
+      Spec::Scratch(scratch) => scratch.protocol.name.name().to_owned(),
     }
   }
 
@@ -247,7 +247,7 @@ impl PyCatalog {
       .inner
       .protocols
       .iter()
-      .map(|protocol| protocol.name.clone())
+      .map(|protocol| protocol.name.name().to_owned())
       .collect()
   }
 

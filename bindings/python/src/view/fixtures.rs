@@ -1,11 +1,54 @@
 //! `synthetic`: a small made-up dataset built into a store, for examples and tests.
 
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use the::ir::IrError;
+use the::store::{Closed, Key, Store};
 use the::view::testing;
 
+use crate::choice::Choice;
 use crate::ir::to_py_ir;
 use crate::store::PyStore;
+
+/// A synthetic dataset `synthetic` builds, by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "synthetic dataset")]
+pub(crate) enum SyntheticKind {
+  /// Three subjects' cued trials with class labels.
+  Trials,
+  /// The same with five subjects.
+  TrialCohort,
+  /// Two subjects reading three sentences.
+  Reading,
+  /// Six subjects in two tasks with shared stimuli.
+  Readers,
+  /// Trials nested in blocks, with NaN.
+  Blocks,
+  /// Three subjects with NaN where samples dropped.
+  Dropouts,
+  /// `reading` on a montage with channel positions.
+  CapReading,
+  /// `readers` on a montage with channel positions.
+  CapReaders,
+  /// `trial_cohort` on a montage with channel positions.
+  CapTrialCohort,
+}
+
+impl SyntheticKind {
+  /// The fixture that builds this kind.
+  const fn build(self) -> fn(&Store, &str) -> Result<Key, IrError> {
+    match self {
+      Self::Trials => testing::trials,
+      Self::TrialCohort => testing::trial_cohort,
+      Self::Reading => testing::reading,
+      Self::Readers => testing::readers,
+      Self::Blocks => testing::blocks,
+      Self::Dropouts => testing::dropouts,
+      Self::CapReading => testing::cap_reading,
+      Self::CapReaders => testing::cap_readers,
+      Self::CapTrialCohort => testing::cap_trial_cohort,
+    }
+  }
+}
 
 /// Builds a small synthetic dataset into a store and pins it under an id, for examples and tests.
 ///
@@ -31,27 +74,16 @@ use crate::store::PyStore;
 #[pyfunction]
 #[pyo3(signature = (
   store,
-  kind: "typing.Literal['trials', 'trial_cohort', 'reading', 'readers', 'blocks', 'dropouts', 'cap_reading', 'cap_readers', 'cap_trial_cohort']",
+  kind,
   dataset,
 ) -> "str")]
-pub(crate) fn synthetic(py: Python<'_>, store: &PyStore, kind: &str, dataset: &str) -> PyResult<String> {
-  let build = match kind {
-    "trials" => testing::trials,
-    "trial_cohort" => testing::trial_cohort,
-    "reading" => testing::reading,
-    "readers" => testing::readers,
-    "blocks" => testing::blocks,
-    "dropouts" => testing::dropouts,
-    "cap_reading" => testing::cap_reading,
-    "cap_readers" => testing::cap_readers,
-    "cap_trial_cohort" => testing::cap_trial_cohort,
-    other => {
-      return Err(PyValueError::new_err(format!(
-        "unknown synthetic dataset {other:?}; choose one of trials, trial_cohort, reading, readers, blocks, \
-         dropouts, cap_reading, cap_readers, cap_trial_cohort"
-      )));
-    }
-  };
+pub(crate) fn synthetic(
+  py: Python<'_>,
+  store: &PyStore,
+  kind: Choice<SyntheticKind>,
+  dataset: &str,
+) -> PyResult<String> {
+  let build = kind.0.build();
 
   let store = store.inner.clone();
 

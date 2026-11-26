@@ -16,6 +16,9 @@ pub(crate) use warming::{start_warm, warm};
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::store::to_py;
+use crate::view::{Typed, record_hint};
+
+record_hint!(DeviceHint, DevicesHint, "thought_embeddings.compute", "DeviceRecord");
 
 native_error! {
   /// An error raised by the compute layer.
@@ -74,12 +77,11 @@ pub(crate) fn to_py_compute(error: Error) -> PyErr {
 ///     >>> [device['id'] for device in _native.compute.devices()][-1]
 ///     'flex:0'
 #[pyfunction]
-#[pyo3(signature = () -> "list[dict[str, object]]")]
-pub(crate) fn devices(py: Python<'_>) -> PyResult<Py<PyAny>> {
+pub(crate) fn devices(py: Python<'_>) -> PyResult<Typed<'_, DevicesHint>> {
   let settings = process_settings(None).map_err(to_py_compute)?;
   let found = py.detach(move || the::compute::devices(&settings));
 
-  Ok(plain(py, &found)?.unbind())
+  Ok(Typed::new(plain(py, &found)?))
 }
 
 /// Resolves a device by name and says what it is.
@@ -99,14 +101,14 @@ pub(crate) fn devices(py: Python<'_>) -> PyResult<Py<PyAny>> {
 ///     >>> _native.compute.resolve('flex')['id']
 ///     'flex:0'
 #[pyfunction]
-#[pyo3(signature = (device = "auto") -> "dict[str, object]")]
-pub(crate) fn resolve(py: Python<'_>, device: &str) -> PyResult<Py<PyAny>> {
+#[pyo3(signature = (device = "auto"))]
+pub(crate) fn resolve<'py>(py: Python<'py>, device: &str) -> PyResult<Typed<'py, DeviceHint>> {
   let settings = process_settings(None).map_err(to_py_compute)?;
-  let device = device.to_owned();
+  let device = device.parse().map_err(to_py_compute)?;
 
   let identity = py
-    .detach(move || Compute::resolve(Some(&device), &settings).map(|compute| compute.identity().clone()))
+    .detach(move || Compute::resolve(Some(device), &settings).map(|compute| compute.identity().clone()))
     .map_err(to_py_compute)?;
 
-  Ok(plain(py, &identity)?.unbind())
+  Ok(Typed::new(plain(py, &identity)?))
 }

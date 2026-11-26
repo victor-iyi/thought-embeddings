@@ -27,24 +27,22 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from types import MappingProxyType
-from typing import Final, Literal, cast
+from typing import Final, cast
 
 from .._native import Cancel
 from .._native import models as _native
 from ..store import Store
 
-type ModelStatus = Literal['candidate', 'pinned', 'verified']
-"""How far a registry entry has been checked."""
-
-type ModelRole = Literal['text-encoder', 'static-embedding', 'tokenizer', 'language-model']
-"""What a registry entry is used for."""
+LicenseClass = _native.LicenseClass
+ModelRole = _native.ModelRole
+ModelStatus = _native.ModelStatus
 
 type _Record = Mapping[str, object]
 
-STATUSES: Final = cast('tuple[ModelStatus, ...]', tuple(_native.STATUSES))
+STATUSES: Final = tuple(_native.STATUSES)
 """The statuses an entry has."""
 
-ROLES: Final = cast('tuple[ModelRole, ...]', tuple(_native.ROLES))
+ROLES: Final = tuple(_native.ROLES)
 """The roles an entry has."""
 
 ModelError = _native.ModelError
@@ -471,6 +469,7 @@ __all__ = [
     'ROLES',
     'STATUSES',
     'FileState',
+    'LicenseClass',
     'ModelEntry',
     'ModelError',
     'ModelFile',

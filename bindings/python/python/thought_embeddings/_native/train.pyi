@@ -6,7 +6,7 @@
 import typing
 from collections.abc import Iterator
 from os import PathLike
-from typing import Any, Final, SupportsIndex, final
+from typing import Any, Final, Literal, SupportsIndex, final
 
 from . import Cancel, Task
 from .runs import Run
@@ -14,8 +14,11 @@ from .store import Store
 
 __all__ = [
     'FEED_MODES',
+    'FeedMode',
     'KEEPS',
+    'Keep',
     'SLOTS',
+    'Slot',
     'Catalog',
     'Plan',
     'PlannedRun',
@@ -31,14 +34,23 @@ __all__ = [
     'start_plan',
 ]
 
-FEED_MODES: Final[list[str]]
+FEED_MODES: Final[list[FeedMode]]
 """How the feed brings batches to the device: `auto`, `resident`, `stream`."""
 
-KEEPS: Final[list[str]]
+type FeedMode = Literal['auto', 'resident', 'stream']
+"""How the feed brings batches to the device."""
+
+KEEPS: Final[list[Keep]]
 """Which checkpoints a run keeps: `best`, `last`, `all`."""
 
-SLOTS: Final[list[str]]
+type Keep = Literal['best', 'last', 'all']
+"""Which checkpoints a run keeps."""
+
+SLOTS: Final[list[Slot]]
 """The slots a recipe fills, one part each."""
+
+type Slot = Literal['eval', 'fit', 'loss', 'model', 'optim', 'program', 'sampler', 'schedule', 'select', 'text', 'view']
+"""A slot of a recipe, which one part fills."""
 
 @final
 class Catalog:

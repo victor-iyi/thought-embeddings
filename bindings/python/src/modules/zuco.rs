@@ -7,9 +7,23 @@ use pyo3::prelude::*;
 ///
 /// ZuCo 1.0 and ZuCo 2.0 share one layout; a file's sample columns hold its own precision, float32 for ZuCo 1.0 and
 /// float64 for ZuCo 2.0.
-#[pymodule(submodule, gil_used = false)]
+#[pymodule(submodule, module = "_native", gil_used = false)]
 pub(crate) mod zuco {
   use the::data::zuco::layout::{self, EtKind, SegmentKind, segment, sentence};
+
+  /// A reading task: `'SR'` sentiment (ZuCo 1.0 only), `'NR'` natural reading, `'TSR'` task-specific (relation)
+  /// reading.
+  #[expect(non_upper_case_globals, reason = "a type alias, named as Python names its types")]
+  #[pymodule_export]
+  const Task: crate::choice::Alias<the::data::zuco::Task> = crate::choice::Alias::NEW;
+  /// How a fixation's EEG is stored; see `L2File.segment_eeg`.
+  #[expect(non_upper_case_globals, reason = "a type alias, named as Python names its types")]
+  #[pymodule_export]
+  const SegmentKind: crate::choice::Alias<SegmentKind> = crate::choice::Alias::NEW;
+  /// How a fixation's eye tracking is stored; see `L2File.segment_et`.
+  #[expect(non_upper_case_globals, reason = "a type alias, named as Python names its types")]
+  #[pymodule_export]
+  const EtKind: crate::choice::Alias<EtKind> = crate::choice::Alias::NEW;
 
   /// The ids of the datasets whose native parse is this layout, in the order they were added.
   #[pymodule_export]
@@ -50,8 +64,8 @@ pub(crate) mod zuco {
   const SEGMENT_COLUMNS: [&str; segment::WIDTH] = segment::NAMES;
   /// EEG segment kinds by code: `absent`, `slice`, `prefix_slice`, `own`, `other`.
   #[pymodule_export]
-  const SEGMENT_KINDS: [&str; SegmentKind::ALL.len()] = names!(SegmentKind);
+  const SEGMENT_KINDS: crate::choice::Names<SegmentKind> = crate::choice::Names::ALL;
   /// Eye-tracking segment kinds by code: `absent`, `samples`, `other`.
   #[pymodule_export]
-  const ET_KINDS: [&str; EtKind::ALL.len()] = names!(EtKind);
+  const ET_KINDS: crate::choice::Names<EtKind> = crate::choice::Names::ALL;
 }

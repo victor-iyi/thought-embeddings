@@ -158,14 +158,6 @@ def test_non_finite_params_are_refused(tmp_path: Path, params: str) -> None:
         store.put_bytes('test.note', 'note.txt', b'x', params)
 
 
-def test_crates_report_phase_zero_built() -> None:
-    """The status table names every crate with its phase; the store is built."""
-    status = {crate.name: crate for crate in thought_embeddings.crates()}
-
-    assert status['the-store'].built is True
-    assert status['the-telepath'].phase == 6
-
-
 def test_the_package_version_is_the_workspace_version() -> None:
     """`__version__` is the one version every crate inherits from the workspace manifest, whatever it is today."""
     manifest = Path(__file__).resolve().parents[3] / 'Cargo.toml'
@@ -217,13 +209,12 @@ def test_store_error_is_an_exception_with_its_message(tmp_path: Path) -> None:
     assert str(caught.value) == 'not a valid key: "not-a-key"'
 
 
-def test_status_and_crates_are_typed_objects(tmp_path: Path) -> None:
-    """`status()` and `crates()` return the classes the generated stub describes, not dictionaries."""
+def test_status_is_a_typed_object(tmp_path: Path) -> None:
+    """`status()` returns the class the generated stub describes, not a dictionary."""
     status = thought_embeddings.Store(tmp_path / 'store').status()
 
     assert isinstance(status, thought_embeddings.StoreStatus)
     assert (status.artifacts, status.pins, status.remote) == (0, 0, None)
-    assert all(isinstance(crate, thought_embeddings.CrateStatus) for crate in thought_embeddings.crates())
 
 
 def test_root_is_the_directory_the_store_was_opened_at(tmp_path: Path) -> None:

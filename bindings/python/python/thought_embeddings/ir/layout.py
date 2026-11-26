@@ -14,32 +14,25 @@ Example:
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Final
 
 from .._native import ir as _native
+
+Access = _native.Access
+Capability = _native.Capability
+EventKind = _native.EventKind
+Level = _native.Level
+Modality = _native.Modality
+Paradigm = _native.Paradigm
+Role = _native.Role
+StreamKind = _native.StreamKind
+Timing = _native.Timing
 
 # NumPy costs most of `import thought_embeddings`; annotations and `type` aliases are lazy, so only the readers import
 # it at run time.
 if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
-
-type EventKind = Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']
-"""What an event is; see `EVENT_KINDS` for the codes."""
-
-type Level = Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']
-"""The level of a text unit."""
-
-type Timing = Literal[
-    'unknown', 'eye_tracker', 'trigger', 'photodiode', 'forced_alignment', 'manual', 'derived', 'interpolated'
-]
-"""How the source knows when an event happened; see `TIMINGS` for the codes."""
-
-type Role = Literal['sole', 'attended', 'unattended', 'mixture', 'distractor']
-"""An event's part among concurrent stimuli; see `ROLES` for the codes."""
-
-type StreamKind = Literal['neural', 'gaze', 'audio', 'auxiliary']
-"""What a stream carries; only `'neural'` streams count towards a dataset's neural capabilities."""
 
 type Float32Array = npt.NDArray[np.float32]
 """A float32 array: a read-only memory map or a view of one."""
@@ -57,22 +50,22 @@ type _Record = Mapping[str, object]
 IR_VERSION: Final[int] = _native.IR_VERSION
 """The IR version this package reads."""
 
-EVENT_KINDS: Final[tuple[EventKind, ...]] = cast(tuple[EventKind, ...], tuple(_native.EVENT_KINDS))
+EVENT_KINDS: Final[tuple[EventKind, ...]] = tuple(_native.EVENT_KINDS)
 """Event kinds, indexed by the code in the event table's `kind` column."""
 
-LEVELS: Final[tuple[Level, ...]] = cast(tuple[Level, ...], tuple(_native.LEVELS))
+LEVELS: Final[tuple[Level, ...]] = tuple(_native.LEVELS)
 """Text levels, indexed by the code in the unit table's `level` column."""
 
-TIMINGS: Final[tuple[Timing, ...]] = cast(tuple[Timing, ...], tuple(_native.TIMINGS))
+TIMINGS: Final[tuple[Timing, ...]] = tuple(_native.TIMINGS)
 """Timing kinds, indexed by the code in the event table's `timing` column."""
 
-ROLES: Final[tuple[Role, ...]] = cast(tuple[Role, ...], tuple(_native.ROLES))
+ROLES: Final[tuple[Role, ...]] = tuple(_native.ROLES)
 """Roles, indexed by the code in the event table's `role` column."""
 
-STREAM_KINDS: Final[tuple[StreamKind, ...]] = cast(tuple[StreamKind, ...], tuple(_native.STREAM_KINDS))
+STREAM_KINDS: Final[tuple[StreamKind, ...]] = tuple(_native.STREAM_KINDS)
 """Every stream kind, as `Stream.kind` names it."""
 
-CAPABILITIES: Final[tuple[str, ...]] = tuple(_native.CAPABILITIES)
+CAPABILITIES: Final[tuple[Capability, ...]] = tuple(_native.CAPABILITIES)
 """Every capability a dataset can have, by dotted name (`'text.sentence'`, `'neural.fixation'`, ...)."""
 
 SPAN_COLUMNS: Final[tuple[str, ...]] = tuple(_native.SPAN_COLUMNS)
@@ -161,10 +154,14 @@ __all__ = [
     'SPAN_COLUMNS',
     'STREAM_KINDS',
     'TIMINGS',
+    'Access',
+    'Capability',
     'EventKind',
     'Float32Array',
     'Int64Array',
     'Level',
+    'Modality',
+    'Paradigm',
     'Role',
     'StreamKind',
     'Timing',

@@ -7,11 +7,13 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use the::compute::{DeviceSpec, Settings};
 use the::store::{Cancel, Key, Store};
+use the::train::EmbedRole;
 use the::verdict::Embeddings;
-use the::view::{NO_ROLE, Role};
+use the::view::NO_ROLE;
 
 use super::refuse;
 use crate::cancel::run_cancellable;
+use crate::choice::{Choice, parse};
 use crate::compute::{process_settings, to_py_compute};
 use crate::task::{PyTask, start_thread};
 use crate::train::{Beside, to_py_train_as};
@@ -25,7 +27,7 @@ struct Held {
   /// The run's key.
   run: Key,
   /// The role asked for.
-  role: String,
+  role: EmbedRole,
   /// Values per row.
   dim: usize,
   /// Each row's unit.
@@ -71,8 +73,8 @@ impl PyEmbedded {
 
   /// The role the rows belong to: `train`, `validation`, `test`, or `all`.
   #[getter]
-  fn role(&self) -> &str {
-    &self.inner.role
+  fn role(&self) -> Choice<EmbedRole> {
+    Choice(self.inner.role)
   }
 
   /// The vectors' width.
@@ -163,23 +165,6 @@ impl PyEmbedded {
   }
 }
 
-/// The fold roles `role` names: one of them, or every role for `all`.
-///
-/// # Errors
-///
-/// `ValueError` for a role `embed` does not take.
-fn roles_of(role: &str) -> PyResult<Vec<Role>> {
-  match role {
-    "train" => Ok(vec![Role::Train]),
-    "validation" => Ok(vec![Role::Validation]),
-    "test" => Ok(vec![Role::Test]),
-    "all" => Ok(Role::ALL.to_vec()),
-    _ => Err(PyValueError::new_err(format!(
-      "unknown role {role:?}; choose one of train, validation, test, all"
-    ))),
-  }
-}
-
 /// What a finished body of `embed` hands back: the rows and their readings.
 type Rows = (Held, PyReadings);
 
@@ -187,13 +172,12 @@ type Rows = (Held, PyReadings);
 fn embedding(
   store: Store,
   run: String,
-  role: String,
-  wanted: Vec<Role>,
+  role: EmbedRole,
   device: String,
   settings: Settings,
 ) -> impl FnOnce(&Cancel) -> PyResult<Rows> + Send + 'static {
   move |cancel: &Cancel| {
-    let (compute, (key, finished)) = the::train::host::resolve_beside(Some(&device), &settings, || {
+    let reads = || {
       let key = the::runs::list::resolve(&store, &run).map_err(|error| Beside(refuse(error.to_string())))?;
       let finished = the::train::find_finished(&store, &key)
         .map_err(|error| Beside(to_py_train_as(error, refuse)))?
@@ -205,10 +189,21 @@ fn embedding(
         })?;
 
       Ok::<_, Beside>((key, finished))
-    })
-    .map_err(PyErr::from)?;
+    };
 
-    let embedded = the::train::embed_with_readings(&store, &finished, &wanted, &compute, cancel)
+    // A name that does not parse is the device's error, so a failed read still wins over it.
+    let device = match device.parse() {
+      Ok(device) => device,
+      Err(error) => {
+        reads().map_err(PyErr::from)?;
+
+        return Err(to_py_compute(error));
+      }
+    };
+    let (compute, (key, finished)) =
+      the::train::host::resolve_beside(Some(device), &settings, reads).map_err(PyErr::from)?;
+
+    let embedded = the::train::embed_with_readings(&store, &finished, role.roles(), &compute, cancel)
       .map_err(|error| to_py_train_as(error, refuse))?;
     let rows = embedded.embeddings;
 
@@ -244,14 +239,13 @@ fn embed_body(
 ) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Rows> + Send + 'static> {
   device.parse::<DeviceSpec>().map_err(to_py_compute)?;
 
-  let wanted = roles_of(role)?;
+  let role = parse::<EmbedRole>(role)?;
   let settings = process_settings(Some(store)).map_err(to_py_compute)?;
 
   Ok(embedding(
     store.clone(),
     run.to_owned(),
-    role.to_owned(),
-    wanted,
+    role,
     device.to_owned(),
     settings,
   ))

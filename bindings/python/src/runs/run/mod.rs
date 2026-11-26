@@ -9,6 +9,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use the::runs::control::Request;
 use the::runs::export::Format;
+use the::runs::list::State;
 use the::store::{Key, Store};
 use the::train::Recipe;
 
@@ -16,8 +17,9 @@ use super::events::{EventFilter, PyEvents};
 use super::job::Job;
 use super::log::{self, PyRunLog, scalar};
 use super::series::PySeries;
-use super::{refuse, state_name, to_py_runs};
+use super::{refuse, to_py_runs};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::{Choice, parse};
 use crate::convert::{self, plain};
 use crate::task::{PyTask, start_thread};
 use crate::train::{PyRecipe, short};
@@ -90,8 +92,8 @@ impl PyRun {
 
   /// The run's state now, by its name in `STATES`.
   #[getter]
-  fn state(&self, py: Python<'_>) -> PyResult<String> {
-    Ok(state_name(self.current(py)?))
+  fn state(&self, py: Python<'_>) -> PyResult<Choice<State>> {
+    Ok(Choice(self.current(py)?))
   }
 
   /// The units done and the units planned (None while unknown).
@@ -418,9 +420,9 @@ impl PyRun {
   /// Raises:
   ///     ValueError: The format is not one of the three.
   ///     RunsError: The file cannot be written.
-  #[pyo3(signature = (path, *, format: "typing.Literal['csv', 'tfevents', 'json']" = "csv"))]
+  #[pyo3(signature = (path, *, format: "ExportFormat" = "csv"))]
   fn export(&self, py: Python<'_>, path: PathBuf, format: &str) -> PyResult<PathBuf> {
-    let format: Format = format.parse().map_err(PyValueError::new_err)?;
+    let format = parse::<Format>(format)?;
     let reader = self.reader(py)?;
     let (store, written) = (self.store.clone(), path.clone());
 

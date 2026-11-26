@@ -12,6 +12,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyDict;
+use the::store::Closed;
 use the::telemetry::{self, Color, Options, Record, TelemetryError, Verbosity, logger_name};
 use tracing::Level;
 
@@ -174,6 +175,35 @@ fn forward_to_python(record: &Record<'_>) {
   });
 }
 
+/// A level `init_logging` takes, by Python's name for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "UPPERCASE", kind = "level")]
+pub(crate) enum LogLevel {
+  /// Every span and event.
+  Trace,
+  /// Detail below a stage: one per batch or file part.
+  Debug,
+  /// One per file or stage.
+  Info,
+  /// Warnings and errors only.
+  #[closed(alias = "WARN")]
+  Warning,
+  /// As `Warning`: the Rust side has no errors-only level.
+  Error,
+}
+
+impl LogLevel {
+  /// How much the subscriber emits at this level.
+  const fn verbosity(self) -> Verbosity {
+    match self {
+      Self::Trace => Verbosity::Trace,
+      Self::Debug => Verbosity::Debug,
+      Self::Info => Verbosity::Normal,
+      Self::Warning | Self::Error => Verbosity::Quiet,
+    }
+  }
+}
+
 /// Installs the package's logging once per process, sending the Rust crates' events to Python's `logging`.
 ///
 /// Events from the Rust crates at `level` and above (INFO: one per file or stage, never per sample) are handed to
@@ -206,23 +236,14 @@ fn forward_to_python(record: &Record<'_>) {
 ///     True
 #[pyfunction]
 #[pyo3(signature = (
-  level: "typing.Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR']" = "INFO",
+  level: "LogLevel" = "INFO",
   *,
   color = None,
   forward = true,
 ))]
 pub(crate) fn init_logging(level: &str, color: Option<bool>, forward: bool) -> PyResult<bool> {
-  let verbosity = match level.to_ascii_uppercase().as_str() {
-    "TRACE" => Verbosity::Trace,
-    "DEBUG" => Verbosity::Debug,
-    "INFO" => Verbosity::Normal,
-    "WARNING" | "WARN" | "ERROR" => Verbosity::Quiet,
-    _ => {
-      return Err(PyValueError::new_err(format!(
-        "unknown level {level:?}: use 'TRACE', 'DEBUG', 'INFO', 'WARNING' or 'ERROR'"
-      )));
-    }
-  };
+  // Case does not matter, so a name is raised before it is looked up.
+  let verbosity = crate::choice::parse::<LogLevel>(&level.to_ascii_uppercase())?.verbosity();
 
   let options = Options {
     verbosity,

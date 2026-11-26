@@ -6,7 +6,7 @@
 import typing
 from collections.abc import Iterator
 from os import PathLike
-from typing import Any, Final, SupportsFloat, SupportsIndex, final
+from typing import Any, Final, Literal, SupportsFloat, SupportsIndex, final
 
 import numpy.typing
 from _typeshed import SupportsGetItem
@@ -16,12 +16,16 @@ from numpy.typing import NDArray
 from thought_embeddings.runs import Summary as Summary2
 
 from . import Cancel, Task
-from .store import Store
-from .view import Frame, Masks, Splits, View
+from .store import Outcome, Store
+from .view import Frame, Masks, Role, Splits, View
 
 __all__ = [
+    'FitKind',
     'GALLERIES',
+    'Gallery',
     'METRICS',
+    'ModelFitKind',
+    'Positives',
     'Basis',
     'Embeddings',
     'FloorOutcome',
@@ -53,11 +57,23 @@ __all__ = [
     'start_score',
 ]
 
-GALLERIES: Final[list[str]]
+type FitKind = Literal['none', 'train_split', 'enrollment']
+"""What was fitted before a scoring, by the tag its basis stores."""
+
+GALLERIES: Final[list[Gallery]]
 """The galleries `score` takes: `cross-reader`, `cross-reader-band`, `text`, `text-band`."""
+
+type Gallery = Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']
+"""What each query is ranked against, as `score` takes it."""
 
 METRICS: Final[list[str]]
 """The metrics a scorecard holds, in order."""
+
+type ModelFitKind = Literal['undeclared', 'declared']
+"""What the caller declared a model was trained on, by the tag its basis stores."""
+
+type Positives = Literal['one_text', 'other_readers']
+"""What counts as a hit in a scoring."""
 
 @final
 class Basis:
@@ -81,25 +97,25 @@ class Basis:
     def denominator(self, /) -> int:
         """The number of scored queries every pooled value divides by."""
     @property
-    def fit(self, /) -> str:
+    def fit(self, /) -> FitKind:
         """What was fitted before scoring: `'none'`, `'train_split'` or `'enrollment'`."""
     @property
     def fit_rows(self, /) -> int | None:
         """How many readings the fit saw, or None when nothing was fitted."""
     @property
-    def gallery(self, /) -> str:
+    def gallery(self, /) -> Gallery:
         """The gallery kind: `'cross-reader'`, `'cross-reader-band'`, `'text'` or `'text-band'`."""
     @property
     def gallery_key(self, /) -> str:
         """A digest of the gallery's spec and every query and candidate, as hex."""
     @property
-    def model_fit(self, /) -> str:
+    def model_fit(self, /) -> ModelFitKind:
         """What the caller declared the model was trained on: `'declared'` or `'undeclared'`."""
     @property
     def non_finite_candidates(self, /) -> int:
         """The candidates dropped, on request (`drop_non_finite=True`), for a vector that was NaN or infinite."""
     @property
-    def positives(self, /) -> str:
+    def positives(self, /) -> Positives:
         """What counts as a hit: `'one_text'` or `'other_readers'`."""
     @property
     def queries(self, /) -> Queries:
@@ -312,7 +328,7 @@ class FoldFloors:
     def made(self, /) -> int:
         """How many floors this call ranked and stored."""
     @property
-    def outcomes(self, /) -> tuple[str, ...]:
+    def outcomes(self, /) -> tuple[Outcome, ...]:
         """How each floor's ranking was obtained, in the order of `cards`.
 
         Each is `'hit'`, `'created'`, `'fetched'` or `'raced'`.
@@ -743,12 +759,11 @@ class Readings:
     @property
     def tasks(self, /) -> list[str]:
         """The tasks' names."""
-    def with_role(self, /, role: typing.Literal['train', 'validation', 'test', 'calibration']) -> NDArray[uint32]:
+    def with_role(self, /, role: Role) -> NDArray[uint32]:
         """The positions of the readings in a fold role: the queries of a scoring, for `'test'`.
 
         Args:
-            role (Literal['train', 'validation', 'test', 'calibration']): `'train'`, `'validation'`, `'test'` or
-                `'calibration'`.
+            role (Role): `'train'`, `'validation'`, `'test'` or `'calibration'`.
 
         Returns:
             NDArray[uint32]: Reading positions, rising, as a read-only array of `uint32`.
@@ -1037,7 +1052,7 @@ def chance_rank_percentile(n: SupportsIndex, k: SupportsIndex) -> float:
 def floors(
     embeddings: Embeddings,
     *,
-    gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
     queries: Any | None = None,
@@ -1059,7 +1074,7 @@ def floors(
     Args:
         embeddings (Embeddings): The readings (and piece counts) to build the floors from; the vectors are read only to
             drop non-finite ones.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): As `score`.
+        gallery (Gallery): As `score`.
         tol (SupportsIndex | None): As `score`.
         holdout (str | None): As `score`.
         queries (Any | None): As `score`.
@@ -1094,7 +1109,7 @@ def floors_over(
     splits: Splits,
     *,
     store: Store,
-    gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
     floors: typing.Sequence[str] | None = None,
@@ -1115,8 +1130,7 @@ def floors_over(
         masks (Masks): The masks a fold is made with, of the split's unit kind.
         splits (Splits): The leave-one-subject-out split whose rows are the folds.
         store (Store): The store that keeps each floor's ranking and the readings behind it.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): What each query is ranked against,
-            as `score` takes it.
+        gallery (Gallery): What each query is ranked against, as `score` takes it.
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
@@ -1149,7 +1163,7 @@ def loso(
     embeddings: Embeddings,
     *,
     trained_on: typing.Sequence[str] | typing.Literal['undeclared', 'all-but-holdout'],
-    gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     subjects: typing.Sequence[str] | None = None,
     floors: typing.Sequence[str] | None = None,
@@ -1173,7 +1187,7 @@ def loso(
         trained_on (Sequence[str] | Literal['undeclared', 'all-but-holdout']): As `score`; `'all-but-holdout'` leaves
             out each fold's own subject, which suits one archive made by a checkpoint per fold only when the archive
             holds that fold's checkpoint.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): As `score`.
+        gallery (Gallery): As `score`.
         tol (SupportsIndex | None): As `score`.
         subjects (Sequence[str] | None): The subjects to hold out, each once, in order; every subject of the readings
             when None.
@@ -1266,7 +1280,7 @@ def score(
     embeddings: Embeddings,
     *,
     trained_on: typing.Sequence[str] | typing.Literal['undeclared', 'all-but-holdout'],
-    gallery: typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
     queries: Any | None = None,
@@ -1297,9 +1311,9 @@ def score(
             vectors was trained on, as a list of names; `'undeclared'` when that is not known (the basis then says so);
             or `'all-but-holdout'` for a checkpoint that held out `holdout`. A scored query of a trained subject raises
             `VerdictError`.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): What each query is ranked against:
-            other readers of the same stimulus (`'cross-reader'`), the same within a word-count band
-            (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band (`'text-band'`).
+        gallery (Gallery): What each query is ranked against: other readers of the same stimulus (`'cross-reader'`), the
+            same within a word-count band (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band
+            (`'text-band'`).
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).

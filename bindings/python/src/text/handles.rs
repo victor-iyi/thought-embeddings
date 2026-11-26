@@ -38,7 +38,7 @@ pub(super) fn open_text_encoder(
   let registry = Registry::find()?;
   let entry = registry.get(model)?;
   let settings = process_settings(Some(store))?;
-  let compute = Compute::resolve(Some(device), &settings)?;
+  let compute = Compute::resolve(Some(device.parse()?), &settings)?;
 
   let encoder = TextEncoder::open(store, entry, &compute, FloatKind::F32)?;
 

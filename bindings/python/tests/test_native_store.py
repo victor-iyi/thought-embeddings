@@ -15,17 +15,13 @@ from thought_embeddings import _native
 
 
 def test_reprs_read_as_python_with_python_quoting(tmp_path: Path) -> None:
-    """`repr` of a store, its status and a crate status spells values as Python does, even a root holding a quote."""
+    """`repr` of a store and its status spells values as Python does, even a root holding a quote."""
     root = tmp_path / "it's here"
     store = thought_embeddings.Store(root)
     store.put_bytes('test.note', 'note.txt', b'hello')
 
     assert repr(store) == f'Store({str(root)!r})'
     assert repr(store.status()) == f'StoreStatus(root={str(root)!r}, artifacts=1, bytes={store.status().bytes})'
-
-    first = thought_embeddings.crates()[0]
-
-    assert repr(first) == f'CrateStatus(name={first.name!r}, phase={first.phase}, built={first.built!r})'
 
 
 @pytest.mark.parametrize(

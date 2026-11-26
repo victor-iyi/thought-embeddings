@@ -160,8 +160,8 @@ pub(crate) fn status(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py
 pub(crate) fn hub_options(token: Option<String>) -> HubOptions {
   let mut options = HubOptions::from_env();
 
-  if token.is_some() {
-    options.token = token;
+  if let Some(token) = token {
+    options.token = Some(token.into());
   }
 
   options

@@ -7,7 +7,7 @@ import typing
 from collections.abc import Awaitable, Generator, Iterator
 from os import PathLike
 from pathlib import Path
-from typing import Any, Final, SupportsFloat, SupportsIndex, final
+from typing import Any, Final, Literal, SupportsFloat, SupportsIndex, final
 
 import numpy.typing
 from numpy import float64, uint8, uint64
@@ -20,6 +20,9 @@ from .verdict import Loso, Scorecard
 
 __all__ = [
     'EVENT_KINDS',
+    'EventKind',
+    'ExportFormat',
+    'RunState',
     'STATES',
     'Event',
     'Events',
@@ -35,10 +38,47 @@ __all__ = [
     'verify',
 ]
 
-EVENT_KINDS: Final[list[str]]
+EVENT_KINDS: Final[list[EventKind]]
 """The kinds of event a run writes."""
 
-STATES: Final[list[str]]
+type EventKind = Literal[
+    'open',
+    'phase',
+    'scalars',
+    'counter',
+    'score',
+    'selection',
+    'state',
+    'sealed',
+    'control',
+    'resume',
+    'frozen',
+    'warn',
+    'note',
+    'episode',
+    'end',
+]
+"""The kind of an event of a run's log."""
+
+type ExportFormat = Literal['csv', 'tfevents', 'json']
+"""A file format a run's log is exported to."""
+
+type RunState = Literal[
+    'pending',
+    'claimed',
+    'preparing',
+    'running',
+    'paused',
+    'stopped',
+    'finishing',
+    'finished',
+    'failed',
+    'stale',
+    'foreign',
+]
+"""The state of a run."""
+
+STATES: Final[list[RunState]]
 """The states a run can be in."""
 
 @final
@@ -224,14 +264,12 @@ class Run:
             >>> [event.kind for event in run.events(kinds=['open'])]
             ['open']
         """
-    def export(
-        self, /, path: str | PathLike[str], *, format: typing.Literal['csv', 'tfevents', 'json'] = 'csv'
-    ) -> Path:
+    def export(self, /, path: str | PathLike[str], *, format: ExportFormat = 'csv') -> Path:
         """Writes the run's events for other tools: long-form CSV, a TensorBoard event file, or JSON.
 
         Args:
             path (str | PathLike[str]): The file to write; a name ending in `.zst` is written compressed.
-            format (Literal['csv', 'tfevents', 'json']): `csv`, `tfevents` or `json`.
+            format (ExportFormat): `csv`, `tfevents` or `json`.
 
         Returns:
             Path: The file written.
@@ -368,7 +406,7 @@ class Run:
             RuntimeError: No event loop is running in this thread.
         """
     @property
-    def state(self, /) -> str:
+    def state(self, /) -> RunState:
         """The run's state now, by its name in `STATES`."""
     def status(self, /) -> dict[str, object] | None:
         """The run's listing record now: one read of the listing, with the keys `runs.ls` gives each run.
@@ -647,7 +685,7 @@ class Summary:
         """
 
 def ls(
-    store: Store, *, state: str | None = None, experiment: str | None = None, plan: str | None = None
+    store: Store, *, state: RunState | None = None, experiment: str | None = None, plan: str | None = None
 ) -> list[dict[str, object]]:
     """Lists the runs this store knows, newest first, each with its state and progress; a plan's in plan order.
 
@@ -656,7 +694,7 @@ def ls(
 
     Args:
         store (Store): The store.
-        state (str | None): Only runs in this state, by its name in `STATES`.
+        state (RunState | None): Only runs in this state, by its name in `STATES`.
         experiment (str | None): Only runs of this experiment.
         plan (str | None): Only the runs of this plan: a plan pin's name (with or without `plan.`), its key, or a unique
             prefix.

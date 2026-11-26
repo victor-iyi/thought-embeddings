@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
+use the::store::Outcome;
 use the::view::{Fitted, Transform};
 
 use super::array::{NdArray, Record, array};
 use super::frame::basis;
-use super::tables::outcome;
+use crate::choice::Choice;
 use crate::convert::{plain, repr};
 
 /// A fitted transform: applied by `Frame.pack` in the frame it was fitted in only.
@@ -36,7 +37,7 @@ impl PyFitted {
       repr(py, basis(self.inner.basis()))?,
       repr(py, frame.get(..8).unwrap_or(&frame))?,
       repr(py, key.get(..8).unwrap_or(&key))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -48,8 +49,8 @@ impl PyFitted {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// The id of the frame it was fitted in.

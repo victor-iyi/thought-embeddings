@@ -223,7 +223,7 @@ def test_a_run_exports_for_other_tools(finished: Finished, tmp_path: Path) -> No
     assert finished.run.export(tmp_path / 'events.tfevents', format='tfevents').stat().st_size > 0
     assert json.loads((finished.run.export(tmp_path / 'run.json', format='json')).read_text())
 
-    with pytest.raises(ValueError, match='csv, tfevents or json'):
+    with pytest.raises(ValueError, match='csv, tfevents, json'):
         finished.run.export(tmp_path / 'run.x', format=typing.cast('typing.Literal["csv"]', 'x'))
 
 

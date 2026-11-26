@@ -21,25 +21,22 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from .._native import weights as _native
+
+Format = _native.Format
+Naming = _native.Naming
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-type Format = Literal['bpk', 'safetensors', 'torch', 'onnx']
-"""A weight container."""
-
-type Naming = Literal['burn', 'torch']
-"""Which names a file's tensors carry: Burn's paths and layouts, or PyTorch's."""
-
 type _Record = Mapping[str, object]
 
-FORMATS: Final = cast('tuple[Format, ...]', tuple(_native.FORMATS))
+FORMATS: Final = tuple(_native.FORMATS)
 """The containers, by name."""
 
-NAMINGS: Final = cast('tuple[Naming, ...]', tuple(_native.NAMINGS))
+NAMINGS: Final = tuple(_native.NAMINGS)
 """The tensor namings, by name."""
 
 WeightsError = _native.WeightsError

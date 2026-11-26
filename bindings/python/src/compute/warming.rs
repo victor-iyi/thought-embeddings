@@ -113,13 +113,24 @@ fn warming(
 
   Ok(move |watch: &Cancel| -> PyResult<Deliver> {
     // The catalogue and the registry are read while the device opens, and a failed read is the error reported.
-    let (compute, (catalog, registry)) = the::train::host::resolve_beside(Some(&device), &settings, || {
+    let reads = || {
       let catalog = Catalog::find().map_err(|error| Beside(to_py_train_as(error, refuse)))?;
       let registry = Registry::find().map_err(|error| Beside(to_py_model(error)))?;
 
       Ok::<_, Beside>((catalog, registry))
-    })
-    .map_err(PyErr::from)?;
+    };
+
+    // A name that does not parse is the device's error, so a failed read still wins over it.
+    let device = match device.parse() {
+      Ok(device) => device,
+      Err(error) => {
+        reads().map_err(PyErr::from)?;
+
+        return Err(to_py_compute(error));
+      }
+    };
+    let (compute, (catalog, registry)) =
+      the::train::host::resolve_beside(Some(device), &settings, reads).map_err(PyErr::from)?;
     let provider = Provider::new(registry).with_compute(compute.clone());
 
     let plan = the::train::plan(

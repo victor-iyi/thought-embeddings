@@ -4,7 +4,7 @@
 """What a recipe's model costs in closed form, and a finished run's held-out embeddings."""
 
 import typing
-from typing import Final, SupportsIndex, final
+from typing import Final, Literal, SupportsIndex, final
 
 from numpy import float32, uint8, uint32
 from numpy.typing import NDArray
@@ -13,12 +13,30 @@ from . import Cancel, Task
 from .store import Store
 from .verdict import Embeddings, Readings
 
-__all__ = ['KINDS', 'ROLES', 'Embedded', 'NnError', '_train_demo', 'cost', 'describe', 'embed', 'start_embed']
+__all__ = [
+    'EmbedRole',
+    'KINDS',
+    'ModelKind',
+    'ROLES',
+    'Embedded',
+    'NnError',
+    '_train_demo',
+    'cost',
+    'describe',
+    'embed',
+    'start_embed',
+]
 
-KINDS: Final[list[str]]
+type EmbedRole = Literal['train', 'validation', 'test', 'all']
+"""Which readings of a run's fold `embed` returns."""
+
+KINDS: Final[list[ModelKind]]
 """The models a recipe can name: `encoder` and `windowed`."""
 
-ROLES: Final[list[str]]
+type ModelKind = Literal['encoder', 'windowed']
+"""Which model a recipe's `model` slot names."""
+
+ROLES: Final[list[EmbedRole]]
 """The roles `embed` takes: `train`, `validation`, `test` and `all`."""
 
 @final
@@ -73,7 +91,7 @@ class Embedded:
             `with_role`).
         """
     @property
-    def role(self, /) -> str:
+    def role(self, /) -> EmbedRole:
         """The role the rows belong to: `train`, `validation`, `test`, or `all`."""
     @property
     def roles(self, /) -> NDArray[uint8]:
@@ -213,12 +231,7 @@ def describe(recipe: object, *, channels: SupportsIndex, text_dim: SupportsIndex
     """
 
 def embed(
-    store: Store,
-    run: str,
-    *,
-    role: typing.Literal['train', 'validation', 'test', 'all'] = 'test',
-    device: str = 'auto',
-    cancel: Cancel | None = None,
+    store: Store, run: str, *, role: EmbedRole = 'test', device: str = 'auto', cancel: Cancel | None = None
 ) -> Embedded:
     """A finished run's embeddings of one role of its fold, with the readings they are.
 
@@ -230,8 +243,7 @@ def embed(
     Args:
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
-        role (Literal['train', 'validation', 'test', 'all']): Which readings: one role of the run's fold, or `all` of
-            them.
+        role (EmbedRole): Which readings: one role of the run's fold, or `all` of them.
         device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
@@ -252,12 +264,7 @@ def embed(
     """
 
 def start_embed(
-    store: Store,
-    run: str,
-    *,
-    role: typing.Literal['train', 'validation', 'test', 'all'] = 'test',
-    device: str = 'auto',
-    cancel: Cancel | None = None,
+    store: Store, run: str, *, role: EmbedRole = 'test', device: str = 'auto', cancel: Cancel | None = None
 ) -> Task:
     """Starts `embed` and returns its `Task` at once: the embedding runs on a Task thread.
 
@@ -266,8 +273,7 @@ def start_embed(
     Args:
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
-        role (Literal['train', 'validation', 'test', 'all']): Which readings: one role of the run's fold, or `all` of
-            them.
+        role (EmbedRole): Which readings: one role of the run's fold, or `all` of them.
         device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired.
 

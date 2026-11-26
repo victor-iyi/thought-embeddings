@@ -36,24 +36,19 @@ from .._native import train as _native
 from ..runs import Run
 from ..store import Store
 
-type Slot = Literal['program', 'view', 'fit', 'model', 'text', 'sampler', 'loss', 'optim', 'schedule', 'select', 'eval']
-"""A slot of a recipe, which one part fills."""
-
-type FeedMode = Literal['auto', 'resident', 'stream']
-"""How the feed brings batches to the device."""
-
-type Keep = Literal['best', 'last', 'all']
-"""Which checkpoints a run keeps."""
+FeedMode = _native.FeedMode
+Keep = _native.Keep
+Slot = _native.Slot
 
 type _Record = Mapping[str, object]
 
-SLOTS: Final = cast('tuple[Slot, ...]', tuple(_native.SLOTS))
+SLOTS: Final = tuple(_native.SLOTS)
 """The slots a recipe fills, one part each."""
 
-FEED_MODES: Final = cast('tuple[FeedMode, ...]', tuple(_native.FEED_MODES))
+FEED_MODES: Final = tuple(_native.FEED_MODES)
 """How the feed can bring batches to the device."""
 
-KEEPS: Final = cast('tuple[Keep, ...]', tuple(_native.KEEPS))
+KEEPS: Final = tuple(_native.KEEPS)
 """Which checkpoints a run can keep."""
 
 TrainError = _native.TrainError

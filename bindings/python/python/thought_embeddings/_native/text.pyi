@@ -4,7 +4,7 @@
 """Text targets, piece counts, embeddings and token ids of a registry model."""
 
 import typing
-from typing import Final, final
+from typing import Final, Literal, final
 
 from numpy import float32, uint16, uint64
 from numpy.typing import NDArray
@@ -12,11 +12,12 @@ from numpy.typing import NDArray
 from thought_embeddings.text import Vectors
 
 from . import Cancel, Task
-from .store import Store
+from .store import Outcome, Store
 from .view import View
 
 __all__ = [
     'LEVELS',
+    'TextLevel',
     'Encoder',
     'PieceTable',
     'TextError',
@@ -37,8 +38,11 @@ __all__ = [
     'tokenize',
 ]
 
-LEVELS: Final[list[str]]
+LEVELS: Final[list[TextLevel]]
 """Which text of a unit is embedded: `sentence` or `label`."""
+
+type TextLevel = Literal['sentence', 'label']
+"""Which text of a unit is embedded: the sentence a reader read, or a trial's class label."""
 
 @final
 class Encoder:
@@ -143,7 +147,7 @@ class PieceTable:
             NDArray[uint64]: The offsets, `uint64`, `len(ids) + 1` of them, read-only.
         """
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether the counts were `created` now or found (`hit`, or `fetched` from the remote tier)."""
 
 @final
@@ -220,7 +224,7 @@ class TextTargets:
     def key(self, /) -> str:
         """The artifact's key, as 64 hex characters: what a run keys on."""
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether the targets were `created` now or found (`hit`, or `fetched` from the remote tier)."""
     @property
     def vectors(self, /) -> NDArray[float32]:
@@ -368,12 +372,7 @@ def open_tokenizer(store: Store, tokenizer: str, *, cancel: Cancel | None = None
     """
 
 def piece_table(
-    store: Store,
-    dataset: str | View,
-    *,
-    tokenizer: str,
-    level: typing.Literal['sentence', 'label'] = 'sentence',
-    cancel: Cancel | None = None,
+    store: Store, dataset: str | View, *, tokenizer: str, level: TextLevel = 'sentence', cancel: Cancel | None = None
 ) -> PieceTable:
     """The piece counts of a dataset's texts under a tokeniser, as three read-only arrays.
 
@@ -385,7 +384,7 @@ def piece_table(
         dataset (str | View): The dataset id, or a `View` of it, used as it is (a view of another store is not checked
             against `store`, which the counts go to).
         tokenizer (str): A registry model whose tokeniser to use, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -403,12 +402,7 @@ def piece_table(
     """
 
 def pieces(
-    store: Store,
-    dataset: str | View,
-    *,
-    tokenizer: str,
-    level: typing.Literal['sentence', 'label'] = 'sentence',
-    cancel: Cancel | None = None,
+    store: Store, dataset: str | View, *, tokenizer: str, level: TextLevel = 'sentence', cancel: Cancel | None = None
 ) -> dict[str, object]:
     """The piece counts of a dataset's texts under a tokeniser: how many word pieces each word of each text becomes.
 
@@ -419,7 +413,7 @@ def pieces(
         store (Store): The store holding the dataset.
         dataset (str | View): The dataset id, or a `View` of it, used as it is.
         tokenizer (str): A registry model whose tokeniser to use, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -494,12 +488,7 @@ def start_open_tokenizer(store: Store, tokenizer: str, *, cancel: Cancel | None 
     """
 
 def start_piece_table(
-    store: Store,
-    dataset: str | View,
-    *,
-    tokenizer: str,
-    level: typing.Literal['sentence', 'label'] = 'sentence',
-    cancel: Cancel | None = None,
+    store: Store, dataset: str | View, *, tokenizer: str, level: TextLevel = 'sentence', cancel: Cancel | None = None
 ) -> Task:
     """Starts `piece_table` and returns its `Task` at once: the counts are built, or found, on a Task thread.
 
@@ -509,7 +498,7 @@ def start_piece_table(
         store (Store): The store holding the dataset.
         dataset (str | View): The dataset id, or a `View` of it, used as it is.
         tokenizer (str): A registry model whose tokeniser to use, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         cancel (Cancel | None): Stops the work when fired.
 
     Returns:
@@ -525,7 +514,7 @@ def start_targets(
     dataset: str | View,
     *,
     model: str,
-    level: typing.Literal['sentence', 'label'] = 'sentence',
+    level: TextLevel = 'sentence',
     tasks: typing.Sequence[str] | None = None,
     cancel: Cancel | None = None,
 ) -> Task:
@@ -537,7 +526,7 @@ def start_targets(
         store (Store): The store holding the dataset; the targets are written to it.
         dataset (str | View): The dataset id, or a `View` of it, used as it is.
         model (str): A registry model that embeds text, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         tasks (Sequence[str] | None): Narrow a dataset id's view to these tasks; all of them when None.
         cancel (Cancel | None): Stops the work when fired.
 
@@ -572,7 +561,7 @@ def targets(
     dataset: str | View,
     *,
     model: str,
-    level: typing.Literal['sentence', 'label'] = 'sentence',
+    level: TextLevel = 'sentence',
     tasks: typing.Sequence[str] | None = None,
     cancel: Cancel | None = None,
 ) -> TextTargets:
@@ -587,7 +576,7 @@ def targets(
         dataset (str | View): The dataset id, or a `View` of it, used as it is (a view of another store is not checked
             against `store`, which the targets go to).
         model (str): A registry model that embeds text, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         tasks (Sequence[str] | None): Narrow a dataset id's view to these tasks; all of them when None. The targets
             cover the whole dataset's texts either way, so every view of one dataset shares one set.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.

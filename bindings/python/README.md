@@ -30,7 +30,7 @@ Arrays come back as read-only views of store files. Nothing is copied, and no Ru
 
 | Import        | Holds                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------- |
-| `the`         | `init_logging`, `crates`, `CrateStatus`, `__version__`, `demo_workspace`, and the store's names               |
+| `the`         | `init_logging`, `__version__`, `demo_workspace`, and the store's names                                        |
 | `the.store`   | `Store`, `Artifact`, `StoreError`, `StoreStatus`                                                              |
 | `the.ingest`  | `fetch` (`FetchSummary`), `build`, `verify`, `source` (`SourceIndex`, `Unit`), `probe`, `DATASETS`, `IngestError` |
 | `the.ir`      | `dataset`, `Dataset`, `Recording`, `Stream`, `content_id`, `normalize`, the code tables, `IrError`            |
@@ -125,7 +125,7 @@ The scripts in [`examples/`](examples/) each show one thing, in one folder per a
 
 | Folder | Shows |
 | --- | --- |
-| `host/` | the version, the crates and the devices this build can open |
+| `host/` | the devices this build can open |
 | `store/` | puts, hits, pins, errors and a remote tier |
 | `data/` | building a dataset, reading THE-IR, one sentence's EEG, a MAT file, parity |
 | `evaluation/` | a frame and batches for a fold; scoring embeddings with their basis |
@@ -177,7 +177,11 @@ Rules that tests enforce:
 
 - A new native export is re-exported by its subpackage (`tests/test_package.py`).
 - A new module of the package gets a typing shell under `python/the` (`tests/test_alias.py`).
-- A type PyO3 cannot infer goes in the signature as text:
-  `#[pyo3(signature = (key) -> "typing.Literal['hashed', 'stamped']")]`.
+- A closed set of names is a Rust enum with `#[derive(Closed)]`, listed once in `choices!` (`src/choice.rs`) and
+  exported as its module's alias (`const Policy: Alias<Policy>`). A call takes or returns `Choice<Policy>`, and the
+  stubs say `type Policy = Literal[...]` once and `policy: Policy` everywhere (`tests/test_package.py` checks
+  `CHOICES`). A defaulted argument keeps its default in the stubs by naming the alias as text: `policy: "Policy" =
+  "all"`, or `"ir.EventKind"` for another module's.
+- Any other type PyO3 cannot infer goes in the signature as text: `-> "list[tuple[int, int]]"`.
 - Docstrings are Google style. Every `>>>` example runs against the fixture corpus (`tests/test_docstrings.py`),
   except the few marked `# doctest: +SKIP` that need real data or the network.

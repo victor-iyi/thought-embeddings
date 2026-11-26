@@ -21,9 +21,7 @@ mod tables;
 
 use std::sync::Arc;
 
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use serde::de::DeserializeOwned;
 use the::ir::{EventKind, StreamKind};
 use the::view::{Reference, View, ViewError as Error};
 
@@ -32,17 +30,18 @@ pub(crate) use array::{Exported, NdArray, Record, Records, array, array_shaped};
 pub(crate) use band::PyBandPower;
 pub(crate) use batch::PyBatch;
 pub(crate) use fitted::PyFitted;
-pub(crate) use fixtures::synthetic;
+pub(crate) use fixtures::{SyntheticKind, synthetic};
 pub(crate) use folds::{Asked, PyFoldFrame};
 pub(crate) use frame::PyFrame;
-pub(crate) use hinted::{Hint, Typed, dict_hint, tuple_hint};
-pub(crate) use prepare::{PyPrepared, folds_of};
-pub(crate) use tables::{PyEpochs, PyMasks, PyNan, PySplits, ROLE_NAMES, outcome, role};
+pub(crate) use hinted::{Hint, Typed, dict_hint, record_hint, tuple_hint};
+pub(crate) use prepare::{PyPrepared, TransformName, folds_of};
+pub(crate) use tables::{PyEpochs, PyMasks, PyNan, PySplits};
 
 use build::{build, epoch_spec, object, signal_of, split_spec, start};
 use prepare::{Request, Wanted};
 
 use crate::cancel::PyCancel;
+use crate::choice::{Choice, parse};
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::ir::to_py_ir;
@@ -90,31 +89,6 @@ pub(crate) fn to_py_view(error: Error) -> PyErr {
     Error::Ir(error) => to_py_ir(error),
     other => PyErr::new::<ViewError, _>(other.to_string()),
   }
-}
-
-/// `name` read as the closed set `T` serialises to, or a `ValueError` naming `what` and the choices.
-///
-/// # Errors
-///
-/// `ValueError` if `name` is not one of `choices`.
-pub(crate) fn parse<T: DeserializeOwned>(what: &str, name: &str, choices: &[&str]) -> PyResult<T> {
-  serde_json::from_value(serde_json::Value::String(name.to_owned()))
-    .map_err(|_| PyValueError::new_err(format!("unknown {what} {name:?}; choose one of {}", choices.join(", "))))
-}
-
-/// An event kind by name.
-///
-/// # Errors
-///
-/// `ValueError` naming the kinds.
-pub(crate) fn event_kind(name: &str) -> PyResult<EventKind> {
-  EventKind::from_name(name).ok_or_else(|| {
-    let names: Vec<&str> = EventKind::ALL.iter().map(|kind| kind.name()).collect();
-    PyValueError::new_err(format!(
-      "unknown event kind {name:?}; choose one of {}",
-      names.join(", ")
-    ))
-  })
 }
 
 /// A reference by name: `'native'`, `'average'`, or a channel's name.
@@ -215,12 +189,8 @@ impl PyView {
   /// Example:
   ///     >>> view.stream('neural')
   ///     'eeg'
-  #[pyo3(signature = (kind: "typing.Literal['neural', 'gaze', 'audio', 'auxiliary']") -> "str")]
-  fn stream(&self, kind: &str) -> PyResult<String> {
-    let kind =
-      StreamKind::from_name(kind).ok_or_else(|| PyValueError::new_err(format!("unknown stream kind {kind:?}")))?;
-
-    self.inner.stream(kind).map(str::to_owned).map_err(to_py_view)
+  fn stream(&self, kind: Choice<StreamKind>) -> PyResult<String> {
+    self.inner.stream(kind.0).map(str::to_owned).map_err(to_py_view)
   }
 
   /// The words of a text, by its content id (a frame's or a batch's `texts`).
@@ -298,12 +268,12 @@ impl PyView {
   ///     >>> epochs.outcome
   ///     'created'
   #[pyo3(signature = (
-    anchor: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    anchor: "ir.EventKind",
     stream,
     *,
     window = None,
-    policy: "typing.Literal['all', 'first', 'largest', 'concat']" = "all",
-    containment: "typing.Literal['exclude', 'keep']" = "exclude",
+    policy: "Policy" = "all",
+    containment: "Containment" = "exclude",
     cancel = None,
   ) -> "Epochs")]
   #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
@@ -430,7 +400,7 @@ impl PyView {
   ///     >>> masks = view.masks(epochs, 'word')
   #[pyo3(signature = (
     epochs,
-    unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    unit: "ir.EventKind",
     *,
     cancel = None,
   ) -> "Masks")]
@@ -441,7 +411,7 @@ impl PyView {
     unit: &str,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyMasks> {
-    let (epochs, unit) = (Arc::clone(&epochs.inner), event_kind(unit)?);
+    let (epochs, unit) = (Arc::clone(&epochs.inner), parse::<EventKind>(unit)?);
     let masks = build(py, &self.inner, cancel, move |view| view.masks(&epochs, unit))?;
 
     Ok(PyMasks { inner: Arc::new(masks) })
@@ -467,7 +437,7 @@ impl PyView {
     unit: &str,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
-    let (epochs, unit) = (Arc::clone(&epochs.inner), event_kind(unit)?);
+    let (epochs, unit) = (Arc::clone(&epochs.inner), parse::<EventKind>(unit)?);
 
     start(
       py,
@@ -496,8 +466,8 @@ impl PyView {
   ///     >>> len(splits.folds) == len({entry['id']['subject'] for entry in view.recordings})
   ///     True
   #[pyo3(signature = (
-    protocol: "typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']",
-    unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    protocol: "Protocol",
+    unit: "ir.EventKind",
     *,
     seed = 0,
     percent = 20,
@@ -670,23 +640,23 @@ impl PyView {
   ///     >>> len(prepared.folds) == len(prepared.splits.folds)
   ///     True
   #[pyo3(signature = (
-    anchor: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    anchor: "ir.EventKind",
     stream,
     *,
-    unit: "typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']",
+    unit: "ir.EventKind",
     window = None,
-    policy: "typing.Literal['all', 'first', 'largest', 'concat']" = "all",
-    containment: "typing.Literal['exclude', 'keep']" = "exclude",
-    protocol: "typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']" = "loso",
+    policy: "Policy" = "all",
+    containment: "Containment" = "exclude",
+    protocol: "Protocol" = "loso",
     seed = 0,
     percent = 20,
     reference = "native",
     rate = None,
     fold = None,
     folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
-    transform: "typing.Literal['zscore', 'euclidean'] | None" = None,
-    roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
-    per: "typing.Literal['pool', 'subject'] | None" = None,
+    transform: "Transform | None" = None,
+    roles: "Role | typing.Iterable[str] | None" = None,
+    per: "Per | None" = None,
     shrinkage = 0.0,
     cancel = None,
   ) -> "Prepared")]

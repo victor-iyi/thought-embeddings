@@ -15,19 +15,22 @@ use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
 use pyo3::exceptions::PyUserWarning;
+use pyo3::inspect::PyStaticExpr;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
-use the::store::{Cancel, DirTier, Key, Store, Verification};
+use pyo3::pybacked::PyBackedStr;
+use pyo3::types::{PyBytes, PyString};
+use the::store::{Cancel, DirTier, Key, Outcome, Store, Verification};
 
 pub(crate) use artifact::{PyArtifact, artifact_dirs};
 pub(crate) use error::{StoreError, to_py};
 pub(crate) use status::StoreStatus;
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::task::{PyTask, start_thread};
 
 /// One row of `Store.verify_many`: the key, how it passed (`hashed` or `stamped`), or why it did not.
-type VerifiedRow = (String, Option<&'static str>, Option<String>);
+type VerifiedRow = (PyKey, Option<Choice<Verification>>, Option<String>);
 
 /// The body of `verify_many` and `start_verify_many`: each key verified, one row each, in the order asked.
 fn verifying(store: Store, keys: Vec<Key>, force: bool) -> impl FnOnce(&Cancel) -> Vec<VerifiedRow> + Send + 'static {
@@ -36,21 +39,68 @@ fn verifying(store: Store, keys: Vec<Key>, force: bool) -> impl FnOnce(&Cancel) 
       .verify_many(&keys, force, cancel)
       .into_iter()
       .map(|(key, row)| match row {
-        Ok(Verification::Hashed) => (key.to_hex(), Some("hashed"), None),
-        Ok(Verification::Stamped) => (key.to_hex(), Some("stamped"), None),
-        Err(error) => (key.to_hex(), None, Some(error.to_string())),
+        Ok(how) => (PyKey(key), Some(Choice(how)), None),
+        Err(error) => (PyKey(key), None, Some(error.to_string())),
       })
       .collect()
   }
 }
 
-/// Parses a key written as 64 hex characters.
-///
-/// # Errors
-///
-/// A `StoreError` naming `text` if it is not 64 hex characters.
-fn parse_key(text: &str) -> PyResult<Key> {
-  text.parse().map_err(to_py)
+/// The type hint of a key: the alias `Key` the store module declares.
+const KEY_HINT: PyStaticExpr = PyStaticExpr::Attribute {
+  value: &PyStaticExpr::Name {
+    id: crate::choice::module_path!(store),
+  },
+  attr: "Key",
+};
+
+/// The alias `Key` the store module declares: `str` at run time and in the stubs, named so a signature says what it
+/// takes.
+pub(crate) struct KeyAlias;
+
+impl<'py> IntoPyObject<'py> for KeyAlias {
+  type Target = PyAny;
+  type Output = Bound<'py, PyAny>;
+  type Error = PyErr;
+
+  const OUTPUT_TYPE: PyStaticExpr = PyStaticExpr::Subscript {
+    value: &crate::choice::TYPE_ALIAS,
+    slice: &PyStaticExpr::Name { id: "str" },
+  };
+
+  fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+    let alias = py.import("typing")?.getattr("TypeAliasType")?;
+
+    alias.call1(("Key", py.get_type::<PyString>()))
+  }
+}
+
+/// An artifact's key at the Python boundary: read from 64 lowercase hex characters, written as them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PyKey(pub Key);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyKey {
+  type Error = PyErr;
+
+  const INPUT_TYPE: PyStaticExpr = KEY_HINT;
+
+  fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+    let text: PyBackedStr = obj.extract()?;
+
+    text.parse().map(Self).map_err(to_py)
+  }
+}
+
+impl<'py> IntoPyObject<'py> for PyKey {
+  type Target = PyString;
+  type Output = Bound<'py, PyString>;
+  type Error = Infallible;
+
+  const OUTPUT_TYPE: PyStaticExpr = KEY_HINT;
+
+  fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+    Ok(PyString::new(py, &self.0.to_hex()))
+  }
 }
 
 /// The content-addressed store: every expensive result is an artifact, produced once and found by its key.
@@ -208,8 +258,7 @@ impl PyStore {
   /// Example:
   ///     >>> store.put_bytes('demo.note', 'note.txt', b'hello', '{"n": 1}')[1]
   ///     'created'
-  #[pyo3(signature = (kind, name, data, params_json = "{}")
-    -> "tuple[str, typing.Literal['created', 'hit', 'fetched', 'raced']]")]
+  #[pyo3(signature = (kind, name, data, params_json = "{}"))]
   fn put_bytes(
     &self,
     py: Python<'_>,
@@ -217,7 +266,7 @@ impl PyStore {
     name: &str,
     data: &Bound<'_, PyBytes>,
     params_json: &str,
-  ) -> PyResult<(String, String)> {
+  ) -> PyResult<(PyKey, Choice<Outcome>)> {
     put::put_bytes(py, &self.inner, kind, name, data, params_json)
   }
 
@@ -248,13 +297,13 @@ impl PyStore {
     items: "typing.Iterable[tuple[str, str, typing.Any] | tuple[str, str, typing.Any, str]]",
     *,
     cancel = None,
-  ) -> "list[tuple[str, typing.Literal['created', 'hit', 'fetched', 'raced']]]")]
+  ))]
   fn put_many(
     &self,
     py: Python<'_>,
     items: &Bound<'_, PyAny>,
     cancel: Option<&Bound<'_, PyCancel>>,
-  ) -> PyResult<Vec<(String, String)>> {
+  ) -> PyResult<Vec<(PyKey, Choice<Outcome>)>> {
     put::put_many(py, &self.inner, items, cancel)
   }
 
@@ -300,8 +349,8 @@ impl PyStore {
   ///     >>> artifact = store.artifact(key)
   ///     >>> artifact.kind, artifact.files
   ///     ('demo.note', ['note.txt'])
-  fn artifact(&self, py: Python<'_>, key: &str) -> PyResult<Option<PyArtifact>> {
-    let key = parse_key(key)?;
+  fn artifact(&self, py: Python<'_>, key: PyKey) -> PyResult<Option<PyArtifact>> {
+    let PyKey(key) = key;
     let artifact = py.detach(|| self.inner.get(&key)).map_err(to_py)?;
 
     Ok(artifact.map(PyArtifact::from))
@@ -325,8 +374,8 @@ impl PyStore {
   /// Example:
   ///     >>> store.path(key, 'note.txt').read_bytes()
   ///     b'hello'
-  fn path(&self, py: Python<'_>, key: &str, name: &str) -> PyResult<Option<PathBuf>> {
-    let key = parse_key(key)?;
+  fn path(&self, py: Python<'_>, key: PyKey, name: &str) -> PyResult<Option<PathBuf>> {
+    let PyKey(key) = key;
     let artifact = py.detach(|| self.inner.get(&key)).map_err(to_py)?;
 
     artifact.map(|a| a.path(name)).transpose().map_err(to_py)
@@ -348,13 +397,11 @@ impl PyStore {
   /// Example:
   ///     >>> store.verify(key), store.verify(key, force=True)
   ///     ('stamped', 'hashed')
-  #[pyo3(signature = (key, force = false) -> "typing.Literal['hashed', 'stamped']")]
-  fn verify(&self, py: Python<'_>, key: &str, force: bool) -> PyResult<String> {
-    let key = parse_key(key)?;
-    let how = py.detach(|| self.inner.verify(&key, force)).map_err(to_py)?;
-    let how = serde_json::to_value(how).map_err(to_py)?;
+  #[pyo3(signature = (key, force = false))]
+  fn verify(&self, py: Python<'_>, key: PyKey, force: bool) -> PyResult<Choice<Verification>> {
+    let PyKey(key) = key;
 
-    Ok(how.as_str().unwrap_or_default().to_owned())
+    py.detach(|| self.inner.verify(&key, force)).map(Choice).map_err(to_py)
   }
 
   /// Verifies many artifacts, several at a time, and carries on past a failure.
@@ -379,19 +426,15 @@ impl PyStore {
   /// Example:
   ///     >>> store.verify_many([key], force=True)
   ///     [('5c1f...', 'hashed', None)]
-  #[pyo3(signature = (keys: "typing.Sequence[str]", force = false, *, cancel = None)
-    -> "list[tuple[str, typing.Literal['hashed', 'stamped'] | None, str | None]]")]
+  #[pyo3(signature = (keys: "typing.Sequence[Key]", force = false, *, cancel = None))]
   fn verify_many(
     &self,
     py: Python<'_>,
-    keys: Vec<String>,
+    keys: Vec<PyKey>,
     force: bool,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<Vec<VerifiedRow>> {
-    let keys = keys
-      .into_iter()
-      .map(|key| parse_key(&key))
-      .collect::<PyResult<Vec<Key>>>()?;
+    let keys: Vec<Key> = keys.into_iter().map(|PyKey(key)| key).collect();
     let cancel = job_cancel(cancel.map(Bound::get));
     let (body, stop) = (verifying(self.inner.clone(), keys, force), cancel.clone());
 
@@ -420,18 +463,15 @@ impl PyStore {
   /// Raises:
   ///     StoreError: One of `keys` is not a key.
   ///     RuntimeError: No event loop is running in this thread.
-  #[pyo3(signature = (keys: "typing.Sequence[str]", force = false, *, cancel = None))]
+  #[pyo3(signature = (keys: "typing.Sequence[Key]", force = false, *, cancel = None))]
   fn start_verify_many(
     &self,
     py: Python<'_>,
-    keys: Vec<String>,
+    keys: Vec<PyKey>,
     force: bool,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
-    let keys = keys
-      .into_iter()
-      .map(|key| parse_key(&key))
-      .collect::<PyResult<Vec<Key>>>()?;
+    let keys: Vec<Key> = keys.into_iter().map(|PyKey(key)| key).collect();
     let body = verifying(self.inner.clone(), keys, force);
 
     start_thread(py, "verify", job_cancel(cancel.map(Bound::get)), move |cancel| {
@@ -452,8 +492,8 @@ impl PyStore {
   ///
   /// Example:
   ///     >>> store.pin('kept', key)
-  fn pin(&self, py: Python<'_>, name: &str, key: &str) -> PyResult<()> {
-    let key = parse_key(key)?;
+  fn pin(&self, py: Python<'_>, name: &str, key: PyKey) -> PyResult<()> {
+    let PyKey(key) = key;
 
     py.detach(|| {
       if !self.inner.contains(&key) {
@@ -475,10 +515,10 @@ impl PyStore {
   /// Example:
   ///     >>> store.pins()
   ///     [('kept', '5c1f...')]
-  fn pins(&self, py: Python<'_>) -> PyResult<Vec<(String, String)>> {
+  fn pins(&self, py: Python<'_>) -> PyResult<Vec<(String, PyKey)>> {
     let pins = py.detach(|| self.inner.pins()).map_err(to_py)?;
 
-    Ok(pins.into_iter().map(|(name, key)| (name, key.to_hex())).collect())
+    Ok(pins.into_iter().map(|(name, key)| (name, PyKey(key))).collect())
   }
 
   /// Hashes a file outside the store, once: the result is cached until the file's size or change time moves.
@@ -536,8 +576,8 @@ impl PyStore {
   /// Example:
   ///     >>> store.group_hash(key, 'samples/')
   ///     '2e7ccf5b...'
-  fn group_hash(&self, py: Python<'_>, key: &str, prefix: &str) -> PyResult<String> {
-    let key = parse_key(key)?;
+  fn group_hash(&self, py: Python<'_>, key: PyKey, prefix: &str) -> PyResult<String> {
+    let PyKey(key) = key;
 
     // The group hash is a function of the manifest alone, so the files are neither verified nor fetched.
     let manifest = py.detach(|| self.inner.manifest(&key)).map_err(to_py)?;

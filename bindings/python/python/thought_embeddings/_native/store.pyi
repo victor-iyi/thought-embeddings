@@ -6,11 +6,20 @@
 import typing
 from os import PathLike
 from pathlib import Path
-from typing import Any, final
+from typing import Any, Literal, final
 
 from . import Cancel, Task
 
-__all__ = ['Artifact', 'Store', 'StoreError', 'StoreStatus']
+__all__ = ['Key', 'Outcome', 'Verification', 'Artifact', 'Store', 'StoreError', 'StoreStatus']
+
+type Key = str
+"""An artifact's key: 64 lowercase hex characters."""
+
+type Outcome = Literal['hit', 'fetched', 'created', 'raced']
+"""How an artifact was obtained: created now, or found (`hit`, `fetched`, `raced`)."""
+
+type Verification = Literal['hashed', 'stamped']
+"""How an artifact passed a check: its files `hashed`, or their recorded stamps vouching for them."""
 
 @final
 class Artifact:
@@ -40,7 +49,7 @@ class Artifact:
     def files(self, /) -> list[str]:
         """The artifact's files, as paths inside it, sorted."""
     @property
-    def key(self, /) -> str:
+    def key(self, /) -> Key:
         """The artifact's key, 64 hex characters."""
     @property
     def kind(self, /) -> str:
@@ -105,11 +114,11 @@ class Store:
             >>> Store('/tmp/store')
             Store('/tmp/store')
         """
-    def artifact(self, /, key: str) -> Artifact | None:
+    def artifact(self, /, key: Key) -> Artifact | None:
         """Finds an artifact and verifies it, once: every file of it is then read through the returned object.
 
         Args:
-            key (str): The artifact's key.
+            key (Key): The artifact's key.
 
         Returns:
             Artifact | None: The artifact, or `None` if the store does not hold it. An artifact that fails verification
@@ -139,7 +148,7 @@ class Store:
             >>> store.fingerprint('resultsZAB_NR.mat')
             '9bc8f71b...'
         """
-    def group_hash(self, /, key: str, prefix: str) -> str:
+    def group_hash(self, /, key: Key, prefix: str) -> str:
         """Hashes one group of an artifact's files: what a downstream recipe takes as input to read only that group.
 
         Re-producing the artifact with that group's bytes unchanged leaves the group hash, and so everything
@@ -147,7 +156,7 @@ class Store:
         held only by the remote tier is not downloaded.
 
         Args:
-            key (str): The artifact's key.
+            key (Key): The artifact's key.
             prefix (str): The files' common path prefix; end it with `/` to name a directory, as in `'samples/'`.
 
         Returns:
@@ -177,13 +186,13 @@ class Store:
             >>> len(store.keys())
             1
         """
-    def path(self, /, key: str, name: str) -> Path | None:
+    def path(self, /, key: Key, name: str) -> Path | None:
         """Finds one file of a verified artifact.
 
         The artifact is verified on every call; to read several of its files, take `artifact(key)` once.
 
         Args:
-            key (str): The artifact's key.
+            key (Key): The artifact's key.
             name (str): The file's path inside the artifact.
 
         Returns:
@@ -197,12 +206,12 @@ class Store:
             >>> store.path(key, 'note.txt').read_bytes()
             b'hello'
         """
-    def pin(self, /, name: str, key: str) -> None:
+    def pin(self, /, name: str, key: Key) -> None:
         """Pins an artifact so garbage collection keeps it and its inputs.
 
         Args:
             name (str): The pin's name (letters, digits, `-`, `_` and `.`); an existing pin of that name moves.
-            key (str): The artifact's key.
+            key (Key): The artifact's key.
 
         Raises:
             StoreError: The name is refused, or the store does not hold the artifact.
@@ -210,11 +219,11 @@ class Store:
         Example:
             >>> store.pin('kept', key)
         """
-    def pins(self, /) -> list[tuple[str, str]]:
+    def pins(self, /) -> list[tuple[str, Key]]:
         """Lists the pins.
 
         Returns:
-            list[tuple[str, str]]: Every pin as a `(name, key)` pair.
+            list[tuple[str, Key]]: Every pin as a `(name, key)` pair.
 
         Raises:
             StoreError: The store cannot be read.
@@ -223,9 +232,7 @@ class Store:
             >>> store.pins()
             [('kept', '5c1f...')]
         """
-    def put_bytes(
-        self, /, kind: str, name: str, data: bytes, params_json: str = '{}'
-    ) -> tuple[str, typing.Literal['created', 'hit', 'fetched', 'raced']]:
+    def put_bytes(self, /, kind: str, name: str, data: bytes, params_json: str = '{}') -> tuple[Key, Outcome]:
         """Stores `data` as the single file `name` of an artifact of `kind`, unless the store already holds it.
 
         The key covers `kind`, the normalised `name` (`a/./b.txt` is `a/b.txt`), the BLAKE3 of `data` and
@@ -240,9 +247,8 @@ class Store:
             params_json (str): Parameters (a JSON document) that are part of the key.
 
         Returns:
-            tuple[str, Literal['created', 'hit', 'fetched', 'raced']]: The key, and how it was obtained: `'created'`,
-            `'hit'` (already held), `'fetched'` (from the remote tier) or `'raced'` (another process produced it at the
-            same time).
+            tuple[Key, Outcome]: The key, and how it was obtained: `'created'`, `'hit'` (already held), `'fetched'`
+            (from the remote tier) or `'raced'` (another process produced it at the same time).
 
         Raises:
             StoreError: `name` is refused, `params_json` is not JSON, or writing fails.
@@ -257,7 +263,7 @@ class Store:
         items: typing.Iterable[tuple[str, str, typing.Any] | tuple[str, str, typing.Any, str]],
         *,
         cancel: Cancel | None = None,
-    ) -> list[tuple[str, typing.Literal['created', 'hit', 'fetched', 'raced']]]:
+    ) -> list[tuple[Key, Outcome]]:
         """Stores several files in one call, each as `put_bytes` would, hashed together on all cores.
 
         `bytes` items are read in place; any other C-contiguous buffer (`bytearray`, `memoryview`, a NumPy array) is
@@ -272,8 +278,7 @@ class Store:
             cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
-            list[tuple[str, Literal['created', 'hit', 'fetched', 'raced']]]: One `(key, outcome)` per item, in order, as
-            `put_bytes` returns them.
+            list[tuple[Key, Outcome]]: One `(key, outcome)` per item, in order, as `put_bytes` returns them.
 
         Raises:
             StoreError: A name is refused, parameters are not JSON, writing fails, or the call was stopped.
@@ -306,14 +311,14 @@ class Store:
             RuntimeError: No event loop is running in this thread.
         """
     def start_verify_many(
-        self, /, keys: typing.Sequence[str], force: bool = False, *, cancel: Cancel | None = None
+        self, /, keys: typing.Sequence[Key], force: bool = False, *, cancel: Cancel | None = None
     ) -> Task:
         """Starts `verify_many` and returns its `Task` at once: the artifacts are verified on a Task thread.
 
         It takes `verify_many`'s arguments and its result is `verify_many`'s, from the running loop.
 
         Args:
-            keys (Sequence[str]): The artifacts' keys.
+            keys (Sequence[Key]): The artifacts' keys.
             force (bool): Hash every file even when its size and change time are unchanged.
             cancel (Cancel | None): Stops the check when fired.
 
@@ -350,16 +355,16 @@ class Store:
             >>> store.sweep_staging()
             0
         """
-    def verify(self, /, key: str, force: bool = False) -> typing.Literal['hashed', 'stamped']:
+    def verify(self, /, key: Key, force: bool = False) -> Verification:
         """Verifies an artifact's files against its manifest.
 
         Args:
-            key (str): The artifact's key.
+            key (Key): The artifact's key.
             force (bool): Hash every file even when its size and change time are unchanged since the last check.
 
         Returns:
-            Literal['hashed', 'stamped']: `'hashed'` if the files were read and hashed, `'stamped'` if their recorded
-            stamps vouched for them.
+            Verification: `'hashed'` if the files were read and hashed, `'stamped'` if their recorded stamps vouched for
+            them.
 
         Raises:
             StoreError: `key` is not a key, the store does not hold it, or a file does not match (the artifact is then
@@ -370,23 +375,23 @@ class Store:
             ('stamped', 'hashed')
         """
     def verify_many(
-        self, /, keys: typing.Sequence[str], force: bool = False, *, cancel: Cancel | None = None
-    ) -> list[tuple[str, typing.Literal['hashed', 'stamped'] | None, str | None]]:
+        self, /, keys: typing.Sequence[Key], force: bool = False, *, cancel: Cancel | None = None
+    ) -> list[tuple[Key, Verification | None, str | None]]:
         """Verifies many artifacts, several at a time, and carries on past a failure.
 
         One corrupt artifact never hides the state of the rest: each key gets its own answer, in the order asked.
         Name each key once. The check runs on a worker thread, so Ctrl-C stops it before the next artifact.
 
         Args:
-            keys (Sequence[str]): The artifacts' keys.
+            keys (Sequence[Key]): The artifacts' keys.
             force (bool): Hash every file even when its size and change time are unchanged since the last check.
             cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
-            list[tuple[str, Literal['hashed', 'stamped'] | None, str | None]]: One `(key, how, error)` per key, in the
-            order of `keys`. For an artifact that passed, `how` is `'hashed'` or `'stamped'` and `error` is `None`. For
-            one that did not, `how` is `None` and `error` says why: the store does not hold it, or a file does not match
-            (the artifact is then quarantined).
+            list[tuple[Key, Verification | None, str | None]]: One `(key, how, error)` per key, in the order of `keys`.
+            For an artifact that passed, `how` is `'hashed'` or `'stamped'` and `error` is `None`. For one that did not,
+            `how` is `None` and `error` says why: the store does not hold it, or a file does not match (the artifact is
+            then quarantined).
 
         Raises:
             StoreError: One of `keys` is not a key; nothing is verified then.

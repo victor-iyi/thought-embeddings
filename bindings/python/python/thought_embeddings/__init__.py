@@ -31,11 +31,11 @@ line never diverge:
   thread while it waits.
 
 `init_logging` forwards the Rust crates' events to the Python logger `thought_embeddings`; `Cancel` stops the long
-calls it is passed to as `cancel=`, and a `Task` is what a native `start_<name>` form returns; `crates` lists where
-every crate stands; `demo_workspace` writes a small workspace of synthetic data in which models, text targets, plans
-and runs work with no download; `obtain` fetches (and builds) datasets and fetches models in one call, on one network
-budget. Importing the package fills `os.environ` from the workspace's `.env` for every
-`THE_*` variable the environment lacks or holds empty, and nothing else; a malformed file raises `OSError`.
+calls it is passed to as `cancel=`, and a `Task` is what a native `start_<name>` form returns; `demo_workspace` writes
+a small workspace of synthetic data in which models, text targets, plans and runs work with no download; `obtain`
+fetches (and builds) datasets and fetches models in one call, on one network budget. Importing the package fills
+`os.environ` from the workspace's `.env` for every `THE_*` variable the environment lacks or holds empty, and nothing
+else; a malformed file raises `OSError`.
 
 Example:
     >>> import tempfile
@@ -55,11 +55,10 @@ from typing import cast
 from ._native import (
     AWAITABLES,
     Cancel,
-    CrateStatus,
+    LogLevel,
     Task,
     __version__,
     _dotenv_values,
-    crates,
     init_logging,
     start_demo_workspace,
     start_obtain,
@@ -75,10 +74,10 @@ for _name, _value in _dotenv_values():
 
 from . import compute, dash, data, ingest, ir, models, nn, runs, store, text, train, verdict, view, weights  # noqa: E402
 from .ingest import FetchSummary  # noqa: E402
-from .ingest.source import _fetch_summary  # noqa: E402
+from .ingest.source import FetchRecord, _fetch_summary  # noqa: E402
 from .ir import Dataset  # noqa: E402
 from .models import ModelState  # noqa: E402
-from .store import Artifact, Store, StoreError, StoreStatus  # noqa: E402
+from .store import Artifact, Key, Outcome, Store, StoreError, StoreStatus, Verification  # noqa: E402
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +185,7 @@ def _obtained(record: Mapping[str, object]) -> Obtained:
         datasets.append(
             ObtainedDataset(
                 id=str(dataset['id']),
-                fetched=_fetch_summary(cast('Mapping[str, object]', dataset['fetched'])),
+                fetched=_fetch_summary(cast('FetchRecord', dataset['fetched'])),
                 dataset=None if built is None else Dataset._from(cast('Mapping[str, object]', built['dataset_index'])),
             )
         )
@@ -246,18 +245,20 @@ __all__ = [
     'AWAITABLES',
     'Artifact',
     'Cancel',
-    'CrateStatus',
     'DemoWorkspace',
+    'Key',
+    'LogLevel',
     'Obtained',
     'ObtainedDataset',
+    'Outcome',
     'Store',
     'StoreError',
     'StoreStatus',
     'Task',
+    'Verification',
     '__version__',
     'aio',
     'compute',
-    'crates',
     'dash',
     'data',
     'demo_workspace',

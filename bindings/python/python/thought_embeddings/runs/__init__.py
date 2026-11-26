@@ -24,51 +24,21 @@ Example:
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final, Literal, cast
+from typing import Final, cast
 
 from .._native import runs as _native
 from ..store import Store
 
-type RunState = Literal[
-    'pending',
-    'claimed',
-    'preparing',
-    'running',
-    'paused',
-    'stopped',
-    'finishing',
-    'finished',
-    'failed',
-    'stale',
-    'foreign',
-]
-"""The state of a run."""
-
-type EventKind = Literal[
-    'open',
-    'phase',
-    'scalars',
-    'counter',
-    'score',
-    'selection',
-    'state',
-    'sealed',
-    'control',
-    'resume',
-    'frozen',
-    'warn',
-    'note',
-    'episode',
-    'end',
-]
-"""The kind of an event of a run's log."""
+EventKind = _native.EventKind
+ExportFormat = _native.ExportFormat
+RunState = _native.RunState
 
 type _Record = Mapping[str, object]
 
-STATES: Final = cast('tuple[RunState, ...]', tuple(_native.STATES))
+STATES: Final = tuple(_native.STATES)
 """The states a run can be in."""
 
-EVENT_KINDS: Final = cast('tuple[EventKind, ...]', tuple(_native.EVENT_KINDS))
+EVENT_KINDS: Final = tuple(_native.EVENT_KINDS)
 """The kinds of event a run writes."""
 
 RunsError = _native.RunsError
@@ -301,6 +271,7 @@ __all__ = [
     'Event',
     'EventKind',
     'Events',
+    'ExportFormat',
     'LineageReport',
     'Run',
     'RunLog',

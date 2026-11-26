@@ -11,6 +11,7 @@ use the::view::{NO_ROLE, Role};
 use super::to_py_verdict;
 use crate::arrays::ints;
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::convert::repr;
 use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, PyFrame, PyView, array};
@@ -387,9 +388,8 @@ impl PyReadings {
   ///
   /// Raises:
   ///     ValueError: Unknown role, or the readings did not come from a frame.
-  #[pyo3(signature = (role: "typing.Literal['train', 'validation', 'test', 'calibration']"))]
-  fn with_role<'py>(&self, py: Python<'py>, role: &str) -> PyResult<NdArray<'py, u32>> {
-    let code = crate::view::role(role)? as u8;
+  fn with_role<'py>(&self, py: Python<'py>, role: Choice<Role>) -> PyResult<NdArray<'py, u32>> {
+    let code = role.0 as u8;
 
     let frame = self
       .frame

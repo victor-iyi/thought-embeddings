@@ -14,7 +14,7 @@ use std::sync::Arc;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use the::store::{Store, StoreError as CoreStoreError};
-use the::text::{TEXT_LEVELS, TextError as Error, level_name};
+use the::text::TextError as Error;
 use the::verdict::artifacts::text::TextLevel;
 use the::view::View;
 
@@ -25,19 +25,6 @@ pub(crate) use oneshot::{encode, start_encode, start_tokenize, tokenize};
 pub(crate) use stored::PyTextTargets;
 pub(crate) use table::{PyPieceTable, piece_table, start_piece_table};
 
-/// The names of the text levels the library lists, in its order.
-pub(crate) const LEVEL_NAMES: [&str; TEXT_LEVELS.len()] = {
-  let mut names = [""; TEXT_LEVELS.len()];
-  let mut at = 0;
-
-  while at < TEXT_LEVELS.len() {
-    names[at] = level_name(TEXT_LEVELS[at]);
-    at += 1;
-  }
-
-  names
-};
-
 use crate::cancel::{PyCancel, job_cancel};
 use crate::compute::to_py_compute;
 use crate::error::native_error;
@@ -45,7 +32,7 @@ use crate::models::to_py_model;
 use crate::store::{PyStore, to_py};
 use crate::task::PyTask;
 use crate::verdict::to_py_verdict;
-use crate::view::{PyView, parse, to_py_view};
+use crate::view::{PyView, to_py_view};
 
 native_error! {
   /// An error raised by the text layer.
@@ -99,7 +86,7 @@ pub(crate) fn to_py_text(error: Error) -> PyErr {
 ///
 /// `ValueError` naming the choices.
 pub(crate) fn level_of(name: &str) -> PyResult<TextLevel> {
-  parse("text level", name, &LEVEL_NAMES)
+  crate::choice::parse(name)
 }
 
 /// A dataset as a text call takes it: its id, or a `View` already open.
@@ -205,7 +192,7 @@ pub(crate) fn open_view(store: &the::store::Store, dataset: &str, tasks: Option<
   dataset,
   *,
   model,
-  level: "typing.Literal['sentence', 'label']" = "sentence",
+  level: "TextLevel" = "sentence",
   tasks: "typing.Sequence[str] | None" = None,
   cancel = None,
 ) -> "TextTargets")]
@@ -251,7 +238,7 @@ pub(crate) fn targets(
   dataset,
   *,
   model,
-  level: "typing.Literal['sentence', 'label']" = "sentence",
+  level: "TextLevel" = "sentence",
   tasks: "typing.Sequence[str] | None" = None,
   cancel = None,
 ))]
@@ -304,7 +291,7 @@ pub(crate) fn start_targets(
   dataset,
   *,
   tokenizer,
-  level: "typing.Literal['sentence', 'label']" = "sentence",
+  level: "TextLevel" = "sentence",
   cancel = None,
 ) -> "dict[str, object]")]
 pub(crate) fn pieces(

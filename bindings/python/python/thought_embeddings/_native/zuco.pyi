@@ -7,7 +7,7 @@ ZuCo 1.0 and ZuCo 2.0 share one layout; a file's sample columns hold its own pre
 float64 for ZuCo 2.0.
 """
 
-from typing import Final
+from typing import Final, Literal
 
 __all__ = [
     'DATASETS',
@@ -18,12 +18,15 @@ __all__ = [
     'ET_CHANNELS',
     'ET_KINDS',
     'ET_PATH',
+    'EtKind',
     'LAYOUT_VERSION',
     'SEGMENTS_PATH',
     'SEGMENT_COLUMNS',
     'SEGMENT_KINDS',
     'SENTENCES_PATH',
     'SENTENCE_COLUMNS',
+    'SegmentKind',
+    'Task',
 ]
 
 DATASETS: Final[list[str]]
@@ -44,11 +47,14 @@ EEG_PREFIX_PATH: Final[str]
 ET_CHANNELS: Final[int]
 """Eye-tracking channels: the second dimension of the eye-tracking array."""
 
-ET_KINDS: Final[list[str]]
+ET_KINDS: Final[list[EtKind]]
 """Eye-tracking segment kinds by code: `absent`, `samples`, `other`."""
 
 ET_PATH: Final[str]
 """Eye tracking, `(rows, ET_CHANNELS)` in the file's precision: time (ms), gaze x, gaze y, pupil."""
+
+type EtKind = Literal['absent', 'samples', 'other']
+"""How a fixation's eye tracking is stored; see `L2File.segment_et`."""
 
 LAYOUT_VERSION: Final[int]
 """The L2 layout version these constants describe."""
@@ -59,7 +65,7 @@ SEGMENTS_PATH: Final[str]
 SEGMENT_COLUMNS: Final[list[str]]
 """Column names of the segment table."""
 
-SEGMENT_KINDS: Final[list[str]]
+SEGMENT_KINDS: Final[list[SegmentKind]]
 """EEG segment kinds by code: `absent`, `slice`, `prefix_slice`, `own`, `other`."""
 
 SENTENCES_PATH: Final[str]
@@ -67,3 +73,11 @@ SENTENCES_PATH: Final[str]
 
 SENTENCE_COLUMNS: Final[list[str]]
 """Column names of the sentence table."""
+
+type SegmentKind = Literal['absent', 'slice', 'prefix_slice', 'own', 'other']
+"""How a fixation's EEG is stored; see `L2File.segment_eeg`."""
+
+type Task = Literal['SR', 'NR', 'TSR']
+"""A reading task: `'SR'` sentiment (ZuCo 1.0 only), `'NR'` natural reading, `'TSR'` task-specific (relation)
+reading.
+"""

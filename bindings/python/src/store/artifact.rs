@@ -84,8 +84,8 @@ impl From<Artifact> for PyArtifact {
 impl PyArtifact {
   /// The artifact's key, 64 hex characters.
   #[getter]
-  fn key(&self) -> String {
-    self.inner.key().to_hex()
+  fn key(&self) -> super::PyKey {
+    super::PyKey(self.inner.key())
   }
 
   /// What the artifact is, such as `'demo.note'`.

@@ -14,11 +14,11 @@ Example:
 
 from os import PathLike
 from pathlib import Path
-from typing import Literal
 
 from .._native import Cancel
 from .._native import weights as _native
 from ..store import Store
+from ..weights import Format, Naming
 from ._task import started
 
 
@@ -27,8 +27,8 @@ async def export(  # noqa: PLR0913
     run: str,
     path: str | PathLike[str],
     *,
-    format: Literal['bpk', 'safetensors', 'torch', 'onnx'] = 'safetensors',
-    naming: Literal['burn', 'torch'] = 'burn',
+    format: Format = 'safetensors',
+    naming: Naming = 'burn',
     state: bool = False,
     cancel: Cancel | None = None,
 ) -> Path:
@@ -40,8 +40,8 @@ async def export(  # noqa: PLR0913
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
         path (str | PathLike[str]): The file to write.
-        format (Literal['bpk', 'safetensors', 'torch', 'onnx']): The container to write.
-        naming (Literal['burn', 'torch']): The tensor names to write: Burn's, or PyTorch's.
+        format (Format): The container to write.
+        naming (Naming): The tensor names to write: Burn's, or PyTorch's.
         state (bool): Whether the optimiser's state rides along.
         cancel (Cancel | None): Stops the export when fired; Ctrl-C fires only the call's own child of it.
 

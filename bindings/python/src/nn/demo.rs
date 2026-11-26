@@ -61,7 +61,7 @@ pub(crate) fn train_demo(
     &cancel,
     std::convert::identity,
     move || -> PyResult<String> {
-      let compute = Compute::resolve(Some(&device), &settings).map_err(to_py_compute)?;
+      let compute = Compute::resolve(Some(device.parse().map_err(to_py_compute)?), &settings).map_err(to_py_compute)?;
       let catalog = Catalog::find().map_err(|error| to_py_train_as(error, refuse))?;
       let provider = Provider::new(Registry::find().map_err(to_py_model)?).with_compute(compute.clone());
 

@@ -80,7 +80,7 @@ impl EventFilter {
       && self
         .kinds
         .as_ref()
-        .is_none_or(|kinds| kinds.iter().any(|kind| kind == line.line.event.kind()))
+        .is_none_or(|kinds| kinds.iter().any(|kind| kind == line.line.event.kind().name()))
   }
 }
 
@@ -118,7 +118,7 @@ fn read(line: &ReadLine) -> Result<Read, String> {
     seq: line.line.seq,
     t: line.line.t,
     u: line.line.u,
-    kind: line.line.event.kind(),
+    kind: line.line.event.kind().name(),
     data,
     attempt: line.attempt,
     lost: line.lost,

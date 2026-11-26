@@ -5,7 +5,7 @@
 
 import typing
 from os import PathLike
-from typing import Final, final
+from typing import Final, Literal, final
 
 from . import compute as compute
 from . import dash as dash
@@ -25,12 +25,12 @@ from .store import Store
 
 __all__ = [
     'AWAITABLES',
+    'CHOICES',
+    'LogLevel',
     '__version__',
     'Cancel',
-    'CrateStatus',
     'Task',
     '_dotenv_values',
-    'crates',
     'demo_workspace',
     'init_logging',
     'obtain',
@@ -56,6 +56,14 @@ AWAITABLES: Final[list[tuple[str, str, str, str, str]]]
 """Every long call with an awaitable form: `(module, name, sync, native, form)`, `form` being `core`, `thread` or
 `either`; what `the.aio` is rendered from.
 """
+
+CHOICES: Final[list[tuple[str, str, list[str]]]]
+"""Every closed set with a type alias: `(module, alias, names)`, `module` dotted from the native module
+(`_native.view`).
+"""
+
+type LogLevel = Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR']
+"""A level `init_logging` takes."""
 
 __version__: Final[str]
 """The package version."""
@@ -118,38 +126,6 @@ class Cancel:
         """
 
 @final
-class CrateStatus:
-    """Where one crate stands against the implementation plan.
-
-    Example:
-        >>> status = {crate.name: crate for crate in thought_embeddings.crates()}
-        >>> status['the-store'].built
-        True
-    """
-    def __repr__(self, /) -> str:
-        """The status as Python would spell its constructor call: name, phase and whether it is built.
-
-        Returns:
-            str: The text, with Python's quoting and `True`/`False`.
-
-        Example:
-            >>> thought_embeddings.crates()[0]
-            CrateStatus(name='the-store', phase=0, built=True)
-        """
-    @property
-    def built(self, /) -> bool:
-        """Whether that phase's gate has passed."""
-    @property
-    def name(self, /) -> str:
-        """The crate's name, for example `the-store`."""
-    @property
-    def phase(self, /) -> int:
-        """The implementation phase that builds it."""
-    @property
-    def summary(self, /) -> str:
-        """One line on what the crate does."""
-
-@final
 class Task:
     """A long call started from asyncio: its result and its stop, as futures of the loop it was started on.
 
@@ -203,17 +179,6 @@ def _dotenv_values() -> list[tuple[str, str]]:
         True
     """
 
-def crates() -> list[CrateStatus]:
-    """Lists where every crate stands against the implementation plan.
-
-    Returns:
-        list[CrateStatus]: One `CrateStatus` per library crate, in phase order.
-
-    Example:
-        >>> [crate.name for crate in thought_embeddings.crates()][:2]
-        ['the-store', 'the-ir']
-    """
-
 def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> dict[str, str]:
     """Writes a small workspace of synthetic data in which a plan, a run and text targets work, with no download.
 
@@ -242,12 +207,7 @@ def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -
         'tiny-bert'
     """
 
-def init_logging(
-    level: typing.Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR'] = 'INFO',
-    *,
-    color: bool | None = None,
-    forward: bool = True,
-) -> bool:
+def init_logging(level: LogLevel = 'INFO', *, color: bool | None = None, forward: bool = True) -> bool:
     """Installs the package's logging once per process, sending the Rust crates' events to Python's `logging`.
 
     Events from the Rust crates at `level` and above (INFO: one per file or stage, never per sample) are handed to
@@ -259,10 +219,10 @@ def init_logging(
     `sys.unraisablehook` and never interrupts the Rust work.
 
     Args:
-        level (Literal['TRACE', 'DEBUG', 'INFO', 'WARNING', 'ERROR']): The most detail the Rust crates emit when
-            `$THE_LOG` is unset: `'INFO'` (the default), `'DEBUG'`, `'TRACE'`, or `'WARNING'` for warnings and errors
-            only. `'ERROR'` is the same as `'WARNING'`, since the Rust side has no errors-only level; set the Python
-            logger's level to drop warnings too. Case does not matter, and `'WARN'` is accepted for `'WARNING'`.
+        level (LogLevel): The most detail the Rust crates emit when `$THE_LOG` is unset: `'INFO'` (the default),
+            `'DEBUG'`, `'TRACE'`, or `'WARNING'` for warnings and errors only. `'ERROR'` is the same as `'WARNING'`,
+            since the Rust side has no errors-only level; set the Python logger's level to drop warnings too. Case does
+            not matter, and `'WARN'` is accepted for `'WARNING'`.
         color (bool | None): Colour on stderr: `True`, `False`, or `None` to colour a terminal unless `$NO_COLOR` is
             set. Used only with `forward=False`.
         forward (bool): Send events to Python's `logging` (the default) rather than printing them to stderr.

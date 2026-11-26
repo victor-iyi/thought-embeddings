@@ -32,26 +32,25 @@ Example:
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from .._native import Cancel
 from .._native import text as _native
 from ..store import Store
 from ..view import View
 
+TextLevel = _native.TextLevel
+
 if TYPE_CHECKING:
     import numpy
     from numpy.typing import NDArray
-
-type TextLevel = Literal['sentence', 'label']
-"""Which text of a unit is embedded: the sentence a reader read, or a trial's class label."""
 
 type Vectors = NDArray[numpy.float32]
 """One unit-length `float32` vector per text, `(texts, dim)`, read-only: what `encode` returns."""
 
 type _Record = Mapping[str, object]
 
-LEVELS: Final = cast('tuple[TextLevel, ...]', tuple(_native.LEVELS))
+LEVELS: Final = tuple(_native.LEVELS)
 """The text levels `targets` and `pieces` take."""
 
 TextTargets = _native.TextTargets

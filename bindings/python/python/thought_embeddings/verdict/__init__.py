@@ -38,12 +38,14 @@ Example:
     True
 """
 
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 from .._native import verdict as _native
 
-type Gallery = Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']
-"""What each query is ranked against, as `score` takes it."""
+FitKind = _native.FitKind
+Gallery = _native.Gallery
+ModelFitKind = _native.ModelFitKind
+Positives = _native.Positives
 
 type MetricName = Literal['top-1', 'top-5', 'top-10', 'mrr', 'rank_percentile']
 """A metric of a scorecard, as `Scorecard.__getitem__` takes it."""
@@ -120,10 +122,10 @@ binomial_tail = _native.binomial_tail
 chance_rank_percentile = _native.chance_rank_percentile
 """The expected rank percentile of a random ranking with `k` positives among `n` candidates."""
 
-GALLERIES: Final = cast('tuple[Gallery, ...]', tuple(_native.GALLERIES))
+GALLERIES: Final = tuple(_native.GALLERIES)
 """The galleries `score` takes."""
 
-METRICS: Final = cast('tuple[MetricName, ...]', tuple(_native.METRICS))
+METRICS: Final = tuple(_native.METRICS)
 """The metrics a scorecard holds, in order."""
 
 __all__ = [
@@ -131,6 +133,7 @@ __all__ = [
     'METRICS',
     'Basis',
     'Embeddings',
+    'FitKind',
     'FloorOutcome',
     'FloorSweep',
     'FoldFloors',
@@ -139,7 +142,9 @@ __all__ = [
     'Loso',
     'LosoSummary',
     'Metric',
+    'ModelFitKind',
     'MetricName',
+    'Positives',
     'Queries',
     'Readings',
     'Scorecard',

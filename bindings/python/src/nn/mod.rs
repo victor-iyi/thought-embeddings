@@ -262,7 +262,7 @@ fn registry_width(recipe: &Recipe) -> PyResult<u64> {
   store,
   run,
   *,
-  role: "typing.Literal['train', 'validation', 'test', 'all']" = "test",
+  role: "EmbedRole" = "test",
   device = "auto",
   cancel = None,
 ) -> "Embedded")]
@@ -300,7 +300,7 @@ pub(crate) fn embed(
   store,
   run,
   *,
-  role: "typing.Literal['train', 'validation', 'test', 'all']" = "test",
+  role: "EmbedRole" = "test",
   device = "auto",
   cancel = None,
 ))]

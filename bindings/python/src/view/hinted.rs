@@ -73,4 +73,35 @@ macro_rules! dict_hint {
   };
 }
 
-pub(crate) use {dict_hint, tuple_hint};
+/// Declares the hint of the `TypedDict` `$class`, declared by the package module `$module`, as the type `$name`; and
+/// `list[$class]` as the type `$list`, when one is named.
+///
+/// The class is written once, in Python beside the code that reads the record; the stubs import it from there.
+macro_rules! record_hint {
+  ($name:ident, $module:literal, $class:literal) => {
+    #[doc = concat!("`", $module, ".", $class, "`, in a type hint.")]
+    pub(crate) struct $name;
+
+    impl $crate::view::Hint for $name {
+      const TYPE: ::pyo3::inspect::PyStaticExpr = ::pyo3::inspect::PyStaticExpr::Attribute {
+        value: &::pyo3::inspect::PyStaticExpr::Name { id: $module },
+        attr: $class,
+      };
+    }
+  };
+  ($name:ident, $list:ident, $module:literal, $class:literal) => {
+    $crate::view::record_hint!($name, $module, $class);
+
+    #[doc = concat!("`list[", $module, ".", $class, "]`, in a type hint.")]
+    pub(crate) struct $list;
+
+    impl $crate::view::Hint for $list {
+      const TYPE: ::pyo3::inspect::PyStaticExpr = ::pyo3::inspect::PyStaticExpr::Subscript {
+        value: &::pyo3::inspect::PyStaticExpr::Name { id: "list" },
+        slice: &<$name as $crate::view::Hint>::TYPE,
+      };
+    }
+  };
+}
+
+pub(crate) use {dict_hint, record_hint, tuple_hint};

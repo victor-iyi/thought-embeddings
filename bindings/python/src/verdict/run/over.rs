@@ -3,11 +3,10 @@
 use std::sync::Arc;
 
 use pyo3::exceptions::PyValueError;
-use pyo3::inspect::PyStaticExpr;
 use pyo3::prelude::*;
 use pyo3::type_object::PyTypeInfo;
 use pyo3::types::{PyDict, PyTuple};
-use the::store::{Cancel, Store};
+use the::store::{Cancel, Outcome, Store};
 use the::verdict::{
   Bootstrap, Fit, FloorInputs, FloorSpec, FloorSweep, FloorsOver, FoldFloors, GallerySpec, LosoSummary, ModelFit,
   Scorecard, ScoringContext, VerdictError as Error, floors_over,
@@ -15,14 +14,15 @@ use the::verdict::{
 use the::view::{Frame, Masks, Splits, View};
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::{Choice, PyChoice};
 use crate::store::PyStore;
 use crate::task::{PyTask, start_thread};
 use crate::verdict::spreads::PyLosoSummary;
 use crate::verdict::{PyScorecard, floor_name, floor_spec, gallery_spec, to_py_verdict};
-use crate::view::{Asked, PyFrame, PyMasks, PySplits, PyView, Typed, dict_hint, folds_of, outcome, tuple_hint};
+use crate::view::{Asked, PyFrame, PyMasks, PySplits, PyView, Typed, dict_hint, folds_of, tuple_hint};
 
 tuple_hint!(FoldFloorsHint, <PyFoldFloors as PyTypeInfo>::TYPE_HINT);
-tuple_hint!(StrsHint, PyStaticExpr::Name { id: "str" });
+tuple_hint!(OutcomesHint, <Outcome as PyChoice>::HINT);
 dict_hint!(ScorecardsHint, <PyScorecard as PyTypeInfo>::TYPE_HINT);
 dict_hint!(SummariesHint, <PyLosoSummary as PyTypeInfo>::TYPE_HINT);
 
@@ -44,7 +44,7 @@ pub(crate) struct PyFoldFloors {
   /// Each floor's name and card, in the order asked.
   cards: Vec<(String, Arc<Scorecard>)>,
   /// How each floor's ranking was obtained, in the same order.
-  outcomes: Vec<String>,
+  outcomes: Vec<Outcome>,
   /// Floors found in the store.
   hits: usize,
   /// Floors ranked and stored by this call.
@@ -63,7 +63,7 @@ impl PyFoldFloors {
         .into_iter()
         .map(|(spec, card)| (floor_name(&spec), Arc::new(card)))
         .collect(),
-      outcomes: fold.outcomes.into_iter().map(outcome).collect(),
+      outcomes: fold.outcomes,
       hits: fold.hits,
       made: fold.made,
     }
@@ -111,8 +111,10 @@ impl PyFoldFloors {
   ///
   /// Each is `'hit'`, `'created'`, `'fetched'` or `'raced'`.
   #[getter]
-  fn outcomes<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, StrsHint>> {
-    Ok(Typed::new(PyTuple::new(py, &self.outcomes)?.into_any()))
+  fn outcomes<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, OutcomesHint>> {
+    Ok(Typed::new(
+      PyTuple::new(py, self.outcomes.iter().copied().map(Choice))?.into_any(),
+    ))
   }
 
   /// How many floors were found in the store.
@@ -289,7 +291,7 @@ impl Sweep {
         .unwrap_or_else(|| FloorSpec::defaults_for(self.gallery, &FloorInputs::default()));
 
       let context = ScoringContext {
-        dataset: view.dataset().index().card.id.clone(),
+        dataset: view.dataset().index().card.id.to_string(),
         bootstrap: self.bootstrap,
         fit: Fit::None,
         model: ModelFit::Undeclared,
@@ -359,7 +361,7 @@ impl Sweep {
   splits,
   *,
   store,
-  gallery: "typing.Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']" = "cross-reader",
+  gallery: "Gallery" = "cross-reader",
   tol = None,
   folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
   floors: "typing.Sequence[str] | None" = None,

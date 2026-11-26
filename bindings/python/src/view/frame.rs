@@ -6,7 +6,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::*;
 use the::store::Cancel;
-use the::view::{Bands, Basis, Frame, ViewError};
+use the::view::{Bands, Basis, Frame, Role, ViewError};
 
 use super::array::{NdArray, array};
 use super::band::{PyBandPower, band_spec};
@@ -15,10 +15,11 @@ use super::build::object;
 use super::fitted::PyFitted;
 use super::folds::{FoldFrames, folds_job, tuple_of};
 use super::prepare::{fit_for, fit_of, folds_of};
-use super::tables::{PyMasks, PySplits, role};
+use super::tables::{PyMasks, PySplits};
 use super::to_py_view;
 use crate::arrays::ints;
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::task::{PyTask, start_thread};
 
 /// A basis as Verdict names it: `train_split`, `enrollment` or `unsplit`.
@@ -218,9 +219,8 @@ impl PyFrame {
   ///
   /// Returns:
   ///     The rows.
-  #[pyo3(signature = (role: "typing.Literal['train', 'validation', 'test', 'calibration']"))]
-  fn role<'py>(&self, py: Python<'py>, role: &str) -> PyResult<NdArray<'py, u32>> {
-    let role = self::role(role)?;
+  fn role<'py>(&self, py: Python<'py>, role: Choice<Role>) -> PyResult<NdArray<'py, u32>> {
+    let Choice(role) = role;
 
     array(py, &self.inner, |frame| Ok(frame.role(role)), &[])
   }
@@ -322,9 +322,9 @@ impl PyFrame {
     splits,
     folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
     *,
-    transform: "typing.Literal['zscore', 'euclidean'] | None" = None,
-    roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
-    per: "typing.Literal['pool', 'subject'] | None" = None,
+    transform: "Transform | None" = None,
+    roles: "Role | typing.Iterable[str] | None" = None,
+    per: "Per | None" = None,
     shrinkage = 0.0,
     cancel = None,
   ))]
@@ -403,10 +403,10 @@ impl PyFrame {
   /// Raises:
   ///     ViewError: No role, a shrinkage outside 0 to 1, or no epoch to see.
   #[pyo3(signature = (
-    transform: "typing.Literal['zscore', 'euclidean']",
+    transform: "Transform",
     *,
-    roles: "typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None" = None,
-    per: "typing.Literal['pool', 'subject'] | None" = None,
+    roles: "Role | typing.Iterable[str] | None" = None,
+    per: "Per | None" = None,
     shrinkage = 0.0,
     cancel = None,
   ) -> "Fitted")]
@@ -528,7 +528,7 @@ impl PyFrame {
   ///     ViewError: A band is not inside 0 to half the frame's rate, or the transition is not finite and positive.
   #[pyo3(signature = (
     bands: "list[tuple[str, float, float]] | None" = None,
-    measure: "typing.Literal['amplitude', 'power']" = "amplitude",
+    measure: "Measure" = "amplitude",
     transition = 1.0,
     *,
     cancel = None,

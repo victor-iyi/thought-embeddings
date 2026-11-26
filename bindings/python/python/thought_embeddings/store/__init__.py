@@ -15,6 +15,10 @@ Example:
 
 from .._native import store as _native
 
+Key = _native.Key
+Outcome = _native.Outcome
+Verification = _native.Verification
+
 Store = _native.Store
 """A content-addressed store on disk, optionally backed by a remote tier."""
 
@@ -27,4 +31,4 @@ StoreError = _native.StoreError
 StoreStatus = _native.StoreStatus
 """What `Store.status()` reports: artifacts, bytes, pins, quarantine and staging counts."""
 
-__all__ = ['Artifact', 'Store', 'StoreError', 'StoreStatus']
+__all__ = ['Artifact', 'Key', 'Outcome', 'Store', 'StoreError', 'StoreStatus', 'Verification']

@@ -3,21 +3,44 @@
 
 """Devices: which this build can open, one resolved by name, and a device warmed for an experiment."""
 
-from typing import Final, final
+from typing import Final, Literal, final
+
+from thought_embeddings.compute import DeviceRecord
 
 from . import Cancel, Task
 from .store import Store
 
-__all__ = ['BACKENDS', 'BUILT', 'PRECISIONS', 'ComputeError', 'devices', 'resolve', 'start_warm', 'warm']
+__all__ = [
+    'BACKENDS',
+    'BUILT',
+    'Backend',
+    'FloatKind',
+    'PRECISIONS',
+    'Precision',
+    'ComputeError',
+    'devices',
+    'resolve',
+    'start_warm',
+    'warm',
+]
 
-BACKENDS: Final[list[str]]
+BACKENDS: Final[list[Backend]]
 """Every backend a device name can start with, compiled into this build or not."""
 
-BUILT: Final[list[str]]
+BUILT: Final[list[Backend]]
 """The backends compiled into this build, in the order `auto` tries them."""
 
-PRECISIONS: Final[list[str]]
+type Backend = Literal['flex', 'metal', 'cuda', 'rocm', 'vulkan']
+"""A backend a device name can start with."""
+
+type FloatKind = Literal['f64', 'f32', 'f16', 'bf16']
+"""A float type a device computes in."""
+
+PRECISIONS: Final[list[Precision]]
 """The precisions a recipe can ask for; `f32` is the one this phase runs."""
+
+type Precision = Literal['f32', 'f16', 'bf16']
+"""The precision a recipe can ask for; `f32` is the one this phase runs."""
 
 @final
 class ComputeError(Exception):
@@ -52,14 +75,14 @@ class ComputeError(Exception):
             str: The message the error was raised with.
         """
 
-def devices() -> list[dict[str, object]]:
+def devices() -> list[DeviceRecord]:
     """Lists every device the backends compiled into this build can open now.
 
     A backend that reports no device lists nothing. Opening a device is cheap on the CPU and may take a moment on a
     GPU the first time.
 
     Returns:
-        list[dict[str, object]]: One record per device: `id`, `backend`, `index`, `name`, `memory_bytes` (or None),
+        list[DeviceRecord]: One record per device: `id`, `backend`, `index`, `name`, `memory_bytes` (or None),
         `unified_memory`, `driver` (or None), `floats` and `fingerprint`.
 
     Raises:
@@ -70,7 +93,7 @@ def devices() -> list[dict[str, object]]:
         'flex:0'
     """
 
-def resolve(device: str = 'auto') -> dict[str, object]:
+def resolve(device: str = 'auto') -> DeviceRecord:
     """Resolves a device by name and says what it is.
 
     Args:
@@ -78,7 +101,7 @@ def resolve(device: str = 'auto') -> dict[str, object]:
             `cuda`, `rocm`, `vulkan`), or a backend and an index (`cuda:1`).
 
     Returns:
-        dict[str, object]: The device's record, as `devices` lists it.
+        DeviceRecord: The device's record, as `devices` lists it.
 
     Raises:
         ComputeError: The name does not parse (the message lists the choices), the backend is not compiled into this

@@ -18,6 +18,14 @@ def test_each_closed_set_alias_equals_the_list_the_native_code_holds() -> None:
     assert compute.PRECISIONS == ('f32', 'f16', 'bf16')
 
 
+def test_a_device_record_has_exactly_the_keys_its_typed_dict_declares() -> None:
+    """`DeviceRecord` names every key the native record holds, so `Device` reads it without a cast."""
+    record = _native.compute.resolve('flex')
+
+    assert set(record) == compute.DeviceRecord.__required_keys__
+    assert set(record['floats']) <= set(typing.get_args(compute.FloatKind.__value__))
+
+
 def test_the_backends_a_wheel_holds_are_listed_and_flex_is_always_there() -> None:
     """`BUILT` is a subset of `BACKENDS` that always holds the portable CPU backend, last, where `auto` ends."""
     assert set(compute.BUILT) <= set(compute.BACKENDS)

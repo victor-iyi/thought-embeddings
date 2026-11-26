@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use the::compute::{ComputeError, Settings};
-use the::store::{Store, areas};
+use the::store::{Area, Store};
 
 /// The settings the first caller chose; the runtime accepts no others for the life of the process.
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
@@ -24,7 +24,7 @@ pub(crate) fn process(store: Option<&Store>) -> Result<Settings, ComputeError> {
   }
 
   let tuning: PathBuf = match store {
-    Some(store) => store.local(areas::COMPUTE)?,
+    Some(store) => store.local(Area::Compute)?,
     None => std::env::temp_dir().join(format!("thought-embeddings-compute-{}", std::process::id())),
   };
 

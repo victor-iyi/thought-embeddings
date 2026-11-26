@@ -14,6 +14,7 @@ use the::ir::{
 use the::store::{Cancel, Key, Store};
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::convert::to_python;
 use crate::error::native_error;
 use crate::ingest::to_py_ingest;
@@ -377,15 +378,8 @@ pub(crate) fn unmet(capabilities: Vec<String>, required: Vec<String>) -> Vec<Str
 ///     ...     'sentence', ' The  cat sat. ')
 ///     True
 #[pyfunction]
-#[pyo3(signature = (
-  level: "typing.Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']",
-  text,
-) -> "int")]
-pub(crate) fn content_id(level: &str, text: &str) -> PyResult<u64> {
-  let level = Level::from_name(level)
-    .ok_or_else(|| pyo3::exceptions::PyValueError::new_err(format!("unknown text level {level:?}")))?;
-
-  Ok(ContentId::of(level, text).0)
+pub(crate) fn content_id(level: Choice<Level>, text: &str) -> u64 {
+  ContentId::of(level.0, text).0
 }
 
 /// The identity form of a text: whitespace runs collapsed to one space and trimmed, case and punctuation kept.

@@ -9,10 +9,9 @@ mod loaded;
 
 use std::path::PathBuf;
 
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use serde_json::{Value, json};
-use the::compute::{Compute, Settings};
+use the::compute::{Compute, DeviceSpec, Settings};
 use the::nn::weights::{Format, Naming, describe};
 use the::store::{Cancel, Store};
 use the::train::export::{ExportOptions, check};
@@ -20,6 +19,7 @@ use the::train::export::{ExportOptions, check};
 pub(crate) use loaded::PyWeights;
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::{Choice, parse};
 use crate::compute::{process_settings, to_py_compute};
 use crate::error::native_error;
 use crate::store::PyStore;
@@ -145,7 +145,7 @@ fn exporting(
         ))
       })?;
     // The weights are host data: the CPU rebuilds the model as well as any device, and is always there.
-    let compute = Compute::resolve(Some("flex"), &settings).map_err(to_py_compute)?;
+    let compute = Compute::resolve(Some(DeviceSpec::FLEX), &settings).map_err(to_py_compute)?;
 
     let report = the::train::export(&store, &finished, &path, &options, &compute, cancel)
       .map_err(|error| to_py_train_as(error, refuse))?;
@@ -162,16 +162,7 @@ fn exporting(
 /// `ValueError` for a format or a naming this call does not know, and `WeightsError` for a combination a container
 /// cannot hold.
 fn export_options(format: &str, naming: &str, state: bool) -> PyResult<ExportOptions> {
-  let format = Format::ALL
-    .into_iter()
-    .find(|candidate| candidate.name() == format)
-    .ok_or_else(|| {
-      PyValueError::new_err(format!(
-        "unknown format {format:?}; choose one of bpk, safetensors, torch, onnx"
-      ))
-    })?;
-  let naming = Naming::from_name(naming)
-    .ok_or_else(|| PyValueError::new_err(format!("unknown naming {naming:?}; choose one of burn, torch")))?;
+  let (format, naming) = (parse::<Format>(format)?, parse::<Naming>(naming)?);
   let options = ExportOptions {
     format,
     naming,
@@ -223,8 +214,8 @@ fn export_options(format: &str, naming: &str, state: bool) -> PyResult<ExportOpt
   run,
   path,
   *,
-  format: "typing.Literal['bpk', 'safetensors', 'torch', 'onnx']" = "safetensors",
-  naming: "typing.Literal['burn', 'torch']" = "burn",
+  format: "Format" = "safetensors",
+  naming: "Naming" = "burn",
   state = false,
   cancel = None,
 ))]
@@ -280,8 +271,8 @@ pub(crate) fn export(
   run,
   path,
   *,
-  format: "typing.Literal['bpk', 'safetensors', 'torch', 'onnx']" = "safetensors",
-  naming: "typing.Literal['burn', 'torch']" = "burn",
+  format: "Format" = "safetensors",
+  naming: "Naming" = "burn",
   state = false,
   cancel = None,
 ))]
@@ -333,22 +324,10 @@ pub(crate) fn start_export(
 #[pyo3(signature = (
   path,
   *,
-  format: "typing.Literal['bpk', 'safetensors', 'torch', 'onnx'] | None" = None,
+  format = None,
 ) -> "Weights")]
-pub(crate) fn load(py: Python<'_>, path: PathBuf, format: Option<&str>) -> PyResult<PyWeights> {
-  let wanted = format
-    .map(|name| {
-      Format::ALL
-        .into_iter()
-        .find(|candidate| candidate.name() == name)
-        .map(Format::name)
-        .ok_or_else(|| {
-          PyValueError::new_err(format!(
-            "unknown format {name:?}; choose one of bpk, safetensors, torch, onnx"
-          ))
-        })
-    })
-    .transpose()?;
+pub(crate) fn load(py: Python<'_>, path: PathBuf, format: Option<Choice<Format>>) -> PyResult<PyWeights> {
+  let wanted = format.map(|Choice(format)| format);
 
   loaded::read(py, path, wanted)
 }

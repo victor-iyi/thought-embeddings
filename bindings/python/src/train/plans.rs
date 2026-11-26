@@ -138,8 +138,8 @@ impl PyPlan {
 
   /// The protocol.
   #[getter]
-  fn protocol(&self) -> String {
-    self.inner.protocol.clone()
+  fn protocol(&self) -> &'static str {
+    self.inner.protocol.name()
   }
 
   /// The key of the dataset index the plan names.
@@ -213,7 +213,7 @@ impl PyPlan {
       "Plan(experiment={}, dataset={}, protocol={}, runs={}, key={})",
       convert::repr(py, &self.inner.experiment)?,
       convert::repr(py, &self.inner.dataset)?,
-      convert::repr(py, &self.inner.protocol)?,
+      convert::repr(py, self.inner.protocol.name())?,
       self.inner.runs.len(),
       convert::repr(py, short(&self.inner.key.to_hex()))?
     ))
@@ -363,13 +363,14 @@ fn planning(
 
   Ok(move |watch: &Cancel| -> PyResult<Deliver> {
     // Text targets are computed on Flex under this process's runtime settings, whatever device trains later.
-    let (compute, (catalog, registry)) = the::train::host::resolve_beside(Some("flex"), &settings, || {
-      let catalog = found().map_err(Beside)?;
-      let registry = Registry::find().map_err(|error| Beside(to_py_model(error)))?;
+    let (compute, (catalog, registry)) =
+      the::train::host::resolve_beside(Some(the::compute::DeviceSpec::FLEX), &settings, || {
+        let catalog = found().map_err(Beside)?;
+        let registry = Registry::find().map_err(|error| Beside(to_py_model(error)))?;
 
-      Ok::<_, Beside>((catalog, registry))
-    })
-    .map_err(PyErr::from)?;
+        Ok::<_, Beside>((catalog, registry))
+      })
+      .map_err(PyErr::from)?;
     let provider = Provider::new(registry).with_compute(compute);
 
     let plan = the::train::plan(&store, &catalog, &experiment, &dataset, &options, &provider, watch)

@@ -13,6 +13,7 @@ use the::nn::weights::Format;
 
 use super::decode::{self, Values, shape_of};
 use super::{refuse, to_py_weights};
+use crate::choice::Choice;
 
 /// Where one tensor lies in the file.
 pub(super) struct Entry {
@@ -33,7 +34,7 @@ pub(super) struct Held {
   /// The file.
   path: PathBuf,
   /// Its container's name.
-  format: &'static str,
+  format: Format,
   /// The file's bytes.
   pub(super) bytes: Vec<u8>,
   /// The tensors, in file order.
@@ -105,8 +106,8 @@ impl PyWeights {
 
   /// The container: `bpk`, `safetensors` or `onnx`.
   #[getter]
-  fn format(&self) -> &'static str {
-    self.inner.format
+  fn format(&self) -> Choice<Format> {
+    Choice(self.inner.format)
   }
 
   /// Every tensor's name, in file order.
@@ -229,7 +230,7 @@ impl PyWeights {
   fn __repr__(&self) -> String {
     format!(
       "Weights(format={:?}, tensors={})",
-      self.inner.format,
+      self.inner.format.name(),
       self.inner.tensors.len()
     )
   }
@@ -240,7 +241,7 @@ impl PyWeights {
 /// # Errors
 ///
 /// `WeightsError` for a file that is none of the containers, is malformed, or is a PyTorch archive.
-fn index(bytes: &[u8]) -> PyResult<(&'static str, Vec<Entry>)> {
+fn index(bytes: &[u8]) -> PyResult<(Format, Vec<Entry>)> {
   let kind = inspect_bytes(bytes).map_err(to_py_weights)?.format;
   let base = bytes.as_ptr() as usize;
 
@@ -269,7 +270,7 @@ fn index(bytes: &[u8]) -> PyResult<(&'static str, Vec<Entry>)> {
     }
   };
 
-  Ok((Format::of(kind).name(), tensors))
+  Ok((Format::of(kind), tensors))
 }
 
 /// Reads the file at `path`, checks it is the container `wanted` names, and indexes its tensors.
@@ -277,7 +278,7 @@ fn index(bytes: &[u8]) -> PyResult<(&'static str, Vec<Entry>)> {
 /// # Errors
 ///
 /// `WeightsError` for a file that cannot be read, is not the container asked for, or does not index.
-pub(super) fn read(py: Python<'_>, path: PathBuf, wanted: Option<&'static str>) -> PyResult<PyWeights> {
+pub(super) fn read(py: Python<'_>, path: PathBuf, wanted: Option<Format>) -> PyResult<PyWeights> {
   let held = py.detach(move || -> PyResult<Held> {
     let bytes = fs::read(&path).map_err(|error| refuse(format!("{}: {error}", path.display())))?;
     let (format, tensors) = index(&bytes)?;

@@ -17,8 +17,6 @@ use the::store::{Key, Store};
 use the::train::Plan;
 use the::verdict::Scorecard;
 
-use crate::runs::state_name;
-
 /// The kit's modules a score bar needs, in the order each one's imports come before it.
 pub(crate) const MODULES: [(&str, &[u8]); 4] = [
   ("dom.js", assets::PARTS_DOM_JS),
@@ -200,14 +198,9 @@ fn progress(summary: Option<&RunSummary>) -> String {
     Some(summary) => {
       let total = summary.total.map_or_else(|| "?".to_owned(), |total| total.to_string());
 
-      format!(
-        "{}: {} of {total} {}s",
-        state_name(summary.state),
-        summary.done,
-        summary.unit
-      )
+      format!("{}: {} of {total} {}s", summary.state, summary.done, summary.unit)
     }
-    None => state_name(State::Pending),
+    None => State::Pending.name().to_owned(),
   }
 }
 

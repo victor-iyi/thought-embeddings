@@ -16,11 +16,14 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, TypedDict, cast
+from typing import TypedDict, cast
 
 from .._native import Cancel
 from .._native import ingest as _native
 from ..store import Store
+
+FetchOutcome = _native.FetchOutcome
+ParityState = _native.ParityState
 
 
 class _Asked(TypedDict, total=False):
@@ -50,12 +53,6 @@ def _asked(*, refresh: bool = False, cancel: Cancel | None = None) -> _Asked:
 
     return asked
 
-
-type ParityState = Literal['unchecked', 'pass', 'fail']
-"""Whether a unit's native digest was compared with the independent reference, and how it came out."""
-
-type FetchOutcome = Literal['present', 'downloaded', 'resumed']
-"""How `fetch` obtained a file."""
 
 # The native module's JSON-shaped records; every key is read once, here, into typed fields.
 type _Record = Mapping[str, object]
@@ -308,6 +305,40 @@ def source(store: Store, dataset_id: str, *, cancel: Cancel | None = None) -> So
     return None if record is None else SourceIndex._from_record(record)
 
 
+class FetchedFileRecord(TypedDict):
+    """One file of a `FetchRecord`, as the native call writes it.
+
+    Attributes:
+        path (str): Its path relative to the source folder.
+        bytes (int): Its size.
+        outcome (FetchOutcome): How it was obtained.
+    """
+
+    path: str
+    bytes: int
+    outcome: FetchOutcome
+
+
+class FetchRecord(TypedDict):
+    """What the native `fetch` returns, every key of it: what `FetchSummary` is read from.
+
+    Attributes:
+        root (str): The source folder.
+        downloaded (int): Bytes downloaded by this call.
+        transferred (int): Bytes the transfers moved, resumed ones included.
+        seconds (float): How long the fetch took.
+        files (list[FetchedFileRecord]): Each file, in the order listed.
+        leftovers (list[str]): Partial downloads left behind by an earlier run.
+    """
+
+    root: str
+    downloaded: int
+    transferred: int
+    seconds: float
+    files: list[FetchedFileRecord]
+    leftovers: list[str]
+
+
 @dataclass(frozen=True, slots=True)
 class FetchedFile:
     """One file of a fetch.
@@ -372,25 +403,22 @@ class FetchSummary:
         return self.files[index]
 
 
-def _fetch_summary(record: _Record) -> FetchSummary:
+def _fetch_summary(record: FetchRecord) -> FetchSummary:
     """Reads one fetch record, as every call that fetches returns it.
 
     Args:
-        record (_Record): The record.
+        record (FetchRecord): The record.
 
     Returns:
         FetchSummary: The fetch.
     """
     return FetchSummary(
-        root=Path(str(record['root'])),
-        downloaded=int(cast(int, record['downloaded'])),
-        seconds=float(cast(float, record['seconds'])),
-        files=tuple(
-            FetchedFile(path=str(f['path']), bytes=int(cast(int, f['bytes'])), outcome=cast(FetchOutcome, f['outcome']))
-            for f in cast(list[_Record], record['files'])
-        ),
-        transferred=int(cast(int, record['transferred'])),
-        leftovers=tuple(str(path) for path in cast(list[str], record['leftovers'])),
+        root=Path(record['root']),
+        downloaded=record['downloaded'],
+        seconds=record['seconds'],
+        files=tuple(FetchedFile(path=f['path'], bytes=f['bytes'], outcome=f['outcome']) for f in record['files']),
+        transferred=record['transferred'],
+        leftovers=tuple(record['leftovers']),
     )
 
 
@@ -489,8 +517,10 @@ def verify(  # noqa: PLR0913
 
 __all__ = [
     'FetchOutcome',
+    'FetchRecord',
     'FetchSummary',
     'FetchedFile',
+    'FetchedFileRecord',
     'Parity',
     'ParityState',
     'SourceFile',

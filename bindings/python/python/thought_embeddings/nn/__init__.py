@@ -22,15 +22,12 @@ Example:
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final, Literal, Protocol, cast
+from typing import Final, Protocol, cast
 
 from .._native import nn as _native
 
-type ModelKind = Literal['encoder', 'windowed']
-"""Which model a recipe's `model` slot names."""
-
-type EmbedRole = Literal['train', 'validation', 'test', 'all']
-"""Which readings of a run's fold `embed` returns."""
+EmbedRole = _native.EmbedRole
+ModelKind = _native.ModelKind
 
 type _Record = Mapping[str, object]
 
@@ -46,10 +43,10 @@ class _WritesToml(Protocol):
 type RecipeLike = str | Mapping[str, object] | _WritesToml
 """What `describe` and `cost` take as a recipe."""
 
-KINDS: Final = cast('tuple[ModelKind, ...]', tuple(_native.KINDS))
+KINDS: Final = tuple(_native.KINDS)
 """The models a recipe can name."""
 
-ROLES: Final = cast('tuple[EmbedRole, ...]', tuple(_native.ROLES))
+ROLES: Final = tuple(_native.ROLES)
 """The roles `embed` takes."""
 
 NnError = _native.NnError

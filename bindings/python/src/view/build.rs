@@ -2,15 +2,17 @@
 
 use std::sync::Arc;
 
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::pyclass::PyClass;
 use pyo3::pyclass_init::PyClassInitializer;
+use the::ir::EventKind;
 use the::store::Cancel;
-use the::view::{Epoch, Policy, Protocol, Signal, Split, View, ViewError as Error};
+use the::train::catalog::ProtocolName;
+use the::view::{Containment, Epoch, Policy, Protocol, Signal, Split, View, ViewError as Error};
 
-use super::{event_kind, parse, reference, to_py_view};
+use super::{reference, to_py_view};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::parse;
 use crate::task::{PyTask, start_thread};
 
 /// Runs one build of `view` on a worker thread, under a child of `cancel` that Ctrl-C fires, or under a token of its own.
@@ -81,13 +83,9 @@ pub(super) fn epoch_spec(
   policy: &str,
   containment: &str,
 ) -> PyResult<Epoch> {
-  let mut spec = Epoch::new(event_kind(anchor)?, stream)
-    .policy(parse::<Policy>(
-      "policy",
-      policy,
-      &["all", "first", "largest", "concat"],
-    )?)
-    .containment(parse("containment", containment, &["exclude", "keep"])?);
+  let mut spec = Epoch::new(parse::<EventKind>(anchor)?, stream)
+    .policy(parse::<Policy>(policy)?)
+    .containment(parse::<Containment>(containment)?);
 
   if let Some((start_ns, end_ns)) = window {
     spec = spec.onset(start_ns, end_ns);
@@ -102,19 +100,14 @@ pub(super) fn epoch_spec(
 ///
 /// `ValueError` for an unknown protocol or unit.
 pub(super) fn split_spec(protocol: &str, unit: &str, seed: u64, percent: u8) -> PyResult<Split> {
-  let protocol = match protocol {
-    "loso" => Protocol::Loso,
-    "loso_stimulus" => Protocol::LosoStimulus { percent },
-    "transfer_task" => Protocol::TransferTask,
-    "enrollment" => Protocol::Enrollment { percent },
-    other => {
-      return Err(PyValueError::new_err(format!(
-        "unknown protocol {other:?}; choose one of loso, loso_stimulus, transfer_task, enrollment"
-      )));
-    }
+  let protocol = match parse::<ProtocolName>(protocol)? {
+    ProtocolName::Loso => Protocol::Loso,
+    ProtocolName::LosoStimulus => Protocol::LosoStimulus { percent },
+    ProtocolName::TransferTask => Protocol::TransferTask,
+    ProtocolName::Enrollment => Protocol::Enrollment { percent },
   };
 
-  Ok(Split::new(protocol, event_kind(unit)?).seed(seed))
+  Ok(Split::new(protocol, parse::<EventKind>(unit)?).seed(seed))
 }
 
 /// The signal `View.frame` takes its arguments as.

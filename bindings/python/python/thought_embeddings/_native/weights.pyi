@@ -6,20 +6,38 @@
 import typing
 from os import PathLike
 from pathlib import Path
-from typing import Final, final
+from typing import Final, Literal, final
 
 import numpy.typing
 
 from . import Cancel, Task
 from .store import Store
 
-__all__ = ['FORMATS', 'NAMINGS', 'Weights', 'WeightsError', 'export', 'formats', 'inspect', 'load', 'start_export']
+__all__ = [
+    'FORMATS',
+    'Format',
+    'NAMINGS',
+    'Naming',
+    'Weights',
+    'WeightsError',
+    'export',
+    'formats',
+    'inspect',
+    'load',
+    'start_export',
+]
 
-FORMATS: Final[list[str]]
+FORMATS: Final[list[Format]]
 """The containers: `bpk`, `safetensors`, `torch`, `onnx`."""
 
-NAMINGS: Final[list[str]]
+type Format = Literal['bpk', 'safetensors', 'torch', 'onnx']
+"""A weight container."""
+
+NAMINGS: Final[list[Naming]]
 """The tensor names a container can carry: `burn` or `torch`."""
+
+type Naming = Literal['burn', 'torch']
+"""Which names a file's tensors carry: Burn's paths and layouts, or PyTorch's."""
 
 @final
 class Weights:
@@ -64,7 +82,7 @@ class Weights:
             KeyError: The file has no such tensor.
         """
     @property
-    def format(self, /) -> str:
+    def format(self, /) -> Format:
         """The container: `bpk`, `safetensors` or `onnx`."""
     @property
     def names(self, /) -> list[str]:
@@ -156,8 +174,8 @@ def export(
     run: str,
     path: str | PathLike[str],
     *,
-    format: typing.Literal['bpk', 'safetensors', 'torch', 'onnx'] = 'safetensors',
-    naming: typing.Literal['burn', 'torch'] = 'burn',
+    format: Format = 'safetensors',
+    naming: Naming = 'burn',
     state: bool = False,
     cancel: Cancel | None = None,
 ) -> Path:
@@ -174,8 +192,8 @@ def export(
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
         path (str | PathLike[str]): The file to write.
-        format (Literal['bpk', 'safetensors', 'torch', 'onnx']): The container to write.
-        naming (Literal['burn', 'torch']): The tensor names to write: Burn's, or PyTorch's.
+        format (Format): The container to write.
+        naming (Naming): The tensor names to write: Burn's, or PyTorch's.
         state (bool): Whether the optimiser's state rides along.
         cancel (Cancel | None): Stops the export when fired; Ctrl-C fires only the call's own child of it.
 
@@ -230,9 +248,7 @@ def inspect(path: str | PathLike[str]) -> dict[str, object]:
         'safetensors'
     """
 
-def load(
-    path: str | PathLike[str], *, format: typing.Literal['bpk', 'safetensors', 'torch', 'onnx'] | None = None
-) -> Weights:
+def load(path: str | PathLike[str], *, format: Format | None = None) -> Weights:
     """Reads a weight file whole and makes its tensors readable by name.
 
     The file is read into memory once; every `tensor` is copied out of it into an array of its own, while `tensors`
@@ -240,8 +256,7 @@ def load(
 
     Args:
         path (str | PathLike[str]): The weight file: burnpack, safetensors, or an ONNX graph (its initializers).
-        format (Literal['bpk', 'safetensors', 'torch', 'onnx'] | None): The container the file must be; whatever it is
-            when None.
+        format (Format | None): The container the file must be; whatever it is when None.
 
     Returns:
         Weights: The weights: `names`, `digest` and `tensor`.
@@ -260,8 +275,8 @@ def start_export(
     run: str,
     path: str | PathLike[str],
     *,
-    format: typing.Literal['bpk', 'safetensors', 'torch', 'onnx'] = 'safetensors',
-    naming: typing.Literal['burn', 'torch'] = 'burn',
+    format: Format = 'safetensors',
+    naming: Naming = 'burn',
     state: bool = False,
     cancel: Cancel | None = None,
 ) -> Task:
@@ -274,8 +289,8 @@ def start_export(
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
         path (str | PathLike[str]): The file to write.
-        format (Literal['bpk', 'safetensors', 'torch', 'onnx']): The container to write.
-        naming (Literal['burn', 'torch']): The tensor names to write: Burn's, or PyTorch's.
+        format (Format): The container to write.
+        naming (Naming): The tensor names to write: Burn's, or PyTorch's.
         state (bool): Whether the optimiser's state rides along.
         cancel (Cancel | None): Stops the export when fired.
 

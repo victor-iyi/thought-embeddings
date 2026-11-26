@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyMapping;
 use serde_json::Value;
 use the::train::Recipe;
+use the::train::parts::Slot;
 use the::train::recipe::RecipeError;
 
 use super::refuse;
@@ -237,7 +238,7 @@ impl PyRecipe {
   ///     >>> recipe
   ///     Recipe(model='encoder', text='tiny-bert', loss='info_nce')
   fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-    let kind = |slot: &str| {
+    let kind = |slot: Slot| {
       self
         .inner
         .parts()
@@ -248,9 +249,9 @@ impl PyRecipe {
 
     Ok(format!(
       "Recipe(model={}, text={}, loss={})",
-      convert::repr(py, kind("model"))?,
+      convert::repr(py, kind(Slot::Model))?,
       convert::repr(py, self.inner.text.model())?,
-      convert::repr(py, kind("loss"))?,
+      convert::repr(py, kind(Slot::Loss))?,
     ))
   }
 }

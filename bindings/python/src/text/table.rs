@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use the::hub::Registry;
-use the::store::{Cancel, Key, Npy, Store};
+use the::store::{Cancel, Key, Npy, Outcome, Store};
 use the::verdict::VerdictError;
 use the::verdict::artifacts::text::{PieceFiles, TextLevel, open_pieces};
 
-use super::stored::outcome_name;
 use super::{DatasetArg, DatasetGiven, TextError, level_of, to_py_text, view_of};
 use crate::arrays::{Uint16Array, bytes_as};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::store::{PyStore, to_py};
 use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, array};
@@ -21,7 +21,7 @@ pub(crate) struct PieceHeld {
   /// The artifact's key.
   key: Key,
   /// Whether it was made now or found.
-  outcome: &'static str,
+  outcome: Outcome,
   /// The content ids, one per text, rising.
   ids: Npy,
   /// Where each text's counts start in `counts`, and one past the last: one more than the ids.
@@ -55,8 +55,8 @@ impl PyPieceTable {
 
   /// Whether the counts were `created` now or found (`hit`, or `fetched` from the remote tier).
   #[getter]
-  fn outcome(&self) -> &'static str {
-    self.inner.outcome
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome)
   }
 
   /// The content id of each text, rising.
@@ -142,7 +142,7 @@ fn read_table(stored: &the::text::StoredPieces) -> PyResult<PieceHeld> {
 
   Ok(PieceHeld {
     key: stored.artifact.key(),
-    outcome: outcome_name(stored.outcome),
+    outcome: stored.outcome,
     ids,
     offsets,
     counts,
@@ -201,7 +201,7 @@ fn tabling(
   dataset,
   *,
   tokenizer,
-  level: "typing.Literal['sentence', 'label']" = "sentence",
+  level: "TextLevel" = "sentence",
   cancel = None,
 ) -> "PieceTable")]
 pub(crate) fn piece_table(
@@ -245,7 +245,7 @@ pub(crate) fn piece_table(
   dataset,
   *,
   tokenizer,
-  level: "typing.Literal['sentence', 'label']" = "sentence",
+  level: "TextLevel" = "sentence",
   cancel = None,
 ))]
 pub(crate) fn start_piece_table(

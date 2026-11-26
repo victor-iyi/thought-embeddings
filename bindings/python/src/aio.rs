@@ -9,10 +9,11 @@
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use the::io::IoError;
-use the::store::StoreError;
+use the::store::{Closed, StoreError};
 
-/// How a `start_` twin runs its body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a `start_` twin runs its body, by its name in `_native.AWAITABLES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "lowercase")]
 pub(crate) enum Form {
   /// On the async runtime, holding no thread while it waits.
   Core,
@@ -20,17 +21,6 @@ pub(crate) enum Form {
   Thread,
   /// The native picks by its arguments (a build that fetches runs on the runtime, one that does not on a thread).
   Either,
-}
-
-impl Form {
-  /// The form's name in `_native.AWAITABLES`.
-  const fn name(self) -> &'static str {
-    match self {
-      Self::Core => "core",
-      Self::Thread => "thread",
-      Self::Either => "either",
-    }
-  }
 }
 
 /// One awaitable call of `the.aio`.

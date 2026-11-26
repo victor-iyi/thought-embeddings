@@ -34,6 +34,8 @@ serde_json.workspace = true
 # `tempfile` is already in the view crate's locked closure (its own and the facade's dev builds turn the feature on),
 # so no producer key changes.
 the-view = { workspace = true, features = ["testing"] }
+# For `#[derive(Closed)]` on the closed sets this crate adds; the facade already links it, so no producer key changes.
+the-store.workspace = true
 tracing.workspace = true
 
 # One build serves every machine of its operating system: a backend that finds no device on this machine is skipped by

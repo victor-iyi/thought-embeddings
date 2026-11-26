@@ -121,7 +121,7 @@ def test_content_ids_are_the_rust_ids_and_ignore_whitespace() -> None:
     assert ir.content_id('sentence', 'The cat sat.') != ir.content_id('word', 'The cat sat.')
     assert ir.normalize(' a \t b ') == 'a b'
 
-    with pytest.raises(ValueError, match='unknown text level'):
+    with pytest.raises(ValueError, match='unknown level'):
         ir.content_id('paragraph', 'x')  # pyright: ignore[reportArgumentType] -- the refusal is what is tested
 
 

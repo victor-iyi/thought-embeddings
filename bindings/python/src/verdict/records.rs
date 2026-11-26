@@ -5,10 +5,57 @@
 //! binomial tail, basis and every floor, and there is no way to ask for the number alone as text.
 
 use pyo3::prelude::*;
-use the::verdict::{Basis, FitBasis, FloorOutcome, Interval, Metric, ModelFit, Queries, Summary};
+use the::store::Closed;
+use the::verdict::{
+  Basis, FitBasis, FloorOutcome, GalleryName, Interval, Metric, ModelFit, Positives, Queries, Summary,
+};
 
 use super::record::{record, shown};
-use super::{floor_name, gallery_parts, metric_name};
+use super::{floor_name, metric_name};
+use crate::choice::Choice;
+
+/// What was fitted before a scoring, by the tag its basis stores: `none`, `train_split` or `enrollment`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "fit")]
+pub(crate) enum FitKind {
+  /// Nothing.
+  None,
+  /// A transform fitted on the training split.
+  TrainSplit,
+  /// A transform fitted on the held-out subject's own epochs.
+  Enrollment,
+}
+
+impl FitKind {
+  /// The kind of `fit`.
+  const fn of(fit: &FitBasis) -> Self {
+    match fit {
+      FitBasis::None => Self::None,
+      FitBasis::TrainSplit { .. } => Self::TrainSplit,
+      FitBasis::Enrollment { .. } => Self::Enrollment,
+    }
+  }
+}
+
+/// What the caller declared a model was trained on, by the tag its basis stores: `undeclared` or `declared`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "model fit")]
+pub(crate) enum ModelFitKind {
+  /// Nothing was declared.
+  Undeclared,
+  /// The training subjects were named.
+  Declared,
+}
+
+impl ModelFitKind {
+  /// The kind of `model`.
+  const fn of(model: &ModelFit) -> Self {
+    match model {
+      ModelFit::Undeclared => Self::Undeclared,
+      ModelFit::Declared { .. } => Self::Declared,
+    }
+  }
+}
 
 record! {
   /// A confidence interval, as `[low, high]` at `level`.
@@ -141,29 +188,26 @@ record! {
 
   /// The gallery kind: `'cross-reader'`, `'cross-reader-band'`, `'text'` or `'text-band'`.
   #[getter]
-  fn gallery(&self) -> &'static str {
-    gallery_parts(self.inner.gallery).0
+  fn gallery(&self) -> Choice<GalleryName> {
+    Choice(self.inner.gallery.name().0)
   }
 
   /// The gallery's length band in words, or None when it has none.
   #[getter]
   fn tol(&self) -> Option<u32> {
-    gallery_parts(self.inner.gallery).1
+    self.inner.gallery.name().1
   }
 
   /// A digest of the gallery's spec and every query and candidate, as hex.
   #[getter]
   fn gallery_key(&self) -> String {
-    self.inner.gallery_key.clone()
+    self.inner.gallery_key.to_hex()
   }
 
   /// What counts as a hit: `'one_text'` or `'other_readers'`.
   #[getter]
-  fn positives(&self) -> String {
-    serde_json::to_value(self.inner.positives)
-      .ok()
-      .and_then(|value| value.as_str().map(str::to_owned))
-      .unwrap_or_default()
+  fn positives(&self) -> Choice<Positives> {
+    Choice(self.inner.positives)
   }
 
   /// The queries offered, scored and excluded.
@@ -186,21 +230,14 @@ record! {
 
   /// What was fitted before scoring: `'none'`, `'train_split'` or `'enrollment'`.
   #[getter]
-  fn fit(&self) -> &'static str {
-    match self.inner.fit {
-      FitBasis::None => "none",
-      FitBasis::TrainSplit { .. } => "train_split",
-      FitBasis::Enrollment { .. } => "enrollment",
-    }
+  fn fit(&self) -> Choice<FitKind> {
+    Choice(FitKind::of(&self.inner.fit))
   }
 
   /// What the caller declared the model was trained on: `'declared'` or `'undeclared'`.
   #[getter]
-  fn model_fit(&self) -> &'static str {
-    match self.inner.model {
-      ModelFit::Undeclared => "undeclared",
-      ModelFit::Declared { .. } => "declared",
-    }
+  fn model_fit(&self) -> Choice<ModelFitKind> {
+    Choice(ModelFitKind::of(&self.inner.model))
   }
 
   /// The subjects the model was declared to be trained on, or None when undeclared.

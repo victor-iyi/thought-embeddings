@@ -12,7 +12,7 @@ mod specs;
 
 use pyo3::prelude::*;
 use the::train::error::TrainError as Error;
-use the::train::parts::{PARTS, PartInfo, SLOTS};
+use the::train::parts::{PARTS, PartInfo, Slot};
 
 pub(crate) use launch::{ORIGIN, launch, matrix, run, settings_of};
 pub(crate) use plans::{PyPlan, PyPlannedRun, plan, short, start_plan};
@@ -118,14 +118,16 @@ pub(crate) fn to_py_train_as(error: Error, other: fn(String) -> PyErr) -> PyErr 
 #[pyfunction]
 #[pyo3(signature = (slot = None) -> "list[dict[str, object]]")]
 pub(crate) fn parts(py: Python<'_>, slot: Option<&str>) -> PyResult<Py<PyAny>> {
-  if let Some(slot) = slot
-    && !SLOTS.contains(&slot)
-  {
-    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-      "unknown slot {slot:?}; choose one of {}",
-      SLOTS.join(", ")
-    )));
-  }
+  let slot = slot
+    .map(|slot| {
+      Slot::from_name(slot).ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(format!(
+          "unknown slot {slot:?}; choose one of {}",
+          Slot::NAMES.join(", ")
+        ))
+      })
+    })
+    .transpose()?;
 
   let chosen: Vec<&PartInfo> = PARTS
     .iter()

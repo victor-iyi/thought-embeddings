@@ -19,7 +19,7 @@ from .._native import Cancel
 from .._native import verdict as _native
 from ..runs import Summary as Summary2
 from ..store import Store
-from ..verdict import Embeddings, FloorSweep, Loso, Readings, Scorecard
+from ..verdict import Embeddings, FloorSweep, Gallery, Loso, Readings, Scorecard
 from ..view import Frame, Masks, Splits, View
 from ._task import started
 
@@ -27,7 +27,7 @@ from ._task import started
 async def floors(  # noqa: PLR0913
     embeddings: Embeddings,
     *,
-    gallery: Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
     queries: Any | None = None,
@@ -47,7 +47,7 @@ async def floors(  # noqa: PLR0913
     Args:
         embeddings (Embeddings): The readings (and piece counts) to build the floors from; the vectors are read only to
             drop non-finite ones.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): As `score`.
+        gallery (Gallery): As `score`.
         tol (SupportsIndex | None): As `score`.
         holdout (str | None): As `score`.
         queries (Any | None): As `score`.
@@ -94,7 +94,7 @@ async def floors_over(  # noqa: PLR0913
     splits: Splits,
     *,
     store: Store,
-    gallery: Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     folds: Iterable[int] | Literal['all'] | None = None,
     floors: Sequence[str] | None = None,
@@ -113,8 +113,7 @@ async def floors_over(  # noqa: PLR0913
         masks (Masks): The masks a fold is made with, of the split's unit kind.
         splits (Splits): The leave-one-subject-out split whose rows are the folds.
         store (Store): The store that keeps each floor's ranking and the readings behind it.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): What each query is ranked against,
-            as `score` takes it.
+        gallery (Gallery): What each query is ranked against, as `score` takes it.
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
@@ -159,7 +158,7 @@ async def loso(  # noqa: PLR0913
     embeddings: Embeddings,
     *,
     trained_on: Sequence[str] | Literal['undeclared', 'all-but-holdout'],
-    gallery: Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     subjects: Sequence[str] | None = None,
     floors: Sequence[str] | None = None,
@@ -180,7 +179,7 @@ async def loso(  # noqa: PLR0913
         trained_on (Sequence[str] | Literal['undeclared', 'all-but-holdout']): As `score`; `'all-but-holdout'` leaves
             out each fold's own subject, which suits one archive made by a checkpoint per fold only when the archive
             holds that fold's checkpoint.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): As `score`.
+        gallery (Gallery): As `score`.
         tol (SupportsIndex | None): As `score`.
         subjects (Sequence[str] | None): The subjects to hold out, each once, in order; every subject of the readings
             when None.
@@ -270,7 +269,7 @@ async def score(  # noqa: PLR0913
     embeddings: Embeddings,
     *,
     trained_on: Sequence[str] | Literal['undeclared', 'all-but-holdout'],
-    gallery: Literal['cross-reader', 'cross-reader-band', 'text', 'text-band'] = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
     queries: Any | None = None,
@@ -293,9 +292,9 @@ async def score(  # noqa: PLR0913
             vectors was trained on, as a list of names; `'undeclared'` when that is not known (the basis then says so);
             or `'all-but-holdout'` for a checkpoint that held out `holdout`. A scored query of a trained subject raises
             `VerdictError`.
-        gallery (Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']): What each query is ranked against:
-            other readers of the same stimulus (`'cross-reader'`), the same within a word-count band
-            (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band (`'text-band'`).
+        gallery (Gallery): What each query is ranked against: other readers of the same stimulus (`'cross-reader'`), the
+            same within a word-count band (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band
+            (`'text-band'`).
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).

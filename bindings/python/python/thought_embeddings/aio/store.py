@@ -13,16 +13,16 @@ Example:
 """
 
 from collections.abc import Iterable, Sequence
-from typing import Any, Literal
+from typing import Any
 
 from .._native import Cancel
-from ..store import Store
+from ..store import Key, Outcome, Store, Verification
 from ._task import started
 
 
 async def put_many(
     store: Store, /, items: Iterable[tuple[str, str, Any] | tuple[str, str, Any, str]], *, cancel: Cancel | None = None
-) -> list[tuple[str, Literal['created', 'hit', 'fetched', 'raced']]]:
+) -> list[tuple[Key, Outcome]]:
     """Awaits `the.store.Store.put_many`: the same arguments and result.
 
     Cancelling the awaiting task stops this call only.
@@ -35,8 +35,7 @@ async def put_many(
         cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        list[tuple[str, Literal['created', 'hit', 'fetched', 'raced']]]: One `(key, outcome)` per item, in order, as
-        `put_bytes` returns them.
+        list[tuple[Key, Outcome]]: One `(key, outcome)` per item, in order, as `put_bytes` returns them.
 
     Raises:
         StoreError: A name is refused, parameters are not JSON, writing fails, or the call was stopped.
@@ -47,23 +46,23 @@ async def put_many(
 
 
 async def verify_many(
-    store: Store, /, keys: Sequence[str], force: bool = False, *, cancel: Cancel | None = None
-) -> list[tuple[str, Literal['hashed', 'stamped'] | None, str | None]]:
+    store: Store, /, keys: Sequence[Key], force: bool = False, *, cancel: Cancel | None = None
+) -> list[tuple[Key, Verification | None, str | None]]:
     """Awaits `the.store.Store.verify_many`: the same arguments and result.
 
     Cancelling the awaiting task stops this call only.
 
     Args:
         store (Store): The `Store` whose `verify_many` this awaits.
-        keys (Sequence[str]): The artifacts' keys.
+        keys (Sequence[Key]): The artifacts' keys.
         force (bool): Hash every file even when its size and change time are unchanged since the last check.
         cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        list[tuple[str, Literal['hashed', 'stamped'] | None, str | None]]: One `(key, how, error)` per key, in the
-        order of `keys`. For an artifact that passed, `how` is `'hashed'` or `'stamped'` and `error` is `None`. For
-        one that did not, `how` is `None` and `error` says why: the store does not hold it, or a file does not match
-        (the artifact is then quarantined).
+        list[tuple[Key, Verification | None, str | None]]: One `(key, how, error)` per key, in the order of `keys`.
+        For an artifact that passed, `how` is `'hashed'` or `'stamped'` and `error` is `None`. For one that did not,
+        `how` is `None` and `error` says why: the store does not hold it, or a file does not match (the artifact is
+        then quarantined).
 
     Raises:
         StoreError: One of `keys` is not a key; nothing is verified then.

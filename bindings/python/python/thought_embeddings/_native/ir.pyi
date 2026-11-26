@@ -5,7 +5,7 @@
 
 import typing
 from os import PathLike
-from typing import Final, final
+from typing import Final, Literal, final
 
 from _typeshed import SupportsGetItem
 
@@ -13,7 +13,9 @@ from . import Cancel, Task
 from .store import Store
 
 __all__ = [
+    'Access',
     'CAPABILITIES',
+    'Capability',
     'DATASET_JSON',
     'EVENTS_PATH',
     'EVENT_COLUMNS',
@@ -22,18 +24,25 @@ __all__ = [
     'EVENT_TEXT_COLUMNS',
     'EXTENTS_PATH',
     'EXTENT_COLUMNS',
+    'EventKind',
     'FEATURES_PATH',
     'IR_VERSION',
     'LEVELS',
+    'Level',
+    'Modality',
     'NONE',
     'NO_TEXT',
+    'Paradigm',
     'RECORDING_JSON',
     'ROLES',
+    'Role',
     'SPAN_COLUMNS',
     'STREAM_KINDS',
+    'StreamKind',
     'TEXT_BYTES_PATH',
     'TEXT_UNITS_PATH',
     'TIMINGS',
+    'Timing',
     'UNIT_COLUMNS',
     'IrError',
     'content_id',
@@ -46,8 +55,29 @@ __all__ = [
     'unmet',
 ]
 
-CAPABILITIES: Final[list[str]]
+type Access = Literal['open', 'registration', 'request', 'agreement']
+"""How a dataset can be obtained."""
+
+CAPABILITIES: Final[list[Capability]]
 """Every capability a dataset can have, by its dotted name."""
+
+type Capability = Literal[
+    'text.sentence',
+    'text.word',
+    'text.label',
+    'neural.sentence',
+    'neural.fixation',
+    'neural.word_onset',
+    'neural.trial',
+    'events.word',
+    'gaze.stream',
+    'gaze.features',
+    'montage.positions',
+    'subjects.multi',
+    'stimuli.shared',
+    'tasks.multi',
+]
+"""A capability a dataset can have, by its dotted name."""
 
 DATASET_JSON: Final[str]
 """A dataset's index."""
@@ -58,7 +88,7 @@ EVENTS_PATH: Final[str]
 EVENT_COLUMNS: Final[list[str]]
 """Column names of the event table."""
 
-EVENT_KINDS: Final[list[str]]
+EVENT_KINDS: Final[list[EventKind]]
 """Event kinds by code: `sentence`, `word`, `fixation`, `word_onset`, `trial`."""
 
 EVENT_TEXTS_PATH: Final[str]
@@ -73,14 +103,23 @@ EXTENTS_PATH: Final[str]
 EXTENT_COLUMNS: Final[list[str]]
 """Column names of the extent table."""
 
+type EventKind = Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']
+"""What an event is; see `EVENT_KINDS` for the codes."""
+
 FEATURES_PATH: Final[str]
 """Per-event feature values, `(events, features)` float32, NaN where absent."""
 
 IR_VERSION: Final[int]
 """The IR version these constants describe."""
 
-LEVELS: Final[list[str]]
+LEVELS: Final[list[Level]]
 """Text levels by code: `passage`, `sentence`, `word`, `label`, `character`, `phoneme`."""
+
+type Level = Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']
+"""The level of a text unit."""
+
+type Modality = Literal['eeg', 'meg', 'eeg_meg', 'ieeg', 'fnirs', 'fmri']
+"""A recording modality a dataset card names."""
 
 NONE: Final[int]
 """Marks an absent row reference in the int64 tables."""
@@ -88,17 +127,28 @@ NONE: Final[int]
 NO_TEXT: Final[int]
 """Marks an absent text in the event text table."""
 
+type Paradigm = Literal[
+    'natural_reading', 'rsvp_reading', 'listening', 'imagined_speech', 'inner_speech', 'overt_speech', 'image_viewing'
+]
+"""The experimental paradigm a dataset card names."""
+
 RECORDING_JSON: Final[str]
 """A recording's description."""
 
-ROLES: Final[list[str]]
+ROLES: Final[list[Role]]
 """Event roles among concurrent stimuli, by code: `sole`, `attended`, `unattended`, `mixture`, `distractor`."""
+
+type Role = Literal['sole', 'attended', 'unattended', 'mixture', 'distractor']
+"""An event's part among concurrent stimuli; see `ROLES` for the codes."""
 
 SPAN_COLUMNS: Final[list[str]]
 """Column names of a stream's span table."""
 
-STREAM_KINDS: Final[list[str]]
+STREAM_KINDS: Final[list[StreamKind]]
 """What a stream carries, as a recording's `kind` names it: `neural`, `gaze`, `audio`, `auxiliary`."""
+
+type StreamKind = Literal['neural', 'gaze', 'audio', 'auxiliary']
+"""What a stream carries; only `'neural'` streams count towards a dataset's neural capabilities."""
 
 TEXT_BYTES_PATH: Final[str]
 """UTF-8 bytes of every text unit, `(bytes,)` uint8."""
@@ -106,10 +156,15 @@ TEXT_BYTES_PATH: Final[str]
 TEXT_UNITS_PATH: Final[str]
 """Text units, `(units, len(UNIT_COLUMNS))` uint64, columns `UNIT_COLUMNS`."""
 
-TIMINGS: Final[list[str]]
+TIMINGS: Final[list[Timing]]
 """How events are timed, by code: `unknown`, `eye_tracker`, `trigger`, `photodiode`, `forced_alignment`,
 `manual`, `derived`, `interpolated`.
 """
+
+type Timing = Literal[
+    'unknown', 'eye_tracker', 'trigger', 'photodiode', 'forced_alignment', 'manual', 'derived', 'interpolated'
+]
+"""How the source knows when an event happened; see `TIMINGS` for the codes."""
 
 UNIT_COLUMNS: Final[list[str]]
 """Column names of the text unit table."""
@@ -146,15 +201,14 @@ class IrError(Exception):
             str: The message the error was raised with.
         """
 
-def content_id(level: typing.Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme'], text: str) -> int:
+def content_id(level: Level, text: str) -> int:
     """The content id of a text: a 64-bit hash of its level and its whitespace-normalised text, never 0.
 
     Equal texts at one level get the same id in every recording and every dataset, which is what lets two subjects'
     readings of one sentence, or one sentence in two datasets, be joined without comparing strings.
 
     Args:
-        level (Literal['passage', 'sentence', 'word', 'label', 'character', 'phoneme']): `'passage'`, `'sentence'`,
-            `'word'`, `'label'`, `'character'` or `'phoneme'`.
+        level (Level): `'passage'`, `'sentence'`, `'word'`, `'label'`, `'character'` or `'phoneme'`.
         text (str): The text.
 
     Returns:

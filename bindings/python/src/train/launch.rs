@@ -59,18 +59,14 @@ fn changes(py: Python<'_>, exec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<(Str
   Ok(found)
 }
 
-/// `spec` with `changes` applied and `device` written into its `exec`, unless it is `auto`.
+/// `spec` with `changes` applied.
 ///
 /// # Errors
 ///
 /// The library's error when a change does not apply, as a Python exception.
-fn executed(mut spec: RunSpec, changes: &[(String, Value)], device: &str) -> PyResult<RunSpec> {
+fn executed(mut spec: RunSpec, changes: &[(String, Value)]) -> PyResult<RunSpec> {
   for (path, value) in changes {
     spec = spec.with_set(path, value.clone()).map_err(to_py_train_error)?;
-  }
-
-  if device != "auto" {
-    device.clone_into(&mut spec.recipe.exec.device);
   }
 
   Ok(spec)
@@ -82,9 +78,18 @@ fn executed(mut spec: RunSpec, changes: &[(String, Value)], device: &str) -> PyR
 ///
 /// The registry's error, else the device's.
 fn device_and_registry(requested: Option<&str>, settings: &Settings) -> PyResult<(Compute, Registry)> {
-  let opened = the::train::host::resolve_beside(requested, settings, || {
-    Registry::find().map_err(|error| Beside(to_py_model(error)))
-  });
+  let reads = || Registry::find().map_err(|error| Beside(to_py_model(error)));
+
+  // A name that does not parse is the device's error, so the read's error still wins over it.
+  let requested = match requested.map(str::parse).transpose() {
+    Ok(requested) => requested,
+    Err(error) => {
+      reads()?;
+
+      return Err(to_py_compute(error));
+    }
+  };
+  let opened = the::train::host::resolve_beside(requested, settings, reads);
 
   Ok(opened?)
 }
@@ -108,9 +113,20 @@ pub(crate) fn launch(
   let watched = store.clone();
 
   let job = Job::spawn("train", move |job, cancel| {
-    let spec = executed(spec.resolve(&store)?, &changes, &device)?;
+    let mut spec = executed(spec.resolve(&store)?, &changes)?;
+    let named = if device == "auto" {
+      spec.recipe.exec.device.as_str()
+    } else {
+      device.as_str()
+    };
 
-    let (compute, registry) = device_and_registry(spec.recipe.exec.requested_device(), &settings)?;
+    let (compute, registry) = device_and_registry(Some(named).filter(|&named| named != "auto"), &settings)?;
+
+    // The device opened, so its name reads.
+    if device != "auto" {
+      spec.recipe.exec.device = device.parse().map_err(to_py_compute)?;
+    }
+
     let provider = Provider::new(registry).with_compute(compute.clone());
     // The inputs are prepared once: their key names the job, and the same inputs train it.
     let prepared = the::train::contrastive::prepare_run(&store, &spec, &provider, cancel).map_err(to_py_train_error)?;

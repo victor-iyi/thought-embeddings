@@ -4,6 +4,7 @@ import pickle
 import subprocess
 import sys
 import tomllib
+import typing
 from pathlib import Path
 
 import pytest
@@ -79,8 +80,9 @@ def test_every_module_a_shell_star_imports_says_what_it_exports(name: str) -> No
 def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
     """`from thought_embeddings import ...` reaches every root export of the extension and every store export."""
     # `zuco` is read through `thought_embeddings.data.zuco`, not re-exported at the top; `_dotenv_values` is applied at
-    # import, not exported.
-    assert set(extension.__all__) - {'zuco', '_dotenv_values'} <= set(thought_embeddings.__all__)
+    # import, not exported; `CHOICES` is the extension's own table of its type aliases, read only by the tests.
+    assert set(extension.__all__) - {'zuco', '_dotenv_values', 'CHOICES'} <= set(thought_embeddings.__all__)
+    assert 'CHOICES' not in thought_embeddings.__all__
     assert set(thought_embeddings.store.__all__) <= set(thought_embeddings.__all__)
     assert thought_embeddings.Store is thought_embeddings.store.Store is extension.store.Store
     assert thought_embeddings.StoreError is thought_embeddings.store.StoreError
@@ -112,7 +114,6 @@ def test_classes_name_their_public_module() -> None:
     assert thought_embeddings.ir.Recording.__module__ == 'thought_embeddings.ir.recording'
     assert thought_embeddings.ir.Stream.__module__ == 'thought_embeddings.ir.stream'
     assert thought_embeddings.ir.recording.Stream is thought_embeddings.ir.Stream, 'importable from where it was'
-    assert thought_embeddings.CrateStatus.__module__ == 'thought_embeddings'
     assert thought_embeddings.data.zuco.L2File.__module__ == 'thought_embeddings.data.zuco.file'
     assert thought_embeddings.ingest.SourceIndex.__module__ == 'thought_embeddings.ingest.source'
 
@@ -216,3 +217,27 @@ def test_the_rebuild_keys_cover_every_crate_the_extension_links() -> None:
             assert f'../../crates/{crate}/{source}' in keys, (crate, source)
 
     assert not any('the-cli' in key or '/crates/*/' in key for key in keys)
+
+
+def test_every_closed_set_is_a_type_alias_of_its_names_where_the_stubs_declare_it() -> None:
+    """`CHOICES` lists each closed set once, and its native module holds it as a type alias of exactly its names."""
+    declared: set[tuple[str, str]] = set()
+
+    for module, alias, names in extension.CHOICES:
+        holder: object = thought_embeddings
+
+        for part in module.split('.'):
+            holder = getattr(holder, part)
+
+        value = getattr(holder, alias)
+
+        assert isinstance(value, typing.TypeAliasType), (module, alias)
+        assert value.__name__ == alias
+        assert typing.get_args(value.__value__) == tuple(names), (module, alias)
+        assert (module, alias) not in declared
+
+        declared.add((module, alias))
+
+    assert ('_native.view', 'Policy') in declared
+    assert typing.get_args(thought_embeddings.store.Key.__value__) == ()
+    assert thought_embeddings.store.Key.__value__ is str

@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
+use the::store::Outcome;
 use the::view::{Band, BandPower, Bands, Measure};
 
 use super::array::{NdArray, Record, array};
 use super::frame::rows_of;
-use super::tables::outcome;
-use super::{parse, to_py_view};
+use super::to_py_view;
+use crate::choice::{Choice, parse};
 use crate::convert::{plain, repr};
 
 /// A frame's band power: each epoch's mean envelope (or its square) per channel and band.
@@ -40,7 +41,7 @@ impl PyBandPower {
       "BandPower(bands={}, key={}, outcome={})",
       repr(py, self.bands())?,
       repr(py, key.get(..8).unwrap_or(&key))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -52,8 +53,8 @@ impl PyBandPower {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// The bands' names, in order.
@@ -156,7 +157,7 @@ pub(crate) fn band_spec(bands: Option<Vec<(String, f64, f64)>>, measure: &str, t
           .collect(),
       ),
     }
-    .measure(parse::<Measure>("measure", measure, &["amplitude", "power"])?)
+    .measure(parse::<Measure>(measure)?)
     .transition(transition),
   )
 }

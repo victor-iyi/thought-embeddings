@@ -14,7 +14,6 @@ One folder per area. Each script runs with no arguments from `bindings/python`: 
 
 | Script | What it shows | Optional arguments |
 | --- | --- | --- |
-| `crate_status.py` | the version, and where every crate stands | none |
 | `devices.py` | which devices this build can open, how a device is named, what a refused name says | `--device NAME` |
 
 ### `store/`: The store

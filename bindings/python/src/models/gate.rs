@@ -33,7 +33,7 @@ fn gating(
     let registry = Registry::find()?;
     let entry = registry.get(&name)?;
     let settings = process_settings(Some(&store))?;
-    let compute = the::compute::Compute::resolve(Some("flex"), &settings)?;
+    let compute = the::compute::Compute::resolve(Some(the::compute::DeviceSpec::FLEX), &settings)?;
 
     the::text::parity(&store, entry, &reference, &compute, cancel).map(|stored| record_of(&stored))
   }

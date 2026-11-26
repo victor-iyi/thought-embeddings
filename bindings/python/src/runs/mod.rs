@@ -22,12 +22,13 @@ use the::train::Plan;
 use the::verdict::PlanSummary;
 
 pub(crate) use digest::PySummary;
-pub(crate) use events::{EVENT_KINDS, PyEvent, PyEvents};
+pub(crate) use events::{PyEvent, PyEvents};
 pub(crate) use log::PyRunLog;
 pub(crate) use run::{Known, PyRun};
 pub(crate) use series::PySeries;
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::{Choice, Names};
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::store::{PyStore, to_py};
@@ -134,13 +135,11 @@ fn summaries(store: &Store, plan: Option<&str>) -> Result<Vec<RunSummary>, Error
 pub(crate) fn ls<'py>(
   py: Python<'py>,
   store: &PyStore,
-  state: Option<&str>,
+  state: Option<Choice<State>>,
   experiment: Option<&str>,
   plan: Option<String>,
 ) -> PyResult<Records<'py>> {
-  let state: Option<State> = state
-    .map(|name| crate::view::parse("run state", name, &STATES))
-    .transpose()?;
+  let state = state.map(|Choice(state)| state);
   let store = store.inner.clone();
 
   let mut found = py
@@ -156,7 +155,7 @@ pub(crate) fn ls<'py>(
 }
 
 /// The states a run can be in, as the listing names them.
-pub(crate) const STATES: [&str; State::ALL.len()] = names!(State);
+pub(crate) const STATES: Names<State> = Names::ALL;
 
 /// Opens one run: by key, unique prefix, name, `PLAN#index` or a `keep.<name>` pin.
 ///

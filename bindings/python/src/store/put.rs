@@ -10,22 +10,15 @@ use pyo3::types::PyBytes;
 use rayon::prelude::*;
 use the::store::{Artifact, Cancel, Determinism, FileEntry, Manifest, Outcome, Producer, Recipe, Store, StoreError};
 
-use super::to_py;
+use super::{PyKey, to_py};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::task::{PyTask, start_thread};
 
 // The output is the caller's bytes and nothing else, so no dependency can change it: a constant closure keeps the key
 // stable across lockfile changes, where `Producer::built_in` would re-key every artifact on any dependency bump.
 /// The producer of `Store.put_bytes` artifacts, as (name, version, closure); changing any of them re-keys them all.
 const PUT_BYTES: (&str, &str, &str) = ("the-py/put_bytes", "3", "content-only");
-
-/// An outcome as the store serialises it: `'created'`, `'hit'`, `'fetched'` or `'raced'`.
-fn outcome_name(outcome: Outcome) -> String {
-  serde_json::to_value(outcome)
-    .ok()
-    .and_then(|value| value.as_str().map(str::to_owned))
-    .unwrap_or_default()
-}
 
 /// A file's name and parameters checked: its path as the manifest records it, in both forms, and the parameters.
 ///
@@ -102,7 +95,7 @@ pub(super) fn put_bytes(
   name: &str,
   data: &Bound<'_, PyBytes>,
   params_json: &str,
-) -> PyResult<(String, String)> {
+) -> PyResult<(PyKey, Choice<Outcome>)> {
   let (relative, canonical, params) = checked(name, params_json)?;
 
   // `bytes` objects are immutable and `data` keeps this one alive, so the buffer is read in place off the GIL.
@@ -114,7 +107,7 @@ pub(super) fn put_bytes(
     .detach(|| publish(store, &recipe, &relative, &canonical, bytes, content))
     .map_err(to_py)?;
 
-  Ok((artifact.key().to_hex(), outcome_name(outcome)))
+  Ok((PyKey(artifact.key()), Choice(outcome)))
 }
 
 /// A file's content: a `bytes` object read in place, or a copy of any other buffer.
@@ -213,7 +206,7 @@ fn items_of(py: Python<'_>, items: &Bound<'_, PyAny>) -> PyResult<Vec<Item>> {
 fn publishing(
   store: Store,
   items: Vec<Item>,
-) -> impl FnOnce(&Cancel) -> PyResult<Vec<(String, String)>> + Send + 'static {
+) -> impl FnOnce(&Cancel) -> PyResult<Vec<(PyKey, Choice<Outcome>)>> + Send + 'static {
   move |cancel: &Cancel| {
     cancel.check().map_err(to_py)?;
 
@@ -240,7 +233,7 @@ fn publishing(
       let key = recipe.key();
 
       if !seen.insert(key) {
-        rows.push((key.to_hex(), outcome_name(Outcome::Hit)));
+        rows.push((PyKey(key), Choice(Outcome::Hit)));
 
         continue;
       }
@@ -248,7 +241,7 @@ fn publishing(
       let (artifact, outcome) =
         publish(&store, recipe, &item.relative, &item.canonical, item.data.bytes(), hash).map_err(to_py)?;
 
-      rows.push((artifact.key().to_hex(), outcome_name(outcome)));
+      rows.push((PyKey(artifact.key()), Choice(outcome)));
     }
 
     Ok(rows)
@@ -265,7 +258,7 @@ pub(super) fn put_many(
   store: &Store,
   items: &Bound<'_, PyAny>,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Vec<(String, String)>> {
+) -> PyResult<Vec<(PyKey, Choice<Outcome>)>> {
   let items = items_of(py, items)?;
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (publishing(store.clone(), items), cancel.clone());

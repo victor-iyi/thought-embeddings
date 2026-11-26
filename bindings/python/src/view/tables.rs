@@ -11,32 +11,13 @@ use the::view::{Epochs, Masks, Nan, Role, Splits};
 
 use super::array::{NdArray, Record, Records, array, table};
 use super::frame::rows_of;
-use super::{parse, to_py_view};
+use super::to_py_view;
+use crate::choice::Choice;
 use crate::convert::{plain, repr};
 
 /// The first eight characters of a hex key: enough to tell artifacts apart in a `repr`.
 fn short(key: &str) -> &str {
   key.get(..8).unwrap_or(key)
-}
-
-/// The names of the roles, as `Splits.members` and `Frame.role` take them.
-pub(crate) const ROLE_NAMES: [&str; 4] = ["train", "validation", "test", "calibration"];
-
-/// A role by name.
-///
-/// # Errors
-///
-/// `ValueError` naming the roles.
-pub(crate) fn role(name: &str) -> PyResult<Role> {
-  parse("role", name, &ROLE_NAMES)
-}
-
-/// An outcome as the store serialises it: `'created'`, `'hit'`, `'fetched'` or `'raced'`.
-pub(crate) fn outcome(outcome: Outcome) -> String {
-  serde_json::to_value(outcome)
-    .ok()
-    .and_then(|value| value.as_str().map(str::to_owned))
-    .unwrap_or_default()
 }
 
 /// One dataset's epochs: which rows of a stream each anchor event contributes, as tables that index THE-IR.
@@ -67,7 +48,7 @@ impl PyEpochs {
       repr(py, short(&self.inner.dataset().to_hex()))?,
       self.inner.len(),
       repr(py, short(&self.inner.key().to_hex()))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -85,8 +66,8 @@ impl PyEpochs {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// The spec the epochs were made from: anchor, stream, window, policy and containment.
@@ -322,7 +303,7 @@ impl PyNan {
       "Nan(stream={}, key={}, outcome={})",
       repr(py, self.inner.stream())?,
       repr(py, short(&self.inner.key().to_hex()))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -340,8 +321,8 @@ impl PyNan {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// Every run, `(runs, len(RUN_COLUMNS))` int64: recording, part, first element, length in elements.
@@ -384,7 +365,7 @@ impl PyMasks {
       "Masks(unit={}, key={}, outcome={})",
       repr(py, self.unit())?,
       repr(py, short(&self.inner.key().to_hex()))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -408,8 +389,8 @@ impl PyMasks {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// Whether the fixated mask exists: the dataset has fixation events.
@@ -484,7 +465,7 @@ impl PySplits {
       "Splits(folds={}, key={}, outcome={})",
       self.inner.folds().len(),
       repr(py, short(&self.inner.key().to_hex()))?,
-      repr(py, outcome(self.inner.outcome()))?
+      repr(py, self.inner.outcome().name())?
     ))
   }
 
@@ -536,8 +517,8 @@ impl PySplits {
 
   /// Whether this call built the artifact (`'created'`) or found it (`'hit'`).
   #[getter]
-  fn outcome(&self) -> String {
-    outcome(self.inner.outcome())
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome())
   }
 
   /// The spec: protocol, unit kind and seed.
@@ -578,12 +559,8 @@ impl PySplits {
   ///
   /// Returns:
   ///     The units; empty for a fold that does not exist.
-  #[pyo3(signature = (
-    fold,
-    role: "typing.Literal['train', 'validation', 'test', 'calibration']",
-  ))]
-  fn members<'py>(&self, py: Python<'py>, fold: usize, role: &str) -> PyResult<NdArray<'py, u32>> {
-    let (role, splits) = (self::role(role)?, Arc::clone(&self.inner));
+  fn members<'py>(&self, py: Python<'py>, fold: usize, role: Choice<Role>) -> PyResult<NdArray<'py, u32>> {
+    let (Choice(role), splits) = (role, Arc::clone(&self.inner));
     let members = py.detach(move || splits.members(fold));
 
     array(py, &members, |members| Ok(members.role(role)), &[])

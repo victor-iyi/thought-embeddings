@@ -13,7 +13,6 @@ Example:
 """
 
 from collections.abc import Sequence
-from typing import Literal
 
 from .._native import Cancel
 from .._native import text as _native
@@ -117,12 +116,7 @@ async def open_tokenizer(store: Store, tokenizer: str, *, cancel: Cancel | None 
 
 
 async def piece_table(
-    store: Store,
-    dataset: str | View,
-    *,
-    tokenizer: str,
-    level: Literal['sentence', 'label'] = 'sentence',
-    cancel: Cancel | None = None,
+    store: Store, dataset: str | View, *, tokenizer: str, level: TextLevel = 'sentence', cancel: Cancel | None = None
 ) -> PieceTable:
     """Awaits `the.text.piece_table`: the same arguments and result.
 
@@ -133,7 +127,7 @@ async def piece_table(
         dataset (str | View): The dataset id, or a `View` of it, used as it is (a view of another store is not checked
             against `store`, which the counts go to).
         tokenizer (str): A registry model whose tokeniser to use, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -186,7 +180,7 @@ async def targets(  # noqa: PLR0913
     dataset: str | View,
     *,
     model: str,
-    level: Literal['sentence', 'label'] = 'sentence',
+    level: TextLevel = 'sentence',
     tasks: Sequence[str] | None = None,
     cancel: Cancel | None = None,
 ) -> TextTargets:
@@ -199,7 +193,7 @@ async def targets(  # noqa: PLR0913
         dataset (str | View): The dataset id, or a `View` of it, used as it is (a view of another store is not checked
             against `store`, which the targets go to).
         model (str): A registry model that embeds text, by name.
-        level (Literal['sentence', 'label']): Which text of each unit: the `sentence` read, or a trial's class `label`.
+        level (TextLevel): Which text of each unit: the `sentence` read, or a trial's class `label`.
         tasks (Sequence[str] | None): Narrow a dataset id's view to these tasks; all of them when None. The targets
             cover the whole dataset's texts either way, so every view of one dataset shares one set.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.

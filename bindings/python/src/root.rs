@@ -1,74 +1,14 @@
-//! The calls at the package's root: where each crate stands, the demo workspace, and the workspace's `.env` values.
+//! The calls at the package's root: the demo workspace and the workspace's `.env` values.
 
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use the::CRATES;
 use the::store::Cancel;
 use the::testing::DemoError;
 
 use crate::cancel::{PyCancel, job_cancel};
 use crate::task::{Deliver, PyTask, json, run_body, start_thread};
 use crate::{anchor_workspace, ir, models, store};
-
-/// Where one crate stands against the implementation plan.
-///
-/// Example:
-///     >>> status = {crate.name: crate for crate in thought_embeddings.crates()}
-///     >>> status['the-store'].built
-///     True
-#[pyclass(module = "thought_embeddings", frozen, get_all)]
-pub(crate) struct CrateStatus {
-  /// The crate's name, for example `the-store`.
-  name: &'static str,
-  /// The implementation phase that builds it.
-  phase: u8,
-  /// Whether that phase's gate has passed.
-  built: bool,
-  /// One line on what the crate does.
-  summary: &'static str,
-}
-
-#[pymethods]
-impl CrateStatus {
-  /// The status as Python would spell its constructor call: name, phase and whether it is built.
-  ///
-  /// Returns:
-  ///     The text, with Python's quoting and `True`/`False`.
-  ///
-  /// Example:
-  ///     >>> thought_embeddings.crates()[0]
-  ///     CrateStatus(name='the-store', phase=0, built=True)
-  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-    Ok(format!(
-      "CrateStatus(name={}, phase={}, built={})",
-      crate::convert::repr(py, self.name)?,
-      self.phase,
-      crate::convert::repr(py, self.built)?,
-    ))
-  }
-}
-
-/// Lists where every crate stands against the implementation plan.
-///
-/// Returns:
-///     One `CrateStatus` per library crate, in phase order.
-///
-/// Example:
-///     >>> [crate.name for crate in thought_embeddings.crates()][:2]
-///     ['the-store', 'the-ir']
-#[pyfunction]
-pub(crate) fn crates() -> Vec<CrateStatus> {
-  CRATES
-    .iter()
-    .map(|status| CrateStatus {
-      name: status.name,
-      phase: status.phase,
-      built: status.built,
-      summary: status.summary,
-    })
-    .collect()
-}
 
 /// Reads the workspace's `.env` file without changing the environment; the package applies it at import.
 ///

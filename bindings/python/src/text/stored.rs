@@ -10,21 +10,12 @@ use the::verdict::artifacts::text::{TEXT_IDS, TEXT_VECTORS, TextLevel};
 
 use super::{DatasetArg, to_py_text, view_of};
 use crate::cancel::run_cancellable;
+use crate::choice::Choice;
 use crate::compute::process_settings;
 use crate::convert::plain;
 use crate::store::to_py;
 use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, Record, array};
-
-/// The name an outcome has in Python.
-pub(super) const fn outcome_name(outcome: Outcome) -> &'static str {
-  match outcome {
-    Outcome::Hit => "hit",
-    Outcome::Fetched => "fetched",
-    Outcome::Created => "created",
-    Outcome::Raced => "raced",
-  }
-}
 
 /// What a `text.targets` artifact holds, mapped once and shared by every array handed out.
 pub(crate) struct Held {
@@ -33,7 +24,7 @@ pub(crate) struct Held {
   /// The group hash of its vectors, what a run's bill records.
   vectors_key: Key,
   /// Whether it was made now or found.
-  outcome: &'static str,
+  outcome: Outcome,
   /// The vectors' width.
   dim: usize,
   /// The card as JSON.
@@ -74,8 +65,8 @@ impl PyTextTargets {
 
   /// Whether the targets were `created` now or found (`hit`, or `fetched` from the remote tier).
   #[getter]
-  fn outcome(&self) -> &'static str {
-    self.inner.outcome
+  fn outcome(&self) -> Choice<Outcome> {
+    Choice(self.inner.outcome)
   }
 
   /// The vectors' width.
@@ -150,7 +141,8 @@ pub(super) fn targeting(
     let registry = Registry::find().map_err(super::to_py_model)?;
     let entry = registry.get(&model).map_err(super::to_py_model)?;
     let settings = process_settings(Some(&store)).map_err(crate::compute::to_py_compute)?;
-    let compute = the::compute::Compute::resolve(Some("flex"), &settings).map_err(crate::compute::to_py_compute)?;
+    let compute = the::compute::Compute::resolve(Some(the::compute::DeviceSpec::FLEX), &settings)
+      .map_err(crate::compute::to_py_compute)?;
 
     let stored = the::text::targets(&store, entry, &texts, level, &compute, cancel).map_err(to_py_text)?;
     let mapped = |relative: &str| -> Result<_, Error> {
@@ -162,7 +154,7 @@ pub(super) fn targeting(
     Ok(Held {
       key: stored.key(),
       vectors_key: stored.vectors(),
-      outcome: outcome_name(stored.outcome),
+      outcome: stored.outcome,
       dim: stored.dim,
       card: stored.card().map_err(to_py_text)?,
       ids: mapped(TEXT_IDS).map_err(to_py_text)?,
@@ -238,7 +230,7 @@ pub(super) fn pieces(
 
     Ok(serde_json::json!({
       "key": stored.artifact.key().to_hex(),
-      "outcome": outcome_name(stored.outcome),
+      "outcome": stored.outcome.name(),
       "counts": counts,
     }))
   })?;

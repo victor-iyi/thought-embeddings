@@ -5,12 +5,15 @@
 
 import typing
 from os import PathLike
-from typing import Final, final
+from typing import Final, Literal, final
 
 from . import Cancel, Task
 from .store import Store
 
 __all__ = [
+    'LicenseClass',
+    'ModelRole',
+    'ModelStatus',
     'ROLES',
     'STATUSES',
     'ModelError',
@@ -30,10 +33,19 @@ __all__ = [
     'verify',
 ]
 
-ROLES: Final[list[str]]
+type LicenseClass = Literal['permissive', 'share_alike', 'non_commercial', 'unknown']
+"""The class of a model's licence."""
+
+type ModelRole = Literal['text-encoder', 'static-embedding', 'tokenizer', 'language-model']
+"""What a registry entry is used for."""
+
+type ModelStatus = Literal['candidate', 'pinned', 'verified']
+"""How far a registry entry has been checked."""
+
+ROLES: Final[list[ModelRole]]
 """What an entry is used for: `text-encoder`, `static-embedding`, `tokenizer`, `language-model`."""
 
-STATUSES: Final[list[str]]
+STATUSES: Final[list[ModelStatus]]
 """How far an entry has been checked: `candidate`, `pinned`, `verified`."""
 
 @final

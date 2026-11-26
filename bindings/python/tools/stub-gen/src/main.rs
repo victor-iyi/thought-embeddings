@@ -29,6 +29,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
+mod aliases;
 mod docstrings;
 #[cfg(test)]
 mod tests;
@@ -110,8 +111,13 @@ fn main() -> Result<()> {
     None => build_cdylib(bindings)?,
   };
 
-  let module = pyo3_introspection::introspect_cdylib(&cdylib, MODULE)
+  let mut module = pyo3_introspection::introspect_cdylib(&cdylib, MODULE)
     .with_context(|| format!("introspecting {}", cdylib.display()))?;
+
+  // Before the stubs are written, so an alias is a name of its own module that the others import.
+  let aliases = aliases::declare(&mut module, MODULE);
+
+  aliases::link(&mut module, MODULE, &aliases);
 
   if exports(&module) == 0 {
     bail!(
@@ -130,6 +136,7 @@ fn main() -> Result<()> {
   // side, then compared or written in sorted order so the output reads the same on every run.
   let rendered = in_order(files, |(path, body)| {
     let target = stubs.join(&path);
+    let body = aliases::as_type_statements(&body, aliases.of(&module_path(&path)));
     let generated = render(&target, body)?;
 
     Ok((target, generated))
@@ -174,6 +181,22 @@ fn main() -> Result<()> {
   }
 
   Ok(())
+}
+
+/// The dotted path, from the native module, of the module whose stub is at `path` inside the stubs folder:
+/// `__init__.pyi` is the native module itself, `view.pyi` its submodule `view`.
+fn module_path(path: &Path) -> String {
+  let parts: Vec<String> = path
+    .with_extension("")
+    .components()
+    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+    .filter(|part| part != "__init__")
+    .collect();
+
+  std::iter::once(MODULE.to_owned())
+    .chain(parts)
+    .collect::<Vec<_>>()
+    .join(".")
 }
 
 /// One stub as it is written to disk: `body` with its `typing` import, Google-style docstrings and ruff's format.

@@ -4,15 +4,19 @@
 """The ingest engine, for any implemented dataset: fetch, build once, verify, and the source index."""
 
 from os import PathLike
-from typing import Final, SupportsIndex, final
+from typing import Final, Literal, SupportsIndex, final
 
 from _typeshed import SupportsGetItem
+
+from thought_embeddings.ingest.source import FetchRecord
 
 from . import Cancel, Task
 from .store import Store
 
 __all__ = [
     'DATASETS',
+    'FetchOutcome',
+    'ParityState',
     'IngestError',
     'build',
     'fetch',
@@ -28,6 +32,12 @@ __all__ = [
 
 DATASETS: Final[list[str]]
 """The ids of the implemented datasets."""
+
+type FetchOutcome = Literal['present', 'downloaded', 'resumed']
+"""How `fetch` obtained a file."""
+
+type ParityState = Literal['unchecked', 'pass', 'fail']
+"""Whether a unit's native digest was compared with the independent reference, and how it came out."""
 
 @final
 class IngestError(Exception):
@@ -126,7 +136,7 @@ def fetch(
     *,
     refresh: bool = False,
     cancel: Cancel | None = None,
-) -> dict[str, object]:
+) -> FetchRecord:
     """Downloads a dataset's published files into its source folder.
 
     Downloads run in parallel and resume a partial file. Each file is checked against its published checksum and
@@ -143,9 +153,9 @@ def fetch(
         cancel (Cancel | None): Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: What the fetch did: `root`, `downloaded` (bytes added to the folder), `transferred` (bytes
-        received from the hosts), `seconds`, `files`, each with `path`, `bytes` and `outcome` (`'present'`,
-        `'downloaded'` or `'resumed'`), and `leftovers`: partial downloads no fetched file will complete, left in place.
+        FetchRecord: What the fetch did: `root`, `downloaded` (bytes added to the folder), `transferred` (bytes received
+        from the hosts), `seconds`, `files`, each with `path`, `bytes` and `outcome` (`'present'`, `'downloaded'` or
+        `'resumed'`), and `leftovers`: partial downloads no fetched file will complete, left in place.
 
     Raises:
         IngestError: The dataset has no adapter or names no remote source, a download fails or does not match its

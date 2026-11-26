@@ -5,24 +5,33 @@
 
 import typing
 from collections.abc import Iterator
-from typing import Any, Final, SupportsFloat, SupportsIndex, final
+from typing import Any, Final, Literal, SupportsFloat, SupportsIndex, final
 
 from _typeshed import SupportsGetItem
 from numpy import float32, int64, uint8, uint32, uint64
 from numpy.typing import NDArray
 
 from . import Cancel, Task
-from .store import Store
+from .ir import EventKind, StreamKind
+from .store import Outcome, Store
 
 __all__ = [
+    'Containment',
     'EPOCH_COLUMNS',
     'MASK_NAN_COLUMNS',
     'MASK_RUN_COLUMNS',
     'MASK_UNIT_COLUMNS',
+    'Measure',
     'NO_ROLE',
+    'Per',
+    'Policy',
+    'Protocol',
     'ROLES',
     'RUN_COLUMNS',
+    'Role',
     'SEGMENT_COLUMNS',
+    'SyntheticKind',
+    'Transform',
     'UNIT_COLUMNS',
     'UNIT_ROW_COLUMNS',
     'UNSET',
@@ -43,6 +52,9 @@ __all__ = [
     'synthetic',
 ]
 
+type Containment = Literal['exclude', 'keep']
+"""Whether epochs lying inside another anchor's are left out or kept."""
+
 EPOCH_COLUMNS: Final[list[str]]
 """Column names of `Epochs.table`."""
 
@@ -55,17 +67,50 @@ MASK_RUN_COLUMNS: Final[list[str]]
 MASK_UNIT_COLUMNS: Final[list[str]]
 """Column names of `Masks.units`."""
 
+type Measure = Literal['amplitude', 'power']
+"""What `Frame.band_power` averages: the envelope or its square."""
+
 NO_ROLE: Final[int]
 """Marks an epoch with no role in `Batch.roles`."""
 
-ROLES: Final[list[str]]
+type Per = Literal['pool', 'subject']
+"""Whether a fit pools epochs or fits each subject separately."""
+
+type Policy = Literal['all', 'first', 'largest', 'concat']
+"""Which of an anchor's segments an epoch keeps."""
+
+type Protocol = Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']
+"""How a split holds subjects, stimuli or tasks out."""
+
+ROLES: Final[list[Role]]
 """The roles, by code: what `Batch.roles` holds an index of."""
 
 RUN_COLUMNS: Final[list[str]]
 """Column names of `Nan.runs`."""
 
+type Role = Literal['train', 'validation', 'test', 'calibration']
+"""A role in a fold, as `Frame.role`, `Frame.fit` and `Splits.members` take it."""
+
 SEGMENT_COLUMNS: Final[list[str]]
 """Column names of `Epochs.segments`."""
+
+type SyntheticKind = Literal[
+    'trials',
+    'trial_cohort',
+    'reading',
+    'readers',
+    'blocks',
+    'dropouts',
+    'cap_reading',
+    'cap_readers',
+    'cap_trial_cohort',
+]
+"""Which synthetic dataset `synthetic` builds; the `cap_` kinds are the positioned twins of `reading`, `readers`
+and `trial_cohort`: the same recordings with channel positions, which a model needs.
+"""
+
+type Transform = Literal['zscore', 'euclidean']
+"""What `Frame.fit` fits."""
 
 UNIT_COLUMNS: Final[list[str]]
 """Column names of `Splits.unit_columns`."""
@@ -112,7 +157,7 @@ class BandPower:
             IndexError: The frame does not hold the epoch.
         """
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
     def report(self, /) -> dict[str, object]:
@@ -243,7 +288,7 @@ class Epochs:
     def key(self, /) -> str:
         """The artifact's key, as 64 hex characters."""
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
     def reports(self, /) -> list[dict[str, object]]:
@@ -336,7 +381,7 @@ class Fitted:
             NDArray[float32]: The scales or the matrix, float32.
         """
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
     def report(self, /) -> dict[str, object]:
@@ -412,7 +457,7 @@ class Frame:
         self,
         /,
         bands: list[tuple[str, float, float]] | None = None,
-        measure: typing.Literal['amplitude', 'power'] = 'amplitude',
+        measure: Measure = 'amplitude',
         transition: SupportsFloat | SupportsIndex = 1.0,
         *,
         cancel: Cancel | None = None,
@@ -425,7 +470,7 @@ class Frame:
         Args:
             bands (list[tuple[str, float, float]] | None): `(name, low_hz, high_hz)` per band; the classic delta, theta,
                 alpha, beta and gamma when None.
-            measure (Literal['amplitude', 'power']): Average the envelope (`amplitude`) or its square (`power`).
+            measure (Measure): Average the envelope (`amplitude`) or its square (`power`).
             transition (SupportsFloat | SupportsIndex): How far outside each edge the gain falls to zero, in Hz;
                 positive.
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
@@ -443,23 +488,22 @@ class Frame:
     def fit(
         self,
         /,
-        transform: typing.Literal['zscore', 'euclidean'],
+        transform: Transform,
         *,
-        roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
-        per: typing.Literal['pool', 'subject'] | None = None,
+        roles: Role | typing.Iterable[str] | None = None,
+        per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
     ) -> Fitted:
         """A transform fitted in this frame: stored once per (frame, spec), read after.
 
         Args:
-            transform (Literal['zscore', 'euclidean']): `zscore` (per-channel mean and standard deviation) or
-                `euclidean` (alignment by the inverse square root of the mean epoch covariance).
-            roles (Literal['train', 'validation', 'test', 'calibration'] | Iterable[str] | None): The roles whose epochs
-                the fit sees; by default the training role for `zscore` and every role for `euclidean`. Outside a fold
-                every epoch is seen.
-            per (Literal['pool', 'subject'] | None): Pool every subject, or fit each on its own; by default `pool` for
-                `zscore`, `subject` for `euclidean`.
+            transform (Transform): `zscore` (per-channel mean and standard deviation) or `euclidean` (alignment by the
+                inverse square root of the mean epoch covariance).
+            roles (Role | Iterable[str] | None): The roles whose epochs the fit sees; by default the training role for
+                `zscore` and every role for `euclidean`. Outside a fold every epoch is seen.
+            per (Per | None): Pool every subject, or fit each on its own; by default `pool` for `zscore`, `subject` for
+                `euclidean`.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
                 eigenvalue, 0 to 1.
             cancel (Cancel | None): Stops the fit when fired; Ctrl-C fires only the call's own child of it.
@@ -495,9 +539,9 @@ class Frame:
         splits: Splits,
         folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
         *,
-        transform: typing.Literal['zscore', 'euclidean'] | None = None,
-        roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
-        per: typing.Literal['pool', 'subject'] | None = None,
+        transform: Transform | None = None,
+        roles: Role | typing.Iterable[str] | None = None,
+        per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
     ) -> tuple[FoldFrame, ...]:
@@ -511,11 +555,9 @@ class Frame:
             splits (Splits): The split.
             folds (Iterable[int] | Literal['all'] | None): The folds' indexes in `splits.folds`, in the order wanted;
                 `'all'`, or None, is every fold, in order.
-            transform (Literal['zscore', 'euclidean'] | None): `zscore` or `euclidean` to fit in each fold's frame; no
-                fit when None.
-            roles (Literal['train', 'validation', 'test', 'calibration'] | Iterable[str] | None): The roles whose epochs
-                each fit sees, as `fit` takes them.
-            per (Literal['pool', 'subject'] | None): Pool every subject, or fit each on its own, as `fit` takes it.
+            transform (Transform | None): `zscore` or `euclidean` to fit in each fold's frame; no fit when None.
+            roles (Role | Iterable[str] | None): The roles whose epochs each fit sees, as `fit` takes them.
+            per (Per | None): Pool every subject, or fit each on its own, as `fit` takes it.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
                 eigenvalue, 0 to 1.
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
@@ -558,11 +600,11 @@ class Frame:
     @property
     def rate_hz(self, /) -> float:
         """The rate of every row the frame reads, in Hz."""
-    def role(self, /, role: typing.Literal['train', 'validation', 'test', 'calibration']) -> NDArray[uint32]:
+    def role(self, /, role: Role) -> NDArray[uint32]:
         """The epochs in one role of the frame's fold, as rows of the epochs table, rising; empty outside a fold.
 
         Args:
-            role (Literal['train', 'validation', 'test', 'calibration']): The role.
+            role (Role): The role.
 
         Returns:
             NDArray[uint32]: The rows.
@@ -707,7 +749,7 @@ class Masks:
     def nan(self, /) -> NDArray[int64]:
         """Each epoch's NaN elements and all its elements, `(epochs, 2)` int64, by row of the epochs table."""
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
     def owners(self, /) -> NDArray[int64]:
@@ -744,7 +786,7 @@ class Nan:
     def key(self, /) -> str:
         """The artifact's key, as 64 hex characters."""
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
     def reports(self, /) -> list[dict[str, object]]:
@@ -891,20 +933,18 @@ class Splits:
     @property
     def key(self, /) -> str:
         """The artifact's key, as 64 hex characters."""
-    def members(
-        self, /, fold: SupportsIndex, role: typing.Literal['train', 'validation', 'test', 'calibration']
-    ) -> NDArray[uint32]:
+    def members(self, /, fold: SupportsIndex, role: Role) -> NDArray[uint32]:
         """One fold's members in one role, as rows of `unit_rows`, rising.
 
         Args:
             fold (SupportsIndex): The fold's index in `folds`.
-            role (Literal['train', 'validation', 'test', 'calibration']): The role.
+            role (Role): The role.
 
         Returns:
             NDArray[uint32]: The units; empty for a fold that does not exist.
         """
     @property
-    def outcome(self, /) -> str:
+    def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
     def skipped(self, /) -> list[dict[str, object]]:
@@ -960,26 +1000,25 @@ class View:
     def epochs(
         self,
         /,
-        anchor: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        anchor: EventKind,
         stream: str,
         *,
         window: tuple[SupportsIndex, SupportsIndex] | None = None,
-        policy: typing.Literal['all', 'first', 'largest', 'concat'] = 'all',
-        containment: typing.Literal['exclude', 'keep'] = 'exclude',
+        policy: Policy = 'all',
+        containment: Containment = 'exclude',
         cancel: Cancel | None = None,
     ) -> Epochs:
         """The epochs of an anchor event kind in a stream: built once over every recording, mapped after.
 
         Args:
-            anchor (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The event kind each epoch is
-                anchored on.
+            anchor (EventKind): The event kind each epoch is anchored on.
             stream (str): The stream's name (see `stream`).
             window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
                 anchor's own extent when None.
-            policy (Literal['all', 'first', 'largest', 'concat']): Which of the anchors sharing a parent make epochs:
-                all, the first, the largest, or all concatenated.
-            containment (Literal['exclude', 'keep']): Whether anchors with an extent outside their ancestors' are
-                excluded or kept (and flagged).
+            policy (Policy): Which of the anchors sharing a parent make epochs: all, the first, the largest, or all
+                concatenated.
+            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept (and
+                flagged).
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
@@ -1028,22 +1067,14 @@ class View:
     @property
     def key(self, /) -> str:
         """The dataset index artifact's key, as 64 hex characters."""
-    def masks(
-        self,
-        /,
-        epochs: Epochs,
-        unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
-        *,
-        cancel: Cancel | None = None,
-    ) -> Masks:
+    def masks(self, /, epochs: Epochs, unit: EventKind, *, cancel: Cancel | None = None) -> Masks:
         """The masks over some epochs for a unit event kind.
 
         They say which units were fixated and have epochs, each epoch's NaN, and the join between units and epochs.
 
         Args:
             epochs (Epochs): Epochs of this view's dataset.
-            unit (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The unit event kind (words under
-                fixation epochs, trials under trial epochs).
+            unit (EventKind): The unit event kind (words under fixation epochs, trials under trial epochs).
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
@@ -1069,23 +1100,23 @@ class View:
     def prepare(
         self,
         /,
-        anchor: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        anchor: EventKind,
         stream: str,
         *,
-        unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        unit: EventKind,
         window: tuple[SupportsIndex, SupportsIndex] | None = None,
-        policy: typing.Literal['all', 'first', 'largest', 'concat'] = 'all',
-        containment: typing.Literal['exclude', 'keep'] = 'exclude',
-        protocol: typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment'] = 'loso',
+        policy: Policy = 'all',
+        containment: Containment = 'exclude',
+        protocol: Protocol = 'loso',
         seed: SupportsIndex = 0,
         percent: SupportsIndex = 20,
         reference: str = 'native',
         rate: SupportsFloat | SupportsIndex | None = None,
         fold: SupportsIndex | None = None,
         folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
-        transform: typing.Literal['zscore', 'euclidean'] | None = None,
-        roles: typing.Literal['train', 'validation', 'test', 'calibration'] | typing.Iterable[str] | None = None,
-        per: typing.Literal['pool', 'subject'] | None = None,
+        transform: Transform | None = None,
+        roles: Role | typing.Iterable[str] | None = None,
+        per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
     ) -> Prepared:
@@ -1097,18 +1128,14 @@ class View:
         frame. Every artifact is the one the single calls make.
 
         Args:
-            anchor (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The event kind each epoch is
-                anchored on.
+            anchor (EventKind): The event kind each epoch is anchored on.
             stream (str): The stream's name.
-            unit (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The unit event kind of the masks and
-                the split.
+            unit (EventKind): The unit event kind of the masks and the split.
             window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
                 anchor's own extent when None.
-            policy (Literal['all', 'first', 'largest', 'concat']): Which of the anchors sharing a parent make epochs.
-            containment (Literal['exclude', 'keep']): Whether anchors with an extent outside their ancestors' are
-                excluded or kept.
-            protocol (Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']): How the split holds subjects,
-                stimuli or tasks out.
+            policy (Policy): Which of the anchors sharing a parent make epochs.
+            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept.
+            protocol (Protocol): How the split holds subjects, stimuli or tasks out.
             seed (SupportsIndex): The seed of every choice the protocol makes.
             percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
             reference (str): `'native'`, `'average'`, or a kept channel's name.
@@ -1116,11 +1143,9 @@ class View:
                 recordings' own.
             fold (SupportsIndex | None): The one fold to put the frame in.
             folds (Iterable[int] | Literal['all'] | None): The folds to prepare, or `'all'`.
-            transform (Literal['zscore', 'euclidean'] | None): `zscore` or `euclidean`, fitted in the frame or in each
-                fold's frame.
-            roles (Literal['train', 'validation', 'test', 'calibration'] | Iterable[str] | None): The roles whose epochs
-                each fit sees, as `Frame.fit` takes them.
-            per (Literal['pool', 'subject'] | None): Pool every subject, or fit each on its own.
+            transform (Transform | None): `zscore` or `euclidean`, fitted in the frame or in each fold's frame.
+            roles (Role | Iterable[str] | None): The roles whose epochs each fit sees, as `Frame.fit` takes them.
+            per (Per | None): Pool every subject, or fit each on its own.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
                 eigenvalue, 0 to 1.
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
@@ -1147,8 +1172,8 @@ class View:
     def splits(
         self,
         /,
-        protocol: typing.Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment'],
-        unit: typing.Literal['sentence', 'word', 'fixation', 'word_onset', 'trial'],
+        protocol: Protocol,
+        unit: EventKind,
         *,
         seed: SupportsIndex = 0,
         percent: SupportsIndex = 20,
@@ -1157,11 +1182,9 @@ class View:
         """The split a protocol makes of a unit kind: which units train, validate, test or calibrate in each fold.
 
         Args:
-            protocol (Literal['loso', 'loso_stimulus', 'transfer_task', 'enrollment']): Leave one subject out; the same
-                on held-out stimuli; train on one task and test on another; or calibrate on some of the held-out
-                subject's stimuli and test on the rest.
-            unit (Literal['sentence', 'word', 'fixation', 'word_onset', 'trial']): The unit event kind a fold assigns
-                roles to.
+            protocol (Protocol): Leave one subject out; the same on held-out stimuli; train on one task and test on
+                another; or calibrate on some of the held-out subject's stimuli and test on the rest.
+            unit (EventKind): The unit event kind a fold assigns roles to.
             seed (SupportsIndex): The seed of every choice the protocol makes.
             percent (SupportsIndex): The share of stimuli held out (`loso_stimulus`) or used to calibrate
                 (`enrollment`), 1 to 99.
@@ -1334,13 +1357,13 @@ class View:
         Raises:
             RuntimeError: No event loop is running in this thread.
         """
-    def stream(self, /, kind: typing.Literal['neural', 'gaze', 'audio', 'auxiliary']) -> str:
+    def stream(self, /, kind: StreamKind) -> str:
         """The name of the one stream of a kind the selected recordings have.
 
         Code that asks for it need not know what a dataset calls its streams.
 
         Args:
-            kind (Literal['neural', 'gaze', 'audio', 'auxiliary']): The stream kind.
+            kind (StreamKind): The stream kind.
 
         Returns:
             str: The stream's name, such as `'eeg'`.
@@ -1418,21 +1441,7 @@ class _Buffer:
     Not for direct use: every array of the package comes back as a NumPy array whose base is one of these.
     """
 
-def synthetic(
-    store: Store,
-    kind: typing.Literal[
-        'trials',
-        'trial_cohort',
-        'reading',
-        'readers',
-        'blocks',
-        'dropouts',
-        'cap_reading',
-        'cap_readers',
-        'cap_trial_cohort',
-    ],
-    dataset: str,
-) -> str:
+def synthetic(store: Store, kind: SyntheticKind, dataset: str) -> str:
     """Builds a small synthetic dataset into a store and pins it under an id, for examples and tests.
 
     It needs no data and names no real dataset. The kinds are `trials` (three subjects' cued trials with class labels,

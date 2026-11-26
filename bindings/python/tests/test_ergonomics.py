@@ -185,7 +185,7 @@ def test_the_other_closed_sets_name_their_values_in_the_error(cohort: view.View)
 
 def test_transform_names_the_choices_in_its_error(parts: dict[str, typing.Any]) -> None:
     """An unknown transform lists the two the alias holds."""
-    with pytest.raises(ValueError, match='choose zscore or euclidean'):
+    with pytest.raises(ValueError, match='choose one of zscore, euclidean'):
         parts['frame'].fit('x')  # type: ignore[arg-type]
 
     assert set(typing.get_args(view.Transform.__value__)) == {'zscore', 'euclidean'}

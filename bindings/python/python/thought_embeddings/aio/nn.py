@@ -12,22 +12,15 @@ Example:
     True
 """
 
-from typing import Literal
-
 from .._native import Cancel
 from .._native import nn as _native
-from ..nn import Embedded
+from ..nn import Embedded, EmbedRole
 from ..store import Store
 from ._task import started
 
 
 async def embed(
-    store: Store,
-    run: str,
-    *,
-    role: Literal['train', 'validation', 'test', 'all'] = 'test',
-    device: str = 'auto',
-    cancel: Cancel | None = None,
+    store: Store, run: str, *, role: EmbedRole = 'test', device: str = 'auto', cancel: Cancel | None = None
 ) -> Embedded:
     """Awaits `the.nn.embed`: the same arguments and result.
 
@@ -36,8 +29,7 @@ async def embed(
     Args:
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
-        role (Literal['train', 'validation', 'test', 'all']): Which readings: one role of the run's fold, or `all` of
-            them.
+        role (EmbedRole): Which readings: one role of the run's fold, or `all` of them.
         device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 

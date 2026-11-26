@@ -6,14 +6,25 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use the::ir::EventKind;
+use the::store::Closed;
 use the::view::{Epoch, Fit, FoldFrame, Per, Prepared, Role, Signal, Split, View, ViewError as Error};
 
 use super::build::{epoch_spec, signal_of, split_spec};
 use super::fitted::PyFitted;
 use super::folds::{Asked, PyFoldFrame};
 use super::frame::PyFrame;
-use super::tables::{PyEpochs, PyMasks, PyNan, PySplits, role};
-use super::{event_kind, parse};
+use super::tables::{PyEpochs, PyMasks, PyNan, PySplits};
+use crate::choice::parse;
+
+/// A transform `Frame.fit` and `View.prepare` take, by name: its parameters are separate arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "lowercase", kind = "transform")]
+pub(crate) enum TransformName {
+  /// Per channel: subtract the mean, divide by the standard deviation.
+  Zscore,
+  /// Euclidean alignment, shrunk by `shrinkage`.
+  Euclidean,
+}
 
 /// Role names from one name or any iterable of names (a list, a tuple, a set).
 ///
@@ -53,29 +64,24 @@ pub(super) fn fit_of(
     return Ok(None);
   };
 
-  let mut fit = match transform {
-    "zscore" if shrinkage != 0.0 => {
+  let mut fit = match parse::<TransformName>(transform)? {
+    TransformName::Zscore if shrinkage != 0.0 => {
       return Err(PyValueError::new_err("shrinkage applies to euclidean, not zscore"));
     }
-    "zscore" => Fit::zscore(),
-    "euclidean" => Fit::euclidean(shrinkage),
-    other => {
-      return Err(PyValueError::new_err(format!(
-        "unknown transform {other:?}; choose zscore or euclidean"
-      )));
-    }
+    TransformName::Zscore => Fit::zscore(),
+    TransformName::Euclidean => Fit::euclidean(shrinkage),
   };
 
   if let Some(roles) = roles {
     let roles: Vec<Role> = role_names(roles)?
       .iter()
-      .map(|name| role(name))
+      .map(|name| parse::<Role>(name))
       .collect::<PyResult<_>>()?;
     fit = fit.roles_of(&roles);
   }
 
   if let Some(per) = per {
-    fit = fit.per_of(parse::<Per>("per", per, &["pool", "subject"])?);
+    fit = fit.per_of(parse::<Per>(per)?);
   }
 
   Ok(Some(fit))
@@ -197,7 +203,7 @@ impl Request {
         wanted.policy,
         wanted.containment,
       )?,
-      unit: event_kind(wanted.unit)?,
+      unit: parse::<EventKind>(wanted.unit)?,
       split: split_spec(wanted.protocol, wanted.unit, wanted.seed, wanted.percent)?,
       signal: signal_of(wanted.reference, wanted.rate),
       fold: wanted.fold,

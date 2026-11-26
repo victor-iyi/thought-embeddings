@@ -16,6 +16,9 @@ use crate::convert::to_python;
 use crate::ir::dataset_record_at;
 use crate::store::{PyStore, to_py};
 use crate::task::{Deliver, json, run_body};
+use crate::view::{Typed, record_hint};
+
+record_hint!(FetchHint, "thought_embeddings.ingest.source", "FetchRecord");
 
 /// Engine options for one call: `jobs` units and `downloads` files at once, listing again when `refresh`, cancelled
 /// through `cancel`.
@@ -101,25 +104,27 @@ pub(super) fn fetching(store: &PyStore, dataset: &str, source: Option<PathBuf>) 
 #[pyfunction]
 #[pyo3(signature = (
   store, dataset = "zuco1", source = None, downloads = None, *, refresh = false, cancel = None
-) -> "dict[str, object]")]
-pub(crate) fn fetch(
-  py: Python<'_>,
+))]
+pub(crate) fn fetch<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   source: Option<PathBuf>,
   downloads: Option<usize>,
   refresh: bool,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, FetchHint>> {
   let Fetching { store, adapter, root } = fetching(store.get(), dataset, source)?;
   let cancel = job_cancel(cancel.map(Bound::get));
 
-  run_body(py, "fetch", &cancel, move |cancel| {
+  let record = run_body(py, "fetch", &cancel, move |cancel| {
     let summary =
       the::ingest::fetch(&store, adapter, &root, &options(None, downloads, refresh, cancel)).map_err(to_py_ingest)?;
 
     Ok(json(fetch_record(&summary)))
-  })
+  })?;
+
+  Ok(Typed::new(record.into_bound(py)))
 }
 
 /// Compares every unit's native digest with an independent reader's reference digest (`<stem>.json`).

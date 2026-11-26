@@ -7,7 +7,7 @@ use the::view::{Batch, Ring};
 
 use super::array::{NdArray, array};
 use super::frame::basis;
-use super::tables::ROLE_NAMES;
+use the::view::Role;
 
 /// Epochs packed for a model: every epoch's rows end to end, unpadded, with offsets and what each epoch is.
 ///
@@ -143,7 +143,7 @@ impl PyBatch {
       batch
         .roles()
         .iter()
-        .filter_map(|&r| ROLE_NAMES.get(usize::from(r)))
+        .filter_map(|&r| Role::NAMES.get(usize::from(r)))
         .collect::<std::collections::BTreeSet<_>>()
     )
   }

@@ -21,31 +21,55 @@ Example:
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Literal, cast
+from typing import Final, TypedDict, cast
 
 from .._native import Cancel
 from .._native import compute as _native
 from ..store import Store
 
-type Backend = Literal['flex', 'metal', 'cuda', 'rocm', 'vulkan']
-"""A backend a device name can start with."""
-
-type Precision = Literal['f32', 'f16', 'bf16']
-"""The precision a recipe can ask for; `f32` is the one this phase runs."""
+Backend = _native.Backend
+FloatKind = _native.FloatKind
+Precision = _native.Precision
 
 type _Record = Mapping[str, object]
 
-BACKENDS: Final = cast('tuple[Backend, ...]', tuple(_native.BACKENDS))
+BACKENDS: Final = tuple(_native.BACKENDS)
 """Every backend a device name can start with, compiled into this build or not."""
 
-BUILT: Final = cast('tuple[Backend, ...]', tuple(_native.BUILT))
+BUILT: Final = tuple(_native.BUILT)
 """The backends compiled into this build, in the order `auto` tries them."""
 
-PRECISIONS: Final = cast('tuple[Precision, ...]', tuple(_native.PRECISIONS))
+PRECISIONS: Final = tuple(_native.PRECISIONS)
 """The precisions a recipe can ask for."""
 
 ComputeError = _native.ComputeError
 """Raised for a device name that does not parse, a backend this build lacks, or a device the machine does not have."""
+
+
+class DeviceRecord(TypedDict):
+    """One device as the native `devices` and `resolve` return it, every key of it: what `Device` is read from.
+
+    Attributes:
+        id (str): The device as a name takes it, such as `metal:0`.
+        backend (Backend): Its backend.
+        index (int): Its index among that backend's devices on this machine.
+        name (str): The device's own name, or the host's CPU architecture for `flex`.
+        memory_bytes (int | None): The device's memory in bytes where the backend reports it.
+        unified_memory (bool): Whether the device works in the host's memory.
+        driver (str | None): The driver or kernel target where the backend reports one.
+        floats (list[FloatKind]): The float types the device computes in.
+        fingerprint (str): BLAKE3 of what the device is, as 64 hex digits.
+    """
+
+    id: str
+    backend: Backend
+    index: int
+    name: str
+    memory_bytes: int | None
+    unified_memory: bool
+    driver: str | None
+    floats: list[FloatKind]
+    fingerprint: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,22 +95,22 @@ class Device:
     memory_bytes: int | None
     unified_memory: bool
     driver: str | None
-    floats: tuple[str, ...]
+    floats: tuple[FloatKind, ...]
     fingerprint: str
 
     @staticmethod
-    def _from(record: _Record) -> Device:
+    def _from(record: DeviceRecord) -> Device:
         """Reads one device record, every key once."""
         return Device(
-            id=cast('str', record['id']),
-            backend=cast('Backend', record['backend']),
-            index=cast('int', record['index']),
-            name=cast('str', record['name']),
-            memory_bytes=cast('int | None', record['memory_bytes']),
-            unified_memory=cast('bool', record['unified_memory']),
-            driver=cast('str | None', record['driver']),
-            floats=tuple(cast('list[str]', record['floats'])),
-            fingerprint=cast('str', record['fingerprint']),
+            id=record['id'],
+            backend=record['backend'],
+            index=record['index'],
+            name=record['name'],
+            memory_bytes=record['memory_bytes'],
+            unified_memory=record['unified_memory'],
+            driver=record['driver'],
+            floats=tuple(record['floats']),
+            fingerprint=record['fingerprint'],
         )
 
 
@@ -279,6 +303,8 @@ __all__ = [
     'Backend',
     'ComputeError',
     'Device',
+    'DeviceRecord',
+    'FloatKind',
     'Precision',
     'WarmReport',
     'WarmShape',
