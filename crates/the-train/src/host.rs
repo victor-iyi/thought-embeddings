@@ -4,11 +4,11 @@
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use the_compute::{BUILT, Compute, ComputeError, DeviceIdentity, Settings, TuningReport, tuning_report};
+use the_compute::{BUILT, Compute, ComputeError, DeviceIdentity, DeviceSpec, Settings, TuningReport, tuning_report};
 use the_store::{Cancel, StoreError};
 
 use crate::error::TrainError;
-use crate::parts::{PARTS, PartInfo, SLOTS};
+use crate::parts::{Needs, PARTS, PartInfo, Slot};
 
 /// One device as the dashboard's Devices page reads it: the device's own fields, and the build's tuning state.
 #[derive(Serialize)]
@@ -30,7 +30,7 @@ struct PartEntry {
   /// Its fields, each with its default when it has one.
   fields: Vec<FieldEntry>,
   /// The IR capabilities it needs, each `a` or `a|b`.
-  needs: &'static [&'static str],
+  needs: Needs,
 }
 
 /// One field of a part, as the Parts page reads it.
@@ -81,9 +81,9 @@ pub fn devices(settings: &Settings, cancel: &Cancel) -> Result<Value, TrainError
 /// Every slot with its parts, as `{"slots": [{"slot", "parts": [{"name", "version", "fields", "needs"}]}]}`.
 #[must_use]
 pub fn parts_by_slot() -> Value {
-  let slots: Vec<Value> = SLOTS
-    .iter()
-    .map(|&slot| {
+  let slots: Vec<Value> = Slot::ALL
+    .into_iter()
+    .map(|slot| {
       let parts: Vec<PartEntry> = PARTS.iter().filter(|part| part.slot == slot).map(entry).collect();
 
       json!({ "slot": slot, "parts": parts })
@@ -133,17 +133,17 @@ const DEVICE_THREAD: &str = "the-device";
 /// # Examples
 ///
 /// ```no_run
-/// use the_compute::Settings;
+/// use the_compute::{DeviceSpec, Settings};
 ///
 /// let settings = Settings::in_dir(std::env::temp_dir().join("the-tuning"));
 /// let (compute, spec) =
-///   the_train::host::resolve_beside(Some("flex"), &settings, || Ok::<_, the_train::error::TrainError>("a spec"))?;
+///   the_train::host::resolve_beside(Some(DeviceSpec::FLEX), &settings, || Ok::<_, the_train::error::TrainError>("a spec"))?;
 ///
 /// assert_eq!(spec, "a spec");
 /// println!("{}", compute.identity().id);
 /// # Ok::<(), the_train::error::TrainError>(())
 /// ```
-pub fn resolve_beside<T, E, F>(requested: Option<&str>, settings: &Settings, reads: F) -> Result<(Compute, T), E>
+pub fn resolve_beside<T, E, F>(requested: Option<DeviceSpec>, settings: &Settings, reads: F) -> Result<(Compute, T), E>
 where
   F: FnOnce() -> Result<T, E>,
   E: From<ComputeError>,

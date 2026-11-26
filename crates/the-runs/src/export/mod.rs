@@ -12,13 +12,11 @@ mod csv;
 mod json;
 mod tfevents;
 
-use std::fmt;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use std::str::FromStr;
 
-use the_store::{BlobWriter, Store};
+use the_store::{BlobWriter, Closed, Store};
 
 pub use crc::{crc32c, masked};
 pub use csv::{COLUMNS, csv};
@@ -34,8 +32,9 @@ const ZST: &str = ".zst";
 /// The suffix of an export's file until it is whole.
 const PARTIAL: &str = ".partial";
 
-/// An export's format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An export's format: `csv`, `tfevents` or `json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "lowercase", kind = "export format")]
 pub enum Format {
   /// CSV, long form.
   Csv,
@@ -43,29 +42,6 @@ pub enum Format {
   TfEvents,
   /// The run as JSON.
   Json,
-}
-
-impl FromStr for Format {
-  type Err = String;
-
-  fn from_str(text: &str) -> Result<Self, Self::Err> {
-    match text {
-      "csv" => Ok(Self::Csv),
-      "tfevents" => Ok(Self::TfEvents),
-      "json" => Ok(Self::Json),
-      other => Err(format!("`{other}` is not an export format: csv, tfevents or json")),
-    }
-  }
-}
-
-impl fmt::Display for Format {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(match self {
-      Self::Csv => "csv",
-      Self::TfEvents => "tfevents",
-      Self::Json => "json",
-    })
-  }
 }
 
 /// Writes `reader`'s run as `format` to `out`.

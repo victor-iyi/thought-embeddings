@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use the_runs::event::{Event, Line, Same, ScalarName};
+use the_runs::AttemptId;
+use the_runs::event::{Event, EventKind, Line, Same, ScalarName};
 use the_runs::testing::{self, Synthetic};
 use the_store::{Key, Store};
 
@@ -32,7 +33,7 @@ fn resume(attempt: u32, seq: u64) -> Line {
     u: seq,
     event: Event::Resume {
       attempt,
-      id: format!("attempt-{attempt}"),
+      id: AttemptId::from_bytes(u64::from(attempt).to_be_bytes()),
       after: None,
       restored: None,
       lost_units: 0,
@@ -208,7 +209,7 @@ fn the_column_store_never_passes_its_bound() -> Checked {
   let _ = growing.insert(*run, RunColumns::from_lines(lines));
   let template = lines
     .iter()
-    .find(|line| line.line.event.kind() == "scalars")
+    .find(|line| line.line.event.kind() == EventKind::Scalars)
     .ok_or("a scalars line")?;
 
   for seq in 10_000..12_000 {
@@ -217,6 +218,16 @@ fn the_column_store_never_passes_its_bound() -> Checked {
     growing.extend(run, &line);
     assert!(growing.bytes() <= bound, "{} bytes past {bound}", growing.bytes());
   }
+
+  Ok(())
+}
+
+#[test]
+fn an_axis_is_named_in_a_request_and_a_reply_as_the_page_spells_it() -> Checked {
+  assert_eq!(Axis::NAMES, ["units", "epochs", "time"]);
+  assert_eq!(serde_json::to_string(&Axis::ALL)?, r#"["units","epochs","time"]"#);
+  assert_eq!(Axis::from_name("time"), Some(Axis::Time));
+  assert_eq!(Axis::from_name("Time"), None);
 
   Ok(())
 }

@@ -32,7 +32,7 @@ use crate::error::{RunsError, io, json};
 use crate::event::Open;
 
 /// The store's local area that holds every live folder.
-pub const AREA: &str = the_store::areas::LIVE;
+pub const AREA: the_store::Area = the_store::Area::Live;
 
 /// The lock file's name inside a live folder.
 pub(crate) const LOCK: &str = "lock";

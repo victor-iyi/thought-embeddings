@@ -9,7 +9,7 @@ use std::error::Error;
 
 use the_ir::Requirement;
 use the_store::{Cancel, Store};
-use the_train::catalog::{Catalog, CatalogError, FoldNames, PlanOptions};
+use the_train::catalog::{Catalog, CatalogError, FoldNames, PlanOptions, ProtocolName};
 use the_train::contrastive::run_key;
 use the_train::error::TrainError;
 use the_train::keys::RunSpec;
@@ -237,8 +237,14 @@ fn each_demo_experiment_needs_nothing_its_fixture_lacks() -> TestResult {
 
     // The tasks are the fixture's own, read from its index.
     let view = View::open(&store, dataset)?;
-    let index_tasks: BTreeSet<&String> = view.dataset().index().tasks.iter().collect();
-    let tasks: BTreeSet<&String> = experiment.tasks[dataset].iter().collect();
+    let index_tasks: BTreeSet<&str> = view
+      .dataset()
+      .index()
+      .tasks
+      .iter()
+      .map(the_ir::TaskId::as_str)
+      .collect();
+    let tasks: BTreeSet<&str> = experiment.tasks[dataset].iter().map(String::as_str).collect();
     assert_eq!(tasks, index_tasks, "{}", experiment.name);
   }
 
@@ -464,8 +470,8 @@ fn one_runs_spec_from_the_catalogue_or_a_scratch_recipe_has_the_key_the_plan_giv
 fn a_recipe_files_protocol_is_the_one_named_or_the_only_one() -> TestResult {
   let mut catalog = Catalog::read(&demo_catalogue())?;
 
-  assert_eq!(catalog.choose_protocol(None)?.name, "loso");
-  assert_eq!(catalog.choose_protocol(Some("loso"))?.name, "loso");
+  assert_eq!(catalog.choose_protocol(None)?.name, ProtocolName::Loso);
+  assert_eq!(catalog.choose_protocol(Some("loso"))?.name, ProtocolName::Loso);
 
   let unknown = catalog.choose_protocol(Some("lopo")).err().ok_or("lopo is refused")?;
   assert!(
@@ -478,10 +484,13 @@ fn a_recipe_files_protocol_is_the_one_named_or_the_only_one() -> TestResult {
   );
 
   let mut second = catalog.protocols[0].clone();
-  second.name = "loso_stimulus".to_owned();
+  second.name = ProtocolName::LosoStimulus;
   catalog.protocols.push(second);
 
-  assert_eq!(catalog.choose_protocol(Some("loso_stimulus"))?.name, "loso_stimulus");
+  assert_eq!(
+    catalog.choose_protocol(Some("loso_stimulus"))?.name,
+    ProtocolName::LosoStimulus
+  );
   let several = catalog.choose_protocol(None).err().ok_or("several and none named")?;
   assert!(
     matches!(&several, TrainError::Catalog(CatalogError::Invalid { reason, .. }) if reason.contains("loso, loso_stimulus")),

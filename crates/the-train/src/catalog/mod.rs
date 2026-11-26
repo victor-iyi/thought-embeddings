@@ -27,7 +27,9 @@ mod specs;
 
 use std::path::{Path, PathBuf};
 
-pub use file::{Arm, Experiment, FoldNames, PlanOptions, Protocol, Scope};
+pub use file::{
+  Arm, Experiment, ExperimentRole, ExperimentStatus, FoldNames, PlanOptions, Protocol, ProtocolName, Scope,
+};
 
 use crate::error::TrainError;
 use crate::recipe::{Recipe, RecipeError};
@@ -166,8 +168,8 @@ impl Catalog {
     self
       .protocols
       .iter()
-      .find(|protocol| protocol.name == name)
-      .ok_or_else(|| unknown("protocol", name, self.protocols.iter().map(|p| p.name.as_str())).into())
+      .find(|protocol| protocol.name.name() == name)
+      .ok_or_else(|| unknown("protocol", name, self.protocols.iter().map(|p| p.name.name())).into())
   }
 
   /// The recipe of an experiment's arm: the base recipe (its file's, or the extended experiment's, with the

@@ -30,7 +30,7 @@ pub fn publish_state(
   files: Vec<(String, Vec<u8>)>,
   card: &serde_json::Value,
 ) -> Result<(Artifact, Outcome), RunsError> {
-  let recipe = state_recipe(run, unit, &attempt.id, part, epoch)?;
+  let recipe = state_recipe(run, unit, attempt.id, part, epoch)?;
   let card = serde_json::to_vec_pretty(card).map_err(json(CARD))?;
 
   produce(store, &recipe, Determinism::Recipe, move |dir| {

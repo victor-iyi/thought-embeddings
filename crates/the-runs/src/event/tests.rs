@@ -41,7 +41,7 @@ fn an_open(key: Key) -> Open {
     schema: SCHEMA.to_owned(),
     run: key,
     attempt: 1,
-    id: "0123456789abcdef".into(),
+    id: AttemptId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
     name: "demo".into(),
     experiment: "e".into(),
     arm: "a".into(),
@@ -123,7 +123,7 @@ fn one_of_each() -> Result<Vec<Event>, Box<dyn std::error::Error>> {
     },
     Event::Resume {
       attempt: 2,
-      id: "fedcba9876543210".into(),
+      id: AttemptId::from_bytes([0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10]),
       after: Some(key),
       restored: Some(Parent {
         segment: key,
@@ -189,7 +189,7 @@ fn each_variant_has_one_listed_kind_and_its_line_reads_back() -> Result<(), Box<
   );
 
   let kinds = events.iter().map(Event::kind).collect::<Vec<_>>();
-  assert_eq!(kinds, KINDS);
+  assert_eq!(kinds, EventKind::ALL);
 
   for (seq, event) in (0..).zip(events) {
     let kind = event.kind();
@@ -220,3 +220,48 @@ fn every_kind_is_listed_once_in_snake_case() {
     assert_eq!(super::KINDS.iter().filter(|other| **other == kind).count(), 1, "{kind}");
   }
 }
+
+#[test]
+fn the_written_names_of_kinds_states_and_an_open_are_unchanged() -> Result<(), Box<dyn std::error::Error>> {
+  let names = |values: &[State]| serde_json::to_string(values);
+
+  assert_eq!(
+    names(&State::ALL)?,
+    r#"["pending","claimed","preparing","running","paused","stopped","finishing","finished","failed","stale","foreign"]"#
+  );
+  assert_eq!(
+    KINDS,
+    [
+      "open",
+      "phase",
+      "scalars",
+      "counter",
+      "score",
+      "selection",
+      "state",
+      "sealed",
+      "control",
+      "resume",
+      "frozen",
+      "warn",
+      "note",
+      "episode",
+      "end"
+    ]
+  );
+
+  let open = serde_json::to_string(&an_open(Key::from_bytes([7; 32])))?;
+  assert_eq!(open, OPEN_JSON);
+
+  Ok(())
+}
+
+/// The golden of [`an_open`]'s serde form.
+const OPEN_JSON: &str = concat!(
+  r#"{"schema":"the.run.events/1","run":"0707070707070707070707070707070707070707070707070707070707070707","#,
+  r#""attempt":1,"id":"0123456789abcdef","name":"demo","experiment":"e","arm":"a","scratch":false,"dataset":"d","#,
+  r#""tasks":["t"],"protocol":"p","seed":1,"fold":{"held_out":[],"validation":[],"train":[]},"recipe":{},"#,
+  r#""exec":{},"inputs":"0707070707070707070707070707070707070707070707070707070707070707","unit":"update","#,
+  r#""total":4,"build":{},"host":{"name":"","os":"","cores":0,"memory_bytes":0},"device":{},"numerics":{},"#,
+  r#""text":{},"refused":{},"pid":1}"#
+);

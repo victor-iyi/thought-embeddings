@@ -3,6 +3,7 @@
 use the_store::{Determinism, Store, write_file};
 
 use super::{CARD, StatePart, produce, publish_state, state_recipe};
+use crate::AttemptId;
 use crate::segment::chain::Attempt;
 
 /// A state's files as a seal hands them over, the basis in its subfolder.
@@ -33,7 +34,7 @@ fn a_state_written_in_parallel_has_the_key_and_bytes_of_one_written_in_series() 
   let run = the_store::Key::from_bytes([7; 32]);
   let attempt = Attempt {
     number: 1,
-    id: "0123456789abcdef".to_owned(),
+    id: AttemptId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
     restored: None,
   };
   let card = serde_json::json!({ "run": run, "unit": 3 });
@@ -42,7 +43,7 @@ fn a_state_written_in_parallel_has_the_key_and_bytes_of_one_written_in_series() 
   // The same state written one file after another, as a reference.
   let root = tempfile::tempdir()?;
   let serial = Store::open(root.path().join("serial"))?;
-  let recipe = state_recipe(&run, 3, &attempt.id, StatePart::Full, "test")?;
+  let recipe = state_recipe(&run, 3, attempt.id, StatePart::Full, "test")?;
   let (reference, _) = produce(&serial, &recipe, Determinism::Recipe, |dir| {
     let mut entries = Vec::new();
 
@@ -83,6 +84,39 @@ fn a_state_written_in_parallel_has_the_key_and_bytes_of_one_written_in_series() 
       );
     }
   }
+
+  Ok(())
+}
+
+#[test]
+fn a_state_key_and_its_params_are_unchanged() -> Result<(), Box<dyn std::error::Error>> {
+  let run = the_store::Key::from_bytes([7; 32]);
+  let recipe = state_recipe(
+    &run,
+    3,
+    AttemptId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
+    StatePart::Full,
+    "test",
+  )?;
+
+  assert_eq!(
+    recipe.key().to_string(),
+    "72397eca000de1d72ba2d7803fa6ff99687455171d15ff8069916670dfc1e1b5"
+  );
+
+  let attempt = Attempt {
+    number: 3,
+    id: AttemptId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
+    restored: None,
+  };
+  assert_eq!(
+    serde_json::to_string(&attempt)?,
+    r#"{"number":3,"id":"0123456789abcdef","restored":null}"#
+  );
+  assert_eq!(
+    serde_json::from_str::<Attempt>(&serde_json::to_string(&attempt)?)?,
+    attempt
+  );
 
   Ok(())
 }

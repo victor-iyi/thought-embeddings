@@ -348,7 +348,7 @@ fn a_run_whose_validators_are_not_its_folds_is_refused() -> TestResult {
     .index()
     .recordings
     .iter()
-    .map(|entry| entry.id.subject.clone())
+    .map(|entry| entry.id.subject.to_string())
     .filter(|subject| *subject != spec.held_out && !spec.validation.contains(subject) && subject != "grand")
     .take(1)
     .collect();

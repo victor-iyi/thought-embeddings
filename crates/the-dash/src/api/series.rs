@@ -24,7 +24,7 @@ pub(crate) struct SeriesReply {
   /// The run.
   run: Key,
   /// The axis.
-  x: &'static str,
+  x: Axis,
   /// The width asked for, within the bound.
   px: usize,
   /// Every series name the run has.
@@ -38,7 +38,7 @@ pub(crate) struct SeriesRoute {
   /// The run as asked for.
   id: String,
   /// The axis, or why the request's does not read: refused once the run is found, as before.
-  axis: Result<(Axis, String), String>,
+  axis: Result<Axis, String>,
   /// The width, or why the request's does not read.
   px: Result<usize, String>,
   /// The series asked for.
@@ -54,9 +54,7 @@ impl SeriesRoute {
   #[expect(clippy::unnecessary_wraps, reason = "every route maker returns a Result")]
   pub(crate) fn new(shared: &Shared, id: &str, request: &Request) -> Result<Self, DashError> {
     let axis_name = request.param("x").unwrap_or("units");
-    let axis = Axis::parse(axis_name)
-      .map(|axis| (axis, axis_name.to_owned()))
-      .ok_or_else(|| format!("the axis `{axis_name}` is not units, epochs or time"));
+    let axis = Axis::from_name(axis_name).ok_or_else(|| format!("the axis `{axis_name}` is not units, epochs or time"));
 
     Ok(Self {
       id: id.to_owned(),
@@ -79,11 +77,11 @@ impl ViewRoute for SeriesRoute {
   }
 
   fn pick(&self, _: &Shared, run: &Key, view: &RunColumns) -> Result<SeriesReply, DashError> {
-    let (axis, axis_name) = self.axis.clone().map_err(ApiError::BadRequest)?;
+    let axis = self.axis.clone().map_err(ApiError::BadRequest)?;
     let px = self.px.clone().map_err(ApiError::BadRequest)?;
     let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
 
-    Ok(reply(*run, axis, &axis_name, px, &names, view))
+    Ok(reply(*run, axis, px, &names, view))
   }
 
   fn answer(&self, _: &Shared, picked: Vec<(Key, SeriesReply)>) -> Result<Response, DashError> {
@@ -97,7 +95,7 @@ impl ViewRoute for SeriesRoute {
 }
 
 /// The reply for `names` of `columns`.
-fn reply(run: Key, axis: Axis, axis_name: &str, px: usize, names: &[&str], columns: &RunColumns) -> SeriesReply {
+fn reply(run: Key, axis: Axis, px: usize, names: &[&str], columns: &RunColumns) -> SeriesReply {
   let series = names
     .iter()
     .map(|name| ((*name).to_owned(), reduce(&run, columns.series(name), axis, px)))
@@ -105,11 +103,7 @@ fn reply(run: Key, axis: Axis, axis_name: &str, px: usize, names: &[&str], colum
 
   SeriesReply {
     run,
-    x: match axis_name {
-      "epochs" => "epochs",
-      "time" => "time",
-      _ => "units",
-    },
+    x: axis,
     px,
     names: columns.names().into_iter().map(str::to_owned).collect(),
     series,

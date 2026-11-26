@@ -23,10 +23,9 @@ mod prune;
 use serde::{Deserialize, Serialize};
 use the_store::{Key, Store, StoreError};
 
-pub use prune::{
-  COMPUTE, DOWNLOADS, DOWNLOADS_AFTER, PruneOptions, PruneReport, Pruned, STALE_AFTER, TUNING_AFTER, prune,
-};
+pub use prune::{DOWNLOADS_AFTER, PruneOptions, PruneReport, Pruned, STALE_AFTER, TUNING_AFTER, prune};
 
+use crate::RunId;
 use crate::artifacts::StatePart;
 use crate::error::RunsError;
 use crate::live::{self, Live, Opened};
@@ -43,11 +42,8 @@ pub const KEEP_PREFIX: &str = "keep.";
 
 /// A run's short id: the first 16 hex digits of its key.
 #[must_use]
-pub fn id(run: &Key) -> String {
-  let mut hex = run.to_hex();
-  hex.truncate(16);
-
-  hex
+pub fn id(run: &Key) -> RunId {
+  RunId::of(run)
 }
 
 /// One of the pins a run sets.

@@ -242,7 +242,7 @@ impl Attempt<'_> {
       store: &self.life.store,
     };
     let cards = program.evaluate(&mut cx)?;
-    let metric = self.selection.rule().metric.clone();
+    let metric = self.selection.rule().metric;
 
     for (index, scored) in cards.into_iter().enumerate() {
       let purpose = if index == 0 {
@@ -250,7 +250,7 @@ impl Attempt<'_> {
       } else {
         Purpose::Monitor
       };
-      let named = (index == 0).then(|| metric_of(scored.card.get(), &metric)).flatten();
+      let named = (index == 0).then(|| metric_of(scored.card.get(), metric)).flatten();
       let of = self
         .sink
         .score(self.unit, purpose, &scored.label, scored.key, scored.card)?;
@@ -267,7 +267,7 @@ impl Attempt<'_> {
           scorecard: scored.key,
           value: scored.value,
           best,
-          metric: Some(json!({ "metric": metric })),
+          metric: serde_json::to_value(metric).ok(),
         },
       )?;
 

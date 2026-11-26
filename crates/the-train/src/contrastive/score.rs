@@ -371,20 +371,6 @@ fn texts_of(readings: &UnitReadings, rows: &[usize]) -> Vec<u64> {
   texts
 }
 
-/// The label a gallery's card goes by: its kind, and its band after a colon (`text_length_band:1`).
-#[must_use]
-pub(crate) fn label(spec: GallerySpec) -> String {
-  let kind = serde_json::to_value(spec)
-    .ok()
-    .and_then(|value| value.get("kind").and_then(|kind| kind.as_str().map(str::to_owned)))
-    .unwrap_or_else(|| spec.to_string());
-
-  match spec.band() {
-    Some(tol) => format!("{kind}:{tol}"),
-    None => kind,
-  }
-}
-
 /// `values` (`rows` of `dim` f32, row `i` reading `at[i]`) placed in a zero matrix of one row per reading.
 ///
 /// # Errors

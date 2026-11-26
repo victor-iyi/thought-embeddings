@@ -37,12 +37,12 @@ use the_compute::Precision;
 use the_ir::Requirement;
 use the_runs::diff::Difference;
 
-pub use exec::{Budget, Checkpoint, EvalDevice, Exec, FeedMode, Keep, Ladder, MaskSource, WindowSteps};
+pub use exec::{Budget, Checkpoint, DeviceName, EvalDevice, Exec, FeedMode, Keep, Ladder, MaskSource, WindowSteps};
 pub use text::toml_text;
 
 use crate::parts::{
-  self, Decay, Eval, FitPart, LossPart, ModelPart, OptimPart, PartRef, PartsError, Program, SamplerPart, SchedulePart,
-  SelectPart, TextPart, ViewPart, ViewWindow,
+  self, Decay, Eval, FitPart, LossPart, ModelPart, Needs, OptimPart, PartRef, PartsError, Program, SamplerPart,
+  SchedulePart, SelectPart, Slot, TextPart, ViewPart, ViewWindow,
 };
 
 /// The recipe schema this build reads.
@@ -183,25 +183,23 @@ impl Recipe {
       });
     };
 
-    let mut take = |name: &str| table.remove(name);
-
     let recipe = Self {
-      schema: field("schema", take("schema"), RECIPE_SCHEMA)?,
-      program: slot("program", take("program"))?,
-      precision: field("precision", take("precision"), Precision::F32)?,
-      replicate: field("replicate", take("replicate"), String::new())?,
-      view: slot("view", take("view"))?,
-      fit: slot("fit", take("fit"))?,
-      model: slot("model", take("model"))?,
-      text: slot("text", take("text"))?,
-      sampler: slot("sampler", take("sampler"))?,
-      loss: slot("loss", take("loss"))?,
-      optim: slot("optim", take("optim"))?,
-      schedule: slot("schedule", take("schedule"))?,
-      budget: field("budget", take("budget"), Budget::default())?,
-      select: slot("select", take("select"))?,
-      eval: slot("eval", take("eval"))?,
-      exec: field("exec", take("exec"), Exec::default())?,
+      schema: field("schema", table.remove("schema"), RECIPE_SCHEMA)?,
+      program: slot(&mut table, Slot::Program)?,
+      precision: field("precision", table.remove("precision"), Precision::F32)?,
+      replicate: field("replicate", table.remove("replicate"), String::new())?,
+      view: slot(&mut table, Slot::View)?,
+      fit: slot(&mut table, Slot::Fit)?,
+      model: slot(&mut table, Slot::Model)?,
+      text: slot(&mut table, Slot::Text)?,
+      sampler: slot(&mut table, Slot::Sampler)?,
+      loss: slot(&mut table, Slot::Loss)?,
+      optim: slot(&mut table, Slot::Optim)?,
+      schedule: slot(&mut table, Slot::Schedule)?,
+      budget: field("budget", table.remove("budget"), Budget::default())?,
+      select: slot(&mut table, Slot::Select)?,
+      eval: slot(&mut table, Slot::Eval)?,
+      exec: field("exec", table.remove("exec"), Exec::default())?,
     };
 
     if let Some(name) = table.keys().next() {
@@ -272,21 +270,21 @@ impl Recipe {
   /// sorted by their text, with every requirement another one implies left out.
   #[must_use]
   pub fn requires(&self) -> Vec<Requirement> {
-    let mut needs: Vec<&str> = Vec::new();
+    let needs = [
+      self.program.info().requires,
+      self.view.needs(),
+      self.fit.info().requires,
+      self.model.info().requires,
+      self.text.needs(),
+      self.sampler.info().requires,
+      self.loss.info().requires,
+      self.optim.info().requires,
+      self.schedule.info().requires,
+      self.select.info().requires,
+      Eval::PARTS[0].requires,
+    ];
 
-    needs.extend(self.program.info().requires);
-    needs.extend(self.view.needs());
-    needs.extend(self.fit.info().requires);
-    needs.extend(self.model.info().requires);
-    needs.extend(self.text.needs());
-    needs.extend(self.sampler.info().requires);
-    needs.extend(self.loss.info().requires);
-    needs.extend(self.optim.info().requires);
-    needs.extend(self.schedule.info().requires);
-    needs.extend(self.select.info().requires);
-    needs.extend(Eval::PARTS[0].requires);
-
-    parts::union(parts::needs(&needs))
+    parts::union(needs.into_iter().flat_map(Needs::requirements))
   }
 
   /// The paths at which two recipes differ, `[exec]` included, in path order.
@@ -367,8 +365,11 @@ impl<'de> Deserialize<'de> for Recipe {
 /// # Errors
 ///
 /// [`RecipeError::Part`].
-fn slot<T: DeserializeOwned + Serialize + Default>(name: &str, value: Option<Value>) -> Result<T, RecipeError> {
-  let Some(mut value) = value else {
+fn slot<T: DeserializeOwned + Serialize + Default>(
+  table: &mut Map<String, Value>,
+  slot: Slot,
+) -> Result<T, RecipeError> {
+  let Some(mut value) = table.remove(slot.name()) else {
     return Ok(T::default());
   };
 
@@ -381,11 +382,11 @@ fn slot<T: DeserializeOwned + Serialize + Default>(name: &str, value: Option<Val
     table.insert("kind".to_owned(), kind.clone());
   }
 
-  parts::check_kind(name, &value)?;
+  parts::check_kind(slot, &value)?;
 
   serde_json::from_value(value).map_err(|error| {
     PartsError::Table {
-      slot: name.to_owned(),
+      slot,
       message: error.to_string(),
     }
     .into()

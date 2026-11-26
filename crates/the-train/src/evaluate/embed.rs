@@ -1,6 +1,6 @@
 //! `train.embeddings`: every reading of a finished run's fold, embedded in f32 by its selected weights, in unit order.
 
-use the_compute::{Compute, NUMERICS_EPOCH};
+use the_compute::{Compute, DeviceSpec, NUMERICS_EPOCH};
 use the_runs::artifacts::{NO_ROLE, embeddings_recipe, publish_embeddings, read_embeddings};
 use the_store::{Artifact, Cancel, Key, Outcome, Store};
 use the_verdict::artifacts::{StoredUnitReadings, unit_readings};
@@ -11,6 +11,33 @@ use crate::contrastive::{Inputs, LoadedModel, Weights, rebuilt};
 use crate::error::TrainError;
 use crate::lifecycle::FinishedRun;
 use crate::recipe::EvalDevice;
+
+/// Which readings of a run's fold to embed: one role of the three a fold scores with, or every role it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, the_store::Closed)]
+#[closed(rename_all = "lowercase", kind = "role")]
+pub enum EmbedRole {
+  /// The readings the model trained on.
+  Train,
+  /// The readings that selected the model.
+  Validation,
+  /// The held-out subject's readings that are scored.
+  Test,
+  /// Every role of the fold.
+  All,
+}
+
+impl EmbedRole {
+  /// The fold roles this names: one of them, or every role for [`EmbedRole::All`].
+  #[must_use]
+  pub const fn roles(self) -> &'static [Role] {
+    match self {
+      Self::Train => &[Role::Train],
+      Self::Validation => &[Role::Validation],
+      Self::Test => &[Role::Test],
+      Self::All => &Role::ALL,
+    }
+  }
+}
 
 /// What runs beside a held-out embedding's last device read: the next run's build, on the same thread.
 pub(crate) type Next<'n> = &'n mut dyn FnMut() -> Result<(), TrainError>;
@@ -198,7 +225,7 @@ fn make(
   let compute = match inputs.spec.recipe.exec.eval_device {
     EvalDevice::Same => compute,
     EvalDevice::Flex => {
-      flex = Compute::resolve(Some("flex"), compute.settings())?;
+      flex = Compute::resolve(Some(DeviceSpec::FLEX), compute.settings())?;
       &flex
     }
   };

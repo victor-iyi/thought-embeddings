@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use the_compute::{Compute, NUMERICS_EPOCH};
+use the_runs::AttemptId;
 use the_runs::artifacts::{CARD, read_json, run_recipe};
 use the_runs::event::{Fold, Host, Open, SCHEMA};
 use the_runs::live::host_name;
 use the_store::Key;
+use the_verdict::MetricName;
 use the_verdict::artifacts::text::TextHandle;
 
 use super::super::ContrastiveError;
@@ -56,14 +58,14 @@ pub(super) fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exe
     schema: SCHEMA.to_owned(),
     run: key,
     attempt: 0,
-    id: String::new(),
+    id: AttemptId::from_bytes([0; 8]),
     name: spec.name(),
     experiment: spec.experiment.clone(),
     arm: spec.arm.clone(),
     scratch: spec.scratch,
     dataset: spec.dataset.clone(),
     tasks: spec.tasks.clone(),
-    protocol: spec.protocol.name.clone(),
+    protocol: spec.protocol.name.name().to_owned(),
     seed: spec.seed,
     fold: fold.clone(),
     recipe: spec.recipe.keyed(),
@@ -114,7 +116,7 @@ pub(super) fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exe
     card,
     epoch: NUMERICS_EPOCH,
     selection: SelectionRule {
-      metric: "rank_percentile".to_owned(),
+      metric: MetricName::RankPercentile,
       patience: spec.recipe.budget.patience,
     },
   })

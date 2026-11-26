@@ -10,7 +10,7 @@ use the_nn::init::skeleton;
 use the_nn::model::Model;
 use the_nn::weights::from_bpk;
 use the_runs::artifacts::{CURSOR, SELECTED_MODEL, read_json};
-use the_store::{Cancel, Store};
+use the_store::{Cancel, Closed, Store};
 
 use super::embed::QueuedEmbedding;
 use super::fold::FoldEmbedder;
@@ -29,8 +29,9 @@ const LAST_MODEL: &str = "last/model.bpk";
 /// The optimiser record of the last state a record keeps.
 const LAST_OPTIM: &str = "last/optim.bpk";
 
-/// Which of a finished run's weights to load.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Which of a finished run's weights to load; its name is lowercase.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum Weights {
   /// The weights selection chose: what every evaluation and embedding reads.
   #[default]
@@ -46,15 +47,6 @@ impl Weights {
     match self {
       Self::Selected => SELECTED_MODEL,
       Self::Last => LAST_MODEL,
-    }
-  }
-
-  /// The weights' lowercase name.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Selected => "selected",
-      Self::Last => "last",
     }
   }
 }

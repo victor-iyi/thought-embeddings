@@ -155,17 +155,16 @@ fn recipe_of(store: &Store, run: Key, recipes: Recipes) -> Result<(Key, serde_js
 ///
 /// [`ApiError::BadRequest`] for any other name.
 pub(super) fn metric_name(text: &str) -> Result<MetricName, DashError> {
-  let lower = text.to_lowercase().replace(['_', ' '], "-");
+  // Case, spaces and either separator are forgiven; the canonical name is Verdict's.
+  let lower = text.to_lowercase().replace(['-', ' '], "_");
+  let canonical = match lower.strip_prefix("top_") {
+    Some(k) => format!("top-{k}"),
+    None => lower,
+  };
 
-  match lower.as_str() {
-    "mrr" => Ok(MetricName::Mrr),
-    "rank-percentile" => Ok(MetricName::RankPercentile),
-    other => other
-      .strip_prefix("top-")
-      .and_then(|k| k.parse().ok())
-      .map(MetricName::Top)
-      .ok_or_else(|| ApiError::BadRequest(format!("`{text}` is not top-K, mrr or rank_percentile")).into()),
-  }
+  canonical
+    .parse()
+    .map_err(|_| ApiError::BadRequest(format!("`{text}` is not top-K, mrr or rank_percentile")).into())
 }
 
 /// A card a comparison reads: Verdict's card, as read and as bytes, where it was read, and its scorecard's key.

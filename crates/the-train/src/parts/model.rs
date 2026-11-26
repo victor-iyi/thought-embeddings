@@ -106,12 +106,12 @@ const fn field(name: &'static str, kind: &'static str, default: &'static str, do
 
 slot! {
   /// The `model` slot: what turns a reading's epochs into one vector.
-  pub enum ModelPart in "model" {
+  pub enum ModelPart in Model {
     /// The thought encoder.
-    Encoder(EncoderConfig) = "encoder", version 2, requires ["montage.positions"],
+    Encoder(EncoderConfig) = "encoder", version 2, requires [MontagePositions],
       "The thought encoder: a harmonic montage basis, a temporal stack per window, a word stack per reading";
     /// The windowed model.
-    Windowed(WindowedConfig) = "windowed", version 3, requires ["montage.positions"],
+    Windowed(WindowedConfig) = "windowed", version 3, requires [MontagePositions],
       "The windowed model: one fixed window per word slot, attention across the electrodes, a conformer over time";
   }
 }

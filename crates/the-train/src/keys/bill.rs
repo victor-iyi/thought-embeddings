@@ -28,7 +28,7 @@ pub fn bill(
   let mut wanted: Vec<(String, Key, Option<String>, Option<Key>)> = frame
     .reads()
     .into_iter()
-    .map(|read| (read.role.to_owned(), read.key, read.group, None))
+    .map(|read| (read.role.name().to_owned(), read.key, read.group, None))
     .collect();
 
   wanted.extend(fitted.map(|fitted| ("fit".to_owned(), fitted.key(), None, None)));

@@ -11,7 +11,7 @@ use the_store::io::Lane;
 
 use super::columns::RunColumns;
 use super::view::{Needs, io_failure, view, view_here};
-use super::{FAN_OUT, compare, library, lineage, now, runs, series};
+use super::{ApiRoute, FAN_OUT, compare, library, lineage, now, runs, series};
 use crate::error::DashError;
 use crate::http::Shared;
 use crate::http::request::Request;
@@ -135,22 +135,33 @@ async fn resolve(shared: &Shared, id: String, cancel: &the_store::Cancel) -> Res
 /// The answer to `GET /api/...` for a route that reads views or waits on several reads, `path` without its leading
 /// `api`; any other route is answered by [`super::get`] on the call lane.
 pub(crate) async fn get_async(shared: Arc<Shared>, path: Vec<String>, request: Request) -> Response {
-  let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+  let parts = parts_of(&path);
 
-  let answer = match parts.as_slice() {
-    ["runs", id] => served(&shared, Ok(runs::RunRoute::new(id))).await,
-    ["runs", id, "events"] => served(&shared, runs::EventsRoute::new(id, &request)).await,
-    ["runs", id, "cards"] => served(&shared, Ok(runs::CardsRoute::new(id, &request))).await,
-    ["runs", id, "series"] => served(&shared, series::SeriesRoute::new(&shared, id, &request)).await,
-    ["runs", id, "lineage"] => served(&shared, Ok(lineage::LineageRoute::new(id))).await,
-    ["diff"] => served(&shared, compare::DiffRoute::new(&request)).await,
-    ["pair"] => served(&shared, compare::PairRoute::new(&request)).await,
-    ["matrix"] => compare::matrix_async(&shared, request).await,
-    ["now"] => now::now_async(&shared).await,
-    ["runs"] => runs::list_async(&shared, request).await,
-    ["devices"] => library::devices_async(&shared).await,
-    ["library"] => library::library_async(&shared).await,
-    _ => {
+  let answer = match ApiRoute::parse(&parts) {
+    Some(ApiRoute::Run(id)) => served(&shared, Ok(runs::RunRoute::new(id))).await,
+    Some(ApiRoute::RunEvents(id)) => served(&shared, runs::EventsRoute::new(id, &request)).await,
+    Some(ApiRoute::RunCards(id)) => served(&shared, Ok(runs::CardsRoute::new(id, &request))).await,
+    Some(ApiRoute::RunSeries(id)) => served(&shared, series::SeriesRoute::new(&shared, id, &request)).await,
+    Some(ApiRoute::RunLineage(id)) => served(&shared, Ok(lineage::LineageRoute::new(id))).await,
+    Some(ApiRoute::Diff) => served(&shared, compare::DiffRoute::new(&request)).await,
+    Some(ApiRoute::Pair) => served(&shared, compare::PairRoute::new(&request)).await,
+    Some(ApiRoute::Matrix) => compare::matrix_async(&shared, request).await,
+    Some(ApiRoute::Now) => now::now_async(&shared).await,
+    Some(ApiRoute::Runs) => runs::list_async(&shared, request).await,
+    Some(ApiRoute::Devices) => library::devices_async(&shared).await,
+    Some(ApiRoute::Library) => library::library_async(&shared).await,
+    // The rest read no view: they are answered by `get` on the call lane, as a path the API does not serve is.
+    Some(
+      ApiRoute::Meta
+      | ApiRoute::RunSystem(_)
+      | ApiRoute::RunReport(_)
+      | ApiRoute::RunVerify(_)
+      | ApiRoute::RunExport(_)
+      | ApiRoute::Models
+      | ApiRoute::Store
+      | ApiRoute::Artifact(_),
+    )
+    | None => {
       let read = {
         let (shared, path) = (Arc::clone(&shared), path.clone());
 

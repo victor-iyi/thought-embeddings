@@ -1,13 +1,16 @@
 //! The `view` slot: which epochs a run reads, cut how, and read at what reference and rate.
 
 use serde::{Deserialize, Serialize};
-use the_ir::EventKind;
+use the_ir::{Capability, EventKind};
+use the_store::Closed;
 use the_view::{Policy, Reference};
 
-use super::{part, slot};
+use super::{Needs, part, slot};
 
 /// The event a reading is made of: a sentence, or a cued trial.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// Its name is also the IR's name of its event kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
   /// A sentence, read or heard.
@@ -17,15 +20,6 @@ pub enum Unit {
 }
 
 impl Unit {
-  /// The unit's name, which is also the IR's name of its event kind.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Sentence => "sentence",
-      Self::Trial => "trial",
-    }
-  }
-
   /// The IR's event kind of the unit.
   #[must_use]
   pub const fn event_kind(self) -> EventKind {
@@ -73,12 +67,12 @@ part! {
 
 slot! {
   /// The `view` slot: the epochs a run reads.
-  pub enum ViewPart in "view" {
+  pub enum ViewPart in View {
     /// One epoch per fixated word.
-    Fixation(FixationView) = "fixation", version 1, requires ["neural.fixation"],
+    Fixation(FixationView) = "fixation", version 1, requires [NeuralFixation],
       "One epoch per fixated word of a sentence: the words that have EEG";
     /// One epoch per unit event.
-    Trial(TrialView) = "trial", version 1, requires ["neural.trial|neural.sentence"],
+    Trial(TrialView) = "trial", version 1, requires [NeuralTrial | NeuralSentence],
       "One epoch per unit event, its own extent: a trial, or a sentence as one span";
   }
 }
@@ -128,13 +122,13 @@ impl ViewPart {
 
   /// What this view needs of a dataset: a trial view needs neural samples on its own unit.
   #[must_use]
-  pub fn needs(&self) -> Vec<&'static str> {
+  pub const fn needs(&self) -> Needs {
     match self {
-      Self::Fixation(_) => self.info().requires.to_vec(),
-      Self::Trial(view) => vec![match view.unit {
-        Unit::Sentence => "neural.sentence",
-        Unit::Trial => "neural.trial",
-      }],
+      Self::Fixation(_) => self.info().requires,
+      Self::Trial(view) => match view.unit {
+        Unit::Sentence => Needs(&[&[Capability::NeuralSentence]]),
+        Unit::Trial => Needs(&[&[Capability::NeuralTrial]]),
+      },
     }
   }
 }

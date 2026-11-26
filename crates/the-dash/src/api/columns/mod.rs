@@ -10,8 +10,9 @@ mod view;
 
 use std::collections::HashMap;
 
+use serde::Serialize;
 use the_runs::event::{Event, Line};
-use the_store::Key;
+use the_store::{Closed, Key};
 
 pub use reduce::{Sent, reduce};
 pub use view::RunColumns;
@@ -38,8 +39,9 @@ pub struct Point {
   pub artifact: Option<Key>,
 }
 
-/// The axis a series is drawn on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The axis a series is drawn on, by the name a request and a reply give it (`units`, `epochs`, `time`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Closed)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
   /// Units done.
   Units,
@@ -50,17 +52,6 @@ pub enum Axis {
 }
 
 impl Axis {
-  /// The axis a request names: `units`, `epochs` or `time`.
-  #[must_use]
-  pub fn parse(text: &str) -> Option<Self> {
-    match text {
-      "units" => Some(Self::Units),
-      "epochs" => Some(Self::Epochs),
-      "time" => Some(Self::Time),
-      _ => None,
-    }
-  }
-
   /// Where `point` sits on this axis; `None` when it has no place (no epoch).
   #[expect(clippy::cast_precision_loss, reason = "units and epochs are counts far below 2^52")]
   #[must_use]

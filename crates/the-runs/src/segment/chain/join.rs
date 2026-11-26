@@ -3,6 +3,7 @@
 use the_store::{Artifact, Key, Store};
 
 use super::{Attempt, Chain, Link};
+use crate::AttemptId;
 use crate::error::RunsError;
 use crate::event::{Event, Parent, Same};
 use crate::journal::{list, parse_lines_skipping, read_or_empty};
@@ -73,7 +74,7 @@ impl Joined {
   pub fn resume(&self, same: Same) -> Event {
     Event::Resume {
       attempt: self.attempt.number,
-      id: self.attempt.id.clone(),
+      id: self.attempt.id,
       after: self.after,
       restored: self.attempt.restored,
       lost_units: self.lost_units,
@@ -197,7 +198,7 @@ fn tail_units(live: &Live, head_seq: Option<u64>) -> Result<u64, RunsError> {
 }
 
 /// 16 hex digits of BLAKE3 over the run key, the host name, the process id and the start time in nanoseconds.
-fn attempt_id(run: &Key) -> String {
+fn attempt_id(run: &Key) -> AttemptId {
   let nanos = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(0, |elapsed| elapsed.as_nanos());
@@ -208,7 +209,15 @@ fn attempt_id(run: &Key) -> String {
   hasher.update(&std::process::id().to_le_bytes());
   hasher.update(&nanos.to_le_bytes());
 
-  hasher.finalize().to_hex()[..16].to_owned()
+  // A digest has 32 bytes, so its first eight are always there.
+  AttemptId::from_bytes(
+    hasher
+      .finalize()
+      .as_bytes()
+      .first_chunk::<8>()
+      .copied()
+      .unwrap_or_default(),
+  )
 }
 
 /// `key`'s artifact when the store can have it with `output`.

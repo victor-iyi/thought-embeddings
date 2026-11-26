@@ -10,7 +10,7 @@ use the_ir::{Capability, Requirement};
 use the_store::Store;
 use the_view::View;
 
-use crate::catalog::{Catalog, PlanOptions, Protocol, Scope};
+use crate::catalog::{Catalog, PlanOptions, Protocol, ProtocolName, Scope};
 use crate::error::TrainError;
 use crate::keys::RunSpec;
 use crate::recipe::Recipe;
@@ -55,7 +55,7 @@ pub fn demo_stores(store: &Store) -> Result<(), the_ir::IrError> {
 #[must_use]
 pub fn loso() -> Protocol {
   Protocol {
-    name: "loso".to_owned(),
+    name: ProtocolName::Loso,
     scope: Scope::Within,
     description: "Leave one subject out: train on the others, select on two of them, score the one left out".to_owned(),
     // A capability's own name always reads as a requirement of that one capability.
@@ -195,5 +195,9 @@ fn resolved(name: &str, folder: &str) -> Result<Compute, String> {
     .ok_or_else(|| "the-train is not inside a thought-embeddings workspace".to_owned())?;
   let tuning = workspace.join(the_store::RES_DIR).join("tmp").join(folder);
 
-  Compute::resolve(Some(name), &Settings::in_dir(&tuning)).map_err(|error| error.to_string())
+  let spec = name
+    .parse()
+    .map_err(|error: the_compute::ComputeError| error.to_string())?;
+
+  Compute::resolve(Some(spec), &Settings::in_dir(&tuning)).map_err(|error| error.to_string())
 }

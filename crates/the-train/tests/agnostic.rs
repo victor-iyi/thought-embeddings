@@ -447,7 +447,10 @@ fn a_run_on_fixated_words_floors_gaze_in_validation_and_in_its_held_out_report()
   }
 
   assert!(
-    verdict.probes.iter().any(|probe| probe.target == "length"),
+    verdict
+      .probes
+      .iter()
+      .any(|probe| probe.target == the_verdict::ProbeTarget::Length),
     "the length probe runs on words: {:?}",
     verdict.probes
   );
@@ -502,7 +505,7 @@ fn a_run_fitted_by_enrollment_on_fixated_words_asks_for_no_gaze_floor_and_says_w
   let (_root, store) = reading_store(1)?;
   let recipe = word_recipe()?.with("fit.kind", serde_json::json!("euclidean"))?;
   let protocol = Protocol {
-    name: "enrollment".to_owned(),
+    name: the_train::catalog::ProtocolName::Enrollment,
     scope: Scope::Within,
     description: "Each subject's own calibration stimuli fit the alignment; the rest are scored".to_owned(),
     requires: vec![Requirement::parse("subjects.multi")?],

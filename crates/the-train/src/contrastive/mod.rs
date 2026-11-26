@@ -50,7 +50,7 @@ pub use warm::{WarmReport, WarmShape, WarmTile, warm, warm_runs};
 pub(crate) use inputs::{Inputs, Text, montage, on_tasks, prepare};
 pub(crate) use load::{model_only, rebuilt};
 pub(crate) use run::{card_spec, planned_inputs, run_planned, text_table};
-pub(crate) use score::{Ask, Scorer, label};
+pub(crate) use score::{Ask, Scorer};
 pub(crate) use state::read as read_state_file;
 
 use crate::feed::{Arena, Feed, FeedOptions, FeedSource, windowed::WindowedHost};

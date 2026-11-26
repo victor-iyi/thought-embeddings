@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use the_store::Key;
 
+use crate::AttemptId;
+
 /// The content of an `open` event, also written once per attempt as the live folder's `open.json`.
 ///
 /// The fields other crates own the shape of (the recipe, the exec settings, the build, the device, the numerics and
@@ -17,8 +19,8 @@ pub struct Open {
   pub run: Key,
   /// The attempt's number, from 1.
   pub attempt: u32,
-  /// The attempt's id: 16 hex digits.
-  pub id: String,
+  /// The attempt's id.
+  pub id: AttemptId,
   /// The run's name.
   pub name: String,
   /// The experiment.

@@ -100,7 +100,7 @@ fn check_protocols(protocols: &[Protocol]) -> Result<(), CatalogError> {
   let mut names = BTreeSet::new();
 
   for protocol in protocols {
-    if !names.insert(protocol.name.as_str()) {
+    if !names.insert(protocol.name.name()) {
       return Err(CatalogError::Invalid {
         at: format!("protocol {}", protocol.name),
         reason: "is listed twice".to_owned(),
@@ -174,8 +174,8 @@ impl Resolver<'_> {
     let experiment = Experiment {
       name: entry.name.clone(),
       honours: entry.honours.clone(),
-      role: entry.role.clone(),
-      status: entry.status.clone(),
+      role: entry.role,
+      status: entry.status,
       change: entry.change.clone(),
       extends: entry.extends.clone(),
       set: entry.set.clone(),
@@ -295,11 +295,11 @@ fn check_experiment(experiment: &Experiment, protocols: &[Protocol]) -> Result<V
   let name = experiment.name.as_str();
 
   for protocol in &experiment.protocols {
-    if !protocols.iter().any(|known| &known.name == protocol) {
+    if !protocols.iter().any(|known| known.name.name() == protocol) {
       return Err(super::unknown(
         "protocol",
         protocol,
-        protocols.iter().map(|p| p.name.as_str()),
+        protocols.iter().map(|p| p.name.name()),
       ));
     }
   }
@@ -374,10 +374,12 @@ fn check_experiment(experiment: &Experiment, protocols: &[Protocol]) -> Result<V
 pub(super) fn check_enrollment(
   experiment: &str,
   arm: &str,
-  names: &[String],
+  names: &[impl AsRef<str>],
   protocols: &[Protocol],
 ) -> Result<(), CatalogError> {
-  for protocol in protocols.iter().filter(|protocol| names.contains(&protocol.name)) {
+  let listed = |protocol: &&Protocol| names.iter().any(|name| name.as_ref() == protocol.name.name());
+
+  for protocol in protocols.iter().filter(listed) {
     if !matches!(protocol.view_protocol()?, the_view::Protocol::Enrollment { .. }) {
       return Err(invalid(
         experiment,

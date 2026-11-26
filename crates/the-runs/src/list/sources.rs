@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use the_store::{Artifact, Key, Store};
 
+use crate::RunId;
 use crate::artifacts::{CARD, RUN_KIND, read_json};
 use crate::error::{RunsError, io};
 use crate::event::{Fold, Open};
@@ -34,14 +35,11 @@ pub(super) struct Known {
 /// The store's errors, and [`RunsError::Io`] when the live area cannot be listed.
 pub(super) fn known(store: &Store) -> Result<BTreeMap<Key, Known>, RunsError> {
   let local = store.without_tier();
-  let mut by_id: BTreeMap<String, BTreeMap<String, Key>> = BTreeMap::new();
+  let mut by_id: BTreeMap<RunId, BTreeMap<String, Key>> = BTreeMap::new();
 
   for (name, key) in store.pins_with_prefix(RUN_PREFIX)? {
-    let rest = &name[RUN_PREFIX.len()..];
-    let id = rest.split('.').next().unwrap_or_default();
-
-    if id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-      by_id.entry(id.to_owned()).or_default().insert(name, key);
+    if let Some(id) = id_of(&name) {
+      by_id.entry(id).or_default().insert(name, key);
     }
   }
 
@@ -66,7 +64,7 @@ pub(super) fn known(store: &Store) -> Result<BTreeMap<Key, Known>, RunsError> {
   }
 
   for (id, pins) in by_id {
-    let Some(key) = run_of(&local, &id, &pins)? else {
+    let Some(key) = run_of(&local, id, &pins)? else {
       tracing::debug!(%id, "pins that name no run this store can tell; not listed");
       continue;
     };
@@ -96,14 +94,14 @@ pub(super) fn known_one(store: &Store, run: &Key) -> Result<Option<Known>, RunsE
   let pins: BTreeMap<String, Key> = store
     .pins_with_prefix(&format!("{RUN_PREFIX}{id}"))?
     .into_iter()
-    .filter(|(name, _)| name[RUN_PREFIX.len()..].split('.').next() == Some(id.as_str()))
+    .filter(|(name, _)| id_of(name) == Some(id))
     .collect();
 
   let dir = store.local(AREA)?.join(run.to_hex());
   let folder = fs::exists(&dir).map_err(io(&dir))?;
 
   // Pins alone name a run by its short id: they are this run's only when they say so, as a listing decides.
-  if !folder && (pins.is_empty() || run_of(&local, &id, &pins)? != Some(*run)) {
+  if !folder && (pins.is_empty() || run_of(&local, id, &pins)? != Some(*run)) {
     return Ok(None);
   }
 
@@ -114,12 +112,17 @@ pub(super) fn known_one(store: &Store, run: &Key) -> Result<Option<Known>, RunsE
   }))
 }
 
+/// The run id a run's pin `name` starts with (`run.<id>`, `run.<id>.head`), when it names one.
+fn id_of(name: &str) -> Option<RunId> {
+  name.strip_prefix(RUN_PREFIX)?.split('.').next()?.parse().ok()
+}
+
 /// The run a family of pins belongs to: the record pin's key, else the run its head or a state names.
 ///
 /// # Errors
 ///
 /// The store's errors when a manifest cannot be read.
-fn run_of(local: &Store, id: &str, pins: &BTreeMap<String, Key>) -> Result<Option<Key>, RunsError> {
+fn run_of(local: &Store, id: RunId, pins: &BTreeMap<String, Key>) -> Result<Option<Key>, RunsError> {
   if let Some(record) = pins.get(&format!("{RUN_PREFIX}{id}")) {
     return Ok(Some(*record));
   }

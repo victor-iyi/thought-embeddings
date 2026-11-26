@@ -14,7 +14,7 @@ use the_store::{Cancel, Key, Store};
 use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider};
 use the_view::View;
 
-use crate::catalog::{Catalog, FoldNames, PlanOptions, Protocol};
+use crate::catalog::{Catalog, FoldNames, PlanOptions, Protocol, ProtocolName};
 use crate::contrastive::{Text, prepare};
 use crate::error::TrainError;
 use crate::keys::RunSpec;
@@ -54,7 +54,7 @@ pub struct Plan {
   /// The dataset.
   pub dataset: String,
   /// The protocol.
-  pub protocol: String,
+  pub protocol: ProtocolName,
   /// The key of the dataset's index.
   pub index: Key,
   /// The runs, in plan order: arms, then folds, then seeds.
@@ -203,7 +203,7 @@ pub fn plan(
     schema: PLAN_SCHEMA.to_owned(),
     experiment: experiment.to_owned(),
     dataset: dataset.to_owned(),
-    protocol: protocol.name.clone(),
+    protocol: protocol.name.name().to_owned(),
     epoch: NUMERICS_EPOCH.to_owned(),
     index: view.key(),
     runs: runs
@@ -232,7 +232,7 @@ pub fn plan(
   Ok(Plan {
     experiment: experiment.to_owned(),
     dataset: dataset.to_owned(),
-    protocol: protocol.name.clone(),
+    protocol: protocol.name,
     index: view.key(),
     runs: runs.into_iter().map(|(run, _)| run).collect(),
     key: artifact.key(),

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use the_runs::AttemptId;
 use the_runs::artifacts::StateParams;
 use the_runs::live::{self, State};
 use the_runs::pins::{self, Pin};
@@ -191,7 +192,7 @@ fn a_best_rides_with_the_next_state_weights_only_and_states_stay_under_the_bound
     let after = states(&store)?;
 
     let earlier: BTreeSet<Key> = first.iter().map(|(manifest, _)| manifest.key).collect();
-    let attempts: BTreeSet<String> = first.iter().map(|(_, params)| params.attempt.clone()).collect();
+    let attempts: BTreeSet<AttemptId> = first.iter().map(|(_, params)| params.attempt).collect();
     let added: Vec<_> = after
       .iter()
       .filter(|(manifest, _)| !earlier.contains(&manifest.key))

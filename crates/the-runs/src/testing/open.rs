@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::json;
 use the_store::Key;
 
+use crate::AttemptId;
 use crate::event::{Fold, Host, Open, SCHEMA};
 use crate::live::host_name;
 
@@ -30,7 +31,7 @@ pub fn open_file(run: Key, name: &str, device: &str, build: &str) -> Open {
     schema: SCHEMA.to_owned(),
     run,
     attempt: 0,
-    id: String::new(),
+    id: AttemptId::from_bytes([0; 8]),
     name: name.to_owned(),
     experiment: "demo".to_owned(),
     arm: "base".to_owned(),

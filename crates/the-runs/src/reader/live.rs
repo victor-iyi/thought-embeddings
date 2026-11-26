@@ -7,6 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::{Pending, Source};
+use crate::AttemptId;
 use crate::error::{RunsError, io};
 use crate::journal::{list, ordinal_of, parse_lines_skipping, whole_lines};
 use crate::probe::SystemSample;
@@ -28,8 +29,8 @@ pub(super) type Fresh = Vec<(u64, Vec<SystemSample>)>;
 pub(super) struct Journal {
   /// The live attempt's number, from `open.json`; 0 when there is none.
   pub(super) current: u32,
-  /// The live attempt's id.
-  pub(super) id: String,
+  /// The live attempt's id; `None` when the live folder holds no `open`.
+  pub(super) id: Option<AttemptId>,
   /// Whether the live attempt lost a race: its stretch then reads lost.
   pub(super) lost: bool,
   /// The ordinal and last `seq` of the newest link the live stretch follows: what is at or below it is sealed.
@@ -49,7 +50,7 @@ impl Journal {
   /// samples read from published artifacts; its system files are read only when `samples` holds.
   pub(super) fn new(
     current: u32,
-    id: String,
+    id: Option<AttemptId>,
     lost: bool,
     head: Option<(u64, u64)>,
     sealed: usize,

@@ -112,12 +112,7 @@ impl Catalog {
       let recipe = self.recipe(experiment, Some(&arm.name))?;
 
       if matches!(recipe.fit, FitPart::Euclidean(_)) {
-        check_enrollment(
-          experiment,
-          &arm.name,
-          std::slice::from_ref(&protocol.name),
-          &self.protocols,
-        )?;
+        check_enrollment(experiment, &arm.name, &[protocol.name.name()], &self.protocols)?;
       }
 
       for fold in &folds {

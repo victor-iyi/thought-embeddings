@@ -320,7 +320,7 @@ fn segments(lines: &[Line]) -> Vec<Segment> {
         _ => None,
       };
 
-      current.shapes.push((line.event.kind(), line.u, weights));
+      current.shapes.push((line.event.kind().name(), line.u, weights));
     }
 
     if matches!(line.event, Event::Sealed { .. }) {
@@ -365,7 +365,7 @@ fn check_order(label: &str, lines: &[Line]) {
   let mut highest: Option<(u64, &'static str)> = None;
 
   for line in lines {
-    let kind = line.event.kind();
+    let kind = line.event.kind().name();
 
     if matches!(line.event, Event::Scalars { .. })
       && let Some((unit, after)) = highest

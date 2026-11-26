@@ -6,6 +6,7 @@ use std::path::Path;
 use the_store::Key;
 
 use super::prepare;
+use crate::AttemptId;
 use crate::event::Why;
 use crate::journal::Stretch;
 use crate::segment::chain::Attempt;
@@ -61,7 +62,7 @@ fn file() -> SegmentFile {
     ordinal: 0,
     attempt: Attempt {
       number: 3,
-      id: "0123456789abcdef".to_owned(),
+      id: AttemptId::from_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]),
       restored: None,
     },
     seq: (0, SEAL_LINES as u64 - 1),

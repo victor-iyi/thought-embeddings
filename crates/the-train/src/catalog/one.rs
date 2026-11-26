@@ -82,7 +82,7 @@ impl Catalog {
       .collect();
 
     let options = PlanOptions {
-      protocol: Some(protocol.name.clone()),
+      protocol: Some(protocol.name.name().to_owned()),
       arms: Some(vec![arm]),
       folds: Some(vec![held_out.to_owned()]),
       seeds: Some(vec![seed]),
@@ -119,7 +119,13 @@ impl RunSpec {
   ) -> Result<Self, TrainError> {
     let mut tasks: Vec<String> = match tasks {
       Some(tasks) => tasks.to_vec(),
-      None => View::open(store, dataset)?.dataset().index().tasks.clone(),
+      None => View::open(store, dataset)?
+        .dataset()
+        .index()
+        .tasks
+        .iter()
+        .map(ToString::to_string)
+        .collect(),
     };
     tasks.sort();
     tasks.dedup();
@@ -208,7 +214,7 @@ impl Catalog {
       (None, [only]) => Ok(only),
       (None, []) => Err(invalid("lists no protocol".to_owned()).into()),
       (None, several) => {
-        let listed: Vec<&str> = several.iter().map(|protocol| protocol.name.as_str()).collect();
+        let listed: Vec<&str> = several.iter().map(|protocol| protocol.name.name()).collect();
 
         Err(invalid(format!("several protocols apply ({}): name one", listed.join(", "))).into())
       }

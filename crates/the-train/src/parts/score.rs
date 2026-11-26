@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use the_verdict::GallerySpec;
 use the_verdict::artifacts::text::TextLevel;
 
-use super::{Fields, PartInfo, PartRef, part, slot};
+use the_ir::Capability;
+
+use super::{Fields, Needs, PartInfo, PartRef, Slot, part, slot};
 
 /// The `program` slot: what a run does with its updates. A recipe names it as a string, `program = "contrastive"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -18,12 +20,12 @@ pub enum Program {
 impl Program {
   /// One row per part of the slot, in kind order.
   pub const PARTS: &'static [PartInfo] = &[PartInfo {
-    slot: "program",
+    slot: Slot::Program,
     kind: "contrastive",
     version: 1,
     summary: "Contrastive training of the thought encoder against frozen text vectors",
     fields: &[],
-    requires: &["subjects.multi", "stimuli.shared"],
+    requires: Needs(&[&[Capability::SubjectsMulti], &[Capability::StimuliShared]]),
   }];
 
   /// The part's row in [`PARTS`](super::PARTS).
@@ -57,9 +59,9 @@ part! {
 
 slot! {
   /// The `text` slot: the frozen text encoder whose vectors a run learns towards.
-  pub enum TextPart in "text" {
+  pub enum TextPart in Text {
     /// A model of the registry.
-    Registry(Registry) = "registry", version 1, requires ["text.sentence|text.label"],
+    Registry(Registry) = "registry", version 1, requires [TextSentence | TextLabel],
       "A model of the text registry, by name";
   }
 }
@@ -89,11 +91,11 @@ impl TextPart {
 
   /// What this part needs of a dataset: texts at its level.
   #[must_use]
-  pub fn needs(&self) -> Vec<&'static str> {
-    vec![match self.level() {
-      TextLevel::Sentence => "text.sentence",
-      TextLevel::Label => "text.label",
-    }]
+  pub const fn needs(&self) -> Needs {
+    match self.level() {
+      TextLevel::Sentence => Needs(&[&[Capability::TextSentence]]),
+      TextLevel::Label => Needs(&[&[Capability::TextLabel]]),
+    }
   }
 }
 
@@ -108,7 +110,7 @@ part! {
 
 slot! {
   /// The `select` slot: which checkpoint of a run is its result, chosen on the validation subjects only.
-  pub enum SelectPart in "select" {
+  pub enum SelectPart in Select {
     /// Rank percentile.
     RankPercentile(RankPercentile) = "rank_percentile", version 1, requires [],
       "The best validation rank percentile on one gallery";
@@ -159,12 +161,12 @@ part! {
 impl Eval {
   /// One row per part of the slot: the one evaluation.
   pub const PARTS: &'static [PartInfo] = &[PartInfo {
-    slot: "eval",
+    slot: Slot::Eval,
     kind: "verdict",
     version: 1,
     summary: "Held-out galleries, floors and probes, in Verdict's own vocabulary",
     fields: <Self as Fields>::FIELDS,
-    requires: &[],
+    requires: Needs::NONE,
   }];
 
   /// The part as a key sees it.

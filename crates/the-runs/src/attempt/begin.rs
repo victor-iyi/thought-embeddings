@@ -56,7 +56,7 @@ pub fn begin(
   let open = Open {
     run,
     attempt: joined.attempt.number,
-    id: joined.attempt.id.clone(),
+    id: joined.attempt.id,
     ..open(&joined)
   };
   live.write_open(&open)?;

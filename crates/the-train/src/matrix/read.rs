@@ -4,6 +4,7 @@
 use the_store::{Key, Store};
 
 use super::MatrixError;
+use crate::catalog::ProtocolName;
 use crate::error::TrainError;
 use crate::keys::RunSpec;
 use crate::plan::{Plan, PlannedRun};
@@ -36,10 +37,16 @@ impl Plan {
       })
       .collect::<Result<Vec<_>, TrainError>>()?;
 
+    // Each run's spec names its protocol typed already, so a plan whose own name for it is not one is corrupt.
+    let protocol = ProtocolName::from_name(&file.protocol).ok_or_else(|| MatrixError::Plan {
+      key: *key,
+      reason: format!("unknown protocol `{}`", file.protocol),
+    })?;
+
     Ok(Self {
       experiment: file.experiment,
       dataset: file.dataset,
-      protocol: file.protocol,
+      protocol,
       index: file.index,
       runs,
       key: *key,
@@ -55,7 +62,7 @@ impl Plan {
 ///
 /// The store's errors.
 pub(super) fn pin(store: &Store, plan: &Plan) -> Result<(), TrainError> {
-  let name = the_runs::plan::pin_name(&plan.experiment, &plan.dataset, &plan.protocol);
+  let name = the_runs::plan::pin_name(&plan.experiment, &plan.dataset, plan.protocol.name());
 
   Ok(store.pin(&name, &plan.key)?)
 }

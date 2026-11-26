@@ -3,14 +3,16 @@
 use serde::{Deserialize, Serialize};
 use the_runs::artifacts::{Evaluation, HistoryEntry, SelectionRecord};
 use the_store::Key;
+use the_verdict::MetricName;
 
 use super::LifecycleError;
 
 /// The rule a run selects by, as its recipe states it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelectionRule {
-  /// The card's metric the selection value is (`rank_percentile`).
-  pub metric: String,
+  /// The card's metric the selection value is; written as its name (`rank_percentile`).
+  #[serde(with = "metric_name")]
+  pub metric: MetricName,
   /// Evaluations without improvement before the run stops early; 0 never stops early.
   pub patience: u32,
 }
@@ -18,7 +20,7 @@ pub struct SelectionRule {
 impl Default for SelectionRule {
   fn default() -> Self {
     Self {
-      metric: "rank_percentile".to_owned(),
+      metric: MetricName::RankPercentile,
       patience: 0,
     }
   }
@@ -41,11 +43,35 @@ pub struct Selection {
   since_best: u32,
 }
 
+// Selection records and cursors have always held the metric as one string, so the field keeps that form.
+/// A metric written as its name, `top-K`, `mrr` or `rank_percentile`.
+mod metric_name {
+  use serde::{Deserialize, Deserializer, Serializer};
+  use the_verdict::MetricName;
+
+  /// Writes the metric's name.
+  #[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `serialize_with` passes the field by reference"
+  )]
+  pub(super) fn serialize<S: Serializer>(metric: &MetricName, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&metric.name())
+  }
+
+  /// Reads a metric from its name.
+  pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<MetricName, D::Error> {
+    let name = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+
+    name.parse().map_err(serde::de::Error::custom)
+  }
+}
+
 /// How a cursor holds the selection.
 #[derive(Serialize, Deserialize)]
 struct Stored {
   /// The rule's metric.
-  metric: String,
+  #[serde(with = "metric_name")]
+  metric: MetricName,
   /// The best evaluation's unit.
   best_unit: Option<u64>,
   /// The state holding the best.
@@ -155,7 +181,7 @@ impl Selection {
   /// [`LifecycleError::Cursor`] if it does not serialise.
   pub fn cursor(&self) -> Result<serde_json::Value, LifecycleError> {
     let stored = Stored {
-      metric: self.rule.metric.clone(),
+      metric: self.rule.metric,
       best_unit: self.best().map(|best| best.unit),
       best_state: self.best_state,
       best_metric: self.best_metric.clone(),
@@ -219,9 +245,9 @@ impl Selection {
 
 /// The metric of `card` named `metric`, as Verdict tags names (`{"metric": "rank_percentile"}`); `None` when the
 /// card does not read or holds no such metric.
-pub(super) fn metric_of(card: &str, metric: &str) -> Option<serde_json::Value> {
+pub(super) fn metric_of(card: &str, metric: MetricName) -> Option<serde_json::Value> {
   let card: serde_json::Value = serde_json::from_str(card).ok()?;
-  let wanted = serde_json::json!({ "metric": metric });
+  let wanted = serde_json::to_value(metric).ok()?;
 
   card
     .get("metrics")?
@@ -243,7 +269,7 @@ mod tests {
   #[test]
   fn a_tie_keeps_the_earliest_best_and_patience_counts_from_it() {
     let mut selection = Selection::new(SelectionRule {
-      metric: "rank_percentile".to_owned(),
+      metric: MetricName::RankPercentile,
       patience: 2,
     });
 
@@ -281,6 +307,26 @@ mod tests {
       Some(key(1)),
       "the value is stored with its key"
     );
+
+    Ok(())
+  }
+
+  #[test]
+  fn the_rule_and_the_cursor_write_the_metric_as_before() -> Result<(), Box<dyn std::error::Error>> {
+    let mut selection = Selection::new(SelectionRule::default());
+    selection.offer(4, 0.25, key(0));
+
+    assert_eq!(
+      serde_json::to_string(selection.rule())?,
+      r#"{"metric":"rank_percentile","patience":0}"#
+    );
+    assert_eq!(selection.cursor()?["metric"], "rank_percentile");
+
+    let card =
+      r#"{"metrics":[{"name":{"metric":"mrr"},"value":0.5},{"name":{"metric":"rank_percentile"},"value":0.7}]}"#;
+    let named = metric_of(card, selection.rule().metric).ok_or("the card holds the metric")?;
+
+    assert_eq!(named["value"], 0.7);
 
     Ok(())
   }

@@ -155,7 +155,7 @@ impl RunReader {
 
     let dir = live_folder::folder(store, run)?;
     let observed = live_folder::observe(store, run)?;
-    let (current, id) = live_folder::read_open(&dir)?.map_or((0, String::new()), |open| (open.attempt, open.id));
+    let (current, id) = live_folder::read_open(&dir)?.map_or((0, None), |open| (open.attempt, Some(open.id)));
     let lost = lost_attempt(&chain, &pending, current);
 
     // The live stretch starts past the chain's head; for an attempt that lost a race, past its own last link that
@@ -165,7 +165,7 @@ impl RunReader {
       .links
       .iter()
       .rev()
-      .filter(|link| !lost || link.attempt().is_some_and(|attempt| attempt.id == id))
+      .filter(|link| !lost || link.attempt().is_some_and(|attempt| Some(attempt.id) == id))
       .find_map(|link| link.seq().map(|(_, last)| (link.ordinal, last)));
 
     let mut journal = live::Journal::new(current, id, lost, head, system.len(), options.system);

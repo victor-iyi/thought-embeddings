@@ -24,7 +24,7 @@ part! {
 
 slot! {
   /// The `fit` slot: the transform fitted on the training role and applied in the run's frame.
-  pub enum FitPart in "fit" {
+  pub enum FitPart in Fit {
     /// Euclidean alignment.
     Euclidean(Euclidean) = "euclidean", version 1, requires [],
       "Euclidean alignment per subject; only under the enrollment protocol";
@@ -60,7 +60,7 @@ part! {
 
 slot! {
   /// The `sampler` slot: which readings share a batch.
-  pub enum SamplerPart in "sampler" {
+  pub enum SamplerPart in Sampler {
     /// Length bands.
     LengthBands(LengthBands) = "length_bands", version 1, requires [],
       "Batches of one task and a narrow run of lengths";
@@ -109,9 +109,9 @@ part! {
 
 slot! {
   /// The `loss` slot: what training minimises.
-  pub enum LossPart in "loss" {
+  pub enum LossPart in Loss {
     /// InfoNCE.
-    InfoNce(InfoNce) = "info_nce", version 1, requires ["text.sentence|text.label"],
+    InfoNce(InfoNce) = "info_nce", version 1, requires [TextSentence | TextLabel],
       "Symmetric multi-positive InfoNCE with per-anchor length bands";
   }
 }
@@ -155,7 +155,7 @@ part! {
 
 slot! {
   /// The `optim` slot: how a gradient becomes an update.
-  pub enum OptimPart in "optim" {
+  pub enum OptimPart in Optim {
     /// `AdamW`.
     Adamw(Adamw) = "adamw", version 1, requires [], "AdamW with global-norm clipping and accumulation";
   }
@@ -182,7 +182,7 @@ part! {
 
 slot! {
   /// The `schedule` slot: the learning rate at each update.
-  pub enum SchedulePart in "schedule" {
+  pub enum SchedulePart in Schedule {
     /// Constant.
     Constant(Constant) = "constant", version 1, requires [], "The peak learning rate throughout";
     /// Warm-up and cosine.

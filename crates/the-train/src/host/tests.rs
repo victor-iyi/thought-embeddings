@@ -8,13 +8,13 @@ fn every_part_is_listed_once_under_its_slot_with_its_needs_and_only_given_defaul
   let slots = listed["slots"].as_array().cloned().unwrap_or_default();
   let mut seen = 0;
 
-  assert_eq!(slots.len(), SLOTS.len());
+  assert_eq!(slots.len(), Slot::ALL.len());
 
   for slot in &slots {
     for part in slot["parts"].as_array().cloned().unwrap_or_default() {
       let info = PARTS
         .iter()
-        .find(|info| info.slot == slot["slot"] && info.kind == part["name"])
+        .find(|info| slot["slot"] == info.slot.name() && info.kind == part["name"])
         .expect("every listed part is one of PARTS");
 
       assert_eq!(part["version"], info.version);
@@ -41,13 +41,15 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The device the crate's tests train on and the settings it is opened with, as `testing::test_compute` opens it:
 /// one set of settings per process, and this binary's other tests open that one.
-fn test_device() -> (String, Settings) {
+fn test_device() -> (DeviceSpec, Settings) {
   let workspace = the_store::find_workspace(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
     .expect("the-train sits inside a workspace");
-  let named = the_store::env_var("THE_DEVICE").and_then(|value| value.into_string().ok());
+  let named = the_store::env_var("THE_DEVICE").map_or(DeviceSpec::FLEX, |_| {
+    DeviceSpec::from_env().expect("`THE_DEVICE` names a device")
+  });
 
   (
-    named.unwrap_or_else(|| "flex".to_owned()),
+    named,
     Settings::in_dir(workspace.join(the_store::RES_DIR).join("tmp").join("the-train-compute")),
   )
 }
@@ -55,7 +57,7 @@ fn test_device() -> (String, Settings) {
 #[test]
 fn the_device_opens_beside_the_reads_and_both_arrive() -> Result<(), Box<dyn std::error::Error>> {
   let (device, settings) = test_device();
-  let expected = crate::testing::test_compute()?.identity().backend;
+  let expected = crate::testing::test_compute()?.identity().id.backend;
   let (opened, read) = std::sync::mpsc::channel();
   let (answered, answer) = std::sync::mpsc::channel();
 
@@ -68,7 +70,7 @@ fn the_device_opens_beside_the_reads_and_both_arrive() -> Result<(), Box<dyn std
         .recv_timeout(PATIENCE)
         .map_err(|_| ComputeError::Spec("the reads never ran beside the device".to_owned()))?;
 
-      Compute::resolve(Some(&device), &settings)
+      Compute::resolve(Some(device), &settings)
     },
     || -> Result<Option<String>, TrainError> {
       let thread = read
@@ -85,13 +87,13 @@ fn the_device_opens_beside_the_reads_and_both_arrive() -> Result<(), Box<dyn std
     Some(DEVICE_THREAD),
     "the device opened on its own named thread"
   );
-  assert_eq!(compute.identity().backend, expected);
+  assert_eq!(compute.identity().id.backend, expected);
 
   let (device, settings) = test_device();
-  let (compute, spec) = resolve_beside(Some(&device), &settings, || Ok::<_, TrainError>("the spec"))?;
+  let (compute, spec) = resolve_beside(Some(device), &settings, || Ok::<_, TrainError>("the spec"))?;
 
   assert_eq!(spec, "the spec", "the reads' value arrives");
-  assert_eq!(compute.identity().backend, expected, "and the device");
+  assert_eq!(compute.identity().id.backend, expected, "and the device");
 
   Ok(())
 }

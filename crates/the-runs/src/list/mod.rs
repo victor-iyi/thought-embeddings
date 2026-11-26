@@ -25,6 +25,7 @@ pub use open::{open, open_with, plan_key, resolve};
 pub use report::REPORT_JSON;
 pub use verify::{Break, Broken, LineageReport, verify, verify_many};
 
+use crate::RunId;
 use crate::error::RunsError;
 use crate::event::Open;
 use crate::live::{self, Status};
@@ -41,7 +42,7 @@ pub struct RunSummary {
   /// The run's key.
   pub key: Key,
   /// Its short id: the first 16 hex digits of the key.
-  pub id: String,
+  pub id: RunId,
   /// Its name (`experiment/arm/dataset/protocol/held-out/seed`); the id when nothing here names it.
   pub name: String,
   /// Its state.
@@ -96,7 +97,7 @@ impl RunSummary {
     Self {
       key,
       id: id(&key),
-      name: id(&key),
+      name: id(&key).to_string(),
       state,
       scratch: false,
       experiment: String::new(),

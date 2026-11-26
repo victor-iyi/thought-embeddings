@@ -443,7 +443,7 @@ fn open(spec: &Synthetic, run: Key, bill: Key, joined: &Joined) -> Open {
     schema: SCHEMA.to_owned(),
     run,
     attempt: joined.attempt.number,
-    id: joined.attempt.id.clone(),
+    id: joined.attempt.id,
     name: spec.name(),
     experiment: spec.experiment.clone(),
     arm: spec.arm.clone(),

@@ -205,7 +205,7 @@ impl EventsRoute {
       let read = &line.line;
 
       if self.after.is_some_and(|after| read.line.seq <= after)
-        || (!self.kinds.is_empty() && !self.kinds.iter().any(|kind| kind == read.line.event.kind()))
+        || (!self.kinds.is_empty() && !self.kinds.iter().any(|kind| kind == read.line.event.kind().name()))
       {
         continue;
       }

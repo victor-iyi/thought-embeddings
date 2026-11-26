@@ -249,7 +249,8 @@ fn a_segment_another_store_pushed_first_supersedes_and_the_same_store_then_finis
       "{kind:?}: the other's segment heads the chain"
     );
     assert_eq!(
-      card["lineage"]["attempts"][0]["id"], their_first.attempt.id,
+      card["lineage"]["attempts"][0]["id"],
+      their_first.attempt.id.to_string(),
       "{kind:?}: written by the other's attempt"
     );
     assert!(

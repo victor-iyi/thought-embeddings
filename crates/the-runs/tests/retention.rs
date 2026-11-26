@@ -242,8 +242,8 @@ fn prune_removes_stale_live_folders_old_tuning_folders_and_old_partial_downloads
     },
   )?;
 
-  let compute = store.local(the_store::areas::COMPUTE)?;
-  let downloads = store.local(the_store::areas::DOWNLOADS)?;
+  let compute = store.local(the_store::Area::Compute)?;
+  let downloads = store.local(the_store::Area::Downloads)?;
   for folder in ["current", "gone"] {
     std::fs::create_dir_all(compute.join(folder))?;
     std::fs::write(compute.join(folder).join("tuned.json"), "{}")?;

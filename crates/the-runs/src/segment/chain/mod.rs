@@ -13,6 +13,7 @@ use the_store::{Artifact, Cancel, Key, Manifest, Store};
 pub use join::{Joined, Restore, join, restorable};
 
 use super::{SEGMENT_JSON, SegmentFile, StateRef};
+use crate::AttemptId;
 use crate::artifacts::{read_json, segment_recipe};
 use crate::error::RunsError;
 use crate::event::Parent;
@@ -28,8 +29,8 @@ pub(crate) const PROBE_WINDOW: usize = 16;
 pub struct Attempt {
   /// One more than the largest number before it.
   pub number: u32,
-  /// 16 hex digits.
-  pub id: String,
+  /// Its id.
+  pub id: AttemptId,
   /// The segment, state and unit it restored.
   pub restored: Option<Parent>,
 }

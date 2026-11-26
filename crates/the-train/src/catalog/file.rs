@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use the_ir::Requirement;
+use the_store::Closed;
 use the_view::{Fold, Split};
 
 use super::CatalogError;
@@ -21,12 +22,48 @@ pub enum Scope {
   Across,
 }
 
+/// A protocol the view splits by, by the name a catalogue gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum ProtocolName {
+  /// Leave one subject out.
+  Loso,
+  /// Leave one subject out, and a share of the stimuli too.
+  LosoStimulus,
+  /// Train on some tasks, score on another.
+  TransferTask,
+  /// The held-out subject's own readings of some stimuli fit a transform before the rest are scored.
+  Enrollment,
+}
+
+/// What an experiment is to the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum ExperimentRole {
+  /// The bare frame the others are built on.
+  Skeleton,
+  /// The reference the arms are compared with.
+  Baseline,
+  /// One change to a baseline.
+  Arm,
+}
+
+/// Whether an experiment has numbers yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum ExperimentStatus {
+  /// Not run yet.
+  Unmeasured,
+  /// Run, with evidence.
+  Measured,
+}
+
 /// A way to split and score: a `[[protocol]]` of the catalogue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Protocol {
-  /// Its name: `loso`, `loso_stimulus`, `transfer_task` or `enrollment`, the view's protocol of that name.
-  pub name: String,
+  /// Its name, the view's protocol of that name.
+  pub name: ProtocolName,
   /// Within one dataset or across several.
   pub scope: Scope,
   /// What it does, in a sentence.
@@ -49,8 +86,7 @@ impl Protocol {
   ///
   /// # Errors
   ///
-  /// [`CatalogError::Invalid`] for a name the view has no protocol for, or a `percent` missing where one is needed
-  /// or given where none is.
+  /// [`CatalogError::Invalid`] for a `percent` missing where one is needed or given where none is.
   pub fn view_protocol(&self) -> Result<the_view::Protocol, CatalogError> {
     let invalid = |reason: &str| CatalogError::Invalid {
       at: format!("protocol {}", self.name),
@@ -67,14 +103,11 @@ impl Protocol {
       None => Ok(()),
     };
 
-    match self.name.as_str() {
-      "loso" => none().map(|()| the_view::Protocol::Loso),
-      "transfer_task" => none().map(|()| the_view::Protocol::TransferTask),
-      "loso_stimulus" => percent().map(|percent| the_view::Protocol::LosoStimulus { percent }),
-      "enrollment" => percent().map(|percent| the_view::Protocol::Enrollment { percent }),
-      _ => Err(invalid(
-        "is not a protocol the view splits by (loso, loso_stimulus, transfer_task, enrollment)",
-      )),
+    match self.name {
+      ProtocolName::Loso => none().map(|()| the_view::Protocol::Loso),
+      ProtocolName::TransferTask => none().map(|()| the_view::Protocol::TransferTask),
+      ProtocolName::LosoStimulus => percent().map(|percent| the_view::Protocol::LosoStimulus { percent }),
+      ProtocolName::Enrollment => percent().map(|percent| the_view::Protocol::Enrollment { percent }),
     }
   }
 
@@ -108,10 +141,10 @@ pub(super) struct ExperimentEntry {
   pub name: String,
   /// Whom it is named after.
   pub honours: String,
-  /// `skeleton`, `baseline` or `arm`.
-  pub role: String,
-  /// `unmeasured` or `measured`.
-  pub status: String,
+  /// What it is to the others.
+  pub role: ExperimentRole,
+  /// Whether it has numbers yet.
+  pub status: ExperimentStatus,
   /// What it changes.
   pub change: String,
   /// Its recipe file, relative to the catalogue's folder.
@@ -150,10 +183,10 @@ pub struct Experiment {
   pub name: String,
   /// Whom it is named after.
   pub honours: String,
-  /// `skeleton`, `baseline` or `arm`.
-  pub role: String,
-  /// `unmeasured` or `measured`.
-  pub status: String,
+  /// What it is to the others.
+  pub role: ExperimentRole,
+  /// Whether it has numbers yet.
+  pub status: ExperimentStatus,
   /// What it changes.
   pub change: String,
   /// The experiment it extends.

@@ -70,7 +70,7 @@ fn every_example_line_of_the_schema_parses() -> Checked {
 
   for text in examples() {
     let line = Line::parse(&text)?.ok_or("a known kind")?;
-    kinds.push(line.event.kind());
+    kinds.push(line.event.kind().name());
   }
 
   assert_eq!(

@@ -23,7 +23,7 @@ fn work(attempt: &mut Attempting, unit: u64) -> Result<(), RunsError> {
   attempt.sink.emit(
     unit,
     Event::Note {
-      text: attempt.joined.attempt.id.clone(),
+      text: attempt.joined.attempt.id.to_string(),
     },
   )?;
 
@@ -148,7 +148,7 @@ fn two_attempts_after_one_segment_compute_one_segment_key_and_two_state_keys() -
   let (ours, _) = seal(&one, &mut here, 20)?;
   let (theirs, _) = seal(&two, &mut there, 20)?;
 
-  let state = |attempt: &Attempting| state_recipe(&run, 20, &attempt.joined.attempt.id, StatePart::Full, EPOCH);
+  let state = |attempt: &Attempting| state_recipe(&run, 20, attempt.joined.attempt.id, StatePart::Full, EPOCH);
 
   assert_eq!(ours.manifest.key, theirs.manifest.key, "one key for the next segment");
   assert_eq!(

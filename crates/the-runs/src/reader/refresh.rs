@@ -108,7 +108,7 @@ impl RunReader {
 
     let dir = live_folder::folder(store, &self.run)?;
     let same = live_folder::read_open(&dir)?
-      .is_some_and(|open| open.attempt == self.journal.current && open.id == self.journal.id);
+      .is_some_and(|open| open.attempt == self.journal.current && Some(open.id) == self.journal.id);
 
     if !same {
       return Ok(None);
@@ -181,7 +181,7 @@ impl RunReader {
       let segment: SegmentFile = read_json(&artifact, SEGMENT_JSON)?;
       let follows = segment.previous.map(|named| named.output) == previous.map(|(_, _, output)| output);
 
-      if !follows || segment.attempt.id != self.journal.id {
+      if !follows || Some(segment.attempt.id) != self.journal.id {
         return Ok(None);
       }
 

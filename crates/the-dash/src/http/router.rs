@@ -9,6 +9,7 @@ use super::Shared;
 use super::handler::{self, Reply};
 use super::request::{Method, Request};
 use super::response::Response;
+use crate::api::ApiRoute;
 
 /// Where a `GET /api/...` read runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,16 +25,30 @@ pub(super) enum Weight {
   Views,
 }
 
-/// How heavy the read of `GET /api/{path}` is, `path` without its leading `api`.
+/// How heavy the read of `GET /api/{path}` is, `path` without its leading `api`; a path the API does not serve is
+/// refused cheaply.
 pub(super) fn weight(path: &[&str]) -> Weight {
-  match path {
-    ["meta"] => Weight::Inline,
-    ["now" | "runs" | "devices" | "library" | "diff" | "pair" | "matrix"]
-    | ["runs", _]
-    | ["runs", _, "events" | "cards" | "series" | "lineage"] => Weight::Views,
-    ["store"] => Weight::Heavy,
-    ["runs", _, tail] if *tail != "report" => Weight::Heavy,
-    _ => Weight::Cheap,
+  ApiRoute::parse(path).map_or(Weight::Cheap, weight_of)
+}
+
+/// How heavy `route`'s read is.
+const fn weight_of(route: ApiRoute<'_>) -> Weight {
+  match route {
+    ApiRoute::Meta => Weight::Inline,
+    ApiRoute::Now
+    | ApiRoute::Runs
+    | ApiRoute::Devices
+    | ApiRoute::Library
+    | ApiRoute::Diff
+    | ApiRoute::Pair
+    | ApiRoute::Matrix
+    | ApiRoute::Run(_)
+    | ApiRoute::RunEvents(_)
+    | ApiRoute::RunCards(_)
+    | ApiRoute::RunSeries(_)
+    | ApiRoute::RunLineage(_) => Weight::Views,
+    ApiRoute::Store | ApiRoute::RunSystem(_) | ApiRoute::RunVerify(_) | ApiRoute::RunExport(_) => Weight::Heavy,
+    ApiRoute::RunReport(_) | ApiRoute::Models | ApiRoute::Artifact(_) => Weight::Cheap,
   }
 }
 

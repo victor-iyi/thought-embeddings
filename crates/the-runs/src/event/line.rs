@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use the_store::Key;
 
-use super::{Event, KINDS, Purpose, ScoreRole};
+use super::{Event, EventKind, Purpose, ScoreRole};
 use crate::error::RunsError;
 
 // Big enough for a scorecard with per-query rows of a few thousand queries; small enough that a reader never
@@ -105,11 +105,11 @@ impl Line {
   pub fn parse(text: &str) -> Result<Option<Line>, serde_json::Error> {
     let head: Head<'_> = serde_json::from_str(text)?;
 
-    if !KINDS.contains(&&*head.k) {
+    let Some(kind) = EventKind::from_name(&head.k) else {
       return Ok(None);
-    }
+    };
 
-    let event = if head.k == "score" {
+    let event = if kind == EventKind::Score {
       let fields: ScoreFields<'_> = serde_json::from_str(text)?;
 
       Event::Score {

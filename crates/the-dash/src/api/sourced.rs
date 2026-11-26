@@ -222,7 +222,7 @@ impl Row {
 
     Ok(Self {
       key: summary.key,
-      id: summary.id,
+      id: summary.id.to_string(),
       name: summary.name,
       state: summary.state,
       scratch: summary.scratch,

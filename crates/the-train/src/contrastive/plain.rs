@@ -98,14 +98,14 @@ pub(crate) fn built_over(
 /// # Examples
 ///
 /// ```no_run
-/// use the_compute::{Compute, Settings};
+/// use the_compute::{Compute, DeviceSpec, Settings};
 /// use the_store::{Cancel, Store};
 /// use the_train::contrastive::model_for;
 /// use the_train::recipe::Recipe;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let store = Store::open("res/store")?;
-/// let compute = Compute::resolve(Some("flex"), &Settings::in_dir(std::env::temp_dir()))?;
+/// let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(std::env::temp_dir()))?;
 /// let recipe = Recipe::parse(&std::fs::read_to_string("experiments/recipes/berger.toml")?)?;
 ///
 /// let built = model_for(&store, &recipe, "zuco1", 768, 0, &compute, &Cancel::new())?;
@@ -232,7 +232,7 @@ fn embeddings_recipe(
   let mut lines = frame
     .reads()
     .into_iter()
-    .map(|read| line(store, read.role, read.key, read.group))
+    .map(|read| line(store, read.role.name(), read.key, read.group))
     .collect::<Result<Vec<_>, _>>()?;
 
   if let Some(fitted) = fitted {

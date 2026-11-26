@@ -260,7 +260,11 @@ fn look(local: &Store) -> Result<Looked, DashError> {
 
 /// `run`'s stamp now: two `metadata` calls when it has a live folder under `area`, none otherwise.
 fn stamp(area: &Path, looked: &Looked, run: &Key) -> Stamp {
-  let pins = looked.pins.get(&the_runs::pins::id(run)).cloned().unwrap_or_default();
+  let pins = looked
+    .pins
+    .get(the_runs::pins::id(run).to_string().as_str())
+    .cloned()
+    .unwrap_or_default();
 
   if !looked.folders.contains(run) {
     return Stamp {

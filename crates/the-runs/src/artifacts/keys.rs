@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use the_store::{Key, Producer, Recipe, StoreError, producer};
 
+use crate::AttemptId;
+
 /// The version of the record's producer.
 pub const RUN_VERSION: u32 = 1;
 /// The version of a state's producer.
@@ -72,7 +74,7 @@ pub struct StateParams {
   /// The units the state holds.
   pub unit: u64,
   /// The attempt that wrote it.
-  pub attempt: String,
+  pub attempt: AttemptId,
   /// Which part.
   pub part: StatePart,
 }
@@ -84,11 +86,17 @@ pub struct StateParams {
 /// # Errors
 ///
 /// [`StoreError::Params`] if the parameters do not serialise.
-pub fn state_recipe(run: &Key, unit: u64, attempt: &str, part: StatePart, epoch: &str) -> Result<Recipe, StoreError> {
+pub fn state_recipe(
+  run: &Key,
+  unit: u64,
+  attempt: AttemptId,
+  part: StatePart,
+  epoch: &str,
+) -> Result<Recipe, StoreError> {
   let params = StateParams {
     run: *run,
     unit,
-    attempt: attempt.to_owned(),
+    attempt,
     part,
   };
 

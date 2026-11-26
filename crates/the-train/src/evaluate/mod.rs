@@ -17,13 +17,13 @@ use the_verdict::artifacts::report::{Report as VerdictReport, ReportNotes, read_
 use the_verdict::{Embeddings, ModelFit, Normalised, VerdictError, length_probe};
 use the_view::Role;
 
-pub use embed::{Embedded, StoredEmbeddings, embed, embed_with_readings};
+pub use embed::{EmbedRole, Embedded, StoredEmbeddings, embed, embed_with_readings};
 pub(crate) use embed::{HeldOut, Next, subset};
 
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
-use crate::contrastive::{Ask, Scorer, label};
+use crate::contrastive::{Ask, Scorer};
 use crate::error::TrainError;
 use crate::lifecycle::FinishedRun;
 use crate::parts::Probe;
@@ -252,7 +252,7 @@ pub(crate) fn score_leg(
     };
     let cached = scorer.card(store, ask, &embeddings, cancel)?;
 
-    cards.insert(label(gallery), (cached.key, cached.card));
+    cards.insert(gallery.label(), (cached.key, cached.card));
   }
 
   let report = VerdictReport {

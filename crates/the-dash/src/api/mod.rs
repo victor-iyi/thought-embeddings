@@ -27,6 +27,7 @@ mod library;
 mod lineage;
 mod now;
 mod report;
+mod route;
 mod runs;
 mod series;
 mod serve;
@@ -42,6 +43,7 @@ pub(crate) use columns::Columns;
 #[cfg(test)]
 pub(crate) use columns::RunColumns;
 pub(crate) use now::{JUST_FINISHED, Now, Plans, StoreDisk, now_message};
+pub(crate) use route::ApiRoute;
 pub(crate) use runs::{encoded, now_unix_ms, settle};
 pub(crate) use serve::get_async;
 pub(crate) use sourced::{Row, Source};
@@ -85,28 +87,31 @@ pub(crate) const FAN_OUT: NonZeroUsize = match NonZeroUsize::new(4) {
 /// than awaited, for a caller that may not wait on the runtime. A server answers the routes that read views with
 /// [`get_async`].
 pub(crate) fn get(shared: &Shared, path: &[&str], request: &Request) -> Response {
-  let answer = match path {
-    ["meta"] => now::meta(shared),
-    ["now"] => now::now(shared),
-    ["runs"] => runs::list(shared, request),
-    ["runs", id] => serve::here(shared, Ok(runs::RunRoute::new(id))),
-    ["runs", id, "series"] => serve::here(shared, series::SeriesRoute::new(shared, id, request)),
-    ["runs", id, "system"] => series::system(shared, id, request),
-    ["runs", id, "cards"] => serve::here(shared, Ok(runs::CardsRoute::new(id, request))),
-    ["runs", id, "report"] => report::report(shared, id),
-    ["runs", id, "events"] => serve::here(shared, runs::EventsRoute::new(id, request)),
-    ["runs", id, "lineage"] => serve::here(shared, Ok(lineage::LineageRoute::new(id))),
-    ["runs", id, "verify"] => lineage::verify(shared, id),
-    ["runs", id, "export"] => lineage::export(shared, id, request),
-    ["diff"] => serve::here(shared, compare::DiffRoute::new(request)),
-    ["pair"] => serve::here(shared, compare::PairRoute::new(request)),
-    ["matrix"] => compare::matrix(shared, request),
-    ["devices"] => library::devices(shared),
-    ["models"] => library::models(shared),
-    ["library"] => library::library(shared),
-    ["store"] => library::store(shared),
-    ["artifacts", key] => library::artifact(shared, key),
-    _ => return crate::http::not_found(),
+  let Some(route) = ApiRoute::parse(path) else {
+    return crate::http::not_found();
+  };
+
+  let answer = match route {
+    ApiRoute::Meta => now::meta(shared),
+    ApiRoute::Now => now::now(shared),
+    ApiRoute::Runs => runs::list(shared, request),
+    ApiRoute::Run(id) => serve::here(shared, Ok(runs::RunRoute::new(id))),
+    ApiRoute::RunSeries(id) => serve::here(shared, series::SeriesRoute::new(shared, id, request)),
+    ApiRoute::RunSystem(id) => series::system(shared, id, request),
+    ApiRoute::RunCards(id) => serve::here(shared, Ok(runs::CardsRoute::new(id, request))),
+    ApiRoute::RunReport(id) => report::report(shared, id),
+    ApiRoute::RunEvents(id) => serve::here(shared, runs::EventsRoute::new(id, request)),
+    ApiRoute::RunLineage(id) => serve::here(shared, Ok(lineage::LineageRoute::new(id))),
+    ApiRoute::RunVerify(id) => lineage::verify(shared, id),
+    ApiRoute::RunExport(id) => lineage::export(shared, id, request),
+    ApiRoute::Diff => serve::here(shared, compare::DiffRoute::new(request)),
+    ApiRoute::Pair => serve::here(shared, compare::PairRoute::new(request)),
+    ApiRoute::Matrix => compare::matrix(shared, request),
+    ApiRoute::Devices => library::devices(shared),
+    ApiRoute::Models => library::models(shared),
+    ApiRoute::Library => library::library(shared),
+    ApiRoute::Store => library::store(shared),
+    ApiRoute::Artifact(key) => library::artifact(shared, key),
   };
 
   answer.unwrap_or_else(|error| refusal(&error))

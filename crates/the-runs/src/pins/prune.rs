@@ -25,10 +25,6 @@ pub const TUNING_AFTER: Duration = Duration::from_hours(30 * 24);
 /// How old a partial download must be before it is removed.
 pub const DOWNLOADS_AFTER: Duration = Duration::from_hours(7 * 24);
 
-// The store names every local area; these are the two `prune` empties, under the names this module has always
-// exported.
-pub use the_store::areas::{COMPUTE, DOWNLOADS};
-
 /// What `prune` looks at.
 #[derive(Clone, Debug)]
 pub struct PruneOptions {
@@ -290,7 +286,7 @@ fn stale_folders(store: &Store, now: SystemTime) -> Result<Vec<PathBuf>, RunsErr
 fn old_tuning(store: &Store, fingerprints: &[String], now: SystemTime) -> Result<Vec<PathBuf>, RunsError> {
   let mut old = Vec::new();
 
-  for (path, name) in entries(&store.local(COMPUTE)?)? {
+  for (path, name) in entries(&store.local(the_store::Area::Compute)?)? {
     if fingerprints.contains(&name) {
       continue;
     }
@@ -311,7 +307,7 @@ fn old_tuning(store: &Store, fingerprints: &[String], now: SystemTime) -> Result
 fn old_downloads(store: &Store, now: SystemTime) -> Result<Vec<PathBuf>, RunsError> {
   let mut old = Vec::new();
 
-  for (path, _) in entries(&store.local(DOWNLOADS)?)? {
+  for (path, _) in entries(&store.local(the_store::Area::Downloads)?)? {
     if older(now, unix_ms(newest(&path)?), DOWNLOADS_AFTER) {
       old.push(path);
     }

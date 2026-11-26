@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use the_compute::Compute;
 use the_runs::journal::EventSink;
-use the_store::{Artifact, Cancel, Key, Store};
+use the_store::{Artifact, Cancel, Closed, Key, Store};
 
 pub use the_runs::artifacts::StatePart;
 
@@ -16,7 +16,9 @@ use crate::error::TrainError;
 use crate::parts::PartRef;
 
 /// What one unit of progress is; the dashboard's x axis and the meaning of "resume at unit N".
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// A unit's name is how the events and the open file write it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
   /// One optimiser update.
@@ -25,18 +27,6 @@ pub enum Unit {
   EnvStep,
   /// One episode of an environment.
   Episode,
-}
-
-impl Unit {
-  /// The unit as the events and the open file name it.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Unit::Update => "update",
-      Unit::EnvStep => "env_step",
-      Unit::Episode => "episode",
-    }
-  }
 }
 
 /// One algorithm, built once per run from typed parts. The lifecycle calls it a few times a second.

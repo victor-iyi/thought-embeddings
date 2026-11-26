@@ -223,7 +223,7 @@ fn compare(what: &str, straight: &Summary, resumed: &Summary, exact: bool) {
 #[test]
 fn a_run_stopped_and_resumed_ends_as_an_uninterrupted_one() -> TestResult {
   let probe = setup(Variant { chunk: 0, threads: 0 }).map_err(|error| error.to_string())?;
-  let exact = probe.2.identity().backend == Backend::Flex;
+  let exact = probe.2.identity().id.backend == Backend::Flex;
   println!("device {}; stops drawn with seed {STOPS:#x}", probe.2.identity().id);
   drop(probe);
 

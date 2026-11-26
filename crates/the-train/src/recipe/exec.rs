@@ -1,7 +1,11 @@
 //! The two plain tables of a recipe: `[budget]`, which is keyed, and `[exec]`, how a run executes, which never is.
 
-use serde::{Deserialize, Serialize};
-use the_compute::Autotune;
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use the_compute::{Autotune, ComputeError, DeviceSpec};
+use the_store::Closed;
 
 use crate::parts::part;
 
@@ -13,8 +17,88 @@ part! {
   }
 }
 
-/// How the feed brings batches to the device.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+// A card keeps the recipe as written, so the device keeps its spelling (`metal`, not the `metal:0` it means). A name
+// this build cannot parse still reads back, so a stored card or recipe stays readable; it fails when it is resolved.
+/// A device as a recipe names it: `auto`, or a backend with an optional `:INDEX`, checked when it is resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceName {
+  /// The name as written.
+  text: Box<str>,
+  /// What it names, or `None` when this build names no such device.
+  spec: Option<DeviceSpec>,
+}
+
+impl DeviceName {
+  /// `auto`: the build picks the device.
+  #[must_use]
+  pub fn auto() -> Self {
+    Self {
+      text: "auto".into(),
+      spec: Some(DeviceSpec::Auto),
+    }
+  }
+
+  /// Keeps any text, parsed now if it can be; [`DeviceName::spec`] reports the failure.
+  #[must_use]
+  pub fn lenient(text: &str) -> Self {
+    Self {
+      spec: text.parse().ok(),
+      text: text.into(),
+    }
+  }
+
+  /// What the name names.
+  ///
+  /// # Errors
+  ///
+  /// [`ComputeError`] when this build names no such device.
+  pub fn spec(&self) -> Result<DeviceSpec, ComputeError> {
+    match self.spec {
+      Some(spec) => Ok(spec),
+      None => self.text.parse(),
+    }
+  }
+
+  /// The name as written.
+  #[must_use]
+  pub fn as_str(&self) -> &str {
+    &self.text
+  }
+}
+
+impl FromStr for DeviceName {
+  type Err = ComputeError;
+
+  fn from_str(text: &str) -> Result<Self, Self::Err> {
+    Ok(Self {
+      spec: Some(text.parse()?),
+      text: text.into(),
+    })
+  }
+}
+
+impl fmt::Display for DeviceName {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(&self.text)
+  }
+}
+
+impl Serialize for DeviceName {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&self.text)
+  }
+}
+
+impl<'de> Deserialize<'de> for DeviceName {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    let text = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+
+    Ok(Self::lenient(&text))
+  }
+}
+
+/// How the feed brings batches to the device; a mode's name is how a recipe writes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum FeedMode {
   /// Resident when the samples fit the device's memory rule, else stream.
@@ -24,21 +108,6 @@ pub enum FeedMode {
   Resident,
   /// Batches packed on the host and uploaded one by one.
   Stream,
-}
-
-impl FeedMode {
-  /// Every mode, in declaration order.
-  pub const ALL: [Self; 3] = [Self::Auto, Self::Resident, Self::Stream];
-
-  /// The mode's name, as a recipe writes it.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Auto => "auto",
-      Self::Resident => "resident",
-      Self::Stream => "stream",
-    }
-  }
 }
 
 /// Where the dropout masks are drawn: the same bits from either.
@@ -63,8 +132,8 @@ pub enum WindowSteps {
   Step64,
 }
 
-/// Which checkpoints a run keeps.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Which checkpoints a run keeps; a choice's name is how a recipe writes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Keep {
   /// The best by the selection metric.
@@ -74,21 +143,6 @@ pub enum Keep {
   Last,
   /// Every one.
   All,
-}
-
-impl Keep {
-  /// Every choice, in declaration order.
-  pub const ALL: [Self; 3] = [Self::Best, Self::Last, Self::All];
-
-  /// The choice's name, as a recipe writes it.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Best => "best",
-      Self::Last => "last",
-      Self::All => "all",
-    }
-  }
 }
 
 /// Where a run is evaluated.
@@ -122,7 +176,7 @@ part! {
 part! {
   /// How to run a recipe: never part of a key, recorded in every card.
   pub struct Exec {
-    device: String = "auto".to_owned(), "\"auto\"", "The device, as `the devices` names it; auto picks one";
+    device: DeviceName = DeviceName::auto(), "\"auto\"", "The device, as `the devices` names it; auto picks one";
     feed: FeedMode = FeedMode::Auto, "\"auto\"", "auto, resident or stream";
     feed_threads: u32 = 0, "0", "Threads that pack batches; 0 is max(2, cores / 4)";
     prefetch: u32 = 2, "2", "Batches packed ahead of the device";
@@ -142,18 +196,66 @@ part! {
 
 impl Exec {
   /// The device the recipe names, or `None` for `auto`, which leaves the choice to the build.
-  #[must_use]
-  pub fn requested_device(&self) -> Option<&str> {
-    Some(self.device.as_str()).filter(|&named| named != "auto")
+  ///
+  /// # Errors
+  ///
+  /// [`ComputeError`] when the recipe names a device this build has not.
+  pub fn requested_device(&self) -> Result<Option<DeviceSpec>, ComputeError> {
+    Ok(match self.device.spec()? {
+      DeviceSpec::Auto => None,
+      spec @ DeviceSpec::Named(_) => Some(spec),
+    })
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{FeedMode, Keep};
+  use the_compute::{Backend, DeviceId, DeviceSpec};
+
+  use super::{DeviceName, Exec, FeedMode, Keep};
+
+  #[test]
+  fn a_device_keeps_the_spelling_a_card_holds_and_names_its_spec() -> Result<(), Box<dyn std::error::Error>> {
+    let exec = Exec::default();
+
+    assert_eq!(serde_json::to_value(&exec)?["device"], "auto");
+    assert_eq!(exec.requested_device()?, None);
+
+    let metal: DeviceName = serde_json::from_str(r#""metal""#)?;
+
+    assert_eq!(serde_json::to_string(&metal)?, r#""metal""#, "written as it was read");
+    assert_eq!(metal.spec()?, DeviceSpec::Named(DeviceId::new(Backend::Metal, 0)));
+    assert!(
+      "cpu".parse::<DeviceName>().is_err(),
+      "a name no build has is refused when parsed"
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_card_naming_a_device_no_build_has_still_reads_back_byte_for_byte() -> Result<(), Box<dyn std::error::Error>> {
+    let card = r#"{"device":"cpu"}"#;
+    let exec: Exec = serde_json::from_str(card)?;
+
+    assert_eq!(exec.device.as_str(), "cpu");
+    assert!(
+      exec.requested_device().is_err(),
+      "the name fails only when it is resolved"
+    );
+
+    let written = serde_json::to_value(&exec)?;
+
+    assert_eq!(written["device"], "cpu", "written as it was read");
+
+    Ok(())
+  }
 
   #[test]
   fn every_feed_mode_and_keep_is_listed_once_by_the_name_a_recipe_writes() -> Result<(), serde_json::Error> {
+    assert_eq!(FeedMode::NAMES, ["auto", "resident", "stream"]);
+    assert_eq!(Keep::NAMES, ["best", "last", "all"]);
+
     for mode in FeedMode::ALL {
       assert_eq!(serde_json::to_value(mode)?, mode.name());
       assert_eq!(FeedMode::ALL.iter().filter(|other| **other == mode).count(), 1);

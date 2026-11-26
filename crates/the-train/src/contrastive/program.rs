@@ -12,7 +12,7 @@ use the_verdict::MetricName;
 
 use super::embed::{Layout, embed_units};
 use super::pass::Pass;
-use super::score::{label, placed};
+use super::score::placed;
 use super::{ContrastiveError, ContrastiveFit};
 use crate::error::TrainError;
 use crate::feed::{FedStep, Feed};
@@ -284,7 +284,7 @@ impl Program for ContrastiveFit {
     )?;
 
     Ok(vec![Scored {
-      label: label(self.validation.built.spec),
+      label: self.validation.built.spec.label(),
       key: cached.key,
       card,
       value,

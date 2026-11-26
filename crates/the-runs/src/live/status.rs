@@ -4,7 +4,7 @@ use std::fs::{File, TryLockError};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use the_store::{Key, Store};
+use the_store::{Closed, Key, Store};
 
 use super::{Holder, LOCK, folder, holder, read_json};
 use crate::error::RunsError;
@@ -12,8 +12,8 @@ use crate::error::RunsError;
 /// The heartbeat file's name.
 pub(crate) const STATUS: &str = "status.json";
 
-/// The state of a run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The state of a run, named as the status file writes it (`pending`, `running`, ...).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
   /// Planned, not started.
@@ -38,41 +38,6 @@ pub enum State {
   Stale,
   /// Started under another numerics epoch.
   Foreign,
-}
-
-impl State {
-  /// Every state, in declaration order.
-  pub const ALL: [Self; 11] = [
-    Self::Pending,
-    Self::Claimed,
-    Self::Preparing,
-    Self::Running,
-    Self::Paused,
-    Self::Stopped,
-    Self::Finishing,
-    Self::Finished,
-    Self::Failed,
-    Self::Stale,
-    Self::Foreign,
-  ];
-
-  /// The state's name, as the status file writes it.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Pending => "pending",
-      Self::Claimed => "claimed",
-      Self::Preparing => "preparing",
-      Self::Running => "running",
-      Self::Paused => "paused",
-      Self::Stopped => "stopped",
-      Self::Finishing => "finishing",
-      Self::Finished => "finished",
-      Self::Failed => "failed",
-      Self::Stale => "stale",
-      Self::Foreign => "foreign",
-    }
-  }
 }
 
 /// The heartbeat a trainer rewrites at most once a second.

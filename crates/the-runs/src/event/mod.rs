@@ -16,12 +16,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use the_store::Key;
+use the_store::{Closed, Key};
 
 pub use line::{LINE_LIMIT, Line};
 pub use open::{Fold, Host, Open};
 pub use scalar::ScalarName;
 
+use crate::AttemptId;
 use crate::artifacts::StatePart;
 use crate::control::Request;
 use crate::live::State;
@@ -132,7 +133,7 @@ pub enum Event {
     /// The attempt's number.
     attempt: u32,
     /// The attempt's id.
-    id: String,
+    id: AttemptId,
     /// The head it seals after; `None` for an empty chain.
     after: Option<Key>,
     /// What it restored; `None` for the beginning.
@@ -183,45 +184,67 @@ pub enum Event {
 impl Event {
   /// The kind written as the line's `k`.
   #[must_use]
-  pub fn kind(&self) -> &'static str {
+  pub const fn kind(&self) -> EventKind {
     match self {
-      Event::Open(_) => "open",
-      Event::Phase { .. } => "phase",
-      Event::Scalars { .. } => "scalars",
-      Event::Counter { .. } => "counter",
-      Event::Score { .. } => "score",
-      Event::Selection { .. } => "selection",
-      Event::State { .. } => "state",
-      Event::Sealed { .. } => "sealed",
-      Event::Control { .. } => "control",
-      Event::Resume { .. } => "resume",
-      Event::Frozen { .. } => "frozen",
-      Event::Warn { .. } => "warn",
-      Event::Note { .. } => "note",
-      Event::Episode { .. } => "episode",
-      Event::End { .. } => "end",
+      Event::Open(_) => EventKind::Open,
+      Event::Phase { .. } => EventKind::Phase,
+      Event::Scalars { .. } => EventKind::Scalars,
+      Event::Counter { .. } => EventKind::Counter,
+      Event::Score { .. } => EventKind::Score,
+      Event::Selection { .. } => EventKind::Selection,
+      Event::State { .. } => EventKind::State,
+      Event::Sealed { .. } => EventKind::Sealed,
+      Event::Control { .. } => EventKind::Control,
+      Event::Resume { .. } => EventKind::Resume,
+      Event::Frozen { .. } => EventKind::Frozen,
+      Event::Warn { .. } => EventKind::Warn,
+      Event::Note { .. } => EventKind::Note,
+      Event::Episode { .. } => EventKind::Episode,
+      Event::End { .. } => EventKind::End,
     }
   }
 }
 
+/// The kind of an [`Event`], named as a line's `k` names it (`open`, `scalars`, ...), in the order of [`Event`]'s
+/// variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+#[closed(kind = "event kind")]
+pub enum EventKind {
+  /// [`Event::Open`].
+  Open,
+  /// [`Event::Phase`].
+  Phase,
+  /// [`Event::Scalars`].
+  Scalars,
+  /// [`Event::Counter`].
+  Counter,
+  /// [`Event::Score`].
+  Score,
+  /// [`Event::Selection`].
+  Selection,
+  /// [`Event::State`].
+  State,
+  /// [`Event::Sealed`].
+  Sealed,
+  /// [`Event::Control`].
+  Control,
+  /// [`Event::Resume`].
+  Resume,
+  /// [`Event::Frozen`].
+  Frozen,
+  /// [`Event::Warn`].
+  Warn,
+  /// [`Event::Note`].
+  Note,
+  /// [`Event::Episode`].
+  Episode,
+  /// [`Event::End`].
+  End,
+}
+
 /// Every kind this version reads, as a line names it; a line of any other kind is skipped.
-pub const KINDS: [&str; 15] = [
-  "open",
-  "phase",
-  "scalars",
-  "counter",
-  "score",
-  "selection",
-  "state",
-  "sealed",
-  "control",
-  "resume",
-  "frozen",
-  "warn",
-  "note",
-  "episode",
-  "end",
-];
+pub const KINDS: [&str; EventKind::ALL.len()] = EventKind::NAMES;
 
 /// The phases of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

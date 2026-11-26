@@ -91,8 +91,10 @@ impl IssuedRead {
   /// Issues the read of `tensor`: Burn's read future, polled once with a waker that does nothing, so the read is
   /// submitted now and never waited for here.
   pub(crate) fn issue<const D: usize>(tensor: Tensor<D>) -> Self {
-    let mut future: ReadFuture =
-      Box::pin(async move { tensor.into_data_async().await.map_err(|error| error.to_string()) });
+    // Burn's read future is many kilobytes on some backends; boxed on its own, the wrapper that turns its error into
+    // text stays a pointer and a few bytes, instead of carrying the whole read inline.
+    let read = Box::pin(tensor.into_data_async());
+    let mut future: ReadFuture = Box::pin(async move { read.await.map_err(|error| error.to_string()) });
     let mut context = Context::from_waker(Waker::noop());
 
     match future.as_mut().poll(&mut context) {

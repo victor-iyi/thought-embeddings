@@ -118,7 +118,9 @@ pub(super) fn verify(shared: &Shared, id: &str) -> Result<Response, DashError> {
 
 /// `GET /api/runs/{id}/export?format=csv|tfevents|json`: the run in that format, as a file to save.
 pub(super) fn export(shared: &Shared, id: &str, request: &Request) -> Result<Response, DashError> {
-  let format: the_runs::export::Format = required(request, "format")?.parse().map_err(ApiError::BadRequest)?;
+  let format: the_runs::export::Format = required(request, "format")?
+    .parse()
+    .map_err(|error: the_store::UnknownName| ApiError::BadRequest(error.to_string()))?;
   let reader = super::open_run(&shared.store, id, the_runs::ReadOptions::default())?;
   let mut bytes = Vec::new();
 

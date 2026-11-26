@@ -20,7 +20,7 @@ fn selection_keeps_the_earliest_best_and_patience_stops_early_saying_why() -> Ch
     let (_root, store) = store()?;
     let exec = exec(Keep::Last);
     let rule = SelectionRule {
-      metric: "rank_percentile".to_owned(),
+      metric: the_verdict::MetricName::RankPercentile,
       patience: 3,
     };
 

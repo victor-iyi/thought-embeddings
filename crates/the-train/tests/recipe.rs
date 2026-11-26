@@ -7,7 +7,7 @@ use the_ir::Requirement;
 use the_store::{BoxError, Cancel, Determinism, Key, Producer, Store};
 use the_train::catalog::{Catalog, FoldNames, PlanOptions};
 use the_train::keys::{InputsBill, RunSpec, bill, line};
-use the_train::parts::{self, PARTS, RESERVED};
+use the_train::parts::{self, PARTS, Slot};
 use the_train::recipe::Recipe;
 use the_train::testing::{demo_catalogue, workspace};
 use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider, write_text_vectors};
@@ -244,14 +244,14 @@ fn renaming_the_windowed_kind_moves_no_encoder_key() -> TestResult {
     "berger's run key"
   );
 
-  let model = |recipe: &Recipe| recipe.parts().into_iter().find(|part| part.slot == "model");
+  let model = |recipe: &Recipe| recipe.parts().into_iter().find(|part| part.slot == Slot::Model);
   let part = model(&berger).ok_or("berger has a model part")?;
 
-  assert_eq!((part.slot, part.kind, part.version), ("model", "encoder", 2));
+  assert_eq!((part.slot, part.kind, part.version), (Slot::Model, "encoder", 2));
 
   let listed: Vec<(&str, u32)> = PARTS
     .iter()
-    .filter(|part| part.slot == "model")
+    .filter(|part| part.slot == Slot::Model)
     .map(|part| (part.kind, part.version))
     .collect();
 
@@ -261,7 +261,7 @@ fn renaming_the_windowed_kind_moves_no_encoder_key() -> TestResult {
   let part = model(&windowed).ok_or("the windowed recipe has a model part")?;
 
   assert_ne!(key(&windowed)?, encoder, "another kind, another key");
-  assert_eq!((part.slot, part.kind, part.version), ("model", "windowed", 3));
+  assert_eq!((part.slot, part.kind, part.version), (Slot::Model, "windowed", 3));
 
   Ok(())
 }
@@ -313,28 +313,30 @@ fn a_typo_is_refused_and_named() -> TestResult {
 }
 
 #[test]
-fn a_reserved_kind_names_its_phase() -> TestResult {
-  for reserved in RESERVED {
-    let text = if reserved.slot == "program" {
-      format!("program = \"{}\"\n[text]\nmodel = \"m\"\n", reserved.kind)
-    } else {
-      format!(
-        "[{}]\nkind = \"{}\"\n[text]\nmodel = \"m\"\n",
-        reserved.slot, reserved.kind
-      )
-    };
-
+fn a_kind_that_is_not_built_is_refused_as_unknown_with_the_slot_s_parts() -> TestResult {
+  for (slot, kind) in [
+    (Slot::Loss, "consensus"),
+    (Slot::Model, "eegnet"),
+    (Slot::View, "onset"),
+  ] {
+    let text = format!("[{slot}]\nkind = \"{kind}\"\n[text]\nmodel = \"m\"\n");
     let refused = Recipe::parse(&text)
       .err()
-      .ok_or("a reserved kind is refused")?
+      .ok_or("an unbuilt kind is refused")?
       .to_string();
+
     assert!(
-      refused.contains(reserved.phase),
-      "{}.{}: {refused}",
-      reserved.slot,
-      reserved.kind
+      refused.contains(&format!("{slot}: no part is called `{kind}`")),
+      "{refused}"
     );
   }
+
+  let refused = Recipe::parse("program = \"policy\"\n[text]\nmodel = \"m\"\n")
+    .err()
+    .ok_or("an unbuilt program is refused")?
+    .to_string();
+
+  assert!(refused.contains("the parts are contrastive"), "{refused}");
 
   Ok(())
 }
@@ -402,7 +404,7 @@ fn exec_never_moves_a_key() -> TestResult {
 
 #[test]
 fn the_parts_listing_is_sorted_and_every_default_reads_back() -> TestResult {
-  let order: Vec<(&str, &str)> = PARTS.iter().map(|part| (part.slot, part.kind)).collect();
+  let order: Vec<(&str, &str)> = PARTS.iter().map(|part| (part.slot.name(), part.kind)).collect();
   let mut sorted = order.clone();
   sorted.sort_unstable();
 
@@ -411,8 +413,8 @@ fn the_parts_listing_is_sorted_and_every_default_reads_back() -> TestResult {
   for part in PARTS {
     // The part's defaults, as the slot writes them back from its kind alone.
     let minimal = match part.slot {
-      "program" => json!(part.kind),
-      "eval" => json!({}),
+      Slot::Program => json!(part.kind),
+      Slot::Eval => json!({}),
       _ => json!({ "kind": part.kind }),
     };
     let defaults = parts::normalize(part.slot, minimal)?;
@@ -478,13 +480,9 @@ fn a_trial_cohort_meets_every_need_of_the_trial_recipe_and_not_the_fixation_view
   // A part whose need the data lacks is refused: the cohort has no fixations.
   let fixation = PARTS
     .iter()
-    .find(|part| part.slot == "view" && part.kind == "fixation")
+    .find(|part| part.slot == Slot::View && part.kind == "fixation")
     .ok_or("the view slot has a fixation part")?;
-  let wanted: Vec<Requirement> = fixation
-    .requires
-    .iter()
-    .map(|need| Requirement::parse(need))
-    .collect::<Result<_, _>>()?;
+  let wanted: Vec<Requirement> = fixation.requires.requirements().collect();
 
   assert_eq!(index.unmet(&wanted).len(), wanted.len(), "{wanted:?}");
 

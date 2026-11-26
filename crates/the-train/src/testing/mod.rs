@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use serde_json::value::RawValue;
+use the_runs::AttemptId;
 use the_runs::artifacts::{CURSOR, publish_inputs, read_json, run_recipe};
 use the_runs::event::{Fold, Host, Open, SCHEMA};
 use the_store::{Artifact, Key, Store};
@@ -83,7 +84,7 @@ pub fn identity(store: &Store, name: &str, unit: Unit, rule: SelectionRule) -> R
     schema: SCHEMA.to_owned(),
     run: key,
     attempt: 0,
-    id: String::new(),
+    id: AttemptId::from_bytes([0; 8]),
     name: format!("lifecycle/{name}/synthetic/none/S00/s0"),
     experiment: "lifecycle".to_owned(),
     arm: name.to_owned(),

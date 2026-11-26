@@ -219,7 +219,7 @@ fn on_device(
 /// Updates a lagged drain of a run on the device of `compute` leaves queued: the backend's, unless a test set
 /// another on this thread.
 fn lag(compute: &Compute) -> usize {
-  let lag = lag_for(compute.identity().backend);
+  let lag = lag_for(compute.identity().id.backend);
 
   #[cfg(feature = "testing")]
   let lag = crate::testing::lag_override().unwrap_or(lag);
