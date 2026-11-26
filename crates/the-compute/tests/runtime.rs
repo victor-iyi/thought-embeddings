@@ -13,7 +13,7 @@ use std::process::Command;
 
 use burn::tensor::Tensor;
 use the_compute::runtime::tuning_dir;
-use the_compute::{BUILT, Backend, Compute, ComputeError, Settings, init, tuning_report};
+use the_compute::{BUILT, Backend, Compute, ComputeError, DeviceSpec, Settings, init, tuning_report};
 use the_store::{Cancel, Store};
 
 /// The variable that marks a child process and names its work folder.
@@ -127,10 +127,10 @@ fn spawn_the_child(test: &str, stray: &[(&str, &str)]) {
 /// The child's checks: the device comes from code, not from `BURN_DEVICE`, and work on it runs.
 fn in_the_child(work: &Path) {
   let store = Store::open(work.join("store")).expect("a store");
-  let settings = Settings::in_dir(store.local("compute").expect("the compute area"));
+  let settings = Settings::in_dir(store.local(the_store::Area::Compute).expect("the compute area"));
 
   let compute = Compute::resolve(None, &settings).expect("auto resolves");
-  let backend = compute.identity().backend;
+  let backend = compute.identity().id.backend;
 
   assert_eq!(
     backend, BUILT[0],
@@ -156,7 +156,7 @@ fn in_the_child(work: &Path) {
 /// The second child's checks: Burn's own log stays off, whatever a `burn.toml` asks for.
 fn in_the_logging_child(work: &Path) {
   let store = Store::open(work.join("store")).expect("a store");
-  let settings = Settings::in_dir(store.local("compute").expect("the compute area"));
+  let settings = Settings::in_dir(store.local(the_store::Area::Compute).expect("the compute area"));
 
   // Every build sets Burn's settings from code, so the file is ignored and the pass below logs nothing.
   let compute = Compute::resolve(None, &settings).expect("auto resolves");
@@ -200,14 +200,14 @@ fn a_second_init_with_other_settings_is_refused() {
   balanced.autotune = the_compute::Autotune::Balanced;
   assert!(matches!(init(&balanced), Err(ComputeError::AlreadyInitialised)));
 
-  let resolved = Compute::resolve(Some("flex"), &Settings::in_dir(second.path()));
+  let resolved = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(second.path()));
   assert!(
     matches!(resolved, Err(ComputeError::AlreadyInitialised)),
     "{resolved:?}"
   );
 
   // The digest follows the tuning files: one more file, another digest.
-  let compute = Compute::resolve(Some("flex"), &settings).expect("flex under the installed settings");
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &settings).expect("flex under the installed settings");
   let before = compute.tuning_digest(&Cancel::new()).expect("a digest");
   let empty = compute.tuning_report(&Cancel::new()).expect("a report");
 

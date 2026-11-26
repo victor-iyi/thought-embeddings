@@ -36,18 +36,6 @@ pub const CARD: &str = "card.json";
 /// The prefix of the files whose group hash a run's bill records.
 pub const VECTORS_PREFIX: &str = "vectors/";
 
-/// Every level a dataset's texts are embedded at, as [`targets`] and [`crate::pieces::pieces`] take it.
-pub const TEXT_LEVELS: [TextLevel; 2] = [TextLevel::Sentence, TextLevel::Label];
-
-/// A level as a recipe and a host spell it: `sentence` or `label`.
-#[must_use]
-pub const fn level_name(level: TextLevel) -> &'static str {
-  match level {
-    TextLevel::Sentence => "sentence",
-    TextLevel::Label => "label",
-  }
-}
-
 /// A `text.targets` artifact in the store.
 #[derive(Debug)]
 pub struct StoredTargets {
@@ -244,7 +232,7 @@ pub(crate) fn targets_keyed(
   compute: &Compute,
   cancel: &Cancel,
 ) -> Result<StoredTargets, TextError> {
-  if compute.identity().backend != Backend::Flex {
+  if compute.identity().id.backend != Backend::Flex {
     return Err(TextError::Unsupported {
       name: entry.name.clone(),
       reason: format!(

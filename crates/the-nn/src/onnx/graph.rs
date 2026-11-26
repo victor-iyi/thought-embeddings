@@ -6,7 +6,7 @@ use std::io::Write;
 
 use burn::tensor::Tensor;
 use the_formats::Dtype;
-use the_formats::onnx::{Attribute, Builder, Value};
+use the_formats::onnx::{Attribute, Builder, OpType, Value};
 
 use super::OnnxError;
 use crate::error::NnError;
@@ -203,7 +203,7 @@ impl<'a> Graph<'a> {
   }
 
   /// A node of `op` with one output.
-  pub(crate) fn op(&mut self, op: &str, inputs: &[&Value], attributes: &[Attribute]) -> Value {
+  pub(crate) fn op(&mut self, op: OpType, inputs: &[&Value], attributes: &[Attribute]) -> Value {
     let outputs = self.builder.node(op, inputs, 1, attributes);
 
     match outputs.as_slice() {
@@ -216,37 +216,37 @@ impl<'a> Graph<'a> {
   pub(crate) fn unsqueeze(&mut self, x: &Value, axes: &[i64]) -> Value {
     let axes = self.ints(axes);
 
-    self.op("Unsqueeze", &[x, &axes], &[])
+    self.op(OpType::Unsqueeze, &[x, &axes], &[])
   }
 
   /// `x` with the axes of size 1 at `axes` removed.
   pub(crate) fn squeeze(&mut self, x: &Value, axes: &[i64]) -> Value {
     let axes = self.ints(axes);
 
-    self.op("Squeeze", &[x, &axes], &[])
+    self.op(OpType::Squeeze, &[x, &axes], &[])
   }
 
   /// `x` with its axes in the order `perm`.
   pub(crate) fn transpose(&mut self, x: &Value, perm: &[i64]) -> Value {
-    self.op("Transpose", &[x], &[Attribute::ints("perm", perm)])
+    self.op(OpType::Transpose, &[x], &[Attribute::ints("perm", perm)])
   }
 
   /// `x` reshaped to `shape`, where `0` keeps the input's dimension.
   pub(crate) fn reshape(&mut self, x: &Value, shape: &[i64]) -> Value {
     let shape = self.ints(shape);
 
-    self.op("Reshape", &[x, &shape], &[])
+    self.op(OpType::Reshape, &[x, &shape], &[])
   }
 
   /// `x` as f32.
   pub(crate) fn cast_float(&mut self, x: &Value) -> Value {
-    self.op("Cast", &[x], &[Attribute::int("to", FLOAT)])
+    self.op(OpType::Cast, &[x], &[Attribute::int("to", FLOAT)])
   }
 
   /// The size of axis `axis` of `x`, as an `int64` scalar.
   pub(crate) fn size(&mut self, x: &Value, axis: i64) -> Value {
     let shape = self.op(
-      "Shape",
+      OpType::Shape,
       &[x],
       &[Attribute::int("start", axis), Attribute::int("end", axis + 1)],
     );
@@ -258,15 +258,15 @@ impl<'a> Graph<'a> {
   pub(crate) fn range(&mut self, len: &Value) -> Value {
     let (zero, one) = (self.int(0), self.int(1));
 
-    self.op("Range", &[&zero, len, &one], &[])
+    self.op(OpType::Range, &[&zero, len, &one], &[])
   }
 
   /// `x W + b` with the `Linear` at `field`: Burn stores `W` as `[in, out]`, so no transpose is needed.
   pub(crate) fn linear(&mut self, field: &str, x: &Value) -> Value {
     let (weight, bias) = self.scoped(field, |graph| (graph.param("weight"), graph.param("bias")));
-    let product = self.op("MatMul", &[x, &weight], &[]);
+    let product = self.op(OpType::MatMul, &[x, &weight], &[]);
 
-    self.op("Add", &[&product, &bias], &[])
+    self.op(OpType::Add, &[&product, &bias], &[])
   }
 
   /// The `LayerNorm` at `field` over the last axis of `x`, with the epsilon every norm of the models uses.
@@ -277,7 +277,7 @@ impl<'a> Graph<'a> {
     let epsilon = LN_EPSILON as f32;
 
     self.op(
-      "LayerNormalization",
+      OpType::LayerNormalization,
       &[x, &gamma, &beta],
       &[Attribute::int("axis", -1), Attribute::float("epsilon", epsilon)],
     )
@@ -285,7 +285,7 @@ impl<'a> Graph<'a> {
 
   /// The exact (erf) GELU, Burn's `gelu`.
   pub(crate) fn gelu(&mut self, x: &Value) -> Value {
-    self.op("Gelu", &[x], &[Attribute::string("approximate", "none")])
+    self.op(OpType::Gelu, &[x], &[Attribute::string("approximate", "none")])
   }
 
   /// Checks the graph and writes it into `out`; returns the bytes written.

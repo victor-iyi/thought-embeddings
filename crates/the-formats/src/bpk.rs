@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use ciborium::Value;
 
-use crate::{FormatsError, TensorInfo, TensorView, element_count};
+use crate::{ElemType, FormatsError, TensorInfo, TensorView, element_count};
 
 /// The container's name in errors.
 const FORMAT: &str = "burnpack";
@@ -209,7 +209,7 @@ fn tensors(entries: &[(Value, Value)]) -> Result<Vec<TensorInfo>, FormatsError> 
 
       Ok(TensorInfo {
         name: name.to_owned(),
-        dtype,
+        dtype: ElemType::from_name(&dtype),
         shape,
         offset: begin,
         len: end - begin,

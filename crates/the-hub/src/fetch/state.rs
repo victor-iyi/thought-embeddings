@@ -105,10 +105,10 @@ pub fn status(store: &Store, entry: &ModelEntry) -> Result<ModelState, HubError>
     .files
     .iter()
     .map(|file| {
-      let key = if file.sha256.is_empty() {
-        None
-      } else {
+      let key = if file.sha256.is_some() {
         Some(file_recipe(&entry.source, file)?.key())
+      } else {
+        None
       };
 
       Ok(FileState {

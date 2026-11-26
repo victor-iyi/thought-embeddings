@@ -42,7 +42,7 @@ fn many_files(count: usize) -> (ModelEntry, Vec<(String, Vec<u8>)>) {
     .map(|(path, body)| SourceFile {
       path: path.clone(),
       bytes: body.len() as u64,
-      sha256: sha256(body),
+      sha256: sha256(body).parse().ok(),
     })
     .collect();
 
@@ -277,7 +277,7 @@ fn an_unpinned_entry_is_refused_before_any_request() -> TestResult {
   let entry = testing::entry();
   let mut unpinned = entry.clone();
   unpinned.name = "not-pinned".to_owned();
-  unpinned.source.files[2].sha256.clear();
+  unpinned.source.files[2].sha256 = None;
 
   let server = testing::hub(testing::files());
   let (_root, store) = scratch_store()?;
@@ -320,7 +320,7 @@ fn a_part_left_by_the_old_layout_resumes() -> TestResult {
     )
     .as_bytes(),
   );
-  let partial = store.local(the_store::areas::DOWNLOADS)?.join(folder);
+  let partial = store.local(the_store::Area::Downloads)?.join(folder);
 
   std::fs::create_dir_all(&partial)?;
   std::fs::write(partial.join("model.safetensors.part"), &weights[..50])?;

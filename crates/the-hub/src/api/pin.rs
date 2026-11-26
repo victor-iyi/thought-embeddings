@@ -6,16 +6,16 @@ use std::num::NonZeroUsize;
 use serde::de::DeserializeOwned;
 use the_ingest::{Client, Obtained, RemoteFile, fetch_files_async};
 use the_io::MAX_DOWNLOADS;
-use the_store::{Cancel, Store};
+use the_store::{Cancel, CommitSha, Sha256, Store};
 use tracing::{info, warn};
 
-use super::answers::{Revision, TreeEntry};
+use super::answers::{EntryKind, Revision, TreeEntry};
 use super::header::{parse, read_header};
 use super::{ShapeCheck, resolve_url, revision_url, tree_url};
 use crate::HubError;
 use crate::fetch::HubOptions;
 use crate::licence::classify;
-use crate::registry::{is_commit, render};
+use crate::registry::render;
 use crate::scratch::Scratch;
 use crate::source::{ModelEntry, SourceFile};
 
@@ -97,7 +97,7 @@ pub fn pin(
   let client = Client::shared().with_header(transport.header.clone());
 
   // Round 1: the revision, then the tree at its commit, both read into memory.
-  let (answer, tree): (Revision, Vec<TreeEntry>) = {
+  let ((answer, commit), tree): ((Revision, CommitSha), Vec<TreeEntry>) = {
     let (client, revision_url, base, repo, stop) = (
       client.clone(),
       revision_url(&base, &source.repo, revision),
@@ -110,25 +110,19 @@ pub fn pin(
       async move {
         let answer: Revision = answer(&client, &revision_url, "revision", &stop).await?;
 
-        if !is_commit(&answer.sha) {
-          return Err(HubError::Answer {
-            what: "revision".to_owned(),
-            reason: format!("the sha {:?} is not a 40-digit commit", answer.sha),
-          });
-        }
+        let commit = commit_of(&answer)?;
 
         let tree = answer_tree(&client, &tree_url(&base, &repo, &answer.sha), &stop).await?;
 
-        Ok((answer, tree))
+        Ok(((answer, commit), tree))
       },
       cancel,
     )?
   };
 
-  let commit = answer.sha.clone();
   info!(model = %entry.name, %commit, "resolved the revision");
 
-  let (mut files, downloads) = listed(entry, &tree, &commit, &base)?;
+  let (mut files, downloads) = listed(entry, &tree, &answer.sha, &base)?;
 
   // A file the Hub records no checksum for is small by construction; its hash is of the bytes read now.
   let first_use: BTreeSet<String> = downloads.iter().map(|remote| remote.path.clone()).collect();
@@ -137,7 +131,12 @@ pub fn pin(
     Some(_) => files
       .iter()
       .filter(|file| file.path.ends_with(".safetensors"))
-      .map(|file| (file.path.clone(), resolve_url(&base, &source.repo, &commit, &file.path)))
+      .map(|file| {
+        (
+          file.path.clone(),
+          resolve_url(&base, &source.repo, &answer.sha, &file.path),
+        )
+      })
       .collect(),
     None => Vec::new(),
   };
@@ -174,7 +173,10 @@ pub fn pin(
 
   for (remote, obtained) in downloads.iter().zip(got) {
     if let Some(file) = files.iter_mut().find(|file| file.path == remote.path) {
-      file.sha256 = obtained.sha256;
+      file.sha256 = Some(obtained.sha256.parse().map_err(|_| HubError::Answer {
+        what: "download".to_owned(),
+        reason: format!("{:?} hashed to {:?}, not a SHA-256", remote.path, obtained.sha256),
+      })?);
     }
   }
 
@@ -237,6 +239,18 @@ async fn headers_of(
   .await
 }
 
+/// The commit a revision's answer names.
+///
+/// # Errors
+///
+/// [`HubError::Answer`] when its sha is not a 40-digit lowercase commit.
+fn commit_of(answer: &Revision) -> Result<CommitSha, HubError> {
+  answer.sha.parse().map_err(|_| HubError::Answer {
+    what: "revision".to_owned(),
+    reason: format!("the sha {:?} is not a 40-digit commit", answer.sha),
+  })
+}
+
 /// The registry's files with the size and checksum the tree records, and the downloads of those it records none for.
 fn listed(
   entry: &ModelEntry,
@@ -248,7 +262,7 @@ fn listed(
 
   let held: BTreeMap<&str, &TreeEntry> = tree
     .iter()
-    .filter(|item| item.kind == "file")
+    .filter(|item| item.kind == EntryKind::File)
     .map(|item| (item.path.as_str(), item))
     .collect();
 
@@ -273,7 +287,20 @@ fn listed(
         reason: format!("{:?} has no size", file.path),
       })?;
 
-    let sha256 = item.lfs.as_ref().map(|lfs| lfs.oid.to_ascii_lowercase());
+    let sha256 = item
+      .lfs
+      .as_ref()
+      .map(|lfs| {
+        lfs
+          .oid
+          .to_ascii_lowercase()
+          .parse::<Sha256>()
+          .map_err(|_| HubError::Answer {
+            what: "tree".to_owned(),
+            reason: format!("{:?} has the oid {:?}, not a SHA-256", file.path, lfs.oid),
+          })
+      })
+      .transpose()?;
 
     if sha256.is_none() {
       downloads.push(RemoteFile {
@@ -287,7 +314,7 @@ fn listed(
     files.push(SourceFile {
       path: file.path.clone(),
       bytes,
-      sha256: sha256.unwrap_or_default(),
+      sha256,
     });
   }
 

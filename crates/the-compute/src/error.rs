@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use the_store::StoreError;
 
-use crate::device::Backend;
+use crate::device::{Backend, DeviceId};
 use crate::precision::Precision;
 
 /// The errors of the compute crate.
@@ -35,8 +35,8 @@ pub enum ComputeError {
   PrecisionGate {
     /// The precision asked for.
     precision: Precision,
-    /// The device it was asked of, as `metal:0`.
-    device: String,
+    /// The device it was asked of.
+    device: DeviceId,
   },
 
   /// The runtime was set up already with other settings.

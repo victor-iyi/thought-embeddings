@@ -5,7 +5,7 @@ use std::path::Path;
 use the_ingest::IngestError;
 #[cfg(feature = "net")]
 pub(crate) use the_ingest::fetch::sha256_hex;
-use the_store::Cancel;
+use the_store::{Cancel, Sha256};
 
 use super::SourceFile;
 use crate::HubError;
@@ -51,17 +51,19 @@ impl SourceFile {
   /// let line = SourceFile::measure(dir.path(), "note.txt", &the_store::Cancel::new())?;
   ///
   /// assert_eq!(line.bytes, 3);
-  /// assert_eq!(line.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  /// assert_eq!(line.sha256_text(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   /// # Ok::<(), Box<dyn std::error::Error>>(())
   /// ```
   pub fn measure(dir: &Path, path: &str, cancel: &Cancel) -> Result<Self, HubError> {
     let full = regular_file(dir, path)?;
     let (bytes, sha256) = sha256_file(&full, cancel)?;
+    let sha256 = Sha256::parse_lower(&sha256)
+      .ok_or_else(|| HubError::invalid(path, format!("the hasher wrote {sha256:?}, not a SHA-256")))?;
 
     Ok(Self {
       path: path.to_owned(),
       bytes,
-      sha256,
+      sha256: Some(sha256),
     })
   }
 }

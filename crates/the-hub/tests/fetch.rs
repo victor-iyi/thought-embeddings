@@ -47,7 +47,7 @@ fn a_fetch_publishes_every_file_under_the_key_the_registry_gives() -> TestResult
   assert_eq!(snapshot.paths().count(), 4);
 
   // The downloads folder holds no partial file once everything is published.
-  let leftovers = std::fs::read_dir(store.local(the_store::areas::DOWNLOADS)?)?.count();
+  let leftovers = std::fs::read_dir(store.local(the_store::Area::Downloads)?)?.count();
   assert_eq!(leftovers, 0);
 
   Ok(())
@@ -214,7 +214,7 @@ fn a_wrong_hash_publishes_nothing() -> TestResult {
   );
 
   // Nothing of the wrong file is anywhere: not as an artifact, not as a partial download.
-  let wrong = std::fs::read_dir(store.local(the_store::areas::DOWNLOADS)?)?
+  let wrong = std::fs::read_dir(store.local(the_store::Area::Downloads)?)?
     .flatten()
     .flat_map(|dir| std::fs::read_dir(dir.path()).into_iter().flatten().flatten())
     .any(|item| item.file_name() == "config.json" || item.file_name() == "config.json.part");
@@ -309,7 +309,7 @@ fn a_cut_download_resumes_from_where_it_stopped() -> TestResult {
   assert!(!status(&store, &entry)?.complete());
 
   // The partial download waits in the store's local area, not as an artifact.
-  let waiting: Vec<_> = std::fs::read_dir(store.local(the_store::areas::DOWNLOADS)?)?
+  let waiting: Vec<_> = std::fs::read_dir(store.local(the_store::Area::Downloads)?)?
     .flatten()
     .flat_map(|dir| std::fs::read_dir(dir.path()).into_iter().flatten().flatten())
     .filter(|item| item.file_name().to_string_lossy().starts_with("blob.bin"))
@@ -351,7 +351,7 @@ fn the_token_is_sent_with_a_fetch_only_when_set() -> TestResult {
   let (_b, store) = common::scratch_store()?;
   let closed = testing::hub(testing::files());
   let options = HubOptions {
-    token: Some("hf_secret".to_owned()),
+    token: Some("hf_secret".into()),
     ..testing::options(&closed)
   };
 
@@ -407,7 +407,7 @@ fn nothing_is_requested_unless_a_file_is_missing_and_the_endpoint_is_the_replay_
 fn a_file_with_no_checksum_yet_is_not_fetched_and_asks_nothing() -> TestResult {
   let (_root, store) = common::scratch_store()?;
   let mut entry = testing::entry();
-  entry.source.files[0].sha256.clear();
+  entry.source.files[0].sha256 = None;
 
   let server = testing::hub(testing::files());
   let error = fetch(&store, &[&entry], &testing::options(&server), &Cancel::new()).expect_err("the call fails");
@@ -501,7 +501,7 @@ fn verify_passes_stored_files_and_names_one_that_was_changed() -> TestResult {
   more.source.files.push(SourceFile {
     path: "extra.bin".to_owned(),
     bytes: 1,
-    sha256: "0".repeat(64),
+    sha256: Some("0".repeat(64).parse()?),
   });
 
   assert!(!verify(&store, &more, &Cancel::new())?.complete());

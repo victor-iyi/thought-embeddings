@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use the_store::{CommitSha, Sha256};
 
 use super::SCHEMA;
 use crate::HubError;
 use crate::licence::classify;
 use crate::source::{
-  Card, Family, LicenseClass, ModelEntry, ModelSource, ModelSpec, Pooling, PoolingKind, Prefixes, Role, SourceFile,
-  Status,
+  Card, Family, LicenseClass, ModelEntry, ModelSource, ModelSpec, Pooling, PoolingKind, PrefixUse, Prefixes, Role,
+  SourceFile, Status,
 };
 
 /// The whole registry file.
@@ -115,11 +116,6 @@ pub(super) fn parse(text: &str, path: &Path) -> Result<Vec<ModelEntry>, HubError
   raw.model.into_iter().map(entry).collect()
 }
 
-/// Whether `revision` is a full commit: 40 lowercase hexadecimal digits.
-pub(crate) fn is_commit(revision: &str) -> bool {
-  revision.len() == 40 && revision.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// Checks one table and builds its entry.
 fn entry(raw: RawModel) -> Result<ModelEntry, HubError> {
   let name = raw.name.clone();
@@ -136,12 +132,12 @@ fn entry(raw: RawModel) -> Result<ModelEntry, HubError> {
     return Err(HubError::NoLicence { name });
   };
 
-  if !is_commit(&raw.revision) {
+  let Ok(revision) = raw.revision.parse::<CommitSha>() else {
     return Err(HubError::BadRevision {
       name,
       revision: raw.revision,
     });
-  }
+  };
 
   if raw.repo.split('/').count() != 2 || raw.repo.split('/').any(str::is_empty) {
     return Err(HubError::invalid(&name, "the repository is `owner/name`"));
@@ -163,7 +159,7 @@ fn entry(raw: RawModel) -> Result<ModelEntry, HubError> {
     source: ModelSource {
       endpoint: raw.endpoint.trim_end_matches('/').to_owned(),
       repo: raw.repo,
-      revision: raw.revision,
+      revision,
       files,
     },
     spec,
@@ -200,19 +196,19 @@ fn files(name: &str, raw: &[RawFile]) -> Result<Vec<SourceFile>, HubError> {
       return Err(HubError::invalid(name, format!("file {:?} is listed twice", file.path)));
     }
 
-    let sha256 = file.sha256.to_ascii_lowercase();
-
-    let well_formed = sha256.len() == 64 && sha256.bytes().all(|byte| byte.is_ascii_hexdigit());
-
-    if !sha256.is_empty() && !well_formed {
-      return Err(HubError::invalid(
-        name,
-        format!(
-          "file {:?}: a SHA-256 is 64 hexadecimal digits, or empty before the file is pinned",
-          file.path
-        ),
-      ));
-    }
+    // The registry may spell a hash in either case; it is keyed in lowercase.
+    let sha256 = match file.sha256.as_str() {
+      "" => None,
+      text => Some(text.to_ascii_lowercase().parse::<Sha256>().map_err(|_| {
+        HubError::invalid(
+          name,
+          format!(
+            "file {:?}: a SHA-256 is 64 hexadecimal digits, or empty before the file is pinned",
+            file.path
+          ),
+        )
+      })?),
+    };
 
     files.push(SourceFile {
       path: file.path.clone(),
@@ -252,17 +248,18 @@ fn spec(raw: &RawModel, name: &str) -> Result<ModelSpec, HubError> {
         .ok_or_else(|| HubError::invalid(name, "a text encoder has `pooling`"))?;
       let prefixes = raw.prefixes.clone().unwrap_or_default();
 
-      if let Some(use_prefix) = &raw.use_prefix
-        && !matches!(use_prefix.as_str(), "query" | "passage")
-      {
-        return Err(HubError::invalid(name, "`use_prefix` is `query` or `passage`"));
-      }
+      let use_prefix = match &raw.use_prefix {
+        Some(text) => Some(
+          PrefixUse::from_name(text).ok_or_else(|| HubError::invalid(name, "`use_prefix` is `query` or `passage`"))?,
+        ),
+        None => None,
+      };
 
       Ok(ModelSpec::TextEncoder {
         family,
         pooling,
         prefixes,
-        use_prefix: raw.use_prefix.clone(),
+        use_prefix,
         max_length: need(raw.max_length, "max_length")?,
         dim: need(raw.dim, "dim")?,
       })
@@ -317,7 +314,7 @@ pub fn render(entry: &ModelEntry, first_use: &BTreeSet<String>) -> Result<String
       Some(*family),
       Some(*pooling),
       Some(prefixes.clone()),
-      use_prefix.clone(),
+      use_prefix.map(|use_| use_.name().to_owned()),
       Some(*max_length),
       Some(*dim),
     ),
@@ -345,7 +342,7 @@ pub fn render(entry: &ModelEntry, first_use: &BTreeSet<String>) -> Result<String
     family,
     endpoint: entry.source.endpoint.clone(),
     repo: entry.source.repo.clone(),
-    revision: entry.source.revision.clone(),
+    revision: entry.source.revision.to_string(),
     license: Some(entry.card.license.clone()),
     license_class: Some(entry.card.license_class),
     gated: entry.card.gated,
@@ -362,7 +359,7 @@ pub fn render(entry: &ModelEntry, first_use: &BTreeSet<String>) -> Result<String
       .map(|file| RawFile {
         path: file.path.clone(),
         bytes: file.bytes,
-        sha256: file.sha256.clone(),
+        sha256: file.sha256_text(),
         pinned_by: first_use.contains(&file.path).then(|| "first-use".to_owned()),
       })
       .collect(),

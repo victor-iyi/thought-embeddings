@@ -1,7 +1,7 @@
 //! The emitters of the thought encoder's own modules, of the fit that feeds it, and of the model.
 
 use burn::tensor::FloatDType;
-use the_formats::onnx::{Attribute, Value};
+use the_formats::onnx::{Attribute, OpType, Value};
 
 use super::blocks::{keys, to_i64};
 use super::graph::Graph;
@@ -19,9 +19,9 @@ impl Emit for MontageProjection {
   fn emit(&self, graph: &mut Graph<'_>, inputs: &[Value]) -> Vec<Value> {
     let [samples, gain] = graph.take::<2>("MontageProjection", inputs);
     let filters = graph.derived("filters", self.filters(FloatDType::F32));
-    let projected = graph.op("MatMul", &[&samples, &filters], &[]);
+    let projected = graph.op(OpType::MatMul, &[&samples, &filters], &[]);
 
-    vec![graph.op("Mul", &[&projected, &gain], &[])]
+    vec![graph.op(OpType::Mul, &[&projected, &gain], &[])]
   }
 }
 
@@ -37,7 +37,7 @@ impl Emit for Stem {
       Attribute::ints("pads", &[0, 0]),
       Attribute::ints("dilations", &[1]),
     ];
-    let tokens = graph.op("Conv", &[&x, &weight, &bias], &attributes);
+    let tokens = graph.op(OpType::Conv, &[&x, &weight, &bias], &attributes);
     let tokens = graph.transpose(&tokens, &[0, 2, 1]);
     let tokens = graph.gelu(&tokens);
 
@@ -93,15 +93,15 @@ impl Emit for Encoder {
     let count = graph.size(&tokens, 1);
     let index = graph.range(&count);
     let stride = graph.int(to_i64(self.stem.stride));
-    let first = graph.op("Mul", &[&index, &stride], &[]);
+    let first = graph.op(OpType::Mul, &[&index, &stride], &[]);
     let lengths = graph.unsqueeze(&lengths, &[1]);
-    let token_valid = graph.op("Less", &[&first, &lengths], &[]);
+    let token_valid = graph.op(OpType::Less, &[&first, &lengths], &[]);
     let token_keys = keys(graph, &token_valid);
 
     #[expect(clippy::cast_possible_truncation, reason = "positions are f32 on the device as here")]
     let step = graph.float(self.position_step() as f32);
     let positions = graph.cast_float(&index);
-    let positions = graph.op("Mul", &[&positions, &step], &[]);
+    let positions = graph.op(OpType::Mul, &[&positions, &step], &[]);
 
     let temporal = [tokens, positions, token_keys.additive, token_keys.valid];
     let tokens = graph.scoped("temporal", |graph| self.temporal.emit(graph, &temporal));
@@ -116,8 +116,8 @@ impl Emit for Encoder {
     // The tile's word vectors, then one zero row that every empty slot points at; each slot gathers its row.
     let width = self.word_pool.map.weight.dims()[1];
     let zero = graph.shared_floats(format!("c.zero_row({width})"), &[1, width as u64], &vec![0.0; width]);
-    let table = graph.op("Concat", &[&words, &zero], &[Attribute::int("axis", 0)]);
-    let x = graph.op("Gather", &[&table, &place], &[Attribute::int("axis", 0)]);
+    let table = graph.op(OpType::Concat, &[&words, &zero], &[Attribute::int("axis", 0)]);
+    let x = graph.op(OpType::Gather, &[&table, &place], &[Attribute::int("axis", 0)]);
 
     let slots = graph.size(&place, 1);
     let slots = graph.range(&slots);
@@ -175,40 +175,40 @@ impl Emit for FitTables {
     let class_recording = indices(graph, "fit.class_recording", &self.class_recording);
 
     let gather = |graph: &mut Graph<'_>, table: &Value, rows: &Value| {
-      graph.op("Gather", &[table, rows], &[Attribute::int("axis", 0)])
+      graph.op(OpType::Gather, &[table, rows], &[Attribute::int("axis", 0)])
     };
     let group = gather(graph, &class_group, &class);
     let recording = gather(graph, &class_recording, &class);
 
     let shift = gather(graph, &shift, &group);
     let shift = graph.unsqueeze(&shift, &[1]);
-    let centred = graph.op("Sub", &[&samples, &shift], &[]);
+    let centred = graph.op(OpType::Sub, &[&samples, &shift], &[]);
     let scale = gather(graph, &scale, &group);
     let scaled = match &self.scale {
       FitScale::Diagonal(_) => {
         let scale = graph.unsqueeze(&scale, &[1]);
-        graph.op("Mul", &[&centred, &scale], &[])
+        graph.op(OpType::Mul, &[&centred, &scale], &[])
       }
       FitScale::Full(_) => {
         // Row `c` of a group's matrix gives output channel `c`, so the samples multiply its transpose.
         let matrix = graph.transpose(&scale, &[0, 2, 1]);
-        graph.op("MatMul", &[&centred, &matrix], &[])
+        graph.op(OpType::MatMul, &[&centred, &matrix], &[])
       }
     };
 
     let good = gather(graph, &good, &recording);
     let good_rows = graph.unsqueeze(&good, &[1]);
     let valid = graph.unsqueeze(&valid, &[2]);
-    let fitted = graph.op("Mul", &[&scaled, &good_rows], &[]);
-    let fitted = graph.op("Mul", &[&fitted, &valid], &[]);
+    let fitted = graph.op(OpType::Mul, &[&scaled, &good_rows], &[]);
+    let fitted = graph.op(OpType::Mul, &[&fitted, &valid], &[]);
 
     // `C / good`, and 0 where a recording has no good channel: the division's infinity is never selected.
     let axes = graph.ints(&[1]);
-    let count = graph.op("ReduceSum", &[&good, &axes], &[Attribute::int("keepdims", 0)]);
+    let count = graph.op(OpType::ReduceSum, &[&good, &axes], &[Attribute::int("keepdims", 0)]);
     let (zero, total) = (graph.float(0.0), graph.float(channels_f32(self.channels)));
-    let some = graph.op("Less", &[&zero, &count], &[]);
-    let gain = graph.op("Div", &[&total, &count], &[]);
-    let gain = graph.op("Where", &[&some, &gain, &zero], &[]);
+    let some = graph.op(OpType::Less, &[&zero, &count], &[]);
+    let gain = graph.op(OpType::Div, &[&total, &count], &[]);
+    let gain = graph.op(OpType::Where, &[&some, &gain, &zero], &[]);
 
     vec![fitted, gain]
   }
@@ -219,15 +219,15 @@ pub(super) fn sample_valid(graph: &mut Graph<'_>, stem: &Stem, samples: &Value, 
   let rows = graph.size(samples, 1);
   let rows = graph.range(&rows);
   let lead = graph.int(to_i64(stem.lead()));
-  let offset = graph.op("Sub", &[&rows, &lead], &[]);
+  let offset = graph.op(OpType::Sub, &[&rows, &lead], &[]);
   let lengths = graph.unsqueeze(lengths, &[1]);
-  let before_end = graph.op("Less", &[&offset, &lengths], &[]);
+  let before_end = graph.op(OpType::Less, &[&offset, &lengths], &[]);
   let minus_one = graph.int(-1);
-  let after_start = graph.op("Less", &[&minus_one, &offset], &[]);
+  let after_start = graph.op(OpType::Less, &[&minus_one, &offset], &[]);
   let before_end = graph.cast_float(&before_end);
   let after_start = graph.cast_float(&after_start);
 
-  graph.op("Mul", &[&before_end, &after_start], &[])
+  graph.op(OpType::Mul, &[&before_end, &after_start], &[])
 }
 
 /// An `int64` initializer of row indices.

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use burn::tensor::{Bool, Int, Tensor, TensorData};
 use the_compute::counter::draw;
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_kernels::oracle::{fit_euclidean, fit_zscore};
 
 use super::*;
@@ -23,7 +23,7 @@ fn compute() -> &'static Compute {
   &COMPUTE
     .get_or_init(|| {
       let tuning = tempfile::tempdir().expect("a scratch folder");
-      let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path())).expect("flex resolves");
+      let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path())).expect("flex resolves");
 
       (tuning, compute)
     })

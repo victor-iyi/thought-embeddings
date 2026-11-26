@@ -69,7 +69,7 @@ pub fn add(store: &Store, entry: &ModelEntry, dir: &Path, cancel: &Cancel) -> Re
 
   // One file after another: the crate has no thread pool in its default build, and one stream keeps the disk busy.
   for file in &entry.source.files {
-    if file.sha256.is_empty() {
+    if file.sha256.is_none() {
       return Err(HubError::Unpinned {
         name: entry.name.clone(),
         path: file.path.clone(),
@@ -140,10 +140,10 @@ fn check(file: &SourceFile, path: &Path, copied: &Copied) -> Result<(), HubError
     });
   }
 
-  if !copied.sha256.eq_ignore_ascii_case(&file.sha256) {
+  if !file.has_sha256(&copied.sha256) {
     return Err(HubError::Checksum {
       path: path.to_path_buf(),
-      expected: file.sha256.clone(),
+      expected: file.sha256_text(),
       actual: copied.sha256.clone(),
     });
   }

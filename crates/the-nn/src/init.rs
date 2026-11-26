@@ -319,7 +319,7 @@ pub fn fill<M: Module>(mut model: M, seed: u64, scheme: &dyn Fn(&str) -> Scheme)
 ///
 /// use burn::module::{Module, ModuleVisitor, Param};
 /// use burn::tensor::{Bool, Int, Tensor, TensorData};
-/// use the_compute::{Compute, Settings};
+/// use the_compute::{Compute, DeviceSpec, Settings};
 /// use the_nn::batch::{FitOp, FitScale, FitTables};
 /// use the_nn::config::{EncoderConfig, HeadConfig, ModelConfig, StackConfig, WindowedConfig};
 /// use the_nn::dropout::{DropCx, Group, MaskSource, Mode};
@@ -420,7 +420,7 @@ pub fn fill<M: Module>(mut model: M, seed: u64, scheme: &dyn Fn(&str) -> Scheme)
 /// #
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let tuning = tempfile::tempdir()?;
-/// let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+/// let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
 /// let names: Vec<String> = (0..6).map(|channel| format!("E{channel}")).collect();
 /// let xyz: Vec<[f64; 3]> = (0..6_u32)
 ///   .map(|channel| {

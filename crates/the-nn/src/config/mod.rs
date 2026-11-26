@@ -4,6 +4,7 @@
 mod shapes;
 
 use serde::{Deserialize, Serialize};
+use the_store::Closed;
 
 pub use shapes::ParamShape;
 
@@ -32,16 +33,35 @@ pub enum ModelConfig {
   Windowed(WindowedConfig),
 }
 
+/// Which model a [`ModelConfig`] builds: its `kind` tag, as a recipe names it.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::config::{ModelConfig, ModelKind, WindowedConfig};
+///
+/// assert_eq!(ModelConfig::Windowed(WindowedConfig::default()).kind(), ModelKind::Windowed);
+/// assert_eq!(ModelKind::NAMES, ModelConfig::KINDS);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelKind {
+  /// [`ModelConfig::Encoder`].
+  Encoder,
+  /// [`ModelConfig::Windowed`].
+  Windowed,
+}
+
 impl ModelConfig {
   /// The `kind` of every model a recipe can name, in declaration order.
-  pub const KINDS: [&str; 2] = ["encoder", "windowed"];
+  pub const KINDS: [&str; 2] = ModelKind::NAMES;
 
-  /// This model's `kind`, as a recipe names it: one of [`ModelConfig::KINDS`].
+  /// This model's `kind`, as a recipe names it.
   #[must_use]
-  pub const fn kind(&self) -> &'static str {
+  pub const fn kind(&self) -> ModelKind {
     match self {
-      Self::Encoder(_) => Self::KINDS[0],
-      Self::Windowed(_) => Self::KINDS[1],
+      Self::Encoder(_) => ModelKind::Encoder,
+      Self::Windowed(_) => ModelKind::Windowed,
     }
   }
 

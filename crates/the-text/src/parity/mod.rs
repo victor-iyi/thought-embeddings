@@ -136,7 +136,7 @@ pub fn parity(
   }
 
   // The key names no device, so a run on another backend would store its numbers under a Flex run's key.
-  if compute.identity().backend != Backend::Flex {
+  if compute.identity().id.backend != Backend::Flex {
     return Err(TextError::Unsupported {
       name: entry.name.clone(),
       reason: format!(
@@ -204,7 +204,7 @@ fn gate(
     reason,
   };
 
-  if reference.revision != entry.source.revision {
+  if reference.revision != entry.source.revision.to_string() {
     return Err(bad(format!(
       "it ran revision {}, the registry pins {}",
       reference.revision, entry.source.revision
@@ -287,7 +287,7 @@ fn gate(
 
   Ok(ParityReport {
     model: entry.name.clone(),
-    revision: entry.source.revision.clone(),
+    revision: entry.source.revision.to_string(),
     tolerances: TOLERANCES,
     files_verified: verified.files.len(),
     load_f64,

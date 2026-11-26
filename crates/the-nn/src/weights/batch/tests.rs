@@ -6,7 +6,7 @@
 use std::process::Command;
 
 use burn::tensor::{Tensor, TensorData};
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 
 use super::{ModuleSlot, OneRead};
 use crate::config::{EncoderConfig, HeadConfig, ModelConfig, StackConfig, WindowedConfig};
@@ -24,7 +24,7 @@ const CHILD: &str = "THE_NN_ONE_READ_CHILD";
 fn in_child(name: &str, body: impl FnOnce(&Compute) -> Result<()>) -> Result<()> {
   if std::env::var_os(CHILD).is_some() {
     let tuning = tempfile::tempdir()?;
-    let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+    let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
 
     return body(&compute);
   }

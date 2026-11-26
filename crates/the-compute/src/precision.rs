@@ -3,16 +3,15 @@
 //! Only `f32` is enabled. A reduced precision is refused with the list of what it still lacks, so a recipe can name
 //! it now and the model definition never changes when it is enabled.
 
-use std::fmt;
-use std::str::FromStr;
-
 use burn::tensor::FloatDType;
 use serde::{Deserialize, Serialize};
+use the_store::Closed;
 
+use crate::device::DeviceId;
 use crate::error::ComputeError;
 
-/// The precision a recipe asks for. Keyed: it changes the numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The precision a recipe asks for, named `f32`, `f16`, `bf16`. Keyed: it changes the numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Precision {
   /// Single precision throughout: the one precision enabled.
@@ -24,19 +23,6 @@ pub enum Precision {
 }
 
 impl Precision {
-  /// Every precision, in the order the CLI lists them.
-  pub const ALL: [Self; 3] = [Self::F32, Self::F16, Self::Bf16];
-
-  /// The name a recipe and the CLI use: `f32`, `f16`, `bf16`.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::F32 => "f32",
-      Self::F16 => "f16",
-      Self::Bf16 => "bf16",
-    }
-  }
-
   /// What a reduced precision still lacks before a device may run it; empty for `f32`.
   #[must_use]
   pub const fn missing(self) -> &'static str {
@@ -55,26 +41,9 @@ impl Precision {
   }
 }
 
-impl fmt::Display for Precision {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(self.name())
-  }
-}
-
-impl FromStr for Precision {
-  type Err = ComputeError;
-
-  fn from_str(text: &str) -> Result<Self, Self::Err> {
-    Self::ALL
-      .into_iter()
-      .find(|precision| precision.name() == text)
-      .ok_or_else(|| ComputeError::Spec(format!("unknown precision `{text}`: choose one of f32, f16, bf16")))
-  }
-}
-
 /// A floating-point type a device computes in, as [`DeviceIdentity::floats`](crate::DeviceIdentity::floats) lists
-/// them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// them; `ALL` is widest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum FloatKind {
   /// 64-bit: reference tests only.
@@ -88,9 +57,6 @@ pub enum FloatKind {
 }
 
 impl FloatKind {
-  /// Every kind a device is asked about, widest first.
-  pub const ALL: [Self; 4] = [Self::F64, Self::F32, Self::F16, Self::Bf16];
-
   /// Burn's dtype for this kind.
   #[must_use]
   pub const fn dtype(self) -> FloatDType {
@@ -113,7 +79,7 @@ pub struct PrecisionPlan {
 }
 
 /// The plan for `wanted` on the device named `device`: `f32` is planned, a reduced precision refused.
-pub(crate) fn plan(wanted: Precision, device: &str) -> Result<PrecisionPlan, ComputeError> {
+pub(crate) fn plan(wanted: Precision, device: DeviceId) -> Result<PrecisionPlan, ComputeError> {
   match wanted {
     Precision::F32 => Ok(PrecisionPlan {
       compute: FloatKind::F32,
@@ -121,7 +87,7 @@ pub(crate) fn plan(wanted: Precision, device: &str) -> Result<PrecisionPlan, Com
     }),
     Precision::F16 | Precision::Bf16 => Err(ComputeError::PrecisionGate {
       precision: wanted,
-      device: device.to_owned(),
+      device,
     }),
   }
 }

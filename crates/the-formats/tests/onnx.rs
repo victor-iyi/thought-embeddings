@@ -3,7 +3,7 @@
 mod common;
 
 use proptest::prelude::*;
-use the_formats::onnx::{self, Attribute, Builder, Dim, Initializer, Value};
+use the_formats::onnx::{self, Attribute, Builder, Dim, Initializer, OpType, Value};
 use the_formats::{Dtype, FormatsError, TensorView, inspect_bytes};
 
 use common::{TestResult, fixture, fixture_case, mutate, refused};
@@ -32,7 +32,7 @@ impl Block<'_> {
   }
 
   /// A one-output node.
-  fn op(&mut self, op: &str, inputs: &[&Value], attributes: &[Attribute]) -> Value {
+  fn op(&mut self, op: OpType, inputs: &[&Value], attributes: &[Attribute]) -> Value {
     self.graph.node(op, inputs, 1, attributes)[0]
   }
 
@@ -40,9 +40,9 @@ impl Block<'_> {
   fn linear(&mut self, x: &Value, name: &str) -> Built<Value> {
     let weight = self.weight(&format!("{name}.weight"))?;
     let bias = self.weight(&format!("{name}.bias"))?;
-    let product = self.op("MatMul", &[x, &weight], &[]);
+    let product = self.op(OpType::MatMul, &[x, &weight], &[]);
 
-    Ok(self.op("Add", &[&product, &bias], &[]))
+    Ok(self.op(OpType::Add, &[&product, &bias], &[]))
   }
 
   /// Layer normalisation with the weights `name.weight` and `name.bias`.
@@ -51,26 +51,28 @@ impl Block<'_> {
     let bias = self.weight(&format!("{name}.bias"))?;
     let attributes = [Attribute::int("axis", -1), Attribute::float("epsilon", 1e-5)];
 
-    Ok(self.op("LayerNormalization", &[x, &gain, &bias], &attributes))
+    Ok(self.op(OpType::LayerNormalization, &[x, &gain, &bias], &attributes))
   }
 
   /// Rotary position embedding of `x` by `cos` and `sin`.
   fn rope(&mut self, x: &Value, cos: &Value, sin: &Value, split: &Value) -> Value {
-    let halves = self.graph.node("Split", &[x, split], 2, &[Attribute::int("axis", -1)]);
-    let neg = self.op("Neg", &[&halves[1]], &[]);
-    let rotated = self.op("Concat", &[&neg, &halves[0]], &[Attribute::int("axis", -1)]);
-    let straight = self.op("Mul", &[x, cos], &[]);
-    let turned = self.op("Mul", &[&rotated, sin], &[]);
+    let halves = self
+      .graph
+      .node(OpType::Split, &[x, split], 2, &[Attribute::int("axis", -1)]);
+    let neg = self.op(OpType::Neg, &[&halves[1]], &[]);
+    let rotated = self.op(OpType::Concat, &[&neg, &halves[0]], &[Attribute::int("axis", -1)]);
+    let straight = self.op(OpType::Mul, &[x, cos], &[]);
+    let turned = self.op(OpType::Mul, &[&rotated, sin], &[]);
 
-    self.op("Add", &[&straight, &turned], &[])
+    self.op(OpType::Add, &[&straight, &turned], &[])
   }
 
   /// The query, key or value heads of `normed` through the linear layer `name`.
   fn heads(&mut self, normed: &Value, name: &str, shape: &Value) -> Built<Value> {
     let projected = self.linear(normed, name)?;
-    let split = self.op("Reshape", &[&projected, shape], &[]);
+    let split = self.op(OpType::Reshape, &[&projected, shape], &[]);
 
-    Ok(self.op("Transpose", &[&split], &[Attribute::ints("perm", &[0, 2, 1, 3])]))
+    Ok(self.op(OpType::Transpose, &[&split], &[Attribute::ints("perm", &[0, 2, 1, 3])]))
   }
 }
 
@@ -137,8 +139,8 @@ fn rebuild(weights: &[Initializer<'_>]) -> Built<Vec<u8>> {
   // The convolution over [batch, channels, length], then to [batch, length, width].
   let (conv_weight, conv_bias) = (g.weight("conv.weight")?, g.weight("conv.bias")?);
   let kernel = [Attribute::ints("kernel_shape", &[3]), Attribute::ints("pads", &[1, 1])];
-  let conv = g.op("Conv", &[&x, &conv_weight, &conv_bias], &kernel);
-  let hidden = g.op("Transpose", &[&conv], &[Attribute::ints("perm", &[0, 2, 1])]);
+  let conv = g.op(OpType::Conv, &[&x, &conv_weight, &conv_bias], &kernel);
+  let hidden = g.op(OpType::Transpose, &[&conv], &[Attribute::ints("perm", &[0, 2, 1])]);
 
   // Attention with rotary positions and the padding mask.
   let normed = g.layer_norm(&hidden, "ln1")?;
@@ -147,59 +149,75 @@ fn rebuild(weights: &[Initializer<'_>]) -> Built<Vec<u8>> {
   let value = g.heads(&normed, "v", &c.heads_shape)?;
 
   let length_1 = g.op(
-    "Shape",
+    OpType::Shape,
     &[&hidden],
     &[Attribute::int("start", 1), Attribute::int("end", 2)],
   );
-  let length = g.op("Squeeze", &[&length_1, squeeze], &[]);
-  let positions = g.op("Range", &[&c.zero, &length, &c.one], &[]);
-  let positions = g.op("Cast", &[&positions], &[Attribute::int("to", 1)]);
-  let positions = g.op("Unsqueeze", &[&positions, sequence], &[]);
-  let angles = g.op("Mul", &[&positions, &c.inv_freq], &[]);
-  let cos = g.op("Cos", &[&angles], &[]);
-  let sin = g.op("Sin", &[&angles], &[]);
+  let length = g.op(OpType::Squeeze, &[&length_1, squeeze], &[]);
+  let positions = g.op(OpType::Range, &[&c.zero, &length, &c.one], &[]);
+  let positions = g.op(OpType::Cast, &[&positions], &[Attribute::int("to", 1)]);
+  let positions = g.op(OpType::Unsqueeze, &[&positions, sequence], &[]);
+  let angles = g.op(OpType::Mul, &[&positions, &c.inv_freq], &[]);
+  let cos = g.op(OpType::Cos, &[&angles], &[]);
+  let sin = g.op(OpType::Sin, &[&angles], &[]);
   let query = g.rope(&query, &cos, &sin, &c.split);
   let key = g.rope(&key, &cos, &sin, &c.split);
 
-  let key_t = g.op("Transpose", &[&key], &[Attribute::ints("perm", &[0, 1, 3, 2])]);
-  let scores = g.op("MatMul", &[&query, &key_t], &[]);
-  let scores = g.op("Mul", &[&scores, &c.scale], &[]);
-  let mask_4d = g.op("Unsqueeze", &[&mask, mask_axes], &[]);
-  let scores = g.op("Where", &[&mask_4d, &scores, &c.neg_inf], &[]);
-  let attention = g.op("Softmax", &[&scores], &[Attribute::int("axis", -1)]);
-  let attended = g.op("MatMul", &[&attention, &value], &[]);
-  let attended = g.op("Transpose", &[&attended], &[Attribute::ints("perm", &[0, 2, 1, 3])]);
-  let attended = g.op("Reshape", &[&attended, &c.merge_shape], &[]);
+  let key_t = g.op(OpType::Transpose, &[&key], &[Attribute::ints("perm", &[0, 1, 3, 2])]);
+  let scores = g.op(OpType::MatMul, &[&query, &key_t], &[]);
+  let scores = g.op(OpType::Mul, &[&scores, &c.scale], &[]);
+  let mask_4d = g.op(OpType::Unsqueeze, &[&mask, mask_axes], &[]);
+  let scores = g.op(OpType::Where, &[&mask_4d, &scores, &c.neg_inf], &[]);
+  let attention = g.op(OpType::Softmax, &[&scores], &[Attribute::int("axis", -1)]);
+  let attended = g.op(OpType::MatMul, &[&attention, &value], &[]);
+  let attended = g.op(
+    OpType::Transpose,
+    &[&attended],
+    &[Attribute::ints("perm", &[0, 2, 1, 3])],
+  );
+  let attended = g.op(OpType::Reshape, &[&attended, &c.merge_shape], &[]);
   let attended = g.linear(&attended, "o")?;
-  let hidden = g.op("Add", &[&hidden, &attended], &[]);
+  let hidden = g.op(OpType::Add, &[&hidden, &attended], &[]);
 
   // The MLP and the final norm.
   let normed = g.layer_norm(&hidden, "ln2")?;
   let wide = g.linear(&normed, "fc1")?;
-  let wide = g.op("Gelu", &[&wide], &[Attribute::string("approximate", "none")]);
+  let wide = g.op(OpType::Gelu, &[&wide], &[Attribute::string("approximate", "none")]);
   let narrow = g.linear(&wide, "fc2")?;
-  let hidden = g.op("Add", &[&hidden, &narrow], &[]);
+  let hidden = g.op(OpType::Add, &[&hidden, &narrow], &[]);
   let hidden = g.layer_norm(&hidden, "lnf")?;
 
   // Masked mean pooling.
-  let mask_f = g.op("Cast", &[&mask], &[Attribute::int("to", 1)]);
-  let mask_f = g.op("Unsqueeze", &[&mask_f, feature], &[]);
-  let masked = g.op("Mul", &[&hidden, &mask_f], &[]);
-  let total = g.op("ReduceSum", &[&masked, sequence], &[Attribute::int("keepdims", 0)]);
-  let count = g.op("ReduceSum", &[&mask_f, sequence], &[Attribute::int("keepdims", 0)]);
-  let mean = g.op("Div", &[&total, &count], &[]);
+  let mask_f = g.op(OpType::Cast, &[&mask], &[Attribute::int("to", 1)]);
+  let mask_f = g.op(OpType::Unsqueeze, &[&mask_f, feature], &[]);
+  let masked = g.op(OpType::Mul, &[&hidden, &mask_f], &[]);
+  let total = g.op(
+    OpType::ReduceSum,
+    &[&masked, sequence],
+    &[Attribute::int("keepdims", 0)],
+  );
+  let count = g.op(
+    OpType::ReduceSum,
+    &[&mask_f, sequence],
+    &[Attribute::int("keepdims", 0)],
+  );
+  let mean = g.op(OpType::Div, &[&total, &count], &[]);
 
   // Attention pooling.
   let score = g.linear(&hidden, "score")?;
-  let mask_3d = g.op("Unsqueeze", &[&mask, feature], &[]);
-  let score = g.op("Where", &[&mask_3d, &score, &c.neg_inf], &[]);
-  let share = g.op("Softmax", &[&score], &[Attribute::int("axis", 1)]);
-  let shared = g.op("Mul", &[&share, &hidden], &[]);
-  let pooled = g.op("ReduceSum", &[&shared, sequence], &[Attribute::int("keepdims", 0)]);
+  let mask_3d = g.op(OpType::Unsqueeze, &[&mask, feature], &[]);
+  let score = g.op(OpType::Where, &[&mask_3d, &score, &c.neg_inf], &[]);
+  let share = g.op(OpType::Softmax, &[&score], &[Attribute::int("axis", 1)]);
+  let shared = g.op(OpType::Mul, &[&share, &hidden], &[]);
+  let pooled = g.op(
+    OpType::ReduceSum,
+    &[&shared, sequence],
+    &[Attribute::int("keepdims", 0)],
+  );
 
-  let mean = g.op("Identity", &[&mean], &[]);
+  let mean = g.op(OpType::Identity, &[&mean], &[]);
   g.graph.output(&mean, "mean_pool");
-  let pooled = g.op("Identity", &[&pooled], &[]);
+  let pooled = g.op(OpType::Identity, &[&pooled], &[]);
   g.graph.output(&pooled, "attn_pool");
 
   let mut bytes = Vec::new();
@@ -234,7 +252,7 @@ fn the_golden_block_checks_with_its_dynamic_axes_inferred_through_the_graph() ->
     (20, 9, 70, 23)
   );
   for output in &info.outputs {
-    assert_eq!(output.dtype, "f32");
+    assert_eq!(output.dtype, Dtype::F32);
     assert_eq!(
       output.dims,
       Some(vec![Dim::param("batch"), Dim::Fixed(32)]),
@@ -252,7 +270,7 @@ fn a_value_no_one_defines_is_caught_by_the_builder() -> TestResult {
   let foreign = other.input("elsewhere", Dtype::F32, &[Dim::Fixed(1)]);
   let mut graph = Builder::new(20, 9);
   let x = graph.input("x", Dtype::F32, &[Dim::Fixed(1)]);
-  let sum = graph.node("Add", &[&x, &foreign], 1, &[]);
+  let sum = graph.node(OpType::Add, &[&x, &foreign], 1, &[]);
   graph.output(&sum[0], "y");
 
   let error = refused(graph.finish(Vec::new()))?;
@@ -300,7 +318,7 @@ fn shapes_that_cannot_meet_are_caught_where_they_meet() -> TestResult {
   let mut graph = Builder::new(20, 9);
   let left = graph.input("a", Dtype::F32, &[Dim::Fixed(2), Dim::Fixed(3)]);
   let right = graph.input("b", Dtype::F32, &[Dim::Fixed(4), Dim::Fixed(5)]);
-  let product = graph.node("MatMul", &[&left, &right], 1, &[]);
+  let product = graph.node(OpType::MatMul, &[&left, &right], 1, &[]);
   graph.output(&product[0], "c");
 
   let error = refused(graph.finish(Vec::new()))?;
@@ -362,7 +380,7 @@ fn sizes_at_the_edge_of_an_i64_are_errors_or_unknown_never_an_overflow() -> Test
     bytes: &weight,
   });
   let pads = [Attribute::ints("pads", &[i64::MAX, i64::MAX])];
-  let conv = graph.node("Conv", &[&x, &w], 1, &pads);
+  let conv = graph.node(OpType::Conv, &[&x, &w], 1, &pads);
   graph.output(&conv[0], "y");
 
   let conv = refused(graph.finish(Vec::new()))?;
@@ -376,7 +394,7 @@ fn sizes_at_the_edge_of_an_i64_are_errors_or_unknown_never_an_overflow() -> Test
       bytes: &edges[at..at + 8],
     })
   });
-  let range = graph.node("Range", &[&start, &limit, &delta], 1, &[]);
+  let range = graph.node(OpType::Range, &[&start, &limit, &delta], 1, &[]);
   graph.output(&range[0], "r");
   let mut file = Vec::new();
   graph.finish(&mut file)?;

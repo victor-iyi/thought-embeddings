@@ -100,11 +100,7 @@ pub fn prefix(entry: &ModelEntry) -> String {
   match &entry.spec {
     ModelSpec::TextEncoder {
       prefixes, use_prefix, ..
-    } => match use_prefix.as_deref() {
-      Some("query") => prefixes.query.clone(),
-      Some("passage") => prefixes.passage.clone(),
-      _ => String::new(),
-    },
+    } => use_prefix.map_or_default(|use_| prefixes.get(use_).to_owned()),
     _ => String::new(),
   }
 }

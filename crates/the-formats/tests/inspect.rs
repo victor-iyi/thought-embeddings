@@ -5,7 +5,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use proptest::prelude::*;
-use the_formats::onnx::{self, Builder, Dim};
+use the_formats::onnx::{self, Builder, Dim, OpType};
 use the_formats::{
   Dtype, FormatKind, FormatsError, TensorView, bpk, digest, inspect, inspect_bytes, safetensors, torch,
 };
@@ -203,7 +203,7 @@ fn a_zip_whose_directory_claims_more_than_the_file_holds_is_malformed() -> TestR
 fn an_onnx_graph_built_here_lists_its_inputs_and_inferred_outputs() -> TestResult {
   let mut graph = Builder::new(20, 9);
   let x = graph.input("x", Dtype::F32, &[Dim::param("batch"), Dim::Fixed(3)]);
-  let y = graph.node("Sqrt", &[&x], 1, &[]);
+  let y = graph.node(OpType::Sqrt, &[&x], 1, &[]);
   graph.output(&y[0], "y");
   let mut model = Vec::new();
   graph.finish(&mut model)?;

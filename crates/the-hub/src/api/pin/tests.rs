@@ -368,7 +368,7 @@ fn pin_output_is_unchanged() -> TestResult {
   assert_eq!(unchecked, format!("{UNCHECKED}{PINNED}"));
 
   // Nothing is left in the store's downloads area.
-  let downloads = store.local(the_store::areas::DOWNLOADS)?;
+  let downloads = store.local(the_store::Area::Downloads)?;
 
   assert_eq!(std::fs::read_dir(downloads)?.count(), 0);
 

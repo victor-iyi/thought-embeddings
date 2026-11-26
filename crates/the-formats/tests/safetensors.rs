@@ -99,7 +99,7 @@ fn a_written_file_reads_back_with_the_same_tensors_metadata_and_digest() -> Test
     digest::tensors(views.iter().copied())
   );
   for tensor in &header.tensors {
-    let size = Dtype::from_name(&tensor.dtype).ok_or("an unknown dtype")?.size();
+    let size = tensor.dtype.known().ok_or("an unknown dtype")?.size();
     assert_eq!(
       tensor.offset % size,
       0,

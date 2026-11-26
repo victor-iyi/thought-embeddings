@@ -15,8 +15,8 @@ struct FileParams<'a> {
   endpoint_host: &'a str,
   /// The repository.
   repo: &'a str,
-  /// The commit.
-  revision: &'a str,
+  /// The commit, lowercase.
+  revision: String,
   /// The file's path in the repository.
   path: &'a str,
   /// Its size.
@@ -56,32 +56,33 @@ pub fn endpoint_host(endpoint: &str) -> &str {
 /// ```
 /// use the_hub::source::{ModelSource, SourceFile, file_recipe};
 ///
-/// let file = SourceFile { path: "config.json".to_owned(), bytes: 2, sha256: "ab".repeat(32) };
+/// let file = SourceFile { path: "config.json".to_owned(), bytes: 2, sha256: Some("ab".repeat(32).parse()?) };
 /// let source = ModelSource {
 ///   endpoint: "https://huggingface.co".to_owned(),
 ///   repo: "owner/name".to_owned(),
-///   revision: "0".repeat(40),
+///   revision: "0".repeat(40).parse()?,
 ///   files: vec![file.clone()],
 /// };
 ///
 /// assert_eq!(file_recipe(&source, &file)?.key(), file_recipe(&source, &file)?.key());
-/// # Ok::<(), the_store::StoreError>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn file_recipe(source: &ModelSource, file: &SourceFile) -> Result<Recipe, StoreError> {
-  if file.sha256.is_empty() {
+  let Some(sha256) = file.sha256 else {
     return Err(StoreError::InvalidKey(format!(
       "{} of {} has no SHA-256 yet",
       file.path, source.repo
     )));
-  }
+  };
 
+  // Both hashes are written as the lowercase hex text they were always keyed by.
   let params = FileParams {
     endpoint_host: endpoint_host(&source.endpoint),
     repo: &source.repo,
-    revision: &source.revision,
+    revision: source.revision.to_string(),
     path: &file.path,
     bytes: file.bytes,
-    sha256: file.sha256.to_ascii_lowercase(),
+    sha256: sha256.to_string(),
   };
 
   Recipe::new(

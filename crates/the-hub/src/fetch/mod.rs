@@ -25,7 +25,7 @@ pub use add::add;
 pub(crate) use download::fetch_core;
 #[cfg(feature = "net")]
 pub use download::{fetch, fetch_async, fetch_planned};
-pub use options::{ENDPOINT_ENV, HubOptions, TOKEN_ENV};
+pub use options::{ENDPOINT_ENV, HubOptions, Secret, TOKEN_ENV};
 pub use snapshot::Snapshot;
 pub use state::{FileState, ModelState, status, status_many};
 pub use verify::verify;

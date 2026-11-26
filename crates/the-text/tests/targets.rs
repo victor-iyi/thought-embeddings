@@ -400,11 +400,17 @@ fn label_level_targets_embed_the_class_labels_of_a_trial_dataset() -> TestResult
 
 #[test]
 fn every_text_level_is_listed_and_named_as_it_serialises() -> TestResult {
-  for level in the_text::TEXT_LEVELS {
-    assert_eq!(serde_json::to_value(level)?, the_text::level_name(level));
+  for level in TextLevel::ALL {
+    assert_eq!(serde_json::to_value(level)?, level.name());
+    assert_eq!(
+      level.ir_level().name(),
+      level.name(),
+      "the texts of a level are THE-IR's of the same name"
+    );
   }
 
-  assert_eq!(the_text::TEXT_LEVELS.map(the_text::level_name), ["sentence", "label"]);
+  assert_eq!(TextLevel::NAMES, ["sentence", "label"]);
+  assert_eq!(serde_json::to_string(&TextLevel::ALL)?, r#"["sentence","label"]"#);
 
   Ok(())
 }

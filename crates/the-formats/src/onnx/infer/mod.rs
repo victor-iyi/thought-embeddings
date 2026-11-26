@@ -1,4 +1,4 @@
-//! Type and shape inference through a graph, for the operators in [`OPERATORS`](super::OPERATORS).
+//! Type and shape inference through a graph, for the operators of [`OpType`](super::OpType).
 //!
 //! Dimensions are fixed, named or unknown. Small integer tensors (shape vectors, axes, scalars) also carry their
 //! values when known, so `Shape -> Squeeze -> Range` or a `Reshape` to a constant shape keeps named axes.
@@ -9,7 +9,7 @@ mod shapes;
 use std::collections::{HashMap, HashSet};
 
 use super::model::{Model, Node};
-use super::{AttrValue, Dim, OPERATORS, elem_dtype, elem_name};
+use super::{AttrValue, Dim, OpType, elem_dtype, elem_name};
 use crate::FormatsError;
 
 /// The ONNX element type of `int64`.
@@ -228,7 +228,7 @@ fn seed(model: &Model<'_>, env: &mut Env) -> Result<(), FormatsError> {
 /// Checks one node's operator and inputs, and defines its outputs.
 fn visit(node: &Node, env: &mut Env) -> Result<(), FormatsError> {
   let known = node.domain.is_empty() || node.domain == "ai.onnx";
-  if !known || !OPERATORS.contains(&node.op.as_str()) {
+  let Some(op) = OpType::from_name(&node.op).filter(|_| known) else {
     let op = if known {
       node.op.clone()
     } else {
@@ -238,7 +238,7 @@ fn visit(node: &Node, env: &mut Env) -> Result<(), FormatsError> {
       node: node.name.clone(),
       op,
     });
-  }
+  };
 
   if let Some(missing) = node
     .inputs
@@ -251,7 +251,7 @@ fn visit(node: &Node, env: &mut Env) -> Result<(), FormatsError> {
     });
   }
 
-  let outs = ops::infer(&Ctx { node, env }).map_err(|reason| FormatsError::graph(node.at(), reason))?;
+  let outs = ops::infer(op, &Ctx { node, env }).map_err(|reason| FormatsError::graph(node.at(), reason))?;
   if outs.len() != node.outputs.len() {
     return Err(FormatsError::graph(
       node.at(),

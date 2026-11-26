@@ -35,7 +35,7 @@ pub(super) fn load<M: Module>(
   if options.top_level_key.is_some() && contents.format != FormatKind::Torch {
     return Err(
       WeightsError::Unsupported {
-        format: contents.format.name(),
+        format: Format::of(contents.format),
         reason: "a top-level key names the state dict inside a PyTorch checkpoint; this file is not one",
       }
       .into(),
@@ -44,7 +44,7 @@ pub(super) fn load<M: Module>(
 
   let result = match contents.format {
     FormatKind::Bpk => {
-      expect_naming(options.naming, Naming::Burn, "bpk")?;
+      expect_naming(options.naming, Naming::Burn, Format::Bpk)?;
 
       let mut store = BurnpackStore::from_file(path)
         .auto_extension(false)
@@ -69,12 +69,12 @@ pub(super) fn load<M: Module>(
       }
 
       model.load_from(&mut store).map_err(|error| WeightsError::Store {
-        format: "safetensors",
+        format: Format::Safetensors,
         reason: error.to_string(),
       })?
     }
     FormatKind::Torch => {
-      expect_naming(options.naming, Naming::Torch, "torch")?;
+      expect_naming(options.naming, Naming::Torch, Format::Torch)?;
 
       let mut store = PytorchStore::from_file(path)
         .allow_partial(true)
@@ -86,7 +86,7 @@ pub(super) fn load<M: Module>(
       }
 
       model.load_from(&mut store).map_err(|error| WeightsError::Store {
-        format: "torch",
+        format: Format::Torch,
         reason: error.to_string(),
       })?
     }
@@ -176,7 +176,7 @@ fn file_naming(declared: Option<&String>) -> Result<Naming, NnError> {
     None => Ok(Naming::Burn),
     Some(name) => Naming::from_name(name).ok_or_else(|| {
       WeightsError::Store {
-        format: "safetensors",
+        format: Format::Safetensors,
         reason: format!("`{NAMING_KEY}` is `{name}`, which is neither `burn` nor `torch`"),
       }
       .into()
@@ -185,16 +185,9 @@ fn file_naming(declared: Option<&String>) -> Result<Naming, NnError> {
 }
 
 /// Checks that a naming asked for is the one a container holds.
-fn expect_naming(asked: Option<Naming>, holds: Naming, format: &'static str) -> Result<(), NnError> {
+fn expect_naming(asked: Option<Naming>, holds: Naming, format: Format) -> Result<(), NnError> {
   match asked {
-    Some(asked) if asked != holds => Err(
-      WeightsError::Naming {
-        format,
-        holds: holds.name(),
-        asked: asked.name(),
-      }
-      .into(),
-    ),
+    Some(asked) if asked != holds => Err(WeightsError::Naming { format, holds, asked }.into()),
     _ => Ok(()),
   }
 }
@@ -202,7 +195,7 @@ fn expect_naming(asked: Option<Naming>, holds: Naming, format: &'static str) -> 
 /// The error for an ONNX file.
 fn onnx() -> NnError {
   WeightsError::Unsupported {
-    format: Format::Onnx.name(),
+    format: Format::Onnx,
     reason: "running a graph as a module is not built; load the weights from .bpk, safetensors or .pt",
   }
   .into()

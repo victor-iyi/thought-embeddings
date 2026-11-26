@@ -115,7 +115,7 @@ fn the_graph_passes_check_with_the_documented_inputs_output_operators_weights_an
     .map(|input| {
       (
         input.name.as_str(),
-        input.dtype.as_str(),
+        input.dtype.name(),
         input.dims.clone().expect("declared"),
       )
     })
@@ -124,7 +124,7 @@ fn the_graph_passes_check_with_the_documented_inputs_output_operators_weights_an
   assert_eq!(found, declared, "the inputs, in order, with their dynamic axes");
   assert_eq!(info.outputs.len(), 1);
   assert_eq!(info.outputs[0].name, OUTPUT);
-  assert_eq!(info.outputs[0].dtype, "f32");
+  assert_eq!(info.outputs[0].dtype, the_formats::Dtype::F32);
   assert_eq!(
     info.outputs[0].dims,
     Some(vec![batch, Dim::Fixed(768)]),

@@ -22,9 +22,6 @@
 //! [`the_store::env_var`] (see [`HubOptions::from_env`]). The token is sent as one header; it is never logged and
 //! never written into an artifact.
 //!
-//! **Status:** the registry, pin, fetch, add and verify are built. The crate's phase gate has not passed, so
-//! [`STATUS`] says `built: false`. `the::CRATES` lists it and `the bench` prints it.
-//!
 //! # Features
 //!
 //! `testing` adds the `testing` module: a fixture registry and a local server that replays the Hub's answers.
@@ -32,17 +29,6 @@
 //! `net` adds what reaches the Hub: `pin`, `fetch()` and its async form, and `obtain` (datasets and models on one
 //! network budget), through the-ingest's own `net` feature. Off by default, so a crate that only reads the registry
 //! or the store compiles no HTTP client; the `the` facade turns it on.
-//!
-//! # Examples
-//!
-//! ```
-//! let status = the_hub::STATUS;
-//!
-//! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
-//! assert!(!status.summary.is_empty());
-//! ```
-
-use the_store::CrateStatus;
 
 pub mod api;
 pub mod error;
@@ -71,11 +57,3 @@ pub use fetch::{fetch, fetch_async, fetch_planned};
 pub use obtain::{DatasetObtained, DatasetPlan, ObtainOptions, ObtainSummary, obtain, obtain_async};
 pub use registry::Registry;
 pub use source::{HUB_FILE_VERSION, ModelEntry, SourceFile, file_recipe};
-
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-hub",
-  phase: 3,
-  built: false,
-  summary: "The model registry, pinned Hub files as store artifacts, and the licence of each model",
-};

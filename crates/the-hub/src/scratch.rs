@@ -17,7 +17,7 @@ pub(crate) struct Scratch(PathBuf);
 impl Scratch {
   /// Creates the folder.
   pub(crate) fn new(store: &Store) -> Result<Self, HubError> {
-    let path = store.local(the_store::areas::DOWNLOADS)?.join(format!(
+    let path = store.local(the_store::Area::Downloads)?.join(format!(
       "scratch-{}-{}",
       std::process::id(),
       COUNTER.fetch_add(1, Ordering::Relaxed)

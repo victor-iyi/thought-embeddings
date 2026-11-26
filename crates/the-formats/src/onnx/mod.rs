@@ -10,44 +10,18 @@ mod decode;
 mod encode;
 mod infer;
 mod model;
+mod op;
 mod wire;
 
 use std::collections::BTreeMap;
 
 pub use builder::{Builder, Value};
+pub use op::OpType;
 
-use crate::{Contents, Dtype, FormatKind, FormatsError, TensorInfo, TensorView};
+use crate::{Contents, Dtype, ElemType, FormatKind, FormatsError, TensorInfo, TensorView};
 
-/// The operators the checker infers shapes for, and so the only ones it accepts (default domain).
-pub const OPERATORS: [&str; 27] = [
-  "Add",
-  "Cast",
-  "Concat",
-  "Conv",
-  "Cos",
-  "Div",
-  "Gather",
-  "Gelu",
-  "Identity",
-  "LayerNormalization",
-  "Less",
-  "MatMul",
-  "Mul",
-  "Neg",
-  "Range",
-  "ReduceSum",
-  "Reshape",
-  "Shape",
-  "Sin",
-  "Softmax",
-  "Split",
-  "Sqrt",
-  "Squeeze",
-  "Sub",
-  "Transpose",
-  "Unsqueeze",
-  "Where",
-];
+/// The names of the operators the checker accepts (default domain), sorted: [`OpType::NAMES`].
+pub const OPERATORS: [&str; OpType::ALL.len()] = OpType::NAMES;
 
 /// One dimension of a value's shape.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -135,8 +109,8 @@ pub enum AttrValue {
 pub struct ValueInfo {
   /// Its name.
   pub name: String,
-  /// Its element type, lowercase (`f32`, `bool`), or the ONNX type number for one with no [`Dtype`].
-  pub dtype: String,
+  /// Its element type: a [`Dtype`], or `onnx<code>` (the ONNX type number) for one with none.
+  pub dtype: ElemType,
   /// Its dimensions; `None` when the rank is not declared.
   pub dims: Option<Vec<Dim>>,
 }
@@ -203,12 +177,12 @@ impl Initializer<'_> {
 ///
 /// ```
 /// use the_formats::Dtype;
-/// use the_formats::onnx::{self, Builder, Dim};
+/// use the_formats::onnx::{self, Builder, Dim, OpType};
 ///
 /// # fn main() -> Result<(), the_formats::FormatsError> {
 /// let mut graph = Builder::new(20, 9);
 /// let x = graph.input("x", Dtype::F32, &[Dim::param("batch"), Dim::Fixed(4)]);
-/// let y = graph.node("Neg", &[&x], 1, &[]);
+/// let y = graph.node(OpType::Neg, &[&x], 1, &[]);
 /// graph.output(&y[0], "y");
 ///
 /// let mut bytes = Vec::new();
@@ -345,7 +319,7 @@ pub(crate) fn elem_dtype(code: i64) -> Option<Dtype> {
   Dtype::ALL.into_iter().find(|&dtype| elem_code(dtype) == code)
 }
 
-/// The lowercase name of an ONNX element type: a dtype's name, or `onnx<code>` for any other.
-pub(crate) fn elem_name(code: i64) -> String {
-  elem_dtype(code).map_or_else(|| format!("onnx{code}"), |dtype| dtype.name().to_owned())
+/// An ONNX element type: its dtype, or `onnx<code>` for any other.
+pub(crate) fn elem_name(code: i64) -> ElemType {
+  elem_dtype(code).map_or_else(|| ElemType::Other(format!("onnx{code}").into()), ElemType::Known)
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 use the_formats::safetensors::Header;
 use the_hub::licence::{Gate, check, classify, strictest};
 use the_hub::registry::{Registry, render};
-use the_hub::source::{LicenseClass, ModelEntry, ModelSpec, Role, SourceFile, Status};
+use the_hub::source::{LicenseClass, ModelEntry, ModelSpec, Role, SourceFile, Status, file_recipe};
 use the_hub::testing::{self, COMMIT, TENSOR};
 use the_hub::{HubError, HubOptions, ShapeCheck, pin};
 use the_store::Cancel;
@@ -59,7 +59,10 @@ fn the_real_registry_parses() -> TestResult {
 
   let e5 = registry.get("e5-base-v2")?;
   assert_eq!(e5.source.files.len(), 6);
-  assert_eq!(e5.source.revision, "f52bf8ec8c7124536f0efb74aca902b2995e5bcd");
+  assert_eq!(
+    e5.source.revision.to_string(),
+    "f52bf8ec8c7124536f0efb74aca902b2995e5bcd"
+  );
   assert_eq!(e5.card.license_class, LicenseClass::Permissive);
   assert!(matches!(
     e5.spec,
@@ -85,6 +88,78 @@ fn the_real_registry_parses() -> TestResult {
       dim: 256
     }
   ));
+
+  Ok(())
+}
+
+/// The key of every file of the real registry, as `name path key`.
+const PINNED_KEYS: [&str; 9] = [
+  "e5-base-v2 model.safetensors e78ade83e8ecca197167d08480406fb21e2c3c0e4beae4d46e0c0fc069ca5510",
+  "e5-base-v2 tokenizer.json 9cd000272a2224a81965955603050c5f62cd66ad40ae31d0fc900d5b25065767",
+  "e5-base-v2 config.json 77d00a4a0870cd39bf09ca02a96d48b141060133c4c7f3744c4bd9cb2828513e",
+  "e5-base-v2 modules.json 0c3e6e355d1ec174d8ea4a3d803a5aa1ba20772e829a45fece94b04e571e3f41",
+  "e5-base-v2 1_Pooling/config.json 1ebc2c24dfab7ba807921560fc509f6b0b14f7d3a82866e84157d3b467c7399a",
+  "e5-base-v2 sentence_bert_config.json f9d11d525da7a2106363ff00a3acd6e0644f228615d8458f9dd712562749297b",
+  "potion-base-8m model.safetensors unpinned",
+  "potion-base-8m tokenizer.json unpinned",
+  "qwen2.5-0.5b-tokenizer tokenizer.json unpinned",
+];
+
+// Every `hub.file` key in the store is made from these parameters; a change to how they are written would orphan
+// every pinned model file.
+#[test]
+fn the_key_of_every_pinned_file_of_the_real_registry_is_unchanged() -> TestResult {
+  let registry = Registry::load(&workspace())?;
+  let mut keys = Vec::new();
+
+  for entry in registry.entries() {
+    for file in &entry.source.files {
+      // A file not pinned yet has no key.
+      let key = file_recipe(&entry.source, file).map_or_else(|_| "unpinned".to_owned(), |recipe| recipe.key().to_hex());
+
+      keys.push(format!("{} {} {key}", entry.name, file.path));
+    }
+  }
+
+  let e5 = registry.get("e5-base-v2")?;
+  let config = e5.source.file("config.json").ok_or("e5 lists its config")?;
+
+  assert_eq!(
+    file_recipe(&e5.source, config)?.key().to_hex(),
+    "77d00a4a0870cd39bf09ca02a96d48b141060133c4c7f3744c4bd9cb2828513e",
+    "the e5 config's key"
+  );
+  assert_eq!(keys, PINNED_KEYS, "every key");
+
+  Ok(())
+}
+
+#[test]
+fn a_source_is_listed_as_json_as_before() -> TestResult {
+  let registry = Registry::load(&workspace())?;
+  let e5 = registry.get("e5-base-v2")?;
+  let potion = registry.get("potion-base-8m")?;
+  let config = e5.source.file("config.json").ok_or("e5 lists its config")?;
+
+  assert_eq!(
+    serde_json::to_string(config)?,
+    r#"{"path":"config.json","bytes":650,"sha256":"01cc39aa39538a8179aa131c8a16adc03b506c92009f091502e4eb0c702f5f78"}"#
+  );
+  assert_eq!(
+    serde_json::to_string(&potion.source)?,
+    concat!(
+      r#"{"endpoint":"https://huggingface.co","repo":"minishlab/potion-base-8M","#,
+      r#""revision":"bf8b056651a2c21b8d2565580b8569da283cab23","files":[{"path":"model.safetensors","#,
+      r#""bytes":30236760,"sha256":""},{"path":"tokenizer.json","bytes":683666,"sha256":""}]}"#
+    )
+  );
+  assert_eq!(
+    serde_json::to_string(&e5.spec)?,
+    concat!(
+      r#"{"TextEncoder":{"family":"bert","pooling":{"kind":"masked_mean","normalize":true},"#,
+      r#""prefixes":{"query":"query: ","passage":"passage: "},"use_prefix":"query","max_length":512,"dim":768}}"#
+    )
+  );
 
   Ok(())
 }
@@ -212,7 +287,7 @@ fn a_pin_resolves_a_branch_to_a_commit_and_fills_every_size_and_hash() -> TestRe
 
   // The registry starts with nothing but paths: the pin must find the rest.
   let mut bare = entry.clone();
-  bare.source.revision = "1".repeat(40);
+  bare.source.revision = "1".repeat(40).parse()?;
   bare.source.files = bare
     .source
     .files
@@ -220,7 +295,7 @@ fn a_pin_resolves_a_branch_to_a_commit_and_fills_every_size_and_hash() -> TestRe
     .map(|file| SourceFile {
       path: file.path.clone(),
       bytes: 0,
-      sha256: String::new(),
+      sha256: None,
     })
     .collect();
 
@@ -238,7 +313,8 @@ fn a_pin_resolves_a_branch_to_a_commit_and_fills_every_size_and_hash() -> TestRe
   let pinned = pinned.get("tiny-encoder")?;
 
   assert_eq!(
-    pinned.source.revision, COMMIT,
+    pinned.source.revision.to_string(),
+    COMMIT,
     "a branch is written as the commit it was"
   );
   assert_eq!(
@@ -250,7 +326,9 @@ fn a_pin_resolves_a_branch_to_a_commit_and_fills_every_size_and_hash() -> TestRe
   for file in &pinned.source.files {
     let marked = block.contains(&format!(
       "path = \"{}\"\nbytes = {}\nsha256 = \"{}\"\npinned_by = \"first-use\"",
-      file.path, file.bytes, file.sha256
+      file.path,
+      file.bytes,
+      file.sha256_text()
     ));
 
     assert_eq!(marked, file.path != "model.safetensors", "{}", file.path);
@@ -404,7 +482,7 @@ fn the_token_is_sent_only_when_set_and_never_shown() -> TestResult {
 
   let closed = testing::hub(testing::files());
   let options = HubOptions {
-    token: Some("hf_secret".to_owned()),
+    token: Some("hf_secret".into()),
     ..testing::options(&closed)
   };
 

@@ -1,6 +1,6 @@
 //! The emitters of the shared blocks: the rotary stack and its blocks, and the attentive pool.
 
-use the_formats::onnx::{Attribute, Value};
+use the_formats::onnx::{Attribute, OpType, Value};
 
 use super::Emit;
 use super::graph::Graph;
@@ -35,9 +35,12 @@ impl Emit for RotaryStack {
     } else {
       let table = graph.shared_floats(format!("c.rotary(head={head})"), &[half as u64], &frequencies(head));
       let positions = graph.unsqueeze(&positions, &[1]);
-      let angles = graph.op("Mul", &[&positions, &table], &[]);
+      let angles = graph.op(OpType::Mul, &[&positions, &table], &[]);
 
-      (graph.op("Cos", &[&angles], &[]), graph.op("Sin", &[&angles], &[]))
+      (
+        graph.op(OpType::Cos, &[&angles], &[]),
+        graph.op(OpType::Sin, &[&angles], &[]),
+      )
     };
 
     let additive = graph.unsqueeze(&additive, &[1, 2]);
@@ -88,23 +91,23 @@ impl Emit for RotaryBlock {
     let scale = graph.float((1.0 / (self.head as f64).sqrt()) as f32);
 
     let keys = graph.transpose(&keys, &[0, 1, 3, 2]);
-    let scores = graph.op("MatMul", &[&queries, &keys], &[]);
-    let scores = graph.op("Mul", &[&scores, &scale], &[]);
-    let scores = graph.op("Add", &[&scores, &additive], &[]);
-    let weights = graph.op("Softmax", &[&scores], &[Attribute::int("axis", -1)]);
-    let weights = graph.op("Mul", &[&weights, &valid], &[]);
-    let merged = graph.op("MatMul", &[&weights, &values], &[]);
+    let scores = graph.op(OpType::MatMul, &[&queries, &keys], &[]);
+    let scores = graph.op(OpType::Mul, &[&scores, &scale], &[]);
+    let scores = graph.op(OpType::Add, &[&scores, &additive], &[]);
+    let weights = graph.op(OpType::Softmax, &[&scores], &[Attribute::int("axis", -1)]);
+    let weights = graph.op(OpType::Mul, &[&weights, &valid], &[]);
+    let merged = graph.op(OpType::MatMul, &[&weights, &values], &[]);
     let merged = graph.transpose(&merged, &[0, 2, 1, 3]);
     let merged = graph.reshape(&merged, &[0, 0, heads * head]);
 
     let attended = graph.linear("o", &merged);
-    let x = graph.op("Add", &[&x, &attended], &[]);
+    let x = graph.op(OpType::Add, &[&x, &attended], &[]);
     let hidden = graph.layer_norm("norm2", &x);
     let hidden = graph.linear("fc1", &hidden);
     let hidden = graph.gelu(&hidden);
     let hidden = graph.linear("fc2", &hidden);
 
-    vec![graph.op("Add", &[&x, &hidden], &[])]
+    vec![graph.op(OpType::Add, &[&x, &hidden], &[])]
   }
 }
 
@@ -127,21 +130,21 @@ impl RotaryBlock {
     let split = graph.ints(&sizes);
     let parts = graph
       .builder()
-      .node("Split", &[x, &split], sizes.len(), &[Attribute::int("axis", -1)]);
+      .node(OpType::Split, &[x, &split], sizes.len(), &[Attribute::int("axis", -1)]);
     let [first, second] = graph.take::<2>("Split", parts.get(..2).unwrap_or_default());
 
-    let by_cos = graph.op("Mul", &[&first, cos], &[]);
-    let by_sin = graph.op("Mul", &[&second, sin], &[]);
-    let turned_first = graph.op("Sub", &[&by_cos, &by_sin], &[]);
-    let by_cos = graph.op("Mul", &[&second, cos], &[]);
-    let by_sin = graph.op("Mul", &[&first, sin], &[]);
-    let turned_second = graph.op("Add", &[&by_cos, &by_sin], &[]);
+    let by_cos = graph.op(OpType::Mul, &[&first, cos], &[]);
+    let by_sin = graph.op(OpType::Mul, &[&second, sin], &[]);
+    let turned_first = graph.op(OpType::Sub, &[&by_cos, &by_sin], &[]);
+    let by_cos = graph.op(OpType::Mul, &[&second, cos], &[]);
+    let by_sin = graph.op(OpType::Mul, &[&first, sin], &[]);
+    let turned_second = graph.op(OpType::Add, &[&by_cos, &by_sin], &[]);
 
     let mut turned = vec![turned_first, turned_second];
     turned.extend(parts.get(2).copied());
     let turned: Vec<&Value> = turned.iter().collect();
 
-    graph.op("Concat", &turned, &[Attribute::int("axis", -1)])
+    graph.op(OpType::Concat, &turned, &[Attribute::int("axis", -1)])
   }
 }
 
@@ -162,11 +165,11 @@ impl Emit for AttentivePool {
     let scores = graph.linear("score", &x);
     let scores = graph.transpose(&scores, &[0, 2, 1]);
     let additive = graph.unsqueeze(&additive, &[1]);
-    let scores = graph.op("Add", &[&scores, &additive], &[]);
-    let weights = graph.op("Softmax", &[&scores], &[Attribute::int("axis", -1)]);
+    let scores = graph.op(OpType::Add, &[&scores, &additive], &[]);
+    let weights = graph.op(OpType::Softmax, &[&scores], &[Attribute::int("axis", -1)]);
     let valid = graph.unsqueeze(&valid, &[1]);
-    let weights = graph.op("Mul", &[&weights, &valid], &[]);
-    let pooled = graph.op("MatMul", &[&weights, &x], &[]);
+    let weights = graph.op(OpType::Mul, &[&weights, &valid], &[]);
+    let pooled = graph.op(OpType::MatMul, &[&weights, &x], &[]);
 
     vec![graph.squeeze(&pooled, &[1])]
   }
@@ -187,7 +190,7 @@ pub(super) fn keys(graph: &mut Graph<'_>, valid: &Value) -> Keys {
   let (open, closed) = (graph.float(0.0), graph.float(crate::blocks::MASKED));
 
   Keys {
-    additive: graph.op("Where", &[valid, &open, &closed], &[]),
+    additive: graph.op(OpType::Where, &[valid, &open, &closed], &[]),
     valid: graph.cast_float(valid),
   }
 }

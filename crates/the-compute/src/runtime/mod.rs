@@ -38,7 +38,7 @@ pub struct Settings {
   /// Whether compiled kernels are kept in the tuning folder for the next process.
   pub compile_cache: bool,
   /// The folder all tuning state lives under; absolute. Hosts pass the store's compute area,
-  /// [`Store::local`](the_store::Store::local) of [`areas::COMPUTE`](the_store::areas::COMPUTE).
+  /// [`Store::local`](the_store::Store::local) of [`Area::Compute`](the_store::Area::Compute).
   pub tuning: PathBuf,
 }
 

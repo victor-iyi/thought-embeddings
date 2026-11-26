@@ -16,7 +16,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use rayon::prelude::*;
-use the_formats::safetensors;
+use the_formats::{Dtype, safetensors};
 use the_store::{Artifact, Cancel};
 
 use crate::TextError;
@@ -234,12 +234,12 @@ fn read_table(path: &Path) -> Result<(Vec<f32>, usize, usize), TextError> {
     )));
   };
 
-  if info.name != STATIC_TENSOR || info.dtype != "f32" {
+  if info.name != STATIC_TENSOR || info.dtype != Dtype::F32 {
     return Err(TextError::Shape(format!(
       "{}: the table is {:?} of {:?}, not `embeddings` of f32",
       path.display(),
       info.name,
-      info.dtype
+      info.dtype.name()
     )));
   }
 

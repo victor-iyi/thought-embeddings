@@ -144,7 +144,23 @@ fn every_kind_is_listed_and_spelled_as_a_recipe_writes_it() {
   for (config, listed) in configs.iter().zip(ModelConfig::KINDS) {
     let value = serde_json::to_value(config).expect("a config serialises");
 
-    assert_eq!(config.kind(), listed);
-    assert_eq!(value["kind"], config.kind());
+    assert_eq!(config.kind().name(), listed);
+    assert_eq!(value["kind"], config.kind().name());
   }
+}
+
+#[test]
+fn the_stored_names_of_kinds_containers_and_namings_are_unchanged() -> Result<(), serde_json::Error> {
+  use crate::weights::{Format, Naming};
+
+  assert_eq!(ModelConfig::KINDS, ["encoder", "windowed"]);
+  assert_eq!(serde_json::to_string(&ModelKind::ALL)?, r#"["encoder","windowed"]"#);
+  assert_eq!(
+    serde_json::to_string(&Format::ALL)?,
+    r#"["bpk","safetensors","torch","onnx"]"#
+  );
+  assert_eq!(serde_json::to_string(&Naming::ALL)?, r#"["burn","torch"]"#);
+  assert_eq!(Format::ALL.map(Format::name), ["bpk", "safetensors", "torch", "onnx"]);
+
+  Ok(())
 }

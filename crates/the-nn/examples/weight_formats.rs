@@ -3,7 +3,7 @@
 //! digest survived; then each container's limits.
 
 use burn::module::Module;
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_nn::blocks::{AttentivePool, RotaryStack};
 use the_nn::config::StackConfig;
 use the_nn::init::{by_role, fill};
@@ -31,7 +31,7 @@ fn net(device: &burn::tensor::Device) -> Result<Net, the_nn::error::NnError> {
 /// Saves and loads the module in every container and prints one row each.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let tuning = tempfile::tempdir()?;
-  let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
   let scratch = tempfile::tempdir()?;
   let model = fill(net(compute.device())?, 0, &by_role)?;
   let want = digest(&model)?;

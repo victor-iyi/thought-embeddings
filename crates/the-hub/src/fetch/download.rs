@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use the_ingest::{Obtained, RemoteFile, fetch_files_async};
 use the_store::io::Lane;
-use the_store::{Cancel, Key, Store, areas};
+use the_store::{Area, Cancel, Key, Store};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tracing::{Instrument as _, info, info_span};
@@ -70,7 +70,7 @@ struct Work {
 /// # Examples
 ///
 /// ```
-/// use the_store::{Cancel, Store, areas};
+/// use the_store::{Area, Cancel, Store};
 ///
 /// let registry = the_hub::testing::registry();
 /// let entry = registry.get("tiny-encoder")?;
@@ -249,7 +249,7 @@ fn work_list(entries: &[ModelEntry], states: &[ModelState], options: &HubOptions
       .source
       .files
       .iter()
-      .find(|file| file.sha256.is_empty() && missing(state, file))
+      .find(|file| file.sha256.is_none() && missing(state, file))
     {
       return Err(HubError::Unpinned {
         name: entry.name.clone(),
@@ -279,9 +279,9 @@ fn work_list(entries: &[ModelEntry], states: &[ModelState], options: &HubOptions
         key,
         remote: RemoteFile {
           path: format!("{partial}/{}", file.path),
-          url: resolve_url(base, &source.repo, &source.revision, &file.path),
+          url: resolve_url(base, &source.repo, &source.revision.to_string(), &file.path),
           bytes: Some(file.bytes),
-          sha256: Some(file.sha256.clone()),
+          sha256: file.sha256.map(|sha256| sha256.to_string()),
         },
       });
     }
@@ -300,7 +300,7 @@ async fn download(store: &Store, work: Vec<Work>, options: &HubOptions, cancel: 
   let downloads = {
     let store = store.clone();
 
-    the_io::blocking(Lane::Call, cancel, move |_| store.local(areas::DOWNLOADS)).await??
+    the_io::blocking(Lane::Call, cancel, move |_| store.local(Area::Downloads)).await??
   };
 
   let work: Arc<[Work]> = work.into();

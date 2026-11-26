@@ -10,29 +10,50 @@ pub const TOKEN_ENV: &str = "THE_HF_TOKEN";
 /// The variable that names another Hub (a mirror) to ask instead of an entry's own endpoint.
 pub const ENDPOINT_ENV: &str = "THE_HF_ENDPOINT";
 
+/// A secret, such as an access token: its [`Debug`](fmt::Debug) form is `<hidden>`, and it has no `Display` and no
+/// serde, so it reaches a log or a file only through [`expose`](Self::expose).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(Box<str>);
+
+impl Secret {
+  /// The secret's text, for the one place that sends it.
+  #[must_use]
+  pub fn expose(&self) -> &str {
+    &self.0
+  }
+}
+
+impl fmt::Debug for Secret {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str("<hidden>")
+  }
+}
+
+impl From<String> for Secret {
+  fn from(text: String) -> Self {
+    Self(text.into_boxed_str())
+  }
+}
+
+impl From<&str> for Secret {
+  fn from(text: &str) -> Self {
+    Self(text.into())
+  }
+}
+
 /// How the Hub is reached.
 ///
-/// Its [`Debug`](fmt::Debug) form hides the token, so it cannot reach a log through it.
-#[derive(Clone, Default)]
+/// Its [`Debug`](fmt::Debug) form hides the token, which is a [`Secret`].
+#[derive(Clone, Debug, Default)]
 pub struct HubOptions {
   /// Another Hub to ask instead of each entry's endpoint. A key still names the entry's own endpoint, so a mirror
   /// serves the same artifacts.
   pub endpoint: Option<String>,
   /// The access token, sent as one `Authorization` header and nowhere else.
-  pub token: Option<String>,
+  pub token: Option<Secret>,
   /// Files this call downloads at once; 0 counts as 1. The process as a whole never runs more than `THE_DOWNLOADS`
   /// exchanges at once (at most [`MAX_DOWNLOADS`](the_ingest::fetch::MAX_DOWNLOADS)), so the smaller of the two wins.
   pub jobs: usize,
-}
-
-impl fmt::Debug for HubOptions {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.debug_struct("HubOptions")
-      .field("endpoint", &self.endpoint)
-      .field("token", &self.token.as_ref().map(|_| "<hidden>"))
-      .field("jobs", &self.jobs)
-      .finish()
-  }
 }
 
 impl HubOptions {
@@ -50,7 +71,7 @@ impl HubOptions {
 
     Self {
       endpoint: read(ENDPOINT_ENV),
-      token: read(TOKEN_ENV),
+      token: read(TOKEN_ENV).map(Secret::from),
       jobs: the_ingest::fetch::MAX_DOWNLOADS,
     }
   }
@@ -66,7 +87,7 @@ impl HubOptions {
       header: self
         .token
         .as_ref()
-        .map(|token| ("authorization".to_owned(), format!("Bearer {token}"))),
+        .map(|token| ("authorization".to_owned(), format!("Bearer {}", token.expose()))),
       jobs: self.jobs,
     }
   }

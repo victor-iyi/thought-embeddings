@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 use crate::HubError;
 use crate::source::ModelEntry;
 
-#[cfg(feature = "net")]
-pub(crate) use raw::is_commit;
 pub use raw::render;
 pub use write::write_entry;
 

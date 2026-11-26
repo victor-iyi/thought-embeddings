@@ -1,20 +1,20 @@
 //! The inference rule of each operator: the output types and shapes from the inputs', or why they disagree.
 
 use super::{BOOL, Ctx, INT64, MAX_RANK, Out, Ty, same_elem, shapes};
-use crate::onnx::Dim;
+use crate::onnx::{Dim, OpType};
 
 /// The outputs of the node in `c`.
-pub(super) fn infer(c: &Ctx<'_>) -> Result<Vec<Out>, String> {
-  match c.node.op.as_str() {
-    "Identity" => {
+pub(super) fn infer(op: OpType, c: &Ctx<'_>) -> Result<Vec<Out>, String> {
+  match op {
+    OpType::Identity => {
       c.arity(1, 1)?;
       Ok(vec![(c.input(0)?.clone(), c.value(0).map(<[Dim]>::to_vec))])
     }
-    "Neg" | "Sqrt" | "Sin" | "Cos" => {
+    OpType::Neg | OpType::Sqrt | OpType::Sin | OpType::Cos => {
       c.arity(1, 1)?;
       Ok(vec![(c.input(0)?.clone(), None)])
     }
-    "Gelu" => {
+    OpType::Gelu => {
       c.arity(1, 1)?;
       if let Some(mode) = c.str_attr("approximate")?
         && mode != "none"
@@ -25,7 +25,7 @@ pub(super) fn infer(c: &Ctx<'_>) -> Result<Vec<Out>, String> {
 
       Ok(vec![(c.input(0)?.clone(), None)])
     }
-    "Softmax" => {
+    OpType::Softmax => {
       c.arity(1, 1)?;
       let x = c.input(0)?;
       if let Some(dims) = &x.dims {
@@ -34,7 +34,7 @@ pub(super) fn infer(c: &Ctx<'_>) -> Result<Vec<Out>, String> {
 
       Ok(vec![(x.clone(), None)])
     }
-    "Cast" => {
+    OpType::Cast => {
       c.arity(1, 1)?;
       let to = c.int("to", 0)?;
       if to == 0 {
@@ -54,11 +54,11 @@ pub(super) fn infer(c: &Ctx<'_>) -> Result<Vec<Out>, String> {
         values,
       )])
     }
-    "Add" | "Sub" | "Mul" | "Div" | "Less" => {
+    OpType::Add | OpType::Sub | OpType::Mul | OpType::Div | OpType::Less => {
       c.arity(2, 2)?;
       let (a, b) = (c.input(0)?, c.input(1)?);
       same_elem(a, b)?;
-      let elem = if c.node.op == "Less" { BOOL } else { a.elem.max(b.elem) };
+      let elem = if op == OpType::Less { BOOL } else { a.elem.max(b.elem) };
 
       Ok(vec![(
         Ty {
@@ -68,7 +68,7 @@ pub(super) fn infer(c: &Ctx<'_>) -> Result<Vec<Out>, String> {
         None,
       )])
     }
-    "Where" => {
+    OpType::Where => {
       c.arity(3, 3)?;
       let (condition, a, b) = (c.input(0)?, c.input(1)?, c.input(2)?);
       if condition.elem != 0 && condition.elem != BOOL {
@@ -84,20 +84,19 @@ pub(super) fn infer(c: &Ctx<'_>) -> Result<Vec<Out>, String> {
         None,
       )])
     }
-    "MatMul" => matmul(c),
-    "Conv" => conv(c),
-    "LayerNormalization" => layer_norm(c),
-    "Gather" => gather(c),
-    "Reshape" => reshape(c),
-    "Transpose" => transpose(c),
-    "Concat" => shapes::concat(c),
-    "Split" => shapes::split(c),
-    "Squeeze" => shapes::squeeze(c),
-    "Unsqueeze" => shapes::unsqueeze(c),
-    "Shape" => shapes::shape(c),
-    "Range" => shapes::range(c),
-    "ReduceSum" => shapes::reduce_sum(c),
-    other => Err(format!("no inference rule for `{other}`")),
+    OpType::MatMul => matmul(c),
+    OpType::Conv => conv(c),
+    OpType::LayerNormalization => layer_norm(c),
+    OpType::Gather => gather(c),
+    OpType::Reshape => reshape(c),
+    OpType::Transpose => transpose(c),
+    OpType::Concat => shapes::concat(c),
+    OpType::Split => shapes::split(c),
+    OpType::Squeeze => shapes::squeeze(c),
+    OpType::Unsqueeze => shapes::unsqueeze(c),
+    OpType::Shape => shapes::shape(c),
+    OpType::Range => shapes::range(c),
+    OpType::ReduceSum => shapes::reduce_sum(c),
   }
 }
 

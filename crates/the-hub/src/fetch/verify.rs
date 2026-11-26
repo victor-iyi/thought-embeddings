@@ -74,10 +74,10 @@ pub fn verify(store: &Store, entry: &ModelEntry, cancel: &Cancel) -> Result<Mode
       });
     }
 
-    if !sha256.eq_ignore_ascii_case(&source.sha256) {
+    if !source.has_sha256(&sha256) {
       return Err(HubError::Checksum {
         path,
-        expected: source.sha256.clone(),
+        expected: source.sha256_text(),
         actual: sha256,
       });
     }

@@ -1,9 +1,16 @@
 //! The element types and the borrowed tensor every writer of this crate takes, with the checks on both.
 
+use std::fmt;
+
+use serde::{Serialize, Serializer};
+use the_store::Closed;
+
 use crate::FormatsError;
 
-/// The element types every writer of this crate accepts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The element types every writer of this crate accepts, named in lowercase as every report of this crate names them
+/// (`f32`, `bf16`, `bool`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum Dtype {
   /// 64-bit float.
   F64,
@@ -28,20 +35,6 @@ pub enum Dtype {
 }
 
 impl Dtype {
-  /// Every element type, in declaration order.
-  pub const ALL: [Self; 10] = [
-    Self::F64,
-    Self::F32,
-    Self::F16,
-    Self::Bf16,
-    Self::I64,
-    Self::I32,
-    Self::I16,
-    Self::I8,
-    Self::U8,
-    Self::Bool,
-  ];
-
   /// Bytes per element.
   #[must_use]
   pub const fn size(self) -> u64 {
@@ -52,30 +45,76 @@ impl Dtype {
       Self::I8 | Self::U8 | Self::Bool => 1,
     }
   }
+}
 
-  /// The lowercase name every report of this crate uses (`"f32"`, `"bf16"`, `"bool"`).
+/// An element type as a file names it: a [`Dtype`], or, for a type with none, the container's own name in lowercase
+/// (`f8_e4m3`, `u32`, `onnx13`).
+///
+/// # Examples
+///
+/// ```
+/// use the_formats::{Dtype, ElemType};
+///
+/// assert_eq!(ElemType::from_name("bf16"), Dtype::Bf16);
+/// assert_eq!(ElemType::from_name("f8_e4m3").to_string(), "f8_e4m3");
+/// assert_eq!(ElemType::from_name("f8_e4m3").known(), None);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ElemType {
+  /// A type every writer of this crate accepts.
+  Known(Dtype),
+  /// Any other type, by the container's name for it.
+  Other(Box<str>),
+}
+
+impl ElemType {
+  /// The element type a lowercase name names: [`ElemType::Known`] for a [`Dtype`]'s name, else
+  /// [`ElemType::Other`].
   #[must_use]
-  pub const fn name(self) -> &'static str {
+  pub fn from_name(name: &str) -> Self {
+    Dtype::from_name(name).map_or_else(|| Self::Other(name.into()), Self::Known)
+  }
+
+  /// The [`Dtype`], when the type has one.
+  #[must_use]
+  pub const fn known(&self) -> Option<Dtype> {
     match self {
-      Self::F64 => "f64",
-      Self::F32 => "f32",
-      Self::F16 => "f16",
-      Self::Bf16 => "bf16",
-      Self::I64 => "i64",
-      Self::I32 => "i32",
-      Self::I16 => "i16",
-      Self::I8 => "i8",
-      Self::U8 => "u8",
-      Self::Bool => "bool",
+      Self::Known(dtype) => Some(*dtype),
+      Self::Other(_) => None,
     }
   }
 
-  /// The element type a [`name`](Self::name) names, ignoring case; `None` for any other name.
+  /// The lowercase name: the [`Dtype`]'s, or the container's own.
   #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL
-      .into_iter()
-      .find(|dtype| dtype.name().eq_ignore_ascii_case(name))
+  pub fn name(&self) -> &str {
+    match self {
+      Self::Known(dtype) => dtype.name(),
+      Self::Other(name) => name,
+    }
+  }
+}
+
+impl From<Dtype> for ElemType {
+  fn from(dtype: Dtype) -> Self {
+    Self::Known(dtype)
+  }
+}
+
+impl PartialEq<Dtype> for ElemType {
+  fn eq(&self, dtype: &Dtype) -> bool {
+    self.known() == Some(*dtype)
+  }
+}
+
+impl fmt::Display for ElemType {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(self.name())
+  }
+}
+
+impl Serialize for ElemType {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(self.name())
   }
 }
 
@@ -147,20 +186,23 @@ pub(crate) fn element_count(shape: &[u64]) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-  use super::{Dtype, TensorView};
+  use super::{Dtype, ElemType, TensorView};
 
   #[test]
-  fn every_dtype_name_reads_back_as_the_same_dtype() {
+  fn every_dtype_keeps_its_lowercase_name() {
+    assert_eq!(
+      Dtype::NAMES,
+      ["f64", "f32", "f16", "bf16", "i64", "i32", "i16", "i8", "u8", "bool"]
+    );
+
     for dtype in Dtype::ALL {
       assert_eq!(Dtype::from_name(dtype.name()), Some(dtype));
-      assert_eq!(
-        Dtype::from_name(&dtype.name().to_uppercase()),
-        Some(dtype),
-        "case is ignored"
-      );
+      assert_eq!(ElemType::from_name(dtype.name()), ElemType::Known(dtype));
     }
 
     assert_eq!(Dtype::from_name("f8_e4m3"), None);
+    assert_eq!(Dtype::from_name("F32"), None, "a name is lowercase");
+    assert_eq!(ElemType::from_name("f8_e4m3"), ElemType::Other("f8_e4m3".into()));
   }
 
   #[test]

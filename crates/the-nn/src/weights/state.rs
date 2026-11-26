@@ -233,7 +233,7 @@ fn from_paths<M: Module>(model: &M, path: &Path, contents: &Contents) -> Result<
       .rsplit_once('/')
       .ok_or_else(|| state(format!("`{}` is not `{OPTIM_PREFIX}<path>/<field>`", info.name)))?;
     let id = id_of(&ids, param)?;
-    let dtype = Dtype::from_name(&info.dtype).ok_or_else(|| {
+    let dtype = info.dtype.known().ok_or_else(|| {
       state(format!(
         "`{}` is {}, not a type an optimiser keeps",
         info.name, info.dtype

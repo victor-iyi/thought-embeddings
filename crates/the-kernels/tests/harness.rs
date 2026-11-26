@@ -5,7 +5,7 @@ mod common;
 use std::f64::consts::PI;
 
 use common::values;
-use the_kernels::harness::{HarnessError, Op, Tolerance, check_forward, check_gradient};
+use the_kernels::harness::{HarnessError, Op, Pass, Tolerance, check_forward, check_gradient};
 use the_kernels::oracle::{Counter, gelu, linear, normal_cdf};
 
 /// The standard normal density.
@@ -131,7 +131,13 @@ fn the_harness_rejects_a_wrong_forward() {
   let result = check_forward(&TanhGelu, |x| gelu(x, &mut Counter::default()), &INPUTS, FORWARD);
 
   assert!(
-    matches!(result, Err(HarnessError::Mismatch { what: "forward", .. })),
+    matches!(
+      result,
+      Err(HarnessError::Mismatch {
+        what: Pass::Forward,
+        ..
+      })
+    ),
     "{result:?}"
   );
 }
@@ -142,7 +148,13 @@ fn the_harness_rejects_a_wrong_gradient() {
   let result = check_gradient(&ForgetfulGelu, &INPUTS, &upstream, 1e-5, GRADIENT);
 
   assert!(
-    matches!(result, Err(HarnessError::Mismatch { what: "gradient", .. })),
+    matches!(
+      result,
+      Err(HarnessError::Mismatch {
+        what: Pass::Gradient,
+        ..
+      })
+    ),
     "{result:?}"
   );
 
@@ -153,7 +165,13 @@ fn the_harness_rejects_a_wrong_gradient() {
   let result = check_gradient(&map, &values(9, 3), &values(10, 3), 1e-5, GRADIENT);
 
   assert!(
-    matches!(result, Err(HarnessError::Mismatch { what: "gradient", .. })),
+    matches!(
+      result,
+      Err(HarnessError::Mismatch {
+        what: Pass::Gradient,
+        ..
+      })
+    ),
     "{result:?}"
   );
 }
@@ -165,7 +183,7 @@ fn the_harness_rejects_an_output_of_the_wrong_length() {
   assert_eq!(
     result,
     Err(HarnessError::Length {
-      what: "forward",
+      what: Pass::Forward,
       expected: INPUTS.len() - 1,
       actual: INPUTS.len()
     })

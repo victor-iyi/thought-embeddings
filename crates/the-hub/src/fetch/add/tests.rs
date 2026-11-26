@@ -116,7 +116,7 @@ fn a_cancelled_add_publishes_nothing_and_leaves_no_scratch() -> TestResult {
 
   assert!(store.keys()?.is_empty(), "nothing was published");
 
-  let downloads = store.local(the_store::areas::DOWNLOADS)?;
+  let downloads = store.local(the_store::Area::Downloads)?;
 
   assert_eq!(std::fs::read_dir(downloads)?.count(), 0, "no scratch folder is left");
 

@@ -40,8 +40,8 @@ pub struct BatchDiff {
 /// One negative control: a defect built in, and how far it moved the f64 hidden state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Control {
-  /// The defect's name.
-  pub defect: String,
+  /// The defect, written by its name (`tanh_gelu`).
+  pub defect: Defect,
   /// The largest f64 hidden-state difference with the defect.
   pub hidden_f64: f64,
   /// Whether it missed the reference by at least the control factor times the f64 tolerance.
@@ -202,10 +202,37 @@ pub fn controls(
       let difference = max_abs(&hidden, &batch.hidden_f64);
 
       Ok(Control {
-        defect: defect.name().to_owned(),
+        defect,
         hidden_f64: difference,
         passed: difference >= floor,
       })
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Control, Defect};
+
+  // A parity record names each control by the text `Defect` once spelled by hand; records already stored must read.
+  #[test]
+  fn a_control_writes_its_defect_by_the_name_a_record_holds() -> Result<(), serde_json::Error> {
+    assert_eq!(
+      Defect::NAMES,
+      ["none", "tanh_gelu", "swapped_epsilon", "inverted_mask", "no_mask"]
+    );
+
+    let control = Control {
+      defect: Defect::SwappedEpsilon,
+      hidden_f64: 0.5,
+      passed: true,
+    };
+    let json = r#"{"defect":"swapped_epsilon","hidden_f64":0.5,"passed":true}"#;
+
+    assert_eq!(serde_json::to_string(&control)?, json);
+    assert_eq!(serde_json::from_str::<Control>(json)?, control);
+    assert_eq!(control.defect.to_string(), "swapped_epsilon");
+
+    Ok(())
+  }
 }

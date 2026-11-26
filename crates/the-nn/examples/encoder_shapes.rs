@@ -2,7 +2,7 @@
 //! 90 samples, and a padding window) at 32 tokens, gathered into two readings.
 
 use burn::tensor::{Bool, FloatDType, Int, Tensor, TensorData};
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_nn::batch::{FitOp, FitScale, FitTables, Tile};
 use the_nn::blocks::key_mask;
 use the_nn::config::EncoderConfig;
@@ -44,7 +44,7 @@ fn show(stage: &str, dims: &[usize]) {
 /// Builds the encoder and the tile, runs every stage and prints its shape.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let tuning = tempfile::tempdir()?;
-  let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
   let device = compute.device();
   let config = EncoderConfig::default();
   let names: Vec<String> = (0..CHANNELS).map(|channel| format!("E{channel}")).collect();

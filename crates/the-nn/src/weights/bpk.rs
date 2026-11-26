@@ -10,11 +10,11 @@ use the_store::Key;
 
 use super::ids::path_ids;
 use super::read::{finish, place};
-use super::{LoadReport, WeightsError};
+use super::{Format, LoadReport, WeightsError};
 use crate::error::NnError;
 
 /// The container's name in errors.
-const FORMAT: &str = "bpk";
+const FORMAT: Format = Format::Bpk;
 
 /// The module as `.bpk` bytes, each parameter keyed by [`init::param_id`](crate::init::param_id) of its path.
 ///

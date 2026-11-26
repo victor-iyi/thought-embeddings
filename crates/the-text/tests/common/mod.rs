@@ -13,7 +13,7 @@ pub mod npz;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_store::Npy;
 
 pub use the_text::testing::{TestResult, store_with_tiny_bert, tiny_bert};
@@ -47,7 +47,7 @@ pub fn compute() -> Compute {
   let tuning =
     TUNING.get_or_init(|| the_view::testing::tempdir().unwrap_or_else(|error| panic!("a scratch folder: {error}")));
 
-  Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))
+  Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))
     .unwrap_or_else(|error| panic!("flex resolves: {error}"))
 }
 

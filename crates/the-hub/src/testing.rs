@@ -13,12 +13,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::json;
 use the_formats::{Dtype, TensorView, safetensors};
 use the_ingest::testing::{Reply, Seen, Server, sha256};
+use the_store::CommitSha;
 
 use crate::fetch::HubOptions;
 use crate::registry::Registry;
 use crate::source::{
-  Card, Family, LicenseClass, ModelEntry, ModelSource, ModelSpec, Pooling, PoolingKind, Prefixes, Role, SourceFile,
-  Status,
+  Card, Family, LicenseClass, ModelEntry, ModelSource, ModelSpec, Pooling, PoolingKind, PrefixUse, Prefixes, Role,
+  SourceFile, Status,
 };
 
 /// Every source byte `add` and `SourceFile::measure` read through this crate in this process, plus the length of
@@ -41,6 +42,12 @@ pub const REPO: &str = "fixture/tiny-encoder";
 
 /// The fixture commit.
 pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// [`COMMIT`], typed.
+pub const COMMIT_SHA: CommitSha = match CommitSha::parse_lower(COMMIT) {
+  Some(commit) => commit,
+  None => panic!("the fixture commit is 40 lowercase hex digits"),
+};
 
 /// The endpoint the fixture entries name: it never resolves.
 pub const ENDPOINT: &str = "https://hub.invalid";
@@ -108,13 +115,13 @@ pub fn entry() -> ModelEntry {
     source: ModelSource {
       endpoint: ENDPOINT.to_owned(),
       repo: REPO.to_owned(),
-      revision: COMMIT.to_owned(),
+      revision: COMMIT_SHA,
       files: files()
         .into_iter()
         .map(|(path, bytes)| SourceFile {
           path,
           bytes: bytes.len() as u64,
-          sha256: sha256(&bytes),
+          sha256: sha256(&bytes).parse().ok(),
         })
         .collect(),
     },
@@ -128,7 +135,7 @@ pub fn entry() -> ModelEntry {
         query: "query: ".to_owned(),
         passage: "passage: ".to_owned(),
       },
-      use_prefix: Some("query".to_owned()),
+      use_prefix: Some(PrefixUse::Query),
       max_length: 16,
       dim: 2,
     },

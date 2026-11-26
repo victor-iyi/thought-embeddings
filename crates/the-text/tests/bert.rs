@@ -391,7 +391,7 @@ fn the_load_report_counts_the_closed_form_parameters_and_leaves_only_the_pooler(
   assert_eq!(report.parameters, config.parameters());
   assert_eq!(report.applied, 37);
   assert_eq!(report.unused, ["pooler.dense.bias", "pooler.dense.weight"]);
-  assert_eq!(report.dtype, "f64");
+  assert_eq!(report.dtype, FloatKind::F64);
 
   Ok(())
 }

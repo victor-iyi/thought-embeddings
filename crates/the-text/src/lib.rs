@@ -16,20 +16,6 @@
 //!
 //! Targets, static tables and parity records are not bit-reproducible across machines, so they are keyed by the
 //! numerics epoch; token ids and piece counts are exact and keyed by this crate's closure.
-//!
-//! **Status:** written; phase 3's gate, which flips [`STATUS`], has not passed yet. `the::CRATES` lists its
-//! [`STATUS`] and `the bench` prints it.
-//!
-//! # Examples
-//!
-//! ```
-//! let status = the_text::STATUS;
-//!
-//! assert_eq!(status.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
-//! assert!(!status.summary.is_empty());
-//! ```
-
-use the_store::CrateStatus;
 
 pub mod bert;
 pub mod encoder;
@@ -45,7 +31,7 @@ pub mod testing;
 pub mod tokenize;
 pub mod tokens;
 
-pub use bert::{BertFamily, BertFamilyConfig, Defect};
+pub use bert::{BertFamily, BertFamilyConfig, Defect, ModelType};
 pub use encoder::TextEncoder;
 pub use error::TextError;
 pub use load::{LoadReport, ModelFiles, Shapes};
@@ -53,14 +39,6 @@ pub use parity::{ParityReport, StoredParity, parity};
 pub use pieces::{StoredPieces, pieces};
 pub use provider::Provider;
 pub use statics::{Static, StoredStatic, glove};
-pub use targets::{StoredTargets, TARGETS_VERSION, TEXT_LEVELS, level_name, targets};
+pub use targets::{StoredTargets, TARGETS_VERSION, targets};
 pub use tokenize::TextTokenizer;
 pub use tokens::{StoredTokens, Texts};
-
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-text",
-  phase: 3,
-  built: false,
-  summary: "Text targets: native BERT-family and static encoders, tokenisers and the text artifacts a run reads",
-};

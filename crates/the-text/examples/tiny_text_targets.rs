@@ -1,7 +1,7 @@
 //! Builds text targets for a synthetic dataset's sentences with the tiny test encoder, as a host does: the tiny
 //! model's entry, its files added to a scratch store, then the provider.
 
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_hub::Registry;
 use the_store::Cancel;
 use the_text::Provider;
@@ -17,7 +17,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
   the_view::testing::reading(&store, "reading")?;
 
-  let compute = Compute::resolve(Some("flex"), &Settings::in_dir(store.local(the_store::areas::COMPUTE)?))?;
+  let compute = Compute::resolve(
+    Some(DeviceSpec::FLEX),
+    &Settings::in_dir(store.local(the_store::Area::Compute)?),
+  )?;
   let provider = Provider::new(Registry::from_entries(vec![entry])?).with_compute(compute);
   let view = View::open(&store, "reading")?;
 

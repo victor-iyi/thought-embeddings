@@ -42,12 +42,12 @@ impl Texts {
   /// one set of targets.
   #[must_use]
   pub fn of_view(view: &View, level: TextLevel) -> Self {
-    let name = level_name(level);
+    let wanted = level.ir_level();
     let (ids, texts) = view
       .dataset()
       .texts()
       .iter()
-      .filter(|(_, unit, _)| unit.name() == name)
+      .filter(|&(_, unit, _)| unit == wanted)
       .map(|(id, _, text)| (id.0, text.to_owned()))
       .unzip();
 
@@ -81,15 +81,6 @@ impl Texts {
     let recipe = Recipe::new("text.texts", Producer::with_closure("the-text/texts", "1", "content")).params(&pairs)?;
 
     Ok(recipe.key())
-  }
-}
-
-/// The name THE-IR gives a text level.
-#[must_use]
-pub const fn level_name(level: TextLevel) -> &'static str {
-  match level {
-    TextLevel::Sentence => "sentence",
-    TextLevel::Label => "label",
   }
 }
 

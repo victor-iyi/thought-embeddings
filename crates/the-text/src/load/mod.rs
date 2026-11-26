@@ -44,8 +44,8 @@ pub struct LoadReport {
   pub missing: Vec<String>,
   /// Tensors of the file no parameter used; within the allowed set after a load that passed.
   pub unused: Vec<String>,
-  /// The dtype every float parameter has.
-  pub dtype: String,
+  /// The dtype every float parameter has, written by its name (`f32`).
+  pub dtype: FloatKind,
   /// The number of values the module's parameters hold.
   pub parameters: usize,
 }
@@ -94,7 +94,7 @@ pub fn load_bert(module: &mut BertFamily, path: &Path, dtype: FloatKind, cast: C
     applied: result.applied.len(),
     missing: result.missing.into_iter().map(|(name, _)| name).collect(),
     unused: result.unused,
-    dtype: dtype_name(wanted),
+    dtype,
     parameters: 0,
   };
 
@@ -153,4 +153,35 @@ pub fn check(
   report.parameters = parameters.iter().map(|tensor| tensor.shape.num_elements()).sum();
 
   Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+  use burn::tensor::DType;
+  use the_compute::FloatKind;
+
+  use super::{LoadReport, dtype_name};
+
+  // Cards and parity records written before the report held a `FloatKind` named the dtype by burn's lowercased Debug
+  // form; the kind's own name must be that text, or those records would no longer read.
+  #[test]
+  fn a_report_writes_its_dtype_as_the_records_before_it() -> Result<(), serde_json::Error> {
+    for kind in FloatKind::ALL {
+      assert_eq!(kind.name(), dtype_name(DType::from(kind.dtype())));
+    }
+
+    let report = LoadReport {
+      applied: 3,
+      missing: Vec::new(),
+      unused: vec!["pooler.dense.weight".to_owned()],
+      dtype: FloatKind::Bf16,
+      parameters: 12,
+    };
+    let json = r#"{"applied":3,"missing":[],"unused":["pooler.dense.weight"],"dtype":"bf16","parameters":12}"#;
+
+    assert_eq!(serde_json::to_string(&report)?, json);
+    assert_eq!(serde_json::from_str::<LoadReport>(json)?, report);
+
+    Ok(())
+  }
 }

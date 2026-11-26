@@ -13,17 +13,18 @@ use std::sync::Arc;
 
 use burn::tensor::Device;
 use serde::{Deserialize, Serialize};
-use the_store::{Cancel, Key};
+use the_store::{Cancel, Closed, Key};
 
 use crate::error::ComputeError;
 use crate::precision::{self, Precision, PrecisionPlan};
 use crate::runtime::{self, Settings, TuningReport};
 
-pub use identity::DeviceIdentity;
+pub use identity::{DeviceId, DeviceIdentity};
 pub(crate) use identity::{digest_parts, os_version};
 
-/// The backends a build can hold; a closed set, so the CLI and Python list the same names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The backends a build can hold; a closed set, so the CLI and Python list the same names: `flex`, `metal`, `cuda`,
+/// `rocm`, `vulkan`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
   /// Burn's pure-Rust CPU backend: builds offline, runs in CI, always compiled in.
@@ -39,21 +40,6 @@ pub enum Backend {
 }
 
 impl Backend {
-  /// Every backend, compiled in or not.
-  pub const ALL: [Self; 5] = [Self::Flex, Self::Metal, Self::Cuda, Self::Rocm, Self::Vulkan];
-
-  /// The name a device spec uses: `flex`, `metal`, `cuda`, `rocm`, `vulkan`.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Flex => "flex",
-      Self::Metal => "metal",
-      Self::Cuda => "cuda",
-      Self::Rocm => "rocm",
-      Self::Vulkan => "vulkan",
-    }
-  }
-
   /// The cargo feature of `the-compute` that compiles this backend in; `None` for Flex, which is always there.
   #[must_use]
   pub const fn feature(self) -> Option<&'static str> {
@@ -73,12 +59,6 @@ impl Backend {
   }
 }
 
-impl fmt::Display for Backend {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(self.name())
-  }
-}
-
 /// Backends compiled into this binary, in the order `auto` tries them: `cuda`, `metal`, `rocm`, `vulkan`, `flex`.
 pub const BUILT: &[Backend] = &[
   #[cfg(feature = "cuda")]
@@ -93,23 +73,38 @@ pub const BUILT: &[Backend] = &[
 ];
 
 /// A device as the user names it: `auto`, `flex`, `metal`, `cuda`, `cuda:1`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceSpec {
   /// The first backend of [`BUILT`] that reports a device.
   Auto,
   /// One backend's device by index; a name without an index means index 0.
-  Named {
-    /// The backend.
-    backend: Backend,
-    /// The device's index among that backend's devices on this machine.
-    index: u32,
-  },
+  Named(DeviceId),
+}
+
+impl DeviceSpec {
+  /// Flex's one device, `flex:0`: always compiled in.
+  pub const FLEX: Self = Self::Named(DeviceId::new(Backend::Flex, 0));
+
+  /// The spec `THE_DEVICE` names, read through `the_store::env_var`; `auto` when it is unset.
+  ///
+  /// # Errors
+  ///
+  /// [`ComputeError::Spec`] for a value that does not parse.
+  pub fn from_env() -> Result<Self, ComputeError> {
+    match the_store::env_var("THE_DEVICE") {
+      Some(value) => value
+        .into_string()
+        .map_err(|value| choices(&value.to_string_lossy()))?
+        .parse(),
+      None => Ok(Self::Auto),
+    }
+  }
 }
 
 impl FromStr for DeviceSpec {
   type Err = ComputeError;
 
-  /// Parses a device name; the error lists the choices.
+  /// Parses a device name, `auto` or a backend with an optional `:INDEX`; the error lists the choices.
   fn from_str(text: &str) -> Result<Self, Self::Err> {
     let text = text.trim();
 
@@ -117,38 +112,33 @@ impl FromStr for DeviceSpec {
       return Ok(Self::Auto);
     }
 
-    let (name, index) = text
-      .split_once(':')
-      .map_or((text, None), |(name, index)| (name, Some(index)));
-    let backend = Backend::ALL
-      .into_iter()
-      .find(|backend| backend.name() == name)
-      .ok_or_else(|| choices(text))?;
-    let index = match index {
-      None => 0,
-      Some(index) => index.parse().map_err(|_| choices(text))?,
-    };
-
-    Ok(Self::Named { backend, index })
+    match Backend::from_name(text) {
+      Some(backend) => Ok(Self::Named(DeviceId::new(backend, 0))),
+      None => text.parse().map(Self::Named),
+    }
   }
 }
 
 impl fmt::Display for DeviceSpec {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Self::Auto => f.write_str("auto"),
-      Self::Named { backend, index } => write!(f, "{backend}:{index}"),
+      Self::Auto => f.pad("auto"),
+      Self::Named(id) => id.fmt(f),
     }
   }
 }
 
-/// The error for a device name that does not parse, listing every choice.
-fn choices(text: &str) -> ComputeError {
-  let names: Vec<&str> = Backend::ALL.iter().map(|backend| backend.name()).collect();
+impl From<DeviceId> for DeviceSpec {
+  fn from(id: DeviceId) -> Self {
+    Self::Named(id)
+  }
+}
 
+/// The error for a device name that does not parse, listing every choice.
+pub(crate) fn choices(text: &str) -> ComputeError {
   ComputeError::Spec(format!(
     "unknown device `{text}`: choose one of auto, {}, each backend with an optional `:INDEX` (as in cuda:1)",
-    names.join(", ")
+    Backend::NAMES.join(", ")
   ))
 }
 
@@ -164,49 +154,46 @@ pub struct Compute {
 }
 
 impl Compute {
-  /// Resolves a spec; `None` reads `THE_DEVICE` through `the_store::env_var`, then falls back to `auto`.
+  /// Resolves a spec; `None` reads `THE_DEVICE` ([`DeviceSpec::from_env`]), then falls back to `auto`.
   ///
   /// Sets the runtime up first ([`init`](crate::init) with `settings`), so no device is ever opened under a
   /// configuration read from files or the environment. The choice is logged.
   ///
   /// # Errors
   ///
-  /// [`ComputeError::Spec`] for a name that does not parse, [`ComputeError::NotCompiled`] for a backend this binary
+  /// [`ComputeError::Spec`] for a `THE_DEVICE` that does not parse, [`ComputeError::NotCompiled`] for a backend this binary
   /// lacks (there is no silent fall to the CPU), [`ComputeError::NoDevice`] for an index the machine does not have,
   /// and the errors of [`init`](crate::init).
   ///
   /// # Examples
   ///
   /// ```
-  /// use the_compute::{Backend, Compute, Settings};
+  /// use the_compute::{Backend, Compute, DeviceSpec, Settings};
   ///
   /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
   /// let tuning = tempfile::tempdir()?;
-  /// let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+  /// let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
   ///
-  /// assert_eq!(compute.identity().backend, Backend::Flex);
-  /// assert_eq!(compute.identity().id, "flex:0");
+  /// assert_eq!(compute.identity().id.backend, Backend::Flex);
+  /// assert_eq!(compute.identity().id.to_string(), "flex:0");
   /// # Ok(())
   /// # }
   /// ```
-  pub fn resolve(spec: Option<&str>, settings: &Settings) -> Result<Self, ComputeError> {
+  pub fn resolve(spec: Option<DeviceSpec>, settings: &Settings) -> Result<Self, ComputeError> {
     runtime::init(settings)?;
 
-    let text = match spec {
-      Some(spec) => spec.to_owned(),
-      None => match the_store::env_var("THE_DEVICE") {
-        Some(value) => value.into_string().map_err(|value| choices(&value.to_string_lossy()))?,
-        None => "auto".to_owned(),
-      },
+    let spec = match spec {
+      Some(spec) => spec,
+      None => DeviceSpec::from_env()?,
     };
 
-    let (backend, index, device) = match text.parse()? {
+    let (id, device) = match spec {
       DeviceSpec::Auto => auto()?,
-      DeviceSpec::Named { backend, index } => (backend, index, open::open(backend, index)?),
+      DeviceSpec::Named(id) => (id, open::open(id.backend, id.index)?),
     };
 
-    let identity = identity::identify(&device, backend, index);
-    tracing::info!(requested = %text, device = %identity.id, name = %identity.name, "device resolved");
+    let identity = identity::identify(&device, id);
+    tracing::info!(requested = %spec, device = %identity.id, name = %identity.name, "device resolved");
 
     Ok(Self {
       device,
@@ -245,7 +232,7 @@ impl Compute {
   ///
   /// [`ComputeError::PrecisionGate`] for a reduced precision, with what it still lacks in the message.
   pub fn plan(&self, wanted: Precision) -> Result<PrecisionPlan, ComputeError> {
-    precision::plan(wanted, &self.identity.id)
+    precision::plan(wanted, self.identity.id)
   }
 
   /// BLAKE3 of the tuning state as it stands (each file's name, size and bytes), for the run's first event, every
@@ -276,10 +263,10 @@ impl Compute {
 }
 
 /// The first backend of [`BUILT`] that reports a device, with its device 0.
-fn auto() -> Result<(Backend, u32, Device), ComputeError> {
+fn auto() -> Result<(DeviceId, Device), ComputeError> {
   for &backend in BUILT {
     match open::open(backend, 0) {
-      Ok(device) => return Ok((backend, 0, device)),
+      Ok(device) => return Ok((DeviceId::new(backend, 0), device)),
       Err(error) => tracing::debug!(%backend, %error, "auto: backend reports no device"),
     }
   }
@@ -310,7 +297,7 @@ pub fn devices(settings: &Settings) -> Vec<DeviceIdentity> {
   for &backend in BUILT {
     for (index, device) in open::list(backend).into_iter().enumerate() {
       let index = u32::try_from(index).unwrap_or(u32::MAX);
-      found.push(identity::identify(&device, backend, index));
+      found.push(identity::identify(&device, DeviceId::new(backend, index)));
     }
   }
 

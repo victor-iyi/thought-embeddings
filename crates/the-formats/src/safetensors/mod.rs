@@ -12,7 +12,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::{Dtype, FormatsError, TensorInfo, TensorView, element_count};
+use crate::{Dtype, ElemType, FormatsError, TensorInfo, TensorView, element_count};
 
 pub use write::write;
 
@@ -233,7 +233,7 @@ fn parse_tensor(name: String, entry: &Value) -> Result<TensorInfo, FormatsError>
   // This crate's names are the format's, lowercased (`BOOL` -> `bool`, `BF16` -> `bf16`).
   Ok(TensorInfo {
     name,
-    dtype: dtype.to_ascii_lowercase(),
+    dtype: ElemType::from_name(&dtype.to_ascii_lowercase()),
     shape,
     offset: begin,
     len,
@@ -301,7 +301,9 @@ pub(crate) fn tensor_views<'a>(
   tensors
     .iter()
     .map(|tensor| {
-      let dtype = Dtype::from_name(&tensor.dtype)
+      let dtype = tensor
+        .dtype
+        .known()
         .ok_or_else(|| FormatsError::tensor(&tensor.name, format!("dtype `{}` has no view", tensor.dtype)))?;
       let end = tensor.offset.saturating_add(tensor.len);
       let range = usize::try_from(tensor.offset).ok().zip(usize::try_from(end).ok());

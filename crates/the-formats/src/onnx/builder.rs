@@ -5,7 +5,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::model::{Init, Io, Model, Node};
-use super::{Attribute, Dim, elem_code, encode, infer};
+use super::{Attribute, Dim, OpType, elem_code, encode, infer};
 use crate::{Dtype, FormatsError, TensorView};
 
 /// The id the next builder takes, so a value is never mistaken for one of another builder.
@@ -24,7 +24,7 @@ pub struct Value {
 #[derive(Debug)]
 struct Pending {
   /// The operator.
-  op: String,
+  op: OpType,
   /// The values read.
   inputs: Vec<Value>,
   /// The values defined.
@@ -147,9 +147,9 @@ impl Builder {
   }
 
   /// Adds a node applying `op` to `inputs` with `outputs` outputs, and returns them.
-  pub fn node(&mut self, op: &str, inputs: &[&Value], outputs: usize, attributes: &[Attribute]) -> Vec<Value> {
+  pub fn node(&mut self, op: OpType, inputs: &[&Value], outputs: usize, attributes: &[Attribute]) -> Vec<Value> {
     let place = self.nodes.len() + 1;
-    let lower = op.to_lowercase();
+    let lower = op.name().to_lowercase();
     let defined: Vec<usize> = (0..outputs)
       .map(|output| {
         let name = if outputs == 1 {
@@ -162,7 +162,7 @@ impl Builder {
       .collect();
 
     self.nodes.push(Pending {
-      op: op.to_owned(),
+      op,
       inputs: inputs.iter().map(|&&value| value).collect(),
       outputs: defined.clone(),
       attributes: attributes.to_vec(),
@@ -188,7 +188,7 @@ impl Builder {
       return;
     }
 
-    let renamed = self.node("Identity", &[value], 1, &[]);
+    let renamed = self.node(OpType::Identity, &[value], 1, &[]);
     self.output(&renamed[0], name);
   }
 
@@ -253,7 +253,7 @@ impl Builder {
       .enumerate()
       .map(|(place, node)| Node {
         name: format!("{}_{place}", node.op),
-        op: node.op.clone(),
+        op: node.op.name().to_owned(),
         domain: String::new(),
         inputs: node.inputs.iter().map(read).collect(),
         outputs: node.outputs.iter().map(|&index| name(index)).collect(),

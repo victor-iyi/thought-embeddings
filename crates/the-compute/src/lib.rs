@@ -12,26 +12,20 @@
 //! - [`measure`]: device waits and memory readings.
 //! - [`numerics`]: [`NUMERICS_EPOCH`], which keys trained artifacts.
 //!
-//! **Status:** written; phase 3's gate, which flips [`STATUS`], has not passed yet. `the::CRATES` lists its
-//! [`STATUS`] and `the bench` prints it.
-//!
 //! # Examples
 //!
 //! ```
-//! use the_compute::{Compute, Precision, Settings};
+//! use the_compute::{Compute, DeviceSpec, Precision, Settings};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let tuning = tempfile::tempdir()?;
-//! let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+//! let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
 //!
 //! assert!(compute.plan(Precision::F32).is_ok());
 //! assert!(compute.plan(Precision::F16).is_err(), "reduced precisions are refused in this phase");
-//! assert_eq!(the_compute::STATUS.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
 //! # Ok(())
 //! # }
 //! ```
-
-use the_store::CrateStatus;
 
 pub mod counter;
 pub mod device;
@@ -45,17 +39,9 @@ pub mod runtime;
 /// The tensor library every crate here links, re-exported so a host names its types (`Tensor`, `TensorData`,
 /// `Device`, ...) at the workspace's pinned version without a dependency of its own.
 pub use burn;
-pub use device::{BUILT, Backend, Compute, DeviceIdentity, DeviceSpec, devices};
+pub use device::{BUILT, Backend, Compute, DeviceId, DeviceIdentity, DeviceSpec, devices};
 pub use error::ComputeError;
 pub use measure::DeviceMemory;
 pub use numerics::NUMERICS_EPOCH;
 pub use precision::{FloatKind, Precision, PrecisionPlan};
 pub use runtime::{Autotune, Settings, TuningReport, init, tuning_report};
-
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-compute",
-  phase: 3,
-  built: false,
-  summary: "Devices, backend settings, precision, counters and measurement: the one place that names a Burn backend",
-};

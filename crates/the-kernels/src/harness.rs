@@ -42,14 +42,24 @@ pub struct Agreement {
   pub max_relative: f64,
 }
 
+/// Which pass of an op the harness compared: its forward or its gradient; its name is `forward` or `gradient`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, the_store::Closed)]
+#[closed(rename_all = "lowercase")]
+pub enum Pass {
+  /// The op's output, against the reference's.
+  Forward,
+  /// The op's vector-Jacobian product, against central finite differences.
+  Gradient,
+}
+
 /// Why an op failed the harness.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum HarnessError {
   /// The op returned a different number of values than its reference.
   #[error("{what}: {actual} values where {expected} were expected")]
   Length {
-    /// What was compared: `forward` or `gradient`.
-    what: &'static str,
+    /// What was compared.
+    what: Pass,
     /// The reference's count.
     expected: usize,
     /// The op's count.
@@ -58,8 +68,8 @@ pub enum HarnessError {
   /// A value was outside the tolerance, or not finite.
   #[error("{what}[{index}]: {got} where {want} was expected, outside {tolerance:?}")]
   Mismatch {
-    /// What was compared: `forward` or `gradient`.
-    what: &'static str,
+    /// What was compared.
+    what: Pass,
     /// The flat index of the value.
     index: usize,
     /// The op's value.
@@ -111,7 +121,7 @@ pub fn check_forward(
   input: &[f64],
   tolerance: Tolerance,
 ) -> Result<Agreement, HarnessError> {
-  compare("forward", &op.forward(input), &reference(input), tolerance)
+  compare(Pass::Forward, &op.forward(input), &reference(input), tolerance)
 }
 
 /// Holds `op`'s backward at `input` to central differences of its forward.
@@ -135,7 +145,7 @@ pub fn check_gradient(
 
   if produced.len() != upstream.len() {
     return Err(HarnessError::Length {
-      what: "forward",
+      what: Pass::Forward,
       expected: upstream.len(),
       actual: produced.len(),
     });
@@ -159,11 +169,11 @@ pub fn check_gradient(
     })
     .collect();
 
-  compare("gradient", &op.backward(input, upstream), &estimate, tolerance)
+  compare(Pass::Gradient, &op.backward(input, upstream), &estimate, tolerance)
 }
 
 /// Compares `got` to `want` value by value.
-fn compare(what: &'static str, got: &[f64], want: &[f64], tolerance: Tolerance) -> Result<Agreement, HarnessError> {
+fn compare(what: Pass, got: &[f64], want: &[f64], tolerance: Tolerance) -> Result<Agreement, HarnessError> {
   if got.len() != want.len() {
     return Err(HarnessError::Length {
       what,

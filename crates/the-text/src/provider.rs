@@ -1,7 +1,7 @@
 //! [`Provider`]: what the hosts hand to training, so a run reads text targets without depending on this crate.
 
 use serde_json::Value;
-use the_compute::{Backend, Compute, Settings};
+use the_compute::{Backend, Compute, DeviceSpec, Settings};
 use the_hub::{ModelEntry, Registry};
 use the_store::{BoxError, Cancel, Store};
 use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider};
@@ -59,12 +59,12 @@ impl Provider {
   /// The device targets are computed on: Flex, under the host's runtime settings when it gave them.
   fn compute(&self, store: &Store) -> Result<Compute, TextError> {
     match &self.compute {
-      Some(compute) if compute.identity().backend == Backend::Flex => Ok(compute.clone()),
+      Some(compute) if compute.identity().id.backend == Backend::Flex => Ok(compute.clone()),
       // The runtime accepts a second resolve under the settings it was set up with.
-      Some(compute) => Ok(Compute::resolve(Some("flex"), compute.settings())?),
+      Some(compute) => Ok(Compute::resolve(Some(DeviceSpec::FLEX), compute.settings())?),
       None => Ok(Compute::resolve(
-        Some("flex"),
-        &Settings::in_dir(store.local(the_store::areas::COMPUTE)?),
+        Some(DeviceSpec::FLEX),
+        &Settings::in_dir(store.local(the_store::Area::Compute)?),
       )?),
     }
   }

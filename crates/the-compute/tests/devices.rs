@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-use the_compute::{BUILT, Backend, Compute, ComputeError, DeviceSpec, FloatKind, Precision, Settings, devices};
+use the_compute::{
+  BUILT, Backend, Compute, ComputeError, DeviceId, DeviceIdentity, DeviceSpec, FloatKind, Precision, Settings, devices,
+};
 use the_store::Cancel;
 
 /// One tuning folder for the whole binary: every test resolves under the same settings, as one process must.
@@ -23,7 +25,7 @@ fn settings() -> Settings {
 
 #[test]
 fn device_names_parse() {
-  let named = |backend, index| DeviceSpec::Named { backend, index };
+  let named = |backend, index| DeviceSpec::Named(DeviceId::new(backend, index));
 
   assert_eq!("auto".parse::<DeviceSpec>().expect("auto"), DeviceSpec::Auto);
   assert_eq!("flex".parse::<DeviceSpec>().expect("flex"), named(Backend::Flex, 0));
@@ -50,7 +52,7 @@ fn device_names_parse() {
 
 #[test]
 fn a_bad_name_lists_every_choice() {
-  for text in ["gpu", "cuda:", "cuda:x", "cuda:-1", "metal:1:2", "", "Metal"] {
+  for text in ["gpu", "cuda:", "cuda:x", "cuda:-1", "metal:1:2", "", "Metal", "auto:0"] {
     let Err(ComputeError::Spec(message)) = text.parse::<DeviceSpec>() else {
       panic!("`{text}` must not parse");
     };
@@ -64,6 +66,40 @@ fn a_bad_name_lists_every_choice() {
   }
 }
 
+/// A device identity as a run's first event and every state card write it: the golden the serde form must match.
+const IDENTITY_JSON: &str = concat!(
+  r#"{"id":"metal:0","backend":"metal","index":0,"name":"Apple M5","memory_bytes":null,"unified_memory":true,"#,
+  r#""driver":"msl","floats":["f64","f32","f16","bf16"],"#,
+  r#""fingerprint":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}"#
+);
+
+#[test]
+fn the_serialised_names_and_identity_are_unchanged() {
+  assert_eq!(
+    serde_json::to_string(&Backend::ALL).expect("backends"),
+    r#"["flex","metal","cuda","rocm","vulkan"]"#
+  );
+  assert_eq!(
+    serde_json::to_string(&Precision::ALL).expect("precisions"),
+    r#"["f32","f16","bf16"]"#
+  );
+  assert_eq!(
+    serde_json::to_string(&FloatKind::ALL).expect("floats"),
+    r#"["f64","f32","f16","bf16"]"#
+  );
+
+  let identity: DeviceIdentity = serde_json::from_str(IDENTITY_JSON).expect("the golden reads");
+
+  assert_eq!(serde_json::to_string(&identity).expect("an identity"), IDENTITY_JSON);
+  assert_eq!(identity.id, DeviceId::new(Backend::Metal, 0));
+
+  let disagrees = IDENTITY_JSON.replace(r#""index":0"#, r#""index":1"#);
+  assert!(
+    serde_json::from_str::<DeviceIdentity>(&disagrees).is_err(),
+    "an id and fields that disagree are refused"
+  );
+}
+
 #[test]
 fn flex_is_always_built_and_auto_tries_it_last() {
   assert_eq!(BUILT.last(), Some(&Backend::Flex));
@@ -73,16 +109,16 @@ fn flex_is_always_built_and_auto_tries_it_last() {
 
 #[test]
 fn auto_picks_a_backend_that_is_compiled_in() {
-  let compute = Compute::resolve(Some("auto"), &settings()).expect("auto finds a device");
+  let compute = Compute::resolve(Some(DeviceSpec::Auto), &settings()).expect("auto finds a device");
   let identity = compute.identity();
 
   assert!(
-    BUILT.contains(&identity.backend),
+    BUILT.contains(&identity.id.backend),
     "{} is not compiled in",
-    identity.backend
+    identity.id.backend
   );
-  assert_eq!(identity.index, 0);
-  assert_eq!(identity.id, format!("{}:0", identity.backend));
+  assert_eq!(identity.id.index, 0);
+  assert_eq!(identity.id.to_string(), format!("{}:0", identity.id.backend));
 }
 
 #[test]
@@ -91,7 +127,7 @@ fn a_missing_backend_says_how_to_build_it() {
     let feature = backend
       .feature()
       .expect("only Flex has no feature, and it is always built");
-    let error = Compute::resolve(Some(backend.name()), &settings()).expect_err("not compiled in");
+    let error = Compute::resolve(Some(DeviceId::new(backend, 0).into()), &settings()).expect_err("not compiled in");
 
     assert!(
       matches!(error, ComputeError::NotCompiled { backend: b, feature: f } if b == backend && f == feature),
@@ -119,8 +155,8 @@ fn an_argument_outranks_the_variable() {
     let from_variable = Compute::resolve(None, &settings()).expect_err("`THE_DEVICE=flex:1` names no device");
     assert!(matches!(from_variable, ComputeError::NoDevice(_)), "{from_variable:?}");
 
-    let from_argument = Compute::resolve(Some("flex"), &settings()).expect("the argument wins");
-    assert_eq!(from_argument.identity().id, "flex:0");
+    let from_argument = Compute::resolve(Some(DeviceSpec::FLEX), &settings()).expect("the argument wins");
+    assert_eq!(from_argument.identity().id.to_string(), "flex:0");
 
     return;
   }
@@ -141,21 +177,21 @@ fn an_argument_outranks_the_variable() {
 
 #[test]
 fn flex_resolves_and_says_what_it_is() {
-  let compute = Compute::resolve(Some("flex"), &settings()).expect("flex is always there");
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &settings()).expect("flex is always there");
   let identity = compute.identity();
 
-  assert_eq!(identity.backend, Backend::Flex);
-  assert_eq!(identity.id, "flex:0");
+  assert_eq!(identity.id, DeviceId::new(Backend::Flex, 0));
+  assert_eq!(identity.id.to_string(), "flex:0");
   assert!(identity.floats.contains(&FloatKind::F32), "{:?}", identity.floats);
-  assert_eq!(identity.fingerprint.len(), 64);
-  assert!(identity.fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()));
+  assert_eq!(identity.fingerprint.to_string().len(), 64);
   assert!(compute.training().is_autodiff());
   assert!(!compute.device().is_autodiff());
 }
 
 #[test]
 fn flex_has_one_device() {
-  let error = Compute::resolve(Some("flex:1"), &settings()).expect_err("there is no second Flex device");
+  let error = Compute::resolve(Some(DeviceId::new(Backend::Flex, 1).into()), &settings())
+    .expect_err("there is no second Flex device");
 
   assert!(matches!(error, ComputeError::NoDevice(_)), "{error:?}");
 }
@@ -164,16 +200,19 @@ fn flex_has_one_device() {
 fn every_listed_device_names_a_built_backend() {
   let listed = devices(&settings());
 
-  assert!(listed.iter().any(|identity| identity.id == "flex:0"), "{listed:?}");
   assert!(
-    listed.iter().all(|identity| BUILT.contains(&identity.backend)),
+    listed.iter().any(|identity| identity.id.to_string() == "flex:0"),
+    "{listed:?}"
+  );
+  assert!(
+    listed.iter().all(|identity| BUILT.contains(&identity.id.backend)),
     "{listed:?}"
   );
 }
 
 #[test]
 fn only_f32_is_planned() {
-  let compute = Compute::resolve(Some("flex"), &settings()).expect("flex");
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &settings()).expect("flex");
   let plan = compute.plan(Precision::F32).expect("f32 is enabled");
 
   assert_eq!(plan.compute, FloatKind::F32);
@@ -196,7 +235,7 @@ fn only_f32_is_planned() {
 
 #[test]
 fn the_tuning_digest_of_a_flex_build_is_that_of_no_files() {
-  let compute = Compute::resolve(Some("flex"), &settings()).expect("flex");
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &settings()).expect("flex");
 
   let first = compute.tuning_digest(&Cancel::new()).expect("a digest");
   let second = compute.tuning_digest(&Cancel::new()).expect("a digest");

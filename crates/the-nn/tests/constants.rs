@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use burn::module::{Module, ModuleVisitor, Param};
 use burn::tensor::{Bool, DType, Device, FloatDType, Int, Tensor, TensorData};
 use the_compute::ops::sum_all;
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_nn::config::{EncoderConfig, HeadConfig, StackConfig};
 use the_nn::dropout::{DropCx, Group, HostMasks, MaskSource, Mode, host_mask, upload_keys};
 use the_nn::encoder::{Constants, Encoder, MAX_HELD};
@@ -54,13 +54,11 @@ fn compute() -> &'static Compute {
 
   &COMPUTE
     .get_or_init(|| {
-      let named = the_store::env_var("THE_DEVICE").and_then(|value| value.into_string().ok());
+      let named = the_store::env_var("THE_DEVICE").map_or(DeviceSpec::FLEX, |_| {
+        DeviceSpec::from_env().expect("`THE_DEVICE` names a device")
+      });
       let tuning = tempfile::tempdir().expect("a temporary folder");
-      let compute = Compute::resolve(
-        Some(named.as_deref().unwrap_or("flex")),
-        &Settings::in_dir(tuning.path()),
-      )
-      .expect("the device resolves");
+      let compute = Compute::resolve(Some(named), &Settings::in_dir(tuning.path())).expect("the device resolves");
 
       (tuning, compute)
     })

@@ -30,9 +30,9 @@ pub(super) struct CardData {
 /// One entry of `GET /api/models/<repo>/tree/<commit>`.
 #[derive(Deserialize)]
 pub(super) struct TreeEntry {
-  /// `file`, `directory` or `unknown`.
+  /// A file, a directory, or anything else.
   #[serde(rename = "type")]
-  pub kind: String,
+  pub kind: EntryKind,
   /// The path from the repository's root.
   pub path: String,
   /// The size in bytes.
@@ -41,6 +41,19 @@ pub(super) struct TreeEntry {
   /// The large-file record, present for a file the Hub keeps outside git.
   #[serde(default)]
   pub lfs: Option<Lfs>,
+}
+
+/// What a tree entry is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum EntryKind {
+  /// A file.
+  File,
+  /// A directory.
+  Directory,
+  /// Anything else the Hub names, now or later.
+  #[serde(other)]
+  Other,
 }
 
 /// The large-file record of a tree entry.

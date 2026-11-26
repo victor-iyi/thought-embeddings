@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 use burn::tensor::{Bool, DType, Device, Int, Tensor, TensorData};
 use the_compute::counter::draw;
-use the_compute::{Compute, Settings};
+use the_compute::{Compute, DeviceSpec, Settings};
 use the_kernels::oracle::{Counter, attention, conv1d, fit_zscore, gelu, linear, rotary};
 use the_nn::batch::{FitOp, FitScale, FitTables, Tile};
 use the_nn::config::{EncoderConfig, HeadConfig, StackConfig};
@@ -153,7 +153,7 @@ pub fn compute() -> &'static Compute {
   &COMPUTE
     .get_or_init(|| {
       let tuning = tempfile::tempdir().expect("a temporary folder");
-      let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path())).expect("Flex resolves");
+      let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path())).expect("Flex resolves");
 
       (tuning, compute)
     })

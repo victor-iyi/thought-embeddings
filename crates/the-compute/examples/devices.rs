@@ -1,9 +1,9 @@
 //! Lists the devices this build can use and which one `auto` picks.
 //!
-//! The tuning folder is a temporary one here; a real host passes `Store::local("compute")`. Run it with a GPU
+//! The tuning folder is a temporary one here; a real host passes `Store::local(Area::Compute)`. Run it with a GPU
 //! backend compiled in to see that backend listed: `cargo run -p the-compute --features metal --example devices`.
 
-use the_compute::{BUILT, Compute, Precision, Settings, devices};
+use the_compute::{BUILT, Compute, DeviceSpec, Precision, Settings, devices};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let tuning = tempfile::tempdir()?;
@@ -13,12 +13,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   println!("backends compiled in: {}", built.join(", "));
 
   for identity in devices(&settings) {
-    let floats: Vec<String> = identity
-      .floats
-      .iter()
-      .map(|kind| format!("{kind:?}").to_lowercase())
-      .collect();
-    let fingerprint = identity.fingerprint.get(..16).unwrap_or(&identity.fingerprint);
+    let floats: Vec<String> = identity.floats.iter().map(ToString::to_string).collect();
+    let fingerprint = identity.fingerprint.to_string();
+    let fingerprint = fingerprint.get(..16).unwrap_or(&fingerprint);
 
     println!(
       "  {:<9} {:<24} unified memory: {:<5} floats: {:<20} fingerprint {fingerprint}",
@@ -29,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
   }
 
-  let compute = Compute::resolve(Some("auto"), &settings)?;
+  let compute = Compute::resolve(Some(DeviceSpec::Auto), &settings)?;
   println!("auto picks: {}", compute.identity().id);
 
   for precision in Precision::ALL {

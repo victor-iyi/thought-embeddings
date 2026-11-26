@@ -16,7 +16,9 @@ use std::path::Path;
 use burn::module::Module;
 use burn::nn::{EmbeddingConfig, Initializer, LayerNormConfig, LinearConfig};
 use burn::tensor::{Bool, Device, Int, Tensor};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use the_store::Closed;
 
 use crate::TextError;
 use layers::{Embeddings, Layer};
@@ -39,7 +41,10 @@ pub enum Positions {
 ///
 /// Each is a mistake a port of this encoder could plausibly make; the parity gate and the CI test build the module
 /// once with each and require the reference to be missed by far more than the tolerance.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+///
+/// Its name (`tanh_gelu`, ...) is the one a parity record gives the control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
 pub enum Defect {
   /// The encoder as the reference defines it.
   #[default]
@@ -57,16 +62,36 @@ pub enum Defect {
 impl Defect {
   /// The four defects, in the order the controls run.
   pub const CONTROLS: [Self; 4] = [Self::TanhGelu, Self::SwappedEpsilon, Self::InvertedMask, Self::NoMask];
+}
 
-  /// The name a report gives the control.
+/// The models of the BERT family, by the `model_type` their `config.json` names.
+///
+/// # Examples
+///
+/// ```
+/// use the_text::ModelType;
+///
+/// assert_eq!(ModelType::NAMES, ["bert", "roberta", "xlm-roberta"]);
+/// assert_eq!(ModelType::from_name("gpt2"), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "kebab-case")]
+pub enum ModelType {
+  /// BERT: absolute positions.
+  Bert,
+  /// `RoBERTa`: positions after the pad id.
+  Roberta,
+  /// `XLM-R`: positions after the pad id.
+  XlmRoberta,
+}
+
+impl ModelType {
+  /// How this model numbers positions, given its pad id.
   #[must_use]
-  pub const fn name(self) -> &'static str {
+  pub const fn positions(self, pad: i64) -> Positions {
     match self {
-      Self::None => "none",
-      Self::TanhGelu => "tanh_gelu",
-      Self::SwappedEpsilon => "swapped_epsilon",
-      Self::InvertedMask => "inverted_mask",
-      Self::NoMask => "no_mask",
+      Self::Bert => Positions::Absolute,
+      Self::Roberta | Self::XlmRoberta => Positions::PaddingOffset { pad },
     }
   }
 }
@@ -75,7 +100,7 @@ impl Defect {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BertFamilyConfig {
   /// `bert`, `roberta` or `xlm-roberta`.
-  pub model_type: String,
+  pub model_type: ModelType,
   /// The number of token ids.
   pub vocab_size: usize,
   /// The width of every hidden state.
@@ -161,12 +186,10 @@ impl BertFamilyConfig {
       .filter(|&eps| eps > 0.0)
       .ok_or_else(|| refuse("`layer_norm_eps` is missing".to_owned()))?;
 
-    let model_type = text("model_type")?.to_owned();
-    let positions = match model_type.as_str() {
-      "bert" => Positions::Absolute,
-      "roberta" | "xlm-roberta" => Positions::PaddingOffset { pad: pad_token_id },
-      other => return Err(refuse(format!("model_type {other:?} is not of the BERT family"))),
-    };
+    let named = text("model_type")?;
+    let model_type =
+      ModelType::from_name(named).ok_or_else(|| refuse(format!("model_type {named:?} is not of the BERT family")))?;
+    let positions = model_type.positions(pad_token_id);
 
     let config = Self {
       model_type,

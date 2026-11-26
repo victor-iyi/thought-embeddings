@@ -21,7 +21,7 @@ use crate::init::param_id;
 ///
 /// use burn::module::{Module, ModuleVisitor, Param};
 /// use burn::tensor::Tensor;
-/// use the_compute::{Compute, Settings};
+/// use the_compute::{Compute, DeviceSpec, Settings};
 /// use the_nn::config::{EncoderConfig, HeadConfig, ModelConfig, StackConfig, WindowedConfig};
 /// use the_nn::harmonics::MontageBasis;
 /// use the_nn::model::Model;
@@ -61,7 +61,7 @@ use crate::init::param_id;
 /// #
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let tuning = tempfile::tempdir()?;
-/// let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+/// let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
 /// let names: Vec<String> = (0..6).map(|channel| format!("E{channel}")).collect();
 /// let xyz: Vec<[f64; 3]> = (0..6_u32)
 ///   .map(|channel| {

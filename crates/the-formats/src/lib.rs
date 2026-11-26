@@ -30,8 +30,6 @@
 //! # }
 //! ```
 
-use the_store::CrateStatus;
-
 pub mod bpk;
 pub mod digest;
 pub mod error;
@@ -43,13 +41,5 @@ pub mod torch;
 
 pub use error::FormatsError;
 pub use inspect::{Contents, Entry, FormatKind, TensorInfo, inspect, inspect_bytes};
-pub use tensor::{Dtype, TensorView};
+pub use tensor::{Dtype, ElemType, TensorView};
 pub(crate) use tensor::{element_count, validate_all};
-
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-formats",
-  phase: 3,
-  built: false,
-  summary: "Weight containers without a tensor library: safetensors, PyTorch state dicts, ONNX, burnpack headers, digests",
-};

@@ -9,8 +9,10 @@ use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use the_store::Closed;
+
 use crate::onnx::GraphInfo;
-use crate::{FormatsError, bpk, onnx, safetensors, torch};
+use crate::{ElemType, FormatsError, bpk, onnx, safetensors, torch};
 
 /// The largest ONNX file read: a protobuf message cannot pass 2 GiB.
 pub const MAX_ONNX_BYTES: u64 = 2 << 30;
@@ -18,30 +20,19 @@ pub const MAX_ONNX_BYTES: u64 = 2 << 30;
 /// The longest `version`, `byteorder` or similar entry of an archive whose text is read.
 const SMALL_ENTRY_BYTES: u64 = 64;
 
-/// The four containers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The four containers, by their lowercase names: `bpk`, `safetensors`, `pytorch`, `onnx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum FormatKind {
   /// Burn's native burnpack (`.bpk`).
   Bpk,
   /// safetensors.
   Safetensors,
   /// A `PyTorch` zip archive (`.pt`, `.pth`, `.bin`).
+  #[closed(rename = "pytorch")]
   Torch,
   /// ONNX.
   Onnx,
-}
-
-impl FormatKind {
-  /// The container's lowercase name.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Bpk => "bpk",
-      Self::Safetensors => "safetensors",
-      Self::Torch => "pytorch",
-      Self::Onnx => "onnx",
-    }
-  }
 }
 
 /// One tensor a file describes.
@@ -49,9 +40,9 @@ impl FormatKind {
 pub struct TensorInfo {
   /// Its path.
   pub name: String,
-  /// Its element type in lowercase (`f32`, `bf16`, `bool`); a type with no [`Dtype`](crate::Dtype) keeps the
-  /// container's own name, lowercased (`f8_e4m3`, `u32`).
-  pub dtype: String,
+  /// Its element type: a [`Dtype`](crate::Dtype), or the container's own name for a type with none, lowercased
+  /// (`f8_e4m3`, `u32`).
+  pub dtype: ElemType,
   /// Its dimensions, outermost first.
   pub shape: Vec<u64>,
   /// Where its bytes start, from the start of the file.

@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use super::{Format, Naming};
+
 /// The errors of the `weights` module.
 #[derive(Debug, thiserror::Error)]
 pub enum WeightsError {
@@ -9,7 +11,7 @@ pub enum WeightsError {
   #[error("{format}: {reason}")]
   Unsupported {
     /// The container.
-    format: &'static str,
+    format: Format,
     /// What it cannot do, in words.
     reason: &'static str,
   },
@@ -18,11 +20,11 @@ pub enum WeightsError {
   #[error("a {format} file holds {holds} names, not {asked} names")]
   Naming {
     /// The container.
-    format: &'static str,
+    format: Format,
     /// The naming it holds.
-    holds: &'static str,
+    holds: Naming,
     /// The naming asked for.
-    asked: &'static str,
+    asked: Naming,
   },
 
   /// A tensor of an element type no weight file of this workspace holds.
@@ -47,7 +49,7 @@ pub enum WeightsError {
   #[error("{format}: {reason}")]
   Store {
     /// The container.
-    format: &'static str,
+    format: Format,
     /// What the store said.
     reason: String,
   },

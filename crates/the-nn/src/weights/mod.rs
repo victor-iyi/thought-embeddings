@@ -30,7 +30,7 @@ use burn::store::{BurnToPyTorchAdapter, ModuleSnapshot};
 use serde::{Deserialize, Serialize};
 use the_compute::Compute;
 use the_formats::{TensorView, safetensors, torch};
-use the_store::{FileEntry, FileWriter, Key, write_file};
+use the_store::{Closed, FileEntry, FileWriter, Key, write_file};
 
 use crate::error::NnError;
 
@@ -45,8 +45,8 @@ pub use sidecar::{EXPORT_SCHEMA, Export, sidecar_name};
 pub use staged::save_staged;
 pub use state::{LoadedState, load_state};
 
-/// A weight container.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A weight container; its name is the one the export card writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
   /// Burn's native burnpack: tensors with their parameter ids.
@@ -60,20 +60,6 @@ pub enum Format {
 }
 
 impl Format {
-  /// Every container, in declaration order.
-  pub const ALL: [Self; 4] = [Self::Bpk, Self::Safetensors, Self::Torch, Self::Onnx];
-
-  /// The container's lowercase name, as the export card writes it.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Bpk => "bpk",
-      Self::Safetensors => "safetensors",
-      Self::Torch => "torch",
-      Self::Onnx => "onnx",
-    }
-  }
-
   /// The file extension, without the dot.
   #[must_use]
   pub const fn extension(self) -> &'static str {
@@ -101,8 +87,8 @@ impl Format {
   }
 }
 
-/// Which names a file's tensors carry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Which names a file's tensors carry; [`ALL`](Self::ALL) lists Burn's first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Naming {
   /// Burn's paths and layouts: linear weights `[in, out]`, norms `gamma`/`beta`, enum variants in the path.
@@ -110,26 +96,6 @@ pub enum Naming {
   Burn,
   /// `PyTorch`'s: linear weights `[out, in]`, norms `weight`/`bias`, no enum variants.
   Torch,
-}
-
-impl Naming {
-  /// Every naming, Burn's first.
-  pub const ALL: [Self; 2] = [Self::Burn, Self::Torch];
-
-  /// The naming's lowercase name.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Burn => "burn",
-      Self::Torch => "torch",
-    }
-  }
-
-  /// The naming a [`name`](Self::name) names; `None` for any other text.
-  #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|naming| naming.name() == name)
-  }
 }
 
 /// How [`save`] writes a file.
@@ -390,9 +356,9 @@ fn check_save(state: Option<&TrainState<'_>>, format: Format, options: &SaveOpti
 
       return Err(
         WeightsError::Naming {
-          format: format.name(),
-          holds: holds.name(),
-          asked: options.naming.name(),
+          format,
+          holds,
+          asked: options.naming,
         }
         .into(),
       );
@@ -403,21 +369,21 @@ fn check_save(state: Option<&TrainState<'_>>, format: Format, options: &SaveOpti
   match (state.is_some(), options.state, format) {
     (true, true, Format::Torch) => Err(
       WeightsError::Unsupported {
-        format: format.name(),
+        format,
         reason: "a state dict never holds an optimiser state; save safetensors or .bpk with the state",
       }
       .into(),
     ),
     (true, false, _) => Err(
       WeightsError::Unsupported {
-        format: format.name(),
+        format,
         reason: "a train state was given but the options do not ask for one",
       }
       .into(),
     ),
     (false, true, _) => Err(
       WeightsError::Unsupported {
-        format: format.name(),
+        format,
         reason: "the options ask for the optimiser state but no train state was given",
       }
       .into(),
@@ -430,7 +396,7 @@ fn check_save(state: Option<&TrainState<'_>>, format: Format, options: &SaveOpti
 fn unreachable_onnx<T>() -> Result<T, NnError> {
   Err(
     WeightsError::Unsupported {
-      format: Format::Onnx.name(),
+      format: Format::Onnx,
       reason: "the encoder's graph is written by `onnx::export`, and a graph is never read back as a module",
     }
     .into(),
