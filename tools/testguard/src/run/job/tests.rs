@@ -66,3 +66,21 @@ fn the_kill_limit_is_three_times_the_budget_and_never_under_two_minutes() {
   assert_eq!(kill_limit(100), Duration::from_secs(300));
   assert_eq!(kill_limit(u64::MAX), Duration::from_secs(u64::MAX));
 }
+
+#[test]
+fn the_toolchain_library_folder_goes_ahead_of_the_search_path_already_set() {
+  let current = std::env::join_paths(["/a", "/b"]).ok();
+  let path = dylib_path(Path::new("/sysroot/lib"), current.as_deref());
+  let folders: Vec<PathBuf> = path.iter().flat_map(std::env::split_paths).collect();
+
+  assert_eq!(folders, ["/sysroot/lib", "/a", "/b"].map(PathBuf::from));
+  assert_eq!(
+    dylib_path(Path::new("/sysroot/lib"), None),
+    Some(OsString::from("/sysroot/lib"))
+  );
+}
+
+#[test]
+fn the_toolchain_names_its_library_folder() {
+  assert!(target_libdir().is_some_and(Path::is_dir));
+}

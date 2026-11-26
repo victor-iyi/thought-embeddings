@@ -38,11 +38,57 @@ pub struct Discovery {
   pub programs: Vec<PathBuf>,
 }
 
+/// What a cargo message is about, as its `reason` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Reason {
+  /// An artifact was built: the one reason that names executables.
+  CompilerArtifact,
+  /// Any other message (diagnostics, build scripts, the end of the build).
+  #[serde(other)]
+  Other,
+}
+
+/// The kind of a cargo target, as a message's `target.kind` lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CargoKind {
+  /// A library, in cargo's default form.
+  Lib,
+  /// A Rust library.
+  Rlib,
+  /// A procedural macro.
+  ProcMacro,
+  /// A C dynamic library.
+  Cdylib,
+  /// A Rust dynamic library.
+  Dylib,
+  /// A binary.
+  Bin,
+  /// A benchmark.
+  Bench,
+  /// An example.
+  Example,
+  /// Any other kind (an integration test, a build script, a static library).
+  #[serde(other)]
+  Other,
+}
+
+impl CargoKind {
+  /// Whether a target of this kind is a library, whose tests are filed under `lib`.
+  const fn is_library(self) -> bool {
+    matches!(
+      self,
+      Self::Lib | Self::Rlib | Self::ProcMacro | Self::Cdylib | Self::Dylib
+    )
+  }
+}
+
 /// A cargo message line, with only the fields this reads.
 #[derive(Deserialize)]
 pub(crate) struct Message {
   /// What the message is about; test executables come in `compiler-artifact` messages.
-  pub(crate) reason: String,
+  pub(crate) reason: Reason,
   /// The package, in cargo's id format.
   #[serde(default)]
   pub(crate) package_id: String,
@@ -63,7 +109,7 @@ pub(crate) struct Target {
   /// The target's name.
   pub(crate) name: String,
   /// Its kinds (`lib`, `bin`, `test`, `bench`, `example`, ...).
-  pub(crate) kind: Vec<String>,
+  pub(crate) kind: Vec<CargoKind>,
 }
 
 /// The `profile` of a cargo message.
@@ -133,7 +179,7 @@ pub fn parse_programs(stdout: &str) -> Vec<PathBuf> {
     .lines()
     .filter_map(|line| serde_json::from_str::<Message>(line).ok())
     .filter(|message| {
-      message.reason == "compiler-artifact" && !message.profile.as_ref().is_some_and(|profile| profile.test)
+      message.reason == Reason::CompilerArtifact && !message.profile.as_ref().is_some_and(|profile| profile.test)
     })
     .filter_map(|message| message.executable)
     .map(PathBuf::from)
@@ -155,7 +201,7 @@ pub fn parse_artifacts(stdout: &str) -> Vec<TestBinary> {
     .lines()
     .filter_map(|line| serde_json::from_str::<Message>(line).ok())
   {
-    if message.reason != "compiler-artifact" || !message.profile.is_some_and(|profile| profile.test) {
+    if message.reason != Reason::CompilerArtifact || !message.profile.is_some_and(|profile| profile.test) {
       continue;
     }
 
@@ -209,14 +255,14 @@ pub(crate) fn package_name(id: &str) -> String {
 /// The target part of a budget key: `lib` for a library, `bin/<name>` for a binary, `bench/<name>` for a benchmark, the
 /// name otherwise.
 fn target_name(target: &Target) -> String {
-  let has = |kind: &str| target.kind.iter().any(|candidate| candidate == kind);
+  let has = |kind: CargoKind| target.kind.contains(&kind);
 
-  if has("bin") {
+  if has(CargoKind::Bin) {
     format!("bin/{}", target.name)
-  } else if has("bench") {
+  } else if has(CargoKind::Bench) {
     // A benchmark may share its name with an integration test.
     format!("bench/{}", target.name)
-  } else if has("lib") || has("rlib") || has("proc-macro") || has("cdylib") || has("dylib") {
+  } else if target.kind.iter().any(|kind| kind.is_library()) {
     "lib".to_owned()
   } else {
     target.name.clone()

@@ -1,9 +1,11 @@
 //! Running one test binary or example under a measuring child, with a kill timeout and bounded output.
 
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,6 +20,42 @@ const OUTPUT_TAIL_BYTES: usize = 1 << 20;
 
 /// The least a binary may run before it is killed, however small its time budget.
 const MIN_KILL_SECS: u64 = 120;
+
+/// The variable the dynamic loader searches for libraries, the one cargo sets when it runs a test.
+const DYLIB_PATH_VAR: &str = if cfg!(target_os = "macos") {
+  "DYLD_FALLBACK_LIBRARY_PATH"
+} else {
+  "LD_LIBRARY_PATH"
+};
+
+/// The toolchain's library folder (`rustc --print target-libdir`), read once; `None` when rustc cannot say.
+fn target_libdir() -> Option<&'static Path> {
+  static LIBDIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+  LIBDIR
+    .get_or_init(|| {
+      let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+      let output = Command::new(rustc).args(["--print", "target-libdir"]).output().ok()?;
+
+      if !output.status.success() {
+        return None;
+      }
+
+      let text = String::from_utf8(output.stdout).ok()?;
+
+      Some(PathBuf::from(text.trim()))
+    })
+    .as_deref()
+}
+
+/// The loader's search path with `libdir` ahead of what `current` already holds.
+fn dylib_path(libdir: &Path, current: Option<&OsStr>) -> Option<OsString> {
+  let mut folders = vec![libdir.to_path_buf()];
+
+  folders.extend(current.into_iter().flat_map(std::env::split_paths));
+
+  std::env::join_paths(folders).ok()
+}
 
 /// What running one binary gave back.
 #[derive(Debug)]
@@ -192,6 +230,14 @@ pub(crate) fn execute(guard: &Path, launch: &Launch<'_>, limit: Duration) -> Job
     .current_dir(launch.directory)
     .env("CARGO_MANIFEST_DIR", launch.manifest_dir)
     .env("CARGO_PKG_NAME", launch.package);
+
+  // A proc-macro crate's test binary links the standard library dynamically, so it finds it only where cargo would
+  // point the loader: the toolchain's library folder.
+  if let Some(libdir) = target_libdir()
+    && let Some(path) = dylib_path(libdir, std::env::var_os(DYLIB_PATH_VAR).as_deref())
+  {
+    command.env(DYLIB_PATH_VAR, path);
+  }
 
   if launch.threads > 0 {
     command.env("RAYON_NUM_THREADS", launch.threads.to_string());

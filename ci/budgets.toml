@@ -391,6 +391,10 @@ wall_secs = 60
 rss_mib = 5
 wall_secs = 10
 
+[binary."the-macros:lib"]
+rss_mib = 5
+wall_secs = 10
+
 [binary."the-nn:constants"]
 rss_mib = 23
 wall_secs = 10
@@ -502,6 +506,10 @@ wall_secs = 10
 [binary."the-store:claims"]
 rss_mib = 8
 wall_secs = 36
+
+[binary."the-store:closed"]
+rss_mib = 5
+wall_secs = 10
 
 [binary."the-store:environment"]
 rss_mib = 5
@@ -777,10 +785,6 @@ wall_secs = 300
 
 [binary."the:docs_citations"]
 rss_mib = 6
-wall_secs = 10
-
-[binary."the:docs_crates"]
-rss_mib = 5
 wall_secs = 10
 
 [binary."the:lib"]
@@ -1291,6 +1295,10 @@ wall_secs = 10
 rss_mib = 5
 wall_secs = 10
 
+[macos.binary."the-macros:lib"]
+rss_mib = 5
+wall_secs = 10
+
 [macos.binary."the-nn:constants"]
 rss_mib = 23
 wall_secs = 10
@@ -1418,6 +1426,10 @@ wall_secs = 10
 [macos.binary."the-store:claims"]
 rss_mib = 8
 wall_secs = 45
+
+[macos.binary."the-store:closed"]
+rss_mib = 5
+wall_secs = 10
 
 [macos.binary."the-store:environment"]
 rss_mib = 5
@@ -1741,10 +1753,6 @@ wall_secs = 17
 
 [macos.binary."the:docs_citations"]
 rss_mib = 6
-wall_secs = 10
-
-[macos.binary."the:docs_crates"]
-rss_mib = 11
 wall_secs = 10
 
 [macos.binary."the:example/demo_workspace"]

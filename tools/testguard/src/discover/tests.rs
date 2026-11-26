@@ -129,3 +129,34 @@ fn programs_are_the_executables_that_are_not_test_harnesses() {
     [PathBuf::from("/t/examples/ex"), PathBuf::from("/t/p")]
   );
 }
+
+#[test]
+fn every_kind_and_reason_cargo_writes_reads_and_one_it_may_add_reads_as_other() {
+  let kinds: Vec<CargoKind> = serde_json::from_str(
+    r#"["lib","rlib","proc-macro","cdylib","dylib","bin","bench","example","test","custom-build","staticlib","new"]"#,
+  )
+  .unwrap_or_default();
+
+  assert_eq!(
+    kinds,
+    [
+      CargoKind::Lib,
+      CargoKind::Rlib,
+      CargoKind::ProcMacro,
+      CargoKind::Cdylib,
+      CargoKind::Dylib,
+      CargoKind::Bin,
+      CargoKind::Bench,
+      CargoKind::Example,
+      CargoKind::Other,
+      CargoKind::Other,
+      CargoKind::Other,
+      CargoKind::Other,
+    ]
+  );
+
+  let reasons: Vec<Reason> =
+    serde_json::from_str(r#"["compiler-artifact","compiler-message","build-finished"]"#).unwrap_or_default();
+
+  assert_eq!(reasons, [Reason::CompilerArtifact, Reason::Other, Reason::Other]);
+}

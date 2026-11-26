@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use crate::discover::{cargo, manifest_dir, messages, package_name};
+use crate::discover::{CargoKind, Reason, cargo, manifest_dir, messages, package_name};
 use crate::error::{GuardError, spawn_of};
 
 /// Cargo flags that choose targets, and so mean nothing to the example build; each takes no value.
@@ -139,13 +139,13 @@ pub fn build_examples(cargo_arguments: &[String]) -> Result<Vec<ExampleBinary>, 
 #[must_use]
 pub fn parse_examples(stdout: &str) -> Vec<ExampleBinary> {
   let mut found: Vec<ExampleBinary> = messages(stdout)
-    .filter(|message| message.reason == "compiler-artifact")
+    .filter(|message| message.reason == Reason::CompilerArtifact)
     .filter_map(|message| {
       let target = message.target?;
       let executable = message.executable?;
 
       // A library-type example has no executable and a test-profile one is a harness, not the program.
-      if !target.kind.iter().any(|kind| kind == "example") || message.profile.is_some_and(|profile| profile.test) {
+      if !target.kind.contains(&CargoKind::Example) || message.profile.is_some_and(|profile| profile.test) {
         return None;
       }
 
