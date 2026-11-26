@@ -2,21 +2,21 @@
 
 use std::process::ExitCode;
 
-use clap::builder::PossibleValuesParser;
 use color_eyre::eyre::{Result, eyre};
 use serde::Serialize;
 use the::runs::list::{RunSummary, State};
 use the::store::{Key, Store};
 
-use super::{plan_key, state_name};
+use super::plan_key;
+use crate::closed::closed;
 use crate::output::{clip, emit};
 
 /// `the runs ls [--state S] [--experiment E] [--plan PLAN] [--scratch]`.
 #[derive(Debug, clap::Args)]
 pub struct LsArgs {
   /// Only runs in this state (pending, running, paused, stopped, finished, failed, stale, ...).
-  #[arg(long, value_parser = PossibleValuesParser::new(State::ALL.map(State::name)))]
-  state: Option<String>,
+  #[arg(long, value_parser = closed::<State>())]
+  state: Option<State>,
   /// Only runs of this experiment.
   #[arg(long)]
   experiment: Option<String>,
@@ -50,7 +50,7 @@ pub fn ls(store: &Store, args: &LsArgs, json: bool) -> Result<ExitCode> {
   };
 
   runs.retain(|run| {
-    args.state.as_ref().is_none_or(|state| state_name(run.state) == *state)
+    args.state.is_none_or(|state| run.state == state)
       && args
         .experiment
         .as_ref()
@@ -90,7 +90,7 @@ fn table(runs: &[RunSummary]) {
 
     anstream::println!(
       "{:<9} {attempt:>7} {done:>13}  {:<16}  {:<8}  {}",
-      clip(&state_name(run.state), 9),
+      clip(run.state.name(), 9),
       run.id,
       if run.scratch { "scratch" } else { "" },
       run.name
@@ -171,7 +171,7 @@ pub fn show(store: &Store, args: &ShowArgs, json: bool) -> Result<ExitCode> {
   anstream::println!("{} ({})", summary.name, summary.key);
   anstream::println!(
     "state {}, attempt {}, {} {}(s) done, on {} ({})",
-    state_name(summary.state),
+    summary.state,
     summary.attempt,
     summary.done,
     summary.unit,

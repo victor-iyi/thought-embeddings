@@ -46,7 +46,7 @@ pub(super) struct Agreement {
 /// Whether the weights must be the same bit for bit: Flex runs both on one set of kernels in one order. A device that
 /// reorders sums gives the same run only to rounding, which the weights digest cannot tell from a different run.
 fn exact(rig: &Rig) -> bool {
-  rig.compute.identity().backend == Backend::Flex
+  rig.compute.identity().id.backend == Backend::Flex
 }
 
 /// Trains one epoch with the hand-written loop and one run of the rig's recipe through the stack, both at the first

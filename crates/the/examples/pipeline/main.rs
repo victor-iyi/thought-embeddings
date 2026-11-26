@@ -196,7 +196,7 @@ fn read(store: &Store) -> Result<(), Box<dyn Error>> {
 
     let said = format!(
       "{} -> {:.16}...: subjects {:?}, verified: {} ({}), capabilities {}",
-      dataset_pin(DATASET),
+      dataset_pin(&const { the::ir::DatasetId::from_static(DATASET) }),
       key.to_hex(),
       index.subjects,
       index.verified,

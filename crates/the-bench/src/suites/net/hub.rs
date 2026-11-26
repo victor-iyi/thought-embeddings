@@ -45,7 +45,7 @@ fn model(index: usize) -> (ModelEntry, Vec<(String, Vec<u8>)>) {
     .map(|(path, bytes)| SourceFile {
       path: path.clone(),
       bytes: bytes.len() as u64,
-      sha256: sha256(bytes),
+      sha256: sha256(bytes).parse().ok(),
     })
     .collect();
 
@@ -139,7 +139,7 @@ fn pin_shards(suite: &mut Suite) -> Result<(), BenchError> {
       .map(|(path, bytes)| SourceFile {
         path: path.clone(),
         bytes: bytes.len() as u64,
-        sha256: String::new(),
+        sha256: None,
       })
       .collect();
 

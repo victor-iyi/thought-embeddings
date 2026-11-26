@@ -291,10 +291,10 @@ mod tests {
     RecordingMeta {
       ir_version: IR_VERSION,
       id: RecordingId {
-        dataset: "demo".to_owned(),
-        subject: subject.to_owned(),
+        dataset: the::ir::DatasetId::from_static("demo"),
+        subject: the::ir::SubjectId::new(subject),
         session: None,
-        task: "read".to_owned(),
+        task: the::ir::TaskId::new("read"),
         run: None,
         aggregate: false,
       },

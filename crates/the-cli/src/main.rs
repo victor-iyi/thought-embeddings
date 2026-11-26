@@ -10,7 +10,7 @@
 //! - [`ingest`](mod@ingest): `the ingest probe|fetch|build|status|verify`, the dataset engine.
 //! - [`obtain`](mod@obtain): `the obtain`, datasets fetched and built and models fetched, in one call.
 //! - [`store`](mod@store): `the store status|ls|verify|pin|unpin|pins|gc|push`, the content-addressed store.
-//! - [`bench`](mod@bench): `the bench`, the benchmark suites and where every crate stands.
+//! - [`bench`](mod@bench): `the bench`, the benchmark suites.
 //! - [`verdict`](mod@verdict): `the verdict score|floors`, embeddings scored with their basis and floors.
 //! - [`train`](mod@train): `the train plan|run|matrix|worker|resume`, plans and training runs of the catalogue.
 //! - [`runs`](mod@runs): `the runs ls|show|events|diff|summary|verify|pause|resume|stop|seal|export|pin|unpin|rm|
@@ -65,6 +65,7 @@
 //! ```
 
 mod bench;
+mod closed;
 mod dash;
 mod datasets;
 mod devices;
@@ -86,12 +87,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::PoisonError;
 
-use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand};
 use color_eyre::eyre::{Result, ensure};
-use the::CrateStatus;
 use the::store::Cancel;
 use the::telemetry::{self, Verbosity};
 
+use crate::closed::closed;
 use crate::host::{
   INTERRUPTED, NOT_BUILT, REMOTE_ENV, ReleaseTelemetry, TELEMETRY, close, exit_after_close, install_error_report,
   install_interrupt, open_local_store, open_store,
@@ -143,8 +144,8 @@ struct Cli {
   quiet: bool,
 
   /// Colour the output.
-  #[arg(long, global = true, value_enum, default_value_t = ColorArg::Auto, value_name = "WHEN")]
-  color: ColorArg,
+  #[arg(long, global = true, value_parser = closed::<telemetry::Color>(), default_value_t, value_name = "WHEN")]
+  color: telemetry::Color,
 
   /// Append log events as JSON lines to this file: debug and above from the workspace (trace with -vv), or `THE_LOG`.
   #[arg(long, global = true, value_name = "PATH")]
@@ -160,34 +161,12 @@ struct Cli {
   command: Command,
 }
 
-/// When to colour output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum ColorArg {
-  /// When the stream is a terminal and `NO_COLOR` is unset.
-  Auto,
-  /// Always.
-  Always,
-  /// Never.
-  Never,
-}
-
-impl From<ColorArg> for telemetry::Color {
-  fn from(color: ColorArg) -> Self {
-    match color {
-      ColorArg::Auto => Self::Auto,
-      ColorArg::Always => Self::Always,
-      ColorArg::Never => Self::Never,
-    }
-  }
-}
-
-impl From<ColorArg> for anstream::ColorChoice {
-  fn from(color: ColorArg) -> Self {
-    match color {
-      ColorArg::Auto => Self::Auto,
-      ColorArg::Always => Self::Always,
-      ColorArg::Never => Self::Never,
-    }
+/// The colour choice of the output streams that `--color` names.
+const fn color_choice(color: telemetry::Color) -> anstream::ColorChoice {
+  match color {
+    telemetry::Color::Auto => anstream::ColorChoice::Auto,
+    telemetry::Color::Always => anstream::ColorChoice::Always,
+    telemetry::Color::Never => anstream::ColorChoice::Never,
   }
 }
 
@@ -246,20 +225,13 @@ enum Command {
   Decode,
   /// Saliency, attention and latency read-outs for one reading (phase 7).
   Lens,
-  /// Show where every crate stands, then run the benchmark suites (time, throughput, heap, compared with the last run).
+  /// Run the benchmark suites (time, throughput, heap, compared with the last run).
   Bench(bench::Args),
 }
 
-/// Says on stderr which phase and crate bring `the <command>`, and returns [`NOT_BUILT`].
-///
-/// `status` is the status of the crate that will hold the command.
-fn not_built(status: &CrateStatus, command: &str) -> ExitCode {
-  anstream::eprintln!(
-    "`the {command}` is not built yet: it arrives in phase {} with {} ({}).",
-    status.phase,
-    status.name,
-    status.summary
-  );
+/// Says on stderr that `the <command>` is not built yet and which crate will hold it, and returns [`NOT_BUILT`].
+fn not_built(command: &str, holder: &str) -> ExitCode {
+  anstream::eprintln!("`the {command}` is not built yet: {holder} will hold it.");
 
   ExitCode::from(NOT_BUILT)
 }
@@ -297,9 +269,9 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
     Command::Weights(args) => weights::run(cli, args, cancel)?,
     Command::Dash(args) => dash::run(cli, args, cancel)?,
     Command::Verdict { action } => verdict::run(|| open_local_store(cli), action, cli.json, cancel)?,
-    Command::Transfer => not_built(&the::train::STATUS, "transfer"),
-    Command::Decode => not_built(&the::telepath::STATUS, "decode"),
-    Command::Lens => not_built(&the::lens::STATUS, "lens"),
+    Command::Transfer => not_built("transfer", "the-train"),
+    Command::Decode => not_built("decode", "the-telepath"),
+    Command::Lens => not_built("lens", "the-lens"),
     Command::Bench(args) => {
       // Reports are saved in the local store alone: a benchmark never reads or writes the remote tier.
       bench::run(open_local_store(cli)?, args, cli.json, cancel)?;
@@ -355,12 +327,12 @@ fn main() -> Result<ExitCode> {
     .or_else(|| the::store::env_var(REMOTE_ENV).map(PathBuf::from));
 
   install_error_report(cli.color)?;
-  anstream::ColorChoice::from(cli.color).write_global();
+  color_choice(cli.color).write_global();
 
   // Held to the end of `main` (or a second interrupt): dropping it flushes the JSON log and closes the Chrome trace.
   let guard = telemetry::init(telemetry::Options {
     verbosity: Verbosity::from_flags(cli.quiet, cli.verbose),
-    color: cli.color.into(),
+    color: cli.color,
     json_log: cli.log_json.clone(),
     chrome: cli.trace_chrome.clone(),
     ..telemetry::Options::default()

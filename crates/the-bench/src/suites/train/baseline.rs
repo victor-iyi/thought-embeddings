@@ -61,7 +61,7 @@ pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), B
 
     run.settle()?;
 
-    if rig.compute.identity().backend != Backend::Flex {
+    if rig.compute.identity().id.backend != Backend::Flex {
       shared
         .notes
         .push("step: step/flex ran on another backend than Flex".to_owned());

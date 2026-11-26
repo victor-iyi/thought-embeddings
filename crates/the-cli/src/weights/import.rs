@@ -7,47 +7,36 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::ValueEnum;
-use clap::builder::PossibleValuesParser;
 use color_eyre::eyre::{Result, WrapErr as _, bail, ensure};
 use serde::Serialize;
+use the::compute::DeviceSpec;
 use the::compute::burn::module::Module as _;
-use the::formats::FormatKind;
 use the::hub::source::ModelSpec;
-use the::nn::config::ModelConfig;
-use the::nn::weights::{self, Format, LoadOptions, LoadReport, SaveOptions};
+use the::nn::config::ModelKind;
+use the::nn::weights::{self, Format, LoadOptions, LoadReport, Naming, SaveOptions};
 use the::store::{Cancel, Key};
 use the::train::Recipe;
 use the::train::contrastive::model_for;
 
-use super::NamingArg;
 use super::check::{self, Checked, Fold};
 use crate::Cli;
-use crate::embed::RoleArg;
+use crate::closed::{closed, one_of};
 use crate::host::open_local_store;
 use crate::output::emit;
 use crate::train::compute;
-
-/// Where a checkpoint comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Origin {
-  /// A `PyTorch` state dict.
-  Torch,
-  /// A safetensors file, with Burn's names or `PyTorch`'s.
-  Safetensors,
-}
+use the::train::EmbedRole;
 
 /// `the weights import FILE --from torch|safetensors --model KIND --recipe FILE --dataset ID ...`.
 #[derive(Debug, clap::Args)]
 pub struct ImportArgs {
   /// The checkpoint.
   file: PathBuf,
-  /// Where it comes from.
-  #[arg(long = "from", value_enum)]
-  source: Origin,
+  /// Where it comes from: a `PyTorch` state dict, or a safetensors file with Burn's names or `PyTorch`'s.
+  #[arg(long = "from", value_parser = one_of(&[Format::Torch, Format::Safetensors]))]
+  source: Format,
   /// The kind of model it is loaded into: the recipe's `model.kind`.
-  #[arg(long, value_parser = PossibleValuesParser::new(ModelConfig::KINDS))]
-  model: String,
+  #[arg(long, value_parser = closed::<ModelKind>())]
+  model: ModelKind,
   /// The recipe that sizes the model.
   #[arg(long, value_name = "FILE")]
   recipe: PathBuf,
@@ -55,8 +44,8 @@ pub struct ImportArgs {
   #[arg(long)]
   dataset: String,
   /// The names the file's tensors carry [default: what the file says, else `PyTorch`'s for a `torch` file].
-  #[arg(long, value_enum)]
-  naming: Option<NamingArg>,
+  #[arg(long, value_parser = closed::<Naming>())]
+  naming: Option<Naming>,
   /// Allow tensors the file lacks (they keep their initial values).
   #[arg(long)]
   partial: bool,
@@ -65,7 +54,7 @@ pub struct ImportArgs {
   out: Option<PathBuf>,
   /// The device that builds the model [default: flex].
   #[arg(long)]
-  device: Option<String>,
+  device: Option<DeviceSpec>,
   /// Compare the imported model's embeddings with a reference `.npz` (one `the embed` wrote), unit by unit: the
   /// dataset's units are embedded with the model and each is compared with the file's. Exits 1 when a value is off
   /// by more than 1e-4.
@@ -82,8 +71,8 @@ pub struct ImportArgs {
   #[arg(long, default_value_t = 0, requires = "check")]
   seed: u64,
   /// With `--check`: which readings of the fold are compared.
-  #[arg(long, value_enum, default_value_t = RoleArg::All, requires = "check")]
-  role: RoleArg,
+  #[arg(long, value_parser = closed::<EmbedRole>(), default_value_t = EmbedRole::All, requires = "check")]
+  role: EmbedRole,
 }
 
 /// What `import --json` prints.
@@ -130,13 +119,13 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
   check_container(args)?;
 
   let store = open_local_store(cli)?;
-  let compute = compute(&store, Some(args.device.as_deref().unwrap_or("flex")))?;
+  let compute = compute(&store, Some(args.device.unwrap_or(DeviceSpec::FLEX)))?;
 
   let text_dim = text_dim(recipe.text.model())?;
   let model = model_for(&store, &recipe, &args.dataset, text_dim, 0, &compute, cancel)?.model;
 
   let options = LoadOptions {
-    naming: args.naming.map(Into::into),
+    naming: args.naming,
     partial: args.partial,
     ..LoadOptions::default()
   };
@@ -157,7 +146,7 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
         held_out,
         protocol: args.protocol.as_deref(),
         seed: args.seed,
-        roles: &args.role.roles(),
+        roles: args.role.roles(),
       };
 
       // Embedded as a run's held-out rows are, by a copy that records no graph: the model as built records one on the
@@ -213,10 +202,7 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
 fn printed(args: &ImportArgs, report: &LoadReport, digest: Key, check: Option<Checked>) -> Printed {
   Printed {
     file: args.file.clone(),
-    from: match args.source {
-      Origin::Torch => "torch",
-      Origin::Safetensors => "safetensors",
-    },
+    from: args.source.name(),
     applied: report.applied.len(),
     missing: report.missing.clone(),
     unused: report.unused.clone(),
@@ -236,15 +222,11 @@ fn check_container(args: &ImportArgs) -> Result<()> {
     .wrap_err_with(|| format!("cannot read {}", args.file.display()))?
     .format;
 
-  let expected = match args.source {
-    Origin::Torch => FormatKind::Torch,
-    Origin::Safetensors => FormatKind::Safetensors,
-  };
-
   ensure!(
-    kind == expected,
-    "{} is {kind:?}, not the {expected:?} file `--from` names",
-    args.file.display()
+    Format::of(kind) == args.source,
+    "{} is {kind:?}, not the {:?} file `--from` names",
+    args.file.display(),
+    args.source
   );
 
   Ok(())

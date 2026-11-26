@@ -223,7 +223,7 @@ fn every_part_the_host_lists_carries_the_capabilities_it_needs_under_the_name_th
     for part in slot["parts"].as_array().ok_or("a slot's parts")? {
       let info = the::train::parts::PARTS
         .iter()
-        .find(|info| info.slot == slot["slot"] && info.kind == part["name"])
+        .find(|info| slot["slot"] == info.slot.name() && info.kind == part["name"])
         .ok_or("every listed part is a library part")?;
 
       assert_eq!(part["needs"], serde_json::json!(info.requires), "{part}");

@@ -11,7 +11,7 @@ use color_eyre::eyre::{Result, WrapErr as _};
 use the::store::{Cancel, DirTier, Publisher, Store};
 use the::telemetry;
 
-use crate::{Cli, ColorArg};
+use crate::Cli;
 
 /// The exit status of a run stopped by Ctrl-C (SIGINT) or SIGTERM, as shells report a SIGINT death (128 + 2).
 pub(super) const INTERRUPTED: u8 = 130;
@@ -135,8 +135,8 @@ pub(super) fn install_interrupt(cancel: &Cancel) -> Result<()> {
 /// # Errors
 ///
 /// An error if a report hook is already installed in this process.
-pub(super) fn install_error_report(color: ColorArg) -> Result<()> {
-  let colored = telemetry::Color::from(color).resolve(std::io::stderr().is_terminal());
+pub(super) fn install_error_report(color: telemetry::Color) -> Result<()> {
+  let colored = color.resolve(std::io::stderr().is_terminal());
 
   HookBuilder::default()
     .theme(if colored { Theme::dark() } else { Theme::new() })

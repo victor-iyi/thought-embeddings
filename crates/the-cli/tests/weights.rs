@@ -12,7 +12,7 @@ use std::path::Path;
 
 use common::{TestResult, demo, json_in, refused_in, run_in, text, the, trained};
 use serde_json::Value;
-use the::compute::{Compute, Settings};
+use the::compute::{Compute, DeviceSpec, Settings};
 use the::store::{Cancel, Store};
 use the::view::Role;
 
@@ -566,7 +566,7 @@ fn embed_writes_the_rows_the_library_stores_in_the_columns_verdict_reads() -> Te
   let key = run.parse()?;
   let finished = the::train::find_finished(&store, &key)?.ok_or("the run is finished")?;
   let tuning = tempfile::tempdir()?;
-  let compute = Compute::resolve(Some("flex"), &Settings::in_dir(tuning.path()))?;
+  let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
   let stored = the::train::embed(&store, &finished, &[Role::Test], &compute, &Cancel::default())?;
 
   assert_eq!(stored.units.len(), rows);

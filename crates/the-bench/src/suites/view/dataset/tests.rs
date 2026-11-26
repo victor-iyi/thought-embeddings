@@ -107,7 +107,10 @@ fn a_fresh_view_finds_the_dataset_but_none_of_the_views_made_before() -> TestRes
   assert_eq!(again.key(), first.key());
 
   assert!(
-    readers.store().pinned(&dataset_pin(DATASET))?.is_some(),
+    readers
+      .store()
+      .pinned(&dataset_pin(&const { the::ir::DatasetId::from_static(DATASET) }))?
+      .is_some(),
     "the dataset is still pinned"
   );
 

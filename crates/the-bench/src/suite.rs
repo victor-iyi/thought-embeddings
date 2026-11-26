@@ -182,7 +182,7 @@ impl Suite {
   /// workspace.
   pub(crate) fn tuning(&self) -> Result<PathBuf, BenchError> {
     match &self.store {
-      Some(store) => Ok(store.local(the::store::areas::COMPUTE)?),
+      Some(store) => Ok(store.local(the::store::Area::Compute)?),
       None => self.scratch.tuning(),
     }
   }

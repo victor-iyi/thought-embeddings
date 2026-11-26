@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use color_eyre::eyre::Result;
 use serde::Serialize;
-use the::compute::{BUILT, DeviceIdentity, Settings};
+use the::compute::{BUILT, DeviceId, DeviceIdentity, DeviceSpec, Settings};
 use the::store::Cancel;
 use the::train::{PlanOptions, WarmReport};
 
@@ -48,7 +48,7 @@ enum Action {
     dataset: String,
     /// The device, as `the devices ls` names it [default: `THE_DEVICE`, else the first that answers].
     #[arg(long)]
-    device: Option<String>,
+    device: Option<DeviceSpec>,
   },
 }
 
@@ -64,8 +64,8 @@ struct Listing {
 /// What `warm --json` prints: one report per distinct recipe.
 #[derive(Debug, Serialize)]
 struct Warmed {
-  /// The device that was warmed.
-  device: String,
+  /// The device that was warmed, as `metal:0`.
+  device: DeviceId,
   /// Each report, in plan order.
   runs: Vec<WarmReport>,
 }
@@ -82,7 +82,7 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
       experiment,
       dataset,
       device,
-    } => warm(cli, experiment, dataset, device.as_deref(), cancel),
+    } => warm(cli, experiment, dataset, *device, cancel),
   }
 }
 
@@ -93,7 +93,7 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
 /// The store holding the tuning folder cannot be opened, or the output cannot be written.
 fn ls(cli: &Cli) -> Result<ExitCode> {
   let store = open_local_store(cli)?;
-  let settings = Settings::in_dir(store.local(the::store::areas::COMPUTE)?);
+  let settings = Settings::in_dir(store.local(the::store::Area::Compute)?);
 
   let listing = Listing {
     built: BUILT.iter().map(|backend| backend.name()).collect(),
@@ -141,7 +141,7 @@ fn ls(cli: &Cli) -> Result<ExitCode> {
 /// # Errors
 ///
 /// The errors of planning, of opening the device and the registry, and of a pass.
-fn warm(cli: &Cli, experiment: &str, dataset: &str, device: Option<&str>, cancel: &Cancel) -> Result<ExitCode> {
+fn warm(cli: &Cli, experiment: &str, dataset: &str, device: Option<DeviceSpec>, cancel: &Cancel) -> Result<ExitCode> {
   let store = crate::train::store(cli)?;
   let plan = make(&store, experiment, dataset, &PlanOptions::default(), cancel)?;
 
@@ -164,7 +164,7 @@ fn warm(cli: &Cli, experiment: &str, dataset: &str, device: Option<&str>, cancel
   }
 
   let warmed = Warmed {
-    device: compute.identity().id.clone(),
+    device: compute.identity().id,
     runs,
   };
 

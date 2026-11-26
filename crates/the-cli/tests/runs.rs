@@ -89,7 +89,7 @@ fn ls_lists_every_run_with_its_attempt_and_filters_by_state_and_scratch() -> Tes
 
   let finished_row = table
     .lines()
-    .find(|line| line.contains(&the::runs::pins::id(&finished)))
+    .find(|line| line.contains(&the::runs::pins::id(&finished).to_string()))
     .ok_or("the finished run's row")?;
   assert!(
     finished_row.starts_with("finished") && finished_row.contains(" - "),
@@ -301,7 +301,7 @@ fn a_summary_names_after_its_table_every_cell_it_could_not_score_with_the_reason
 fn show_events_verify_diff_and_export_read_a_finished_run() -> TestResult {
   let dir = tempfile::tempdir()?;
   let [finished, stopped, _] = three_runs(dir.path())?;
-  let id = the::runs::pins::id(&finished);
+  let id = the::runs::pins::id(&finished).to_string();
 
   let shown = json(dir.path(), &["runs", "show", &id])?;
   assert_eq!(shown["summary"]["key"], finished.to_hex());

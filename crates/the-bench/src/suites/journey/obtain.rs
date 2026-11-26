@@ -229,7 +229,7 @@ fn the_hub_model(index: usize) -> (the::hub::ModelEntry, Vec<(String, Vec<u8>)>)
     .map(|(path, bytes)| the::hub::source::SourceFile {
       path: path.clone(),
       bytes: bytes.len() as u64,
-      sha256: the::ingest::testing::sha256(bytes),
+      sha256: the::ingest::testing::sha256(bytes).parse().ok(),
     })
     .collect();
 

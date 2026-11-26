@@ -4,17 +4,16 @@
 //! before. `the_bench` holds the engine, the suites and the page that says how to read a table. This command is a
 //! thin layer over it:
 //!
-//! - It runs the suites of [`the_bench::suites::ALL`] one after another, in the store the command line names. Each
+//! - It runs the suites of [`the_bench::suites::built`] one after another, in the store the command line names. Each
 //!   report is saved there, linked to the one before it, and pinned as `bench-latest`.
 //! - `--suite` picks suites, and the words after the options pick benchmarks by name.
 //! - `--quick` runs every benchmark once on tiny inputs and saves nothing. `--no-save` measures and saves nothing.
-//! - Before the tables it prints where every crate stands ([`the::CRATES`]), so that table never waits for a suite.
 //! - A debug build measures a debug build. It says so before it starts, and its reports say `profile: debug`.
 //!
 //! Two kinds of suite are not run from here:
 //!
-//! - The suites of [`the_bench::suites::FIXTURES`] need test writers or test helpers. A plain build of `the` leaves
-//!   that test code out, and these suites with it. Their bench targets run them
+//! - The suites [`the_bench::suites::SuiteName::needs_fixtures`] names need test writers or test helpers. A plain
+//!   build of `the` leaves that test code out, and these suites with it. Their bench targets run them
 //!   (`cargo bench -p the-bench --bench formats`), and so does a binary built with `--features fixtures`.
 //! - The `corpus` suite builds a real dataset in child processes of its own bench target:
 //!   `cargo bench -p the-bench --bench corpus -- --corpus <id>`.
@@ -22,22 +21,18 @@
 //! An interrupt lets the suite that is running finish, and starts no other.
 //!
 //! ```sh
-//! the bench                                   # the crate table, then every suite: measured, saved, compared
+//! the bench                                   # every suite: measured, saved, compared
 //! the bench --suite store blake3 publish      # the store's benchmarks whose name holds "blake3" or "publish"
 //! the bench --quick                           # a smoke run: every benchmark once, nothing saved
 //! the --json bench --suite view --no-save     # one JSON document, nothing saved
 //! ```
 
-use anstyle::{AnsiColor, Style};
 use color_eyre::eyre::Result;
 use serde::Serialize;
 use serde_json::Value;
 use the::store::{Cancel, Store};
-use the_bench::suites::{ALL, FIXTURES};
+use the_bench::suites::SuiteName;
 use the_bench::{Home, Options, Record, Run, SuiteFn};
-
-/// The suite `the bench` never runs: its builds are child processes of its own bench target.
-const CORPUS: &str = "corpus";
 
 /// The options of `the bench`.
 #[derive(Debug, clap::Args)]
@@ -56,27 +51,26 @@ pub struct Args {
   filters: Vec<String>,
 }
 
-/// A suite `the bench` can run, as `--suite` names it.
+/// A suite `the bench` can run, with its function.
 #[derive(Clone, Copy)]
 struct Named {
-  /// The suite's name.
-  name: &'static str,
-  /// The suite itself.
+  /// The suite.
+  name: SuiteName,
+  /// Its function in this build.
   run: SuiteFn,
 }
 
 impl std::fmt::Debug for Named {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.write_str(self.name)
+    f.write_str(self.name.name())
   }
 }
 
-/// The suites `the bench` runs when none is named: every suite of this build but [`CORPUS`], in their own order.
+/// The suites `the bench` runs when none is named: every suite of this build but `corpus`, in their own order.
 fn suites() -> impl Iterator<Item = Named> {
-  ALL
-    .iter()
-    .filter(|(name, _)| *name != CORPUS)
-    .map(|&(name, run)| Named { name, run })
+  the_bench::suites::built()
+    .filter(|&(name, _)| name != SuiteName::Corpus)
+    .map(|(name, run)| Named { name, run })
 }
 
 /// Reads one `--suite` value.
@@ -85,25 +79,23 @@ fn suites() -> impl Iterator<Item = Named> {
 ///
 /// A message for the usage error: where to run a suite this command leaves out, or the names it knows.
 fn suite(name: &str) -> Result<Named, String> {
-  if let Some(named) = suites().find(|named| named.name == name) {
+  if let Some(named) = suites().find(|named| named.name.name() == name) {
     return Ok(named);
   }
 
-  if name == CORPUS {
-    return Err(
+  match SuiteName::from_name(name) {
+    Some(SuiteName::Corpus) => Err(
       "the corpus suite builds a real dataset in child processes of its own bench target: run `cargo bench -p \
        the-bench --bench corpus -- --corpus <id>`"
         .to_owned(),
-    );
+    ),
+    Some(left) if left.needs_fixtures() => Err(left_out(name)),
+    _ => {
+      let known: Vec<&str> = suites().map(|named| named.name.name()).collect();
+
+      Err(format!("no such suite; this build has: {}", known.join(", ")))
+    }
   }
-
-  if FIXTURES.contains(&name) {
-    return Err(left_out(name));
-  }
-
-  let known: Vec<&str> = suites().map(|named| named.name).collect();
-
-  Err(format!("no such suite; this build has: {}", known.join(", ")))
 }
 
 /// Why a build without the-bench's `fixtures` feature refuses the fixture suite `name`, and the two ways to run it.
@@ -126,19 +118,16 @@ fn options(args: &Args, json: bool) -> Options {
   }
 }
 
-/// What `the --json bench` prints: every suite's run, then where every crate stands.
+/// What `the --json bench` prints: every suite's run.
 #[derive(Debug, Serialize)]
 struct Document {
   /// One object per suite that ran, as `the_bench::Run::json` writes it.
   runs: Vec<Value>,
-  /// Where every crate stands, as [`the::CRATES`] says.
-  crates: Vec<the::CrateStatus>,
 }
 
-// The crate table comes first: it costs nothing, and a full run of every suite takes minutes.
-/// Prints the crate table, then runs the suites `args` names in `store` and prints each one's table.
+/// Runs the suites `args` names in `store` and prints each one's table.
 ///
-/// With `json`, one JSON document is printed at the end instead: every run, then the crate table.
+/// With `json`, one JSON document holding every run is printed at the end instead.
 ///
 /// `store` is the local store alone: reports are saved in it and scratch files live under its `tmp/`. Once `cancel`
 /// is set no further suite is started; the tables of the suites that ran are still printed.
@@ -157,25 +146,21 @@ pub fn run(store: Store, args: &Args, json: bool, cancel: &Cancel) -> Result<()>
   let home = Home::in_store(store);
   let options = options(args, json);
 
-  if !json {
-    print_crates();
-    anstream::println!();
-  }
-
   if let Some(note) = debug_note(cfg!(debug_assertions), options.quick) {
     tracing::warn!(target: "the::bench", "{note}");
   }
 
   let runs = measure(&chosen, cancel, |named| {
-    let _span = tracing::info_span!("bench", suite = named.name).entered();
+    let name = named.name.name();
+    let _span = tracing::info_span!("bench", suite = name).entered();
 
     // From here on the suite runs to its end: an interrupt is next looked at before the suite after it.
-    tracing::debug!(suite = named.name, "{STARTED}");
+    tracing::debug!(suite = name, "{STARTED}");
 
-    let run = the_bench::run_in(&home, named.name, named.run, &options)?;
+    let run = the_bench::run_in(&home, name, named.run, &options)?;
 
     if let Record::Saved(saved) = &run.record {
-      tracing::debug!(key = %saved.key, suite = named.name, "bench report saved");
+      tracing::debug!(key = %saved.key, suite = name, "bench report saved");
     }
 
     // A table is printed as soon as its suite ends: a full run of every suite takes minutes.
@@ -193,7 +178,6 @@ pub fn run(store: Store, args: &Args, json: bool, cancel: &Cancel) -> Result<()>
         .iter()
         .map(|run| Ok(serde_json::from_str(&run.json()?)?))
         .collect::<Result<_>>()?,
-      crates: the::CRATES.to_vec(),
     };
 
     crate::output::emit(&document)?;
@@ -236,41 +220,6 @@ fn measure(suites: &[Named], cancel: &Cancel, mut one: impl FnMut(Named) -> Resu
   }
 
   Ok(runs)
-}
-
-/// The style of the crate table's header.
-const HEADER: Style = Style::new().bold().underline();
-
-/// The style of a built crate's status.
-const BUILT: Style = AnsiColor::Green.on_default();
-
-/// The style of a crate not built yet.
-const NOT_BUILT: Style = AnsiColor::Yellow.on_default();
-
-// `anstream` strips the styles when stdout is not a terminal, under NO_COLOR, or with `--color never`.
-/// Prints where every crate stands: its phase, whether it is built, and what it holds.
-fn print_crates() {
-  anstream::println!(
-    "{HEADER}{:<13}  {:>5}  {:<9}  summary{HEADER:#}",
-    "crate",
-    "phase",
-    "status"
-  );
-
-  for status in &the::CRATES {
-    let (style, built) = if status.built {
-      (BUILT, "built")
-    } else {
-      (NOT_BUILT, "not built")
-    };
-
-    anstream::println!(
-      "{:<13}  {:>5}  {style}{built:<9}{style:#}  {}",
-      status.name,
-      status.phase,
-      status.summary
-    );
-  }
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ use the_store::{Cancel, Store};
 ///
 /// ```
 /// let (datasets, models) = the::obtain_plan(&["zuco1", "zuco2", "zuco1"], &[] as &[&str])?;
-/// let ids: Vec<&str> = datasets.iter().map(|plan| plan.adapter.id()).collect();
+/// let ids: Vec<&str> = datasets.iter().map(|plan| plan.adapter.id().as_str()).collect();
 ///
 /// assert_eq!(ids, ["zuco1", "zuco2"]);
 /// assert!(models.is_empty());

@@ -3,10 +3,8 @@
 //! The Rust API of thought-embeddings in one dependency. Every library crate of the workspace is re-exported under a
 //! short module name, so `the::store::Store` is `the_store::Store`.
 //!
-//! This crate adds seven things of its own:
+//! This crate adds six things of its own:
 //!
-//! - [`CRATES`] lists every crate once, with the phase that builds it and whether it is built. The `the` binary and
-//!   the Python package read the list from here, so a new crate is added in one place.
 //! - [`telemetry`] installs the one `tracing` subscriber every host shares.
 //! - [`dotenv`] reads the workspace's `.env`.
 //! - [`open_store`] opens the store the `the` binary would, in one call.
@@ -38,13 +36,10 @@
 //!
 //! # Examples
 //!
-//! Which crates are built, and a store opened through the facade:
+//! A store opened through the facade:
 //!
 //! ```
 //! use the::store::Store;
-//!
-//! let built: Vec<&str> = the::CRATES.iter().filter(|c| c.built).map(|c| c.name).collect();
-//! assert!(built.contains(&"the-store"));
 //!
 //! let dir = tempfile::tempdir()?;
 //! let store = Store::open(dir.path())?;
@@ -66,48 +61,12 @@ use the_train::error::TrainError;
 
 pub use close::{Closed, close};
 pub use obtain::{obtain, obtain_plan};
-pub use the_store::CrateStatus;
 pub use {
   the_adapter as adapter, the_compute as compute, the_dash as dash, the_data as data, the_formats as formats,
   the_hub as hub, the_ingest as ingest, the_io as io, the_ir as ir, the_kernels as kernels, the_lens as lens,
   the_nn as nn, the_runs as runs, the_store as store, the_telepath as telepath, the_text as text, the_train as train,
   the_verdict as verdict, the_view as view,
 };
-
-/// Every library crate in the workspace, in phase order, each listed once.
-///
-/// The `the bench` table and the Python package's `crates()` read this list, so a new crate is added here and nowhere
-/// else.
-///
-/// # Examples
-///
-/// ```
-/// let phases: Vec<u8> = the::CRATES.iter().map(|status| status.phase).collect();
-///
-/// assert!(phases.is_sorted(), "the crate of an earlier phase comes first");
-/// assert_eq!(the::CRATES[0].name, "the-store");
-/// ```
-pub const CRATES: [CrateStatus; 19] = [
-  the_store::STATUS,
-  the_io::STATUS,
-  the_ir::STATUS,
-  the_adapter::STATUS,
-  the_ingest::STATUS,
-  the_data::STATUS,
-  the_view::STATUS,
-  the_verdict::STATUS,
-  the_compute::STATUS,
-  the_kernels::STATUS,
-  the_formats::STATUS,
-  the_hub::STATUS,
-  the_nn::STATUS,
-  the_text::STATUS,
-  the_runs::STATUS,
-  the_train::STATUS,
-  the_dash::STATUS,
-  the_telepath::STATUS,
-  the_lens::STATUS,
-];
 
 /// Why [`open_store`] could not open the workspace's store.
 #[derive(Debug, thiserror::Error)]
@@ -181,17 +140,4 @@ pub fn host_info(version: impl Into<String>, settings: &Settings, cancel: &Cance
     parts: the_train::host::parts_by_slot(),
     numerics: Some(the_compute::NUMERICS_EPOCH.to_owned()),
   })
-}
-
-#[cfg(test)]
-mod tests {
-  use super::CRATES;
-
-  #[test]
-  fn crates_are_listed_once_in_phase_order() {
-    let names: std::collections::HashSet<_> = CRATES.iter().map(|c| c.name).collect();
-
-    assert_eq!(names.len(), CRATES.len());
-    assert!(CRATES.windows(2).all(|pair| pair[0].phase <= pair[1].phase));
-  }
 }

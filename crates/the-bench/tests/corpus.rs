@@ -14,8 +14,8 @@ use std::process::{Command, ExitCode};
 
 use the::adapter::{Adapter, IngestError, Job, Lowering, Source, Unit};
 use the::ir::{
-  Access, DatasetCard, Event, EventKind, Level, Modality, Paradigm, Provenance, RecordingId, RecordingWriter,
-  SignalForm, StreamKind,
+  Access, DatasetCard, DatasetId, Event, EventKind, Level, Modality, Paradigm, Provenance, RecordingId,
+  RecordingWriter, SignalForm, StreamKind,
 };
 use the::store::{FileEntry, Producer, producer};
 use the_bench::{BenchError, Options, Suite, Throughput, Tracking};
@@ -43,13 +43,13 @@ type CheckResult = Result<(), Box<dyn std::error::Error>>;
 struct StandIn;
 
 impl Adapter for StandIn {
-  fn id(&self) -> &'static str {
-    DATASET
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(DATASET) }
   }
 
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: DATASET.to_owned(),
+      id: const { the::ir::DatasetId::from_static(DATASET) },
       name: "Corpus stand-in".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,
@@ -123,10 +123,10 @@ impl Adapter for StandIn {
     let samples: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
 
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: input.unit.subject.clone(),
+      dataset: const { the::ir::DatasetId::from_static(DATASET) },
+      subject: the::ir::SubjectId::new(input.unit.subject.clone()),
       session: None,
-      task: "read".to_owned(),
+      task: the::ir::TaskId::new("read"),
       run: None,
       aggregate: false,
     };

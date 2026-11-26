@@ -117,7 +117,7 @@ pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), B
       Ok(again)
     })?;
 
-    let exact = rig.compute.identity().backend == Backend::Flex;
+    let exact = rig.compute.identity().id.backend == Backend::Flex;
 
     // On Flex a resumed run is the same run, to the bit; elsewhere replay is tolerant and the figure is the report.
     check(

@@ -14,43 +14,18 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::ValueEnum;
 use color_eyre::eyre::{Result, WrapErr as _, ensure, eyre};
 use serde::Serialize;
 use the::store::{Cancel, Key};
-use the::train::Embedded;
+use the::train::{EmbedRole, Embedded};
 use the::verdict::{NpzReadings, NpzWriter};
 use the::view::Role;
 
 use crate::Cli;
+use crate::closed::closed;
 use crate::host::open_store;
 use crate::output::emit;
 use crate::train::compute_beside;
-
-/// Which readings of the run's fold to embed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum RoleArg {
-  /// The readings the model trained on.
-  Train,
-  /// The readings that selected the model.
-  Validation,
-  /// The held-out subject's readings that are scored.
-  Test,
-  /// Every role of the fold.
-  All,
-}
-
-impl RoleArg {
-  /// The roles this choice stands for.
-  pub(crate) fn roles(self) -> Vec<Role> {
-    match self {
-      Self::Train => vec![Role::Train],
-      Self::Validation => vec![Role::Validation],
-      Self::Test => vec![Role::Test],
-      Self::All => Role::ALL.to_vec(),
-    }
-  }
-}
 
 /// `the embed RUN [--role train|validation|test|all] [--device D] [--out FILE.npz]`.
 #[derive(Debug, clap::Args)]
@@ -58,8 +33,8 @@ pub struct Args {
   /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin. It must be finished.
   run: String,
   /// Which readings of the run's fold to embed.
-  #[arg(long, value_enum, default_value_t = RoleArg::All)]
-  role: RoleArg,
+  #[arg(long, value_parser = closed::<EmbedRole>(), default_value_t = EmbedRole::All)]
+  role: EmbedRole,
   /// The device that embeds [default: `THE_DEVICE`, else the first that answers].
   #[arg(long)]
   device: Option<String>,
@@ -102,7 +77,7 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     })
   })?;
 
-  let embedded = the::train::embed_with_readings(&store, &run, &args.role.roles(), &compute, cancel)?;
+  let embedded = the::train::embed_with_readings(&store, &run, args.role.roles(), &compute, cancel)?;
 
   if let Some(out) = &args.out {
     write(out, &embedded)?;

@@ -6,35 +6,18 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::ValueEnum;
 use color_eyre::eyre::Result;
 use serde::Serialize;
+use the::compute::DeviceSpec;
 use the::store::{Cancel, Key, Store};
 use the::text::Texts;
 use the::verdict::artifacts::text::TextLevel;
 use the::view::View;
 
 use super::{outcome, registry};
+use crate::closed::closed;
 use crate::output::emit;
 use crate::train::compute;
-
-/// Which text of each unit is embedded.
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum LevelArg {
-  /// The sentence a reader read.
-  Sentence,
-  /// A trial's class label.
-  Label,
-}
-
-impl From<LevelArg> for TextLevel {
-  fn from(level: LevelArg) -> Self {
-    match level {
-      LevelArg::Sentence => Self::Sentence,
-      LevelArg::Label => Self::Label,
-    }
-  }
-}
 
 /// `the models parity NAME --reference FILE.npz`.
 #[derive(Debug, clap::Args)]
@@ -55,9 +38,9 @@ pub struct TargetsArgs {
   /// The model that embeds the texts, by its name in the registry.
   #[arg(long)]
   model: String,
-  /// Which text of each unit is embedded.
-  #[arg(long, value_enum, default_value_t = LevelArg::Sentence)]
-  level: LevelArg,
+  /// Which text of each unit is embedded: the sentence a reader read, or a trial's class label.
+  #[arg(long, value_parser = closed::<TextLevel>(), default_value_t = TextLevel::Sentence)]
+  level: TextLevel,
   /// Narrow the view to these tasks [default: all of them]; the targets cover every text of the dataset either way.
   #[arg(long, value_delimiter = ',', value_name = "A,B")]
   tasks: Option<Vec<String>>,
@@ -72,9 +55,9 @@ pub struct PiecesArgs {
   /// The model whose tokeniser counts the pieces, by its name in the registry.
   #[arg(long)]
   tokenizer: String,
-  /// Which text of each unit is counted.
-  #[arg(long, value_enum, default_value_t = LevelArg::Sentence)]
-  level: LevelArg,
+  /// Which text of each unit is counted: the sentence a reader read, or a trial's class label.
+  #[arg(long, value_parser = closed::<TextLevel>(), default_value_t = TextLevel::Sentence)]
+  level: TextLevel,
 }
 
 /// What `parity --json` prints.
@@ -101,7 +84,7 @@ struct Parity {
 pub fn parity(store: &Store, args: &ParityArgs, json: bool, cancel: &Cancel) -> Result<ExitCode> {
   let registry = registry()?;
   let entry = registry.get(&args.name)?;
-  let compute = compute(store, Some("flex"))?;
+  let compute = compute(store, Some(DeviceSpec::FLEX))?;
 
   let stored = the::text::parity(store, entry, &args.reference, &compute, cancel)?;
 
@@ -161,12 +144,12 @@ struct Targets {
 /// files are not in the store and the targets are not either (the message is the fetch command).
 pub fn targets(store: &Store, args: &TargetsArgs, json: bool, cancel: &Cancel) -> Result<ExitCode> {
   let view = open_view(store, &args.dataset, args.tasks.as_deref())?;
-  let level = TextLevel::from(args.level);
+  let level = args.level;
   let texts = Texts::of_view(&view, level);
 
   let registry = registry()?;
   let entry = registry.get(&args.model)?;
-  let compute = compute(store, Some("flex"))?;
+  let compute = compute(store, Some(DeviceSpec::FLEX))?;
 
   let stored = the::text::targets(store, entry, &texts, level, &compute, cancel)?;
 
@@ -216,7 +199,7 @@ struct Pieces {
 /// store (the message is the fetch command).
 pub fn pieces(store: &Store, args: &PiecesArgs, json: bool, cancel: &Cancel) -> Result<ExitCode> {
   let view = open_view(store, &args.dataset, None)?;
-  let level = TextLevel::from(args.level);
+  let level = args.level;
   let texts = Texts::of_view(&view, level);
 
   let registry = registry()?;
@@ -258,25 +241,4 @@ fn open_view(store: &Store, dataset: &str, tasks: Option<&[String]>) -> Result<V
     Some(tasks) => view.tasks(&tasks.iter().map(String::as_str).collect::<Vec<_>>())?,
     None => view,
   })
-}
-
-#[cfg(test)]
-mod tests {
-  use clap::ValueEnum as _;
-  use the::text::{TEXT_LEVELS, level_name};
-  use the::verdict::artifacts::text::TextLevel;
-
-  use super::LevelArg;
-
-  #[test]
-  fn every_text_level_the_library_lists_is_one_the_flag_takes_by_its_name() {
-    assert_eq!(LevelArg::value_variants().len(), TEXT_LEVELS.len());
-
-    for level in TEXT_LEVELS {
-      assert_eq!(
-        LevelArg::from_str(level_name(level), false).map(TextLevel::from),
-        Ok(level)
-      );
-    }
-  }
 }

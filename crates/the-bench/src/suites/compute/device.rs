@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use the::compute::{Backend, Compute, DeviceIdentity, Settings, measure};
+use the::compute::{Backend, Compute, DeviceIdentity, DeviceSpec, Settings, measure};
 
 use crate::error::BenchError;
 use crate::machine::Accelerator;
@@ -52,10 +52,10 @@ fn on(quick: bool, tuning: impl FnOnce() -> Result<PathBuf, BenchError>) -> Resu
   static FULL: OnceLock<Resolved> = OnceLock::new();
 
   let settings = settings(tuning)?;
-  let resolve = |spec: Option<&str>| Compute::resolve(spec, settings).map_err(|error| error.to_string());
+  let resolve = |spec: Option<DeviceSpec>| Compute::resolve(spec, settings).map_err(|error| error.to_string());
 
   let resolved = if quick {
-    QUICK.get_or_init(|| resolve(Some("flex")))
+    QUICK.get_or_init(|| resolve(Some(DeviceSpec::FLEX)))
   } else {
     FULL.get_or_init(|| resolve(None))
   };
@@ -103,8 +103,8 @@ pub(crate) fn for_tests() -> Result<&'static Compute, BenchError> {
 
 /// The accelerator a report names for a run on `identity`: `None` for the CPU backend.
 pub(crate) fn accelerator(identity: &DeviceIdentity) -> Option<Accelerator> {
-  (identity.backend != Backend::Flex).then(|| Accelerator {
-    backend: identity.backend.name().to_owned(),
+  (identity.id.backend != Backend::Flex).then(|| Accelerator {
+    backend: identity.id.backend.name().to_owned(),
     name: identity.name.clone(),
     memory_bytes: identity.memory_bytes.unwrap_or(0),
     driver: identity.driver.clone(),

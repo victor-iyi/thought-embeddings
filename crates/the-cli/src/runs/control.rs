@@ -8,7 +8,6 @@ use color_eyre::eyre::Result;
 use the::runs::control::Request;
 use the::store::Store;
 
-use super::state_name;
 use crate::output::emit;
 
 /// `the runs pause|resume|stop|seal RUN [--wait SECS]`.
@@ -41,7 +40,7 @@ pub fn send(store: &Store, args: &Args, request: Request, json: bool) -> Result<
     anstream::println!(
       "{request:?} of run {}: answered, the run is {}",
       the::runs::pins::id(&key),
-      state_name(answered.state)
+      answered.state
     );
   }
 

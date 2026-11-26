@@ -38,7 +38,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use color_eyre::eyre::{Report, Result, ensure};
-use the::compute::{Compute, Settings};
+use the::compute::{Compute, DeviceSpec, Settings};
 use the::hub::Registry;
 use the::store::{Cancel, Store};
 use the::text::Provider;
@@ -128,7 +128,7 @@ pub(crate) fn store(cli: &Cli) -> Result<Store> {
 ///
 /// The runtime's error when the settings cannot be installed.
 fn settings(store: &Store) -> Result<Settings> {
-  let settings = Settings::in_dir(store.local(the::store::areas::COMPUTE)?);
+  let settings = Settings::in_dir(store.local(the::store::Area::Compute)?);
   the::compute::init(&settings)?;
 
   Ok(settings)
@@ -140,7 +140,7 @@ fn settings(store: &Store) -> Result<Settings> {
 /// # Errors
 ///
 /// The runtime's error when the settings cannot be installed, and the device's when it cannot be opened.
-pub(crate) fn compute(store: &Store, requested: Option<&str>) -> Result<Compute> {
+pub(crate) fn compute(store: &Store, requested: Option<DeviceSpec>) -> Result<Compute> {
   Ok(Compute::resolve(requested, &settings(store)?)?)
 }
 
@@ -156,6 +156,16 @@ pub(crate) fn compute_beside<T>(
   requested: Option<&str>,
   reads: impl FnOnce() -> Result<T>,
 ) -> Result<(Compute, T)> {
+  // A name that does not parse is the device's error, so the reads' error still wins over it.
+  let requested = match requested.map(str::parse::<the::compute::DeviceSpec>).transpose() {
+    Ok(requested) => requested,
+    Err(error) => {
+      reads()?;
+
+      return Err(error.into());
+    }
+  };
+
   the::train::host::resolve_beside(requested, &settings(store)?, reads)
 }
 

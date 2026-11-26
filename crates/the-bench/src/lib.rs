@@ -33,9 +33,9 @@
 //! `the bench --suite store blake3`, `the bench --quick`, `the --json bench --no-save`. It is a full run unless
 //! `--quick` is given. Two things differ from the bench targets:
 //!
-//! - The suites of [`suites::FIXTURES`] need test writers or test helpers. They sit behind this crate's `fixtures`
-//!   feature, which is on by default and which the binary leaves off, so a plain build of `the` holds no test code.
-//!   `cargo run -p the-cli --features fixtures -- bench` has them.
+//! - The suites that [`suites::SuiteName::needs_fixtures`] names need test writers or test helpers. They sit behind
+//!   this crate's `fixtures` feature, which is on by default and which the binary leaves off, so a plain build of `the`
+//!   holds no test code. `cargo run -p the-cli --features fixtures -- bench` has them.
 //! - `corpus` runs its builds in children of its own bench target, so only `cargo bench` runs it.
 //!
 //! # What is measured
@@ -166,8 +166,8 @@
 //! # Ok::<(), BenchError>(())
 //! ```
 //!
-//! Name a benchmark `area/thing/variant`. To add a suite, write its function in [`suites`], list it in
-//! [`suites::ALL`], and give it a bench target of one line:
+//! Name a benchmark `area/thing/variant`. To add a suite, write its function in [`suites`], give it a variant of
+//! [`suites::SuiteName`] and an arm of [`suites::SuiteName::run`], and give it a bench target of one line:
 //!
 //! ```
 //! # use the_bench::{BenchError, Suite};

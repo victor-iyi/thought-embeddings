@@ -117,15 +117,13 @@ fn a_quick_run_names_no_accelerator_and_a_gpu_the_suite_ran_on_names_the_machine
   assert_eq!(device::accelerator(device::for_tests()?.identity()), None);
 
   let metal = the::compute::DeviceIdentity {
-    id: "metal:0".to_owned(),
-    backend: the::compute::Backend::Metal,
-    index: 0,
+    id: the::compute::DeviceId::new(the::compute::Backend::Metal, 0),
     name: "Apple M5".to_owned(),
     memory_bytes: Some(24 << 30),
     unified_memory: true,
     driver: Some("msl".to_owned()),
     floats: Vec::new(),
-    fingerprint: String::new(),
+    fingerprint: the::store::Hex::from_bytes([0; 32]),
   };
   let named = device::accelerator(&metal);
 

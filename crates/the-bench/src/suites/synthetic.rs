@@ -71,9 +71,9 @@ pub(crate) fn cap(channels: usize) -> Montage {
 }
 
 /// The card of the synthetic dataset `id`, which a reader sees as `name`.
-pub(crate) fn card(id: &str, name: &str) -> DatasetCard {
+pub(crate) fn card(id: the::ir::DatasetId, name: &str) -> DatasetCard {
   DatasetCard {
-    id: id.to_owned(),
+    id,
     name: name.to_owned(),
     version: "1".to_owned(),
     modality: Modality::Eeg,
@@ -171,7 +171,7 @@ mod tests {
 
   #[test]
   fn a_card_carries_the_id_and_the_name_it_was_given() {
-    let card = card("bench-demo", "Demo recordings");
+    let card = card(the::ir::DatasetId::from_static("bench-demo"), "Demo recordings");
 
     assert_eq!(card.id, "bench-demo");
     assert_eq!(card.name, "Demo recordings");

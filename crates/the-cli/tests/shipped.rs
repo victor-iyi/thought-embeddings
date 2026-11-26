@@ -1,6 +1,6 @@
 //! What the `the` binary links when it is built on its own, as `cargo install` or `cargo build -p the-cli` builds it.
 //!
-//! The binary links `the-bench` for `the bench`. Some suites of that crate (`the_bench::suites::FIXTURES`) need the
+//! The binary links `the-bench` for `the bench`. Some suites of that crate (`SuiteName::needs_fixtures`) need the
 //! test writers or test helpers that the library crates keep behind their `testing` features, and Cargo builds one
 //! copy of a crate for a whole graph: a feature any dependent switches on is on for all of them. So `the-bench` puts
 //! those suites behind its own `fixtures` feature, and the binary asks for it only through its own `fixtures`

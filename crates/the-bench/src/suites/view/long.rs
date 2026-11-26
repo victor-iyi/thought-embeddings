@@ -56,10 +56,10 @@ fn write(scratch: &Scratch, (rows, channels): (usize, usize)) -> Result<ScratchS
 
   let (artifact, _) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir| {
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: subject_name(0),
+      dataset: const { the::ir::DatasetId::from_static(DATASET) },
+      subject: the::ir::SubjectId::new(subject_name(0)),
       session: None,
-      task: "cued".to_owned(),
+      task: the::ir::TaskId::new("cued"),
       run: None,
       aggregate: false,
     };
@@ -88,7 +88,10 @@ fn write(scratch: &Scratch, (rows, channels): (usize, usize)) -> Result<ScratchS
   })?;
 
   let recording = Recording::open(&artifact.dir)?;
-  let mut builder = DatasetBuilder::new(synthetic::card(DATASET, "Benchmark long span"));
+  let mut builder = DatasetBuilder::new(synthetic::card(
+    const { the::ir::DatasetId::from_static(DATASET) },
+    "Benchmark long span",
+  ));
   builder.add(artifact.key(), &recording)?;
 
   // Named as an input, so the pin on the index keeps the recording through a garbage collection.
@@ -104,7 +107,10 @@ fn write(scratch: &Scratch, (rows, channels): (usize, usize)) -> Result<ScratchS
     Ok(entries)
   })?;
 
-  store.pin(&dataset_pin(DATASET), &indexed.key())?;
+  store.pin(
+    &dataset_pin(&const { the::ir::DatasetId::from_static(DATASET) }),
+    &indexed.key(),
+  )?;
 
   Ok(store)
 }

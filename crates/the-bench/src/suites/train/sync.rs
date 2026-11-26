@@ -85,7 +85,7 @@ pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), B
   suite.bench("read/older-entry-stall", |b| {
     let rig = shared.rig.get(b.scratch())?;
 
-    if rig.compute.identity().backend != Backend::Flex {
+    if rig.compute.identity().id.backend != Backend::Flex {
       shared
         .notes
         .push("read: read/older-entry-stall ran on another backend than Flex".to_owned());
@@ -95,7 +95,7 @@ pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), B
 
     shared.notes.push(format!(
       "read: on {:?} an issued read {} at its first poll; resolving the older entry took {:?}, the newest {:?}",
-      rig.compute.identity().backend,
+      rig.compute.identity().id.backend,
       if probe.first_poll_ready {
         "was done"
       } else {

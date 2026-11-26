@@ -157,7 +157,7 @@ fn outputs(store: &Store) -> Result<BTreeMap<String, Key>, Failure> {
 }
 
 /// The keys a frame reads, by role.
-fn reads(frame: &Frame) -> Vec<(&'static str, Key)> {
+fn reads(frame: &Frame) -> Vec<(the::view::ReadRole, Key)> {
   frame.reads().into_iter().map(|read| (read.role, read.key)).collect()
 }
 
@@ -189,7 +189,7 @@ fn prepare_equals_serial_legs_on_both_zuco_fixtures() -> TestResult {
         assert!(
           reads(&prepared.frame)
             .iter()
-            .any(|(role, _)| *role == the::view::Read::RESAMPLED),
+            .any(|(role, _)| *role == the::view::ReadRole::Resampled),
           "{}: 500 Hz read at 250 Hz, so resampled",
           zuco.id
         );

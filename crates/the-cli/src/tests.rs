@@ -28,7 +28,7 @@ fn global_flags_parse_after_the_subcommand() -> Result<(), clap::Error> {
   ])?;
 
   assert_eq!(cli.verbose, 2);
-  assert_eq!(cli.color, ColorArg::Never);
+  assert_eq!(cli.color, the::telemetry::Color::Never);
   assert_eq!(cli.log_json, Some(PathBuf::from("run.jsonl")));
   assert_eq!(cli.trace_chrome, Some(PathBuf::from("trace.json")));
 

@@ -2,7 +2,6 @@
 
 use std::process::ExitCode;
 
-use clap::ValueEnum;
 use color_eyre::eyre::Result;
 use serde::Serialize;
 use the::hub::source::{ModelEntry, Status};
@@ -10,35 +9,16 @@ use the::hub::{ModelState, fetch};
 use the::store::Store;
 
 use super::{missing_line, registry};
+use crate::closed::closed;
 use crate::output::{emit, human_bytes};
-
-/// The registry statuses `--status` filters on.
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum StatusArg {
-  /// Named and pinned to a commit, not yet pinned file by file.
-  Candidate,
-  /// Pinned, with the size and checksum of each file.
-  Pinned,
-  /// Pinned, and its outputs agree with the reference implementation.
-  Verified,
-}
-
-impl From<StatusArg> for Status {
-  fn from(status: StatusArg) -> Self {
-    match status {
-      StatusArg::Candidate => Self::Candidate,
-      StatusArg::Pinned => Self::Pinned,
-      StatusArg::Verified => Self::Verified,
-    }
-  }
-}
 
 /// `the models ls [--status S]`.
 #[derive(Debug, clap::Args)]
 pub struct LsArgs {
-  /// Only the models with this status.
-  #[arg(long, value_enum)]
-  status: Option<StatusArg>,
+  /// Only the models with this status: named and pinned to a commit (`candidate`), pinned file by file (`pinned`),
+  /// or pinned with outputs that agree with the reference implementation (`verified`).
+  #[arg(long, value_parser = closed::<Status>())]
+  status: Option<Status>,
 }
 
 /// `the models show NAME`.
@@ -86,14 +66,6 @@ fn row(entry: &ModelEntry, state: &ModelState) -> Row {
   }
 }
 
-/// The name `value` has in every document: its serialised form, such as `text-encoder`.
-fn name_of<T: Serialize>(value: &T) -> String {
-  serde_json::to_value(value)
-    .ok()
-    .and_then(|name| name.as_str().map(str::to_owned))
-    .unwrap_or_default()
-}
-
 /// Prints the registry's entries, filtered by status.
 ///
 /// # Errors
@@ -101,7 +73,7 @@ fn name_of<T: Serialize>(value: &T) -> String {
 /// The registry does not read, or the store's keys cannot be made.
 pub fn ls(store: &Store, args: &LsArgs, json: bool) -> Result<ExitCode> {
   let registry = registry()?;
-  let wanted: Option<Status> = args.status.map(Status::from);
+  let wanted = args.status;
   let mut rows = Vec::new();
 
   for entry in registry
@@ -137,8 +109,8 @@ pub fn ls(store: &Store, args: &LsArgs, json: bool) -> Result<ExitCode> {
     anstream::println!(
       "{:<22} {:<10} {:<16} {:<14} {:>10}  {held}",
       row.name,
-      name_of(&row.status),
-      name_of(&row.role),
+      row.status,
+      row.role,
       row.license,
       human_bytes(row.bytes),
     );
@@ -201,21 +173,4 @@ pub fn show(store: &Store, args: &ShowArgs, json: bool) -> Result<ExitCode> {
   }
 
   Ok(ExitCode::SUCCESS)
-}
-
-#[cfg(test)]
-mod tests {
-  use clap::ValueEnum as _;
-  use the::hub::source::Status;
-
-  use super::StatusArg;
-
-  #[test]
-  fn every_status_the_library_lists_is_one_the_flag_takes_by_its_name() {
-    assert_eq!(StatusArg::value_variants().len(), Status::ALL.len());
-
-    for status in Status::ALL {
-      assert_eq!(StatusArg::from_str(status.name(), false).map(Status::from), Ok(status));
-    }
-  }
 }

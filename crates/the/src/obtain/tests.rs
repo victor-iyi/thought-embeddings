@@ -40,11 +40,11 @@ fn obtain_plan_resolves_ids_to_adapters_and_names_to_entries() -> TestResult {
 
   let (datasets, models) = plan_with(&["zuco1", "zuco2"], &["tiny-bert"], || Ok(registry))?;
 
-  let ids: Vec<&str> = datasets.iter().map(|plan| plan.adapter.id()).collect();
+  let ids: Vec<&str> = datasets.iter().map(|plan| plan.adapter.id().as_str()).collect();
   assert_eq!(ids, ["zuco1", "zuco2"]);
 
   for plan in &datasets {
-    assert!(plan.root.ends_with(plan.adapter.id()), "{plan:?}");
+    assert!(plan.root.ends_with(plan.adapter.id().as_str()), "{plan:?}");
     assert!(!plan.refresh && plan.jobs.is_none() && plan.downloads.is_none());
   }
 
@@ -99,7 +99,7 @@ fn a_repeated_id_or_name_is_obtained_once() -> TestResult {
     Ok(registry)
   })?;
 
-  let ids: Vec<&str> = datasets.iter().map(|plan| plan.adapter.id()).collect();
+  let ids: Vec<&str> = datasets.iter().map(|plan| plan.adapter.id().as_str()).collect();
   assert_eq!(ids, ["zuco1", "zuco2"]);
   assert_eq!(models.len(), 1);
 

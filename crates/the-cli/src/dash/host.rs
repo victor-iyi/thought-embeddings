@@ -15,7 +15,7 @@ use crate::Cli;
 /// The store's local folder for the runtime's tuning state cannot be made, or the state cannot be read, or `cancel`
 /// fires while it is read.
 pub fn info(store: &Store, cancel: &Cancel) -> Result<HostInfo> {
-  let settings = Settings::in_dir(store.local(the::store::areas::COMPUTE)?);
+  let settings = Settings::in_dir(store.local(the::store::Area::Compute)?);
 
   Ok(the::host_info(env!("CARGO_PKG_VERSION"), &settings, cancel)?)
 }

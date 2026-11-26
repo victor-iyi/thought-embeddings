@@ -186,7 +186,7 @@ fn printed(store: &Store, plan: &Plan, remote: bool, pushed: bool) -> Result<Pri
     key: plan.key,
     experiment: plan.experiment.clone(),
     dataset: plan.dataset.clone(),
-    protocol: plan.protocol.clone(),
+    protocol: plan.protocol.name().to_owned(),
     index: plan.index,
     remote,
     pushed: remote && pushed,

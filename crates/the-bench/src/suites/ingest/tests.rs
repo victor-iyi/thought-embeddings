@@ -144,7 +144,7 @@ fn a_recording_holds_every_trial_of_its_subject_sample_for_sample() -> TestResul
     let samples = shape.samples(subject);
     let trials = shape.trials_of(subject);
 
-    assert_eq!(recording.meta().id.subject, subject_name(subject));
+    assert_eq!(recording.meta().id.subject, *subject_name(subject));
     assert_eq!(recording.spans(0)?.len(), trials);
     assert_eq!(recording.events()?.len(), trials);
 

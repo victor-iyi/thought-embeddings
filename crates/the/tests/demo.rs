@@ -8,7 +8,7 @@ use std::error::Error;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use the::compute::{Compute, Settings};
+use the::compute::{Compute, DeviceSpec, Settings};
 use the::hub::Registry;
 use the::ir::Requirement;
 use the::store::{Cancel, Store};
@@ -38,7 +38,7 @@ fn compute() -> Result<Compute, Box<dyn Error>> {
       .map_err(|error| error.to_string())?
       .join("the-demo-compute");
 
-    Compute::resolve(Some("flex"), &Settings::in_dir(&tuning)).map_err(|error| error.to_string())
+    Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(&tuning)).map_err(|error| error.to_string())
   });
 
   Ok(resolved.clone()?)

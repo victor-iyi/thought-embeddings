@@ -116,11 +116,3 @@ fn plan_key(store: &Store, text: &str) -> Result<Key> {
     Err(error) => Err(error.into()),
   }
 }
-
-/// A state's name in lower case, as the tables print it.
-fn state_name(state: the::runs::list::State) -> String {
-  serde_json::to_value(state)
-    .ok()
-    .and_then(|value| value.as_str().map(str::to_owned))
-    .unwrap_or_else(|| format!("{state:?}").to_lowercase())
-}

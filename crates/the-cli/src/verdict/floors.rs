@@ -2,7 +2,6 @@
 
 use std::process::ExitCode;
 
-use clap::ValueEnum;
 use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
 use the::ir::{EventKind, StreamKind};
@@ -13,41 +12,26 @@ use the::verdict::{
 use the::view::{Epoch, Protocol, Signal, Split, View};
 
 use super::{Sampling, print, spec};
+use crate::closed::one_of;
 use crate::output::emit;
 
 /// The dataset a command acts on when none is named.
 const DEFAULT_DATASET: &str = the::data::DEFAULT;
 
-/// What an epoch is anchored on, and so what one reading is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Anchor {
-  /// A sentence read: its stimulus is the sentence and its length the sentence's word count.
-  Sentence,
-  /// A trial: its stimulus is the class label, and it has no word count.
-  Trial,
-  /// A word read: its stimulus is the sentence it sits in.
-  Word,
-  /// A fixation: its stimulus is the sentence it sits in.
-  Fixation,
-}
+/// The event kinds an epoch can be anchored on, as `--anchor` lists them.
+const ANCHORS: &[EventKind] = &[
+  EventKind::Sentence,
+  EventKind::Trial,
+  EventKind::Word,
+  EventKind::Fixation,
+];
 
-impl Anchor {
-  /// The event kind epochs are made around.
-  const fn event(self) -> EventKind {
-    match self {
-      Self::Sentence => EventKind::Sentence,
-      Self::Trial => EventKind::Trial,
-      Self::Word => EventKind::Word,
-      Self::Fixation => EventKind::Fixation,
-    }
-  }
-
-  /// The event kind a fold is made of: the unit whose text is the stimulus.
-  const fn unit(self) -> EventKind {
-    match self {
-      Self::Sentence | Self::Word | Self::Fixation => EventKind::Sentence,
-      Self::Trial => EventKind::Trial,
-    }
+/// The event kind a fold of `anchor` readings is made of: the unit whose text is the stimulus (a word or a fixation
+/// reads its sentence).
+const fn fold_unit(anchor: EventKind) -> EventKind {
+  match anchor {
+    EventKind::Trial => EventKind::Trial,
+    _ => EventKind::Sentence,
   }
 }
 
@@ -60,9 +44,10 @@ pub struct Args {
   /// Only these tasks of the dataset [default: every task].
   #[arg(long, value_delimiter = ',', value_name = "TASK")]
   tasks: Vec<String>,
-  /// What one reading is.
-  #[arg(long, value_enum, default_value_t = Anchor::Sentence)]
-  anchor: Anchor,
+  /// What one reading is, and so what its stimulus is: a sentence read (its stimulus the sentence, its length the
+  /// word count), a trial (its class label, no word count), or a word or fixation (the sentence it sits in).
+  #[arg(long, value_parser = one_of(ANCHORS), default_value_t = EventKind::Sentence)]
+  anchor: EventKind,
   /// The gallery: cross-reader, cross-reader-band:TOL, text or text-band:TOL.
   #[arg(long, value_parser = spec::gallery, default_value = "cross-reader", value_name = "GALLERY")]
   gallery: GallerySpec,
@@ -149,9 +134,9 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
   let view = if tasks.is_empty() { view } else { view.tasks(&tasks)? };
 
   let stream = view.stream(StreamKind::Neural)?.to_owned();
-  let epochs = view.epochs(&Epoch::new(args.anchor.event(), stream))?;
-  let masks = view.masks(&epochs, args.anchor.unit())?;
-  let splits = view.splits(&Split::new(Protocol::Loso, args.anchor.unit()))?;
+  let epochs = view.epochs(&Epoch::new(args.anchor, stream))?;
+  let masks = view.masks(&epochs, fold_unit(args.anchor))?;
+  let splits = view.splits(&Split::new(Protocol::Loso, fold_unit(args.anchor)))?;
   let base = view.frame(&epochs, &Signal::default())?;
 
   let count = splits.folds().len();
@@ -201,7 +186,7 @@ pub(super) fn run(store: &Store, args: &Args, json: bool, cancel: &Cancel) -> Re
   if json {
     emit(&Document {
       dataset: args.dataset.clone(),
-      anchor: format!("{:?}", args.anchor).to_lowercase(),
+      anchor: args.anchor.name().to_owned(),
       tasks: args.tasks.clone(),
       gallery: args.gallery,
       folds: sweep.folds.into_iter().map(FoldReport::from).collect(),
@@ -242,7 +227,7 @@ impl From<FoldFloors> for FoldReport {
 
 /// The name a number's basis gives its dataset: the id, the tasks when narrowed, and what one reading is.
 fn dataset_name(args: &Args) -> String {
-  let anchor = format!("{:?}", args.anchor).to_lowercase();
+  let anchor = args.anchor;
 
   if args.tasks.is_empty() {
     format!("{} ({anchor} readings)", args.dataset)

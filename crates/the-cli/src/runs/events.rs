@@ -1,18 +1,18 @@
 //! `the runs events`, `the runs diff` and `the runs export`: a run's events as the one reader yields them, the paths
 //! at which two runs differ, and a run written out for other tools.
 
-use clap::builder::PossibleValuesParser;
 use color_eyre::eyre::{Result, eyre};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use the::runs::RunFollower;
-use the::runs::event::{Event, KINDS};
+use the::runs::event::{Event, EventKind};
 use the::runs::export::Format;
 use the::runs::reader::{FOLLOW_EVERY, Following, ReadLine, Source};
 use the::store::{Cancel, Store};
 
+use crate::closed::closed;
 use crate::output::emit;
 
 /// The fields of a run's `open` line that say what it is: recipe, exec and its place in a matrix.
@@ -43,9 +43,9 @@ pub struct EventsArgs {
     long,
     value_delimiter = ',',
     value_name = "K,..",
-    value_parser = PossibleValuesParser::new(KINDS)
+    value_parser = closed::<EventKind>()
   )]
-  kinds: Option<Vec<String>>,
+  kinds: Option<Vec<EventKind>>,
 }
 
 /// `the runs diff A B`.
@@ -62,8 +62,8 @@ pub struct DiffArgs {
 pub struct ExportArgs {
   /// The run.
   run: String,
-  /// csv, tfevents or json.
-  #[arg(long)]
+  /// The file's format.
+  #[arg(long, value_parser = closed::<Format>())]
   format: Format,
   /// The file to write; a name ending in `.zst` is written compressed.
   #[arg(long)]
@@ -93,7 +93,7 @@ pub fn events(store: &Store, args: &EventsArgs, json: bool, cancel: &Cancel) -> 
     args
       .kinds
       .as_ref()
-      .is_none_or(|kinds| kinds.iter().any(|kind| kind == line.line.event.kind()))
+      .is_none_or(|kinds| kinds.contains(&line.line.event.kind()))
   };
 
   if !args.follow {

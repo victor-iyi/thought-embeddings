@@ -14,32 +14,41 @@ fn quick_run(named: Named) -> Result<Run> {
   let root = tempfile::tempdir()?;
   let home = Home::in_store(Store::open(root.path())?);
 
-  Ok(the_bench::run_in(&home, named.name, named.run, &Options::quick())?)
+  Ok(the_bench::run_in(
+    &home,
+    named.name.name(),
+    named.run,
+    &Options::quick(),
+  )?)
 }
 
 #[test]
 fn every_suite_of_the_build_but_corpus_runs_by_default_and_can_be_named() {
-  let names: Vec<&str> = suites().map(|named| named.name).collect();
+  let names: Vec<SuiteName> = suites().map(|named| named.name).collect();
 
-  assert!(names.contains(&"store") && names.contains(&"view"), "{names:?}");
-  assert!(!names.contains(&CORPUS));
-  assert_eq!(names.len() + 1, ALL.len());
+  assert!(
+    names.contains(&SuiteName::Store) && names.contains(&SuiteName::View),
+    "{names:?}"
+  );
+  assert!(!names.contains(&SuiteName::Corpus));
+  assert_eq!(names.len() + 1, the_bench::suites::built().count());
 
   for name in names {
-    assert_eq!(suite(name).map(|named| named.name), Ok(name));
+    assert_eq!(suite(name.name()).map(|named| named.name), Ok(name));
   }
 }
 
 #[test]
 fn a_suite_this_command_leaves_out_is_refused_with_the_command_that_runs_it() {
-  let corpus = suite(CORPUS).err().unwrap_or_default();
+  let corpus = suite("corpus").err().unwrap_or_default();
 
   assert!(
     corpus.contains("cargo bench -p the-bench --bench corpus -- --corpus <id>"),
     "{corpus}"
   );
 
-  for name in FIXTURES {
+  for fixture in SuiteName::ALL.into_iter().filter(|name| name.needs_fixtures()) {
+    let name = fixture.name();
     // The refusal's words, checked whatever features this build has.
     let why = left_out(name);
 
@@ -52,7 +61,7 @@ fn a_suite_this_command_leaves_out_is_refused_with_the_command_that_runs_it() {
 
     // A build with the-bench's `fixtures` feature has the suite; any other refuses it with those words.
     match suite(name) {
-      Ok(named) => assert_eq!(named.name, *name),
+      Ok(named) => assert_eq!(named.name, fixture),
       Err(refused) => assert_eq!(refused, why),
     }
   }
@@ -104,7 +113,7 @@ fn only_a_measuring_run_of_a_debug_build_is_told_that_it_measures_a_debug_build(
 
 #[test]
 fn suites_run_in_order_and_an_interrupt_starts_no_further_suite() -> Result<()> {
-  let three = ["a", "b", "c"].map(|name| Named { name, run: nothing });
+  let three = [SuiteName::Store, SuiteName::Io, SuiteName::Ir].map(|name| Named { name, run: nothing });
   let cancel = Cancel::new();
   let mut started = Vec::new();
 
@@ -112,18 +121,18 @@ fn suites_run_in_order_and_an_interrupt_starts_no_further_suite() -> Result<()> 
   let runs = measure(&three, &cancel, |named| {
     started.push(named.name);
 
-    if named.name == "b" {
+    if named.name == SuiteName::Io {
       cancel.cancel();
     }
 
     quick_run(named)
   })?;
 
-  assert_eq!(started, ["a", "b"]);
+  assert_eq!(started, [SuiteName::Store, SuiteName::Io]);
 
   assert_eq!(
     runs.iter().map(|run| run.report.suite.as_str()).collect::<Vec<_>>(),
-    ["a", "b"]
+    ["store", "io"]
   );
 
   Ok(())
@@ -131,7 +140,7 @@ fn suites_run_in_order_and_an_interrupt_starts_no_further_suite() -> Result<()> 
 
 #[test]
 fn a_failed_suite_ends_the_run_with_its_error() {
-  let two = ["a", "b"].map(|name| Named { name, run: nothing });
+  let two = [SuiteName::Store, SuiteName::Io].map(|name| Named { name, run: nothing });
   let mut started = 0;
 
   let failed = measure(&two, &Cancel::new(), |_| {

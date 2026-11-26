@@ -1,6 +1,6 @@
 //! `the parts ...`: the parts a recipe is made of, by slot and kind, as the library lists them.
 //!
-//! `ls` prints every part (or one slot's) with its version, and the kinds a slot reserves for a later phase.
+//! `ls` prints every part (or one slot's) with its version.
 //! `show SLOT.KIND` prints one part with its fields, their defaults and what each means.
 //!
 //! ```sh
@@ -14,9 +14,10 @@ use clap::Subcommand;
 use color_eyre::eyre::{Result, bail};
 use serde::Serialize;
 use the::store::Cancel;
-use the::train::parts::{PARTS, PartInfo, RESERVED, Reserved, SLOTS};
+use the::train::parts::{PARTS, PartInfo, Slot};
 
 use crate::Cli;
+use crate::closed::closed;
 use crate::output::emit;
 
 /// The arguments of `the parts`.
@@ -30,11 +31,11 @@ pub struct Args {
 /// The `the parts` actions.
 #[derive(Debug, Subcommand)]
 enum Action {
-  /// List the parts, and the kinds each slot reserves for a later phase.
+  /// List the parts.
   Ls {
     /// Only this slot's parts.
-    #[arg(long, value_name = "SLOT")]
-    slot: Option<String>,
+    #[arg(long, value_name = "SLOT", value_parser = closed::<Slot>())]
+    slot: Option<Slot>,
   },
   /// One part: its fields with their defaults, and what it needs of the dataset.
   Show {
@@ -47,11 +48,9 @@ enum Action {
 #[derive(Debug, Serialize)]
 struct Listing {
   /// The slots, in the order the library lists them.
-  slots: Vec<&'static str>,
-  /// The parts that are built.
+  slots: Vec<Slot>,
+  /// The parts.
   parts: Vec<&'static PartInfo>,
-  /// The kinds reserved for a later phase.
-  reserved: Vec<&'static Reserved>,
 }
 
 /// Runs one `the parts` action and returns its exit status.
@@ -61,29 +60,32 @@ struct Listing {
 /// A slot or part the library does not list, naming the ones it does.
 pub fn run(cli: &Cli, args: &Args, _cancel: &Cancel) -> Result<ExitCode> {
   match &args.action {
-    Action::Ls { slot } => ls(cli.json, slot.as_deref()),
+    Action::Ls { slot } => ls(cli.json, *slot),
     Action::Show { part } => show(cli.json, part),
   }
+}
+
+/// The slot `name` names.
+///
+/// # Errors
+///
+/// A name that is not a slot, naming the slots.
+fn slot_named(name: &str) -> Result<Slot> {
+  Slot::from_name(name)
+    .ok_or_else(|| color_eyre::eyre::eyre!("no slot is called `{name}` (the slots are {})", Slot::NAMES.join(", ")))
 }
 
 /// Prints the parts of `slot`, or of every slot.
 ///
 /// # Errors
 ///
-/// A slot name the library does not list.
-fn ls(json: bool, slot: Option<&str>) -> Result<ExitCode> {
-  if let Some(slot) = slot
-    && !SLOTS.contains(&slot)
-  {
-    bail!("no slot is called `{slot}` (the slots are {})", SLOTS.join(", "));
-  }
-
-  let wanted = |name: &str| slot.is_none_or(|slot| slot == name);
+/// The JSON listing cannot be written.
+fn ls(json: bool, slot: Option<Slot>) -> Result<ExitCode> {
+  let wanted = |name: Slot| slot.is_none_or(|slot| slot == name);
 
   let listing = Listing {
-    slots: SLOTS.iter().copied().filter(|name| wanted(name)).collect(),
+    slots: Slot::ALL.into_iter().filter(|&name| wanted(name)).collect(),
     parts: PARTS.iter().filter(|part| wanted(part.slot)).collect(),
-    reserved: RESERVED.iter().filter(|row| wanted(row.slot)).collect(),
   };
 
   if json {
@@ -104,10 +106,6 @@ fn ls(json: bool, slot: Option<&str>) -> Result<ExitCode> {
     );
   }
 
-  for row in &listing.reserved {
-    anstream::println!("{:<10} {:<14} {:>3}  not built: {}", row.slot, row.kind, "-", row.phase);
-  }
-
   Ok(ExitCode::SUCCESS)
 }
 
@@ -115,22 +113,15 @@ fn ls(json: bool, slot: Option<&str>) -> Result<ExitCode> {
 ///
 /// # Errors
 ///
-/// A name that is not `SLOT.KIND`, a slot or kind the library does not list, and a reserved kind, which names the
-/// phase that builds it.
+/// A name that is not `SLOT.KIND`, and a slot or kind the library does not list.
 fn show(json: bool, name: &str) -> Result<ExitCode> {
   let Some((slot, kind)) = name.split_once('.') else {
     bail!("write the part as SLOT.KIND, such as `model.encoder`");
   };
 
-  if !SLOTS.contains(&slot) {
-    bail!("no slot is called `{slot}` (the slots are {})", SLOTS.join(", "));
-  }
+  let slot = slot_named(slot)?;
 
   let Some(part) = PARTS.iter().find(|part| part.slot == slot && part.kind == kind) else {
-    if let Some(row) = RESERVED.iter().find(|row| row.slot == slot && row.kind == kind) {
-      bail!("{slot}.{kind} is not built: {}", row.phase);
-    }
-
     let known: Vec<&str> = the::train::parts::of_slot(slot).iter().map(|part| part.kind).collect();
 
     bail!(
@@ -151,7 +142,7 @@ fn show(json: bool, name: &str) -> Result<ExitCode> {
   if part.requires.is_empty() {
     anstream::println!("needs nothing of the dataset");
   } else {
-    anstream::println!("needs: {}", part.requires.join(", "));
+    anstream::println!("needs: {}", part.requires);
   }
 
   for field in part.fields {

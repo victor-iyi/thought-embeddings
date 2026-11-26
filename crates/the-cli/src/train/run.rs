@@ -126,7 +126,8 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     Ok((spec(&store, &wanted)?, Registry::find()?))
   })?;
 
-  device.clone_into(&mut spec.recipe.exec.device);
+  // The device opened, so its name reads.
+  spec.recipe.exec.device = device.parse()?;
 
   trained(&store, &spec, &compute, registry, !args.no_eval, cli.json, cancel)
 }
@@ -146,11 +147,13 @@ pub fn train(
   json: bool,
   cancel: &Cancel,
 ) -> Result<ExitCode> {
-  if let Some(device) = device {
-    device.clone_into(&mut spec.recipe.exec.device);
-  }
+  let named = device.unwrap_or(spec.recipe.exec.device.as_str());
+  let (compute, registry) = compute_beside(store, requested(named), || Ok(Registry::find()?))?;
 
-  let (compute, registry) = compute_beside(store, spec.recipe.exec.requested_device(), || Ok(Registry::find()?))?;
+  // The device opened, so its name reads.
+  if let Some(device) = device {
+    spec.recipe.exec.device = device.parse()?;
+  }
 
   trained(store, &spec, &compute, registry, evaluate, json, cancel)
 }

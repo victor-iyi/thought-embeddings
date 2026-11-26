@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use the::adapter::{Adapter, IngestError, Job, Lowering, Native, Source, Unit};
 use the::ingest::{Options, build, default_source};
-use the::ir::{DatasetCard, EventKind, StreamKind};
+use the::ir::{DatasetCard, DatasetId, EventKind, StreamKind};
 use the::store::{FileEntry, GcOptions, Outcome, Producer, Store};
 use the::view::{Epoch, Fit, Per, Protocol, Signal, Split, View};
 
@@ -265,7 +265,7 @@ fn build_once(
 struct Largest<'a>(&'a dyn Adapter);
 
 impl Adapter for Largest<'_> {
-  fn id(&self) -> &'static str {
+  fn id(&self) -> &'static DatasetId {
     self.0.id()
   }
 

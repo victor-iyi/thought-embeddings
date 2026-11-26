@@ -9,12 +9,13 @@ use std::process::ExitCode;
 
 use color_eyre::eyre::{Result, eyre};
 use serde::Serialize;
+use the::compute::DeviceSpec;
 use the::nn::weights::{Format, Naming};
 use the::store::{Cancel, Key};
 use the::train::ExportOptions;
 
-use super::{FormatArg, NamingArg};
 use crate::Cli;
+use crate::closed::closed;
 use crate::host::open_store;
 use crate::output::{emit, human_bytes};
 use crate::train::compute;
@@ -24,12 +25,12 @@ use crate::train::compute;
 pub struct ExportArgs {
   /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin. It must be finished.
   run: String,
-  /// The container.
-  #[arg(long, value_enum)]
-  format: FormatArg,
-  /// The tensor names [default: `torch` for a `torch` file, else `burn`].
-  #[arg(long, value_enum)]
-  naming: Option<NamingArg>,
+  /// The container: burnpack, safetensors, a `PyTorch` state dict or an ONNX graph (the thought encoder only).
+  #[arg(long, value_parser = closed::<Format>())]
+  format: Format,
+  /// The tensor names, Burn's or `PyTorch`'s [default: `torch` for a `torch` file, else `burn`].
+  #[arg(long, value_parser = closed::<Naming>())]
+  naming: Option<Naming>,
   /// Also write the optimiser state; the weights are then those of the run's last state.
   #[arg(long)]
   state: bool,
@@ -38,7 +39,7 @@ pub struct ExportArgs {
   out: PathBuf,
   /// The device that rebuilds the model [default: flex].
   #[arg(long)]
-  device: Option<String>,
+  device: Option<DeviceSpec>,
 }
 
 /// What `export --json` prints.
@@ -71,17 +72,12 @@ struct Printed {
 /// A request the container cannot hold, a run that is unknown or not finished, a run with no last state for
 /// `--state`, and the errors of rebuilding the model and writing the file.
 pub fn export(cli: &Cli, args: &ExportArgs, cancel: &Cancel) -> Result<ExitCode> {
-  let format = Format::from(args.format);
-  let naming = args.naming.map_or_else(
-    || {
-      if format == Format::Torch {
-        Naming::Torch
-      } else {
-        Naming::Burn
-      }
-    },
-    Naming::from,
-  );
+  let format = args.format;
+  let naming = args.naming.unwrap_or(if format == Format::Torch {
+    Naming::Torch
+  } else {
+    Naming::Burn
+  });
 
   let options = ExportOptions {
     format,
@@ -99,7 +95,7 @@ pub fn export(cli: &Cli, args: &ExportArgs, cancel: &Cancel) -> Result<ExitCode>
     eyre!("run {key} is not finished: its record is not in the store, so it has no weights to export")
   })?;
 
-  let compute = compute(&store, Some(args.device.as_deref().unwrap_or("flex")))?;
+  let compute = compute(&store, Some(args.device.unwrap_or(DeviceSpec::FLEX)))?;
   let report = the::train::export(&store, &run, &args.out, &options, &compute, cancel)?;
 
   let printed = Printed {

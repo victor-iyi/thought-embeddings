@@ -117,7 +117,9 @@ fn registry_text(files: &[SourceFile]) -> String {
     let _ = write!(
       text,
       "\n  [[model.file]]\n  path = \"{}\"\n  bytes = {}\n  sha256 = \"{}\"\n",
-      file.path, file.bytes, file.sha256
+      file.path,
+      file.bytes,
+      file.sha256_text()
     );
   }
 

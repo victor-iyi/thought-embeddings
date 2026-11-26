@@ -72,7 +72,7 @@ struct Built<'a> {
   /// How many recordings the index holds.
   recordings: usize,
   /// Subjects with neural samples.
-  subjects: &'a [String],
+  subjects: &'a [the::ir::SubjectId],
   /// What the data allows.
   capabilities: &'a [Capability],
   /// Whether the source's native parse passed its parity check.

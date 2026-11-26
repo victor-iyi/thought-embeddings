@@ -128,7 +128,7 @@ fn print(plan: &Key, outcome: &WorkOutcome) {
     ("finished but not pushed to the tier", &outcome.unpushed),
   ] {
     if !runs.is_empty() {
-      let ids: Vec<String> = runs.iter().map(the::runs::pins::id).collect();
+      let ids: Vec<String> = runs.iter().map(|run| the::runs::pins::id(run).to_string()).collect();
       anstream::println!("{what}: {} ({})", runs.len(), ids.join(", "));
     }
   }

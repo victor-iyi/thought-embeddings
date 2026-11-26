@@ -94,42 +94,113 @@ pub use self::train::train;
 pub use self::verdict::verdict;
 pub use self::view::view;
 pub use self::weights::weights;
+use the_store::Closed;
+
 use crate::error::BenchError;
 use crate::run::SuiteFn;
 
-/// The suites that need the `fixtures` feature: they use test writers or test helpers.
-pub const FIXTURES: &[&str] = &["formats", "data", "feed", "train", "runs", "net", "dash", "journey"];
+/// A suite, by the name its bench target, its report and `the bench --suite` give it.
+///
+/// Every suite has a name in every build; [`SuiteName::run`] says whether this build has its function, since the
+/// suites that use test writers or test helpers sit behind the `fixtures` feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Closed)]
+#[closed(rename_all = "snake_case", kind = "suite")]
+pub enum SuiteName {
+  /// [`store`](mod@store).
+  Store,
+  /// [`io`](mod@io).
+  Io,
+  /// `formats`: needs the `fixtures` feature.
+  Formats,
+  /// [`ir`](mod@ir).
+  Ir,
+  /// [`ingest`](mod@ingest).
+  Ingest,
+  /// `data`: needs the `fixtures` feature.
+  Data,
+  /// [`view`](mod@view).
+  View,
+  /// [`verdict`](mod@verdict).
+  Verdict,
+  /// [`corpus`](mod@corpus): builds a real dataset in child processes of its own bench target.
+  Corpus,
+  /// [`compute`](mod@compute).
+  Compute,
+  /// [`nn`](mod@nn).
+  Nn,
+  /// `feed`: needs the `fixtures` feature.
+  Feed,
+  /// `train`: needs the `fixtures` feature.
+  Train,
+  /// [`weights`](mod@weights).
+  Weights,
+  /// `runs`: needs the `fixtures` feature.
+  Runs,
+  /// `net`: needs the `fixtures` feature.
+  Net,
+  /// `dash`: needs the `fixtures` feature.
+  Dash,
+  /// `journey`: needs the `fixtures` feature.
+  Journey,
+  /// [`text`](mod@text).
+  Text,
+}
 
-/// Every suite of this build, by name. Without the `fixtures` feature the suites of [`FIXTURES`] are left out.
-pub const ALL: &[(&str, SuiteFn)] = &[
-  ("store", store),
-  ("io", io),
-  #[cfg(feature = "fixtures")]
-  ("formats", formats),
-  ("ir", ir),
-  ("ingest", ingest),
-  #[cfg(feature = "fixtures")]
-  ("data", data),
-  ("view", view),
-  ("verdict", verdict),
-  ("corpus", corpus),
-  ("compute", compute),
-  ("nn", nn),
-  #[cfg(feature = "fixtures")]
-  ("feed", feed),
-  #[cfg(feature = "fixtures")]
-  ("train", train),
-  ("weights", weights),
-  #[cfg(feature = "fixtures")]
-  ("runs", runs),
-  #[cfg(feature = "fixtures")]
-  ("net", net),
-  #[cfg(feature = "fixtures")]
-  ("dash", dash),
-  #[cfg(feature = "fixtures")]
-  ("journey", journey),
-  ("text", text),
-];
+impl SuiteName {
+  /// Whether the suite uses test writers or test helpers, and so exists only in a build with the `fixtures` feature.
+  #[must_use]
+  pub const fn needs_fixtures(self) -> bool {
+    matches!(
+      self,
+      Self::Formats | Self::Data | Self::Feed | Self::Train | Self::Runs | Self::Net | Self::Dash | Self::Journey
+    )
+  }
+
+  /// The suite's function, or `None` when this build leaves it out (see [`SuiteName::needs_fixtures`]).
+  #[must_use]
+  pub const fn run(self) -> Option<SuiteFn> {
+    Some(match self {
+      Self::Store => store,
+      Self::Io => io,
+      Self::Ir => ir,
+      Self::Ingest => ingest,
+      Self::View => view,
+      Self::Verdict => verdict,
+      Self::Corpus => corpus,
+      Self::Compute => compute,
+      Self::Nn => nn,
+      Self::Weights => weights,
+      Self::Text => text,
+      #[cfg(feature = "fixtures")]
+      Self::Formats => formats,
+      #[cfg(feature = "fixtures")]
+      Self::Data => data,
+      #[cfg(feature = "fixtures")]
+      Self::Feed => feed,
+      #[cfg(feature = "fixtures")]
+      Self::Train => train,
+      #[cfg(feature = "fixtures")]
+      Self::Runs => runs,
+      #[cfg(feature = "fixtures")]
+      Self::Net => net,
+      #[cfg(feature = "fixtures")]
+      Self::Dash => dash,
+      #[cfg(feature = "fixtures")]
+      Self::Journey => journey,
+      #[cfg(not(feature = "fixtures"))]
+      Self::Formats | Self::Data | Self::Feed | Self::Train | Self::Runs | Self::Net | Self::Dash | Self::Journey => {
+        return None;
+      }
+    })
+  }
+}
+
+/// Every suite this build has, with its function, in [`SuiteName::ALL`]'s order.
+pub fn built() -> impl Iterator<Item = (SuiteName, SuiteFn)> {
+  SuiteName::ALL
+    .into_iter()
+    .filter_map(|name| name.run().map(|run| (name, run)))
+}
 
 // A filtered-out benchmark never runs its closure, so an input made inside the closure costs nothing then. An input
 // that several benchmarks share is made by the first of them that runs, and kept for the rest.
@@ -177,20 +248,22 @@ mod tests {
   }
 
   #[test]
-  fn suites_are_listed_once_under_the_name_of_their_function() {
-    let names: std::collections::HashSet<&str> = ALL.iter().map(|(name, _)| *name).collect();
+  fn every_suite_keeps_its_name_and_is_built_unless_it_needs_the_fixtures() {
+    // The names are what reports were saved under and what bench targets are called; they never change.
+    assert_eq!(
+      SuiteName::NAMES,
+      [
+        "store", "io", "formats", "ir", "ingest", "data", "view", "verdict", "corpus", "compute", "nn", "feed",
+        "train", "weights", "runs", "net", "dash", "journey", "text",
+      ]
+    );
 
-    assert_eq!(names.len(), ALL.len());
-
-    for name in [
-      "store", "io", "ir", "ingest", "view", "verdict", "corpus", "compute", "nn", "weights", "text",
-    ] {
-      assert!(names.contains(name), "{name}");
-    }
-
-    // The suites that use test writers or helpers come and go with the feature that builds them.
-    for name in FIXTURES {
-      assert_eq!(names.contains(name), cfg!(feature = "fixtures"), "{name}");
+    for name in SuiteName::ALL {
+      assert_eq!(
+        name.run().is_some(),
+        !name.needs_fixtures() || cfg!(feature = "fixtures"),
+        "{name}"
+      );
     }
   }
 
@@ -205,14 +278,15 @@ mod tests {
     let (_root, store) = crate::testing::store()?;
     let home = Home::in_store(store);
 
-    for (name, suite) in ALL {
-      let run = crate::run_in(&home, name, suite, &Options::quick())?;
+    for (suite, run) in built() {
+      let name = suite.name();
+      let run = crate::run_in(&home, name, run, &Options::quick())?;
       let measured = &run.report.measurements;
 
       // Without `--corpus` the corpus suite measures nothing on purpose; its own tests cover that.
       assert_eq!(
         measured.is_empty(),
-        EMPTY.contains(name),
+        EMPTY.contains(&name),
         "{name}: a suite measures nothing exactly when `EMPTY` names it"
       );
 

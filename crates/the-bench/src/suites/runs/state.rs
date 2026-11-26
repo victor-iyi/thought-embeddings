@@ -1,6 +1,7 @@
 //! A state published the way a run's lifecycle publishes one, for a benchmark that needs one without a run, and the
 //! row `state/seal` that times that publication.
 
+use the::runs::AttemptId;
 use the::runs::artifacts::{StatePart, publish_state};
 use the::runs::segment::chain::Attempt;
 use the::runs::testing::EPOCH;
@@ -33,7 +34,7 @@ pub(crate) fn publish(
 ) -> Result<Artifact, BenchError> {
   let attempt = Attempt {
     number: 1,
-    id: "0000000000000001".to_owned(),
+    id: AttemptId::from_bytes([0, 0, 0, 0, 0, 0, 0, 1]),
     restored: None,
   };
   let card = serde_json::json!({ "bench": "state" });

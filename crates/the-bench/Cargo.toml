@@ -32,6 +32,7 @@ vulkan = ["the/vulkan"]
 
 [dependencies]
 the.workspace = true
+the-store.workspace = true
 # Named only to switch on `testing`: its MAT v5 and v7.3 writers make the files the `formats` and `data` suites read.
 # The suites still reach it through `the`.
 the-adapter = { workspace = true, features = ["testing"], optional = true }

@@ -24,9 +24,8 @@ mod import;
 
 use std::process::ExitCode;
 
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use color_eyre::eyre::Result;
-use the::nn::weights::{Format, Naming};
 use the::store::Cancel;
 
 use crate::Cli;
@@ -52,48 +51,6 @@ enum Action {
   Import(import::ImportArgs),
 }
 
-/// The containers `--format` names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum FormatArg {
-  /// Burn's native burnpack.
-  Bpk,
-  /// safetensors.
-  Safetensors,
-  /// A `PyTorch` state dict.
-  Torch,
-  /// An ONNX inference graph (the thought encoder only).
-  Onnx,
-}
-
-impl From<FormatArg> for Format {
-  fn from(format: FormatArg) -> Self {
-    match format {
-      FormatArg::Bpk => Self::Bpk,
-      FormatArg::Safetensors => Self::Safetensors,
-      FormatArg::Torch => Self::Torch,
-      FormatArg::Onnx => Self::Onnx,
-    }
-  }
-}
-
-/// The tensor names `--naming` names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum NamingArg {
-  /// Burn's paths and layouts.
-  Burn,
-  /// `PyTorch`'s names and layouts.
-  Torch,
-}
-
-impl From<NamingArg> for Naming {
-  fn from(naming: NamingArg) -> Self {
-    match naming {
-      NamingArg::Burn => Self::Burn,
-      NamingArg::Torch => Self::Torch,
-    }
-  }
-}
-
 /// Runs one `the weights` action and returns its exit status.
 ///
 /// # Errors
@@ -105,27 +62,5 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     Action::Inspect(args) => formats::inspect(args, cli.json),
     Action::Export(args) => export::export(cli, args, cancel),
     Action::Import(args) => import::import(cli, args, cancel),
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use clap::ValueEnum as _;
-  use the::nn::weights::{Format, Naming};
-
-  use super::{FormatArg, NamingArg};
-
-  #[test]
-  fn every_container_and_naming_the_library_lists_is_one_the_flags_take_by_its_name() {
-    assert_eq!(FormatArg::value_variants().len(), Format::ALL.len());
-    assert_eq!(NamingArg::value_variants().len(), Naming::ALL.len());
-
-    for format in Format::ALL {
-      assert_eq!(FormatArg::from_str(format.name(), false).map(Format::from), Ok(format));
-    }
-
-    for naming in Naming::ALL {
-      assert_eq!(NamingArg::from_str(naming.name(), false).map(Naming::from), Ok(naming));
-    }
   }
 }

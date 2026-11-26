@@ -9,7 +9,6 @@ use the::compute::{Settings, runtime::tuning_dir};
 use the::runs::pins::{self, PruneOptions};
 use the::store::Store;
 
-use super::state_name;
 use crate::output::{emit, human_bytes};
 
 /// `the runs pin RUN --as NAME`.
@@ -183,7 +182,7 @@ pub fn rm(store: &Store, args: &RmArgs, json: bool) -> Result<ExitCode> {
 /// The store's errors and those of listing or removing folders.
 pub fn prune(store: &Store, args: &PruneArgs, json: bool) -> Result<ExitCode> {
   let local = if args.local {
-    let settings = Settings::in_dir(store.local(the::store::areas::COMPUTE)?);
+    let settings = Settings::in_dir(store.local(the::store::Area::Compute)?);
     let current = tuning_dir(&settings);
 
     Some(
@@ -214,12 +213,7 @@ pub fn prune(store: &Store, args: &PruneArgs, json: bool) -> Result<ExitCode> {
   let verb = if report.applied { "forgot" } else { "would forget" };
 
   for run in &report.runs {
-    anstream::println!(
-      "{verb} {} ({}, {})",
-      run.name,
-      state_name(run.state),
-      the::runs::pins::id(&run.run)
-    );
+    anstream::println!("{verb} {} ({}, {})", run.name, run.state, the::runs::pins::id(&run.run));
   }
 
   for (what, paths) in [

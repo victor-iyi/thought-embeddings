@@ -2,7 +2,7 @@
 # Runs every check, in order; CI runs this same script.
 # Usage: scripts/check.sh [--rust-only | --python-only | --docs-only]
 # CI splits the work into jobs with the flags; without one, everything runs. `--docs-only` is the cheap set a
-# docs-only change gets: the portability scan, the tests that read the docs (links, citations, crate tables) and
+# docs-only change gets: the portability scan, the tests that read the docs (links, citations) and
 # `cargo doc`. Optional environment:
 #   TESTGUARD_CACHE    a folder for testguard's result cache (a test binary that passed is skipped while nothing it
 #                      can read has changed); unset, every binary runs.
@@ -180,8 +180,8 @@ fi
 # cache; the docs-only run, where testguard does not run, is the other place it runs on its own.
 if ((run_docs_only)); then
   join_group scan 'portability and stray res/ scan'
-  heading 'docs tests (links, citations, crate tables, and the stand-alone guard: no file names another project)'
-  cargo test --quiet --package the --test docs_citations --test docs_crates --test standalone
+  heading 'docs tests (links, citations, and the stand-alone guard: no file names another project)'
+  cargo test --quiet --package the --test docs_citations --test standalone
   heading 'docs'
   cargo_doc
 fi

@@ -258,7 +258,10 @@ impl Readers {
       })
       .collect::<Result<Vec<_>, BenchError>>()?;
 
-    let mut builder = DatasetBuilder::new(synthetic::card(DATASET, "Benchmark readers"));
+    let mut builder = DatasetBuilder::new(synthetic::card(
+      const { the::ir::DatasetId::from_static(DATASET) },
+      "Benchmark readers",
+    ));
     let mut recipe = Recipe::new("bench.dataset", producer());
 
     // Named as inputs, so the pin on the index keeps the recordings through a garbage collection.
@@ -273,7 +276,10 @@ impl Readers {
       Ok(entries)
     })?;
 
-    store.pin(&dataset_pin(DATASET), &artifact.key())?;
+    store.pin(
+      &dataset_pin(&const { the::ir::DatasetId::from_static(DATASET) }),
+      &artifact.key(),
+    )?;
 
     Ok(Self { store, shape })
   }
@@ -345,10 +351,10 @@ fn write_recording(shape: Shape, script: &Script, ordinal: usize, dir: &Path) ->
   let (subject, task) = (ordinal / TASKS.len(), ordinal % TASKS.len());
 
   let id = RecordingId {
-    dataset: DATASET.to_owned(),
-    subject: subject_name(subject),
+    dataset: const { the::ir::DatasetId::from_static(DATASET) },
+    subject: the::ir::SubjectId::new(subject_name(subject)),
     session: None,
-    task: TASKS[task].to_owned(),
+    task: the::ir::TaskId::new(TASKS[task]),
     run: None,
     aggregate: false,
   };

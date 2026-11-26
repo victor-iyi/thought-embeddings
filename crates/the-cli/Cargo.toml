@@ -14,8 +14,8 @@ name = "the"
 path = "src/main.rs"
 doc = false
 
-# `the bench` with the suites of `the_bench::suites::FIXTURES`, which need test writers or test helpers. Off by
-# default, so the binary that is shipped holds no test code.
+# `the bench` with the suites that `the_bench::suites::SuiteName::needs_fixtures` names, which need test writers or
+# test helpers. Off by default, so the binary that is shipped holds no test code.
 [features]
 fixtures = ["the-bench/fixtures"]
 # The GPU backends, forwarded to the facade; none is on by default.
@@ -28,6 +28,7 @@ vulkan = ["the/vulkan"]
 the.workspace = true
 # `the bench` runs its suites, and the binary installs its counting allocator. Without default features: see above.
 the-bench.workspace = true
+the-store.workspace = true
 anstream.workspace = true
 anstyle.workspace = true
 clap.workspace = true

@@ -2,9 +2,9 @@
 
 use std::fs;
 
-use the::ingest::{dataset_pin, pinned_index};
+use the::ingest::pinned_index;
 use the::ir::layout::{DATASET_JSON, RECORDING_JSON};
-use the::ir::{Dataset, IR_VERSION, IrError, Recording};
+use the::ir::{Dataset, DatasetId, IR_VERSION, IrError, Recording};
 use the::store::{BoxError, Determinism, Recipe};
 use the::view::testing;
 
@@ -24,7 +24,8 @@ fn reading() -> Result<(tempfile::TempDir, Store), Box<dyn std::error::Error>> {
 fn the_index_read_alone_is_the_one_an_opened_dataset_holds() -> TestResult {
   let (_root, store) = reading()?;
   let (key, index) = pinned_index(&store, "reading")?.ok_or("the dataset is pinned")?;
-  let (opened_key, opened) = Dataset::pinned(&store, "reading")?.ok_or("the dataset is pinned")?;
+  let (opened_key, opened) =
+    Dataset::pinned(&store, &DatasetId::from_static("reading"))?.ok_or("the dataset is pinned")?;
 
   assert_eq!(key, opened_key);
   assert_eq!(&index, opened.index());
@@ -36,7 +37,7 @@ fn the_index_read_alone_is_the_one_an_opened_dataset_holds() -> TestResult {
 #[test]
 fn a_description_read_alone_is_the_one_an_opened_recording_holds() -> TestResult {
   let (_root, store) = reading()?;
-  let (_, dataset) = Dataset::pinned(&store, "reading")?.ok_or("the dataset is pinned")?;
+  let (_, dataset) = Dataset::pinned(&store, &DatasetId::from_static("reading"))?.ok_or("the dataset is pinned")?;
 
   for entry in &dataset.index().recordings {
     let opened = dataset.recording(&store, entry)?;
@@ -68,12 +69,12 @@ fn each_description_is_read_from_its_one_file_with_no_table_or_text_beside_it() 
   };
 
   let dataset = alone(DATASET_JSON, serde_json::to_vec(&index)?)?;
-  store.pin(&dataset_pin("alone"), &dataset.key())?;
+  store.pin(&DatasetId::from_static("alone").pin(), &dataset.key())?;
 
   assert_eq!(pinned_index(&store, "alone")?, Some((dataset.key(), index.clone())));
 
   assert!(
-    Dataset::pinned(&store, "alone").is_err(),
+    Dataset::pinned(&store, &DatasetId::from_static("alone")).is_err(),
     "opening it reads its texts too"
   );
 
@@ -132,7 +133,7 @@ fn a_pinned_index_of_another_ir_version_is_refused_naming_both_versions() -> Tes
     Ok(())
   })?;
 
-  store.pin(&dataset_pin("newer"), &artifact.key())?;
+  store.pin(&DatasetId::from_static("newer").pin(), &artifact.key())?;
 
   match pinned_index(&store, "newer") {
     Err(IngestError::Ir(IrError::Version { at, found, expected })) => {
