@@ -179,7 +179,7 @@ package. Nightly and weekly jobs only report; the workflows are in `.github/work
 | --- | --- |
 | `scripts/check.sh` | everything |
 | `scripts/check.sh --rust-only`, `--python-only` | one half |
-| `scripts/check.sh --docs-only` | what a docs change can break: links, citations, crate tables, `cargo doc` |
+| `scripts/check.sh --docs-only` | what a docs change can break: links, citations, `cargo doc` |
 | `cargo run -p the-testguard -- run -- --workspace --exclude the-py` | the Rust tests under their budgets |
 | `cd bindings/python && uv run python -m pytest -q` | the Python tests |
 

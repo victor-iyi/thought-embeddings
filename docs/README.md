@@ -18,7 +18,7 @@ Seven pages. Each one leads with figures and keeps the words short.
 
 ## Beside these pages
 
-- The root [README](../README.md) has the pitch, the quick start and the status of every crate.
+- The root [README](../README.md) has the pitch, the quick start and the crates.
 - [Datasets](../datasets/README.md) explains the dataset registry.
 - [`notebooks/README.md`](../notebooks/README.md) lists each notebook with its question.
 - Every crate has rustdoc (`cargo doc --workspace --no-deps --open`) and runnable examples

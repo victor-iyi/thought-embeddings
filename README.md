@@ -16,7 +16,6 @@ The system is written once, in Rust. You can reach it in three ways:
 | build a dataset   | `the::ingest::build`          | `the.ingest.build(store, 'zuco1')` | `the ingest build --dataset zuco1` |
 | read it back      | `the::ingest::pinned_dataset` | `the.ir.dataset(store, 'zuco1')`   | `the ingest status`                |
 | list the pins     | `the::store::Store::pins`     | `store.pins()`                     | `the store pins`                   |
-| see what is built | `the::CRATES`                 | `the.crates()`                     | `the bench --quick`                |
 | pack a batch      | `the::view::Frame::pack`      | `frame.pack(rows, fit)`            | none: a model asks for it          |
 
 The Python package is `thought_embeddings`; `import the` is the same package under a short name.
@@ -40,7 +39,7 @@ once runs on any dataset that has what it needs.
 ![The system on one page: source files, ingest, THE-IR, views, training and Verdict over the store, coloured by the
 docs page that explains each](docs/img/system-map.svg)
 
-The dashed box is planned. [Status](#status) says which crates are marked built.
+The dashed box is planned. [Crates](#crates) lists what each crate holds.
 
 Three ideas hold it together:
 
@@ -62,45 +61,34 @@ is a join on that id, not a guess.
 **3. Every costly result is stored once.** A result is an [artifact](docs/glossary.md#artifact) in the
 [store](docs/glossary.md#store). Its name is a hash of what made it. Ask for it again and the store hands it back.
 
-## Status
+## Crates
 
-<!-- crates:begin -->
-
-| Crate          | Phase | Built | Summary                                                                                                             |
-| -------------- | ----- | ----- | ------------------------------------------------------------------------------------------------------------------- |
-| `the-store`    | 0     | yes   | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                       |
-| `the-io`       | 0     | no    | The one async runtime, for sockets and timers                                                                       |
-| `the-ir`       | 1     | yes   | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities                   |
-| `the-adapter`  | 1     | yes   | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)                 |
-| `the-ingest`   | 1     | yes   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity                    |
-| `the-data`     | 1     | yes   | Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry                          |
-| `the-view`     | 2     | yes   | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches       |
-| `the-verdict`  | 2     | yes   | Evaluation: metrics that carry their basis, brain-free floors and statistics                                        |
-| `the-compute`  | 3     | no    | Devices, backend settings, precision, counters and measurement: the one place that names a Burn backend             |
-| `the-kernels`  | 3     | no    | Custom CubeCL kernels, written only where a profile shows stock operations dominate                                 |
-| `the-formats`  | 3     | no    | Weight containers without a tensor library: safetensors, PyTorch state dicts, ONNX, burnpack headers, digests       |
-| `the-hub`      | 3     | no    | The model registry, pinned Hub files as store artifacts, and the licence of each model                              |
-| `the-nn`       | 3     | no    | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                       |
-| `the-text`     | 3     | no    | Text targets: native BERT-family and static encoders, tokenisers and the text artifacts a run reads                 |
-| `the-runs`     | 4     | no    | Runs on disk: events, journal, segments, control, listing, retention, upload, claims and plans                      |
-| `the-train`    | 4     | no    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                             |
-| `the-dash`     | 4     | no    | The live dashboard: an HTTP server, its API, stream and control, embedded assets and device readings                |
-| `the-telepath` | 6     | no    | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls                          |
-| `the-lens`     | 7     | no    | Lens: saliency, attention and latency read-outs for one reading                                                     |
-
-<!-- crates:end -->
-
-`the-view` (epochs, masks, splits, frames, fitted transforms, resampling, band power, packed batches) and
-`the-verdict` (scores with their basis, floors, statistics) are marked built in phase 2. Their tests hold every metric
-to brute-force computations on synthetic cases, on one thread and on many. Phase 2's pass condition waits for the
-owner's confirmation, so its [gate](docs/glossary.md#gate) is not yet counted as passed.
+| Crate          | What it holds                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `the-store`    | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                 |
+| `the-macros`   | The derives the store re-exports: `Closed` (a closed set of names) and `Id` (a typed identifier)              |
+| `the-io`       | The one async runtime, for sockets and timers                                                                 |
+| `the-ir`       | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities             |
+| `the-adapter`  | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)           |
+| `the-ingest`   | Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity              |
+| `the-data`     | Dataset adapters, one submodule per dataset (ZuCo 1.0, ZuCo 2.0), and the dataset registry                    |
+| `the-view`     | Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed batches |
+| `the-verdict`  | Evaluation: metrics that carry their basis, brain-free floors and statistics                                  |
+| `the-compute`  | Devices, backend settings, precision, counters and measurement: the one place that names a Burn backend       |
+| `the-kernels`  | Custom CubeCL kernels, written only where a profile shows stock operations dominate                           |
+| `the-formats`  | Weight containers without a tensor library: safetensors, PyTorch state dicts, ONNX, burnpack headers, digests |
+| `the-hub`      | The model registry, pinned Hub files as store artifacts, and the licence of each model                        |
+| `the-nn`       | Model definitions on Burn: the thought encoder, Qwen2.5 and Telepath's bridge                                 |
+| `the-text`     | Text targets: native BERT-family and static encoders, tokenisers and the text artifacts a run reads           |
+| `the-runs`     | Runs on disk: events, journal, segments, control, listing, retention, upload, claims and plans                |
+| `the-train`    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                       |
+| `the-dash`     | The live dashboard: an HTTP server, its API, stream and control, embedded assets and device readings          |
+| `the-telepath` | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls                    |
+| `the-lens`     | Lens: saliency, attention and latency read-outs for one reading                                               |
 
 Five more workspace members are not library crates: `the` (the Rust facade), `the-cli` (the binary), `the-bench`
 (the benchmarks), `the-py` (the Python package, in `bindings/python`) and `the-testguard` (the test runner, in
 `tools/testguard`). The TPU engine (phase 8) is deferred.
-
-`the bench` prints this table from the code. The test `crates/the/tests/docs_crates.rs` keeps the copy here equal to
-it.
 
 ## Quick start
 

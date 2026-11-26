@@ -12,7 +12,7 @@ definition that is itself a term is linked.
 | <a id="dotenv"></a>`.env` | A git-ignored file at the [workspace](#workspace) root. It gives a default to any `THE_*` variable the shell left unset or empty. Nothing else is read from it. |
 | <a id="facade"></a>facade (`the`) | The crate that re-exports every library crate under a short name (`the::store`, `the::ir`), so Rust code needs one dependency. It also opens the default store for a caller (`the::open_store`). The program `the-cli` and the Python extension `the-py` are not libraries, so they are not re-exported. |
 | <a id="falsifiability"></a>falsifiability | Property 5 of a thought embedding: its score must beat brain-free [floors](#floor), which are scores made without the brain signal (from length or gaze). |
-| <a id="gate"></a>gate | The check a [phase](#phase) must pass before its crates are marked built. |
+| <a id="gate"></a>gate | The check a [phase](#phase) must pass before the next phase starts. |
 | <a id="host"></a>host | A program that uses the library crates and sets up logging for them: the `the` binary, the Python package, the benchmarks, tests. |
 | <a id="loso"></a>LOSO | Leave one subject out: train on every subject but one, test on the one left out, once per subject. It is the test of subject invariance. |
 | <a id="phase"></a>phase | A step of the build plan, numbered from 0. Each crate belongs to one: the store is phase 0, THE-IR and ingestion are phase 1, views and evaluation are phase 2. |
@@ -142,9 +142,9 @@ definition that is itself a term is linked.
 | <a id="run"></a>run, run matrix | A run is one training of one [recipe](#training-recipe) at one place in the matrix: an arm, a fold, a seed. Its result is the [record](#record), an artifact named by the [run key](#run-key). The run matrix is every arm x fold x seed of a [plan](#plan). [Runs](training.md) says what one is on disk. |
 | <a id="scorecard"></a>scorecard | The [metrics](#metric-with-basis) of one scoring (top-1, top-5, top-10, MRR, rank percentile), with each query's own numbers kept for paired comparisons. |
 | <a id="text-target"></a>text target | The unit-length vector a reading is trained towards: one per text, made once by a frozen text encoder. Its level is `sentence` for a sentence unit and `label` for a trial's class label. |
-| <a id="thought-encoder"></a>thought encoder | The model that turns brain windows aligned to words into one thought embedding per reading: a harmonic montage basis, a temporal stack per window and a word stack per reading. It is implemented in `the-nn`, which is not yet marked built. |
+| <a id="thought-encoder"></a>thought encoder | The model that turns brain windows aligned to words into one thought embedding per reading: a harmonic montage basis, a temporal stack per window and a word stack per reading. It is implemented in `the-nn`. |
 | <a id="top-1"></a>Top-1 | A [retrieval](#retrieval) score: the share of [queries](#queries) whose best match in the [gallery](#gallery) is a right one (hits divided by queries). |
-| <a id="verdict"></a>Verdict | The evaluation crate: [metrics](#metric-with-basis) that always carry their [basis](#basis) and [chance level](#chance-level), brain-free [floors](#floor), and statistics. It scores embeddings from any source. It is marked not built until its [gate](#gate) has run on real embeddings. |
+| <a id="verdict"></a>Verdict | The evaluation crate: [metrics](#metric-with-basis) that always carry their [basis](#basis) and [chance level](#chance-level), brain-free [floors](#floor), and statistics. It scores embeddings from any source. |
 
 ## Training, runs and the dashboard
 
@@ -218,4 +218,4 @@ definition that is itself a term is linked.
 | <a id="runtime-card"></a>runtime card | The table the [setup cell](#setup-cell) prints: the machine, the source (commit or tree id), the device, the product key and where each product came from, the package, the store and the tier with their artifact counts, and the session id. |
 | <a id="setup-cell"></a>setup cell | The third cell of every notebook: a Colab form and one `the_colab.setup(...)` call. It makes the session, finds or builds the products, starts the [Python child](#python-child), prints the [runtime card](#runtime-card) and runs the bridge's self-test. |
 | <a id="source-bundle"></a>source bundle | A `.tar.gz` of the workspace's source: every file git does not ignore, plus `MANIFEST.json`, with no `.git` and no `res/`. `nb.py bundle-source` writes it; on Colab the [bootstrap cell](#bootstrap-cell) unpacks the one the `THE_SOURCE` secret names. |
-| <a id="status-strip"></a>status strip | The line every notebook result carries, saying what the machinery behind it has not yet proven: whether the trainer is gated, the device (or `none used`), the text model's parity, and the scratch and fixture marks. |
+| <a id="status-strip"></a>status strip | The line every notebook result carries, saying what the machinery behind it has not yet proven: the device (or `none used`), the text model's parity, and the scratch and fixture marks. |

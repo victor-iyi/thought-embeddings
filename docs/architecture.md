@@ -8,9 +8,7 @@ crates, the store and the threads. The path of the data is on the [map](README.m
 ![The crates in eight bands, hosts at the top and the base at the bottom; a crate depends only on its own band or a
 band below](img/arch-crates.svg)
 
-Read it bottom up. Green crates are marked built in code (`STATUS.built`); [phase](glossary.md#phase) 2's
-[gate](glossary.md#gate) still waits for the owner's confirmation. Grey ones have code and are not yet marked built.
-The list lives in `crates/the/src/lib.rs` (`CRATES`).
+Read it bottom up. Dashed crates are placeholders. The facade's re-exports live in `crates/the/src/lib.rs`.
 
 The shape is deliberate. Tests in `crates/the-store/src/lockfile/tests/resolved.rs` hold the first, second and fourth
 rule:

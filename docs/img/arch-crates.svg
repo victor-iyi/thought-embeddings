@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 696" width="960" height="696" role="img" aria-labelledby="arch-crates-title arch-crates-desc">
   <title id="arch-crates-title">The crates in layers, from the store up to the hosts</title>
-  <desc id="arch-crates-desc">The workspace's crates drawn as eight bands, hosts at the top and the base at the bottom. A crate depends only on crates in its own band or in a band below it. Hosts: the-cli, the binary; the-bench, the benchmarks; the-py, the Python package. Facade: the, one dependency that re-exports every library crate; the hosts build on it. Later, phases 6 and 7: the-telepath, which needs nn, train and verdict, and the-lens, which needs nn and verdict; both are placeholders that export only their status. Training, phase 4: the-runs, the-train and the-dash; train needs ir, view, verdict, compute, nn and runs, and dash needs runs, verdict, hub and io. Models, phase 3: the-compute, the-kernels, the-formats, the-hub, the-nn and the-text; hub needs ingest, formats and io, nn needs compute, kernels and formats, and text needs view, verdict, compute, formats and hub. Evaluation, phase 2: the-view, which needs ir and never the-data or the-ingest, and the-verdict, which needs view. Data, phase 1: the-ir, the-adapter, the-ingest and the-data; adapter needs ir, ingest needs adapter, ir and io, and data needs adapter and ir and never the-ingest. Base, phase 0: the-store, which every library crate depends on, and the-io, which needs the store. Green crates are marked built: the-store, the-ir, the-adapter, the-ingest, the-data, the-view and the-verdict. Grey crates have code and are not yet marked built. Dashed crates are placeholders.</desc>
+  <desc id="arch-crates-desc">The workspace's crates drawn as eight bands, hosts at the top and the base at the bottom. A crate depends only on crates in its own band or in a band below it. Hosts: the-cli, the binary; the-bench, the benchmarks; the-py, the Python package. Facade: the, one dependency that re-exports every library crate; the hosts build on it. Later, phases 6 and 7: the-telepath, which needs nn, train and verdict, and the-lens, which needs nn and verdict; both are placeholders. Training, phase 4: the-runs, the-train and the-dash; train needs ir, view, verdict, compute, nn and runs, and dash needs runs, verdict, hub and io. Models, phase 3: the-compute, the-kernels, the-formats, the-hub, the-nn and the-text; hub needs ingest, formats and io, nn needs compute, kernels and formats, and text needs view, verdict, compute, formats and hub. Evaluation, phase 2: the-view, which needs ir and never the-data or the-ingest, and the-verdict, which needs view. Data, phase 1: the-ir, the-adapter, the-ingest and the-data; adapter needs ir, ingest needs adapter, ir and io, and data needs adapter and ir and never the-ingest. Base, phase 0: the-store, which most library crates depend on, the-io, which needs the store, and the-macros, the derives the store needs and re-exports. Dashed crates are placeholders.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -12,7 +12,6 @@
     .later { stroke-dasharray: 4 3; }
     .crate { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .shared { fill: #ddf4ff; stroke: #54aeff; }
-    .kept { fill: #dafbe1; stroke: #1a7f37; }
 
     @media (prefers-color-scheme: dark) {
       .card { fill: #0d1117; stroke: #3d444d; }
@@ -22,7 +21,6 @@
       .chip { fill: #151b23; stroke: #3d444d; }
       .crate { stroke: #656c76; }
       .shared { fill: #121d2f; stroke: #1f6feb; }
-      .kept { fill: #12261e; stroke: #3fb950; }
     }
   </style>
 
@@ -56,7 +54,7 @@
   <text class="cell mono" x="192" y="226">the-telepath</text>
   <rect class="chip later" x="300" y="208" width="112" height="26" rx="5"/>
   <text class="cell mono" x="312" y="226">the-lens</text>
-  <text class="muted sans" x="180" y="252">telepath → nn, train, verdict · lens → nn, verdict · each exports only its STATUS today</text>
+  <text class="muted sans" x="180" y="252">telepath → nn, train, verdict · lens → nn, verdict · both are placeholders today</text>
   <!-- training -->
   <rect class="crate" x="30" y="272" width="900" height="66" rx="10"/>
   <text class="row sans" x="46" y="298">TRAINING</text>
@@ -89,41 +87,41 @@
   <rect class="crate" x="30" y="420" width="900" height="66" rx="10"/>
   <text class="row sans" x="46" y="446">EVALUATION</text>
   <text class="muted sans" x="46" y="464">phase 2</text>
-  <rect class="kept" x="180" y="430" width="112" height="26" rx="5"/>
+  <rect class="chip" x="180" y="430" width="112" height="26" rx="5"/>
   <text class="cell mono" x="192" y="448">the-view</text>
-  <rect class="kept" x="300" y="430" width="112" height="26" rx="5"/>
+  <rect class="chip" x="300" y="430" width="112" height="26" rx="5"/>
   <text class="cell mono" x="312" y="448">the-verdict</text>
   <text class="muted sans" x="180" y="474">view → ir (never the-data or the-ingest) · verdict → view</text>
   <!-- data -->
   <rect class="crate" x="30" y="494" width="900" height="66" rx="10"/>
   <text class="row sans" x="46" y="520">DATA</text>
   <text class="muted sans" x="46" y="538">phase 1</text>
-  <rect class="kept" x="180" y="504" width="112" height="26" rx="5"/>
+  <rect class="chip" x="180" y="504" width="112" height="26" rx="5"/>
   <text class="cell mono" x="192" y="522">the-ir</text>
-  <rect class="kept" x="300" y="504" width="112" height="26" rx="5"/>
+  <rect class="chip" x="300" y="504" width="112" height="26" rx="5"/>
   <text class="cell mono" x="312" y="522">the-adapter</text>
-  <rect class="kept" x="420" y="504" width="112" height="26" rx="5"/>
+  <rect class="chip" x="420" y="504" width="112" height="26" rx="5"/>
   <text class="cell mono" x="432" y="522">the-ingest</text>
-  <rect class="kept" x="540" y="504" width="112" height="26" rx="5"/>
+  <rect class="chip" x="540" y="504" width="112" height="26" rx="5"/>
   <text class="cell mono" x="552" y="522">the-data</text>
   <text class="muted sans" x="180" y="548">adapter → ir · ingest → adapter, ir, io · data → adapter, ir (never the-ingest)</text>
   <!-- base -->
   <rect class="crate" x="30" y="568" width="900" height="66" rx="10"/>
   <text class="row sans" x="46" y="594">BASE</text>
   <text class="muted sans" x="46" y="612">phase 0</text>
-  <rect class="kept" x="180" y="578" width="112" height="26" rx="5"/>
+  <rect class="chip" x="180" y="578" width="112" height="26" rx="5"/>
   <text class="cell mono" x="192" y="596">the-store</text>
   <rect class="chip" x="300" y="578" width="112" height="26" rx="5"/>
   <text class="cell mono" x="312" y="596">the-io</text>
-  <text class="muted sans" x="180" y="622">every library crate above depends on the-store · io → store</text>
+  <rect class="chip" x="420" y="578" width="112" height="26" rx="5"/>
+  <text class="cell mono" x="432" y="596">the-macros</text>
+  <text class="muted sans" x="180" y="622">most library crates above depend on the-store · io → store · store → macros (its derives)</text>
 
   <!-- legend -->
-  <rect class="kept" x="30" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="54" y="668">marked built (STATUS.built)</text>
-  <rect class="chip" x="250" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="274" y="668">has code, not yet marked built</text>
-  <rect class="chip later" x="490" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="514" y="668">placeholder</text>
-  <rect class="shared" x="620" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="644" y="668">facade and hosts: in no data key</text>
+  <rect class="chip" x="30" y="656" width="16" height="16" rx="4"/>
+  <text class="muted sans" x="54" y="668">library crate</text>
+  <rect class="chip later" x="190" y="656" width="16" height="16" rx="4"/>
+  <text class="muted sans" x="214" y="668">placeholder</text>
+  <rect class="shared" x="330" y="656" width="16" height="16" rx="4"/>
+  <text class="muted sans" x="354" y="668">facade and hosts: in no data key</text>
 </svg>
