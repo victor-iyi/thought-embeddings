@@ -15,10 +15,19 @@ use crate::key::Key;
 use crate::manifest::{self, MANIFEST, Manifest, safe_path};
 use crate::sources::Identity;
 
-/// How a read was verified. Serialised in `snake_case`.
+/// How a read was verified. Serialised in `snake_case`, and named the same way ([`Verification::name`]).
 ///
 /// [`Store::verify`] has an example of both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+///
+/// # Examples
+///
+/// ```
+/// use the_store::Verification;
+///
+/// assert_eq!(Verification::NAMES, ["hashed", "stamped"]);
+/// assert_eq!(Verification::Stamped.to_string(), "stamped");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, crate::Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Verification {
   /// Every file was hashed and matched its manifest.
@@ -26,26 +35,6 @@ pub enum Verification {
   /// Every file's size, modification and change times and inode matched the stamp written the last time it was
   /// hashed, so it was not hashed again.
   Stamped,
-}
-
-impl Verification {
-  /// The name this value serialises to: `hashed` or `stamped`.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_store::Verification;
-  ///
-  /// assert_eq!(Verification::Hashed.name(), "hashed");
-  /// assert_eq!(Verification::Stamped.name(), "stamped");
-  /// ```
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Hashed => "hashed",
-      Self::Stamped => "stamped",
-    }
-  }
 }
 
 /// What a stamp records about one file: size, modification time, and (on Unix) change time and inode.

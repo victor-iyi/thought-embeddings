@@ -25,6 +25,7 @@
 //! | To do this | Use |
 //! | --- | --- |
 //! | Name a computation | [`Recipe`], [`producer!`], [`Key`] |
+//! | Name a closed set, an identifier or a digest | [`Closed`](macro@Closed), [`Id`], [`Hex`] |
 //! | Get an artifact, producing it on a miss | [`Store::get_or_create`], [`Store::get_or_create_prehashed`] |
 //! | Produce when the key is only known afterwards | [`Store::create_keyed_after`] |
 //! | Write files that are hashed as they are written | [`NpyWriter`], [`BlobWriter`], [`FileWriter`], [`write_file`] |
@@ -37,7 +38,7 @@
 //! | Keep, check and clean up | [`Store::pin`], [`Store::verify_many`], [`Store::gc`], [`Store::sweep_staging`] |
 //! | Share with other machines | [`Store::push_one`], [`Store::tier_manifest`], [`Store::set_aside`], [`Tier::claim`] |
 //! | Upload in the background, then wait | [`Store::with_publisher`], [`Publisher`], [`Store::flush_uploads`], [`Flushed`] |
-//! | Keep machine-local state beside the store | [`Store::local`], [`areas`] |
+//! | Keep machine-local state beside the store | [`Store::local`], [`Area`] |
 //! | Replace a small file whole, as a reader sees it | [`write_replacing`] |
 //! | Read the wall clock | [`now_unix_ms`], [`now_unix_s`] |
 //! | Draw seeded numbers with no state to save | [`counter::draw`] |
@@ -76,11 +77,15 @@
 
 #![deny(unsafe_code)]
 
+// The derives below expand to `::the_store` paths; this makes those paths resolve inside the store too.
+extern crate self as the_store;
+
 mod apart;
-pub mod areas;
+mod areas;
 mod blob;
 mod cancel;
 mod clock;
+mod closed;
 pub mod counter;
 mod durable;
 mod environment;
@@ -88,6 +93,7 @@ mod error;
 mod file;
 mod finite;
 mod hashing;
+mod hex;
 pub mod io;
 mod key;
 mod location;
@@ -109,12 +115,17 @@ mod tier;
 pub mod wait;
 
 pub use apart::{apart, is_apart};
+pub use areas::Area;
 pub use blob::{BLOB_LEVEL, Blob, BlobWriter};
 pub use cancel::{Cancel, CancelGuard, Cancelled};
 pub use clock::{now_unix_ms, now_unix_s};
+#[doc(hidden)]
+pub use closed::__private;
+pub use closed::{Closed, InvalidId, UnknownName};
 pub use environment::{env_var, set_env_defaults};
 pub use error::{BoxError, StoreError};
 pub use file::{FileWriter, write_file};
+pub use hex::{CommitSha, Hex, InvalidHex, Sha256, ShortHex};
 pub use key::{Key, Recipe};
 pub use location::{
   RES_DIR, STORE_ENV, WORKSPACE_MARKER, anchor, default_root, find_workspace, scratch_root, workspace_res,
@@ -127,6 +138,7 @@ pub use sources::{SourceReader, SourceState};
 pub use store::{
   Artifact, Flushed, GcOptions, GcReport, Outcome, Publisher, Pushed, Store, StoreStatus, Verification, write_replacing,
 };
+pub use the_macros::{Closed, Id};
 pub use tier::{Claim, Claimed, DirTier, Tier};
 
 // One `trace` event per read rather than a counter: it costs a disabled check when nobody listens, and a test or an
@@ -136,35 +148,3 @@ pub use tier::{Claim, Claimed, DirTier, Tier};
 ///
 /// The store emits them, and so do the crates that read a file to check it (the SHA-256 of a download).
 pub const READS: &str = "the_store::reads";
-
-/// Where a crate stands against the implementation plan.
-///
-/// Every crate in the workspace exports one as `STATUS`; the facade lists them all for the CLI and the Python
-/// package.
-///
-/// # Examples
-///
-/// ```
-/// let status = the_store::STATUS;
-/// assert_eq!(status.name, "the-store");
-/// assert!(status.built, "phase 0 is done");
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct CrateStatus {
-  /// The crate's name.
-  pub name: &'static str,
-  /// The phase of the plan that builds it.
-  pub phase: u8,
-  /// Whether its phase's gate has passed.
-  pub built: bool,
-  /// What the crate is for, in one line.
-  pub summary: &'static str,
-}
-
-/// This crate's status: phase 0, built.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-store",
-  phase: 0,
-  built: true,
-  summary: "Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures",
-};

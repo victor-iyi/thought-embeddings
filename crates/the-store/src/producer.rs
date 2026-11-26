@@ -19,7 +19,8 @@ pub const LOCK_HASH: &str = env!("THE_LOCK_HASH");
 ///
 /// `package` is a workspace package name, exactly as in its `Cargo.toml` (`the-ingest`, say). The closure covers
 /// what that package alone compiles, with its default features, through normal and build dependencies on every
-/// target: the name, version, source and checksum of each registry package, and the name of each workspace package.
+/// target: the name, version, source and checksum of each registry package, and the name of each workspace package
+/// but a proc-macro (whose expansion is the consumer's own source).
 /// So it changes only when something that package compiles changes; a feature another crate turns on, a test-only
 /// dependency or a workspace version bump leaves it alone. A `const fn`, so [`producer!`](crate::producer!) resolves
 /// it at compile time.

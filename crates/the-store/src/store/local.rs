@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use super::Store;
+use crate::areas::Area;
 use crate::error::{StoreError, io};
 
 /// The folder under the store's root that holds every local area.
@@ -17,7 +18,7 @@ impl Store {
   // Areas live beside `objects/`, never inside it: `keys`, `scan` and `push` list `objects/` only, and garbage
   // collection sweeps `objects/`, `tmp/`, `quarantine/` and `sources/`, so none of them ever reaches an area. What an
   // area keeps, and for how long, is its owner's to decide.
-  /// A machine-local folder inside the store root for a named area, `<root>/local/<area>`; created on first use.
+  /// A machine-local folder inside the store root for `area`, `<root>/local/<name>`; created on first use.
   ///
   /// An area's files are never listed by [`Store::keys`] or [`Store::scan`], never pushed to a tier, and never
   /// touched by garbage collection; [`Store::status`] reports the bytes each area holds. The path returned is
@@ -25,34 +26,28 @@ impl Store {
   ///
   /// # Errors
   ///
-  /// [`StoreError::InvalidPath`] for an area name that is not one lowercase word (ASCII `a` to `z`), and
   /// [`StoreError::Io`] if the folder cannot be created.
   ///
   /// # Examples
   ///
   /// ```
-  /// use the_store::{Store, StoreError};
+  /// use the_store::{Area, Store};
   ///
   /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
   /// let root = tempfile::tempdir()?;
   /// let store = Store::open(root.path())?;
   ///
-  /// let live = store.local("live")?;
+  /// let live = store.local(Area::Live)?;
   /// assert_eq!(live, root.path().join("local").join("live"));
   /// std::fs::write(live.join("journal.jsonl"), "{}\n")?;
   ///
   /// assert!(store.keys()?.is_empty(), "an area holds no artifact");
   /// assert_eq!(store.status()?.local["live"], 3);
-  /// assert!(matches!(store.local("../escape"), Err(StoreError::InvalidPath(_))));
   /// # Ok(())
   /// # }
   /// ```
-  pub fn local(&self, area: &str) -> Result<PathBuf, StoreError> {
-    if area.is_empty() || !area.bytes().all(|byte| byte.is_ascii_lowercase()) {
-      return Err(StoreError::InvalidPath(area.to_owned()));
-    }
-
-    let path = self.root.join(LOCAL).join(area);
+  pub fn local(&self, area: Area) -> Result<PathBuf, StoreError> {
+    let path = self.root.join(LOCAL).join(area.name());
     fs::create_dir_all(&path).map_err(io(&path))?;
 
     Ok(path)
@@ -69,15 +64,15 @@ impl Store {
   /// # Examples
   ///
   /// ```
-  /// use the_store::{Store, areas};
+  /// use the_store::{Area, Store};
   ///
   /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
   /// let root = tempfile::tempdir()?;
   /// let store = Store::open(root.path())?;
   /// assert!(store.local_sizes()?.is_empty(), "no area is used yet");
   ///
-  /// std::fs::write(store.local(areas::DOWNLOADS)?.join("model.part"), [0_u8; 5])?;
-  /// assert_eq!(store.local_sizes()?[areas::DOWNLOADS], 5);
+  /// std::fs::write(store.local(Area::Downloads)?.join("model.part"), [0_u8; 5])?;
+  /// assert_eq!(store.local_sizes()?[Area::Downloads.name()], 5);
   /// # Ok(())
   /// # }
   /// ```

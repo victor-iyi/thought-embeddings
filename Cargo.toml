@@ -7,6 +7,7 @@ members = [
   "tools/testguard",
 ]
 default-members = [
+  "crates/the-macros",
   "crates/the-store",
   "crates/the-io",
   "crates/the-ir",
@@ -42,6 +43,7 @@ authors = [
 
 [workspace.dependencies]
 # Internal crates.
+the-macros = { path = "crates/the-macros" }
 the-store = { path = "crates/the-store" }
 the-io = { path = "crates/the-io" }
 the-ir = { path = "crates/the-ir" }
@@ -73,6 +75,9 @@ clap = { version = "4.6.9", features = ["derive", "wrap_help"] }
 pyo3 = "0.30.1"
 pyo3-build-config = "0.30.1"
 pyo3-introspection = "0.30.1"
+# The derives of `the-macros`: token streams, quoting, and the parser of the items they derive for.
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
 rayon = "1.12.0"
 realfft = "3.5.1"
 rustfft = "6.4.1"
@@ -87,6 +92,7 @@ toml = { version = "1.2.2", default-features = false, features = [
   "serde",
   "parse",
 ] }
+syn = "2.0.119"
 # Text identity is defined on Unicode NFC, so precomposed and decomposed spellings of one word are one stimulus.
 unicode-normalization = "0.1.26"
 thiserror = "2.0.21"

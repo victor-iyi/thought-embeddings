@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use common::{COLLECT_ALL, TestResult, age, named, object_dir, writes};
-use the_store::{Determinism, DirTier, Key, Store, StoreError, Tier};
+use the_store::{Area, Determinism, DirTier, Key, Store, Tier};
 
 #[test]
 fn a_local_area_is_a_folder_inside_the_root_made_on_first_use() -> TestResult {
@@ -16,14 +16,14 @@ fn a_local_area_is_a_folder_inside_the_root_made_on_first_use() -> TestResult {
 
   assert!(!root.path().join("local").exists(), "opening a store makes no area");
 
-  let live = store.local("live")?;
+  let live = store.local(Area::Live)?;
 
   assert_eq!(live, root.path().join("local").join("live"));
   assert!(live.is_dir() && live.is_absolute() && live.starts_with(store.root()));
 
   fs::write(live.join("journal.jsonl"), "{}\n")?;
 
-  assert_eq!(store.local("live")?, live, "asked again: the same folder");
+  assert_eq!(store.local(Area::Live)?, live, "asked again: the same folder");
   assert_eq!(
     fs::read(live.join("journal.jsonl"))?,
     b"{}\n",
@@ -33,33 +33,16 @@ fn a_local_area_is_a_folder_inside_the_root_made_on_first_use() -> TestResult {
   Ok(())
 }
 
+// Golden: an area's name is the folder under `local/` in every store on disk.
 #[test]
-fn an_area_name_must_be_one_lowercase_word() -> TestResult {
+fn each_area_is_the_folder_of_its_name() -> TestResult {
   let root = tempfile::tempdir()?;
   let store = Store::open(root.path())?;
 
-  for refused in [
-    "",
-    "Live",
-    "two words",
-    "a/b",
-    "..",
-    ".",
-    "live1",
-    "live-runs",
-    "/abs",
-    "a\\b",
-  ] {
-    assert!(
-      matches!(store.local(refused), Err(StoreError::InvalidPath(name)) if name == refused),
-      "{refused:?}"
-    );
-  }
+  assert_eq!(Area::NAMES, ["downloads", "compute", "live"]);
 
-  assert!(!root.path().join("local").exists(), "a refused name makes nothing");
-
-  for accepted in ["live", "compute", "downloads"] {
-    assert!(store.local(accepted)?.is_dir());
+  for area in Area::ALL {
+    assert_eq!(store.local(area)?, root.path().join("local").join(area.name()));
   }
 
   Ok(())
@@ -82,7 +65,7 @@ fn listings_pushes_and_collection_never_look_inside_an_area() -> TestResult {
   // staging-like folder named after a key and old enough for any sweep. None of it may be seen as the store's.
   let (foreign, _) =
     Store::open(&elsewhere)?.get_or_create(&named("areas.foreign")?, Determinism::Exact, writes("x"))?;
-  let live = store.local("live")?;
+  let live = store.local(Area::Live)?;
   let copied = object_dir(&live, &foreign.key());
   fs::create_dir_all(&copied)?;
 
@@ -91,7 +74,7 @@ fn listings_pushes_and_collection_never_look_inside_an_area() -> TestResult {
     fs::copy(entry.path(), copied.join(entry.file_name()))?;
   }
 
-  let downloads = store.local("downloads")?;
+  let downloads = store.local(Area::Downloads)?;
   let partial = downloads.join(format!("{}-1-2-3", foreign.key()));
   fs::create_dir(&partial)?;
   fs::write(partial.join("part.bin"), [9_u8; 100])?;
@@ -134,13 +117,13 @@ fn the_status_reports_the_bytes_each_area_holds() -> TestResult {
 
   assert!(store.status()?.local.is_empty(), "no area used yet");
 
-  let live = store.local("live")?;
+  let live = store.local(Area::Live)?;
   fs::write(live.join("a.jsonl"), [0_u8; 10])?;
   fs::create_dir_all(live.join("nested/deeper"))?;
   fs::write(live.join("nested/deeper/b.bin"), [0_u8; 32])?;
 
-  let compute = store.local("compute")?;
-  store.local("downloads")?;
+  let compute = store.local(Area::Compute)?;
+  store.local(Area::Downloads)?;
 
   fs::write(compute.join("tuning.json"), [0_u8; 7])?;
   fs::write(root.path().join("local").join("stray.txt"), [0_u8; 1000])?;

@@ -31,10 +31,11 @@ use crate::npy::Npy;
 ///
 /// assert_eq!((first, second), (Outcome::Created, Outcome::Hit));
 /// assert_eq!(serde_json::to_string(&second)?, r#""hit""#);
+/// assert_eq!(second.name(), "hit");
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, crate::Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
   /// It was already in the local store.

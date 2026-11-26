@@ -1,6 +1,6 @@
 # Written by `cargo run -p the-testguard -- closures`. Never edited by hand.
-lock = "5bd12803a904b6fdcbd5a5f4b7358d546e818d32643dbd712d4fab01b4e89db3"
-manifests = "fa839a6759f0ba813bd31ca9686ac7a856cae644a9bdeef546ce68ea746fad40"
+lock = "97d5081d70ad57b28a17939c7500be62e28f5891f99658c8a87301209cfb395c"
+manifests = "13d2a58241b299b2dabf0defb7e24f14fbb698243cd912c209ec11b16ad19558"
 
 [closure.the]
 packages = 433
@@ -2406,6 +2406,16 @@ list = [
   "zstd 0.14.4",
   "zstd-safe 8.3.0",
   "zstd-sys 2.1.3+zstd.1.5.7",
+]
+
+[closure.the-macros]
+packages = 4
+hash = "629f486c37abbbd0b61b83c0c7535f56b6cfda6900edecd3fdca1e0333c20753"
+list = [
+  "proc-macro2 1.0.107",
+  "quote 1.0.47",
+  "syn 2.0.119",
+  "unicode-ident 1.0.27",
 ]
 
 [closure.the-nn]

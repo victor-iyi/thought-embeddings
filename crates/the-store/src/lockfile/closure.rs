@@ -2,9 +2,9 @@
 //!
 //! For each workspace package, `cargo tree --target all` lists the packages its own default features compile through
 //! normal and build edges; each row is joined with `Cargo.lock` for its source and checksum and the sorted rows are
-//! hashed. A feature another workspace crate turns on never enters, and the answer is the same on every machine.
-//! Compiled by testguard, which writes `closures.lock`, and by the store's tests; the build script only reads the
-//! file.
+//! hashed. A path proc-macro package is left out, its dependencies kept. A feature another workspace crate turns on
+//! never enters, and the answer is the same on every machine. Compiled by testguard, which writes `closures.lock`,
+//! and by the store's tests; the build script only reads the file.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -21,6 +21,9 @@ pub const CLOSURE_CONTEXT: &str = "thought-embeddings 2026-11 closure v2";
 
 /// The source `Cargo.lock` records for a crates.io package; the closure's list leaves it out.
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// How `cargo tree` marks a package whose library is a proc-macro.
+const PROC_MACRO: &str = "(proc-macro)";
 
 /// The command that downloads every crate the lock names, for every platform.
 pub const FETCH_COMMAND: &str = "cargo fetch --locked";
@@ -129,7 +132,7 @@ fn locate<'lock>(line: &str, lock: &'lock [LockPackage]) -> Result<&'lock LockPa
     .next()
     .unwrap_or_default()
     .replace(" (*)", "")
-    .replace("(proc-macro)", "");
+    .replace(PROC_MACRO, "");
 
   let rest = rest.trim();
 
@@ -160,8 +163,9 @@ fn locate<'lock>(line: &str, lock: &'lock [LockPackage]) -> Result<&'lock LockPa
 
 /// The closure of the packages one `cargo tree` listing names, joined with the lock.
 ///
-/// `listing` is the standard output of `cargo tree --prefix none --format "{p}"`; repeated lines count once. The
-/// hash is BLAKE3 ([`CLOSURE_CONTEXT`]) over the sorted, length-prefixed fields of each package.
+/// `listing` is the standard output of `cargo tree --prefix none --format "{p}"`; repeated lines count once, and a
+/// path package marked `(proc-macro)` is left out. The hash is BLAKE3 ([`CLOSURE_CONTEXT`]) over the sorted,
+/// length-prefixed fields of each package.
 ///
 /// # Errors
 ///
@@ -178,6 +182,14 @@ pub fn entry(listing: &str, lock: &[LockPackage]) -> Result<Entry, String> {
     }
 
     let package = locate(line, lock)?;
+
+    // A path package that is a proc-macro (`the-macros`) has no source or checksum, so it would add only its name.
+    // What it contributes to a build is the code it expands to, and that code is the consumer's own source, which no
+    // closure hashes; keying on it would re-key every artifact of every crate that starts using a derive. Its own
+    // dependencies (`syn`, say) still enter through the lines below it.
+    if package.source.is_none() && line.contains(PROC_MACRO) {
+      continue;
+    }
 
     rows.push(package.fields());
     list.push(package.row());

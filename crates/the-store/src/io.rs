@@ -57,8 +57,10 @@ thread_local! {
 /// use the_store::io::{self, Lane};
 ///
 /// assert!(io::pool(Lane::Call).current_num_threads() >= 1);
+/// assert_eq!(Lane::NAMES, ["leaf", "call"], "what the lane's threads are named after");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, crate::Closed)]
+#[closed(rename_all = "lowercase")]
 pub enum Lane {
   /// Single file calls (a copy, a read, a hash) that take no key lock and never enter [`apart`](crate::apart):
   /// `THE_IO_THREADS` threads, 16 by default, clamped to 1..=64.
@@ -69,14 +71,6 @@ pub enum Lane {
 }
 
 impl Lane {
-  /// The lane's name, as its threads carry it.
-  const fn name(self) -> &'static str {
-    match self {
-      Self::Leaf => "leaf",
-      Self::Call => "call",
-    }
-  }
-
   /// The variable that sets the lane's threads.
   const fn knob(self) -> &'static str {
     match self {

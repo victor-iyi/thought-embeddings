@@ -239,6 +239,76 @@ fn a_dev_dependency_never_enters_a_closure_and_a_build_dependency_does() -> Test
 }
 
 #[test]
+fn a_path_proc_macro_never_enters_a_closure_and_its_dependencies_do() -> TestResult {
+  let derive = package(
+    "derive",
+    "[lib]\nproc-macro = true\n\n[dependencies]\nparser = { path = \"../parser\" }\n",
+  );
+  let parser = "parser = { path = \"../parser\" }";
+
+  let before = resolved(&[
+    ("crates/view", package("view", &format!("[dependencies]\n{parser}\n"))),
+    ("crates/derive", derive.clone()),
+    ("crates/parser", package("parser", "")),
+  ])?;
+
+  // The view starts using the derive: a dependency it compiles, but whose expansion is the view's own source.
+  let after = resolved(&[
+    (
+      "crates/view",
+      package(
+        "view",
+        &format!("[dependencies]\n{parser}\nderive = {{ path = \"../derive\" }}\n"),
+      ),
+    ),
+    ("crates/derive", derive),
+    ("crates/parser", package("parser", "")),
+  ])?;
+
+  let (before, after) = (closures_of(before.path())?, closures_of(after.path())?);
+
+  assert_eq!(before["view"], after["view"], "the view's keys do not move");
+  assert_eq!(after["view"].list, ["parser", "view"]);
+  assert_eq!(after["derive"].list, ["parser"], "the derive's own dependencies stay");
+
+  // In the workspace's own file: the store derives with `the-macros` and its closure never names it.
+  let real = real_closures()?;
+
+  assert!(proc_macros(&workspace())?.contains("the-macros"));
+  assert!(!real["the-store"].contains("the-macros"));
+  assert!(real["the-store"].contains("syn"));
+
+  Ok(())
+}
+
+/// The workspace packages under `root` whose library is a proc-macro.
+fn proc_macros(root: &Path) -> Fallible<BTreeSet<String>> {
+  let mut found = BTreeSet::new();
+
+  for manifest in manifests(root)? {
+    let table: toml::Table = std::fs::read_to_string(&manifest)?.parse()?;
+    let name = table
+      .get("package")
+      .and_then(|package| package.get("name"))
+      .and_then(toml::Value::as_str);
+
+    let proc_macro = table
+      .get("lib")
+      .and_then(|lib| lib.get("proc-macro"))
+      .and_then(toml::Value::as_bool)
+      .unwrap_or(false);
+
+    if let Some(name) = name
+      && proc_macro
+    {
+      found.insert(name.to_owned());
+    }
+  }
+
+  Ok(found)
+}
+
+#[test]
 fn a_missing_package_or_lock_stops_the_write() -> TestResult {
   let root = resolved(&[("crates/view", package("view", ""))])?;
 
@@ -276,6 +346,7 @@ fn every_workspace_package_has_a_closure_and_each_hash_is_its_list() -> TestResu
   let root = workspace();
   let (locked, watched) = check(&root)?;
   let lock = parse(&std::fs::read_to_string(root.join("Cargo.lock"))?)?;
+  let macros = proc_macros(&root)?;
 
   assert_eq!(watched, manifests(&root)?);
   assert_eq!(
@@ -306,7 +377,11 @@ fn every_workspace_package_has_a_closure_and_each_hash_is_its_list() -> TestResu
     }
 
     assert_eq!(&entry(&listing, &lock)?, recorded, "{name}");
-    assert!(recorded.list.contains(name), "{name} is in its own closure");
+    assert_eq!(
+      recorded.list.contains(name),
+      !macros.contains(name),
+      "{name} is in its own closure, unless it is a proc-macro"
+    );
   }
 
   Ok(())

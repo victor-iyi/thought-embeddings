@@ -119,6 +119,36 @@ fn a_tree_line_resolves_by_name_version_and_source() -> TestResult {
 }
 
 #[test]
+fn a_path_proc_macro_is_left_out_and_a_registry_one_is_kept() -> TestResult {
+  let lock = format!(
+    "{LOCK}\n[[package]]\nname = \"derive\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde_derive\"\n\
+     version = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"dd\"\n"
+  );
+
+  let registry = "serde_derive v1.0.0 (proc-macro)\n";
+  let with = closure_of(
+    &format!("{APP}derive v0.1.0 (/w/derive) (proc-macro)\n{registry}"),
+    &lock,
+  )?;
+
+  assert_eq!(
+    with,
+    closure_of(&format!("{APP}{registry}"), &lock)?,
+    "the path proc-macro adds nothing"
+  );
+  assert_eq!(
+    with.list,
+    ["app", "itoa 1.0.0", "lib", "serde 1.0.0", "serde_derive 1.0.0"]
+  );
+
+  // A path package that is not a proc-macro still counts.
+  let plain = closure_of(&format!("{APP}derive v0.1.0 (/w/derive)\n"), &lock)?;
+  assert!(plain.list.contains(&"derive".to_owned()));
+
+  Ok(())
+}
+
+#[test]
 fn a_line_that_names_no_lock_entry_is_an_error() {
   assert!(closure_of("missing v1.0.0\n", LOCK).is_err_and(|error| error.contains("not in Cargo.lock")));
   assert!(closure_of("itoa v9.9.9\n", LOCK).is_err());

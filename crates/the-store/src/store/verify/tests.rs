@@ -9,8 +9,12 @@ use crate::{Determinism, Producer, Recipe};
 
 #[test]
 fn a_verification_is_named_as_it_is_serialised() -> TestResult {
-  for how in [Verification::Hashed, Verification::Stamped] {
+  // Pinned: a verification is written into reports, so its text never moves.
+  assert_eq!(serde_json::to_string(&Verification::ALL)?, r#"["hashed","stamped"]"#);
+
+  for how in Verification::ALL {
     assert_eq!(serde_json::to_value(how)?, serde_json::json!(how.name()));
+    assert_eq!(how.name().parse::<Verification>(), Ok(how));
   }
 
   Ok(())

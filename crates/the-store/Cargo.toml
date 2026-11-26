@@ -12,6 +12,7 @@ authors.workspace = true
 testing = []
 
 [dependencies]
+the-macros.workspace = true
 blake3 = { workspace = true, features = ["mmap"] }
 rayon.workspace = true
 serde.workspace = true

@@ -61,7 +61,7 @@ const GROUP_CONTEXT: &str = "thought-embeddings 2026-11 artifact group v1";
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, crate::Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Determinism {
   /// Same recipe, same bytes (ingestion, views, statistics). A second, different output is an error.
