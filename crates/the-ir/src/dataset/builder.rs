@@ -9,6 +9,7 @@ use super::capability::Capability;
 use super::index::{DatasetIndex, RecordingEntry, StreamSummary, level_counts};
 use crate::card::DatasetCard;
 use crate::error::IrError;
+use crate::ids::{SubjectId, TaskId};
 use crate::json::write_json;
 use crate::layout::{DATASET_JSON, EventKind, IR_VERSION, NO_TEXT, StreamKind, event, event_text};
 use crate::recording::{Recording, RecordingId};
@@ -77,11 +78,11 @@ pub struct DatasetBuilder {
   /// Each text holds its first reader, as an index into `interned`, and whether a second subject has read it since.
   readers: BTreeMap<ContentId, Readers>,
   /// Every non-aggregate subject added so far, to its index in the order first seen.
-  interned: BTreeMap<String, u16>,
+  interned: BTreeMap<SubjectId, u16>,
   /// Subjects with neural samples for some event.
-  subjects: BTreeSet<String>,
+  subjects: BTreeSet<SubjectId>,
   /// Tasks of every recording.
-  tasks: BTreeSet<String>,
+  tasks: BTreeSet<TaskId>,
   /// Capabilities found so far.
   found: Found,
   /// Whether every neural stream so far has complete positions.
@@ -341,7 +342,8 @@ impl DatasetBuilder {
     }
 
     // Refused before anything is interned, so a refusal leaves the builder as it was.
-    if !id.aggregate && !self.interned.contains_key(&id.subject) && self.interned.len() > usize::from(u16::MAX) {
+    if !id.aggregate && !self.interned.contains_key(id.subject.as_str()) && self.interned.len() > usize::from(u16::MAX)
+    {
       return Err(IrError::invalid(
         &scan.dir,
         format!(
@@ -388,13 +390,13 @@ impl DatasetBuilder {
   /// The index of `subject`, interning it on first sight.
   ///
   /// The caller has checked that a new subject still fits in `u16`; one that does not would share the last index.
-  fn intern(&mut self, subject: &str) -> u16 {
+  fn intern(&mut self, subject: &SubjectId) -> u16 {
     if let Some(&index) = self.interned.get(subject) {
       return index;
     }
 
     let index = u16::try_from(self.interned.len()).unwrap_or(u16::MAX);
-    self.interned.insert(subject.to_owned(), index);
+    self.interned.insert(subject.clone(), index);
 
     index
   }

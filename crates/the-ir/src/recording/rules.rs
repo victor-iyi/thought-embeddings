@@ -8,14 +8,7 @@ use std::path::Path;
 
 use super::meta::{FeatureSpec, StreamMeta};
 use crate::error::IrError;
-
-/// Whether `name` can name a stream: non-empty and made of `[a-z0-9_]`, so it is a safe folder name everywhere.
-fn is_safe_name(name: &str) -> bool {
-  !name.is_empty()
-    && name
-      .chars()
-      .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
+use crate::ids::stream_slug;
 
 /// Checks one stream's description as [`RecordingWriter::add_stream`](crate::RecordingWriter::add_stream) does.
 ///
@@ -27,7 +20,7 @@ fn is_safe_name(name: &str) -> bool {
 /// [`IrError::Invalid`] at `dir` for a repeated or unsafe name, a rate that is not finite and positive, or no
 /// channels, checked in that order.
 pub(super) fn check_stream(dir: &Path, name: &str, taken: bool, rate_hz: f64, channels: usize) -> Result<(), IrError> {
-  if taken || !is_safe_name(name) {
+  if taken || stream_slug(name).is_err() {
     return Err(IrError::invalid(
       dir,
       format!("stream name {name:?} is repeated or not [a-z0-9_]+"),
@@ -130,11 +123,11 @@ mod tests {
   #[test]
   fn stream_names_are_lowercase_ascii_digits_and_underscores() {
     for name in ["eeg", "meg_2", "_", "0"] {
-      assert!(is_safe_name(name), "{name:?}");
+      assert!(stream_slug(name).is_ok(), "{name:?}");
     }
 
     for name in ["", "EEG", "e-g", "e/g", "..", "é"] {
-      assert!(!is_safe_name(name), "{name:?}");
+      assert!(stream_slug(name).is_err(), "{name:?}");
     }
   }
 }

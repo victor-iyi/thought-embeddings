@@ -1,6 +1,7 @@
 //! Tests of the recording metadata: per-slot counts, thread-count independence and the constructors.
 
 use super::*;
+use crate::ids::{DatasetId, SubjectId, TaskId};
 use crate::layout::NONE;
 
 /// The plain way to count, as the oracle: one String per row, counted in a string-keyed map.
@@ -91,7 +92,11 @@ fn a_large_table_counts_the_same_on_one_thread_and_on_many() -> Result<(), rayon
 
 #[test]
 fn the_constructors_leave_every_optional_field_unset() {
-  let id = RecordingId::new("demo", "S01", "reading");
+  let id = RecordingId::new(
+    DatasetId::from_static("demo"),
+    SubjectId::new("S01"),
+    TaskId::new("reading"),
+  );
 
   assert_eq!(
     (id.dataset.as_str(), id.subject.as_str(), id.task.as_str()),

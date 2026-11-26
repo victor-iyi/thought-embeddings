@@ -53,7 +53,9 @@ fn a_subject_past_the_limit_is_refused_before_anything_is_added() -> Result<(), 
 
   // A builder that has already seen every subject its two-byte reader index can name.
   let mut full = DatasetBuilder::new(crate::testing::card());
-  full.interned = (0..=u16::MAX).map(|n| (format!("subject {n}"), n)).collect();
+  full.interned = (0..=u16::MAX)
+    .map(|n| (SubjectId::new(format!("subject {n}")), n))
+    .collect();
 
   let refused = full.add(Key::from_bytes([1; 32]), &recording);
 
@@ -70,8 +72,8 @@ fn a_subject_past_the_limit_is_refused_before_anything_is_added() -> Result<(), 
   let mut known = DatasetBuilder::new(crate::testing::card());
 
   known.interned = (0..u16::MAX)
-    .map(|n| (format!("subject {n}"), n))
-    .chain([("S1".to_owned(), u16::MAX)])
+    .map(|n| (SubjectId::new(format!("subject {n}")), n))
+    .chain([(SubjectId::new("S1"), u16::MAX)])
     .collect();
 
   known.add(Key::from_bytes([1; 32]), &recording)?;

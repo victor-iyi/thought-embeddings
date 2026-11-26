@@ -16,10 +16,10 @@ fn every_recording_holds_exactly_its_l2_samples_and_the_verdict_is_kept_in_the_s
   for corpus in [Corpus::Zuco1, Corpus::Zuco2] {
     let id = corpus.adapter().id();
     let work = tempfile::tempdir().unwrap();
-    corpus_of(&work.path().join(id), corpus);
+    corpus_of(&work.path().join(id.as_str()), corpus);
 
     let store = Store::open(work.path().join("store")).unwrap();
-    let summary = build_of(&store, &work.path().join(id), corpus);
+    let summary = build_of(&store, &work.path().join(id.as_str()), corpus);
     let idle = Cancel::new();
 
     let artifacts: Vec<_> = summary

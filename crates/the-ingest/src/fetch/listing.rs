@@ -371,7 +371,7 @@ pub(crate) fn listed_blocking(
   settings: &Settings,
 ) -> Result<Vec<RemoteFile>, IngestError> {
   let Some(remote) = adapter.remote() else {
-    return Err(IngestError::NoRemote(adapter.id().to_owned()));
+    return Err(IngestError::NoRemote(adapter.id().to_string()));
   };
 
   options.cancel.check()?;
@@ -410,7 +410,7 @@ pub(super) async fn listed_async(
   settings: &Settings,
 ) -> Result<Vec<RemoteFile>, IngestError> {
   let Some(remote) = adapter.remote() else {
-    return Err(IngestError::NoRemote(adapter.id().to_owned()));
+    return Err(IngestError::NoRemote(adapter.id().to_string()));
   };
 
   if options.cancel.is_cancelled() {

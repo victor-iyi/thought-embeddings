@@ -164,7 +164,7 @@ pub fn fetch_and_build_blocking(
   let fetch = closing(
     fetch_listed(
       store.clone(),
-      adapter.id().to_owned(),
+      adapter.id().to_string(),
       files,
       root.to_path_buf(),
       options.clone(),

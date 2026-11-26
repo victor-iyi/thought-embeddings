@@ -141,7 +141,7 @@ fn fetch_in(
 
   let work = fetch_listed(
     store.clone(),
-    adapter.id().to_owned(),
+    adapter.id().to_string(),
     files,
     root.to_path_buf(),
     options.clone(),
@@ -243,7 +243,7 @@ pub(crate) async fn fetch_dataset(
   let started = Instant::now();
   let files = listed_async(&store, adapter, &root, &options, &settings).await?;
 
-  let mut summary = fetch_listed(store, adapter.id().to_owned(), files, root, options, settings, done).await?;
+  let mut summary = fetch_listed(store, adapter.id().to_string(), files, root, options, settings, done).await?;
   summary.elapsed = started.elapsed();
 
   Ok(summary)

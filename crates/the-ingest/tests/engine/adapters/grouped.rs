@@ -6,7 +6,7 @@ use std::path::Path;
 
 use the_ingest::testing::{CheckedDemo, lower_text};
 use the_ingest::{Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Artifact, Cancel, FileEntry, Producer, producer};
 
 use super::demo::local;
@@ -16,8 +16,8 @@ use super::demo::local;
 pub(crate) struct Grouped;
 
 impl Adapter for Grouped {
-  fn id(&self) -> &'static str {
-    "demo"
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static("demo") }
   }
 
   fn card(&self) -> DatasetCard {

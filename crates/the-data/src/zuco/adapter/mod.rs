@@ -37,7 +37,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use the_adapter::samples::Precision;
 use the_adapter::{Adapter, IngestError, Job, Lowering, Native, Parity, Remote, Source, Unit, parity};
-use the_ir::{DatasetCard, Montage};
+use the_ir::{DatasetCard, DatasetId, Montage};
 use the_store::{Artifact, Cancel, FileEntry, Producer, producer};
 
 use super::l2::read_report;
@@ -112,7 +112,7 @@ pub struct Producers {
 #[derive(Debug, Clone, Copy)]
 pub struct Corpus {
   /// The dataset id every recording carries (`zuco1`).
-  pub dataset: &'static str,
+  pub dataset: &'static DatasetId,
   /// The adapter's name, as the card and every recording's provenance record it (`the_data::zuco1`).
   pub adapter: &'static str,
   /// The adapter's version: part of every lowering recipe, and recorded in each recording's provenance.
@@ -219,7 +219,7 @@ impl Corpus {
 }
 
 impl Adapter for Corpus {
-  fn id(&self) -> &'static str {
+  fn id(&self) -> &'static DatasetId {
     self.dataset
   }
 

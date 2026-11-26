@@ -17,19 +17,19 @@
 //! use std::path::Path;
 //!
 //! use the_adapter::{Adapter, IngestError, Job, Lowering, Source, Unit};
-//! use the_ir::{Access, DatasetCard, Modality, Paradigm};
+//! use the_ir::{Access, DatasetCard, DatasetId, Modality, Paradigm};
 //! use the_store::{FileEntry, Producer, producer};
 //!
 //! struct Notes;
 //!
 //! impl Adapter for Notes {
-//!   fn id(&self) -> &'static str {
-//!     "notes"
+//!   fn id(&self) -> &'static DatasetId {
+//!     const { &DatasetId::from_static("notes") }
 //!   }
 //!
 //!   fn card(&self) -> DatasetCard {
 //!     DatasetCard {
-//!       id: "notes".into(),
+//!       id: DatasetId::from_static("notes"),
 //!       name: "Notes".into(),
 //!       version: "1".into(),
 //!       modality: Modality::Eeg,
@@ -95,7 +95,7 @@ mod verify;
 
 use std::path::Path;
 
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Artifact, FileEntry, Producer};
 
 pub use job::Job;
@@ -117,7 +117,7 @@ pub struct Lowering<'a> {
 /// One dataset's adapter: the only dataset-specific code the engine runs.
 pub trait Adapter: Sync {
   /// The dataset's id (`alice-eeg`), as `datasets/registry.toml` lists it.
-  fn id(&self) -> &'static str;
+  fn id(&self) -> &'static DatasetId;
 
   /// The dataset's card: provenance, licence and what the source already did to the data.
   fn card(&self) -> DatasetCard;

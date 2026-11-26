@@ -35,7 +35,7 @@ use std::path::Path;
 use the_adapter::mat73::Mat73File;
 use the_adapter::samples::Precision;
 use the_adapter::{IngestError, Job};
-use the_ir::{DatasetCard, Modality, Montage, Paradigm};
+use the_ir::{DatasetCard, DatasetId, Modality, Montage, Paradigm};
 use the_store::{Cancel, FileEntry};
 
 use crate::zuco::layout::VARIABLE;
@@ -74,7 +74,7 @@ pub const OSF_PROJECT: &str = "2urht";
 /// use the_data::zuco::Task;
 /// use the_data::zuco2::ZUCO2;
 ///
-/// assert_eq!((ZUCO2.id(), ZUCO2.card().name.as_str()), ("zuco2", "ZuCo 2.0"));
+/// assert_eq!((ZUCO2.id().as_str(), ZUCO2.card().name.as_str()), ("zuco2", "ZuCo 2.0"));
 /// assert!(!ZUCO2.has(Task::Sr), "ZuCo 2.0 has no sentiment task");
 /// assert_eq!(
 ///   ZUCO2.place("/task2 - TSR/Matlab files/resultsYAC_TSR.mat").as_deref(),
@@ -82,7 +82,7 @@ pub const OSF_PROJECT: &str = "2urht";
 /// );
 /// ```
 pub static ZUCO2: Corpus = Corpus {
-  dataset: DATASET,
+  dataset: &DatasetId::from_static(DATASET),
   adapter: ADAPTER,
   adapter_version: ADAPTER_VERSION,
   card,
@@ -158,7 +158,7 @@ pub fn montage() -> Result<Montage, IngestError> {
 #[must_use]
 pub fn card() -> DatasetCard {
   DatasetCard {
-    id: DATASET.to_owned(),
+    id: const { DatasetId::from_static(DATASET) },
     name: "ZuCo 2.0".to_owned(),
     version: "2019 release".to_owned(),
     modality: Modality::Eeg,

@@ -108,7 +108,7 @@ impl Oracle {
         (
           name,
           PatternDigest {
-            blake3: hasher.finalize().to_hex().to_string(),
+            blake3: the_store::Key::from(hasher.finalize()),
             count,
           },
         )

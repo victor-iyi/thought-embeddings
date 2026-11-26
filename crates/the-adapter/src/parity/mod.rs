@@ -12,9 +12,9 @@
 //! ```
 //! use the_adapter::parity::{Agreement, Digest, PatternDigest, compare};
 //!
-//! let entry = |hash: &str, count| PatternDigest { blake3: hash.repeat(64), count };
-//! let ours = Digest::from([("a".to_owned(), entry("0", 2)), ("b".to_owned(), entry("1", 1))]);
-//! let theirs = Digest::from([("a".to_owned(), entry("0", 2)), ("b".to_owned(), entry("2", 1))]);
+//! let entry = |byte: u8, count| PatternDigest { blake3: the_store::Key::from_bytes([byte; 32]), count };
+//! let ours = Digest::from([("a".to_owned(), entry(0, 2)), ("b".to_owned(), entry(1, 1))]);
+//! let theirs = Digest::from([("a".to_owned(), entry(0, 2)), ("b".to_owned(), entry(2, 1))]);
 //!
 //! let report = compare(&ours, &theirs);
 //! assert!(!report.pass);
@@ -26,14 +26,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use the_store::Key;
+
 use crate::adapter::Compared;
 use crate::error::IngestError;
 
 /// One pattern's digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatternDigest {
-  /// BLAKE3 of every value fed, in order, as 64 hex digits.
-  pub blake3: String,
+  /// BLAKE3 of every value fed, in order; written as 64 lowercase hex digits.
+  pub blake3: Key,
   /// Values fed.
   pub count: u64,
 }
@@ -55,10 +57,12 @@ pub type Digest = BTreeMap<String, PatternDigest>;
 ///
 /// ```
 /// use the_adapter::parity::{Digest, PatternDigest, to_json};
+/// use the_store::Key;
 ///
-/// let digest = Digest::from([("x".to_owned(), PatternDigest { blake3: "ab".to_owned(), count: 3 })]);
+/// let digest = Digest::from([("x".to_owned(), PatternDigest { blake3: Key::from_bytes([0xab; 32]), count: 3 })]);
 /// let text = String::from_utf8(to_json(&digest)?).expect("JSON is UTF-8");
-/// assert_eq!(text, "{\n  \"x\": {\n    \"blake3\": \"ab\",\n    \"count\": 3\n  }\n}\n");
+/// let hash = "ab".repeat(32);
+/// assert_eq!(text, format!("{{\n  \"x\": {{\n    \"blake3\": \"{hash}\",\n    \"count\": 3\n  }}\n}}\n"));
 /// # Ok::<(), serde_json::Error>(())
 /// ```
 pub fn to_json(digest: &Digest) -> Result<Vec<u8>, serde_json::Error> {
@@ -123,7 +127,7 @@ pub struct ParityReport {
 /// ```
 /// use the_adapter::parity::{Agreement, Digest, PatternDigest, compare};
 ///
-/// let entry = PatternDigest { blake3: "ab".to_owned(), count: 3 };
+/// let entry = PatternDigest { blake3: the_store::Key::from_bytes([0xab; 32]), count: 3 };
 /// let ours = Digest::from([("x".to_owned(), entry.clone()), ("extra".to_owned(), entry.clone())]);
 /// let theirs = Digest::from([("x".to_owned(), entry)]);
 ///
@@ -190,11 +194,14 @@ pub fn compare(ours: &Digest, theirs: &Digest) -> ParityReport {
 /// ```
 /// use the_adapter::parity::compare_json;
 ///
-/// let digest = br#"{"x": {"blake3": "ab", "count": 3}}"#;
-/// let compared = compare_json(digest, digest)?;
+/// let digest = format!(r#"{{"x": {{"blake3": "{}", "count": 3}}}}"#, "ab".repeat(32));
+/// let compared = compare_json(digest.as_bytes(), digest.as_bytes())?;
 /// assert!(compared.pass);
 /// assert_eq!((compared.matched, compared.mismatched), (1, 0));
 /// assert!(compared.report.ends_with(b"}\n"));
+///
+/// // A hash is 64 lowercase hex digits: anything else is no digest.
+/// assert!(compare_json(br#"{"x": {"blake3": "AB", "count": 3}}"#, digest.as_bytes()).is_err());
 /// # Ok::<(), the_adapter::IngestError>(())
 /// ```
 pub fn compare_json(ours: &[u8], theirs: &[u8]) -> Result<Compared, IngestError> {

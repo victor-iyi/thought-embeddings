@@ -194,7 +194,7 @@ fn parse_arguments() -> Result<Option<Arguments>> {
     }
   }
 
-  let Some(corpus) = CORPORA.into_iter().find(|corpus| corpus.dataset == dataset) else {
+  let Some(corpus) = CORPORA.into_iter().find(|corpus| corpus.dataset == dataset.as_str()) else {
     bail!("--dataset must be zuco1 or zuco2, not {dataset:?}");
   };
 

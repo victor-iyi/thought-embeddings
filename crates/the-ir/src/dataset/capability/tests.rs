@@ -91,9 +91,26 @@ fn a_capability_parses_from_its_exact_name_only() {
   }
 
   for text in ["", " text.word", "Text.Word", "text"] {
-    assert!(
-      matches!(text.parse::<Capability>(), Err(IrError::Invalid { .. })),
-      "{text:?}"
-    );
+    assert!(text.parse::<Capability>().is_err(), "{text:?}");
   }
+
+  let error = "psychic".parse::<Capability>().err().map(|error| error.to_string());
+  assert!(
+    error.is_some_and(|message| message.starts_with("unknown capability 'psychic'; choose one of text.sentence"))
+  );
+}
+
+// Golden: these dotted names are written into every dataset.json and read from catalogues, in this order.
+#[test]
+fn capability_names_are_pinned() -> serde_json::Result<()> {
+  assert_eq!(
+    serde_json::to_string(&Capability::ALL)?,
+    concat!(
+      r#"["text.sentence","text.word","text.label","neural.sentence","neural.fixation","neural.word_onset","#,
+      r#""neural.trial","events.word","gaze.stream","gaze.features","montage.positions","subjects.multi","#,
+      r#""stimuli.shared","tasks.multi"]"#
+    )
+  );
+
+  Ok(())
 }

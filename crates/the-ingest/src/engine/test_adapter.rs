@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Remote, RemoteFile, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{FileEntry, Producer, Store};
 
 use super::Ready;
@@ -86,8 +86,8 @@ impl Arriving {
 }
 
 impl Adapter for Arriving {
-  fn id(&self) -> &'static str {
-    Demo::ID
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(Demo::ID) }
   }
 
   fn card(&self) -> DatasetCard {

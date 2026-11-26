@@ -58,10 +58,10 @@ fn batches_take_whole_runs_up_to_the_limit_and_a_longer_run_alone() {
 /// A recording writer in `dir` with one stream of one channel.
 fn one_channel(dir: &std::path::Path) -> Result<(RecordingWriter, StreamId), the_ir::IrError> {
   let id = the_ir::RecordingId {
-    dataset: "demo".to_owned(),
-    subject: "S1".to_owned(),
+    dataset: the_ir::DatasetId::from_static("demo"),
+    subject: the_ir::SubjectId::new("S1"),
     session: None,
-    task: "T".to_owned(),
+    task: the_ir::TaskId::new("T"),
     run: None,
     aggregate: false,
   };

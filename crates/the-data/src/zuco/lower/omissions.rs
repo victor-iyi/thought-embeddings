@@ -22,7 +22,7 @@ pub(super) fn omissions(
   unmeasured_gaze: bool,
   precision: Precision,
 ) -> Vec<Omission> {
-  let class = precision.class_name();
+  let class = precision.name();
   let kept = "kept in L2";
   let mut out = Vec::new();
 

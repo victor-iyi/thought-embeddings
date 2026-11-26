@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Remote, RemoteFile, Source, Unit};
-use the_ir::{Access, DatasetCard, Modality, Paradigm};
+use the_ir::{Access, DatasetCard, DatasetId, Modality, Paradigm};
 use the_store::{Cancel, FileEntry, Key, Producer, Store, producer};
 use tracing::Span;
 
@@ -140,13 +140,13 @@ struct Toy {
 }
 
 impl Adapter for Toy {
-  fn id(&self) -> &'static str {
-    "toy"
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static("toy") }
   }
 
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: "toy".to_owned(),
+      id: DatasetId::from_static("toy"),
       name: "Toy".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Remote, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Cancel, FileEntry, Producer, Store};
 
 use crate::fetch::retry::Retry;
@@ -25,8 +25,8 @@ const LISTING: &str = "/nodes/p/files/osfstorage/";
 struct OsfDemo;
 
 impl Adapter for OsfDemo {
-  fn id(&self) -> &'static str {
-    Demo::ID
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(Demo::ID) }
   }
 
   fn card(&self) -> DatasetCard {

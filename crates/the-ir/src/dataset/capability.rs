@@ -3,6 +3,7 @@
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use the_store::Closed;
 
 use crate::error::IrError;
 
@@ -10,7 +11,7 @@ use crate::error::IrError;
 ///
 /// Experiment recipes name the capabilities they need, so a recipe that cannot run on a dataset is refused before
 /// any work starts, not discovered halfway through. Each serialises as its dotted [`name`](Self::name), and parses
-/// from it.
+/// from it; the names are in declaration order, which is also their sort order.
 ///
 /// # Examples
 ///
@@ -23,7 +24,7 @@ use crate::error::IrError;
 /// assert_eq!("gaze.stream".parse::<Capability>().ok(), Some(Capability::GazeStream));
 /// assert!("telepathy".parse::<Capability>().is_err());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 pub enum Capability {
   /// Sentence texts exist.
   #[serde(rename = "text.sentence")]
@@ -67,72 +68,6 @@ pub enum Capability {
   /// At least two tasks.
   #[serde(rename = "tasks.multi")]
   TasksMulti,
-}
-
-impl Capability {
-  /// Every capability, in declaration order (which is also their sort order).
-  pub const ALL: [Self; 14] = [
-    Self::TextSentence,
-    Self::TextWord,
-    Self::TextLabel,
-    Self::NeuralSentence,
-    Self::NeuralFixation,
-    Self::NeuralWordOnset,
-    Self::NeuralTrial,
-    Self::EventsWord,
-    Self::GazeStream,
-    Self::GazeFeatures,
-    Self::MontagePositions,
-    Self::SubjectsMulti,
-    Self::StimuliShared,
-    Self::TasksMulti,
-  ];
-
-  /// The dotted name used in catalogues, in [`DATASET_JSON`](crate::layout::DATASET_JSON) and on the command line.
-  ///
-  /// See the [`Capability`] example.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::TextSentence => "text.sentence",
-      Self::TextWord => "text.word",
-      Self::TextLabel => "text.label",
-      Self::NeuralSentence => "neural.sentence",
-      Self::NeuralFixation => "neural.fixation",
-      Self::NeuralWordOnset => "neural.word_onset",
-      Self::NeuralTrial => "neural.trial",
-      Self::EventsWord => "events.word",
-      Self::GazeStream => "gaze.stream",
-      Self::GazeFeatures => "gaze.features",
-      Self::MontagePositions => "montage.positions",
-      Self::SubjectsMulti => "subjects.multi",
-      Self::StimuliShared => "stimuli.shared",
-      Self::TasksMulti => "tasks.multi",
-    }
-  }
-
-  /// The capability with this dotted name (such as `neural.sentence`), or `None` when no capability has it.
-  ///
-  /// Names are matched exactly: surrounding whitespace is not trimmed.
-  ///
-  /// See the [`Capability`] example.
-  #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|capability| capability.name() == name)
-  }
-}
-
-impl FromStr for Capability {
-  type Err = IrError;
-
-  /// Parses a capability's dotted name, exactly as [`Capability::from_name`] matches it.
-  ///
-  /// # Errors
-  ///
-  /// [`IrError::Invalid`] naming the text when no capability has that name.
-  fn from_str(name: &str) -> Result<Self, IrError> {
-    Self::from_name(name).ok_or_else(|| IrError::invalid("capability", format!("{name:?} is not a capability")))
-  }
 }
 
 /// What an experiment or protocol needs from a dataset: one capability, or several of which any one will do.
@@ -181,6 +116,12 @@ impl Requirement {
       .map(Self)
   }
 
+  /// The requirement any one of `options` meets, in the order given; what [`parse`](Self::parse) builds from text.
+  #[must_use]
+  pub fn any_of(options: &[Capability]) -> Self {
+    Self(options.to_vec())
+  }
+
   /// Whether `capabilities` meet it: whether they hold any one of its options.
   ///
   /// `capabilities` is what a dataset has, such as [`DatasetIndex::capabilities`](crate::DatasetIndex::capabilities).
@@ -202,6 +143,29 @@ impl Requirement {
 impl std::fmt::Display for Requirement {
   /// Writes the options' dotted names joined by `|`, the form [`Requirement::parse`] reads back.
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    AnyOf(&self.0).fmt(f)
+  }
+}
+
+/// Borrowed options of one requirement, written as [`Requirement`] writes them (`a|b`) without building one.
+///
+/// # Examples
+///
+/// ```
+/// use the_ir::{AnyOf, Capability};
+///
+/// let options = [Capability::NeuralFixation, Capability::NeuralWordOnset];
+///
+/// assert_eq!(AnyOf(&options).to_string(), "neural.fixation|neural.word_onset");
+/// assert_eq!(serde_json::to_string(&AnyOf(&options))?, r#""neural.fixation|neural.word_onset""#);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnyOf<'a>(pub &'a [Capability]);
+
+impl std::fmt::Display for AnyOf<'_> {
+  /// Writes the dotted names joined by `|`.
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     // Written straight to the formatter: no list of names and no joined string is built first.
     for (index, capability) in self.0.iter().enumerate() {
       if index > 0 {
@@ -212,6 +176,13 @@ impl std::fmt::Display for Requirement {
     }
 
     Ok(())
+  }
+}
+
+impl Serialize for AnyOf<'_> {
+  /// Writes the one string it displays as.
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(self)
   }
 }
 

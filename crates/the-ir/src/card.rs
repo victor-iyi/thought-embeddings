@@ -13,6 +13,9 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
+use the_store::Closed;
+
+use crate::ids::DatasetId;
 
 /// The recording technique.
 ///
@@ -27,7 +30,7 @@ use serde::{Deserialize, Serialize};
 /// assert_eq!(Modality::from_name("ieeg"), Some(Modality::Ieeg));
 /// assert_eq!(Modality::from_name("EEG"), None, "names are matched exactly");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Modality {
   /// Scalp electroencephalography.
@@ -44,34 +47,6 @@ pub enum Modality {
   Fmri,
 }
 
-impl Modality {
-  /// Every modality, in declaration order: what a listing or a catalogue check iterates.
-  pub const ALL: [Self; 6] = [Self::Eeg, Self::Meg, Self::EegMeg, Self::Ieeg, Self::Fnirs, Self::Fmri];
-
-  /// The name used in cards, catalogues and the command line; equal to its serde form.
-  ///
-  /// See the [`Modality`] example.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Eeg => "eeg",
-      Self::Meg => "meg",
-      Self::EegMeg => "eeg_meg",
-      Self::Ieeg => "ieeg",
-      Self::Fnirs => "fnirs",
-      Self::Fmri => "fmri",
-    }
-  }
-
-  /// The modality with this name, or `None` when no modality has it; names are matched exactly.
-  ///
-  /// See the [`Modality`] example.
-  #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|modality| modality.name() == name)
-  }
-}
-
 /// How language reached (or left) the participant.
 ///
 /// Its [`name`](Self::name) is its serde form, used in cards, catalogues and on the command line.
@@ -85,7 +60,7 @@ impl Modality {
 /// assert_eq!(Paradigm::from_name("rsvp_reading"), Some(Paradigm::RsvpReading));
 /// assert_eq!(Paradigm::from_name("reading"), None);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Paradigm {
   /// Self-paced reading of whole sentences on screen, usually with eye tracking.
@@ -104,43 +79,6 @@ pub enum Paradigm {
   ImageViewing,
 }
 
-impl Paradigm {
-  /// Every paradigm, in declaration order: what a listing or a catalogue check iterates.
-  pub const ALL: [Self; 7] = [
-    Self::NaturalReading,
-    Self::RsvpReading,
-    Self::Listening,
-    Self::ImaginedSpeech,
-    Self::InnerSpeech,
-    Self::OvertSpeech,
-    Self::ImageViewing,
-  ];
-
-  /// The name used in cards, catalogues and the command line; equal to its serde form.
-  ///
-  /// See the [`Paradigm`] example.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::NaturalReading => "natural_reading",
-      Self::RsvpReading => "rsvp_reading",
-      Self::Listening => "listening",
-      Self::ImaginedSpeech => "imagined_speech",
-      Self::InnerSpeech => "inner_speech",
-      Self::OvertSpeech => "overt_speech",
-      Self::ImageViewing => "image_viewing",
-    }
-  }
-
-  /// The paradigm with this name, or `None` when no paradigm has it; names are matched exactly.
-  ///
-  /// See the [`Paradigm`] example.
-  #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|paradigm| paradigm.name() == name)
-  }
-}
-
 /// How the data is obtained, from least to most restricted.
 ///
 /// # Examples
@@ -152,7 +90,7 @@ impl Paradigm {
 /// assert!(Access::Open < Access::Registration && Access::Request < Access::Agreement);
 /// assert_eq!(serde_json::to_string(&Access::Registration).unwrap(), r#""registration""#);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
   /// Downloadable without an account.
@@ -174,10 +112,10 @@ pub enum Access {
 /// # Examples
 ///
 /// ```
-/// use the_ir::{Access, DatasetCard, Modality, Paradigm};
+/// use the_ir::{Access, DatasetCard, DatasetId, Modality, Paradigm};
 ///
 /// let card = DatasetCard {
-///   id: "demo".into(),
+///   id: DatasetId::from_static("demo"),
 ///   name: "Demo reading corpus".into(),
 ///   version: "1.0".into(),
 ///   modality: Modality::Eeg,
@@ -198,7 +136,7 @@ pub enum Access {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatasetCard {
   /// The short identifier every command, catalogue entry and store pin uses, such as `alice-eeg`.
-  pub id: String,
+  pub id: DatasetId,
   /// The full name, such as `Alice in Wonderland EEG`.
   pub name: String,
   /// The release lowered, as the source names it.
@@ -264,6 +202,27 @@ mod tests {
       let unique: std::collections::BTreeSet<_> = names.iter().collect();
       assert_eq!(unique.len(), names.len(), "{names:?}");
     }
+
+    Ok(())
+  }
+
+  // Golden: these names are written into every dataset.json and read by catalogues, so they may not change.
+  #[test]
+  fn names_and_serde_forms_are_pinned() -> serde_json::Result<()> {
+    assert_eq!(
+      serde_json::to_string(&Modality::ALL)?,
+      r#"["eeg","meg","eeg_meg","ieeg","fnirs","fmri"]"#
+    );
+
+    assert_eq!(
+      serde_json::to_string(&Paradigm::ALL)?,
+      r#"["natural_reading","rsvp_reading","listening","imagined_speech","inner_speech","overt_speech","image_viewing"]"#
+    );
+
+    assert_eq!(
+      serde_json::to_string(&Access::ALL)?,
+      r#"["open","registration","request","agreement"]"#
+    );
 
     Ok(())
   }

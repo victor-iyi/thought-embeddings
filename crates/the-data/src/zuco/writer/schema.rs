@@ -127,8 +127,8 @@ impl L2Writer {
       }
     }
 
-    segments.eeg = named(SegmentKind::ALL.map(SegmentKind::name), eeg);
-    segments.et = named(EtKind::ALL.map(EtKind::name), et);
+    segments.eeg = named(SegmentKind::NAMES, eeg);
+    segments.et = named(EtKind::NAMES, et);
 
     segments.alignment = alignment
       .into_iter()
@@ -237,16 +237,10 @@ impl L2Writer {
         blocks: &block::NAMES,
       },
       codes: Codes {
-        source: Source::ALL.map(|s| match s {
-          Source::None => "none",
-          Source::Block => "block",
-          Source::Sentence => "sentence",
-          Source::Segment => "segment",
-          Source::Et => "et",
-        }),
-        segment_kind: SegmentKind::ALL.map(SegmentKind::name),
+        source: Source::NAMES,
+        segment_kind: SegmentKind::NAMES,
         frame: Frame::ALL.map(Frame::path),
-        et_kind: EtKind::ALL.map(EtKind::name),
+        et_kind: EtKind::NAMES,
         alignment_none: ALIGNMENT_NONE,
         none: NONE,
         no_ref: NO_REF,

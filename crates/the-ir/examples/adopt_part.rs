@@ -12,8 +12,8 @@
 
 use the_ir::layout::{self, span};
 use the_ir::{
-  Channel, ChannelKind, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId, RecordingWriter,
-  SignalForm, StreamKind, Unit,
+  Channel, ChannelKind, DatasetId, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId,
+  RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, Unit,
 };
 use the_store::NpyWriter;
 
@@ -43,7 +43,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   );
 
   // 2. A recording with one stream of the same width as the file.
-  let id = RecordingId::new("demo", "S01", "reading");
+  let id = RecordingId::new(
+    DatasetId::from_static("demo"),
+    SubjectId::new("S01"),
+    TaskId::new("reading"),
+  );
   let provenance = Provenance::new("the_ir::examples::adopt_part", 1, "eeg.npy");
   let mut writer = RecordingWriter::create(&recording, id, SignalForm::Segmented, provenance, vec![])?;
 

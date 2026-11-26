@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use the_store::{Key, Store};
+use the_store::{Closed, Key, Store};
 
 use crate::util::read_json;
 use the_adapter::IngestError;
@@ -73,8 +73,9 @@ pub enum ParityStatus {
   },
 }
 
-/// A unit's parity outcome without its evidence: all the gate decides on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A unit's parity outcome without its evidence: all the gate decides on. Its names are [`ParityStatus`]'s tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", no_from_str)]
 pub enum ParityState {
   /// No reference digest was compared yet.
   Unchecked,
@@ -93,12 +94,7 @@ impl std::str::FromStr for ParityState {
   ///
   /// [`IngestError::UnknownParityState`] for any other text.
   fn from_str(text: &str) -> Result<Self, Self::Err> {
-    match text {
-      "unchecked" => Ok(Self::Unchecked),
-      "pass" => Ok(Self::Pass),
-      "fail" => Ok(Self::Fail),
-      other => Err(IngestError::UnknownParityState(other.to_owned())),
-    }
+    Self::from_name(text).ok_or_else(|| IngestError::UnknownParityState(text.to_owned()))
   }
 }
 

@@ -27,8 +27,8 @@ use std::path::Path;
 
 use the_ingest::{Adapter, IngestError, Job, Lowering, Options, Source, Unit, build};
 use the_ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, Event, EventKind, Level, Modality, Montage, Paradigm,
-  Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind,
+  Access, Channel, ChannelKind, ChannelStatus, DatasetCard, DatasetId, Event, EventKind, Level, Modality, Montage,
+  Paradigm, Provenance, RecordingId, RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId,
 };
 use the_store::{FileEntry, Producer, Store, producer};
 
@@ -96,14 +96,14 @@ const RATE_HZ: f64 = 100.0;
 struct Csv;
 
 impl Adapter for Csv {
-  fn id(&self) -> &'static str {
-    DATASET
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static(DATASET) }
   }
 
   /// Provenance, licence and what the source already did to the data (nothing, here).
   fn card(&self) -> DatasetCard {
     DatasetCard {
-      id: DATASET.to_owned(),
+      id: const { DatasetId::from_static(DATASET) },
       name: "CSV demo".to_owned(),
       version: "1".to_owned(),
       modality: Modality::Eeg,
@@ -178,10 +178,10 @@ impl Adapter for Csv {
     let path = source.path().to_path_buf();
 
     let id = RecordingId {
-      dataset: DATASET.to_owned(),
-      subject: input.unit.subject.clone(),
+      dataset: const { DatasetId::from_static(DATASET) },
+      subject: SubjectId::new(input.unit.subject.clone()),
       session: None,
-      task: "read".to_owned(),
+      task: TaskId::new("read"),
       run: None,
       aggregate: false,
     };

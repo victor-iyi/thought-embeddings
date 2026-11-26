@@ -132,7 +132,7 @@ pub(crate) fn schedule(
   refuse_waiting_here()?;
 
   let started = Instant::now();
-  let dataset = adapter.id();
+  let dataset = adapter.id().as_str();
   let swept = store.sweep_staging()?;
 
   info!(target: TARGET, dataset, jobs = options.jobs, "building as the files arrive");

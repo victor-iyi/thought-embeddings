@@ -44,13 +44,13 @@ struct StreamWriter {
 ///
 /// ```
 /// use the_ir::{
-///   Channel, ChannelKind, Event, EventKind, Level, Montage, Provenance, RecordingId, RecordingWriter, SignalForm,
-///   StreamKind, Unit,
+///   Channel, ChannelKind, DatasetId, Event, EventKind, Level, Montage, Provenance, RecordingId, RecordingWriter,
+///   SignalForm, StreamKind, SubjectId, TaskId, Unit,
 /// };
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let dir = tempfile::tempdir()?;
-/// let id = RecordingId::new("demo", "S01", "cued");
+/// let id = RecordingId::new(DatasetId::from_static("demo"), SubjectId::new("S01"), TaskId::new("cued"));
 /// let provenance = Provenance::new("the_data::demo", 1, "S01.csv");
 /// let mut writer = RecordingWriter::create(dir.path(), id, SignalForm::Continuous, provenance, vec![])?;
 ///
@@ -108,11 +108,13 @@ impl RecordingWriter {
   /// # Examples
   ///
   /// ```
-  /// use the_ir::{EventKind, FeatureSpec, Provenance, RecordingId, RecordingWriter, SignalForm};
+  /// use the_ir::{
+  ///   DatasetId, EventKind, FeatureSpec, Provenance, RecordingId, RecordingWriter, SignalForm, SubjectId, TaskId,
+  /// };
   ///
   /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
   /// let dir = tempfile::tempdir()?;
-  /// let id = RecordingId::new("demo", "S1", "reading");
+  /// let id = RecordingId::new(DatasetId::from_static("demo"), SubjectId::new("S1"), TaskId::new("reading"));
   /// let provenance = Provenance::new("the_data::demo", 1, "S1.mat");
   /// let trt = FeatureSpec {
   ///   name: "TRT".into(),
@@ -262,6 +264,8 @@ impl RecordingWriter {
 mod tests {
   use std::fs;
 
+  use crate::{DatasetId, SubjectId, TaskId};
+
   use super::*;
 
   #[test]
@@ -270,7 +274,7 @@ mod tests {
     let dir = root.path().join("gone");
     fs::create_dir(&dir)?;
 
-    let id = RecordingId::new("d", "s", "t");
+    let id = RecordingId::new(DatasetId::from_static("d"), SubjectId::new("s"), TaskId::new("t"));
     let provenance = Provenance::new("a", 1, "s");
     let writer = RecordingWriter::create(&dir, id, SignalForm::Continuous, provenance, vec![])?;
 

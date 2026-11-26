@@ -22,6 +22,7 @@
 //! ```
 
 use serde::Serialize;
+use the_store::Closed;
 
 // 2: prefix slices are stored whole in their own column (the lowering adopts it instead of reassembling them), and
 // char and one-element values have a zstd frame of their own (the lowering reads only those, not the whole blob).
@@ -256,10 +257,21 @@ pub mod kind {
   pub const COMPLEX: u8 = 2;
 }
 
-/// Where a value's data lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+/// Where a value's data lives; [`Source::from_code`] reads a value of the [`kind::SOURCE`] column.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco::layout::Source;
+///
+/// assert_eq!(Source::from_code(Source::Segment.code()), Some(Source::Segment));
+/// assert_eq!(Source::from_code(5), None);
+/// assert_eq!(Source::Et.name(), "et");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Closed)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
+#[closed(code)]
 pub enum Source {
   /// No data: a container, a zero-byte `[]` or a value with zero elements.
   None = 0,
@@ -274,33 +286,23 @@ pub enum Source {
   Et = 4,
 }
 
-impl Source {
-  /// Every source, in code order.
-  pub const ALL: [Self; 5] = [Self::None, Self::Block, Self::Sentence, Self::Segment, Self::Et];
-
-  /// The source with this code (a value of the [`kind::SOURCE`] column), or `None` for a code no source has.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::layout::Source;
-  ///
-  /// assert_eq!(Source::from_code(Source::Segment as u8), Some(Source::Segment));
-  /// assert_eq!(Source::from_code(5), None);
-  /// ```
-  #[must_use]
-  pub fn from_code(code: u8) -> Option<Self> {
-    Self::ALL.get(usize::from(code)).copied()
-  }
-}
-
-/// Which zstd frame of `fields/` holds a value block.
+/// Which zstd frame of `fields/` holds a value block; [`Frame::from_code`] reads a value of the [`block::FRAME`]
+/// column.
 ///
 /// The split is by value shape, not by meaning: a reader of text and scalars (the IR lowering) decompresses the
 /// small frame alone, a few MB, instead of the whole blob.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco::layout::Frame;
+///
+/// assert_eq!((Frame::from_code(1), Frame::from_code(2)), (Some(Frame::Small), None));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Closed)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
+#[closed(code = u64)]
 pub enum Frame {
   /// [`FIELDS_BLOB`]: every block of a value of two or more elements that is not char.
   Bulk = 0,
@@ -310,24 +312,6 @@ pub enum Frame {
 }
 
 impl Frame {
-  /// Every frame, in code order.
-  pub const ALL: [Self; 2] = [Self::Bulk, Self::Small];
-
-  /// The frame with this code (a value of the [`block::FRAME`] column), or `None` for a code no frame has.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::layout::Frame;
-  ///
-  /// assert_eq!(Frame::from_code(1), Some(Frame::Small));
-  /// assert_eq!(Frame::from_code(2), None);
-  /// ```
-  #[must_use]
-  pub fn from_code(code: u64) -> Option<Self> {
-    usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
-  }
-
   /// The frame a value's blocks go to: [`Small`](Self::Small) for a char value or one of exactly one element.
   ///
   /// `numel` is the value's element count: the product of its dims.
@@ -364,10 +348,20 @@ impl Frame {
   }
 }
 
-/// How an EEG segment's samples are stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+/// How an EEG segment's samples are stored; its name keys `report.json`'s `segments.eeg` and `schema.json`'s codes.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco::layout::SegmentKind;
+///
+/// assert_eq!((SegmentKind::from_code(3), SegmentKind::from_code(-1)), (Some(SegmentKind::Own), None));
+/// assert_eq!(SegmentKind::PrefixSlice.name(), "prefix_slice");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Closed)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
+#[closed(code = i64)]
 pub enum SegmentKind {
   /// The slot has no `rawEEG` element (only `rawET`).
   Absent = 0,
@@ -381,51 +375,20 @@ pub enum SegmentKind {
   Other = 4,
 }
 
-impl SegmentKind {
-  /// Every kind, in code order.
-  pub const ALL: [Self; 5] = [Self::Absent, Self::Slice, Self::PrefixSlice, Self::Own, Self::Other];
-
-  /// The kind with this code (a value of the [`segment::KIND`] column), or `None` for a code no kind has, a
-  /// negative one included.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::layout::SegmentKind;
-  ///
-  /// assert_eq!(SegmentKind::from_code(3), Some(SegmentKind::Own));
-  /// assert_eq!(SegmentKind::from_code(-1), None);
-  /// ```
-  #[must_use]
-  pub fn from_code(code: i64) -> Option<Self> {
-    usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
-  }
-
-  /// The name used in reports (`report.json`'s `segments.eeg` keys) and in `schema.json`.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::layout::SegmentKind;
-  ///
-  /// assert_eq!(SegmentKind::PrefixSlice.name(), "prefix_slice");
-  /// ```
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Absent => "absent",
-      Self::Slice => "slice",
-      Self::PrefixSlice => "prefix_slice",
-      Self::Own => "own",
-      Self::Other => "other",
-    }
-  }
-}
-
-/// How an eye-tracking segment is stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+/// How an eye-tracking segment is stored; its name keys `report.json`'s `segments.et` and `schema.json`'s codes.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco::layout::EtKind;
+///
+/// assert_eq!((EtKind::from_code(1), EtKind::from_code(3)), (Some(EtKind::Samples), None));
+/// assert_eq!(EtKind::Samples.name(), "samples");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Closed)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
+#[closed(code = i64)]
 pub enum EtKind {
   /// The slot has no `rawET` element.
   Absent = 0,
@@ -433,43 +396,4 @@ pub enum EtKind {
   Samples = 1,
   /// Anything else: stored as a generic value.
   Other = 2,
-}
-
-impl EtKind {
-  /// Every kind, in code order.
-  pub const ALL: [Self; 3] = [Self::Absent, Self::Samples, Self::Other];
-
-  /// The kind with this code (a value of the [`segment::ET_KIND`] column), or `None` for a code no kind has, a
-  /// negative one included.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::layout::EtKind;
-  ///
-  /// assert_eq!(EtKind::from_code(1), Some(EtKind::Samples));
-  /// assert_eq!(EtKind::from_code(3), None);
-  /// ```
-  #[must_use]
-  pub fn from_code(code: i64) -> Option<Self> {
-    usize::try_from(code).ok().and_then(|code| Self::ALL.get(code)).copied()
-  }
-
-  /// The name used in reports (`report.json`'s `segments.et` keys) and in `schema.json`.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::layout::EtKind;
-  ///
-  /// assert_eq!(EtKind::Samples.name(), "samples");
-  /// ```
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Absent => "absent",
-      Self::Samples => "samples",
-      Self::Other => "other",
-    }
-  }
 }

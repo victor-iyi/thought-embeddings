@@ -26,7 +26,6 @@
 //! };
 //!
 //! assert_eq!(the_io::block_on(doubled, &cancel)??, 42);
-//! assert_eq!(the_io::STATUS.name, env!("CARGO_PKG_NAME"), "the status names its own crate");
 //! # Ok::<(), the_io::IoError>(())
 //! ```
 
@@ -42,8 +41,6 @@ mod runtime;
 #[cfg(test)]
 mod testing;
 
-use the_store::CrateStatus;
-
 pub use block::block_on;
 pub use bridge::{blocking, compute};
 pub use class::Class;
@@ -56,11 +53,3 @@ pub use runtime::{runtime, runtimes_built, try_runtime};
 
 /// The most downloads at once, and their default: the bound of `THE_DOWNLOADS`.
 pub const MAX_DOWNLOADS: usize = 6;
-
-/// This crate's status: its name, the phase that builds it, whether that phase's gate has passed, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-io",
-  phase: 0,
-  built: false,
-  summary: "The one async runtime, for sockets and timers",
-};

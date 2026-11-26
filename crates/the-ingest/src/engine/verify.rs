@@ -283,7 +283,7 @@ pub fn verify(
   references: &Path,
   options: &Options,
 ) -> Result<VerifySummary, IngestError> {
-  let dataset = adapter.id();
+  let dataset = adapter.id().as_str();
 
   let Some(parity) = adapter.native().and_then(Native::parity) else {
     return Err(IngestError::NoParity(dataset.to_owned()));
@@ -323,7 +323,7 @@ pub fn verify(
   let dataset_key = restated?;
 
   if let Some(key) = dataset_key {
-    store.pin(&dataset_pin(dataset), &key)?;
+    store.pin(&dataset_pin(adapter.id()), &key)?;
   }
 
   Ok(VerifySummary {
@@ -346,7 +346,7 @@ pub fn verify(
 /// again, [`IngestError::MissingArtifact`] if the index must be built from recordings and one is gone,
 /// [`IngestError::Store`] if the store fails.
 fn restate(store: &Store, adapter: &dyn Adapter, source: &SourceIndex) -> Result<Option<Key>, IngestError> {
-  let dataset = adapter.id();
+  let dataset = adapter.id().as_str();
 
   let Some((published, built)) = pinned_index_artifact(store, dataset)? else {
     return Ok(None);

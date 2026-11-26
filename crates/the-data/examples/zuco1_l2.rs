@@ -139,7 +139,7 @@ fn main() -> Result<()> {
   );
 
   for (pattern, entry) in &digest {
-    println!("   {pattern:<44} {:>8}  {}", entry.count, &entry.blake3[..16]);
+    println!("   {pattern:<44} {:>8}  {}", entry.count, &entry.blake3.to_hex()[..16]);
   }
 
   Ok(())

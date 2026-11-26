@@ -120,6 +120,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Serialize;
+use the_store::Closed;
 
 pub use digest::{sha256_file, sha256_hex};
 pub use files::{FetchOptions, Obtained};
@@ -177,14 +178,16 @@ pub const PARTIAL: &str = ".part";
 /// ```
 /// use the_ingest::Fetched;
 ///
-/// for outcome in [Fetched::Present, Fetched::Downloaded, Fetched::Resumed] {
+/// assert_eq!(serde_json::to_string(&Fetched::ALL)?, r#"["present","downloaded","resumed"]"#);
+///
+/// for outcome in Fetched::ALL {
 ///   assert_eq!(serde_json::to_value(outcome)?, outcome.name());
 /// }
 ///
 /// assert_eq!(Fetched::Resumed.name(), "resumed");
 /// # Ok::<(), serde_json::Error>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Fetched {
   /// It was already in the source folder at its published size (or, with no published size, at any size).
@@ -193,18 +196,6 @@ pub enum Fetched {
   Downloaded,
   /// A `.part` file left by an earlier run was completed, its bytes kept.
   Resumed,
-}
-
-impl Fetched {
-  /// The name a report prints; equal to its serde form.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Present => "present",
-      Self::Downloaded => "downloaded",
-      Self::Resumed => "resumed",
-    }
-  }
 }
 
 /// One file of a [`FetchSummary`].

@@ -11,9 +11,9 @@ use std::path::Path;
 
 use the_ir::layout::{event, event_text, extent};
 use the_ir::{
-  Access, Capability, Channel, ChannelKind, ContentId, Dataset, DatasetBuilder, DatasetCard, Event, EventKind,
-  FeatureSpec, Frame, Level, Modality, Montage, Paradigm, PositionsProvenance, Provenance, Recording, RecordingId,
-  RecordingWriter, Requirement, SignalForm, StreamKind, Timing, Unit,
+  Access, Capability, Channel, ChannelKind, ContentId, Dataset, DatasetBuilder, DatasetCard, DatasetId, Event,
+  EventKind, FeatureSpec, Frame, Level, Modality, Montage, Paradigm, PositionsProvenance, Provenance, Recording,
+  RecordingId, RecordingWriter, Requirement, SignalForm, StreamKind, SubjectId, TaskId, Timing, Unit,
 };
 use the_store::{Determinism, FileEntry, Outcome, Producer, Recipe, Store};
 
@@ -142,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The dataset's card: what an adapter states once, in code.
 fn card() -> DatasetCard {
   DatasetCard {
-    id: "walkthrough".to_owned(),
+    id: DatasetId::from_static("walkthrough"),
     name: "IR walkthrough".to_owned(),
     version: "1".to_owned(),
     modality: Modality::Eeg,
@@ -184,7 +184,7 @@ fn lower(
   card: &DatasetCard,
   subject: &str,
 ) -> Result<Vec<FileEntry>, Box<dyn std::error::Error + Send + Sync>> {
-  let id = RecordingId::new(&card.id, subject, "reading");
+  let id = RecordingId::new(card.id.clone(), SubjectId::new(subject), TaskId::new("reading"));
   let provenance = Provenance::new(&card.adapter, card.adapter_version, format!("synthetic/{subject}"));
 
   let gaze_duration = FeatureSpec {

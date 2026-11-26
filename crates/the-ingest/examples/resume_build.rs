@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use the_ingest::testing::Demo;
 use the_ingest::{Adapter, IngestError, Job, Lowering, Options, Source, Unit, build, pinned_dataset};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{Cancel, FileEntry, Outcome, Producer, Store};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -107,7 +107,7 @@ impl Interrupted {
 // Every answer is the demo's own, so the recordings it writes are keyed exactly as the demo's are: the build that
 // follows, run with the plain demo, finds them.
 impl Adapter for Interrupted {
-  fn id(&self) -> &'static str {
+  fn id(&self) -> &'static DatasetId {
     self.demo.id()
   }
 

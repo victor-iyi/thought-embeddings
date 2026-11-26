@@ -102,13 +102,3 @@ pub use the_adapter::{
   Adapter, Compared, IngestError, Job, Lowering, Native, Parity, Probe, Remote, RemoteFile, Source, Unit, adapter,
   error, hdf5, mat, mat73, probe, probe_with, source,
 };
-
-use the_store::CrateStatus;
-
-/// This crate's status: its phase, whether that phase's gate has passed, and a one-line summary for the status table.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-ingest",
-  phase: 1,
-  built: true,
-  summary: "Dataset-agnostic engine: fetch (resumable, checksummed), single-read parse, lower, index, parity",
-};

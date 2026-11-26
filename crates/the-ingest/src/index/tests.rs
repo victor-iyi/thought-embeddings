@@ -77,6 +77,10 @@ fn a_status_reduces_to_its_state_and_names_its_evidence() {
   }
 
   assert!(matches!("Pass".parse::<ParityState>(), Err(IngestError::UnknownParityState(text)) if text == "Pass"));
+  assert_eq!(
+    "Pass".parse::<ParityState>().map_err(|error| error.to_string()),
+    Err(r#"unknown parity state "Pass": expected 'unchecked', 'pass' or 'fail'"#.to_owned())
+  );
 }
 
 // The source index is an artifact readers outside Rust (the Python package) parse: its JSON shape is a format.
@@ -179,7 +183,7 @@ fn an_empty_verified_index_passes_the_gate() {
 #[test]
 fn pins_are_named_by_kind_and_dataset() {
   assert_eq!(source_pin("zuco1"), "source.zuco1");
-  assert_eq!(dataset_pin("zuco1"), "dataset.zuco1");
+  assert_eq!(dataset_pin(&the_ir::DatasetId::from_static("zuco1")), "dataset.zuco1");
 }
 
 #[test]

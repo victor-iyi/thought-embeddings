@@ -5,7 +5,7 @@ use std::path::Path;
 
 use the_ingest::testing::Demo;
 use the_ingest::{Adapter, IngestError, Job, Lowering, Source, Unit};
-use the_ir::DatasetCard;
+use the_ir::{DatasetCard, DatasetId};
 use the_store::{FileEntry, Producer};
 
 /// A source file of two sentences.
@@ -23,8 +23,8 @@ pub(crate) fn local() -> Demo {
 pub(crate) struct Doubled;
 
 impl Adapter for Doubled {
-  fn id(&self) -> &'static str {
-    "demo"
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static("demo") }
   }
 
   fn card(&self) -> DatasetCard {

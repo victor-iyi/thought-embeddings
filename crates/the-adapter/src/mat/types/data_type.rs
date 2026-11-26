@@ -1,10 +1,11 @@
 //! The type codes of data element tags: how a payload is stored.
 
-use std::fmt;
+use the_store::Closed;
 
 use super::class::NumericClass;
 
-/// The type code of a data element tag (`miINT8` .. `miUTF32`); codes 8, 10 and 11 are reserved by the format.
+/// The type code of a data element tag (`miINT8` .. `miUTF32`); codes 8, 10 and 11 are reserved by the format. A
+/// name is the format's own, such as `miDOUBLE`.
 ///
 /// # Examples
 ///
@@ -16,38 +17,53 @@ use super::class::NumericClass;
 /// assert_eq!(double.numeric_class(), Some(NumericClass::Double));
 /// assert_eq!(DataType::from_code(8), None);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Closed)]
 #[repr(u32)]
 pub enum DataType {
   /// `miINT8`.
+  #[closed(rename = "miINT8")]
   Int8 = 1,
   /// `miUINT8`.
+  #[closed(rename = "miUINT8")]
   UInt8 = 2,
   /// `miINT16`.
+  #[closed(rename = "miINT16")]
   Int16 = 3,
   /// `miUINT16`.
+  #[closed(rename = "miUINT16")]
   UInt16 = 4,
   /// `miINT32`.
+  #[closed(rename = "miINT32")]
   Int32 = 5,
   /// `miUINT32`.
+  #[closed(rename = "miUINT32")]
   UInt32 = 6,
   /// `miSINGLE`.
+  #[closed(rename = "miSINGLE")]
   Single = 7,
   /// `miDOUBLE`.
+  #[closed(rename = "miDOUBLE")]
   Double = 9,
   /// `miINT64`.
+  #[closed(rename = "miINT64")]
   Int64 = 12,
   /// `miUINT64`.
+  #[closed(rename = "miUINT64")]
   UInt64 = 13,
   /// `miMATRIX`: an array with flags, dimensions, a name and a payload.
+  #[closed(rename = "miMATRIX")]
   Matrix = 14,
   /// `miCOMPRESSED`: a zlib stream holding one more data element.
+  #[closed(rename = "miCOMPRESSED")]
   Compressed = 15,
   /// `miUTF8`.
+  #[closed(rename = "miUTF8")]
   Utf8 = 16,
   /// `miUTF16`.
+  #[closed(rename = "miUTF16")]
   Utf16 = 17,
   /// `miUTF32`.
+  #[closed(rename = "miUTF32")]
   Utf32 = 18,
 }
 
@@ -110,32 +126,48 @@ impl DataType {
       Self::Matrix | Self::Compressed | Self::Utf8 | Self::Utf16 | Self::Utf32 => return None,
     })
   }
-
-  /// The format's own name, such as `miDOUBLE`.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Int8 => "miINT8",
-      Self::UInt8 => "miUINT8",
-      Self::Int16 => "miINT16",
-      Self::UInt16 => "miUINT16",
-      Self::Int32 => "miINT32",
-      Self::UInt32 => "miUINT32",
-      Self::Single => "miSINGLE",
-      Self::Double => "miDOUBLE",
-      Self::Int64 => "miINT64",
-      Self::UInt64 => "miUINT64",
-      Self::Matrix => "miMATRIX",
-      Self::Compressed => "miCOMPRESSED",
-      Self::Utf8 => "miUTF8",
-      Self::Utf16 => "miUTF16",
-      Self::Utf32 => "miUTF32",
-    }
-  }
 }
 
-impl fmt::Display for DataType {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(self.name())
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_format_names_are_unchanged() {
+    let codes = [1, 2, 3, 4, 5, 6, 7, 9, 12, 13, 14, 15, 16, 17, 18];
+    let names = codes.map(|code| DataType::from_code(code).map_or("", DataType::name));
+
+    assert_eq!(
+      names,
+      [
+        "miINT8",
+        "miUINT8",
+        "miINT16",
+        "miUINT16",
+        "miINT32",
+        "miUINT32",
+        "miSINGLE",
+        "miDOUBLE",
+        "miINT64",
+        "miUINT64",
+        "miMATRIX",
+        "miCOMPRESSED",
+        "miUTF8",
+        "miUTF16",
+        "miUTF32",
+      ]
+    );
+
+    assert_eq!(
+      NumericClass::ALL.map(NumericClass::name),
+      [
+        "double", "single", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64"
+      ]
+    );
+
+    assert_eq!(
+      NumericClass::ALL.map(NumericClass::code),
+      [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    );
   }
 }

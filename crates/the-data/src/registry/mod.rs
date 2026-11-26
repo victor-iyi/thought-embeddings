@@ -31,12 +31,23 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use the_adapter::IngestError;
 use the_ir::Capability;
+use the_store::Closed;
 
 /// The registry as it was when this binary was built.
 const REGISTRY: &str = include_str!("../../../../datasets/registry.toml");
 
-/// How far a dataset has come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// How far a dataset has come; [`ALL`](Self::ALL) runs from the furthest along to the least, and a name is the
+/// registry file's `status` value.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::registry::Status;
+///
+/// assert_eq!(Status::Implemented.name(), "implemented");
+/// assert_eq!(Status::Candidate.name(), "candidate");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
   /// It has an adapter in [`crate::ADAPTERS`].
@@ -45,30 +56,6 @@ pub enum Status {
   Planned,
   /// Researched and kept for later.
   Candidate,
-}
-
-impl Status {
-  /// Every status, from the furthest along to the least.
-  pub const ALL: [Self; 3] = [Self::Implemented, Self::Planned, Self::Candidate];
-
-  /// The name the registry file uses for this status (its `status` value).
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::registry::Status;
-  ///
-  /// assert_eq!(Status::Implemented.name(), "implemented");
-  /// assert_eq!(Status::Candidate.name(), "candidate");
-  /// ```
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Implemented => "implemented",
-      Self::Planned => "planned",
-      Self::Candidate => "candidate",
-    }
-  }
 }
 
 /// One dataset of the registry: the fields a command or a check needs; the file holds the rest.

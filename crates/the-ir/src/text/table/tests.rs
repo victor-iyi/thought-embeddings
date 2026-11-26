@@ -497,7 +497,7 @@ proptest! {
     let mut table = TextTable::new();
 
     for (text, level) in &texts {
-      let level = Level::from_code(*level).ok_or_else(|| TestCaseError::fail("level"))?;
+      let level = Level::from_column(*level).ok_or_else(|| TestCaseError::fail("level"))?;
 
       // A text that is empty once normalised is refused; every other one gets the id of its level and text.
       if let Ok(id) = table.insert(level, text) {
@@ -521,7 +521,7 @@ proptest! {
     let mut table = TextTable::new();
 
     for (text, level) in &texts {
-      let level = Level::from_code(*level).ok_or_else(|| TestCaseError::fail("level"))?;
+      let level = Level::from_column(*level).ok_or_else(|| TestCaseError::fail("level"))?;
       // A text that is empty once normalised is refused; the table simply does not hold it.
       let _ = table.insert(level, text);
     }

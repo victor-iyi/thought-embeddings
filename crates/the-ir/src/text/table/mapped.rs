@@ -87,7 +87,7 @@ impl Mapped {
   /// The level and text of the unit in `row`.
   fn unit(&self, row: &[u64; unit::WIDTH]) -> Option<(Level, &str)> {
     // `open` checked every row's level, range and encoding, so a stored row always yields its unit.
-    let level = Level::from_code(row[unit::LEVEL])?;
+    let level = Level::from_column(row[unit::LEVEL])?;
     let start = usize::try_from(row[unit::START]).ok()?;
     let end = start.checked_add(usize::try_from(row[unit::LEN]).ok()?)?;
     let text = std::str::from_utf8(self.bytes.data().get(start..end)?).ok()?;
@@ -126,7 +126,7 @@ impl Mapped {
 
   /// The level of `id`, without reading its text.
   pub(super) fn level(&self, id: ContentId) -> Option<Level> {
-    self.find(id).and_then(|row| Level::from_code(row[unit::LEVEL]))
+    self.find(id).and_then(|row| Level::from_column(row[unit::LEVEL]))
   }
 
   /// The level and text of `id`.
@@ -169,7 +169,7 @@ fn check_unit(dir: &Path, rows: &[[u64; unit::WIDTH]], data: &[u8], index: usize
     .ok_or_else(|| invalid(format!("text {id:016x} leaves {TEXT_BYTES}")))?;
 
   let text = std::str::from_utf8(bytes).map_err(|error| invalid(format!("text {id:016x} is not UTF-8: {error}")))?;
-  let level = Level::from_code(level).ok_or_else(|| invalid(format!("text level {level}")))?;
+  let level = Level::from_column(level).ok_or_else(|| invalid(format!("text level {level}")))?;
 
   if text.is_empty() {
     return Err(invalid(format!("text {id:016x} is empty")));

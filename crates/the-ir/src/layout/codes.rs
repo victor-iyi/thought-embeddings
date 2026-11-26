@@ -3,8 +3,7 @@
 //! Event kind, timing and role are table columns; signal form and stream kind live in a recording's description.
 
 use serde::{Deserialize, Serialize};
-
-use crate::coded::coded;
+use the_store::Closed;
 
 /// What an event is; its [`code`](Self::code) is stored in the [`event::KIND`](super::event::KIND) column.
 ///
@@ -20,8 +19,9 @@ use crate::coded::coded;
 /// assert_eq!(EventKind::Fixation.name(), "fixation");
 /// assert_eq!(EventKind::from_code(-1), None);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
+#[closed(code = i64)]
 #[repr(u8)]
 pub enum EventKind {
   /// A sentence on screen or in the ear, from its first word to its last.
@@ -35,14 +35,6 @@ pub enum EventKind {
   /// One cued trial (an imagined word, an image, a concept), with its label as the text.
   Trial = 4,
 }
-
-coded!(EventKind, code: i64, column: i64, [
-  Sentence => "sentence",
-  Word => "word",
-  Fixation => "fixation",
-  WordOnset => "word_onset",
-  Trial => "trial",
-]);
 
 /// How the source knows when an event happened; views that time-lock to onsets can demand the strong kinds.
 ///
@@ -59,8 +51,9 @@ coded!(EventKind, code: i64, column: i64, [
 /// assert_eq!(Timing::from_code(8), None);
 /// assert_eq!(Timing::from_name("forced_alignment"), Some(Timing::ForcedAlignment));
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
+#[closed(code = i64)]
 #[repr(u8)]
 pub enum Timing {
   /// The source does not say, or the event has no extent.
@@ -81,17 +74,6 @@ pub enum Timing {
   Interpolated = 7,
 }
 
-coded!(Timing, code: i64, column: i64, [
-  Unknown => "unknown",
-  EyeTracker => "eye_tracker",
-  Trigger => "trigger",
-  Photodiode => "photodiode",
-  ForcedAlignment => "forced_alignment",
-  Manual => "manual",
-  Derived => "derived",
-  Interpolated => "interpolated",
-]);
-
 /// An event's part among concurrent stimuli (two talkers, a story in babble).
 ///
 /// Its [`code`](Self::code) is stored in the [`event::ROLE`](super::event::ROLE) column; an event with one stimulus is
@@ -106,8 +88,9 @@ coded!(Timing, code: i64, column: i64, [
 /// assert_eq!(Role::Attended.name(), "attended");
 /// assert_eq!(Role::from_name("mixture"), Some(Role::Mixture));
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
+#[closed(code = i64)]
 #[repr(u8)]
 pub enum Role {
   /// The only stimulus.
@@ -121,14 +104,6 @@ pub enum Role {
   /// A distractor with no language content of interest (babble, noise).
   Distractor = 4,
 }
-
-coded!(Role, code: i64, column: i64, [
-  Sole => "sole",
-  Attended => "attended",
-  Unattended => "unattended",
-  Mixture => "mixture",
-  Distractor => "distractor",
-]);
 
 /// How a recording's signal was released; stored in [`RecordingMeta::form`](crate::RecordingMeta::form).
 ///
@@ -171,7 +146,7 @@ pub enum SignalForm {
 /// assert_eq!(StreamKind::from_name("neural"), Some(StreamKind::Neural));
 /// assert_eq!(StreamKind::ALL.map(StreamKind::name), ["neural", "gaze", "audio", "auxiliary"]);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamKind {
   /// Brain activity: EEG, MEG, iEEG.
@@ -182,32 +157,6 @@ pub enum StreamKind {
   Audio,
   /// Anything else recorded alongside.
   Auxiliary,
-}
-
-impl StreamKind {
-  /// Every kind, in declaration order: what a listing or a command line's choices iterate.
-  pub const ALL: [Self; 4] = [Self::Neural, Self::Gaze, Self::Audio, Self::Auxiliary];
-
-  /// The name used in metadata and on the command line; equal to its serde form.
-  ///
-  /// See the [`StreamKind`] example.
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Neural => "neural",
-      Self::Gaze => "gaze",
-      Self::Audio => "audio",
-      Self::Auxiliary => "auxiliary",
-    }
-  }
-
-  /// The kind with this name, or `None` when no kind has it; names are matched exactly.
-  ///
-  /// See the [`StreamKind`] example.
-  #[must_use]
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|kind| kind.name() == name)
-  }
 }
 
 #[cfg(test)]
@@ -243,8 +192,34 @@ mod tests {
     assert_eq!((Timing::from_code(8), Role::from_code(5)), (None, None));
   }
 
+  // Golden: these names are written into every recording.json and dataset.json in the store, and the codes into
+  // every events table, so a change to either is a change to persisted bytes.
   #[test]
-  fn names_are_the_serde_form_and_read_back() -> serde_json::Result<()> {
+  fn names_codes_and_serde_forms_are_pinned() -> serde_json::Result<()> {
+    assert_eq!(
+      serde_json::to_string(&EventKind::ALL)?,
+      r#"["sentence","word","fixation","word_onset","trial"]"#
+    );
+
+    assert_eq!(
+      serde_json::to_string(&Timing::ALL)?,
+      r#"["unknown","eye_tracker","trigger","photodiode","forced_alignment","manual","derived","interpolated"]"#
+    );
+
+    assert_eq!(
+      serde_json::to_string(&Role::ALL)?,
+      r#"["sole","attended","unattended","mixture","distractor"]"#
+    );
+
+    assert_eq!(
+      serde_json::to_string(&StreamKind::ALL)?,
+      r#"["neural","gaze","audio","auxiliary"]"#
+    );
+
+    assert_eq!(EventKind::ALL.map(EventKind::code), [0, 1, 2, 3, 4]);
+    assert_eq!(Timing::ALL.map(Timing::code), [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(Role::ALL.map(Role::code), [0, 1, 2, 3, 4]);
+
     for kind in EventKind::ALL {
       assert_eq!(serde_json::to_value(kind)?, kind.name());
       assert_eq!(EventKind::from_name(kind.name()), Some(kind));
@@ -252,17 +227,14 @@ mod tests {
 
     for timing in Timing::ALL {
       assert_eq!(serde_json::to_value(timing)?, timing.name());
-      assert_eq!(Timing::from_name(timing.name()), Some(timing));
     }
 
     for role in Role::ALL {
       assert_eq!(serde_json::to_value(role)?, role.name());
-      assert_eq!(Role::from_name(role.name()), Some(role));
     }
 
     for kind in StreamKind::ALL {
       assert_eq!(serde_json::to_value(kind)?, kind.name());
-      assert_eq!(StreamKind::from_name(kind.name()), Some(kind));
     }
 
     assert_eq!(StreamKind::from_name("Neural"), None);

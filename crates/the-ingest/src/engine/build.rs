@@ -122,7 +122,7 @@ pub(super) fn build_present(
   options: &Options,
 ) -> Result<BuildSummary, IngestError> {
   let started = Instant::now();
-  let dataset = adapter.id();
+  let dataset = adapter.id().as_str();
   let swept = store.sweep_staging()?;
   let units = discover(adapter, root)?;
   let previous = previous_source(store, dataset)?;
@@ -171,7 +171,7 @@ pub(super) fn finish(
   started: Instant,
   swept: usize,
 ) -> Result<BuildSummary, IngestError> {
-  let dataset = adapter.id();
+  let dataset = adapter.id().as_str();
   let mut done = settle(order, results, &options.cancel, |unit| unit.name.clone())?;
   done.sort_by(|a, b| a.record.name.cmp(&b.record.name));
 
@@ -196,7 +196,7 @@ pub(super) fn finish(
 
   // An unchanged pin is not rewritten: the store reads it, finds the key it names and only flushes its folder.
   store.pin(&source_pin(dataset), &source_key)?;
-  store.pin(&dataset_pin(dataset), &key)?;
+  store.pin(&dataset_pin(adapter.id()), &key)?;
 
   let summary = BuildSummary {
     dataset: dataset.to_owned(),
@@ -247,7 +247,7 @@ pub(super) fn discover(adapter: &dyn Adapter, root: &Path) -> Result<Vec<Unit>, 
 
   if units.is_empty() {
     return Err(IngestError::NoUnits {
-      dataset: adapter.id().to_owned(),
+      dataset: adapter.id().to_string(),
       dir: root.to_path_buf(),
       expected: adapter.expected(),
     });

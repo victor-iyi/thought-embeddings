@@ -33,7 +33,7 @@ use crate::error::IngestError;
 ///
 ///     let mut digest = Digest::new();
 ///     if let Some(file) = file {
-///       let entry = PatternDigest { blake3: file.blake3.to_hex(), count: text.lines().count() as u64 };
+///       let entry = PatternDigest { blake3: file.blake3, count: text.lines().count() as u64 };
 ///       digest.insert("content".to_owned(), entry);
 ///     }
 ///
@@ -98,9 +98,8 @@ pub trait Parity: Sync {
 /// ```
 /// use the_adapter::parity::compare_json;
 ///
-/// let ours = br#"{"x": {"blake3": "ab", "count": 3}}"#;
-/// let theirs = br#"{"x": {"blake3": "ab", "count": 4}}"#;
-/// let compared = compare_json(ours, theirs)?;
+/// let digest = |count| format!(r#"{{"x": {{"blake3": "{}", "count": {count}}}}}"#, "ab".repeat(32));
+/// let compared = compare_json(digest(3).as_bytes(), digest(4).as_bytes())?;
 ///
 /// assert!(!compared.pass);
 /// assert_eq!((compared.matched, compared.mismatched), (0, 1));

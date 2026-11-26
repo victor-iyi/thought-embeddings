@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use the_ir::layout::{self, EVENT_TEXTS, EVENTS, EXTENTS, TEXT_BYTES, TEXT_UNITS};
 use the_ir::{
-  Channel, ChannelKind, DatasetBuilder, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId,
-  RecordingMeta, RecordingWriter, SignalForm, StreamKind, TextTable, Unit,
+  Channel, ChannelKind, DatasetBuilder, DatasetId, Event, EventKind, Level, Montage, Provenance, Recording,
+  RecordingId, RecordingMeta, RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, TextTable, Unit,
 };
 use the_store::{Key, Npy};
 
@@ -109,7 +109,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Each trial covers one row of a one-channel stream, and the labels cycle through `events / 10` distinct texts.
 fn write(dir: &Path, events: usize) -> Result<(), Box<dyn std::error::Error>> {
-  let id = RecordingId::new("throughput", "S01", "trials");
+  let id = RecordingId::new(
+    DatasetId::from_static("throughput"),
+    SubjectId::new("S01"),
+    TaskId::new("trials"),
+  );
   let provenance = Provenance::new("the_ir::examples::open_throughput", 1, "synthetic");
   let mut writer = RecordingWriter::create(dir, id, SignalForm::Continuous, provenance, vec![])?;
 

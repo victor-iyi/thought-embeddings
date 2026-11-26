@@ -44,7 +44,9 @@ mod tests;
 use std::path::Path;
 
 use the_adapter::{IngestError, Unit};
-use the_ir::{EventKind, FeatureSpec, Provenance, RecordingId, RecordingMeta, RecordingWriter, SpanId, StreamId};
+use the_ir::{
+  EventKind, FeatureSpec, Provenance, RecordingId, RecordingMeta, RecordingWriter, SpanId, StreamId, SubjectId, TaskId,
+};
 use the_store::{Cancel, FileEntry};
 
 use events::write_sentence;
@@ -149,10 +151,10 @@ fn lower_polling(
   ));
 
   let id = RecordingId {
-    dataset: corpus.dataset.to_owned(),
-    subject: unit.subject.clone(),
+    dataset: corpus.dataset.clone(),
+    subject: SubjectId::new(unit.subject.clone()),
     session: None,
-    task: unit.task.clone().unwrap_or_default(),
+    task: TaskId::new(unit.task.clone().unwrap_or_default()),
     run: None,
     aggregate: false,
   };

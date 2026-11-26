@@ -20,10 +20,10 @@ fn a_built_zuco2_dataset_reads_back_every_text_and_measure_and_each_double_as_it
 fn reads_back(corpus: Corpus, subjects: [&str; 2]) {
   let id = corpus.adapter().id();
   let work = tempfile::tempdir().unwrap();
-  let files = corpus_of(&work.path().join(id), corpus);
+  let files = corpus_of(&work.path().join(id.as_str()), corpus);
   let store = Store::open(work.path().join("store")).unwrap();
 
-  let summary = build_of(&store, &work.path().join(id), corpus);
+  let summary = build_of(&store, &work.path().join(id.as_str()), corpus);
 
   let index = &summary.index;
   assert_eq!(index.recordings.len(), 2);

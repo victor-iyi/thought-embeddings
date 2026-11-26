@@ -74,6 +74,7 @@ pub mod testing;
 pub mod writer;
 
 use serde::{Deserialize, Serialize};
+use the_store::Closed;
 
 pub use adapter::{Bytes, Corpus, Producers, ReadL2, ReadOrder, Summary};
 pub use check::{CHECK_FILE, CHECK_KIND, CHECK_VERSION, Tally, check_recipe, check_recording, checked};
@@ -89,7 +90,20 @@ pub use writer::{L2Writer, Written};
 pub const MATLAB_FILES: &str = "Matlab files";
 
 /// A reading task of the ZuCo corpora; each corpus records a subset of them ([`Corpus::tasks`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+///
+/// [`ALL`](Self::ALL) is ZuCo 1.0's own order (task 1, 2, 3); a task's name is how file names spell it, and how
+/// recordings carry it.
+///
+/// # Examples
+///
+/// ```
+/// use the_data::zuco::Task;
+///
+/// assert_eq!(Task::Tsr.name(), "TSR");
+/// assert_eq!("NR".parse::<Task>()?, Task::Nr);
+/// # Ok::<(), the_store::UnknownName>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 pub enum Task {
   /// Normal reading of movie reviews, rated for sentiment (ZuCo 1.0 only).
   #[serde(rename = "SR")]
@@ -100,29 +114,6 @@ pub enum Task {
   /// Task-specific reading: searching Wikipedia sentences for a relation.
   #[serde(rename = "TSR")]
   Tsr,
-}
-
-impl Task {
-  /// Every task, in ZuCo 1.0's own order (task 1, 2, 3).
-  pub const ALL: [Self; 3] = [Self::Sr, Self::Nr, Self::Tsr];
-
-  /// The task's name as it appears in file names (`SR`, `NR`, `TSR`), and as recordings carry it.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_data::zuco::Task;
-  ///
-  /// assert_eq!(Task::Tsr.name(), "TSR");
-  /// ```
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Sr => "SR",
-      Self::Nr => "NR",
-      Self::Tsr => "TSR",
-    }
-  }
 }
 
 /// The subject and task a results file name stands for, or `None` for any other name.
@@ -144,7 +135,7 @@ impl Task {
 pub fn parse_name(name: &str) -> Option<(String, Task)> {
   let stem = name.strip_prefix("results")?.strip_suffix(".mat")?;
   let (subject, task) = stem.split_once('_')?;
-  let task = Task::ALL.into_iter().find(|t| t.name() == task)?;
+  let task = Task::from_name(task)?;
   let valid = !subject.is_empty() && subject.chars().all(|c| c.is_ascii_alphanumeric());
 
   valid.then(|| (subject.to_owned(), task))
@@ -169,6 +160,34 @@ mod tests {
     assert_eq!(parse_name("results_NR.mat"), None);
     assert_eq!(parse_name("resultsZAB_NR.mat.tmp"), None);
     assert_eq!(parse_name(".DS_Store"), None);
+  }
+
+  #[test]
+  fn the_stored_names_of_every_closed_set_are_unchanged() -> Result<(), serde_json::Error> {
+    use super::layout::{EtKind, Frame, SegmentKind, Source};
+
+    assert_eq!(serde_json::to_string(&Task::ALL)?, r#"["SR","NR","TSR"]"#);
+    assert_eq!(
+      serde_json::to_string(&Source::ALL)?,
+      r#"["none","block","sentence","segment","et"]"#
+    );
+    assert_eq!(serde_json::to_string(&Frame::ALL)?, r#"["bulk","small"]"#);
+    assert_eq!(serde_json::to_string(&EtKind::ALL)?, r#"["absent","samples","other"]"#);
+    assert_eq!(
+      serde_json::to_string(&SegmentKind::ALL)?,
+      r#"["absent","slice","prefix_slice","own","other"]"#
+    );
+
+    assert_eq!(
+      Source::ALL.map(|source| source as u8),
+      [0, 1, 2, 3, 4],
+      "the stored column codes"
+    );
+    assert_eq!(Frame::ALL.map(|frame| frame as u8), [0, 1]);
+    assert_eq!(SegmentKind::ALL.map(|kind| kind as u8), [0, 1, 2, 3, 4]);
+    assert_eq!(EtKind::ALL.map(|kind| kind as u8), [0, 1, 2]);
+
+    Ok(())
   }
 
   #[test]

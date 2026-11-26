@@ -225,7 +225,9 @@ fn verify_republishes_the_dataset_index_only_if_it_was_lowered_from_the_verified
   reference(&references, "S1", A);
 
   // The dataset pin is moved back to the two-unit index: it was not lowered from the one-unit source.
-  store.pin(&the_ingest::dataset_pin("demo"), &both.key).unwrap();
+  store
+    .pin(&the_ir::DatasetId::from_static("demo").pin(), &both.key)
+    .unwrap();
 
   let checked = verify(&store, &CheckedDemo { spec: 1 }, &references, &Options::default()).unwrap();
   assert!(checked.source.verified);
@@ -237,7 +239,9 @@ fn verify_republishes_the_dataset_index_only_if_it_was_lowered_from_the_verified
     "the pin is left alone"
   );
 
-  store.pin(&the_ingest::dataset_pin("demo"), &one.key).unwrap();
+  store
+    .pin(&the_ir::DatasetId::from_static("demo").pin(), &one.key)
+    .unwrap();
 
   let republished = verify(&store, &CheckedDemo { spec: 1 }, &references, &Options::default()).unwrap();
   let key = republished.dataset.unwrap();
@@ -279,7 +283,9 @@ fn verify_does_not_republish_a_dataset_index_lowered_from_other_bytes_of_the_sam
 
   // As a build interrupted between its two pins leaves it: the source pin is B's, the dataset pin still A's index,
   // whose one recording has the same subject and task as B's but was lowered from A.
-  store.pin(&the_ingest::dataset_pin("demo"), &from_a.key).unwrap();
+  store
+    .pin(&the_ir::DatasetId::from_static("demo").pin(), &from_a.key)
+    .unwrap();
   reference(&references, "S1", B);
 
   let checked = verify(&store, &CheckedDemo { spec: 1 }, &references, &Options::default()).unwrap();
@@ -291,7 +297,9 @@ fn verify_does_not_republish_a_dataset_index_lowered_from_other_bytes_of_the_sam
   assert!(!dataset.index().verified);
 
   // Pointed at B's own index, the same verify republishes it, verified.
-  store.pin(&the_ingest::dataset_pin("demo"), &from_b.key).unwrap();
+  store
+    .pin(&the_ir::DatasetId::from_static("demo").pin(), &from_b.key)
+    .unwrap();
 
   let republished = verify(&store, &CheckedDemo { spec: 1 }, &references, &Options::default()).unwrap();
   let key = republished.dataset.unwrap();
@@ -606,7 +614,9 @@ fn verify_states_again_only_an_index_the_dataset_producer_wrote_and_builds_any_o
     })
     .unwrap();
 
-  store.pin(&the_ingest::dataset_pin("demo"), &foreign.key()).unwrap();
+  store
+    .pin(&the_ir::DatasetId::from_static("demo").pin(), &foreign.key())
+    .unwrap();
 
   reference(&references, "S1", A);
   reference(&references, "S2", B);

@@ -73,7 +73,7 @@ fn empty_values_of_every_shape_and_class_digest_with_their_own_dims() {
     spec.update(&word.to_le_bytes());
   }
 
-  assert_eq!(ours["sentenceData.e0"].blake3, spec.finalize().to_hex().to_string());
+  assert_eq!(ours["sentenceData.e0"].blake3, the_store::Key::from(spec.finalize()));
 
   assert_ne!(
     ours["sentenceData.e0"], ours["sentenceData.e1"],

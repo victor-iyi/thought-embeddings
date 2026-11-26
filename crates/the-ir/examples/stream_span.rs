@@ -10,8 +10,8 @@
 //! workspace's `res/tmp` that is removed on exit.
 
 use the_ir::{
-  Channel, ChannelKind, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId, RecordingWriter,
-  SignalForm, StreamKind, Unit,
+  Channel, ChannelKind, DatasetId, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId,
+  RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, Unit,
 };
 
 /// Channels of the made-up stream.
@@ -33,7 +33,11 @@ const BLOCK: usize = 1000;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   // 1. A recording with one stream, as for any other span.
   let dir = tempfile::tempdir_in(the_store::scratch_root()?)?;
-  let id = RecordingId::new("demo", "S01", "listening");
+  let id = RecordingId::new(
+    DatasetId::from_static("demo"),
+    SubjectId::new("S01"),
+    TaskId::new("listening"),
+  );
   let provenance = Provenance::new("the_ir::examples::stream_span", 1, "session.raw");
   let mut writer = RecordingWriter::create(dir.path(), id, SignalForm::Continuous, provenance, vec![])?;
 

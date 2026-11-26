@@ -218,8 +218,8 @@ struct ByAddress {
 }
 
 impl the_adapter::Adapter for ByAddress {
-  fn id(&self) -> &'static str {
-    crate::testing::Demo::ID
+  fn id(&self) -> &'static the_ir::DatasetId {
+    const { &the_ir::DatasetId::from_static(crate::testing::Demo::ID) }
   }
 
   fn card(&self) -> the_ir::DatasetCard {

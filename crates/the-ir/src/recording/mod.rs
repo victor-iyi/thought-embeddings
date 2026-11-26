@@ -6,13 +6,13 @@
 //!
 //! ```
 //! use the_ir::{
-//!   Channel, ChannelKind, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId, RecordingWriter,
-//!   SignalForm, StreamKind, Unit,
+//!   Channel, ChannelKind, DatasetId, Event, EventKind, Level, Montage, Provenance, Recording, RecordingId,
+//!   RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, Unit,
 //! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let dir = tempfile::tempdir()?;
-//! let id = RecordingId::new("demo", "S01", "cued");
+//! let id = RecordingId::new(DatasetId::from_static("demo"), SubjectId::new("S01"), TaskId::new("cued"));
 //! let provenance = Provenance::new("the_data::demo", 1, "S01.csv");
 //! let mut writer = RecordingWriter::create(dir.path(), id, SignalForm::Continuous, provenance, vec![])?;
 //!

@@ -34,7 +34,7 @@ use std::path::Path;
 use the_adapter::mat::{MatFile, VariableHeader};
 use the_adapter::samples::Precision;
 use the_adapter::{IngestError, Job};
-use the_ir::{DatasetCard, Modality, Montage, Paradigm};
+use the_ir::{DatasetCard, DatasetId, Modality, Montage, Paradigm};
 use the_store::{Cancel, FileEntry};
 
 use crate::zuco::layout::VARIABLE;
@@ -72,11 +72,11 @@ pub const OSF_PROJECT: &str = "q3zws";
 /// use the_adapter::Adapter;
 /// use the_data::zuco1::ZUCO1;
 ///
-/// assert_eq!((ZUCO1.id(), ZUCO1.card().name.as_str()), ("zuco1", "ZuCo 1.0"));
+/// assert_eq!((ZUCO1.id().as_str(), ZUCO1.card().name.as_str()), ("zuco1", "ZuCo 1.0"));
 /// assert_eq!(ZUCO1.tasks.len(), 3);
 /// ```
 pub static ZUCO1: Corpus = Corpus {
-  dataset: DATASET,
+  dataset: &DatasetId::from_static(DATASET),
   adapter: ADAPTER,
   adapter_version: ADAPTER_VERSION,
   card,
@@ -147,7 +147,7 @@ pub fn montage() -> Result<Montage, IngestError> {
 #[must_use]
 pub fn card() -> DatasetCard {
   DatasetCard {
-    id: DATASET.to_owned(),
+    id: const { DatasetId::from_static(DATASET) },
     name: "ZuCo 1.0".to_owned(),
     version: "2018 release".to_owned(),
     modality: Modality::Eeg,

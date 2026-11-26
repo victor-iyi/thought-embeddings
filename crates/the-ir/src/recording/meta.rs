@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::rules::{check_features, check_stream_descriptions};
 use crate::error::IrError;
+use crate::ids::{DatasetId, StreamName, SubjectId, TaskId};
 use crate::json::read_json;
 use crate::layout::{EventKind, IR_VERSION, RECORDING_JSON, SignalForm, StreamKind, event};
 use crate::montage::Montage;
@@ -35,7 +36,7 @@ use crate::text::{Level, TextTable};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamMeta {
   /// The stream's name, unique in the recording (`eeg`, `meg`, `gaze`); it names its folder.
-  pub name: String,
+  pub name: StreamName,
   /// What it carries.
   pub kind: StreamKind,
   /// Samples per second; finite and positive.
@@ -129,19 +130,23 @@ pub struct Omission {
 /// ```
 /// use the_ir::RecordingId;
 ///
-/// let id = RecordingId { session: Some("1".into()), ..RecordingId::new("demo", "S01", "reading") };
+/// use the_ir::{DatasetId, SubjectId, TaskId};
+///
+/// let demo = DatasetId::from_static("demo");
+/// let reading = RecordingId::new(demo, SubjectId::new("S01"), TaskId::new("reading"));
+/// let id = RecordingId { session: Some("1".into()), ..reading };
 /// assert_eq!((id.subject.as_str(), id.run, id.aggregate), ("S01", None, false));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RecordingId {
   /// The dataset's id.
-  pub dataset: String,
+  pub dataset: DatasetId,
   /// The subject's code, as the source gives it.
-  pub subject: String,
+  pub subject: SubjectId,
   /// The session, if the source has sessions.
   pub session: Option<String>,
   /// The task or condition (`NR`, `SR`, `listening`).
-  pub task: String,
+  pub task: TaskId,
   /// The run, if the source splits a session into runs.
   pub run: Option<String>,
   /// Whether this is an aggregate over subjects (a released grand average).
@@ -209,12 +214,12 @@ impl RecordingId {
   ///
   /// Set the other fields with struct update syntax, as in the [`RecordingId`] example.
   #[must_use]
-  pub fn new(dataset: impl Into<String>, subject: impl Into<String>, task: impl Into<String>) -> Self {
+  pub fn new(dataset: DatasetId, subject: SubjectId, task: TaskId) -> Self {
     Self {
-      dataset: dataset.into(),
-      subject: subject.into(),
+      dataset,
+      subject,
       session: None,
-      task: task.into(),
+      task,
       run: None,
       aggregate: false,
     }

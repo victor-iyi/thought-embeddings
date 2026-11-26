@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use the_adapter::{Adapter, IngestError, Job, Lowering, Native, Source, Unit};
-use the_ir::{Access, DatasetCard, Modality, Paradigm};
+use the_ir::{Access, DatasetCard, DatasetId, Modality, Paradigm};
 use the_store::{Cancel, Determinism, FileEntry, Producer, Recipe, Store, StoreError, producer};
 
 #[test]
@@ -177,7 +177,7 @@ struct MinimalNative;
 /// A dataset card holding only what the type requires.
 fn card() -> DatasetCard {
   DatasetCard {
-    id: "minimal".into(),
+    id: DatasetId::from_static("minimal"),
     name: "Minimal".into(),
     version: "1".into(),
     modality: Modality::Eeg,
@@ -210,8 +210,8 @@ impl Native for MinimalNative {
 }
 
 impl Adapter for Minimal {
-  fn id(&self) -> &'static str {
-    "minimal"
+  fn id(&self) -> &'static DatasetId {
+    const { &DatasetId::from_static("minimal") }
   }
 
   fn card(&self) -> DatasetCard {
