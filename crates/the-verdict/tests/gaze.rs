@@ -17,7 +17,7 @@ use the_verdict::{
   VerdictError, floor_ranking, gaze_features, gaze_features_from,
 };
 use the_view::testing::CohortSize;
-use the_view::{Frame, Read, testing};
+use the_view::{Frame, ReadRole, testing};
 
 /// A frame's unit readings, their unit rows and their gaze features.
 type Gazed = (Readings, Vec<u32>, Option<GazeFeatures>);
@@ -115,7 +115,7 @@ fn words_past_the_last_slot_fold_into_it_and_are_counted() -> TestResult {
 /// Overwrites the data of every sample part of every recording `frame` reads with all-ones bytes (a NaN in f32),
 /// keeping each file's header and length.
 fn poison_samples(store: &Store, frame: &Frame) -> TestResult {
-  for read in frame.reads().iter().filter(|read| read.role == Read::SAMPLES) {
+  for read in frame.reads().iter().filter(|read| read.role == ReadRole::Samples) {
     let artifact = store.get(&read.key)?.ok_or("the recording is stored")?;
 
     for stream in std::fs::read_dir(artifact.dir.join("streams"))? {

@@ -26,7 +26,7 @@ use crate::signal::Signal;
 pub(crate) use fold::Folded;
 pub use folds::FoldFrame;
 pub use positions::Positions;
-pub use reads::Read;
+pub use reads::{Read, ReadRole};
 pub(crate) use source::Source;
 pub use units::UnitMembers;
 

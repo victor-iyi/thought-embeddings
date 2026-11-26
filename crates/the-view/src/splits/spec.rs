@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use the_ir::EventKind;
+use the_store::Closed;
 
-/// What a unit does in a fold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// What a unit does in a fold; [`ALL`](Self::ALL) is in code order, the order of a fold's per-role counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
+#[closed(code)]
 pub enum Role {
   /// Trains the model.
   Train = 0,
@@ -22,9 +24,6 @@ pub enum Role {
 }
 
 impl Role {
-  /// Every role, in order.
-  pub const ALL: [Self; 4] = [Self::Train, Self::Validation, Self::Test, Self::Calibration];
-
   /// The role's slot in a fold's per-role counts.
   #[must_use]
   pub const fn index(self) -> usize {
@@ -37,54 +36,38 @@ impl Role {
   }
 }
 
-/// Why a unit has no role in a fold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+// The names key `Fold::excluded`, a map of text kept in text order, so a stored split reads and writes unchanged.
+/// Why a unit has no role in a fold; a name is the reason as [`Fold::excluded`] names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Closed)]
+#[closed(no_from_str)]
 pub(super) enum Exclusion {
   /// Its recording is an aggregate, with no subject.
+  #[closed(rename = "aggregate recording: no subject")]
   Aggregate,
   /// It has no samples in a neural stream.
+  #[closed(rename = "no neural samples")]
   NoNeural,
   /// It has no text, so it cannot be placed by stimulus.
+  #[closed(rename = "no text to place by stimulus")]
   NoText,
   /// It is the held-out subject's, on a stimulus not held out.
+  #[closed(rename = "held-out subject, stimulus not held out")]
   HeldOutOtherStimulus,
   /// It is the held-out subject's, on a near-duplicate of a calibration stimulus.
+  #[closed(rename = "held-out subject, near-duplicate or equal text of a calibration stimulus")]
   NearCalibration,
   /// It is a training subject's, on another task than the training task.
+  #[closed(rename = "training subject, another task")]
   OtherTask,
   /// It is a training subject's, on a held-out stimulus.
+  #[closed(rename = "training subject, held-out stimulus")]
   HeldOutStimulus,
   /// It is a training subject's, on a near-duplicate of a held-out stimulus.
+  #[closed(rename = "training subject, near-duplicate or equal text of a held-out stimulus")]
   NearHeldOut,
 }
 
 impl Exclusion {
-  /// Every reason, in order.
-  pub(super) const ALL: [Self; 8] = [
-    Self::Aggregate,
-    Self::NoNeural,
-    Self::NoText,
-    Self::HeldOutOtherStimulus,
-    Self::NearCalibration,
-    Self::OtherTask,
-    Self::HeldOutStimulus,
-    Self::NearHeldOut,
-  ];
-
-  /// The reason, as [`Fold::excluded`] names it.
-  pub(super) const fn name(self) -> &'static str {
-    match self {
-      Self::Aggregate => "aggregate recording: no subject",
-      Self::NoNeural => "no neural samples",
-      Self::NoText => "no text to place by stimulus",
-      Self::HeldOutOtherStimulus => "held-out subject, stimulus not held out",
-      Self::NearCalibration => "held-out subject, near-duplicate or equal text of a calibration stimulus",
-      Self::OtherTask => "training subject, another task",
-      Self::HeldOutStimulus => "training subject, held-out stimulus",
-      Self::NearHeldOut => "training subject, near-duplicate or equal text of a held-out stimulus",
-    }
-  }
-
   /// Whether excluding by this reason counts a stimulus in [`Fold::near_duplicates`].
   pub(super) const fn near(self) -> bool {
     matches!(self, Self::NearCalibration | Self::NearHeldOut)

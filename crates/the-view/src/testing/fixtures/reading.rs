@@ -2,7 +2,8 @@
 //! lies in another sentence's buffer.
 
 use the_ir::{
-  ChannelKind, ChannelStatus, Event, EventKind, FeatureSpec, IrError, Level, Paradigm, SignalForm, StreamKind, Unit,
+  ChannelKind, ChannelStatus, DatasetId, Event, EventKind, FeatureSpec, IrError, Level, Paradigm, SignalForm,
+  StreamKind, Unit,
 };
 use the_store::{Key, Store};
 
@@ -120,6 +121,9 @@ fn reading_on(
 ) -> Result<Key, IrError> {
   const EEG: usize = 8;
   const GAZE: usize = 4;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   let ids = subjects.iter().map(|subject| self::id(id, subject, "read")).collect();
 

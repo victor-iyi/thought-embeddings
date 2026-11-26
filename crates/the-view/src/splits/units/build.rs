@@ -44,15 +44,15 @@ fn gather(
       recordings
         .iter()
         .filter(|r| !r.meta().id.aggregate)
-        .map(|r| r.meta().id.subject.clone())
+        .map(|r| r.meta().id.subject.to_string())
         .collect(),
     ),
-    tasks: sorted(recordings.iter().map(|r| r.meta().id.task.clone()).collect()),
+    tasks: sorted(recordings.iter().map(|r| r.meta().id.task.to_string()).collect()),
   };
 
-  let index_of = |list: &[String], name: &String| {
+  let index_of = |list: &[String], name: &str| {
     list
-      .binary_search(name)
+      .binary_search_by(|entry| entry.as_str().cmp(name))
       .ok()
       .and_then(|i| u32::try_from(i).ok())
       .unwrap_or(NONE)

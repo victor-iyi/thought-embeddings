@@ -37,7 +37,7 @@
 //!   seed, read from its reports, for several labels with each report read once ([`plan_summaries`]), or from reports
 //!   a host already read ([`plan_card`], [`plan_summary_from_cards`]).
 //!
-//! **Status:** built in phase 2. Its `brute_force` tests hold every metric, floor and chance level equal to a
+//! Its `brute_force` tests hold every metric, floor and chance level equal to a
 //! brute-force count written from the definitions, on two committed synthetic cases, exact under ties.
 //!
 //! # Examples
@@ -102,25 +102,26 @@ pub use artifacts::{
   SCORECARD_VERSION, ScorecardRequest, StoredGaze, StoredReadings, StoredUnitReadings, cached_scorecard,
   column_readings, frame_readings, stored_gaze, unit_readings,
 };
-pub use error::{NpzError, VerdictError};
+pub use error::{EmbeddingSide, NpzError, VerdictError};
 pub use fit::{Fit, FitBasis, ModelFit};
 pub use floor::{
-  DEFAULT_RIDGE, FloorInputs, FloorSpec, FloorSweep, FloorsOver, FoldFloors, NamedFeatures, PieceCounts, SignatureKind,
-  TextTargets, TooFewTexts, features_to_text_rows, floor_ranking, floors_over, ridge_map,
+  DEFAULT_RIDGE, FLOOR_FORMS, FloorInputs, FloorNameError, FloorSpec, FloorSweep, FloorsOver, FoldFloors,
+  NamedFeatures, PieceCounts, SignatureKind, TextTargets, TooFewTexts, features_to_text_rows, floor_ranking,
+  floors_over, ridge_map,
 };
 pub use frames::{
   FrameReadings, GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, Selection, UnitReadings, gaze_features, gaze_features_from,
   has_gaze_route,
 };
-pub use gallery::{Gallery, GallerySpec, Positives};
+pub use gallery::{BandMismatch, Gallery, GalleryKind, GalleryName, GallerySpec, Positives, UnknownGallery};
 pub use kernel::{FirstHit, TIE_TOLERANCE, chance_rank_percentile, first_hit_under_ties, rank_percentile};
 pub use loso::{
   FOLD_ALPHA, FoldBasis, LosoSummary, MissingCell, MissingReason, PlanCell, PlanGroup, PlanSummary, Spread, plan_card,
   plan_summaries, plan_summary, plan_summary_from_cards,
 };
-pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Summary};
+pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Summary, UnknownMetric};
 pub use npz::{NpyArray, NpyData, Npz, NpzReadings, NpzWriter, TextVectors};
-pub use probe::{PROBE_RIDGE, PROBE_SEED, ProbeResult, length_probe};
+pub use probe::{PROBE_RIDGE, PROBE_SEED, ProbeResult, ProbeTarget, length_probe};
 pub use rank::{Chance, KS, Ranking, rank, rank_many, rank_many_with_budget, rank_with_budget};
 pub use readings::{ReadingColumns, Readings};
 pub use score::{Cosine, Embeddings, NORM_EPSILON, Normalised, Precomputed, ScoreSource};
@@ -129,13 +130,4 @@ pub use stats::{
   Bootstrap, Interval, LabelPermutation, PermutationTest, Stream, binomial_tail, bootstrap_ci, bootstrap_interval,
   draw, label_permutation_test, lgamma, paired_bootstrap_ci, paired_bootstrap_interval, quantile, round_half_even,
   sign_flip_test,
-};
-use the_store::CrateStatus;
-
-/// This crate's status: its name, the phase that builds it, whether it is built, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-verdict",
-  phase: 2,
-  built: true,
-  summary: "Evaluation: metrics that carry their basis, brain-free floors and statistics",
 };

@@ -138,7 +138,7 @@ pub fn scorecard(
   let basis = Basis {
     dataset: context.dataset.clone(),
     gallery: gallery.spec(),
-    gallery_key: gallery.key().to_owned(),
+    gallery_key: gallery.key(),
     positives: gallery.spec().positives(),
     queries: Queries {
       total: ranking.total,

@@ -5,7 +5,7 @@ mod common;
 
 use common::fold::TestResult;
 use the_store::Cancel;
-use the_verdict::{Embeddings, Fit, Readings, Stream, VerdictError, length_probe};
+use the_verdict::{Embeddings, Fit, ProbeTarget, Readings, Stream, VerdictError, length_probe};
 
 /// Four subjects reading 40 sentences of 4 to 8 words, with embeddings of eight values: the first is the word count
 /// plus noise of width `signal_noise`, the rest pure noise.
@@ -34,7 +34,12 @@ fn the_length_probe_finds_a_planted_length_signal_and_its_permuted_control_does_
 
   let probe = length_probe(&embeddings, &readings, &train, &queries, &Cancel::new())?;
 
-  assert_eq!(probe.target, "length");
+  assert_eq!(probe.target, ProbeTarget::Length);
+  assert_eq!(
+    serde_json::to_string(&probe.target)?,
+    r#""length""#,
+    "a stored report names the target as before"
+  );
   assert_eq!((probe.fitted, probe.scored), (train.len(), queries.len()));
   assert_eq!(probe.fit, Fit::TrainSplit { rows: train.clone() });
 

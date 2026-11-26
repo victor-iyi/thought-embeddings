@@ -47,7 +47,7 @@ fn cohort() -> Result<(tempfile::TempDir, Store, View, Epochs), Failure> {
 }
 
 /// The keys a frame reads, by role.
-fn reads(frame: &Frame) -> Vec<(&'static str, Key)> {
+fn reads(frame: &Frame) -> Vec<(ReadRole, Key)> {
   frame.reads().into_iter().map(|read| (read.role, read.key)).collect()
 }
 
@@ -56,7 +56,7 @@ fn resampled(store: &Store, frame: &Frame) -> Result<Vec<(Key, Key)>, Failure> {
   frame
     .reads()
     .into_iter()
-    .filter(|read| read.role == Read::RESAMPLED)
+    .filter(|read| read.role == ReadRole::Resampled)
     .map(|read| {
       let manifest = store.manifest(&read.key)?.ok_or("published")?;
 
@@ -213,4 +213,12 @@ fn folds_keep_the_order_given() -> TestResult {
   }
 
   Ok(())
+}
+
+#[test]
+fn a_read_names_its_role_as_the_inputs_bill_stores_it() {
+  assert_eq!(
+    ReadRole::ALL.map(|role| role.to_string()),
+    ["epochs", "samples", "spans", "resampled", "masks", "splits"]
+  );
 }

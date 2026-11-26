@@ -63,7 +63,7 @@ impl View {
 
     if !missing.is_empty() {
       return Err(ViewError::Unmet {
-        dataset: index.card.id.clone(),
+        dataset: index.card.id.to_string(),
         missing,
       });
     }

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use the_store::{Cancel, Key, Outcome, Recipe, Store, producer};
-use the_view::{Frame, Read, View};
+use the_view::{Frame, ReadRole, View};
 
 use super::{READINGS_VERSION, produce, read_json, write_json};
 use crate::frames::unit_readings_of;
@@ -151,7 +151,7 @@ pub fn unit_readings(
   let masks = frame
     .reads()
     .into_iter()
-    .find(|read| read.role == Read::MASKS)
+    .find(|read| read.role == ReadRole::Masks)
     .ok_or_else(|| VerdictError::NotApplicable("a frame has units only inside a fold: fold it first".into()))?;
 
   let recipe = Recipe::new("verdict.readings", producer!("the-verdict/readings", READINGS_VERSION))

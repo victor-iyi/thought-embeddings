@@ -2,6 +2,16 @@
 
 use std::path::PathBuf;
 
+/// The side of a scoring an embedding row belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, the_store::Closed)]
+#[closed(rename_all = "lowercase")]
+pub enum EmbeddingSide {
+  /// A query's row.
+  Query,
+  /// A candidate's row.
+  Candidate,
+}
+
 /// Why a scoring, a floor, a statistic or a read could not give an answer.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -29,8 +39,8 @@ pub enum VerdictError {
      `Gallery::without_non_finite`, which counts them in the basis"
   )]
   NonFinite {
-    /// `query` or `candidate`.
-    side: &'static str,
+    /// Which side's rows.
+    side: EmbeddingSide,
     /// How many rows of that side are not finite.
     count: usize,
     /// The first such row.

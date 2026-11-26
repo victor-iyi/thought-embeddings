@@ -5,9 +5,9 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use the_ir::{
-  Access, Channel, ChannelKind, ChannelStatus, DatasetBuilder, DatasetCard, FeatureSpec, Frame, IrError, Modality,
-  Montage, Paradigm, PositionsProvenance, Provenance, Recording, RecordingId, RecordingWriter, SignalForm, Unit,
-  dataset_pin,
+  Access, Channel, ChannelKind, ChannelStatus, DatasetBuilder, DatasetCard, DatasetId, FeatureSpec, Frame, IrError,
+  Modality, Montage, Paradigm, PositionsProvenance, Provenance, Recording, RecordingId, RecordingWriter, SignalForm,
+  SubjectId, TaskId, Unit, dataset_pin,
 };
 use the_store::{BoxError, Determinism, Key, Producer, Recipe, Store};
 
@@ -88,9 +88,9 @@ pub(super) fn samples(ordinal: usize, first: usize, rows: usize, channels: usize
 }
 
 /// A dataset card for fixture `id`.
-pub(super) fn card(id: &str, paradigm: Paradigm) -> DatasetCard {
+pub(super) fn card(id: &DatasetId, paradigm: Paradigm) -> DatasetCard {
   DatasetCard {
-    id: id.into(),
+    id: id.clone(),
     name: format!("synthetic {id}"),
     version: "1".into(),
     modality: Modality::Eeg,
@@ -119,12 +119,12 @@ fn provenance() -> Provenance {
 }
 
 /// The identity of `subject`'s recording of `task` in dataset `dataset`: no session, no run, not an aggregate.
-pub(super) fn id(dataset: &str, subject: &str, task: &str) -> RecordingId {
+pub(super) fn id(dataset: &DatasetId, subject: &str, task: &str) -> RecordingId {
   RecordingId {
-    dataset: dataset.into(),
-    subject: subject.into(),
+    dataset: dataset.clone(),
+    subject: SubjectId::new(subject),
     session: None,
-    task: task.into(),
+    task: TaskId::new(task),
     run: None,
     aggregate: false,
   }

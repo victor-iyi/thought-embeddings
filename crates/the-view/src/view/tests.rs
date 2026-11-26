@@ -499,7 +499,7 @@ fn outputs(store: &Store) -> Result<BTreeMap<String, Key>, Failure> {
 }
 
 /// The keys a frame reads, by role.
-fn reads(frame: &Frame) -> Vec<(&'static str, Key)> {
+fn reads(frame: &Frame) -> Vec<(crate::ReadRole, Key)> {
   frame.reads().into_iter().map(|read| (read.role, read.key)).collect()
 }
 

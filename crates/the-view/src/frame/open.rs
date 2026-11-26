@@ -60,7 +60,7 @@ impl View {
       .recordings
       .iter()
       .filter(|entry| !entry.id.aggregate)
-      .map(|entry| entry.id.subject.clone())
+      .map(|entry| entry.id.subject.to_string())
       .collect::<BTreeSet<_>>()
       .into_iter()
       .collect();
@@ -179,7 +179,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
       UNSET
     } else {
       subjects
-        .binary_search(&id.subject)
+        .binary_search_by(|subject| subject.as_str().cmp(&id.subject))
         .ok()
         .and_then(|at| u32::try_from(at).ok())
         .unwrap_or(UNSET)

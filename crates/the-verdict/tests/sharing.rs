@@ -7,8 +7,8 @@ use common::fold::TestResult;
 use common::{on_pool, reading_cohort};
 use the_store::Cancel;
 use the_verdict::{
-  Cosine, Embeddings, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, KS, Normalised, Precomputed, ReadingColumns,
-  Readings, VerdictError, floor_ranking, rank, rank_with_budget,
+  Cosine, EmbeddingSide, Embeddings, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, KS, Normalised, Precomputed,
+  ReadingColumns, Readings, VerdictError, floor_ranking, rank, rank_with_budget,
 };
 
 /// Subject A reads texts 1 and 2 and one unlabelled row; subject B reads texts 1 and 2.
@@ -168,7 +168,7 @@ fn a_non_finite_row_is_refused_only_where_a_gallery_uses_it() -> TestResult {
     matches!(
       refused,
       Err(VerdictError::NonFinite {
-        side: "candidate",
+        side: EmbeddingSide::Candidate,
         count: 1,
         first: 3
       })
@@ -178,7 +178,7 @@ fn a_non_finite_row_is_refused_only_where_a_gallery_uses_it() -> TestResult {
   assert!(matches!(
     Cosine::new(&uses, &broken, &broken),
     Err(VerdictError::NonFinite {
-      side: "candidate",
+      side: EmbeddingSide::Candidate,
       count: 1,
       first: 3
     })

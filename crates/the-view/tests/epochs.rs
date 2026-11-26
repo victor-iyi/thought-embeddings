@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use common::{Fixture, Scratch, TestResult, on_threads, scratch, view_outputs};
 use the_ir::layout::extent;
-use the_ir::{Capability, EventKind, IrError, StreamKind, dataset_pin};
+use the_ir::{Capability, DatasetId, EventKind, IrError, StreamKind};
 use the_store::{Outcome, Producer, Recipe, Store, StoreError};
 use the_view::{Containment, Epoch, Epochs, Policy, RecordingEpochs, View, ViewError, epoch, segment, testing};
 
@@ -417,12 +417,15 @@ fn unmet_capabilities_missing_streams_and_lost_pins_are_refused_before_any_work(
 
   // A pin naming an artifact the store does not hold: built once, then lost.
   let gone = Recipe::new("test.gone", Producer::built_in("test", "1")).key();
-  store.pin(&dataset_pin("lost"), &gone)?;
+  store.pin(&DatasetId::from_static("lost").pin(), &gone)?;
 
   assert!(matches!(View::open(&store, "lost"), Err(ViewError::Ir(IrError::Lost { key, .. })) if key == gone));
 
   // A pin holding no key is an error, not "never built".
-  std::fs::write(store.root().join("pins").join(dataset_pin("garbled")), "not a key")?;
+  std::fs::write(
+    store.root().join("pins").join(DatasetId::from_static("garbled").pin()),
+    "not a key",
+  )?;
 
   let garbled = View::open(&store, "garbled");
 

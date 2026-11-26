@@ -352,7 +352,10 @@ fn an_epochs_task_is_its_units_task_in_the_splits_numbering() -> TestResult {
     assert_eq!(task, splits.unit_columns()[unit as usize][unit_column::TASK]);
 
     let (recording, _) = frame.epochs().at_row(row as usize).ok_or("a held row")?;
-    assert_eq!(splits.task_names()[task as usize], recording.recording().meta().id.task);
+    assert_eq!(
+      splits.task_names()[task as usize],
+      recording.recording().meta().id.task.as_str()
+    );
 
     tasks.insert(task);
   }

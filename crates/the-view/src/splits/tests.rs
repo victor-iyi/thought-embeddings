@@ -438,3 +438,30 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
 
   Ok(())
 }
+
+#[test]
+fn the_stored_role_and_exclusion_names_are_unchanged() -> Result<(), serde_json::Error> {
+  use super::spec::Exclusion;
+
+  assert_eq!(
+    serde_json::to_string(&Role::ALL)?,
+    r#"["train","validation","test","calibration"]"#
+  );
+  assert_eq!(Role::ALL.map(|role| role as u8), [0, 1, 2, 3]);
+
+  assert_eq!(
+    Exclusion::ALL.map(Exclusion::name),
+    [
+      "aggregate recording: no subject",
+      "no neural samples",
+      "no text to place by stimulus",
+      "held-out subject, stimulus not held out",
+      "held-out subject, near-duplicate or equal text of a calibration stimulus",
+      "training subject, another task",
+      "training subject, held-out stimulus",
+      "training subject, near-duplicate or equal text of a held-out stimulus",
+    ]
+  );
+
+  Ok(())
+}

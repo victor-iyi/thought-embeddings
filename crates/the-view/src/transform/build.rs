@@ -203,7 +203,7 @@ impl Frame {
     let report = FitReport {
       fit: fit.clone(),
       basis,
-      frame: self.base_id().to_hex(),
+      frame: self.base_id(),
       channels: self.channels().to_vec(),
       rate_hz: self.rate_hz(),
       groups: groups

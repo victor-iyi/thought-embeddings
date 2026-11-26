@@ -255,6 +255,25 @@ fn in_both_pools<R: Send>(work: impl Fn() -> R + Sync) -> Result<[R; 2], rayon::
 }
 
 #[test]
+fn a_fit_report_stores_its_frame_as_lowercase_hex() -> TestResult {
+  let report = FitReport {
+    fit: Fit::zscore().per_of(Per::Subject),
+    basis: Basis::TrainSplit,
+    frame: Key::from_bytes([0xab; 32]),
+    channels: vec!["a".into()],
+    rate_hz: 1.0,
+    groups: Vec::new(),
+  };
+
+  let json = serde_json::to_value(&report)?;
+
+  assert_eq!(json["frame"], "ab".repeat(32));
+  assert_eq!(serde_json::from_value::<FitReport>(json)?, report);
+
+  Ok(())
+}
+
+#[test]
 fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
   let group = |subject: &str, rows| GroupReport {
     subject: Some(subject.into()),
@@ -270,7 +289,7 @@ fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
     report: FitReport {
       fit: Fit::zscore().per_of(Per::Subject),
       basis: Basis::TrainSplit,
-      frame: String::new(),
+      frame: Key::from_bytes([0; 32]),
       channels: vec!["a".into()],
       rate_hz: 1.0,
       groups: vec![group("S1", 10), group("S2", 0)],
@@ -659,6 +678,25 @@ fn a_corrupt_partial_is_refused() -> TestResult {
   NpyWriter::write_vec(dir, PARTIAL_MEAN, &[1.0_f64])?;
 
   assert!(matches!(read_partial(dir, Moments::Channel, 2), Err(ViewError::Ir(_))));
+
+  Ok(())
+}
+
+#[test]
+fn the_names_of_policy_containment_per_and_measure_are_their_stored_spellings() -> TestResult {
+  use crate::{Containment, Measure, Policy};
+
+  assert_eq!(
+    serde_json::to_string(&Policy::ALL)?,
+    r#"["all","first","largest","concat"]"#
+  );
+  assert_eq!(Policy::NAMES, ["all", "first", "largest", "concat"]);
+  assert_eq!(serde_json::to_string(&Containment::ALL)?, r#"["exclude","keep"]"#);
+  assert_eq!(Containment::NAMES, ["exclude", "keep"]);
+  assert_eq!(serde_json::to_string(&Per::ALL)?, r#"["pool","subject"]"#);
+  assert_eq!(Per::NAMES, ["pool", "subject"]);
+  assert_eq!(serde_json::to_string(&Measure::ALL)?, r#"["amplitude","power"]"#);
+  assert_eq!(Measure::NAMES, ["amplitude", "power"]);
 
   Ok(())
 }

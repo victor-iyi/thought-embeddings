@@ -19,14 +19,36 @@ pub const TEXT_VECTORS: &str = "vectors/vectors.npy";
 /// The sub-word piece counts, u16 `[n, width]`, one row per id, each word's count in order and zero padded.
 pub const PIECES: &str = "pieces/pieces.npy";
 
-/// Which text of a unit is embedded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Which text of a unit is embedded; its name (`sentence`, `label`) is the one recipes key on and THE-IR gives the level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, the_store::Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum TextLevel {
   /// The sentence a reader read.
   Sentence,
   /// A trial's class label.
   Label,
+}
+
+impl TextLevel {
+  /// The level THE-IR files these texts under.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::artifacts::text::TextLevel;
+  ///
+  /// for level in TextLevel::ALL {
+  ///   assert_eq!(level.ir_level().name(), level.name());
+  /// }
+  /// assert_eq!(TextLevel::NAMES, ["sentence", "label"]);
+  /// ```
+  #[must_use]
+  pub const fn ir_level(self) -> the_ir::Level {
+    match self {
+      Self::Sentence => the_ir::Level::Sentence,
+      Self::Label => the_ir::Level::Label,
+    }
+  }
 }
 
 /// What a consumer knows of a text encoder for one dataset view: its two artifacts, its card and its keyed spec.

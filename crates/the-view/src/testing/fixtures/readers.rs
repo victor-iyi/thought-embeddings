@@ -1,7 +1,9 @@
 //! The `readers` fixtures: six subjects in two tasks with shared and near-duplicate stimuli, and the variants
 //! the splits are tested on.
 
-use the_ir::{ChannelKind, Event, EventKind, IrError, Level, Paradigm, RecordingId, SignalForm, StreamKind, Unit};
+use the_ir::{
+  ChannelKind, DatasetId, Event, EventKind, IrError, Level, Paradigm, RecordingId, SignalForm, StreamKind, Unit,
+};
 use the_store::{Key, Store};
 
 use crate::testing::build::{Cap, card, id, publish, samples};
@@ -130,6 +132,9 @@ struct Shape {
 fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError> {
   const CHANNELS: usize = 4;
 
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
+
   let mut ids: Vec<RecordingId> = (1..=6)
     .flat_map(|n| ["read", "listen"].map(|task| self::id(id, &format!("S{n}"), task)))
     .filter(|r| !(shape.partial && r.subject == "S6" && r.task == "listen"))
@@ -148,7 +153,10 @@ fn readers_shaped(store: &Store, id: &str, shape: Shape) -> Result<Key, IrError>
     ..self::id(id, "grand", "read")
   });
 
-  let tasks: Vec<(String, String)> = ids.iter().map(|r| (r.task.clone(), r.subject.clone())).collect();
+  let tasks: Vec<(String, String)> = ids
+    .iter()
+    .map(|r| (r.task.to_string(), r.subject.to_string()))
+    .collect();
 
   publish(
     store,

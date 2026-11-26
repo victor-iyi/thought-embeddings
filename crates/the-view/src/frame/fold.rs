@@ -48,10 +48,7 @@ impl Folded {
 
   /// Epoch `row`'s role.
   pub(crate) fn role_of(&self, row: u32) -> Option<Role> {
-    self
-      .role_of
-      .get(row as usize)
-      .and_then(|&code| Role::ALL.get(usize::from(code)).copied())
+    self.role_of.get(row as usize).and_then(|&code| Role::from_code(code))
   }
 
   /// Epoch `row`'s unit, or [`UNSET`].

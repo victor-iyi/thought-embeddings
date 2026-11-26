@@ -9,12 +9,12 @@ use std::path::Path;
 
 use common::{Fixture, TestResult, on_threads, scratch, shared, small_cohort};
 use the_ir::{
-  Capability, Channel, ChannelKind, DatasetBuilder, Event, EventKind, Level, Montage, PositionsProvenance, Recording,
-  RecordingId, RecordingWriter, SignalForm, StreamKind, Unit, dataset_pin,
+  Capability, Channel, ChannelKind, DatasetBuilder, DatasetId, Event, EventKind, Level, Montage, PositionsProvenance,
+  Recording, RecordingId, RecordingWriter, SignalForm, StreamKind, SubjectId, TaskId, Unit,
 };
 use the_store::{BoxError, Determinism, Key, Outcome, Producer, Recipe, Store};
 use the_view::testing;
-use the_view::{Batch, Epoch, Frame, Protocol, Read, Reference, Signal, Split, View, ViewError};
+use the_view::{Batch, Epoch, Frame, Protocol, Read, ReadRole, Reference, Signal, Split, View, ViewError};
 
 /// The datasets the tests that only read share: every twin, its original, and the bad channel.
 const SHARED: [(&str, Fixture); 8] = [
@@ -215,8 +215,10 @@ fn cap(x: f64) -> Montage {
 /// Builds and pins dataset `id`: two subjects with one trial each on the same two channels, digitised at different
 /// points on each head.
 fn misplaced(store: &Store, id: &str) -> Result<(), Box<dyn Error>> {
+  let dataset: DatasetId = id.parse()?;
+
   let mut builder = DatasetBuilder::new(the_ir::DatasetCard {
-    id: id.into(),
+    id: dataset.clone(),
     ..card()
   });
 
@@ -227,10 +229,10 @@ fn misplaced(store: &Store, id: &str) -> Result<(), Box<dyn Error>> {
 
     let (artifact, _) = store.get_or_create_prehashed(&recipe, Determinism::Exact, |dir: &Path| {
       let identity = RecordingId {
-        dataset: id.into(),
-        subject: subject.into(),
+        dataset: dataset.clone(),
+        subject: SubjectId::new(subject),
         session: None,
-        task: "cued".into(),
+        task: TaskId::new("cued"),
         run: None,
         aggregate: false,
       };
@@ -272,7 +274,7 @@ fn misplaced(store: &Store, id: &str) -> Result<(), Box<dyn Error>> {
     Ok::<_, BoxError>(entries)
   })?;
 
-  store.pin(&dataset_pin(id), &artifact.key())?;
+  store.pin(&dataset.pin(), &artifact.key())?;
 
   Ok(())
 }
@@ -280,7 +282,7 @@ fn misplaced(store: &Store, id: &str) -> Result<(), Box<dyn Error>> {
 /// A card for a test dataset.
 fn card() -> the_ir::DatasetCard {
   the_ir::DatasetCard {
-    id: String::new(),
+    id: DatasetId::from_static("test"),
     name: "test".into(),
     version: "1".into(),
     modality: the_ir::Modality::Eeg,
@@ -405,11 +407,13 @@ fn reads_lists_exactly_the_artifacts_whose_removal_breaks_pack() -> TestResult {
   for (id, build, anchor, unit, signal) in cases {
     let (root, store) = scratch(&[(id, build)])?;
     let whole = path(&store, id, anchor, unit, &signal)?;
-    let index = store.pinned(&dataset_pin(id))?.ok_or("the dataset is pinned")?;
+    let index = store
+      .pinned(&id.parse::<DatasetId>()?.pin())?
+      .ok_or("the dataset is pinned")?;
 
-    let roles: Vec<&str> = whole.reads.iter().map(|read| read.role).collect();
-    assert_eq!(roles.first(), Some(&Read::EPOCHS), "{id}");
-    assert_eq!(&roles[roles.len() - 2..], [Read::MASKS, Read::SPLITS], "{id}");
+    let roles: Vec<ReadRole> = whole.reads.iter().map(|read| read.role).collect();
+    assert_eq!(roles.first(), Some(&ReadRole::Epochs), "{id}");
+    assert_eq!(&roles[roles.len() - 2..], [ReadRole::Masks, ReadRole::Splits], "{id}");
 
     let mut breaking = BTreeSet::new();
 

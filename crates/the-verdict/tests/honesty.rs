@@ -7,9 +7,9 @@ use common::fold::TestResult;
 use common::{reading_cohort, trial_cohort};
 use the_store::Cancel;
 use the_verdict::{
-  Bootstrap, Cosine, Embeddings, Fit, FitBasis, FloorInputs, FloorSpec, Gallery, GallerySpec, KS, LosoSummary,
-  MetricName, ModelFit, NamedFeatures, Scorecard, ScoringContext, VerdictError, bootstrap_interval, evaluate,
-  floor_ranking, paired_bootstrap_interval, rank, scorecard,
+  Bootstrap, Cosine, EmbeddingSide, Embeddings, Fit, FitBasis, FloorInputs, FloorSpec, Gallery, GallerySpec, KS,
+  LosoSummary, MetricName, ModelFit, NamedFeatures, Scorecard, ScoringContext, VerdictError, bootstrap_interval,
+  evaluate, floor_ranking, paired_bootstrap_interval, rank, scorecard,
 };
 
 /// Scores `subject` of `cohort` against everyone on `spec` with the default floors, under `context`.
@@ -100,7 +100,7 @@ fn a_non_finite_embedding_is_refused_unless_dropped_and_counted() -> TestResult 
     matches!(
       refused,
       Err(VerdictError::NonFinite {
-        side: "query",
+        side: EmbeddingSide::Query,
         count: 1,
         first: 0
       })

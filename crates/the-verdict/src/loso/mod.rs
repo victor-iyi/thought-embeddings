@@ -13,7 +13,9 @@ pub use plan::{
   plan_summary_from_cards,
 };
 use serde::{Deserialize, Serialize};
+use the_store::Key;
 
+use crate::gallery::short_key;
 use crate::metric::nan_f64;
 use crate::stats::{as_f64, mean};
 use crate::{Basis, FitBasis, GallerySpec, MetricName, ModelFit, Positives, Queries, Scorecard, VerdictError};
@@ -59,7 +61,7 @@ impl fmt::Display for Spread {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FoldBasis {
   /// The fold's gallery key.
-  pub gallery_key: String,
+  pub gallery_key: Key,
   /// The fold's query counts.
   pub queries: Queries,
   /// What was fitted for the fold.
@@ -70,7 +72,7 @@ pub struct FoldBasis {
 
 impl fmt::Display for FoldBasis {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let key = self.gallery_key.get(..12).unwrap_or(&self.gallery_key);
+    let key = short_key(&self.gallery_key);
     let queries = &self.queries;
 
     write!(
@@ -183,7 +185,7 @@ impl LosoSummary {
     let per_fold: Vec<FoldBasis> = bases
       .iter()
       .map(|basis| FoldBasis {
-        gallery_key: basis.gallery_key.clone(),
+        gallery_key: basis.gallery_key,
         queries: basis.queries,
         fit: basis.fit,
         model: basis.model.clone(),

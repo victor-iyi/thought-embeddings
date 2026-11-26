@@ -1,9 +1,14 @@
 //! [`Metric`]: a value that never travels without its interval, its chance level, its basis and its floors.
 
+use std::borrow::Cow;
 use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use the_store::Key;
+
+use crate::gallery::short_key;
 use crate::stats::as_f64;
 use crate::{FitBasis, FloorSpec, GallerySpec, Interval, ModelFit, Positives};
 
@@ -17,6 +22,51 @@ pub enum MetricName {
   Mrr,
   /// The mean rank percentile of the first positive (1 first, 0 last).
   RankPercentile,
+}
+
+impl MetricName {
+  /// The name a caller looks the metric up by: `top-K`, `mrr` or `rank_percentile`; [`FromStr`] reads it back.
+  ///
+  /// [`Display`](fmt::Display) is the prose form (`MRR`, `rank percentile`).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::MetricName;
+  ///
+  /// assert_eq!(MetricName::Top(5).name(), "top-5");
+  /// assert_eq!("rank_percentile".parse(), Ok(MetricName::RankPercentile));
+  /// assert!("MRR".parse::<MetricName>().is_err());
+  /// ```
+  #[must_use]
+  pub fn name(self) -> Cow<'static, str> {
+    match self {
+      Self::Top(k) => Cow::Owned(format!("top-{k}")),
+      Self::Mrr => Cow::Borrowed("mrr"),
+      Self::RankPercentile => Cow::Borrowed("rank_percentile"),
+    }
+  }
+}
+
+/// A metric name [`MetricName::name`] did not write.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("unknown metric {0:?}; use top-K, mrr or rank_percentile")]
+pub struct UnknownMetric(pub String);
+
+impl FromStr for MetricName {
+  type Err = UnknownMetric;
+
+  fn from_str(text: &str) -> Result<Self, Self::Err> {
+    match text {
+      "mrr" => Ok(Self::Mrr),
+      "rank_percentile" => Ok(Self::RankPercentile),
+      other => other
+        .strip_prefix("top-")
+        .and_then(|k| k.parse().ok())
+        .map(Self::Top)
+        .ok_or_else(|| UnknownMetric(text.to_owned())),
+    }
+  }
 }
 
 impl fmt::Display for MetricName {
@@ -95,7 +145,7 @@ pub struct Basis {
   /// The gallery.
   pub gallery: GallerySpec,
   /// The gallery's key: a digest of every query and candidate it ranks.
-  pub gallery_key: String,
+  pub gallery_key: Key,
   /// Which candidates are correct.
   pub positives: Positives,
   /// The query counts.
@@ -116,7 +166,7 @@ pub struct Basis {
 
 impl fmt::Display for Basis {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let key = self.gallery_key.get(..12).unwrap_or(&self.gallery_key);
+    let key = short_key(&self.gallery_key);
     let queries = &self.queries;
 
     write!(
@@ -303,4 +353,32 @@ pub(crate) fn nan_interval<'de, D: Deserializer<'de>>(deserializer: D) -> Result
   let Written { low, high, level } = Written::deserialize(deserializer)?;
 
   Ok(Interval { low, high, level })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_metric_keeps_its_stored_form_and_its_lookup_name_reads_back() -> Result<(), serde_json::Error> {
+    let named = [
+      (MetricName::Top(5), r#"{"metric":"top","k":5}"#, "top-5"),
+      (MetricName::Mrr, r#"{"metric":"mrr"}"#, "mrr"),
+      (
+        MetricName::RankPercentile,
+        r#"{"metric":"rank_percentile"}"#,
+        "rank_percentile",
+      ),
+    ];
+
+    for (metric, stored, name) in named {
+      assert_eq!(serde_json::to_string(&metric)?, stored);
+      assert_eq!(metric.name(), name);
+      assert_eq!(name.parse(), Ok(metric));
+    }
+
+    assert_eq!("top-x".parse::<MetricName>(), Err(UnknownMetric("top-x".into())));
+
+    Ok(())
+  }
 }

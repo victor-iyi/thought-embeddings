@@ -168,7 +168,7 @@ fn task_names(view: &View, frame: &Frame) -> Vec<String> {
     .epochs()
     .recordings()
     .iter()
-    .map(|recording| index.recordings[recording.position()].id.task.clone())
+    .map(|recording| index.recordings[recording.position()].id.task.to_string())
     .collect::<BTreeSet<_>>()
     .into_iter()
     .collect()

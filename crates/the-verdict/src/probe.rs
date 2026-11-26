@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use the_store::Cancel;
+use the_store::{Cancel, Closed};
 
 use crate::floor::{Standard, ridge_solve, transposed};
 use crate::metric::nan_f64;
@@ -19,12 +19,21 @@ pub const PROBE_RIDGE: f64 = 1.0;
 /// The seed of a probe's permuted control; its stream 0 shuffles the train targets.
 pub const PROBE_SEED: u64 = 0;
 
+/// The brain-free quantity a probe regresses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ProbeTarget {
+  /// The word count.
+  Length,
+}
+
 /// What a probe found: the share of the target's variance on the queries that the embedding explains, and the same
 /// for a fit on permuted targets.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProbeResult {
-  /// The quantity regressed: `"length"` for the word count.
-  pub target: String,
+  /// The quantity regressed.
+  pub target: ProbeTarget,
   /// `1 - residual / total` sum of squares on the scored queries; NaN when the queries' target does not vary.
   #[serde(deserialize_with = "nan_f64")]
   pub r2: f64,
@@ -133,7 +142,7 @@ pub fn length_probe(
   let [r2, r2_control] = fit_and_score(&ft, [&targets, &shuffled], &queries_z, &truth, dim)?;
 
   Ok(ProbeResult {
-    target: "length".into(),
+    target: ProbeTarget::Length,
     r2,
     r2_control,
     fitted: n,

@@ -6,12 +6,22 @@ mod spec;
 #[cfg(test)]
 mod tests;
 
-pub use spec::{GallerySpec, Positives};
+pub use spec::{BandMismatch, GalleryKind, GalleryName, GallerySpec, Positives, UnknownGallery};
+
+use the_store::{Hex, Key};
 
 use crate::{Readings, VerdictError};
 
 /// The subject recorded for a text candidate, which no reader matches.
 const NO_SUBJECT: u32 = u32::MAX;
+
+/// The first 12 hex characters of a gallery key, as a basis prints it; no allocation.
+pub(crate) fn short_key(key: &Key) -> Hex<6> {
+  let mut head = [0; 6];
+  head.copy_from_slice(&key.as_bytes()[..6]);
+
+  Hex::from_bytes(head)
+}
 
 /// The derive-key context of gallery keys; a change to what a key covers changes it.
 const KEY_CONTEXT: &str = "thought-embeddings the-verdict gallery v1";
@@ -82,15 +92,15 @@ impl Side {
 ///
 /// assert_eq!(gallery.query_count(), 2);
 /// assert_eq!(candidates.len(), 2, "only B's readings");
-/// assert_eq!(gallery.key().len(), 64);
+/// assert_eq!(gallery.key().to_hex().len(), 64);
 /// # Ok::<(), the_verdict::VerdictError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gallery {
   /// What the gallery is.
   spec: GallerySpec,
-  /// The digest of everything it ranks, in hex.
-  key: String,
+  /// The digest of everything it ranks.
+  key: Key,
   /// The labelled queries.
   queries: Side,
   /// Every candidate any query could have.
@@ -218,7 +228,7 @@ impl Gallery {
 
     Self {
       spec,
-      key: hasher.finalize().to_hex().to_string(),
+      key: Key::from(hasher.finalize()),
       queries,
       universe,
       unlabelled,
@@ -233,10 +243,10 @@ impl Gallery {
     self.spec
   }
 
-  /// The digest of everything it ranks, 64 hex characters.
+  /// The digest of everything it ranks; it writes as 64 lowercase hex characters.
   #[must_use]
-  pub fn key(&self) -> &str {
-    &self.key
+  pub fn key(&self) -> Key {
+    self.key
   }
 
   /// The number of labelled queries.

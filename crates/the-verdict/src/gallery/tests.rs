@@ -133,3 +133,43 @@ fn the_key_covers_the_spec_and_the_rows() -> Result<(), VerdictError> {
 
   Ok(())
 }
+
+#[test]
+fn every_gallery_label_is_its_serde_kind_and_band_and_reads_back() -> Result<(), Box<dyn std::error::Error>> {
+  let labelled = [
+    (GallerySpec::CrossReader, "cross_reader"),
+    (
+      GallerySpec::CrossReaderLengthBand { tol: 1 },
+      "cross_reader_length_band:1",
+    ),
+    (GallerySpec::Text, "text"),
+    (GallerySpec::TextLengthBand { tol: 2 }, "text_length_band:2"),
+  ];
+
+  for (spec, label) in labelled {
+    let kind = serde_json::to_value(spec)?;
+
+    assert_eq!(kind["kind"], spec.kind_name(), "the kind is serde's");
+    assert_eq!(spec.label(), label);
+    assert_eq!(label.parse(), Ok(spec));
+  }
+
+  assert!("text:1".parse::<GallerySpec>().is_err(), "a full gallery takes no band");
+  assert!(
+    "text_length_band".parse::<GallerySpec>().is_err(),
+    "a band needs its tolerance"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn the_names_of_positives_are_their_stored_spellings() -> Result<(), Box<dyn std::error::Error>> {
+  assert_eq!(
+    serde_json::to_string(&Positives::ALL)?,
+    r#"["one_text","other_readers"]"#
+  );
+  assert_eq!(Positives::NAMES, ["one_text", "other_readers"]);
+
+  Ok(())
+}

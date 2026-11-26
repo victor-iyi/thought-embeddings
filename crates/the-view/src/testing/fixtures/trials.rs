@@ -1,7 +1,7 @@
 //! The `trials` fixtures: cued trials with class labels over one continuous EEG stream, without gaze, and one long
 //! continuous stream of them.
 
-use the_ir::{ChannelKind, Event, EventKind, IrError, Level, Paradigm, SignalForm, StreamKind, Unit};
+use the_ir::{ChannelKind, DatasetId, Event, EventKind, IrError, Level, Paradigm, SignalForm, StreamKind, Unit};
 use the_store::{Key, Store};
 
 use crate::testing::LABELS;
@@ -65,6 +65,9 @@ fn trial_cohort_on(store: &Store, id: &str, cap: Cap) -> Result<Key, IrError> {
 fn trials_of(store: &Store, id: &str, recordings: &[(&str, &str)], cap: Cap) -> Result<Key, IrError> {
   const CHANNELS: usize = 64;
   const TRIALS: usize = 12;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   let ids = recordings
     .iter()
@@ -131,6 +134,9 @@ pub const LONG_GAP: usize = 90_000;
 pub fn long_trials(store: &Store, id: &str) -> Result<Key, IrError> {
   const CHANNELS: usize = 4;
   const RATE_HZ: f64 = 1000.0;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   publish(
     store,

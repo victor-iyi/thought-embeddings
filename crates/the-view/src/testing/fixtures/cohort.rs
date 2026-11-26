@@ -1,7 +1,7 @@
 //! The `cohort` fixture: a reading dataset of any size, for a caller that needs more data than the fixed fixtures
 //! hold (a benchmark, a test of scale).
 
-use the_ir::{ChannelKind, Event, EventKind, IrError, Level, Paradigm, SignalForm, StreamKind, Unit};
+use the_ir::{ChannelKind, DatasetId, Event, EventKind, IrError, Level, Paradigm, SignalForm, StreamKind, Unit};
 use the_store::{Key, Store};
 
 use crate::testing::build::{card, id, montage, publish_as};
@@ -219,6 +219,9 @@ pub fn cohort(store: &Store, id: &str, size: CohortSize) -> Result<Key, IrError>
       format!("a cohort needs a subject, two sentences, two words and a channel, not {size:?}"),
     ));
   }
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   let ids = (1..=size.subjects)
     .flat_map(|subject| CohortSize::TASKS.map(|task| self::id(id, &format!("P{subject:06}"), task)))

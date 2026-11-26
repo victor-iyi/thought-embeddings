@@ -3,22 +3,21 @@
 use std::str::FromStr;
 
 use the_ir::layout::spans_path;
-use the_store::Key;
+use the_store::{Closed, Key};
 
 use super::Frame;
 
 /// One store artifact a frame reads, and the file group inside it that it reads.
 ///
 /// `group` is a path prefix inside the artifact (its files whose paths start with it), or `None` for the whole
-/// artifact. The roles are [`Read::EPOCHS`], [`Read::SAMPLES`], [`Read::SPANS`], [`Read::RESAMPLED`],
-/// [`Read::MASKS`] and [`Read::SPLITS`].
+/// artifact. Its [`ReadRole`] says what the frame reads it for.
 ///
 /// # Examples
 ///
 /// ```
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use the_ir::EventKind;
-/// use the_view::{Epoch, Read, Signal, View, testing};
+/// use the_view::{Epoch, ReadRole, Signal, View, testing};
 ///
 /// let root = the_view::testing::tempdir()?;
 /// let store = the_store::Store::open(root.path())?;
@@ -30,8 +29,8 @@ use super::Frame;
 ///
 /// // The epochs, then each recording's EEG parts: no resampling, and no fold.
 /// let reads = frame.reads();
-/// let roles: Vec<&str> = reads.iter().map(|read| read.role).collect();
-/// assert_eq!(roles, [Read::EPOCHS, Read::SAMPLES, Read::SAMPLES]);
+/// let roles: Vec<ReadRole> = reads.iter().map(|read| read.role).collect();
+/// assert_eq!(roles, [ReadRole::Epochs, ReadRole::Samples, ReadRole::Samples]);
 /// assert_eq!(reads[1].group.as_deref(), Some("streams/eeg/"));
 /// # Ok(())
 /// # }
@@ -39,26 +38,38 @@ use super::Frame;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
   /// What the frame reads it for.
-  pub role: &'static str,
+  pub role: ReadRole,
   /// The artifact's key.
   pub key: Key,
   /// The file group read, as a path prefix inside the artifact; `None` for all of it.
   pub group: Option<String>,
 }
 
-impl Read {
+/// What a frame reads an artifact for; its name is the role an inputs bill records (`epochs`, `samples`, ...).
+///
+/// # Examples
+///
+/// ```
+/// use the_view::ReadRole;
+///
+/// assert_eq!(ReadRole::Resampled.name(), "resampled");
+/// assert_eq!(ReadRole::NAMES, ["epochs", "samples", "spans", "resampled", "masks", "splits"]);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Closed)]
+#[closed(rename_all = "snake_case")]
+pub enum ReadRole {
   /// The epochs artifact: which rows each epoch covers.
-  pub const EPOCHS: &'static str = "epochs";
+  Epochs,
   /// A recording artifact, of which the frame reads one stream's sample parts and spans.
-  pub const SAMPLES: &'static str = "samples";
+  Samples,
   /// A recording artifact of a resampled stream, of which the frame reads the stream's spans table only.
-  pub const SPANS: &'static str = "spans";
+  Spans,
   /// A resampled stream, read in place of the recording's parts.
-  pub const RESAMPLED: &'static str = "resampled";
+  Resampled,
   /// The masks of a fold: which unit each epoch belongs to.
-  pub const MASKS: &'static str = "masks";
+  Masks,
   /// The split of a fold: which units train, validate, test or calibrate.
-  pub const SPLITS: &'static str = "splits";
+  Splits,
 }
 
 impl Frame {
@@ -73,7 +84,7 @@ impl Frame {
   pub fn reads(&self) -> Vec<Read> {
     let read = |role, key| Read { role, key, group: None };
 
-    let mut reads = vec![read(Read::EPOCHS, self.epochs.key())];
+    let mut reads = vec![read(ReadRole::Epochs, self.epochs.key())];
 
     for source in self.sources.iter() {
       let stream = &source.recording.streams()[source.stream].meta.name;
@@ -88,8 +99,8 @@ impl Frame {
 
       // A resampled stream's rows are found through the recording's spans table; its samples are the artifact's.
       let (role, group) = match &source.resampled {
-        None => (Read::SAMPLES, format!("streams/{stream}/")),
-        Some(_) => (Read::SPANS, spans_path(stream)),
+        None => (ReadRole::Samples, format!("streams/{stream}/")),
+        Some(_) => (ReadRole::Spans, spans_path(stream)),
       };
 
       reads.extend(key.map(|key| Read {
@@ -102,15 +113,15 @@ impl Frame {
         source
           .resampled
           .as_ref()
-          .map(|resampled| read(Read::RESAMPLED, resampled.key())),
+          .map(|resampled| read(ReadRole::Resampled, resampled.key())),
       );
     }
 
     if let Some(fold) = self.folded() {
       let (masks, splits, _) = fold.identity();
 
-      reads.push(read(Read::MASKS, masks));
-      reads.push(read(Read::SPLITS, splits));
+      reads.push(read(ReadRole::Masks, masks));
+      reads.push(read(ReadRole::Splits, splits));
     }
 
     reads

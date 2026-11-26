@@ -1,7 +1,7 @@
 //! The `dropouts` fixture: trials over EEG with NaN where a source dropped samples, in the second and third
 //! recordings but not the first.
 
-use the_ir::{ChannelKind, Event, EventKind, IrError, Level, Paradigm, SignalForm, StreamKind, Unit};
+use the_ir::{ChannelKind, DatasetId, Event, EventKind, IrError, Level, Paradigm, SignalForm, StreamKind, Unit};
 use the_store::{Key, Store};
 
 use crate::testing::LABELS;
@@ -22,6 +22,9 @@ pub fn dropouts(store: &Store, id: &str) -> Result<Key, IrError> {
   const CHANNELS: usize = 2;
   const TRIALS: usize = 3;
   const ROWS: usize = 20;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
 
   let ids = [("D01", "rest"), ("D02", "rest"), ("D03", "move")]
     .iter()

@@ -43,8 +43,8 @@
 //! - [`Frame::positions`]: where the kept channels sit ([`Positions`]), and [`Frame::good_channels`] per recording;
 //! - [`Frame::reads`]: every store artifact a batch's bytes come from ([`Read`]).
 //!
-//! **Status:** built in phase 2. Its tests run every view on a synthetic reading dataset (words, fixations, gaze) and
-//! on a synthetic cued-trials dataset (class labels, no gaze, 1 kHz).
+//! Its tests run every view on a synthetic reading dataset (words, fixations, gaze) and on a synthetic cued-trials
+//! dataset (class labels, no gaze, 1 kHz).
 //!
 //! # Examples
 //!
@@ -99,7 +99,7 @@ pub use epochs::{
   RecordingEpochs, SEGMENTS, Window, epoch, recording, segment,
 };
 pub use error::ViewError;
-pub use frame::{FRAME_VERSION, FoldFrame, Frame, Positions, Read, UNSET, UnitMembers};
+pub use frame::{FRAME_VERSION, FoldFrame, Frame, Positions, Read, ReadRole, UNSET, UnitMembers};
 pub use masks::{
   MASKS_VERSION, MaskReport, Masks, NAN, NAN_RUNS, NO_UNIT, OWNERS, UNIT_EPOCH_OFFSETS, UNIT_EPOCHS, UNITS, nan, run,
   unit,
@@ -113,18 +113,8 @@ pub use splits::{
   NEAR_DUPLICATE, NEAR_OFFSETS, Overlap, PLANS, Protocol, Role, SKIPPED, SPLIT_UNITS_VERSION, SPLITS_VERSION, STIMULI,
   Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row,
 };
-use the_store::CrateStatus;
 pub use transform::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
   Per, Transform,
 };
 pub use view::{Prepared, View};
-
-/// This crate's status: its name, the phase that builds it, whether it is built, and its purpose.
-pub const STATUS: CrateStatus = CrateStatus {
-  name: "the-view",
-  phase: 2,
-  built: true,
-  summary: "Views over THE-IR for any dataset: epochs, segment policies, masks, splits, fitted transforms, packed \
-    batches",
-};

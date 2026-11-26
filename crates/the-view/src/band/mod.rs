@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use the_ir::IrError;
-use the_store::{Key, Npy, NpyTable, Outcome};
+use the_store::{Closed, Key, Npy, NpyTable, Outcome};
 
 use crate::error::ViewError;
 use crate::json::read_json;
@@ -64,7 +64,7 @@ impl Band {
 }
 
 /// What is averaged over an epoch's rows: the envelope (amplitude) or its square (power).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Measure {
   /// The analytic signal's magnitude.

@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use the_ir::{EventKind, SignalForm};
+use the_store::Closed;
 
 use crate::error::ViewError;
 
@@ -58,7 +59,7 @@ pub enum Window {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Policy {
   /// Every anchor is an epoch of its own (with every extent it has in the stream, normally one).
@@ -100,7 +101,7 @@ pub enum Policy {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Containment {
   /// Leave the anchor out, with all its extents, before the policy chooses; the report counts the extent.

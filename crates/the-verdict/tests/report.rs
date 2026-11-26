@@ -11,7 +11,8 @@ use the_store::{Cancel, Determinism, Key, Recipe, Store, producer};
 use the_verdict::artifacts::report::{GazeNote, REPORT, Report, ReportNotes, read_report, write_report};
 use the_verdict::{
   Bootstrap, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, LosoSummary, MissingReason,
-  ModelFit, NamedFeatures, PieceCounts, PlanCell, Scorecard, ScoringContext, evaluate, floor_ranking, plan_summary,
+  ModelFit, NamedFeatures, PieceCounts, PlanCell, ProbeTarget, Scorecard, ScoringContext, evaluate, floor_ranking,
+  plan_summary,
 };
 use the_view::testing;
 
@@ -65,7 +66,7 @@ fn report_of(cards: BTreeMap<String, (Key, Scorecard)>) -> Report {
     record: (Key::from(blake3::hash(b"run")), Key::from(blake3::hash(b"record"))),
     cards,
     probes: vec![the_verdict::ProbeResult {
-      target: "length".into(),
+      target: ProbeTarget::Length,
       r2: f64::NAN,
       r2_control: -0.03,
       fitted: 12,
@@ -189,7 +190,7 @@ fn runs_report(card: Scorecard, bytes: &str) -> Report {
     record: (Key::from(blake3::hash(b"run")), Key::from(blake3::hash(b"record"))),
     cards,
     probes: vec![the_verdict::ProbeResult {
-      target: "length".into(),
+      target: ProbeTarget::Length,
       r2: 0.04,
       r2_control: -0.03,
       fitted: 48,

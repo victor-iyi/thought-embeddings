@@ -142,7 +142,7 @@ fn positions(source: &Source) -> Result<Positions, ViewError> {
   let montage = &meta.montage;
 
   let unmet = || ViewError::Unmet {
-    dataset: source.recording.meta().id.dataset.clone(),
+    dataset: source.recording.meta().id.dataset.to_string(),
     missing: vec![Capability::MontagePositions],
   };
 

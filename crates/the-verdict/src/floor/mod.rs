@@ -12,6 +12,7 @@ pub(crate) mod fixture;
 mod tests;
 
 use std::fmt;
+use std::str::FromStr;
 use std::sync::atomic::AtomicUsize;
 
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,83 @@ impl FloorSpec {
       (Self::Features { .. }, _) => gallery.is_text(),
       (Self::FeaturesToText { .. }, _) => !gallery.is_text(),
       _ => false,
+    }
+  }
+}
+
+/// The floors [`FloorSpec`]'s [`FromStr`] reads; a tolerance or a signature kind follows the colon.
+pub const FLOOR_FORMS: &str = "length:TOL or signature:total|multiset|profile";
+
+impl FloorSpec {
+  /// The floor's name: `length:TOL`, `signature:KIND`, `features:NAME` or `features_to_text:NAME:RIDGE`.
+  ///
+  /// [`FromStr`] reads back the length and signature forms, the floors a caller can ask for by name.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{FloorSpec, SignatureKind};
+  ///
+  /// let floor = FloorSpec::Signature { kind: SignatureKind::Multiset };
+  ///
+  /// assert_eq!(floor.name(), "signature:multiset");
+  /// assert_eq!(floor.name().parse(), Ok(floor));
+  /// assert_eq!("length:2".parse(), Ok(FloorSpec::Length { tol: 2 }));
+  /// ```
+  #[must_use]
+  pub fn name(&self) -> String {
+    match self {
+      Self::Length { tol } => format!("length:{tol}"),
+      Self::Signature { kind } => format!("signature:{kind}"),
+      Self::Features { name } => format!("features:{name}"),
+      Self::FeaturesToText { name, ridge } => format!("features_to_text:{name}:{ridge}"),
+    }
+  }
+}
+
+/// A floor name [`FloorSpec`]'s [`FromStr`] cannot read.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FloorNameError {
+  /// Not one of [`FLOOR_FORMS`].
+  #[error("unknown floor {0:?}; use {FLOOR_FORMS}")]
+  Unknown(String),
+  /// A length floor whose tolerance is not a whole number.
+  #[error("floor {text:?}: {tol:?} is not a whole number of words")]
+  Tolerance {
+    /// The floor's name.
+    text: String,
+    /// What stood for the tolerance.
+    tol: String,
+  },
+  /// A signature floor of an unknown kind.
+  #[error("floor {text:?}: unknown signature {kind:?}; use total, multiset or profile")]
+  Signature {
+    /// The floor's name.
+    text: String,
+    /// What stood for the kind.
+    kind: String,
+  },
+}
+
+impl FromStr for FloorSpec {
+  type Err = FloorNameError;
+
+  fn from_str(text: &str) -> Result<Self, Self::Err> {
+    match text.split_once(':') {
+      Some(("length", tol)) => tol
+        .parse()
+        .map(|tol| Self::Length { tol })
+        .map_err(|_| FloorNameError::Tolerance {
+          text: text.to_owned(),
+          tol: tol.to_owned(),
+        }),
+      Some(("signature", kind)) => SignatureKind::from_name(kind)
+        .map(|kind| Self::Signature { kind })
+        .ok_or_else(|| FloorNameError::Signature {
+          text: text.to_owned(),
+          kind: kind.to_owned(),
+        }),
+      _ => Err(FloorNameError::Unknown(text.to_owned())),
     }
   }
 }

@@ -434,3 +434,59 @@ fn a_folds_floors_and_scorecard_count_their_candidate_passes() -> Result<(), Box
 
   Ok(())
 }
+
+#[test]
+fn every_floor_name_and_signature_kind_keeps_its_stored_spelling() -> Result<(), Box<dyn std::error::Error>> {
+  assert_eq!(SignatureKind::NAMES, ["total", "multiset", "profile"]);
+  assert_eq!(
+    serde_json::to_string(&SignatureKind::ALL)?,
+    r#"["total","multiset","profile"]"#
+  );
+  assert_eq!(
+    serde_json::to_string(&FloorSpec::Signature {
+      kind: SignatureKind::Profile
+    })?,
+    r#"{"floor":"signature","kind":"profile"}"#
+  );
+
+  let named = [
+    (FloorSpec::Length { tol: 1 }, "length:1"),
+    (
+      FloorSpec::Signature {
+        kind: SignatureKind::Total,
+      },
+      "signature:total",
+    ),
+    (FloorSpec::Features { name: "gaze".into() }, "features:gaze"),
+    (
+      FloorSpec::FeaturesToText {
+        name: "gaze".into(),
+        ridge: 1000,
+      },
+      "features_to_text:gaze:1000",
+    ),
+  ];
+
+  for (spec, name) in &named {
+    assert_eq!(spec.name(), *name);
+  }
+
+  for (spec, name) in &named[..2] {
+    assert_eq!(name.parse::<FloorSpec>().as_ref(), Ok(spec), "{name} reads back");
+  }
+
+  assert_eq!(
+    "signature:bag".parse::<FloorSpec>().map_err(|error| error.to_string()),
+    Err(r#"floor "signature:bag": unknown signature "bag"; use total, multiset or profile"#.to_owned())
+  );
+  assert!(matches!(
+    "length:x".parse::<FloorSpec>(),
+    Err(FloorNameError::Tolerance { .. })
+  ));
+  assert!(matches!(
+    "features:gaze".parse::<FloorSpec>(),
+    Err(FloorNameError::Unknown(_))
+  ));
+
+  Ok(())
+}

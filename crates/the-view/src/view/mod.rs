@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
-use the_ir::{Dataset, EventKind, IrError, Recording, RecordingEntry, StreamKind};
+use the_ir::{Dataset, DatasetId, EventKind, IrError, Recording, RecordingEntry, StreamKind};
 use the_store::{Cancel, Key, Store, apart};
 
 use crate::epochs::Tables;
@@ -153,7 +153,8 @@ impl View {
   ///
   /// See [`View`].
   pub fn open(store: &Store, dataset: &str) -> Result<Self, ViewError> {
-    let (key, dataset) = Dataset::pinned(store, dataset)?.ok_or_else(|| ViewError::NotBuilt(dataset.to_owned()))?;
+    let id = DatasetId::try_from(dataset).map_err(IrError::from)?;
+    let (key, dataset) = Dataset::pinned(store, &id)?.ok_or_else(|| ViewError::NotBuilt(dataset.to_owned()))?;
 
     Ok(Self::new(store, key, dataset))
   }

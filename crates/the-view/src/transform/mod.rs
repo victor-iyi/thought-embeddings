@@ -18,7 +18,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use the_ir::IrError;
-use the_store::{Key, Npy, Outcome};
+use the_store::{Closed, Key, Npy, Outcome};
 
 use crate::error::ViewError;
 use crate::frame::UNSET;
@@ -74,7 +74,7 @@ pub enum Transform {
 }
 
 /// Whether a fit pools every subject or fits each subject on its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum Per {
   /// One set of parameters for every subject.
@@ -200,7 +200,7 @@ pub struct FitReport {
   /// What the fit saw, for Verdict.
   pub basis: Basis,
   /// The id of the frame it was fitted in, without its fold: a fit seeing the same epochs in two folds is one fit.
-  pub frame: String,
+  pub frame: Key,
   /// The channels, in order.
   pub channels: Vec<String>,
   /// The rate of the rows it saw, in Hz.

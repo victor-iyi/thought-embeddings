@@ -58,8 +58,12 @@ fn seen(view: &View, splits: &Splits, fold: usize) -> Result<Seen, Box<dyn std::
       let recording = view.dataset().recording(view.store(), entry)?;
       let text = recording.event_texts()?[usize::try_from(event)?][event_text::TEXT];
 
-      seen.subjects.entry(role).or_default().insert(entry.id.subject.clone());
-      seen.tasks.entry(role).or_default().insert(entry.id.task.clone());
+      seen
+        .subjects
+        .entry(role)
+        .or_default()
+        .insert(entry.id.subject.to_string());
+      seen.tasks.entry(role).or_default().insert(entry.id.task.to_string());
 
       if text != 0 {
         seen.stimuli.entry(role).or_default().insert(text);
