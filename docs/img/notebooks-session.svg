@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 484" width="960" height="484" role="img" aria-labelledby="notebooks-session-title notebooks-session-desc">
-  <title id="notebooks-session-title">One notebook session: the host passes each cell to the kernel that runs it</title>
-  <desc id="notebooks-session-desc">On the left, the cells of a notebook from top to bottom: a markdown header, the bootstrap cell, the setup cell, plain cells, shell and host cells, and the end-session cell. The bootstrap, setup, shell, host and end cells are coloured as the host; plain cells are coloured as a child. In the middle, the host kernel, which imports only the_colab and holds the bridge and the sampler. The bridge sends plain cells to one of two children on the right: the Python child, a Python 3.14 kernel that imports the and the_notebook, when the engine is python; or the evcxr child, a Rust kernel with the helper crate loaded as nb, when the engine is rust. Along the bottom, what the session keeps on disk: the products that setup finds or builds, the session folder that takes stage marks and sampler readings, the store and its tier that either child works through, and the results bundle that is exported.</desc>
+  <title id="notebooks-session-title">One Python notebook session: the host passes each cell to the kernel that runs it</title>
+  <desc id="notebooks-session-desc">On the left, the cells of a Python notebook from top to bottom: a markdown header, the bootstrap cell, the setup cell, plain cells, shell and host cells, and the end-session cell. The bootstrap, setup, shell, host and end cells are coloured as the host; plain cells are coloured as the child. In the middle, the host kernel, which imports only the_colab and holds the bridge and the sampler. The bridge sends every plain cell to the Python child on the right: a Python 3.14 kernel that imports the and the_notebook. Along the bottom, what the session keeps on disk: the products that setup finds or builds, the session folder that takes stage marks and sampler readings, the store and its tier that the child works through, and the results bundle that is exported.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -40,7 +40,7 @@
 
   <rect class="card" x="0.5" y="0.5" width="959" height="483" rx="14"/>
 
-  <text class="row sans" x="30" y="34">ONE SESSION: THE HOST PASSES EACH CELL TO THE KERNEL THAT RUNS IT</text>
+  <text class="row sans" x="30" y="34">ONE PYTHON NOTEBOOK SESSION: THE HOST PASSES EACH CELL TO THE KERNEL THAT RUNS IT</text>
 
   <!-- The notebook's coloured by where each runs -->
   <rect class="crate" x="30" y="50" width="220" height="250" rx="10"/>
@@ -76,24 +76,19 @@
   <text class="muted sans" x="328" y="242">a process: CPU, RAM, disk, GPU</text>
   <text class="muted sans" x="316" y="280">runs the bootstrap, setup, end cells</text>
 
-  <path class="wire" d="M570 170 L605 170 L605 108 L638 108" marker-end="url(#notebooks-session-arrow)"/>
-  <path class="wire" d="M570 186 L605 186 L605 242 L638 242" marker-end="url(#notebooks-session-arrow)"/>
+  <line class="wire" x1="570" y1="178" x2="638" y2="178" marker-end="url(#notebooks-session-arrow)"/>
 
   <!-- The Python child -->
-  <rect class="child" x="640" y="50" width="290" height="115" rx="10"/>
+  <rect class="child" x="640" y="50" width="290" height="250" rx="10"/>
   <text class="name sans" x="656" y="74">Python child</text>
   <text class="muted sans" x="656" y="92">a Python 3.14 kernel</text>
-  <rect class="chip" x="656" y="104" width="258" height="26" rx="5"/>
-  <text class="cell mono" x="668" y="122">import the, the_notebook</text>
-  <text class="muted sans" x="656" y="152">runs plain cells when engine='python'</text>
-
-  <!-- The evcxr child -->
-  <rect class="child" x="640" y="185" width="290" height="115" rx="10"/>
-  <text class="name sans" x="656" y="209">evcxr child</text>
-  <text class="muted sans" x="656" y="227">a Rust kernel, a pinned release</text>
-  <rect class="chip" x="656" y="239" width="258" height="26" rx="5"/>
-  <text class="cell mono" x="668" y="257">use the_notebook as nb;</text>
-  <text class="muted sans" x="656" y="287">runs plain cells when engine='rust'</text>
+  <rect class="chip" x="656" y="104" width="258" height="44" rx="5"/>
+  <text class="cell mono" x="668" y="122">the</text>
+  <text class="muted sans" x="668" y="138">the project's Python package</text>
+  <rect class="chip" x="656" y="156" width="258" height="44" rx="5"/>
+  <text class="cell mono" x="668" y="174">the_notebook</text>
+  <text class="muted sans" x="668" y="190">plans, bundles, frames, figures</text>
+  <text class="muted sans" x="656" y="280">runs every plain cell</text>
 
   <!-- What the session keeps on disk -->
   <path class="wire" d="M340 300 L340 325 L135 325 L135 348" marker-end="url(#notebooks-session-arrow)"/>
@@ -101,7 +96,7 @@
   <line class="wire" x1="400" y1="300" x2="400" y2="348" marker-end="url(#notebooks-session-arrow)"/>
   <text class="muted sans" x="408" y="330">stage marks, readings</text>
   <line class="wire" x1="670" y1="300" x2="670" y2="348" marker-end="url(#notebooks-session-arrow)"/>
-  <text class="muted sans" x="678" y="330">either child: plans, runs</text>
+  <text class="muted sans" x="678" y="330">the child: plans, runs</text>
   <line class="wire" x1="850" y1="300" x2="850" y2="348" marker-end="url(#notebooks-session-arrow)"/>
   <text class="muted sans" x="858" y="330">export</text>
 

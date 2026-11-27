@@ -1,4 +1,5 @@
-//! The completer: one thread per process that hands each finished Task to its loop, and the queue it reads.
+//! The completer: one thread per process that hands finished Tasks to their loops, a batch per attach, and the queue
+//! it reads.
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TrySendError};
@@ -80,11 +81,33 @@ pub(super) fn start_completer(process: &'static Process) -> PyResult<()> {
     })
 }
 
-/// The completer: resolves each finished Task on its loop, and forwards queued records while anything is live.
+// Large enough that a burst of finished Tasks costs a few attaches, small enough that one attach stays short.
+/// The most finished Tasks delivered under one attach of the interpreter.
+const BATCH: usize = 64;
+
+/// A finished Task's slot and outcome, waiting in the completer's batch.
+type Owing = (u64, PyResult<Deliver>);
+
+/// The completer: resolves finished Tasks on their loops, as many as are queued (up to [`BATCH`]) under one attach,
+/// and forwards queued records while anything is live.
 fn completer(process: &'static Process, inbox: &Receiver<Done>) {
+  // Reused for every batch; the permits are given back only after the batch's deliveries are scheduled.
+  let mut owing: Vec<Owing> = Vec::with_capacity(BATCH);
+  let mut permits: Vec<Permit<'static>> = Vec::with_capacity(BATCH);
+
   loop {
     match inbox.recv_timeout(DRAIN_EVERY) {
-      Ok(done) => resolve(process, done),
+      Ok(first) => {
+        for Done { slot, outcome, permit } in std::iter::once(first).chain(inbox.try_iter().take(BATCH - 1)) {
+          owing.push((slot, outcome));
+          permits.push(permit);
+        }
+
+        resolve(process, &mut owing);
+
+        permits.clear();
+        process.emptied.notify_all();
+      }
       Err(RecvTimeoutError::Timeout) => {
         // The queue is looked at first: a tick with nothing to forward never takes the interpreter.
         if process.busy() && !process.logs.is_empty() {
@@ -99,20 +122,17 @@ fn completer(process: &'static Process, inbox: &Receiver<Done>) {
   }
 }
 
-/// Schedules the delivery of one finished Task on its loop, then gives its admission back.
+/// Schedules the delivery of every finished Task in `owing` on its loop, under one attach, leaving `owing` empty.
 ///
 /// A closed loop drops the result and fires the job's `Cancel`; so does a finalizing interpreter, which also leaves
-/// the Task's Python objects alone.
-fn resolve(process: &'static Process, done: Done) {
-  let Done { slot, outcome, permit } = done;
-  let mut outcome = Some(outcome);
-
+/// the Tasks' Python objects alone.
+fn resolve(process: &'static Process, owing: &mut Vec<Owing>) {
   let attached = Python::try_attach(|py| {
     debug_assert!(!the::store::io::on_runtime(), "the completer is a plain thread");
 
     drain(py);
 
-    if let Some(outcome) = outcome.take() {
+    for (slot, outcome) in owing.drain(..) {
       schedule(py, process, slot, outcome);
     }
 
@@ -121,24 +141,24 @@ fn resolve(process: &'static Process, done: Done) {
 
   if attached.is_none() {
     // The interpreter is going: nothing can be decref'd or told, so the objects are left as they are.
-    if let Some(live) = lock(&process.live).remove(&slot) {
-      let Live {
+    let mut live = lock(&process.live);
+
+    for (slot, outcome) in owing.drain(..) {
+      if let Some(Live {
         cancel,
         event_loop,
         result,
         stopped,
         ..
-      } = live;
+      }) = live.remove(&slot)
+      {
+        cancel.cancel();
+        std::mem::forget((event_loop, result, stopped));
+      }
 
-      cancel.cancel();
-      std::mem::forget((event_loop, result, stopped));
+      std::mem::forget(outcome);
     }
-
-    std::mem::forget(outcome);
   }
-
-  drop(permit);
-  process.emptied.notify_all();
 }
 
 /// Hands one Task's outcome to its loop through `call_soon_threadsafe`.
