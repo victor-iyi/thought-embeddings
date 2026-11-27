@@ -1,0 +1,16 @@
+{
+  // The notebooks' support code and tools, in basic mode: `uv run pyright` from this folder, in the notebooks'
+  // environment. The host package runs in the runtime's own interpreter, so it is checked against the oldest Python a
+  // Colab runtime ships; everything else targets 3.14.
+  "include": ["support", "tools"],
+  "exclude": ["**/__pycache__", "**/.*"],
+  "typeCheckingMode": "basic",
+  "pythonVersion": "3.14",
+  // `typings/` holds stubs for `google.colab`, which exists only on Colab: it types, but has no source here.
+  "reportMissingModuleSource": "none",
+  "executionEnvironments": [
+    { "root": "support/the_colab", "pythonVersion": "3.12", "extraPaths": ["support"] },
+    { "root": "support", "extraPaths": ["support"] },
+    { "root": "tools", "extraPaths": ["support", "tools"] }
+  ]
+}

@@ -1,0 +1,3 @@
+# Jupyter's autosaves, and the helper crate's own target folder when cargo runs there without CARGO_TARGET_DIR.
+.ipynb_checkpoints/
+rust/the-notebook/target/

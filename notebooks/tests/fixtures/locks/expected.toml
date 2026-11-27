@@ -1,0 +1,33 @@
+# What both lock checks find for each other lock of this folder against `root.lock` and `closures.lock`, for the
+# lock tests of both languages. Each entry is the subject of a sentence, the text before its first colon: the package
+# a mismatch or note is about (`closure`), or the drifted package (`drift`). Lists are sorted, each subject once.
+
+[aligned]
+closure = []
+notes = ["blake3 1.8.7", "the-store 0.1.0"]
+drift = []
+
+[edge-swap]
+closure = ["tempfile 3.27.0"]
+notes = ["blake3 1.8.7", "the-store 0.1.0"]
+drift = []
+
+[other-source]
+closure = ["blake3 1.8.7", "the-store 0.1.0"]
+notes = ["the-store 0.1.0"]
+drift = []
+
+[new-line]
+closure = ["tempfile 3.27.0", "windows-sys 0.61.2"]
+notes = ["blake3 1.8.7", "the-store 0.1.0"]
+drift = []
+
+[other-checksum]
+closure = ["blake3 1.8.7"]
+notes = ["blake3 1.8.7", "the-store 0.1.0"]
+drift = []
+
+[same-line]
+closure = ["blake3 1.8.7", "the-store 0.1.0"]
+notes = ["the-store 0.1.0"]
+drift = ["blake3 1.8.6"]

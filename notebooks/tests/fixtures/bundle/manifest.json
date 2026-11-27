@@ -1,0 +1,241 @@
+{
+ "closure": "455421842fe567e5ce03c4b2c5592b1a593e3a8bb6af02689f389d96db4ce3fa",
+ "commands": [
+  "the runs summary --plan 1552ca05b48641d3a2084e528cd5dee6a47a188ec800bd8b870154ba844fb8db --label cross_reader --json",
+  "the runs summary --plan 1552ca05b48641d3a2084e528cd5dee6a47a188ec800bd8b870154ba844fb8db --label text --json",
+  "the runs export 5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e --format csv --out export.csv",
+  "the runs export 5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e --format json --out export.json",
+  "the embed 5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e --role all --out embeddings.npz",
+  "the runs export a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0 --format csv --out export.csv",
+  "the runs export a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0 --format json --out export.json",
+  "the embed a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0 --role all --out embeddings.npz",
+  "the runs export b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19 --format csv --out export.csv",
+  "the runs export b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19 --format json --out export.json",
+  "the embed b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19 --role all --out embeddings.npz",
+  "the dash snapshot --plan 1552ca05b48641d3a2084e528cd5dee6a47a188ec800bd8b870154ba844fb8db --out snapshot.html"
+ ],
+ "commit": "ac6a8b12973f631120f6d0a4bfa2dbebea21778c+dirty",
+ "created_unix": 1794992666.051181,
+ "dataset": "demo",
+ "device": "flex:0",
+ "devices": [
+  "flex:0"
+ ],
+ "experiment": "demo",
+ "fixture": true,
+ "format": 2,
+ "numerics": "burn-0.22+cubecl-0.11",
+ "plan": "1552ca05b48641d3a2084e528cd5dee6a47a188ec800bd8b870154ba844fb8db",
+ "protocol": "loso",
+ "runs": [
+  {
+   "arm": "base",
+   "files": [
+    "runs/5dfce7e5074d6206/card.cross_reader.html",
+    "runs/5dfce7e5074d6206/card.cross_reader.txt",
+    "runs/5dfce7e5074d6206/card.json",
+    "runs/5dfce7e5074d6206/card.text.html",
+    "runs/5dfce7e5074d6206/card.text.txt",
+    "runs/5dfce7e5074d6206/embeddings.npz",
+    "runs/5dfce7e5074d6206/export.csv",
+    "runs/5dfce7e5074d6206/report.json"
+   ],
+   "held_out": "S1",
+   "id": "5dfce7e5074d6206",
+   "key": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e",
+   "labels": [
+    "cross_reader",
+    "text"
+   ],
+   "name": "demo/base/demo/loso/S1/1",
+   "scratch": false,
+   "seed": 1,
+   "sources": {
+    "runs/5dfce7e5074d6206/card.cross_reader.html": {
+     "report": "be5af288f8beed9e616d89c490ec2663c68c50601c66e6e7c97404a1e207017e",
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/card.cross_reader.txt": {
+     "report": "be5af288f8beed9e616d89c490ec2663c68c50601c66e6e7c97404a1e207017e",
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/card.json": {
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/card.text.html": {
+     "report": "be5af288f8beed9e616d89c490ec2663c68c50601c66e6e7c97404a1e207017e",
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/card.text.txt": {
+     "report": "be5af288f8beed9e616d89c490ec2663c68c50601c66e6e7c97404a1e207017e",
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/embeddings.npz": {
+     "embeddings": "d6c2bcd956e71c227c2b74f4d06ce637bbeaefede874ba836af026f6f04c2090",
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/export.csv": {
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    },
+    "runs/5dfce7e5074d6206/report.json": {
+     "report": "be5af288f8beed9e616d89c490ec2663c68c50601c66e6e7c97404a1e207017e",
+     "run": "5dfce7e5074d620681442455984d6174c1c2b0e468e6367e535e860b8128912e"
+    }
+   },
+   "state": "finished"
+  },
+  {
+   "arm": "base",
+   "files": [
+    "runs/b7c3b6912707e65f/card.cross_reader.html",
+    "runs/b7c3b6912707e65f/card.cross_reader.txt",
+    "runs/b7c3b6912707e65f/card.json",
+    "runs/b7c3b6912707e65f/card.text.html",
+    "runs/b7c3b6912707e65f/card.text.txt",
+    "runs/b7c3b6912707e65f/embeddings.npz",
+    "runs/b7c3b6912707e65f/export.csv",
+    "runs/b7c3b6912707e65f/report.json"
+   ],
+   "held_out": "S3",
+   "id": "b7c3b6912707e65f",
+   "key": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19",
+   "labels": [
+    "cross_reader",
+    "text"
+   ],
+   "name": "scratch/base/demo/loso/S3/3",
+   "scratch": true,
+   "seed": 3,
+   "sources": {
+    "runs/b7c3b6912707e65f/card.cross_reader.html": {
+     "report": "cd2376fed2f377833b37d04501b4d1152b45d5a3c7697614f20a488ad612fc1b",
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/card.cross_reader.txt": {
+     "report": "cd2376fed2f377833b37d04501b4d1152b45d5a3c7697614f20a488ad612fc1b",
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/card.json": {
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/card.text.html": {
+     "report": "cd2376fed2f377833b37d04501b4d1152b45d5a3c7697614f20a488ad612fc1b",
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/card.text.txt": {
+     "report": "cd2376fed2f377833b37d04501b4d1152b45d5a3c7697614f20a488ad612fc1b",
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/embeddings.npz": {
+     "embeddings": "d0b1cee168bc4e19c80ccfde43b74e057897c4800b2da702de0cfe5a4b5e005d",
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/export.csv": {
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    },
+    "runs/b7c3b6912707e65f/report.json": {
+     "report": "cd2376fed2f377833b37d04501b4d1152b45d5a3c7697614f20a488ad612fc1b",
+     "run": "b7c3b6912707e65fa1bf2a8d4ba9967cc3f81fb9a0cf9c0c0a31d43346fe0c19"
+    }
+   },
+   "state": "finished"
+  },
+  {
+   "arm": "base",
+   "files": [
+    "runs/a584de0dd737bc57/card.cross_reader.html",
+    "runs/a584de0dd737bc57/card.cross_reader.txt",
+    "runs/a584de0dd737bc57/card.json",
+    "runs/a584de0dd737bc57/card.text.html",
+    "runs/a584de0dd737bc57/card.text.txt",
+    "runs/a584de0dd737bc57/embeddings.npz",
+    "runs/a584de0dd737bc57/export.csv",
+    "runs/a584de0dd737bc57/report.json"
+   ],
+   "held_out": "S2",
+   "id": "a584de0dd737bc57",
+   "key": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0",
+   "labels": [
+    "cross_reader",
+    "text"
+   ],
+   "name": "demo/base/demo/loso/S2/1",
+   "scratch": false,
+   "seed": 1,
+   "sources": {
+    "runs/a584de0dd737bc57/card.cross_reader.html": {
+     "report": "46ddec8fe48669c3dd621e83e43906de9cff3a10c477f294b074c803c1f2abb0",
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/card.cross_reader.txt": {
+     "report": "46ddec8fe48669c3dd621e83e43906de9cff3a10c477f294b074c803c1f2abb0",
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/card.json": {
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/card.text.html": {
+     "report": "46ddec8fe48669c3dd621e83e43906de9cff3a10c477f294b074c803c1f2abb0",
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/card.text.txt": {
+     "report": "46ddec8fe48669c3dd621e83e43906de9cff3a10c477f294b074c803c1f2abb0",
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/embeddings.npz": {
+     "embeddings": "0fedc8f3e7379cba23ddd034116d08670aac95a3dce0dbce2b25bff38495a137",
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/export.csv": {
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    },
+    "runs/a584de0dd737bc57/report.json": {
+     "report": "46ddec8fe48669c3dd621e83e43906de9cff3a10c477f294b074c803c1f2abb0",
+     "run": "a584de0dd737bc5705ada1ea404a08ba57ed9e652b58e1dee26f37049be6b0d0"
+    }
+   },
+   "state": "finished"
+  }
+ ],
+ "schema": "the.notebooks.bundle/1",
+ "sessions": [
+  "20261118T090208-1ebd4971",
+  "20261118T090410-74563b1a",
+  "20261118T090424-7f2c0ad9"
+ ],
+ "snapshot": {
+  "bound": 16777216,
+  "bytes": 1195176,
+  "written": true
+ },
+ "sources": {
+  "snapshot.html": {
+   "plan": "1552ca05b48641d3a2084e528cd5dee6a47a188ec800bd8b870154ba844fb8db"
+  },
+  "summary.json": {
+   "plan": "1552ca05b48641d3a2084e528cd5dee6a47a188ec800bd8b870154ba844fb8db"
+  }
+ },
+ "status": {
+  "devices": [
+   "flex:0"
+  ],
+  "devices_checked": true,
+  "encoders": [
+   {
+    "name": "tiny-bert",
+    "parity": "none",
+    "revision": "0000000000000000000000000000000000000000"
+   }
+  ],
+  "fixture": true,
+  "marks": [
+   "device: flex:0",
+   "encoder parity: none (tiny-bert)",
+   "scratch: a recipe outside the catalogue",
+   "fixture: synthetic data"
+  ],
+  "scratch": true
+ },
+ "tree": "1300605c9be5728a5c27ae7f9e06dd35b08338a0851d2b0136d2c9830cb9a1cb"
+}

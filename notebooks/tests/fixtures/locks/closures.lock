@@ -1,0 +1,13 @@
+# The closures file of the shared lock vector: the facade's closure as `the-testguard closures` lists it.
+lock = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[closure.the]
+packages = 5
+hash = "0000000000000000000000000000000000000000000000000000000000000000"
+list = [
+  "blake3 1.8.7",
+  "getrandom 0.4.3",
+  "tempfile 3.27.0",
+  "the-store",
+  "windows-sys 0.61.2",
+]
