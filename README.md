@@ -126,6 +126,7 @@ imagined-speech EEG of five subjects.
 > during natural reading. The aim is the whole range: listening, imagined and inner speech, other sensors, and in the
 > end free thought, decoded in open vocabulary. A new kind of data needs an adapter, and nothing downstream changes.
 
+<!-- markdownlint-disable-next no-blanks-blockquote -->
 > [!IMPORTANT]
 > **No result is claimed here yet.** The data, evaluation and training crates are implemented and tested, and what
 > has run end to end is a synthetic [demo workspace](docs/glossary.md#demo-workspace). Every number this page prints
@@ -355,12 +356,12 @@ $`\hat z_i`$ and text targets $`t_j`$:
   + \lambda_v \mathcal{L}_{\mathrm{var}} + \lambda_c \mathcal{L}_{\mathrm{cov}}
 ```
 
-| Symbol                                                   | Meaning                                                                                   |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| $V$                                                      | the real readings of the step                                                             |
-| $P(i)$                                                   | the positives: the text reading $i$ was of                                                |
-| $K(i)$                                                   | the candidates: texts within `loss.band` words of its length and, by default, in its task |
-| $s$                                                      | a learned logit scale, $`\min(e^{\theta}, s_{\max})`$                                       |
+| Symbol                                                     | Meaning                                                                                   |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| $V$                                                        | the real readings of the step                                                             |
+| $P(i)$                                                     | the positives: the text reading $i$ was of                                                |
+| $K(i)$                                                     | the candidates: texts within `loss.band` words of its length and, by default, in its task |
+| $s$                                                        | a learned logit scale, $`\min(e^{\theta}, s_{\max})`$                                     |
 | $`\mathcal{L}_{\mathrm{var}}, \mathcal{L}_{\mathrm{cov}}`$ | variance and covariance terms that keep the space from collapsing                         |
 
 > [!WARNING]

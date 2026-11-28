@@ -18,3 +18,8 @@
 "CDLA-Permissive-2.0" = "webpki-roots: the Mozilla root certificates ureq uses in the-ingest, data under a permissive data licence"
 "MPL-2.0" = "weak file-level copyleft: used unmodified as a dependency, so only its own files stay open"
 "BSL-1.0" = "Boost licence: permissive, no notice needed in binaries"
+
+# Packages that give their licence as a file, not an expression, so `cargo tree` prints none for them. Each is listed
+# by name and version as `"expression: why"`, after reading the file; an upgrade drops off the list and is read again.
+[licence-files]
+"cfg_block v0.1.1" = "Apache-2.0: its LICENSE file is the Apache License 2.0 notice (a dependency of turso_core)"

@@ -2,7 +2,7 @@
 //!
 //! The list is `ci/licences.toml`. An expression passes when every `AND` side and at least one `OR` side is on it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -15,32 +15,53 @@ fn workspace() -> PathBuf {
   PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The identifiers listed in the `[allowed]` table of an allow-list file's text.
-fn allowed_from(text: &str) -> BTreeSet<String> {
+/// The `(key, value)` entries of the table `name` in an allow-list file's text, each with a value that is not empty.
+fn entries<'t>(text: &'t str, name: &str) -> Vec<(&'t str, &'t str)> {
+  let header = format!("[{name}]");
   let mut in_table = false;
-  let mut allowed = BTreeSet::new();
+  let mut found = Vec::new();
 
   for line in text.lines().map(str::trim) {
     if line.starts_with('[') {
-      in_table = line == "[allowed]";
+      in_table = line == header;
     } else if in_table
       && let Some(rest) = line.strip_prefix('"')
-      && let Some((id, reason)) = rest.split_once("\" = \"")
-      && !reason.trim_end_matches('"').trim().is_empty()
+      && let Some((key, value)) = rest.split_once("\" = \"")
+      && !value.trim_end_matches('"').trim().is_empty()
     {
-      // An entry without a reason is not an entry: every identifier is on the list for a stated cause.
-      allowed.insert(id.to_owned());
+      // An entry without a value is not an entry: every line is on the list for a stated cause.
+      found.push((key, value.trim_end_matches('"').trim()));
     }
   }
 
-  allowed
+  found
 }
 
-/// The committed allow-list.
-fn committed_allow_list() -> Result<BTreeSet<String>, Box<dyn std::error::Error>> {
-  Ok(allowed_from(&std::fs::read_to_string(
-    workspace().join("ci/licences.toml"),
-  )?))
+/// The identifiers listed in the `[allowed]` table of an allow-list file's text.
+fn allowed_from(text: &str) -> BTreeSet<String> {
+  entries(text, "allowed")
+    .into_iter()
+    .map(|(id, _)| id.to_owned())
+    .collect()
+}
+
+// A package may give its licence as a file instead of an expression, and `cargo tree` then prints none. Such a
+// package is listed by name and version, so an upgrade has to be read again, with the expression its file holds.
+/// The `[licence-files]` table of an allow-list file's text: each package's expression, read from `"expression: why"`.
+fn licence_files_from(text: &str) -> BTreeMap<String, String> {
+  entries(text, "licence-files")
+    .into_iter()
+    .filter_map(|(package, value)| {
+      let (expression, why) = value.split_once(": ")?;
+
+      (!why.trim().is_empty()).then(|| (package.to_owned(), expression.trim().to_owned()))
+    })
+    .collect()
+}
+
+/// The committed allow-list text.
+fn committed_text() -> Result<String, Box<dyn std::error::Error>> {
+  Ok(std::fs::read_to_string(workspace().join("ci/licences.toml"))?)
 }
 
 /// The words of a licence expression: parentheses and the old `/` are tokens of their own.
@@ -195,11 +216,17 @@ fn compiled() -> Result<&'static [(String, String)], String> {
     .map_err(Clone::clone)
 }
 
-/// The packages whose licence expression `allowed` does not satisfy, each with the reason.
-fn unsatisfied(allowed: &BTreeSet<String>) -> Result<Vec<String>, String> {
+/// The packages whose licence expression `allowed` does not satisfy, each with the reason; `files` gives the expression
+/// of a package that names only a licence file.
+fn unsatisfied(allowed: &BTreeSet<String>, files: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
   let mut failures = Vec::new();
 
   for (package, expression) in compiled()? {
+    let expression = match files.get(package) {
+      Some(read) if expression.is_empty() => read,
+      _ => expression,
+    };
+
     match satisfied(expression, allowed) {
       Ok(true) => {}
       Ok(false) => failures.push(format!("{package}: `{expression}` is not covered")),
@@ -224,7 +251,8 @@ fn the_helpers_this_binary_needs_resolve() {
 
 #[test]
 fn every_compiled_package_is_covered_by_the_committed_allow_list() -> TestResult {
-  let failures = unsatisfied(&committed_allow_list()?)?;
+  let text = committed_text()?;
+  let failures = unsatisfied(&allowed_from(&text), &licence_files_from(&text))?;
 
   assert!(
     failures.is_empty(),
@@ -241,12 +269,13 @@ fn every_compiled_package_is_covered_by_the_committed_allow_list() -> TestResult
 
 #[test]
 fn a_doctored_allow_list_fails_on_the_packages_it_no_longer_covers() -> TestResult {
-  let mut doctored = committed_allow_list()?;
+  let text = committed_text()?;
+  let mut doctored = allowed_from(&text);
 
   // Dropping the licence of most of the tree must show up as failures, or the test checks nothing.
   assert!(doctored.remove("MIT"), "the committed list names MIT");
 
-  let failures = unsatisfied(&doctored)?;
+  let failures = unsatisfied(&doctored, &licence_files_from(&text))?;
 
   assert!(!failures.is_empty(), "removing MIT left every package covered");
 
@@ -296,4 +325,18 @@ fn an_entry_without_a_reason_is_not_on_the_list() {
   let text = "[allowed]\n\"MIT\" = \"permissive\"\n\"ISC\" = \"\"\n[other]\n\"Zlib\" = \"not this table\"\n";
 
   assert_eq!(allowed_from(text), list(&["MIT"]));
+}
+
+#[test]
+fn a_licence_file_entry_gives_its_package_an_expression_only_with_a_reason() {
+  let text =
+    "[licence-files]\n\"a v1.0.0\" = \"Apache-2.0: its LICENSE file is the Apache notice\"\n\"b v1.0.0\" = \"MIT\"\n";
+
+  let files = licence_files_from(text);
+
+  assert_eq!(files.get("a v1.0.0").map(String::as_str), Some("Apache-2.0"));
+  assert!(
+    !files.contains_key("b v1.0.0"),
+    "an expression with no reason is not an entry"
+  );
 }

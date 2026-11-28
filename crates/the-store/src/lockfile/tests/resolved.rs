@@ -635,9 +635,11 @@ fn the_facade_holds_the_runtime_and_a_network_client() -> TestResult {
 }
 
 // One HTTP client at any time: the facade's downloads run on reqwest with ring's TLS, and nothing compiles the client
-// it replaced or the TLS provider its default features would pull.
+// it replaced or the TLS provider its default features would pull. The one exception is a build script: the CUDA
+// backend's LLVM bundler fetches LLVM with ureq (on ring) while it compiles, so a closure that turns CUDA on (the
+// Python package's on Linux and Windows) lists ureq beside the bundler. No code of this workspace calls it.
 #[test]
-fn the_facade_closure_holds_reqwest_and_no_default_closure_holds_ureq() -> TestResult {
+fn the_facade_closure_holds_reqwest_and_only_the_llvm_bundler_brings_ureq() -> TestResult {
   let real = real_closures()?;
   let facade = &real["the"];
 
@@ -646,8 +648,14 @@ fn the_facade_closure_holds_reqwest_and_no_default_closure_holds_ureq() -> TestR
   }
 
   for (name, closure) in &real {
-    assert_eq!(reached(closure, &["ureq", "aws-lc-rs"]), [] as [&String; 0], "{name}");
+    assert_eq!(reached(closure, &["aws-lc-rs"]), [] as [&String; 0], "{name}");
+
+    if !closure.contains("tracel-llvm-bundler") {
+      assert_eq!(reached(closure, &["ureq"]), [] as [&String; 0], "{name}");
+    }
   }
+
+  assert!(!facade.contains("ureq"), "the facade's default build compiles no ureq");
 
   Ok(())
 }
