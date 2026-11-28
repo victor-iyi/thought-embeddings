@@ -511,11 +511,11 @@ explains every special word.
 ## Development
 
 ```sh
-scripts/check.sh                # everything CI runs: fmt, clippy, tests, docs, the Python package
+scripts/check.sh                # every check: fmt, clippy, tests, docs, the Python package
 scripts/check.sh --rust-only    # or --rust-lint, --rust-test, --python-only, --docs-only
 ```
 
-[Tests and CI](docs/guide.md#tests-and-ci) has the details, including the test budgets.
+[Tests](docs/guide.md#tests) has the details, including the test budgets.
 
 ## Licence
 

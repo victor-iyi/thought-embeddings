@@ -27,7 +27,7 @@ Seven pages. Each one leads with figures and keeps the words short. New words ar
 | bring in a new dataset | [Getting a dataset in](data.md), then [Adding a dataset](data.md#adding-a-dataset) |
 | trust, or doubt, a score | [Views and Verdict](evaluation.md), from [a number never travels alone](evaluation.md#verdict-a-number-never-travels-alone) |
 | train and compare models | [Models, training and runs](training.md), then the [dashboard](training.md#the-dashboard) |
-| change the code | [How it fits together](architecture.md), then [tests and CI](guide.md#tests-and-ci) |
+| change the code | [How it fits together](architecture.md), then [tests](guide.md#tests) |
 
 > [!TIP]
 > Every number on these pages names the file, symbol or command it came from, and

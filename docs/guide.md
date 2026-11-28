@@ -162,18 +162,16 @@ counts are exact. Timings are noise unless both runs are release builds on a qui
 Ctrl-C once stops a command at its next safe point (a training run first saves its state) and exits with status
 130 (`crates/the-cli/src/host.rs`, `INTERRUPTED`). The same command again does only the rest.
 
-## Tests and CI
+## Tests
 
 ```mermaid
 flowchart LR
-  pr["pull request"] --> changes{"what changed?"}
-  changes -->|"code"| lint["lint (Linux)<br/>check.sh --rust-lint"] & test["test (Linux, macOS)<br/>check.sh --rust-test"] & python["python (Linux)<br/>check.sh --python-only"]
-  changes -->|"docs only"| docs["docs<br/>check.sh --docs-only"]
-  lint & test & python & docs --> gate(["ci: the one required check"])
+  check["scripts/check.sh"] --> lint["--rust-lint<br/>rustfmt, clippy, docs"] & test["--rust-test<br/>tests, benchmarks, examples"] & python["--python-only<br/>the Python package"]
+  docs["--docs-only<br/>links, citations, cargo doc"]
 ```
 
-CI runs the script you run, `scripts/check.sh`: format, clippy, tests, benchmarks once, examples, docs, the Python
-package. Nightly and weekly jobs only report; the workflows are in `.github/workflows/`.
+One script runs every check: format, clippy, tests, benchmarks once, examples, docs, the Python package. Run it
+before you hand work over; its flags run one part.
 
 | Command | Runs |
 | --- | --- |

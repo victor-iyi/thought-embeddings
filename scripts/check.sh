@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Runs every check, in order; CI runs this same script.
+# Runs every check, in order.
 # Usage: scripts/check.sh [--rust-only | --rust-lint | --rust-test | --python-only | --docs-only]
-# CI splits the work into jobs with the flags; without one, everything runs. `--rust-only` is `--rust-lint` (rustfmt,
+# Each flag runs one part; without one, everything runs. `--rust-only` is `--rust-lint` (rustfmt,
 # clippy, docs) and `--rust-test` (every test, benchmark and example) together. `--docs-only` is the cheap set: the
 # portability scan, the tests that read the docs (links, citations) and `cargo doc`. Optional environment:
 #   TESTGUARD_CACHE    a folder for testguard's result cache (a test binary that passed is skipped while nothing it
 #                      can read has changed); unset, every binary runs.
 #   TESTGUARD_REPORT   where testguard writes its JSON report: every test binary, bench target and example.
-#   TESTGUARD_THREADS  one thread count for every test binary: 1 for the nightly single-thread pass, 0 to leave the
-#                      count unpinned (every binary uses all cores, as the nightly all-cores pass does); unset, each
+#   TESTGUARD_THREADS  one thread count for every test binary: 1 for a single-thread pass, 0 to leave the count
+#                      unpinned (every binary uses all cores); unset, each
 #                      binary gets its budget's count or a fair share of the cores (at least two where there are two).
 # Each `==>` heading says how many seconds the phase before it took (bash's `SECONDS`), and a background group says
 # its own when it is joined.
@@ -243,8 +243,9 @@ if ((run_test)); then
   # what they print and zuco_parity exits non-zero when parity fails, so each one is a checked contract; a failure
   # prints its output. Not run: the examples and modes that need real data (ir_matches_l2, `--file`, `--dataset` of the
   # view examples), the timing examples (open_throughput), and `progress`, which only sleeps to show a bar (telemetry
-  # has its own tests). They are built once, with the features of the whole workspace together. The nightly job builds
-  # each one under its own package's features, which is the proof that it builds the way a reader would run it.
+  # has its own tests). They are built once, with the features of the whole workspace together, which can hide a
+  # feature an example's own package lacks: `cargo build -p <package> --example <name>` checks one the way a reader
+  # would run it.
   # A new example joins with one line here and one row in ci/budgets.toml (`--require-budgets` refuses it without).
   # Each one runs from the workspace root. The view examples run on the synthetic dataset they build when given no
   # `--dataset`. zuco_fixture regenerates the Python tests' committed fixture, which must come out byte for byte; its
