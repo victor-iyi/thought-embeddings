@@ -123,7 +123,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A cold cache spends most of this building the extension in the release profile.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       # The extension (maturin) and the stub generator build a different feature set from the Rust jobs'.

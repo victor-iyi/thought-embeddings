@@ -45,7 +45,7 @@ jobs:
     needs: changed
     if: needs.changed.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
@@ -120,7 +120,7 @@ jobs:
     needs: changed
     if: needs.changed.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       THE_IO_WORKERS: '1'
       THE_IO_THREADS: '1'
@@ -144,7 +144,7 @@ jobs:
     needs: changed
     if: needs.changed.outputs.run == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
@@ -154,7 +154,7 @@ jobs:
           free-disk: true
       - run: scripts/check.sh --rust-test
 
-  # The checks that need a tool the other jobs lack: the lock's crates and every closure computed again, the ONNX
+  # The checks that need a tool the other jobs lack: every closure computed again, the ONNX
   # graph run by `tract`, and the PyTorch-side readers on the committed fixtures and on a fresh export.
   extras:
     needs: changed
@@ -166,9 +166,8 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           cache-key: test
-      - name: Fetch the lock's crates and verify every closure
+      - name: Verify every closure
         run: |
-          cargo fetch --locked
           cargo build --quiet --package the-testguard
           target/debug/testguard closures --verify
       # The test writes each export and the inputs and outputs of its tiles into the folder for the script below.
@@ -183,12 +182,14 @@ jobs:
           python-version: '3.14'
           enable-cache: false
       # torch comes from PyTorch's CPU index, the one build without CUDA libraries; it is named before PyPI, which
-      # holds onnx and onnxruntime. The packages are the tool's own dependencies and its `formats` group.
+      # holds onnx and onnxruntime. That index also mirrors an older numpy than the tool needs, so each package comes
+      # from the first index with a version that fits, not the first index that names it. The packages are the tool's
+      # own dependencies and its `formats` group.
       - name: PyTorch, ONNX and onnxruntime read the fixtures and the export
         working-directory: tools/reference
         env:
           UV_NO_CACHE: '1'
-          UV_INDEX_STRATEGY: first-index
+          UV_INDEX_STRATEGY: unsafe-first-match
         run: |
           uv run --no-project --python 3.14 python -c '
           import tomllib

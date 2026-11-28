@@ -207,7 +207,7 @@ fn obtain_passes_refresh_to_each_dataset() {
   assert_eq!(plain.downloads, the_ingest::fetch::MAX_DOWNLOADS);
 }
 
-/// The child of the two one-permit tests: both forms finish, one exchange at a time, on one connection each.
+/// The child of the two one-permit tests: both forms finish, one exchange at a time, reusing their connections.
 fn one_at_a_time() -> TestResult {
   for form in ["blocking", "async"] {
     let server = host();
@@ -234,7 +234,13 @@ fn one_at_a_time() -> TestResult {
     let counts = server.counts();
 
     assert_eq!(counts.most_in_flight, 1, "{form}: {counts:?}");
-    assert_eq!(counts.connections, 1, "{form}: {counts:?}");
+
+    // hyper hands a connection back to its pool from the connection's own task once the body ends, so on a loaded
+    // machine the next request can start first and open another. Reuse is the promise, not an exact count.
+    assert!(
+      counts.connections < counts.requests,
+      "{form}: the exchanges reused a connection: {counts:?}"
+    );
   }
 
   Ok(())

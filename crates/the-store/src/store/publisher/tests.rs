@@ -116,6 +116,19 @@ impl Rules {
   }
 }
 
+/// Lets every held upload through when dropped, so a test that fails inside a thread scope ends instead of waiting
+/// for a thread the tier blocks.
+struct Reopen<'r>(&'r Rules);
+
+impl Drop for Reopen<'_> {
+  fn drop(&mut self) {
+    self.0.set(|seen| {
+      seen.shut = false;
+      seen.held.clear();
+    });
+  }
+}
+
 /// A [`DirTier`] that counts calls per key and method, can hold or fail uploads, and logs uploads and releases.
 struct Watched {
   /// The tier that answers.
@@ -367,6 +380,7 @@ fn a_full_queue_makes_the_caller_wait_and_drops_nothing() -> TestResult {
   let store = rig.publishing(1, 1);
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     let third = fill_and_block(scope, &rig, &store)?;
 
     rig.rules.set(|seen| seen.shut = false);
@@ -394,10 +408,20 @@ fn a_full_queue_wait_holds_no_key_lock() -> TestResult {
   let store = rig.publishing(1, 1);
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     let third = fill_and_block(scope, &rig, &store)?;
 
-    // The waiting caller's key is free, and another key's producer runs to the end.
-    assert!(store.try_lock_unfanned(&recipe(2).key())?.is_some());
+    // The waiting caller's key is free, and another key's producer runs to the end. The caller drops the lock just
+    // after its copy is installed, so a loaded machine may need a moment.
+    let deadline = Instant::now() + PATIENCE;
+
+    while store.try_lock_unfanned(&recipe(2).key())?.is_none() {
+      if Instant::now() > deadline {
+        return Err("the waiting caller kept its key locked".into());
+      }
+
+      std::thread::sleep(Duration::from_millis(1));
+    }
 
     let (_, outcome) = create(&store.without_tier(), 3, Determinism::Recipe)?;
     assert_eq!(outcome, Outcome::Created);
@@ -523,6 +547,7 @@ fn flush_uploads_waits_for_every_queued_upload() -> TestResult {
   }
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     let flush = scope.spawn(|| store.flush_uploads(&Cancel::new()));
 
     wait_state(&store, |state| state.flushing == 1)?;
@@ -622,6 +647,7 @@ fn a_flush_reports_only_failures_queued_before_it() -> TestResult {
   create(&store, 0, Determinism::Recipe)?;
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     let flush = scope.spawn(|| store.flush_uploads(&Cancel::new()));
 
     wait_state(&store, |state| state.flushing == 1)?;
@@ -657,6 +683,7 @@ fn a_cancelled_flush_returns_cancelled_and_the_uploads_still_finish() -> TestRes
   let cancel = Cancel::new();
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     let flush = scope.spawn(|| store.flush_uploads(&cancel));
 
     wait_state(&store, |state| state.flushing == 1)?;
@@ -699,6 +726,7 @@ fn a_flush_with_a_fired_cancel_returns_cancelled_at_once() -> TestResult {
   let (send, receive) = mpsc::channel();
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     scope.spawn(|| send.send(store.flush_uploads(&fired)));
 
     // With the gate shut, a flush that waited would never answer.
@@ -728,6 +756,7 @@ fn a_flush_never_waits_for_uploads_queued_after_it() -> TestResult {
   create(&store, 0, Determinism::Recipe)?;
 
   std::thread::scope(|scope| -> TestResult {
+    let _reopen = Reopen(&rig.rules);
     let flush = scope.spawn(|| store.flush_uploads(&Cancel::new()));
 
     wait_state(&store, |state| state.flushing == 1)?;

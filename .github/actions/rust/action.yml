@@ -48,3 +48,8 @@ runs:
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
+
+    # A build downloads only the crates it compiles, but the licence test runs `cargo tree --offline` over the whole
+    # lock, which needs every crate in it. After the cache, so a warm runner downloads nothing.
+    - shell: bash
+      run: cargo fetch --locked
