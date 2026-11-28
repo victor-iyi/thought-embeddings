@@ -101,6 +101,18 @@ pub(crate) struct Message {
   pub(crate) executable: Option<String>,
   /// The profile the artifact was built with.
   pub(crate) profile: Option<Profile>,
+  /// The diagnostic, for a `compiler-message`.
+  #[serde(rename = "message")]
+  pub(crate) diagnostic: Option<Diagnostic>,
+}
+
+/// The `message` of a `compiler-message`: a diagnostic, as rustc renders it.
+#[derive(Deserialize)]
+pub(crate) struct Diagnostic {
+  /// How bad it is.
+  pub(crate) level: Level,
+  /// The diagnostic as rustc would print it without JSON.
+  pub(crate) rendered: Option<String>,
 }
 
 /// The `target` of a cargo message.
@@ -119,11 +131,35 @@ pub(crate) struct Profile {
   pub(crate) test: bool,
 }
 
+/// The level of a diagnostic: what a failed build must show, or anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) enum Level {
+  /// An error.
+  #[serde(rename = "error")]
+  Error,
+  /// A compiler crash.
+  #[serde(rename = "error: internal compiler error")]
+  Ice,
+  /// A warning, a note, help.
+  #[serde(other)]
+  Other,
+}
+
 /// The cargo message lines in `stdout`; lines that are not messages are skipped.
 pub(crate) fn messages(stdout: &str) -> impl Iterator<Item = Message> {
   stdout
     .lines()
     .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+}
+
+/// The rendered errors among cargo's JSON message lines, joined: with `--message-format=json` rustc writes them to
+/// standard output, so a failed build would otherwise say only how many there were.
+pub(crate) fn rendered_errors(stdout: &str) -> String {
+  messages(stdout)
+    .filter_map(|message| message.diagnostic)
+    .filter(|diagnostic| diagnostic.level != Level::Other)
+    .filter_map(|diagnostic| diagnostic.rendered)
+    .collect()
 }
 
 /// Splits the arguments after `--` into those for `cargo test` and those for each test binary: at the first `--`.
@@ -159,7 +195,8 @@ pub fn discover(cargo_arguments: &[String]) -> Result<Discovery, GuardError> {
 
   if !output.status.success() {
     return Err(GuardError::Cargo(format!(
-      "`cargo test --no-run` failed with {}",
+      "{}`cargo test --no-run` failed with {}",
+      rendered_errors(&String::from_utf8_lossy(&output.stdout)),
       output.status
     )));
   }

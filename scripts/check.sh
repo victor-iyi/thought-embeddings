@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs every check, in order; CI runs this same script.
-# Usage: scripts/check.sh [--rust-only | --python-only | --docs-only]
-# CI splits the work into jobs with the flags; without one, everything runs. `--docs-only` is the cheap set a
-# docs-only change gets: the portability scan, the tests that read the docs (links, citations) and
-# `cargo doc`. Optional environment:
+# Usage: scripts/check.sh [--rust-only | --rust-lint | --rust-test | --python-only | --docs-only]
+# CI splits the work into jobs with the flags; without one, everything runs. `--rust-only` is `--rust-lint` (rustfmt,
+# clippy, docs) and `--rust-test` (every test, benchmark and example) together. `--docs-only` is the cheap set: the
+# portability scan, the tests that read the docs (links, citations) and `cargo doc`. Optional environment:
 #   TESTGUARD_CACHE    a folder for testguard's result cache (a test binary that passed is skipped while nothing it
 #                      can read has changed); unset, every binary runs.
 #   TESTGUARD_REPORT   where testguard writes its JSON report: every test binary, bench target and example.
@@ -15,23 +15,28 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-run_rust=1
+run_lint=1
+run_test=1
 run_python=1
 run_docs_only=0
 case "${1:-}" in
   '') ;;
   --rust-only) run_python=0 ;;
-  --python-only) run_rust=0 ;;
+  --rust-lint) run_test=0 run_python=0 ;;
+  --rust-test) run_lint=0 run_python=0 ;;
+  --python-only) run_lint=0 run_test=0 ;;
   --docs-only)
-    run_rust=0
+    run_lint=0
+    run_test=0
     run_python=0
     run_docs_only=1
     ;;
   *)
-    echo "usage: scripts/check.sh [--rust-only | --python-only | --docs-only]" >&2
+    echo "usage: scripts/check.sh [--rust-only | --rust-lint | --rust-test | --python-only | --docs-only]" >&2
     exit 2
     ;;
 esac
+run_rust=$((run_lint || run_test))
 
 # Scratch for this run, under res/ (git-ignored, like everything the system makes): the logs of the background groups
 # below and the output of the zuco_fixture example. One trap ends the groups still running and removes it.
@@ -186,7 +191,7 @@ if ((run_docs_only)); then
   cargo_doc
 fi
 
-if ((run_rust)); then
+if ((run_lint)); then
   heading 'rustfmt'
   cargo fmt --all -- --check
   heading 'clippy (with a doc comment on every item, public or private: the workspace lints ask for it)'
@@ -202,8 +207,15 @@ if ((run_rust)); then
   cargo clippy --package the-text --package the-dash --package the-io --lib -- -D warnings
   RUSTDOCFLAGS='-D warnings' cargo doc --package the-ingest --package the-hub --no-deps --quiet
 
-  join_group scan 'portability and stray res/ scan'
+  heading 'docs'
+  cargo_doc
+fi
 
+if ((run_rust)); then
+  join_group scan 'portability and stray res/ scan'
+fi
+
+if ((run_test)); then
   heading 'tests, benchmarks and examples (through testguard: memory budgets, timing, and the result cache)'
   # One cargo build and one pass for everything that runs. Every test executable (unit and integration) and
   # every bench target (each through its own `main`, on tiny inputs: nothing is measured or saved) runs in a measuring
@@ -306,9 +318,6 @@ if ((run_rust)); then
   fi
   heading 'doctests'
   cargo test --quiet --doc --workspace --exclude the-py
-
-  heading 'docs'
-  cargo_doc
 fi
 
 if ((run_python)); then

@@ -160,3 +160,15 @@ fn every_kind_and_reason_cargo_writes_reads_and_one_it_may_add_reads_as_other() 
 
   assert_eq!(reasons, [Reason::CompilerArtifact, Reason::Other, Reason::Other]);
 }
+
+#[test]
+fn a_failed_build_shows_the_errors_rustc_wrote_as_json_and_no_warnings() {
+  let stdout = [
+    r#"{"reason":"compiler-message","message":{"level":"warning","rendered":"warning: unused\n"}}"#,
+    r#"{"reason":"compiler-message","message":{"level":"error","rendered":"error: linking failed\n"}}"#,
+    r#"{"reason":"build-finished","success":false}"#,
+  ]
+  .join("\n");
+
+  assert_eq!(rendered_errors(&stdout), "error: linking failed\n");
+}

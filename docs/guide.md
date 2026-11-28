@@ -167,9 +167,9 @@ Ctrl-C once stops a command at its next safe point (a training run first saves i
 ```mermaid
 flowchart LR
   pr["pull request"] --> changes{"what changed?"}
-  changes -->|"code"| rust["rust<br/>check.sh --rust-only"] & python["python<br/>check.sh --python-only"]
+  changes -->|"code"| lint["lint (Linux)<br/>check.sh --rust-lint"] & test["test (Linux, macOS)<br/>check.sh --rust-test"] & python["python (Linux)<br/>check.sh --python-only"]
   changes -->|"docs only"| docs["docs<br/>check.sh --docs-only"]
-  rust & python & docs --> gate(["ci: the one required check"])
+  lint & test & python & docs --> gate(["ci: the one required check"])
 ```
 
 CI runs the script you run, `scripts/check.sh`: format, clippy, tests, benchmarks once, examples, docs, the Python
@@ -179,6 +179,7 @@ package. Nightly and weekly jobs only report; the workflows are in `.github/work
 | --- | --- |
 | `scripts/check.sh` | everything |
 | `scripts/check.sh --rust-only`, `--python-only` | one half |
+| `scripts/check.sh --rust-lint`, `--rust-test` | the Rust half's rustfmt, clippy and docs, or its tests |
 | `scripts/check.sh --docs-only` | what a docs change can break: links, citations, `cargo doc` |
 | `cargo run -p the-testguard -- run -- --workspace --exclude the-py` | the Rust tests under their budgets |
 | `cd bindings/python && uv run python -m pytest -q` | the Python tests |

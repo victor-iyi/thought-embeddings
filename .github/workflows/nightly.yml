@@ -1,7 +1,6 @@
-# What a push does not need to prove every time: the release profile on Linux, results that must not depend on the
-# thread count, a second CPU architecture, the memory canary, and the checks that need other tools. Runs every night
-# and on demand, and only when the default branch moved since this workflow's last finished run. The macOS release
-# profile is the weekly workflow's. Nothing here publishes anything.
+# What a push does not need to prove every time: the release profile, the tests under a memory cap and at every thread
+# count, a second CPU architecture, and the checks that need other tools. Runs every night and on demand,
+# only when the default branch moved since this workflow's last finished run. Nothing here publishes anything.
 name: nightly
 
 on:
@@ -17,17 +16,11 @@ permissions:
   contents: read
 
 env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: '0'
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  # Build scripts, macros and their dependencies follow: the variable above does not reach `build-override`, and a
-  # crate that both sides need would be built twice.
-  CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: line-tables-only
+  SAVE_CACHE: ${{ github.ref_name == github.event.repository.default_branch }}
 
 jobs:
-  # Finds the head of this workflow's newest earlier run that ended with a verdict and runs the other jobs only when
-  # the head moved since, or none exists, or the run was started by hand. A cancelled or skipped run does not count,
-  # and neither does the last *successful* run: a head that fails is tested once, not every night.
+  # Runs the other jobs only when the head moved since this workflow's newest earlier run that ended with a verdict,
+  # or none exists, or the run was started by hand. A head that fails is tested once, not every night.
   changed:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -42,64 +35,79 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CURRENT_RUN: ${{ github.run_id }}
-          CURRENT_SHA: ${{ github.sha }}
-          EVENT: ${{ github.event_name }}
         run: |
           runs="$(gh run list --workflow nightly.yml --limit 30 --json databaseId,headSha,conclusion)"
-          run="$(ci/changed.sh "$runs" "$CURRENT_RUN" "$CURRENT_SHA" "$EVENT")"
-          echo "earlier runs: $runs"
-          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+          echo "run=$(ci/changed.sh "$runs" "${{ github.run_id }}" "${{ github.sha }}" "${{ github.event_name }}")" \
+            | tee -a "$GITHUB_OUTPUT"
 
   # `cargo test --release`: no overflow checks, optimized code, and the thin LTO the shipped binary gets.
   release:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    timeout-minutes: 90
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      # A nightly job saves its own cache (no other workflow builds in release), so only the first night is cold.
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
         with:
-          shared-key: release
-          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+          cache-key: release
+          save-cache: ${{ env.SAVE_CACHE }}
+          free-disk: true
       # testguard is built once and its binary run, so the cargo it starts and the one the shell starts agree on the
       # build script environment and nothing above `ring` is compiled again.
-      - name: Release-profile tests
-        run: |
+      - run: |
           cargo build --quiet --package the-testguard
-          target/debug/testguard run --report res/tmp/testguard-report-release.json -- --release --workspace --exclude the-py
+          target/debug/testguard run -- --release --workspace --exclude the-py
           cargo test --quiet --release --doc --workspace --exclude the-py
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: testguard-report-release-${{ runner.os }}
-          path: res/tmp/testguard-report-release.json
-          if-no-files-found: ignore
 
-  # Results are specified not to depend on the thread count, so a run with every binary pinned to one thread
-  # (RAYON_NUM_THREADS=1) and a run with nothing pinned (rayon and libtest at all the cores) must both pass. One thread
-  # also finds tests that only pass because another test warmed something up.
+  # One debug build, three runs of the Rust tests: in a 6 GB control group with no swap (an out-of-memory failure shows
+  # on cheap Linux minutes before a smaller machine meets it), with nothing pinned (every binary at all the cores), and
+  # with every pool at one thread (the async runtime, both store lanes, rayon, libtest: a runtime thread that blocks,
+  # or a wait that needs a second thread, shows as a hang no all-cores run reveals, and so does a test that passes only
+  # because another warmed something up). Results must not depend on the thread count, so all three must pass.
   threads:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    timeout-minutes: 90
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      # The pool sizes are read at run time, so this is the push build: restore its cache, save none.
+      - uses: ./.github/actions/rust
         with:
-          shared-key: threads
-          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
-      # Both runs start from one built testguard (see the `release` job).
-      - run: cargo build --quiet --package the-testguard
-      - name: One thread (RAYON_NUM_THREADS=1)
-        run: target/debug/testguard run --threads 1 --report res/tmp/testguard-report-one-thread.json -- --workspace --exclude the-py
-      - name: All cores (nothing pinned)
+          cache-key: test
+          free-disk: true
+      # Compiling needs more memory than any test and is not what the cap is about, so it happens outside it.
+      - run: |
+          cargo build --quiet --package the-testguard
+          cargo test --no-run --quiet --workspace --exclude the-py
+      # A user scope needs the user's systemd manager: start it, and say where its bus is.
+      - run: |
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      # A cap that is not applied would make this a copy of the next step, so check it first.
+      - name: Rust tests under a 6 GB cap
+        run: |
+          limit="$(systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 \
+            bash -c 'cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max"')"
+          echo "memory.max inside the scope: $limit"
+          test "$limit" = 6442450944
+          systemd-run --user --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 bash -c '
+            set -euo pipefail
+            target/debug/testguard run --report res/tmp/testguard-report-canary.json -- --workspace --exclude the-py
+            cargo test --quiet --doc --workspace --exclude the-py
+          '
+      - name: Rust tests at all the cores
         run: target/debug/testguard run --threads 0 --report res/tmp/testguard-report-all-cores.json -- --workspace --exclude the-py
+      - name: Rust tests at one worker
+        env:
+          THE_IO_WORKERS: '1'
+          THE_IO_THREADS: '1'
+          THE_IO_CALLS: '1'
+          RAYON_NUM_THREADS: '1'
+        run: target/debug/testguard run --threads 1 --report res/tmp/testguard-report-one-worker.json -- --workspace --exclude the-py
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -107,122 +115,57 @@ jobs:
           path: res/tmp/testguard-report-*.json
           if-no-files-found: ignore
 
-  # The whole suite with every pool at one thread (the async runtime, both store lanes, rayon): a runtime thread that
-  # blocks, or a wait that needs a second thread, shows here as a hang that no all-cores run reveals. The Python leg
-  # runs too, since its task and completer bounds are what one worker stresses.
-  one-worker:
+  # The Python package with every pool at one worker: its task and completer bounds are what one worker stresses.
+  python-one-worker:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    timeout-minutes: 150
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       THE_IO_WORKERS: '1'
       THE_IO_THREADS: '1'
       THE_IO_CALLS: '1'
       RAYON_NUM_THREADS: '1'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      # The pool sizes are read at run time, so this is the `threads` job's build: restore its cache, save none.
-      - uses: Swatinem/rust-cache@v2
+      # The `python` job of `ci` builds the same tree.
+      - uses: ./.github/actions/rust
         with:
-          shared-key: threads
-          save-if: false
-      # One built testguard, as in the `release` job.
-      - run: cargo build --quiet --package the-testguard
-      - name: Rust tests at one worker
-        run: target/debug/testguard run --threads 1 --report res/tmp/testguard-report-one-worker.json -- --workspace --exclude the-py
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: testguard-report-one-worker
-          path: res/tmp/testguard-report-one-worker.json
-          if-no-files-found: ignore
-      # setup-uv publishes no moving major tag, so the release is named in full.
+          cache-key: python
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: '3.14'
-      - name: Python tests at one worker
-        run: scripts/check.sh --python-only
+      - run: scripts/check.sh --python-only
 
-  # Each example built under its own package's features, alone: the check builds them all with the whole workspace's
-  # features, where a feature another package turns on could hide a missing one. The list comes from cargo, so a new
-  # example is swept with no edit here.
-  example-builds:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
-    timeout-minutes: 90
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      # Restores the push cache read-only, so the sweep adds no cache entry to the repository's budget.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: rust
-          save-if: false
-      - name: Build every example under its own package
-        run: |
-          cargo metadata --no-deps --format-version 1 | python3 -c '
-          import json, sys
-          for package in json.load(sys.stdin)["packages"]:
-              for target in package["targets"]:
-                  if "example" in target["kind"]:
-                      print(package["name"], target["name"])
-          ' | sort > "$RUNNER_TEMP/examples.txt"
-          while read -r package example; do
-            echo "==> cargo build -p $package --example $example"
-            cargo build --quiet --package "$package" --example "$example"
-          done < "$RUNNER_TEMP/examples.txt"
-
-  # The Rust tests in a 6 GB control group, as on every push to the default branch.
-  canary:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
-    uses: ./.github/workflows/canary.yml
-
-  # aarch64 Linux: a different architecture from both hosted runners (x86-64 Linux, arm64 macOS).
+  # aarch64 Linux: a different architecture from both hosted runners of `ci` (x86-64 Linux, arm64 macOS).
   arm:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    timeout-minutes: 60
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
         with:
-          shared-key: arm
-          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
-      - run: scripts/check.sh --rust-only
-        env:
-          TESTGUARD_REPORT: res/tmp/testguard-report-arm.json
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: testguard-report-arm
-          path: res/tmp/testguard-report-arm.json
-          if-no-files-found: ignore
+          cache-key: arm
+          save-cache: ${{ env.SAVE_CACHE }}
+          free-disk: true
+      - run: scripts/check.sh --rust-test
 
-  # Everything that needs a tool the other jobs lack, and saves no cache: the lock's crates and every closure computed
-  # again, the ONNX graph run by `tract`, the device features type-checked without a toolkit, the PyTorch-side readers
-  # on the committed fixtures and on a fresh export, and where the repository's caches stand against their budget.
+  # The checks that need a tool the other jobs lack: the lock's crates and every closure computed again, the ONNX
+  # graph run by `tract`, and the PyTorch-side readers on the committed fixtures and on a fresh export.
   extras:
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    timeout-minutes: 60
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      # The `rust` job's cache, read only: the default-features tree is warm, and this job saves nothing.
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
         with:
-          shared-key: rust
-          save-if: false
+          cache-key: test
       - name: Fetch the lock's crates and verify every closure
         run: |
           cargo fetch --locked
@@ -235,33 +178,12 @@ jobs:
         run: |
           mkdir -p "$THE_ONNX_DUMP"
           cargo test --package the-nn --features onnx-run --test onnx
-      # A device feature must type-check without its toolkit; whether it does is recorded, and neither fails the job.
-      - id: vulkan
-        continue-on-error: true
-        run: cargo check --package the-cli --features vulkan
-      - id: cuda
-        continue-on-error: true
-        run: cargo check --package the-cli --features cuda
-      - name: Say whether the device features built
-        env:
-          VULKAN: ${{ steps.vulkan.outcome }}
-          CUDA: ${{ steps.cuda.outcome }}
-        run: |
-          {
-            echo '### Device features, checked without a toolkit'
-            echo
-            echo "- vulkan: $VULKAN"
-            echo "- cuda: $CUDA"
-          } >> "$GITHUB_STEP_SUMMARY"
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: '3.14'
           enable-cache: false
-      # torch comes from PyTorch's CPU index, which has the one build without CUDA libraries; the index is named
-      # before PyPI, which holds onnx and onnxruntime, so a package found there first is taken from there. uv's cache
-      # is off, so no wheel reaches the runner's disk twice or the `setup-uv` cache, and one `uv run` downloads each
-      # wheel once. The packages are the tool's own: its dependencies and its `formats` group, read from its
-      # `pyproject.toml`.
+      # torch comes from PyTorch's CPU index, the one build without CUDA libraries; it is named before PyPI, which
+      # holds onnx and onnxruntime. The packages are the tool's own dependencies and its `formats` group.
       - name: PyTorch, ONNX and onnxruntime read the fixtures and the export
         working-directory: tools/reference
         env:
@@ -277,26 +199,3 @@ jobs:
             --index https://download.pytorch.org/whl/cpu \
             --with-requirements "$RUNNER_TEMP/formats.txt" \
             python formats_roundtrip.py --cpu-torch --onnx-dump "${{ runner.temp }}/onnx-dump"
-      # Budget: ubuntu and macOS `rust` 1.5 GB each, `python` 0.75 GB each, the nightly and weekly caches 2.5 GB
-      # together, `setup-uv` 1.5 GB; 8.5 GB of GitHub's 10 GB.
-      - name: Totals of the repository's caches against the budget
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh cache list --limit 500 --json key,sizeInBytes > "$RUNNER_TEMP/caches.json"
-          {
-            echo '### Caches against the budget (GiB)'
-            echo
-            echo '| Cache | Held | Budget |'
-            echo '| --- | ---: | ---: |'
-            jq -r '
-              def family: if startswith("setup-uv") then "setup-uv"
-                elif startswith("v0-") then (split("-")[0:2] | join("-")) else (split("-")[0]) end;
-              def gib: . / 1073741824 * 100 | round / 100;
-              group_by(.key | family)
-              | map({name: (.[0].key | family), size: (map(.sizeInBytes) | add)})
-              | (.[] | "| \(.name) | \(.size | gib) | |"),
-                "| **total** | **\(map(.size) | add // 0 | gib)** | **8.5** (GitHub allows 10) |"
-            ' "$RUNNER_TEMP/caches.json"
-          } | tee -a "$GITHUB_STEP_SUMMARY"

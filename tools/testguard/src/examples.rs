@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use crate::discover::{CargoKind, Reason, cargo, manifest_dir, messages, package_name};
+use crate::discover::{CargoKind, Reason, cargo, manifest_dir, messages, package_name, rendered_errors};
 use crate::error::{GuardError, spawn_of};
 
 /// Cargo flags that choose targets, and so mean nothing to the example build; each takes no value.
@@ -127,7 +127,8 @@ pub fn build_examples(cargo_arguments: &[String]) -> Result<Vec<ExampleBinary>, 
 
   if !output.status.success() {
     return Err(GuardError::Cargo(format!(
-      "`cargo build --examples` failed with {}",
+      "{}`cargo build --examples` failed with {}",
+      rendered_errors(&String::from_utf8_lossy(&output.stdout)),
       output.status
     )));
   }

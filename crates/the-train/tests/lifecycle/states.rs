@@ -141,28 +141,7 @@ fn a_best_rides_with_the_next_state_weights_only_and_states_stay_under_the_bound
     let elapsed = started.elapsed();
     assert!(matches!(stopped, Outcome::Stopped { .. }), "{kind:?}: {stopped:?}");
 
-    let chain = chain::read(&store, &key, EPOCH, Sides::Local)?;
-    let mut rode = 0;
-
-    for link in &chain.links {
-      if let (Some(best), Some(state)) = (link.best(), link.state()) {
-        assert_eq!((best.part, state.part), (StatePart::Weights, StatePart::Full));
-        assert!(
-          best.unit <= state.unit,
-          "{kind:?}: a best holds an earlier unit than the state it rides with"
-        );
-        rode += usize::from(best.unit < state.unit);
-      }
-    }
-
-    // The counter's value rises at every evaluation, so it makes a best between almost every two states; a bandit's
-    // settles after a few evaluations, and one may land on a state.
-    if kind == Kind::Counter {
-      assert!(
-        rode > 0,
-        "{kind:?}: a best made between two states rode with the next one"
-      );
-    }
+    rode(&chain::read(&store, &key, EPOCH, Sides::Local)?, kind);
 
     let first = states(&store)?;
 
@@ -191,6 +170,18 @@ fn a_best_rides_with_the_next_state_weights_only_and_states_stay_under_the_bound
     let run = finished(self::run(&store, kind, &exec, &Cancel::new(), Duration::ZERO, None)?)?;
     let after = states(&store)?;
 
+    // The counter's value rises at every evaluation, so it makes a best between almost every two states; a bandit's
+    // settles after a few evaluations, and one may land on a state. Checked on the chain the second attempt extends:
+    // it states by units, so a slow machine cannot make every unit a state, as the first attempt's clock cadence can.
+    let ridden = rode(&chain::read(&store, &key, EPOCH, Sides::Local)?, kind);
+
+    if kind == Kind::Counter {
+      assert!(
+        ridden > 0,
+        "{kind:?}: a best made between two states rode with the next one"
+      );
+    }
+
     let earlier: BTreeSet<Key> = first.iter().map(|(manifest, _)| manifest.key).collect();
     let attempts: BTreeSet<AttemptId> = first.iter().map(|(_, params)| params.attempt).collect();
     let added: Vec<_> = after
@@ -213,4 +204,23 @@ fn a_best_rides_with_the_next_state_weights_only_and_states_stay_under_the_bound
   }
 
   Ok(())
+}
+
+/// Checks that every best in `chain` rides, weights only, with a full state of the same or a later unit, and counts
+/// the ones made before their state's unit.
+fn rode(chain: &chain::Chain, kind: Kind) -> usize {
+  let mut count = 0;
+
+  for link in &chain.links {
+    if let (Some(best), Some(state)) = (link.best(), link.state()) {
+      assert_eq!((best.part, state.part), (StatePart::Weights, StatePart::Full));
+      assert!(
+        best.unit <= state.unit,
+        "{kind:?}: a best holds an earlier unit than the state it rides with"
+      );
+      count += usize::from(best.unit < state.unit);
+    }
+  }
+
+  count
 }
