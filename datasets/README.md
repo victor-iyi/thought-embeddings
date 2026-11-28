@@ -1,12 +1,19 @@
 # Datasets
 
-[`registry.toml`](registry.toml) lists every [dataset](../docs/glossary.md#dataset) thought-embeddings knows. For now
-it holds two:
+thought-embeddings learns from any neural recording tied to language: any sensor, any paradigm, any lab. Each one
+enters through an [adapter](../docs/glossary.md#adapter), and [`registry.toml`](registry.toml) records every
+[dataset](../docs/glossary.md#dataset) the project knows, with the evidence its fields were checked against: the
+implemented ones, and planned and candidate ones as they are researched. For now it holds two, both implemented,
+both EEG with eye tracking during reading:
 
 | id      | Status      | Tier | Device                        | Paradigm                      | Subjects | Source                             |
 | ------- | ----------- | ---- | ----------------------------- | ----------------------------- | -------- | ---------------------------------- |
 | `zuco1` | implemented | 1    | 128-ch EGI HydroCel + EyeLink | natural reading (SR, NR, TSR) | 12       | [OSF q3zws](https://osf.io/q3zws/) |
 | `zuco2` | implemented | 1    | same rig and lab as ZuCo 1.0  | natural reading (NR, TSR)     | 18       | [OSF 2urht](https://osf.io/2urht/) |
+
+> [!NOTE]
+> An implemented dataset is built once per machine with `the ingest build --dataset ID --fetch`. Its source files go to
+> `res/data/<id>` (or `$THE_DATA/<id>`), and everything made from them to the store.
 
 What to know about the two:
 
@@ -41,9 +48,10 @@ adapter = "the_data::zuco1"        # only when implemented: the adapter its card
 evidence = ["https://..."]         # what every field was checked against
 ```
 
-`capabilities` is a plan, not a claim. THE-IR works out the real list from the data. If the data lacks a
-[capability](../docs/glossary.md#capability) the record expects, `the ingest build` prints a warning. So this file
-cannot drift from the data without anyone noticing.
+> [!IMPORTANT]
+> `capabilities` is a plan, not a claim. THE-IR works out the real list from the data. If the data lacks a
+> [capability](../docs/glossary.md#capability) the record expects, `the ingest build` prints a warning. So this file
+> cannot drift from the data without anyone noticing.
 
 ## Adding a dataset
 
@@ -60,10 +68,11 @@ the same way for every dataset:
 | a lowering to THE-IR, every omission stated       | keep every stage in the store                  |
 | a card: what the source already did               | index and pin the result                       |
 
-Two rules:
-
-- No dataset code goes in `the-adapter`, `the-ingest`, `the-ir` or `the-view`.
-- A file-format reader that several datasets can share (EDF, BrainVision, ...) goes in `the-adapter`, beside `mat`.
+> [!WARNING]
+> Two rules hold for every adapter:
+>
+> - No dataset code goes in `the-adapter`, `the-ingest`, `the-ir` or `the-view`.
+> - A file-format reader that several datasets can share (EDF, BrainVision, ...) goes in `the-adapter`, beside `mat`.
 
 Experiments find a new dataset through its capabilities, so nothing else has to change.
 

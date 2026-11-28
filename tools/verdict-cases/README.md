@@ -3,11 +3,11 @@
 Writes the `.npz` fixtures that `the-verdict`'s tests read. It needs numpy and the standard library only, and it
 downloads nothing.
 
-| File              | What it does                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| `generate.py`     | The command line: writes the two cases and the two reader archives                   |
-| `cases.py`        | The synthetic cases: the recipe (`Spec`), the seed, the construction and the layout  |
-| `npz_fixtures.py` | The two archives the `.npz` reader is tested on, as literal values                   |
+| File              | What it does                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `generate.py`     | The command line: writes the two cases and the two reader archives                  |
+| `cases.py`        | The synthetic cases: the recipe (`Spec`), the seed, the construction and the layout |
+| `npz_fixtures.py` | The two archives the `.npz` reader is tested on, as literal values                  |
 
 ## Run
 
@@ -17,15 +17,16 @@ uv run --no-sync --project bindings/python python tools/verdict-cases/generate.p
 
 It writes into `crates/the-verdict/tests/fixtures` (`--out DIR` writes elsewhere) and prints each file:
 
-| File                    | Written with             |
-| ----------------------- | ------------------------ |
-| `cases/case-main.npz`   | `np.savez_compressed`    |
-| `cases/case-ties.npz`   | `np.savez_compressed`    |
-| `npz/readings.npz`      | `np.savez_compressed`    |
-| `npz/stored.npz`        | `np.savez`               |
+| File                  | Written with          |
+| --------------------- | --------------------- |
+| `cases/case-main.npz` | `np.savez_compressed` |
+| `cases/case-ties.npz` | `np.savez_compressed` |
+| `npz/readings.npz`    | `np.savez_compressed` |
+| `npz/stored.npz`      | `np.savez`            |
 
-A zip records the time it was written, so two runs give different bytes. Tests compare arrays (names, dtypes,
-shapes and values), never bytes.
+> [!NOTE]
+> A zip records the time it was written, so two runs give different bytes. Tests compare arrays (names, dtypes,
+> shapes and values), never bytes.
 
 ## The two cases
 
@@ -33,10 +34,10 @@ Each case is the readings archive `the embed` writes (`embeddings`, `subject`, `
 `content_id`), plus `word_pieces` and a text table (`text_content_id`, `text_vectors`, `text_word_pieces`,
 `text_n_words_median`). A reading's embedding is its text's vector plus a subject offset plus noise.
 
-| Case   | Subjects | Texts | Width | Seed       | Made to                               |
-| ------ | -------- | ----- | ----- | ---------- | ------------------------------------- |
-| `main` | 6        | 40    | 16    | 20261114   | look like a real sweep                |
-| `ties` | 3        | 14    | 3     | 20261115   | tie a lot: embeddings are rounded to integers |
+| Case   | Subjects | Texts | Width | Seed     | Made to                                       |
+| ------ | -------- | ----- | ----- | -------- | --------------------------------------------- |
+| `main` | 6        | 40    | 16    | 20261114 | look like a real sweep                        |
+| `ties` | 3        | 14    | 3     | 20261115 | tie a lot: embeddings are rounded to integers |
 
 Both cases also hold, on purpose:
 

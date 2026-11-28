@@ -17,7 +17,7 @@ definition that is itself a term is linked.
 | <a id="loso"></a>LOSO | Leave one subject out: train on every subject but one, test on the one left out, once per subject. It is the test of subject invariance. |
 | <a id="phase"></a>phase | A step of the build plan, numbered from 0. Each crate belongs to one: the store is phase 0, THE-IR and ingestion are phase 1, views and evaluation are phase 2. |
 | <a id="stub"></a>stub (`.pyi`) | A file that tells type checkers the types of the compiled Python extension. The stubs are written by `the-stub-gen` from the built extension, and are never edited by hand. |
-| <a id="thought-embedding"></a>thought embedding | What the project learns: a vector made from a brain recording of someone reading or hearing text. It must have the five properties named in this table. |
+| <a id="thought-embedding"></a>thought embedding | What the project learns: a vector made from a neural recording of someone taking in or producing language (reading, hearing, imagining or thinking it), placed in the same space as the text. It must have the five properties named in this table. |
 | <a id="workspace"></a>workspace | The folder that holds `experiments/catalog.toml`: the root of the repository's Rust workspace. It is found from any folder inside it. |
 | <a id="zuco"></a>ZuCo | The Zurich Cognitive Language Processing Corpus: EEG and eye tracking of people reading English sentences. Two releases are implemented, `zuco1` and `zuco2`. |
 

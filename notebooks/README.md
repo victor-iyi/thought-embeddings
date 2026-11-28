@@ -4,17 +4,19 @@ Jupyter notebooks that walk through thought-embeddings, run its experiments and 
 fourteen in Python and one in Rust. A Python notebook is written for Google Colab, your own Jupyter and VS Code. The
 Rust notebook runs in your own Jupyter, on the project's Rust kernel, which has never run on Colab.
 
-Every notebook starts on the demo workspace or a synthetic fixture. So "Run all" works on a new machine with no data
-and no download. Real data is a choice in a Python notebook's form. Demo and fixture outputs are marked as such:
-they are not results.
+> [!TIP]
+> Every notebook starts on the demo workspace or a synthetic fixture. So "Run all" works on a new machine with no data
+> and no download. Real data is a choice in a Python notebook's form. Demo and fixture outputs are marked as such:
+> they are not results.
 
-**What has been checked, and what has not.** Every Python notebook ran twice, start to end, on a local machine, under
-a kernel pinned like Colab's, on its default form. The host package has changed since those runs. On the changed
-host its tests pass, with real child kernels, and two Python notebooks have run from start to end, headless, on one
-Mac on Metal: `00_preflight.ipynb` and `python/walkthroughs/01_first_run.ipynb`. The other twelve have not. The Rust
-notebook ran on one Mac, headless, on its own kernel, on Metal and on the CPU. Nothing has run on Google Colab itself,
-on a CUDA GPU or against real Google Drive. No real ZuCo experiment has run through the notebooks yet. Each notebook's
-header says what it could not be checked on.
+> [!WARNING]
+> **What has been checked, and what has not.** Every Python notebook ran twice, start to end, on a local machine, under
+> a kernel pinned like Colab's, on its default form. The host package has changed since those runs. On the changed
+> host its tests pass, with real child kernels, and two Python notebooks have run from start to end, headless, on one
+> Mac on Metal: `00_preflight.ipynb` and `python/walkthroughs/01_first_run.ipynb`. The other twelve have not. The Rust
+> notebook ran on one Mac, headless, on its own kernel, on Metal and on the CPU. Nothing has run on Google Colab itself,
+> on a CUDA GPU or against real Google Drive. No real ZuCo experiment has run through the notebooks yet. Each notebook's
+> header says what it could not be checked on.
 
 - [The notebooks](#the-notebooks)
 - [What they can show about the five properties](#what-they-can-show-about-the-five-properties)
@@ -28,7 +30,7 @@ header says what it could not be checked on.
 
 The rows below are copied from each notebook's own header cell. If they ever differ, the header is right.
 
-Start with `00_preflight.ipynb`, then a first run. Walkthroughs teach one part of the system. Experiments run a
+**Start with `00_preflight.ipynb`, then a first run.** Walkthroughs teach one part of the system. Experiments run a
 catalogued experiment and write a results bundle. Analysis notebooks read a bundle and never train.
 
 | Notebook | Question | Engine | Dataset | Needs |

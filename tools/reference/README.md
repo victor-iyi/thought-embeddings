@@ -1,7 +1,10 @@
 # tools/reference
 
-PyTorch-side references for the native text encoders of `crates/the-text`. Each script runs in this tool's own
-environment, never in the package's, and nothing here is imported by the package or run by a required CI job.
+PyTorch-side references for the native text encoders of `crates/the-text`.
+
+> [!NOTE]
+> Each script runs in this tool's own environment, never in the package's, and nothing here is imported by the
+> package or run by a required CI job.
 
 | File | What it does |
 | --- | --- |
@@ -31,8 +34,11 @@ eager and SDPA attention disagree on the first batch in f32: PyTorch's own noise
 
 ## A parity reference
 
-Download the model's files at the commit the registry pins into a folder first; the script reads that folder and
-never downloads. Give it `texts.txt` and a file of every distinct sentence of the dataset, one per line:
+> [!IMPORTANT]
+> Download the model's files at the commit the registry pins into a folder first; the script reads that folder and
+> never downloads.
+
+Give it `texts.txt` and a file of every distinct sentence of the dataset, one per line:
 
 ```sh
 uv run python text_reference.py --model PATH/TO/e5-base-v2 --revision COMMIT \

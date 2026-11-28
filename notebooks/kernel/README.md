@@ -12,7 +12,9 @@ linked in. No Python runs in it. On this Mac it is built for the GPU (`metal`).
 | `check`      | asks cargo to build again; nothing may compile. Then writes the marker         | `found, skipped` |
 | `kernelspec` | writes `the-rust` into Jupyter's data folder                                   | `found, skipped` |
 
-It installs nothing: when a tool is missing it prints the command to run and stops.
+> [!NOTE]
+> It installs nothing: when a tool is missing it prints the command to run and stops.
+
 Options: `--features LIST` (`""` is the CPU only), `--jobs N`, `--remove`. A first build takes `metal` on macOS and
 no feature on Linux; a rerun keeps the features the kernel was built with.
 The kernel is built on the helper crate's own `Cargo.lock`. Before a build, the set-up stops when that lock holds a
@@ -85,8 +87,11 @@ line where Jupyter was started, and Jupyter reports that the kernel died.
 | `all 3 kernel build folders are in use`   | three Rust notebooks are open                | shut one down        |
 | `no build folder could be chosen`         | another kernel took 20 s to start            | start this one again |
 
-`cargo clean` in the workspace removes `target/evcxr` with everything else. Shut every Rust notebook down first:
-an open one fails at its next cell. Afterwards `the kernel is not built`, and `setup.sh` builds it all again
+> [!CAUTION]
+> `cargo clean` in the workspace removes `target/evcxr` with everything else. Shut every Rust notebook down first:
+> an open one fails at its next cell.
+
+Afterwards `the kernel is not built`, and `setup.sh` builds it all again
 (574 s here).
 
 The first cell can refuse too: a `THE_DEVICE` the kernel was not built with stops it with the `setup.sh --features`
@@ -102,6 +107,9 @@ The helper crate's own tests build into `notebooks/rust/the-notebook/target`, wh
 kernel does not use it.
 
 ## Not proven
+
+> [!WARNING]
+> Everything above was measured on one Mac with the `metal` build. These have not been run:
 
 - Linux: the scripts have a Linux branch (`LD_LIBRARY_PATH`, `cp --reflink=auto`, `flock`) that has never run.
 - CUDA, Colab, and any features but `metal`: `--features` is passed through as written and was never built.

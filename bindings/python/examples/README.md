@@ -3,8 +3,9 @@
 Short, self-contained scripts using the `thought_embeddings` API. Run from `bindings/python` after `uv sync`; every
 script takes `--help`.
 
-Each works in a temporary store, deleted on exit, unless you pass `--root DIR` (`verify_parity.py --real` uses the
-default store, so its build is kept). `tests/test_examples.py` runs them all, so they stay in step with the API.
+> [!TIP]
+> Each works in a temporary store, deleted on exit, unless you pass `--root DIR` (`verify_parity.py --real` uses the
+> default store, so its build is kept). `tests/test_examples.py` runs them all, so they stay in step with the API.
 
 ## Every script
 
@@ -95,4 +96,5 @@ uv run python examples/data/probe_mat.py "$THE_DATA/zuco1/Matlab files/resultsZA
 uv run python examples/data/verify_parity.py --real --dataset zuco1 --jobs 8
 ```
 
-Ctrl-C during a build stops within a sentence; finished files stay, and a rerun parses only the rest.
+> [!NOTE]
+> Ctrl-C during a build stops within a sentence; finished files stay, and a rerun parses only the rest.

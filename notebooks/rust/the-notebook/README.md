@@ -31,8 +31,9 @@ nb::table(&nb::must(book.plan_frame(&plan)))
 | `book.scalars(&run)`, `nb::runs::report_rows(&report, &label)` | a run's curves and a report's cards as frames |
 | `book.devices()`, `nb::devices::backends()` | the devices and the backends of this build |
 
-A failed `?` does not stop a notebook: the kernel prints it and runs the next cell. The end of the cell's process is
-the one stop every front end keeps, so a cell takes a value with `nb::must`.
+> [!IMPORTANT]
+> A failed `?` does not stop a notebook: the kernel prints it and runs the next cell. The end of the cell's process
+> is the one stop every front end keeps, so a cell takes a value with `nb::must`.
 
 evcxr links this crate into each cell's library, so each cell has its own copy of every static. A cell run again
 opens an equal context without an error, and the `book` an earlier cell kept serves later cells. For the same reason
@@ -101,7 +102,10 @@ refused there. `THE_STORE_REMOTE` is not read.
 ## Features
 
 `testing` is on by default: it holds the demo workspace. `cuda`, `metal`, `rocm` and `vulkan` are forwarded to the
-facade. CUDA, ROCm and Vulkan builds are UNVERIFIED here.
+facade.
+
+> [!WARNING]
+> CUDA, ROCm and Vulkan builds are UNVERIFIED here.
 
 ## Its own workspace and lock
 
