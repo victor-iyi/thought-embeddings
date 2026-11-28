@@ -38,7 +38,7 @@ Vectors that do not care whose brain, which sensor or which lab they came from.
 > different caps, different noise, different speeds. Yet they all took in the same thing. The thought embedding is the
 > one point they should all land on, with the person taken out.
 
-The codec has two halves. A trained encoder $f_\theta$ turns the neural signal $X$ into a thought embedding $z$; a
+The codec has two halves. A trained encoder $`f_\theta`$ turns the neural signal $X$ into a thought embedding $z$; a
 decoder $D$ (a frozen language model, steered by a small trained bridge) turns $z$ back into open-vocabulary text:
 
 ```math
@@ -49,12 +49,12 @@ decoder $D$ (a frozen language model, steered by a small trained bridge) turns $
 \underbrace{\hat{y}}_{\text{text}}
 ```
 
-Here $X_{s,u}$ is what subject $s$'s sensors recorded during the event $u$: a sentence read, a word heard, a word
+Here $`X_{s,u}`$ is what subject $s$'s sensors recorded during the event $u$: a sentence read, a word heard, a word
 imagined, an image seen. A frozen text model $g$ places the text of that event (what was read or heard, or a cued
 trial's label) in the same space, and the encoder is trained so that
 
 ```math
-t_u = g\left(\operatorname{text}(u)\right),\ \lVert t_u \rVert = 1,
+t_u = g\left(\mathrm{text}(u)\right),\ \lVert t_u \rVert = 1,
 \qquad
 \frac{z_{s,u}}{\lVert z_{s,u} \rVert} \approx t_u \quad \text{for every subject } s
 ```
@@ -344,7 +344,7 @@ the length band](docs/img/training-objective.svg)
 The [thought encoder](docs/glossary.md#thought-encoder) reads one window of EEG per fixated word, from wherever the
 electrodes sit, so one set of weights runs on any montage. It is trained with a symmetric, multi-positive InfoNCE
 loss (`crates/the-train/src/objective/mod.rs`, `Objective`). For each reading $i$ in a batch, with unit vectors
-$\hat z_i$ and text targets $t_j$:
+$`\hat z_i`$ and text targets $`t_j`$:
 
 ```math
 \mathcal{L}_{e \to t} = -\frac{1}{|V|} \sum_{i \in V} \log
@@ -360,8 +360,8 @@ $\hat z_i$ and text targets $t_j$:
 | $V$                                                      | the real readings of the step                                                             |
 | $P(i)$                                                   | the positives: the text reading $i$ was of                                                |
 | $K(i)$                                                   | the candidates: texts within `loss.band` words of its length and, by default, in its task |
-| $s$                                                      | a learned logit scale, $\min(e^{\theta}, s_{\max})$                                       |
-| $\mathcal{L}_{\mathrm{var}}, \mathcal{L}_{\mathrm{cov}}$ | variance and covariance terms that keep the space from collapsing                         |
+| $s$                                                      | a learned logit scale, $`\min(e^{\theta}, s_{\max})`$                                       |
+| $`\mathcal{L}_{\mathrm{var}}, \mathcal{L}_{\mathrm{cov}}`$ | variance and covariance terms that keep the space from collapsing                         |
 
 > [!WARNING]
 > **Why the length band matters.** Without it a model can score by telling long sentences from short ones, and a
@@ -376,12 +376,12 @@ lies above 0](docs/img/verdict-basis.svg)
 
 **Verdict** (`crates/the-verdict`) ranks, for each query, the candidates of its [gallery](docs/glossary.md#gallery).
 A number never leaves it without its [basis](docs/glossary.md#basis): the gallery, the positives, the denominator, the
-fit and the [chance level](docs/glossary.md#chance-level). For top-1 on a full gallery $G_q$ with positives $P_q$:
+fit and the [chance level](docs/glossary.md#chance-level). For top-1 on a full gallery $`G_q`$ with positives $`P_q`$:
 
 ```math
 \text{chance}_q = \frac{|P_q|}{|G_q|}
 \qquad
-\mathrm{MRR} = \frac{1}{|Q|} \sum_{q \in Q} \frac{1}{\operatorname{rank}_q}
+\mathrm{MRR} = \frac{1}{|Q|} \sum_{q \in Q} \frac{1}{\mathrm{rank}_q}
 \qquad
 \text{floor cleared} \iff \mathrm{CI}_{95\%}\left(\tfrac{1}{|Q|} \sum_{q \in Q} \left(\text{score}_q - \text{floor}_q\right)\right) > 0
 ```
