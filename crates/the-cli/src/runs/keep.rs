@@ -14,7 +14,7 @@ use crate::output::{emit, human_bytes};
 /// `the runs pin RUN --as NAME`.
 #[derive(Debug, clap::Args)]
 pub struct PinArgs {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   run: String,
   /// The name it is kept under, as `keep.<name>`.
   #[arg(long = "as", value_name = "NAME")]
@@ -31,7 +31,7 @@ pub struct UnpinArgs {
 /// `the runs rm (RUN | --plan PLAN) [--apply]`.
 #[derive(Debug, clap::Args)]
 pub struct RmArgs {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   #[arg(required_unless_present = "plan", conflicts_with = "plan")]
   run: Option<String>,
   /// A plan's pin to clear, by name (`plan.<experiment>.<dataset>.<protocol>`).

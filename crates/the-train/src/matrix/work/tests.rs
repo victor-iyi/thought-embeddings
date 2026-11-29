@@ -3,11 +3,11 @@
 //! a run's record and every segment reach the tier before its claim is given back; no key is pushed twice.
 
 use std::error::Error;
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use tempfile::TempDir;
 use the_compute::NUMERICS_EPOCH;
 use the_runs::artifacts::{SEGMENT_KIND, report_recipe};
 use the_runs::claims::LIFETIME;
@@ -82,10 +82,12 @@ struct Reported {
   cards: Vec<(String, Key, String)>,
 }
 
-/// A plan worked through a logged tier.
+/// A plan worked through a logged tier, in a folder its maker keeps.
+///
+/// # Examples
+///
+/// [`worked`] makes one; `serial`, `overlapped` and `slow` each hold one for the tests that read it.
 struct Worked {
-  /// The workspace's folder.
-  _root: TempDir,
   /// The store.
   store: Store,
   /// The plan.
@@ -161,15 +163,18 @@ fn journal(store: &Store, run: &Key) -> Result<Vec<String>, Box<dyn Error>> {
   Ok(lines)
 }
 
-/// The plan of `folds` folds worked with `overlap` through the tier, each run evaluated.
-fn worked(overlap: Overlap, folds: usize) -> Result<Worked, Box<dyn Error>> {
-  worked_with(overlap, folds, &through_tier())
+/// The plan of `folds` folds worked with `overlap` through the tier under `root`, each run evaluated.
+///
+/// # Examples
+///
+/// `serial` is `worked(root, Overlap::none(), 2)`; `overlapped`, `slow` and `uploaded` are other calls of it.
+fn worked(root: &Path, overlap: Overlap, folds: usize) -> Result<Worked, Box<dyn Error>> {
+  worked_with(root, overlap, folds, &through_tier())
 }
 
 /// [`worked`] under the worker options `options`.
-fn worked_with(overlap: Overlap, folds: usize, options: &WorkOptions) -> Result<Worked, Box<dyn Error>> {
-  let root = tempfile::tempdir()?;
-  let (store, plan, tier) = planned(root.path(), folds, false)?;
+fn worked_with(root: &Path, overlap: Overlap, folds: usize, options: &WorkOptions) -> Result<Worked, Box<dyn Error>> {
+  let (store, plan, tier) = planned(root, folds, false)?;
   let compute = test_compute()?;
   let cancel = Cancel::new();
 
@@ -214,7 +219,6 @@ fn worked_with(overlap: Overlap, folds: usize, options: &WorkOptions) -> Result<
   }
 
   Ok(Worked {
-    _root: root,
     store,
     plan,
     tier,
@@ -227,13 +231,49 @@ fn worked_with(overlap: Overlap, folds: usize, options: &WorkOptions) -> Result<
   })
 }
 
-/// The fixture in `cell`, made by `make` the first time.
-fn fixture(
-  cell: &'static OnceLock<Result<Worked, String>>,
-  make: impl FnOnce() -> Result<Worked, Box<dyn Error>>,
-) -> Result<&'static Worked, Box<dyn Error>> {
+// A fixture is built once per process and kept to its end, so its folder cannot go with it: it is a fixed folder per
+// fixture, emptied when the process first asks for it, so each run of this binary replaces the last one's and none
+// accumulate. A lock beside it, held until the process ends, keeps two runs of the binary from emptying each other's.
+/// The folder of the fixture `name`, emptied and made again; its lock is held until the process ends.
+///
+/// # Examples
+///
+/// [`fixture`] hands each fixture its folder; `serial`, `overlapped`, `slow`, `inline` and `uploaded` are built in
+/// theirs.
+fn fixture_root(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+  let root = the_store::scratch_root()?.join(format!("the-train-lib-{name}"));
+  let lock = File::create(root.with_extension("lock"))?;
+  lock.lock()?;
+
+  // Held, not closed, until the process ends: the lock goes with it.
+  std::mem::forget(lock);
+
+  match std::fs::remove_dir_all(&root) {
+    Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+    _ => {}
+  }
+
+  std::fs::create_dir_all(&root)?;
+
+  Ok(root)
+}
+
+/// The fixture in `cell`, made by `make` in the folder of `name` the first time this process asks for it.
+///
+/// # Examples
+///
+/// `serial`, `overlapped`, `slow`, `inline` and `uploaded` are each one call of it.
+fn fixture<T>(
+  cell: &'static OnceLock<Result<T, String>>,
+  name: &str,
+  make: impl FnOnce(&Path) -> Result<T, Box<dyn Error>>,
+) -> Result<&'static T, Box<dyn Error>> {
   cell
-    .get_or_init(|| make().map_err(|error| error.to_string()))
+    .get_or_init(|| {
+      fixture_root(name)
+        .and_then(|root| make(&root))
+        .map_err(|error| error.to_string())
+    })
     .as_ref()
     .map_err(|error| error.clone().into())
 }
@@ -243,7 +283,7 @@ fn serial() -> Result<&'static Worked, Box<dyn Error>> {
   /// The fixture.
   static CELL: OnceLock<Result<Worked, String>> = OnceLock::new();
 
-  fixture(&CELL, || worked(Overlap::none(), 2))
+  fixture(&CELL, "serial", |root| worked(root, Overlap::none(), 2))
 }
 
 /// Two folds of two seeds, the default overlap.
@@ -251,7 +291,7 @@ fn overlapped() -> Result<&'static Worked, Box<dyn Error>> {
   /// The fixture.
   static CELL: OnceLock<Result<Worked, String>> = OnceLock::new();
 
-  fixture(&CELL, || worked(Overlap::default(), 2))
+  fixture(&CELL, "overlapped", |root| worked(root, Overlap::default(), 2))
 }
 
 /// One fold of two seeds, the default overlap with a slow tail.
@@ -259,7 +299,9 @@ fn slow() -> Result<&'static Worked, Box<dyn Error>> {
   /// The fixture.
   static CELL: OnceLock<Result<Worked, String>> = OnceLock::new();
 
-  fixture(&CELL, || worked(Overlap::default().with_tail_delay(SLOW_TAIL), 1))
+  fixture(&CELL, "slow", |root| {
+    worked(root, Overlap::default().with_tail_delay(SLOW_TAIL), 1)
+  })
 }
 
 /// Where in `events` the claim of `run` was last given back.
@@ -311,7 +353,8 @@ fn the_tail_gives_the_same_reports_scorecards_and_outcome() -> TestResult {
     let mut options = through_tier();
     options.exec.prefetch = prefetch;
 
-    let deep = worked_with(Overlap::default(), 2, &options)?;
+    let root = tempfile::tempdir()?;
+    let deep = worked_with(root.path(), Overlap::default(), 2, &options)?;
 
     assert_eq!(serial.outcome, deep.outcome, "prefetch {prefetch}: the whole outcome");
     assert_eq!(
@@ -488,8 +531,6 @@ fn a_slot_builds_one_feed_pool() -> TestResult {
 
 /// One run trained without a tier and without its evaluation, by a worker started on a one-thread rayon pool.
 struct Inline {
-  /// The workspace's folder.
-  _root: TempDir,
   /// The store.
   store: Store,
   /// The plan.
@@ -503,29 +544,17 @@ fn inline() -> Result<&'static Inline, Box<dyn Error>> {
   /// The fixture.
   static CELL: OnceLock<Result<Inline, String>> = OnceLock::new();
 
-  let made = CELL.get_or_init(|| {
-    let make = || -> Result<Inline, Box<dyn Error>> {
-      let root = tempfile::tempdir()?;
-      let (store, plan, _) = planned(root.path(), 1, true)?;
-      let store = store.without_tier();
-      let compute = test_compute()?;
-      let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
-      let options = WorkOptions::new("inline-test");
+  fixture(&CELL, "inline", |root| {
+    let (store, plan, _) = planned(root, 1, true)?;
+    let store = store.without_tier();
+    let compute = test_compute()?;
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+    let options = WorkOptions::new("inline-test");
 
-      let outcome = pool.install(|| super::work(&store, &plan, &compute, &options, &HashedText, &Cancel::new()))?;
+    let outcome = pool.install(|| super::work(&store, &plan, &compute, &options, &HashedText, &Cancel::new()))?;
 
-      Ok(Inline {
-        _root: root,
-        store,
-        plan,
-        outcome,
-      })
-    };
-
-    make().map_err(|error| error.to_string())
-  });
-
-  made.as_ref().map_err(|error| error.clone().into())
+    Ok(Inline { store, plan, outcome })
+  })
 }
 
 #[test]
@@ -861,17 +890,13 @@ fn uploaded() -> Result<&'static (Worked, usize), Box<dyn Error>> {
   /// The fixture.
   static CELL: OnceLock<Result<(Worked, usize), String>> = OnceLock::new();
 
-  let made = CELL.get_or_init(|| {
+  fixture(&CELL, "uploaded", |root| {
     let before = BUILT_AHEAD.with(std::cell::Cell::get);
     let mut overlap = Overlap::default();
     overlap.uploads = true;
 
-    worked(overlap, 2)
-      .map(|worked| (worked, BUILT_AHEAD.with(std::cell::Cell::get) - before))
-      .map_err(|error| error.to_string())
-  });
-
-  made.as_ref().map_err(|error| error.clone().into())
+    worked(root, overlap, 2).map(|worked| (worked, BUILT_AHEAD.with(std::cell::Cell::get) - before))
+  })
 }
 
 /// Every run's held-out embedding in `worked`'s store, as bits.
@@ -893,7 +918,8 @@ fn embeddings(worked: &Worked) -> Result<Vec<Vec<u32>>, Box<dyn Error>> {
 
 #[test]
 fn overlapped_uploads_give_bit_identical_runs() -> TestResult {
-  let (serial, (uploaded, built)) = (serial()?, uploaded()?);
+  let (serial, held) = (serial()?, uploaded()?);
+  let (uploaded, built) = held;
 
   println!("programs built ahead: {built}");
   assert!(*built > 0, "the next run was built from the slot thread");

@@ -159,7 +159,7 @@ impl Arenas {
       make().map(Arc::new).map_err(|failed| {
         let failure = Failure {
           cancelled: failed.is_cancelled(),
-          reason: failed.to_string(),
+          reason: the_store::WithCauses(&failed).to_string(),
         };
         own = Some(failed);
 

@@ -44,10 +44,20 @@ pub const CATALOG_FILE: &str = "catalog.toml";
 pub const CATALOG_DIR: &str = "experiments";
 
 /// The errors of the `catalog` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::catalog::CatalogError;
+///
+/// let error = CatalogError::Unknown { what: "experiment", name: "nope".into(), known: "a, b".into() };
+///
+/// assert_eq!(error.to_string(), "the catalogue has no experiment called `nope`; choose one of a, b");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
   /// A file could not be read.
-  #[error("cannot read {path}: {source}")]
+  #[error("cannot read the catalogue file {path}")]
   Io {
     /// The file.
     path: PathBuf,
@@ -56,7 +66,7 @@ pub enum CatalogError {
   },
 
   /// A file is not TOML, or does not have the catalogue's shape.
-  #[error("{path} does not read: {message}")]
+  #[error("the catalogue file {path} does not read: {message}")]
   Toml {
     /// The file.
     path: PathBuf,
@@ -65,14 +75,14 @@ pub enum CatalogError {
   },
 
   /// The catalogue is at another schema.
-  #[error("the catalogue is at schema {found}; this build reads schema {CATALOG_SCHEMA}")]
+  #[error("the catalogue is at schema {found}, but this build reads only schema {CATALOG_SCHEMA}")]
   Schema {
     /// The schema the file says.
     found: u32,
   },
 
   /// A name the catalogue does not have.
-  #[error("no {what} is called `{name}` (the catalogue has {known})")]
+  #[error("the catalogue has no {what} called `{name}`; choose one of {known}")]
   Unknown {
     /// What was looked for: an experiment, a protocol, an arm.
     what: &'static str,
@@ -92,7 +102,7 @@ pub enum CatalogError {
   },
 
   /// A recipe, or a recipe with an arm's or an extension's changes, does not read.
-  #[error("{at}: {source}")]
+  #[error("the recipe of {at} does not read")]
   Recipe {
     /// Where: the experiment and arm.
     at: String,
@@ -101,7 +111,10 @@ pub enum CatalogError {
   },
 
   /// No workspace encloses the working directory, the binary or the registered anchor.
-  #[error("no workspace encloses the working directory, the binary or the registered anchor, so there is no catalogue")]
+  #[error(
+    "no catalogue to read: run inside a thought-embeddings workspace, whose experiments/catalog.toml is the \
+     catalogue"
+  )]
   NoWorkspace,
 }
 

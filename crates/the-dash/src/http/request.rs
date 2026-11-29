@@ -73,19 +73,28 @@ impl Request {
 }
 
 /// Why a request was refused before it was routed.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::http::request::ParseError;
+///
+/// assert_eq!(ParseError::BodyTooLarge.to_string(), "the request body passes the limit of 4096 bytes");
+/// assert_eq!(ParseError::BodyTooLarge.status(), 413);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
   /// The head ended before its blank line.
-  #[error("the request ended before its head did")]
+  #[error("the request ended before its headers did")]
   Incomplete,
   /// The head passed [`HEAD_LIMIT`] bytes or [`HEADER_COUNT`] headers.
-  #[error("the request head passes its limit")]
+  #[error("the request's headers pass the limit of {HEAD_LIMIT} bytes or {HEADER_COUNT} headers")]
   TooLarge,
   /// The body passed [`BODY_LIMIT`] bytes.
-  #[error("the request body passes its limit")]
+  #[error("the request body passes the limit of {BODY_LIMIT} bytes")]
   BodyTooLarge,
   /// The head is not a well-formed HTTP/1.x request.
-  #[error("a malformed request: {0}")]
+  #[error("the request is malformed: {0}")]
   Malformed(&'static str),
 }
 

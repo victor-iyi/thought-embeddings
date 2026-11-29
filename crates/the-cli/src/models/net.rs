@@ -19,6 +19,7 @@ use crate::output::{emit, human_bytes};
 #[derive(Debug, clap::Args)]
 pub struct PinArgs {
   /// The model, by its name in the registry.
+  #[arg(value_name = "MODEL")]
   name: String,
   /// The branch, tag or commit to resolve.
   #[arg(long, default_value = "main")]
@@ -32,7 +33,7 @@ pub struct PinArgs {
 #[derive(Debug, clap::Args)]
 pub struct FetchArgs {
   /// The models to download, by their names in the registry.
-  #[arg(required = true)]
+  #[arg(required = true, value_name = "MODEL")]
   names: Vec<String>,
 }
 

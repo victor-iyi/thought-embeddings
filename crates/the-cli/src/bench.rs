@@ -38,7 +38,7 @@ use the_bench::{Home, Options, Record, Run, SuiteFn};
 #[derive(Debug, clap::Args)]
 pub struct Args {
   /// Run only this suite; may be repeated [default: every suite of this build].
-  #[arg(long = "suite", value_name = "NAME", value_parser = suite)]
+  #[arg(long = "suite", value_name = "NAME", value_parser = SuiteParser)]
   suites: Vec<Named>,
   /// Run every benchmark once on tiny inputs: proof that it runs, not a measurement. Nothing is saved.
   #[arg(long)]
@@ -95,6 +95,33 @@ fn suite(name: &str) -> Result<Named, String> {
 
       Err(format!("no such suite; this build has: {}", known.join(", ")))
     }
+  }
+}
+
+/// Reads `--suite` with [`suite`], and lists the suites of this build in the help.
+///
+/// # Examples
+///
+/// The test `a_suite_flag_lists_the_suites_of_this_build` renders the help.
+#[derive(Clone, Copy, Debug)]
+struct SuiteParser;
+
+impl clap::builder::TypedValueParser for SuiteParser {
+  type Value = Named;
+
+  fn parse_ref(
+    &self,
+    command: &clap::Command,
+    arg: Option<&clap::Arg>,
+    value: &std::ffi::OsStr,
+  ) -> Result<Named, clap::Error> {
+    suite.parse_ref(command, arg, value)
+  }
+
+  fn possible_values(&self) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+    Some(Box::new(
+      suites().map(|named| clap::builder::PossibleValue::new(named.name.name())),
+    ))
   }
 }
 

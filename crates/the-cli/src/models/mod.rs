@@ -43,22 +43,46 @@ pub struct Args {
 #[derive(Debug, Subcommand)]
 enum Action {
   /// List the registry's models: status, licence, size, and whether their files are in the store.
+  #[command(after_long_help = examples!("the models ls", "the models ls --status verified"))]
   Ls(list::LsArgs),
-  /// One model: its source, files, licence and what the store holds of it.
+  /// Show one model: its source, files, licence and what the store holds of it.
+  #[command(after_long_help = examples!("the models show tiny-bert", "the --json models show tiny-bert"))]
   Show(list::ShowArgs),
   /// Resolve a revision to a commit and record each file's size and checksum (network: small requests).
+  #[command(after_long_help = examples!(
+    "the models pin tiny-bert",
+    "the models pin tiny-bert --revision v1.0 --write",
+  ))]
   Pin(net::PinArgs),
   /// Download the files of the named models (network: the only command that downloads).
+  #[command(after_long_help = examples!(
+    "the models fetch tiny-bert",
+    "the models fetch tiny-bert multilingual-e5-large",
+  ))]
   Fetch(net::FetchArgs),
   /// Import a model's files from a folder, or convert a `GloVe` file into a static table.
+  #[command(after_long_help = examples!(
+    "the models add tiny-bert --from /mnt/models/tiny-bert",
+    "the models add glove-6b-300 --glove glove.6B.300d.txt --license PDDL-1.0",
+  ))]
   Add(files::AddArgs),
   /// Hash a model's stored files again and compare them with the registry.
+  #[command(after_long_help = examples!("the models verify tiny-bert"))]
   Verify(files::VerifyArgs),
   /// Run the parity gate of a text encoder against a reference file and publish the record.
+  #[command(after_long_help = examples!("the models parity tiny-bert --reference res/parity/tiny-bert.npz"))]
   Parity(text::ParityArgs),
   /// Build, or find, the text targets of a dataset under a model.
+  #[command(after_long_help = examples!(
+    "the models targets --dataset zuco1 --model tiny-bert",
+    "the models targets --dataset zuco1 --model tiny-bert --tasks task1-SR",
+  ))]
   Targets(text::TargetsArgs),
   /// Build, or find, the sub-word piece counts of a dataset's texts under a tokeniser.
+  #[command(after_long_help = examples!(
+    "the models pieces --dataset zuco1 --tokenizer tiny-bert",
+    "the models pieces --dataset zuco1 --tokenizer tiny-bert --level label",
+  ))]
   Pieces(text::PiecesArgs),
 }
 

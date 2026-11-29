@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut roles: BTreeMap<&str, usize> = BTreeMap::new();
 
   for line in &base_bill.reads {
-    *roles.entry(line.role.as_str()).or_default() += 1;
+    *roles.entry(line.role.name()).or_default() += 1;
   }
 
   println!("  reads {roles:?}");
@@ -67,7 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     for line in &base_bill.reads {
       if !swapped_bill.reads.iter().any(|other| other.key == line.key) {
-        *moved.entry(line.role.as_str()).or_default() += 1;
+        *moved.entry(line.role.name()).or_default() += 1;
       }
     }
 

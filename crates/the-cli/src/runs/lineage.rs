@@ -22,14 +22,14 @@ pub struct SummaryArgs {
   #[arg(long)]
   plan: String,
   /// The gallery, by the label its cards carry [default: the first gallery of the plan's first report].
-  #[arg(long, visible_alias = "gallery", value_name = "L")]
+  #[arg(long, visible_alias = "gallery", value_name = "LABEL")]
   label: Option<String>,
 }
 
 /// `the runs verify (RUN | --plan PLAN)`.
 #[derive(Debug, clap::Args)]
 pub struct VerifyArgs {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   #[arg(required_unless_present = "plan", conflicts_with = "plan")]
   run: Option<String>,
   /// Every run of this plan this store or its tier has started.

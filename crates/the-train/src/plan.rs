@@ -17,13 +17,27 @@ use the_view::View;
 use crate::catalog::{Catalog, FoldNames, PlanOptions, Protocol, ProtocolName};
 use crate::contrastive::{Text, prepare};
 use crate::error::TrainError;
-use crate::keys::RunSpec;
+use crate::keys::{InputRole, RunSpec};
 
 /// The errors of the `plan` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::plan::PlanError;
+///
+/// let error = PlanError::Unmet {
+///   experiment: "align".into(),
+///   dataset: "demo".into(),
+///   unmet: vec!["gaze".into(), "words".into()],
+/// };
+///
+/// assert_eq!(error.to_string(), "dataset demo lacks gaze, words, which experiment align needs");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
   /// The dataset lacks what the experiment or the protocol needs.
-  #[error("dataset {dataset} does not meet {unmet:?}, which experiment {experiment} needs")]
+  #[error("dataset {dataset} lacks {}, which experiment {experiment} needs", .unmet.join(", "))]
   Unmet {
     /// The experiment.
     experiment: String,
@@ -34,7 +48,7 @@ pub enum PlanError {
   },
 
   /// The experiment is scored under several protocols and the options name none, or one it does not list.
-  #[error("experiment {experiment}: {reason}")]
+  #[error("cannot pick a protocol for experiment {experiment}: {reason}")]
   Protocol {
     /// The experiment.
     experiment: String,
@@ -42,9 +56,6 @@ pub enum PlanError {
     reason: String,
   },
 }
-
-/// The role of a bill's text targets line.
-const TEXT_ROLE: &str = "text";
 
 /// One experiment on one dataset under one protocol, expanded into runs.
 #[derive(Clone, Debug, PartialEq)]
@@ -185,7 +196,7 @@ pub fn plan(
         .bill
         .reads
         .iter()
-        .filter(|line| line.role == TEXT_ROLE)
+        .filter(|line| line.role == InputRole::Text)
         .map(|line| line.key),
     );
     runs.push((

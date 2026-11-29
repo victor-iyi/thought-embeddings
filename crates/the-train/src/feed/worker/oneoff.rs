@@ -12,6 +12,7 @@ use crate::feed::device::{Samples, assemble};
 use crate::feed::host::HostStep;
 use crate::feed::plan::StepPlan;
 use crate::feed::side::real_units;
+use crate::feed::thread::feed_side;
 
 impl Feed {
   /// A one-off batch of `units` for evaluation (dropout off: the masks are left to the device and never drawn),
@@ -92,7 +93,7 @@ impl Feed {
 
     self
       .pool
-      .install(|| self.planner.plan((0, 0, 0), units, rows, &mut plan, scratch))?;
+      .install(|| feed_side(|| self.planner.plan((0, 0, 0), units, rows, &mut plan, scratch)))?;
 
     Ok(plan)
   }
@@ -109,19 +110,21 @@ impl Feed {
     let stream = self.arena.is_none();
     let drawn = masks && self.host_masks;
 
-    self.pool.install(|| -> Result<(), TrainError> {
-      if stream {
-        step.pack(self.source.frame(), plan, &self.cancel)?;
-      }
+    self.pool.install(|| {
+      feed_side(|| -> Result<(), TrainError> {
+        if stream {
+          step.pack(self.source.frame(), plan, &self.cancel)?;
+        }
 
-      if masks {
-        step.masks(self.sites.as_ref(), plan, self.seed);
-      }
+        if masks {
+          step.masks(self.sites.as_ref(), plan, self.seed);
+        }
 
-      step.side.clear();
-      step.side.batch(plan);
+        step.side.clear();
+        step.side.batch(plan);
 
-      Ok(())
+        Ok(())
+      })
     })?;
 
     self.upload_eval(plan, drawn)
@@ -133,7 +136,19 @@ impl Feed {
   /// # Errors
   ///
   /// The errors of uploading.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, off the feed's step thread.
+  ///
+  /// # Examples
+  ///
+  /// [`batch_of`](Self::batch_of) reaches it for every one-off batch; the test
+  /// `a_resident_batch_packed_ahead_is_uploaded_on_the_step_thread` in `feed::tests::thread` takes a batch packed
+  /// ahead through it.
   pub(super) fn upload_eval(&mut self, plan: &StepPlan, drawn: bool) -> Result<DeviceBatch, TrainError> {
+    self.owner.check("Feed::upload_eval");
+
     let (step, _) = &mut self.eval;
     let device = self.compute.device().clone();
     let mut side = step

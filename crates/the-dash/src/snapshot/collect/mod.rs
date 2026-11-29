@@ -61,7 +61,7 @@ pub(super) enum Asking {
   /// On the caller's thread, one request at a time, each view built there: for a caller on a pool's thread, which
   /// may not wait on the runtime.
   Here,
-  /// On the runtime, as a server's routes answer, plans and runs [`FAN_OUT`] at a time.
+  /// On the runtime, as a server's routes answer, plans and runs [`FAN_OUT`](crate::api::FAN_OUT) at a time.
   Runtime,
 }
 

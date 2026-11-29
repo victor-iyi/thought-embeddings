@@ -1,10 +1,14 @@
-//! One `clap` value parser for every closed set of names: a flag takes a library enum itself, never a copy of it.
+//! The `clap` value parsers of typed flags: one for every closed set of names, so a flag takes a library enum itself,
+//! never a copy of it, and one for a device name, which a backend's closed set and an optional index make.
 
 use std::ffi::OsStr;
+use std::marker::PhantomData;
+use std::str::FromStr;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{Arg, Command, Error};
+use the::compute::{Backend, ComputeError};
 use the::store::Closed;
 
 /// Reads a flag's value as one of `variants`, by the names their [`Closed`] set gives them.
@@ -70,13 +74,66 @@ impl<T: Closed + Send + Sync> TypedValueParser for ClosedParser<T> {
   }
 }
 
+/// Reads a device name, `auto` or a backend with an optional `:INDEX`, into `T` with `T`'s own [`FromStr`].
+///
+/// The help lists `auto` and every backend with its doc summary; a name that does not parse gets the library's error,
+/// which lists the choices, as clap's refusal of the value.
+///
+/// # Examples
+///
+/// `#[arg(long, value_parser = device::<DeviceSpec>())]`; the test
+/// `a_device_flag_takes_a_backend_with_or_without_an_index_and_lists_the_backends` shows it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DeviceParser<T>(PhantomData<fn() -> T>);
+
+/// A parser of device names into `T`: [`the::compute::DeviceSpec`], or a recipe's
+/// [`DeviceName`](the::train::recipe::DeviceName), which keeps the spelling.
+///
+/// # Examples
+///
+/// See [`DeviceParser`].
+pub(crate) const fn device<T>() -> DeviceParser<T> {
+  DeviceParser(PhantomData)
+}
+
+impl<T: FromStr<Err = ComputeError> + Clone + Send + Sync + 'static> TypedValueParser for DeviceParser<T> {
+  type Value = T;
+
+  fn parse_ref(&self, command: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<T, Error> {
+    let parse = |text: &str| text.parse::<T>();
+
+    parse.parse_ref(command, arg, value)
+  }
+
+  fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
+    let auto = PossibleValue::new("auto").help("The first compiled-in backend that reports a device");
+    let backends = Backend::ALL.iter().zip(Backend::HELP).map(|(&backend, help)| {
+      let indexed = if backend == Backend::Flex {
+        String::new()
+      } else {
+        format!(" `{backend}:N` names its device N.")
+      };
+      let built = if backend.is_built() {
+        ""
+      } else {
+        " Not compiled into this build."
+      };
+
+      PossibleValue::new(backend.name()).help(format!("{help}{indexed}{built}"))
+    });
+
+    Some(Box::new(std::iter::once(auto).chain(backends)))
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use clap::Parser;
+  use the::compute::DeviceSpec;
   use the::nn::weights::Format;
   use the::store::Closed;
 
-  use super::{closed, one_of};
+  use super::{closed, device, one_of};
 
   /// A command with one flag over a whole set and one over part of it.
   #[derive(Debug, Parser)]
@@ -87,6 +144,38 @@ mod tests {
     /// Two of them.
     #[arg(long, value_parser = one_of(&[Format::Torch, Format::Safetensors]))]
     from: Option<Format>,
+    /// A device.
+    #[arg(long, value_parser = device::<DeviceSpec>())]
+    device: Option<DeviceSpec>,
+  }
+
+  #[test]
+  fn a_device_flag_takes_a_backend_with_or_without_an_index_and_lists_the_backends() {
+    for (text, spec) in [
+      ("auto", DeviceSpec::Auto),
+      ("flex", DeviceSpec::FLEX),
+      ("flex:0", DeviceSpec::FLEX),
+    ] {
+      let probe = Probe::try_parse_from(["probe", "--device", text]);
+
+      assert_eq!(probe.ok().and_then(|probe| probe.device), Some(spec), "{text}");
+    }
+
+    assert!(Probe::try_parse_from(["probe", "--device", "cuda:1"]).is_ok());
+
+    let refused = Probe::try_parse_from(["probe", "--device", "gpu"]).err();
+    let refused = refused.map_or_default(|error| error.to_string());
+
+    assert!(refused.contains("'gpu'") && refused.contains("cuda:1"), "{refused}");
+
+    let help = <Probe as clap::CommandFactory>::command()
+      .render_long_help()
+      .to_string();
+
+    assert!(
+      help.contains("auto") && help.contains("metal") && help.contains("cuda:N"),
+      "{help}"
+    );
   }
 
   #[test]

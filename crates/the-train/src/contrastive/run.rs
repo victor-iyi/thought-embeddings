@@ -6,11 +6,9 @@ use std::sync::Arc;
 
 use burn::tensor::{Tensor, TensorData};
 use rayon::ThreadPool;
-use serde_json::Value;
 use the_compute::Compute;
-use the_runs::artifacts::{CARD, publish_inputs, read_json};
+use the_runs::artifacts::publish_inputs;
 use the_runs::live::host_name;
-use the_runs::pins::Pin;
 use the_runs::probe::Probe;
 use the_store::{Cancel, Key, Store};
 use the_verdict::artifacts::text::TextProvider;
@@ -20,7 +18,7 @@ use the_view::{UNSET, View};
 use super::inputs::{Inputs, Text, prepare, prepare_in};
 use super::score::Scorer;
 use super::{ContrastiveError, ContrastiveFit};
-use card::{card_field, identity};
+use card::identity;
 
 use crate::error::TrainError;
 use crate::feed::{FeedMode, resolved_mode};
@@ -29,7 +27,7 @@ use crate::keys::{InputsBill, RunSpec};
 use crate::lifecycle::{Lifecycle, OpenUploads, Outcome, RunIdentity};
 use crate::matrix::SlotParts;
 use crate::recipe::Exec;
-pub(crate) use card::card_spec;
+pub(crate) use card::{card_field, card_spec};
 
 /// Runs `spec` to its record, or to a stop: the one entry point for a first start, a resume and a hit.
 ///
@@ -381,17 +379,7 @@ fn on_pool(mut program: ContrastiveFit, pool: Option<&Arc<ThreadPool>>) -> Contr
 /// # }
 /// ```
 pub fn stopped_spec(store: &Store, run: &Key) -> Result<Option<RunSpec>, TrainError> {
-  let Some(state) = store.pinned(&Pin::Last.name(run))? else {
-    return Ok(None);
-  };
-
-  let artifact = store.get(&state)?.ok_or_else(|| ContrastiveError::Record {
-    key: *run,
-    reason: format!("its newest state {state} is pinned but not in the store"),
-  })?;
-  let card: Value = read_json(&artifact, CARD)?;
-
-  Ok(Some(card_field(&card, *run, "spec")?))
+  Ok(crate::host::resumable(store, run)?.map(|resumable| resumable.spec))
 }
 
 /// The text targets on the device, `[stimuli, d_e]`: row `i` the vector of the splits' stimulus row `i`, zero for a

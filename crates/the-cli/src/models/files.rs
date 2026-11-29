@@ -33,6 +33,7 @@ pub struct AddArgs {
 #[derive(Debug, clap::Args)]
 pub struct VerifyArgs {
   /// The model, by its name in the registry.
+  #[arg(value_name = "MODEL")]
   name: String,
 }
 

@@ -27,21 +27,33 @@ pub const RUN_KEY: &str = "the.run";
 pub const WEIGHTS_KEY: &str = "the.weights";
 
 /// The errors of the `export` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::weights::Format;
+/// use the_train::export::ExportError;
+///
+/// let error = ExportError::Refused { format: Format::Torch, limit: "a state dict holds PyTorch names only".into() };
+///
+/// assert_eq!(error.to_string(), "cannot export as torch: a state dict holds PyTorch names only");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
   /// A request the container cannot hold, refused before anything is read or written.
-  #[error("{format}: {limit}")]
+  #[error("cannot export as {format}: {limit}")]
   Refused {
     /// The container.
-    format: &'static str,
+    format: Format,
     /// What it cannot hold, in words.
     limit: String,
   },
 
   /// The optimiser state was asked for, and the run's record keeps none.
   #[error(
-    "the run {run} kept no last state, so it has no optimiser state to export: it ran with \
-     `exec.checkpoint.keep = \"best\"`"
+    "run {} kept no last state, so it has no optimiser state to export: it ran with \
+     `exec.checkpoint.keep = \"best\"`; export its weights without the optimiser state",
+    the_runs::pins::id(.run)
   )]
   NoState {
     /// The run.
@@ -118,7 +130,7 @@ pub struct ExportReport {
 pub fn check(options: &ExportOptions) -> Result<(), ExportError> {
   let format = options.format;
   let refused = |limit: &str| ExportError::Refused {
-    format: format.name(),
+    format,
     limit: limit.to_owned(),
   };
 
@@ -198,7 +210,7 @@ pub fn export(
   if format == Format::Onnx && matches!(card_spec(run)?.0.recipe.model.config(), ModelConfig::Windowed(_)) {
     return Err(
       ExportError::Refused {
-        format: format.name(),
+        format,
         limit: "an ONNX export holds the thought encoder only; this run trained the windowed model".to_owned(),
       }
       .into(),

@@ -24,10 +24,21 @@ use crate::http::Shared;
 use crate::http::response::Response;
 
 /// The errors of the `control` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::control::ControlError;
+///
+/// let error = ControlError::Random(std::io::Error::other("no entropy"));
+///
+/// assert_eq!(error.to_string(), "cannot read the system's random source");
+/// assert_eq!(the_store::WithCauses(&error).to_string(), "cannot read the system's random source: no entropy");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ControlError {
   /// The system's random source could not be read.
-  #[error("the system's random source cannot be read: {0}")]
+  #[error("cannot read the system's random source")]
   Random(#[source] std::io::Error),
 }
 
@@ -145,6 +156,17 @@ impl Children {
   }
 
   /// Starts `exe train resume RUN --detach` on the store at `root`, unless `limit` children are alive.
+  ///
+  /// No evaluation flag is passed: the resumed run evaluates on its held-out subject as its start chose, which its
+  /// newest state records.
+  ///
+  /// # Examples
+  ///
+  /// [`post`] runs it for a `{"request": "resume"}` on a stopped run; the child it starts runs
+  ///
+  /// ```text
+  /// THE_STORE=<root> the train resume <RUN> --detach
+  /// ```
   fn start(&self, exe: &Path, run: &Key, root: &Path) -> Result<(u32, String), Response> {
     let mut alive = self
       .alive

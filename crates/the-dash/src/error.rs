@@ -1,6 +1,17 @@
 //! The error type of the-dash: one variant for each module's errors, and the errors of the crates below.
 
 /// The errors of the-dash.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::error::DashError;
+/// use the_dash::snapshot::SnapshotError;
+///
+/// let error = DashError::from(SnapshotError::Empty);
+///
+/// assert_eq!(error.to_string(), "the selection names no run; name at least one");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum DashError {
   /// An error of the `http` module.

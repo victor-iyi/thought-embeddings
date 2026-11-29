@@ -10,10 +10,12 @@ use serde::Serialize;
 use the::runs::list::RunSummary;
 use the::store::{Cancel, Key};
 use the::train::matrix::{Fleet, WorkerExit};
+use the::train::recipe::DeviceName;
 
 use super::STOPPED;
 use super::plan::{Selection, make};
 use crate::Cli;
+use crate::closed::device;
 use crate::output::{emit, human_bytes};
 
 /// `the train matrix EXPERIMENT --dataset ID [--arms ..] [--folds ..] [--seeds ..] [--devices D1,D2] [--slots N]
@@ -26,12 +28,12 @@ pub struct Args {
   /// The part of its matrix.
   #[command(flatten)]
   selection: Selection,
-  /// The devices, one worker each, as `the devices` names them [default: `THE_DEVICE`, else the first that
-  /// answers].
-  #[arg(long, value_delimiter = ',', value_name = "D1,D2")]
-  devices: Option<Vec<String>>,
+  /// The devices, one worker each, as `the devices ls` names them; a device may repeat [default: `THE_DEVICE`, else
+  /// the first that answers].
+  #[arg(long, value_delimiter = ',', value_name = "DEVICE,..", value_parser = device::<DeviceName>())]
+  devices: Option<Vec<DeviceName>>,
   /// Runs each worker trains at once.
-  #[arg(long, default_value_t = 1)]
+  #[arg(long, value_name = "N", default_value_t = 1)]
   slots: usize,
   /// Start although the disk bound of the pending runs does not fit the store's disk.
   #[arg(long)]
@@ -119,7 +121,11 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     ),
   };
 
-  let devices = args.devices.clone().unwrap_or_else(|| {
+  let named = args
+    .devices
+    .as_ref()
+    .map(|devices| devices.iter().map(ToString::to_string).collect());
+  let devices = named.unwrap_or_else(|| {
     vec![
       the::store::env_var("THE_DEVICE")
         .and_then(|device| device.into_string().ok())

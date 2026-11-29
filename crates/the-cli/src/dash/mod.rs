@@ -38,8 +38,8 @@ pub struct Args {
   /// The address to bind [default: `THE_DASH_BIND`, else 127.0.0.1]. Off loopback a token is required in the address.
   #[arg(long, value_name = "ADDR")]
   bind: Option<IpAddr>,
-  /// The port; 0 for a free one.
-  #[arg(long, value_name = "P")]
+  /// The port; 0 for a free one [default: 7878].
+  #[arg(long, value_name = "PORT")]
   port: Option<u16>,
   /// Serve run control even off loopback.
   #[arg(long, conflicts_with = "no_control")]
@@ -59,6 +59,10 @@ pub struct Args {
 #[derive(Debug, Subcommand)]
 enum Action {
   /// Write one self-contained HTML file of some runs or a plan.
+  #[command(after_long_help = examples!(
+    "the dash snapshot --run 3f2a9c1e --out run.html",
+    "the dash snapshot --plan plan.demo.zuco1.loso --out plan.html",
+  ))]
   Snapshot {
     /// The runs, each a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
     #[arg(long, value_name = "RUN", num_args = 1.., required_unless_present = "plan", conflicts_with = "plan")]

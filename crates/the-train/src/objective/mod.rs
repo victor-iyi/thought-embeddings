@@ -26,14 +26,24 @@ pub(crate) use masks::{MaskTables, MaskTensors};
 use crate::parts::{InfoNce, LossPart};
 
 /// The errors of the `objective` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::objective::ObjectiveError;
+///
+/// let error = ObjectiveError::Plan("a step with no real reading".into());
+///
+/// assert_eq!(error.to_string(), "the step's loss masks do not read: a step with no real reading");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ObjectiveError {
   /// A loss setting no objective can be built from.
-  #[error("objective: {0}")]
+  #[error("the loss settings cannot run: {0}")]
   Config(String),
 
   /// A step plan whose loss masks cannot be read.
-  #[error("objective: the step's loss masks: {0}")]
+  #[error("the step's loss masks do not read: {0}")]
   Plan(String),
 }
 

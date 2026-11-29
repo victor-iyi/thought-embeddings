@@ -313,7 +313,7 @@ fn changed(from: &str, to: &str) -> Result<Result<Catalog, String>, Box<dyn Erro
   assert!(text.contains(from), "the demo catalogue holds {from:?}");
   std::fs::write(root.path().join("catalog.toml"), text.replacen(from, to, 1))?;
 
-  Ok(Catalog::read(root.path()).map_err(|error| error.to_string()))
+  Ok(Catalog::read(root.path()).map_err(|error| the_store::WithCauses(&error).to_string()))
 }
 
 #[test]

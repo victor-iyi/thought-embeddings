@@ -31,13 +31,15 @@ pub struct Args {
 /// The `the parts` actions.
 #[derive(Debug, Subcommand)]
 enum Action {
-  /// List the parts.
+  /// List the parts, by slot and kind.
+  #[command(after_long_help = examples!("the parts ls", "the parts ls --slot model"))]
   Ls {
     /// Only this slot's parts.
     #[arg(long, value_name = "SLOT", value_parser = closed::<Slot>())]
     slot: Option<Slot>,
   },
-  /// One part: its fields with their defaults, and what it needs of the dataset.
+  /// Show one part: its fields with their defaults, and what it needs of the dataset.
+  #[command(after_long_help = examples!("the parts show model.encoder", "the --json parts show model.encoder"))]
   Show {
     /// The part, as `SLOT.KIND`, such as `model.encoder`.
     part: String,

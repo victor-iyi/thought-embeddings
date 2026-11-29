@@ -1,6 +1,19 @@
 //! What a host tells the dashboard about training that the dashboard cannot compute itself: the backends built, the
 //! devices with the tuning state they keep, and the parts by slot. The command line and the Python package both send
-//! these values, so the pages read one shape from either.
+//! these values, so the pages read one shape from either. Also what a host reads to start a stopped run again
+//! ([`resumable`]), and the device opened beside a host's reads ([`resolve_beside`]).
+//!
+//! # Examples
+//!
+//! ```
+//! let backends = the_train::host::built();
+//! let parts = the_train::host::parts_by_slot();
+//!
+//! assert!(backends.as_array().is_some_and(|names| !names.is_empty()), "this build holds a backend");
+//! assert!(parts["slots"].is_array(), "the Parts page reads one entry per slot");
+//! ```
+
+mod resume;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -9,6 +22,8 @@ use the_store::{Cancel, StoreError};
 
 use crate::error::TrainError;
 use crate::parts::{Needs, PARTS, PartInfo, Slot};
+
+pub use resume::{Resumable, resumable};
 
 /// One device as the dashboard's Devices page reads it: the device's own fields, and the build's tuning state.
 #[derive(Serialize)]

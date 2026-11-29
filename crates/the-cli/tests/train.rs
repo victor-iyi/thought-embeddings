@@ -9,10 +9,18 @@
 //!   same command continues from the last state and never reads as superseded; `the runs rm --apply` on a stopped run,
 //!   then the same command, finds the run's segments and finishes.
 //! - `the runs pause`, `resume` and `stop` on a live run: a stopped trainer exits 3.
+//! - `the train resume` on a run started with `--no-eval` and interrupted after its first seal finishes it without a
+//!   held-out report: the start's `--no-eval` is recorded in the run's states.
 //! - `worker --plan KEY` on a second store that shares a tier trains the plan another store published.
 //! - `matrix` twice: the second launch is all hits; a recipe file is refused.
 //!
 //! Every wait has a deadline, and a child that outlives one is killed.
+//!
+//! # Examples
+//!
+//! ```text
+//! cargo test -p the-cli --test train train_resume
+//! ```
 #![cfg(unix)]
 
 mod common;
@@ -529,6 +537,32 @@ fn runs_rm_on_a_stopped_scratch_run_then_the_same_command_finds_its_segments_and
   assert_eq!(again.status.code(), Some(0), "{stderr}");
   assert!(stderr.contains("segment(s) of this run in the store"), "{stderr}");
   assert_eq!(listed(&made, "finished")?, Some(run));
+
+  Ok(())
+}
+
+// The library's own tests cover a run started with the evaluation, and `--no-eval` given to the resume itself; what
+// is new here is the command line's part: `--no-eval` at the start reaches the run's states and the resume reads it.
+#[test]
+fn train_resume_of_a_run_started_with_no_eval_does_not_evaluate_it() -> TestResult {
+  let (dir, made) = demo()?;
+  let log = dir.path().join("started.jsonl");
+
+  assert!(LONG.contains(&"--no-eval"), "the run starts with `--no-eval`");
+
+  let mut child = spawn(&made, &log, &LONG)?;
+  wait_for(&mut child, STARTED, || Ok(!logged(&log, STARTED).is_empty()))?;
+  wait_for(&mut child, "its first seal", || sealed(&made))?;
+  signal(&child, "-INT")?;
+
+  let (code, stderr) = finish(&mut child)?;
+  assert_eq!(code, Some(130), "{stderr}");
+
+  let run = listed(&made, "stopped")?.ok_or("the run is listed stopped")?;
+  let resumed = json(&made, &["train", "resume", &run])?;
+
+  assert_eq!(resumed["outcome"], "finished", "{resumed}");
+  assert!(resumed["report"].is_null(), "no held-out report: {resumed}");
 
   Ok(())
 }

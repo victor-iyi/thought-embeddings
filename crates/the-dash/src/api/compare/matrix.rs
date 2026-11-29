@@ -19,7 +19,7 @@ use super::super::runs::plan_key;
 use super::super::sourced::Source;
 use super::super::view::io_failure;
 use super::super::{ApiError, ok, required};
-use super::{Named, metric_in, metric_name};
+use super::{Named, ScoreRole, metric_in, metric_name};
 use crate::error::DashError;
 use crate::http::Shared;
 use crate::http::request::Request;
@@ -61,8 +61,8 @@ pub(in crate::api) struct MatrixHead {
   summaries: Vec<the_runs::list::RunSummary>,
   /// The metric asked for.
   name: MetricName,
-  /// Whether the held-out role was asked for.
-  held_out: bool,
+  /// The role asked for.
+  role: ScoreRole,
   /// The label asked for.
   label: Option<String>,
 }
@@ -91,7 +91,7 @@ fn matrix_head(shared: &Shared, request: &Request) -> Result<MatrixHead, DashErr
     cells,
     summaries,
     name: metric_name(request.param("metric").unwrap_or("rank_percentile"))?,
-    held_out: request.param("role") == Some("held_out"),
+    role: ScoreRole::of(request),
     label: request.param("label").map(str::to_owned),
   })
 }
@@ -188,7 +188,7 @@ fn matrix_reply(head: MatrixHead, reports: Vec<CellReport>) -> Result<Response, 
     cells,
     summaries,
     name,
-    held_out,
+    role,
     label,
   } = head;
 
@@ -209,7 +209,7 @@ fn matrix_reply(head: MatrixHead, reports: Vec<CellReport>) -> Result<Response, 
     };
     verdicts.push(verdict);
 
-    let (metric, source) = if held_out {
+    let (metric, source) = if role == ScoreRole::HeldOut {
       let found = report
         .and_then(|mut report| label.as_ref().and_then(|label| report.cards.remove(label)))
         .and_then(|card| metric_in(&card.card, name));
@@ -268,7 +268,7 @@ fn matrix_reply(head: MatrixHead, reports: Vec<CellReport>) -> Result<Response, 
     label,
     labels: labels.into_iter().collect(),
     metric: name.to_string(),
-    role: if held_out { "held_out" } else { "validation" },
+    role,
     cells: rows,
     summary: summary.map(|summary| serde_json::json!({ "summary": summary, "source": Source::artifact(plan) })),
   })
@@ -292,7 +292,7 @@ struct MatrixReply {
   /// The chosen metric.
   metric: String,
   /// The chosen role.
-  role: &'static str,
+  role: ScoreRole,
   /// The cells, in plan order.
   cells: Vec<CellRow>,
   /// Verdict's summary row, with the plan it was read for.

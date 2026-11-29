@@ -23,6 +23,7 @@ use crate::train::compute;
 #[derive(Debug, clap::Args)]
 pub struct ParityArgs {
   /// The model, by its name in the registry.
+  #[arg(value_name = "MODEL")]
   name: String,
   /// The reference implementation's outputs, as the parity script writes them.
   #[arg(long, value_name = "FILE.npz")]
@@ -42,7 +43,7 @@ pub struct TargetsArgs {
   #[arg(long, value_parser = closed::<TextLevel>(), default_value_t = TextLevel::Sentence)]
   level: TextLevel,
   /// Narrow the view to these tasks [default: all of them]; the targets cover every text of the dataset either way.
-  #[arg(long, value_delimiter = ',', value_name = "A,B")]
+  #[arg(long, value_delimiter = ',', value_name = "TASK,..")]
   tasks: Option<Vec<String>>,
 }
 

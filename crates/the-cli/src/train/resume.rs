@@ -1,72 +1,109 @@
 //! `the train resume RUN`: starts a stopped or stale run again, as a new attempt that joins its chain, from the spec
-//! its newest state records. With `--detach` it starts itself in the background and returns at once: what the
-//! dashboard runs to resume a stopped run.
+//! its newest state records, and evaluates it on its held-out subject once it finishes only when its start asked for
+//! that. With `--detach` it starts itself in the background and returns at once: what the dashboard runs to resume a
+//! stopped run.
+//!
+//! # Examples
+//!
+//! [`run`] shows the command lines.
 
 use std::process::{Command, ExitCode, Stdio};
 
-use color_eyre::eyre::{Result, WrapErr as _, bail};
+use color_eyre::eyre::{Result, WrapErr as _, bail, eyre};
 use the::store::{Cancel, Key, Store};
-use the::train::RunSpec;
+use the::train::host::Resumable;
+use the::train::recipe::DeviceName;
 
 use super::run::train;
 use crate::Cli;
+use crate::closed::device;
 use crate::output::emit;
+use crate::report::Hint as _;
 
 /// `the train resume RUN [--device D] [--detach]`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
   /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   run: String,
-  /// The device [default: the one the run was started on, else `THE_DEVICE`, else the first that answers].
-  #[arg(long)]
-  device: Option<String>,
+  /// The device, as `the devices ls` names it [default: the one the run was started on, else `THE_DEVICE`, else the
+  /// first that answers].
+  #[arg(long, value_parser = device::<DeviceName>())]
+  device: Option<DeviceName>,
   /// Start in the background and return at once.
   #[arg(long)]
   detach: bool,
-  /// Skip the held-out evaluation after the run finishes.
+  /// Skip the held-out evaluation after the run finishes, and record that for later resumes [default: evaluate only
+  /// when the run's start did, as its newest state records].
   #[arg(long)]
   no_eval: bool,
 }
 
 /// Resumes the run `args.run` names, here or detached.
 ///
+/// The run is evaluated on its held-out subject once it finishes when its newest state records that its start asked
+/// for it and `--no-eval` is not given: the flag can only skip an evaluation, and the new attempt's states record the
+/// skip. Without the flag nobody (the dashboard included) needs to know what the start chose.
+///
 /// # Errors
 ///
 /// A run this store holds no state of or one that is finished (detached or not), a state whose card holds no spec,
 /// and the errors of the run.
+///
+/// # Examples
+///
+/// ```text
+/// the train resume demo-run                  # evaluated once finished only if its start was
+/// the train resume demo-run --no-eval        # never evaluated, and later resumes skip it too
+/// the train resume demo-run --detach         # in the background, as the dashboard starts it
+/// ```
 pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let store = super::store(cli)?;
   let key = the::runs::list::resolve(&store, &args.run)?;
 
   // A run that cannot resume is refused here, not by a child whose output nobody reads.
-  let spec = recorded(&store, &key)?;
+  let resumable = recorded(&store, &key)?;
 
   if args.detach {
     return detach(cli, &store, &key, args);
   }
 
-  train(&store, spec, args.device.as_deref(), !args.no_eval, cli.json, cancel)
+  let evaluate = resumable.evaluates(args.no_eval);
+
+  train(&store, resumable.spec, args.device.as_ref(), evaluate, cli.json, cancel)
 }
 
-/// The spec the newest state of `run` records in its card.
+/// The spec and the evaluation choice the newest state of `run` records in its card.
 ///
 /// # Errors
 ///
 /// A finished run, a run with no state pinned here, and the library's errors for a state the store lacks or a card
 /// with no spec.
-fn recorded(store: &Store, run: &Key) -> Result<RunSpec> {
+///
+/// # Examples
+///
+/// [`run`] refuses through it before anything trains; the test
+/// `train_resume_of_a_run_started_with_no_eval_does_not_evaluate_it` in `tests/train.rs` resumes a run whose state
+/// records `--no-eval`.
+fn recorded(store: &Store, run: &Key) -> Result<Resumable> {
   if store.contains(run) {
-    bail!("run {run} is finished: its record is in the store, so there is nothing to resume");
+    let id = the::runs::pins::id(run);
+
+    return Err(eyre!(
+      "run {run} is finished: its record is in the store, so there is nothing to resume"
+    ))
+    .hint(format!(
+      "`the embed {id}` embeds with it, and `the weights export {id}` writes its weights"
+    ));
   }
 
-  let Some(spec) = the::train::stopped_spec(store, run)? else {
+  let Some(resumable) = the::train::host::resumable(store, run)? else {
     bail!(
       "run {run} has no state in this store to resume from: start it with the command that started it, which \
        finds its segments by their keys"
     );
   };
 
-  Ok(spec)
+  Ok(resumable)
 }
 
 /// Starts `the train resume RUN` again in the background, on the same store and tier, and prints its process id.
@@ -87,7 +124,7 @@ fn detach(cli: &Cli, store: &Store, run: &Key, args: &Args) -> Result<ExitCode> 
     .stderr(Stdio::null());
 
   if let Some(device) = &args.device {
-    command.args(["--device", device]);
+    command.arg("--device").arg(device.as_str());
   }
 
   if args.no_eval {

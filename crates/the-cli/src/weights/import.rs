@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use color_eyre::eyre::{Result, WrapErr as _, bail, ensure};
+use color_eyre::eyre::{Result, WrapErr as _, bail, ensure, eyre};
 use serde::Serialize;
 use the::compute::DeviceSpec;
 use the::compute::burn::module::Module as _;
@@ -16,13 +16,15 @@ use the::nn::config::ModelKind;
 use the::nn::weights::{self, Format, LoadOptions, LoadReport, Naming, SaveOptions};
 use the::store::{Cancel, Key};
 use the::train::Recipe;
+use the::train::catalog::ProtocolName;
 use the::train::contrastive::model_for;
 
 use super::check::{self, Checked, Fold};
 use crate::Cli;
-use crate::closed::{closed, one_of};
+use crate::closed::{closed, device, one_of};
 use crate::host::open_local_store;
 use crate::output::emit;
+use crate::report::Hint as _;
 use crate::train::compute;
 use the::train::EmbedRole;
 
@@ -50,10 +52,10 @@ pub struct ImportArgs {
   #[arg(long)]
   partial: bool,
   /// Write the loaded model as a burnpack to this file.
-  #[arg(long, value_name = "PATH")]
+  #[arg(long, value_name = "FILE")]
   out: Option<PathBuf>,
-  /// The device that builds the model [default: flex].
-  #[arg(long)]
+  /// The device that builds the model, as `the devices ls` names it [default: flex].
+  #[arg(long, value_parser = device::<DeviceSpec>())]
   device: Option<DeviceSpec>,
   /// Compare the imported model's embeddings with a reference `.npz` (one `the embed` wrote), unit by unit: the
   /// dataset's units are embedded with the model and each is compared with the file's. Exits 1 when a value is off
@@ -64,8 +66,8 @@ pub struct ImportArgs {
   #[arg(long, value_name = "SUBJECT", requires = "check")]
   held_out: Option<String>,
   /// With `--check`: the catalogue protocol that splits the fold [default: the only one].
-  #[arg(long, requires = "check")]
-  protocol: Option<String>,
+  #[arg(long, requires = "check", value_parser = closed::<ProtocolName>())]
+  protocol: Option<ProtocolName>,
   /// With `--check`: the run seed the embeddings are keyed with. It does not choose the fold: the split comes from
   /// the `--protocol`'s own split seed.
   #[arg(long, default_value_t = 0, requires = "check")]
@@ -144,7 +146,7 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
       let fold = Fold {
         dataset: &args.dataset,
         held_out,
-        protocol: args.protocol.as_deref(),
+        protocol: args.protocol.map(ProtocolName::name),
         seed: args.seed,
         roles: args.role.roles(),
       };
@@ -222,12 +224,21 @@ fn check_container(args: &ImportArgs) -> Result<()> {
     .wrap_err_with(|| format!("cannot read {}", args.file.display()))?
     .format;
 
-  ensure!(
-    Format::of(kind) == args.source,
-    "{} is {kind:?}, not the {:?} file `--from` names",
-    args.file.display(),
-    args.source
-  );
+  let found = Format::of(kind);
+
+  if found != args.source {
+    return Err(eyre!(
+      "{} is a {} file, not the {} file `--from {}` names",
+      args.file.display(),
+      found.name(),
+      args.source.name(),
+      args.source.name()
+    ))
+    .hint(format!(
+      "`the weights inspect {}` shows what the file holds",
+      args.file.display()
+    ));
+  }
 
   Ok(())
 }

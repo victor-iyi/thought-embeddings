@@ -16,7 +16,7 @@ use super::inputs::{Folded, folded, montage, named, on_tasks};
 use crate::error::TrainError;
 use crate::evaluate::{StoredEmbeddings, subset};
 use crate::guard::ModelFrame;
-use crate::keys::{InputLine, RunSpec, line};
+use crate::keys::{InputLine, InputRole, RunSpec, line};
 use crate::recipe::Recipe;
 
 /// The kind of the artifact [`embed_with`] stores: a fold's units embedded by a model that is not a run's.
@@ -232,11 +232,11 @@ fn embeddings_recipe(
   let mut lines = frame
     .reads()
     .into_iter()
-    .map(|read| line(store, read.role.name(), read.key, read.group))
+    .map(|read| line(store, read.role.into(), read.key, read.group))
     .collect::<Result<Vec<_>, _>>()?;
 
   if let Some(fitted) = fitted {
-    lines.push(line(store, "fit", fitted.key(), None)?);
+    lines.push(line(store, InputRole::Fit, fitted.key(), None)?);
   }
 
   let params = json!({

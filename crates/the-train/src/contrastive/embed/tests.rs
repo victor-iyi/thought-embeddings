@@ -48,16 +48,26 @@ fn overlapped_evaluation_rows_equal_the_serial_rows() -> Result<()> {
     for threads in [1, 0] {
       let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
 
-      for count in [1, 16, 17, 33] {
-        let units = &units[..count];
-        let (overlapped, serial) = pool.install(|| -> Result<_> {
-          Ok((
-            embedded(&mut built.program, units, 1, false)?,
-            embedded(&mut built.program, units, 1, true)?,
-          ))
-        })?;
-        let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+      // One job a pool, so one feed: a feed uploads on the thread that started it, here the worker the job runs on.
+      let pairs = pool.install(|| -> Result<Vec<_>> {
+        built.program.feed = None;
 
+        [1, 16, 17, 33]
+          .into_iter()
+          .map(|count| {
+            let units = &units[..count];
+
+            Ok((
+              count,
+              embedded(&mut built.program, units, 1, false)?,
+              embedded(&mut built.program, units, 1, true)?,
+            ))
+          })
+          .collect()
+      })?;
+      let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+
+      for (count, overlapped, serial) in pairs {
         assert!(!overlapped.is_empty(), "{}: {count} units embedded", run.0);
         assert_eq!(
           bits(&overlapped),

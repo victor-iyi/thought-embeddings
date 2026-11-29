@@ -38,11 +38,12 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use color_eyre::eyre::{Report, Result, ensure};
-use the::compute::{Compute, DeviceSpec, Settings};
+use the::compute::{Compute, ComputeError, DeviceSpec, Settings};
 use the::hub::Registry;
 use the::store::{Cancel, Store};
 use the::text::Provider;
 use the::train::error::TrainError;
+use the::train::recipe::DeviceName;
 
 use crate::Cli;
 use crate::host::{INTERRUPTED, open_local_store, open_store_without_publisher};
@@ -54,14 +55,35 @@ pub(crate) const STOPPED: u8 = 3;
 #[derive(Debug, Subcommand)]
 pub enum Action {
   /// Plan an experiment on a dataset: every run's key and state; nothing trains.
+  #[command(after_long_help = examples!(
+    "the train plan demo --dataset zuco1",
+    "the train plan demo --dataset zuco1 --arms base --folds ZAB,ZDM --seeds 1 --protocol loso",
+  ))]
   Plan(plan::Args),
   /// Train one run: an experiment's arm, or a recipe file with --scratch.
+  #[command(after_long_help = examples!(
+    "the train run demo --dataset zuco1 --held-out ZAB",
+    "the train run demo --arm base --dataset zuco1 --held-out ZAB --seed 2 --device metal --no-eval",
+    "the train run --recipe experiments/recipes/demo.toml --scratch --dataset zuco1 --held-out ZAB --set budget.epochs=5",
+  ))]
   Run(run::Args),
   /// Train an experiment's plan with one worker process per device.
+  #[command(after_long_help = examples!(
+    "the train matrix demo --dataset zuco1",
+    "the train matrix demo --dataset zuco1 --arms base --devices cuda:0,cuda:1 --slots 2",
+  ))]
   Matrix(matrix::Args),
   /// Work through a plan: skip what is finished, claim and train the rest.
+  #[command(after_long_help = examples!(
+    "the train worker demo --dataset zuco1 --device cuda:0",
+    "the --remote /mnt/tier train worker --plan 9c41e0b7d2a85f36e1c07b94a2d3f58e6b10c7a9d4e2f83b5c6a71d09e4f2b8a --evaluate",
+  ))]
   Worker(worker::Args),
   /// Start a stopped run again from the spec its newest state records.
+  #[command(after_long_help = examples!(
+    "the train resume 3f2a9c1e",
+    "the train resume 3f2a9c1e --device metal --detach",
+  ))]
   Resume(resume::Args),
 }
 
@@ -153,11 +175,11 @@ pub(crate) fn compute(store: &Store, requested: Option<DeviceSpec>) -> Result<Co
 /// The reads' error, else those of [`compute`].
 pub(crate) fn compute_beside<T>(
   store: &Store,
-  requested: Option<&str>,
+  requested: Result<Option<DeviceSpec>, ComputeError>,
   reads: impl FnOnce() -> Result<T>,
 ) -> Result<(Compute, T)> {
-  // A name that does not parse is the device's error, so the reads' error still wins over it.
-  let requested = match requested.map(str::parse::<the::compute::DeviceSpec>).transpose() {
+  // A recipe's name that does not parse is the device's error, so the reads' error still wins over it.
+  let requested = match requested {
     Ok(requested) => requested,
     Err(error) => {
       reads()?;
@@ -169,9 +191,10 @@ pub(crate) fn compute_beside<T>(
   the::train::host::resolve_beside(requested, &settings(store)?, reads)
 }
 
-/// The device a recipe's `device` field names, with `auto` standing for no choice: what `--device` asks for.
-pub(crate) fn requested(device: &str) -> Option<&str> {
-  Some(device).filter(|&named| named != "auto")
+/// The device a recipe's `device` field names, with `auto` standing for no choice: what `--device` asks for. A name
+/// a stored recipe kept although this build cannot parse it is the error.
+pub(crate) fn requested(device: &DeviceName) -> Result<Option<DeviceSpec>, ComputeError> {
+  Ok(Some(device.spec()?).filter(|&spec| spec != DeviceSpec::Auto))
 }
 
 /// The text provider of the workspace enclosing the working directory: its registry, targets computed under

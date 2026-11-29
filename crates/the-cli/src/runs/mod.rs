@@ -36,34 +36,70 @@ use crate::host::open_store;
 #[derive(Debug, Subcommand)]
 pub enum Action {
   /// List the runs this store knows, newest first, with their state and attempt.
+  #[command(after_long_help = examples!(
+    "the runs ls",
+    "the runs ls --state finished --experiment demo",
+    "the --json runs ls --plan plan.demo.zuco1.loso",
+  ))]
   Ls(ls::LsArgs),
-  /// One run: its summary, pins and chain.
+  /// Show one run: its summary, pins and chain.
+  #[command(after_long_help = examples!("the runs show 3f2a9c1e", "the --json runs show keep.best"))]
   Show(ls::ShowArgs),
-  /// A run's events, in sequence order; --follow waits for more while it is live.
+  /// Print a run's events, in sequence order; --follow waits for more while it is live.
+  #[command(after_long_help = examples!(
+    "the runs events 3f2a9c1e",
+    "the --json runs events 3f2a9c1e --follow --kinds scalars,score",
+  ))]
   Events(events::EventsArgs),
-  /// The paths at which two runs' recipes and places differ.
+  /// Print the paths at which two runs' recipes and places differ.
+  #[command(after_long_help = examples!("the runs diff 3f2a9c1e 7b41d09a"))]
   Diff(events::DiffArgs),
-  /// Verdict's held-out leave-one-subject-out summary of a plan, per arm and seed.
+  /// Summarise a plan's held-out leave-one-subject-out scores with Verdict, per arm and seed.
+  #[command(after_long_help = examples!(
+    "the runs summary --plan plan.demo.zuco1.loso",
+    "the runs summary --plan plan.demo.zuco1.loso --label cross-reader",
+  ))]
   Summary(lineage::SummaryArgs),
   /// Check a run's lineage (or every run of a plan) and its held-out guard; moves nothing.
+  #[command(after_long_help = examples!("the runs verify 3f2a9c1e", "the runs verify --plan plan.demo.zuco1.loso"))]
   Verify(lineage::VerifyArgs),
-  /// Finish the update, publish a state and a segment, then park.
+  /// Pause a live run: it finishes the update, publishes a state and a segment, then parks.
+  #[command(after_long_help = examples!("the runs pause 3f2a9c1e", "the runs pause 3f2a9c1e --wait 300"))]
   Pause(control::Args),
-  /// A parked run continues.
+  /// Resume a parked run.
+  #[command(after_long_help = examples!("the runs resume 3f2a9c1e"))]
   Resume(control::Args),
-  /// Finish the update, publish a state and a segment, leave.
+  /// Stop a live run: it finishes the update, publishes a state and a segment, and leaves.
+  #[command(after_long_help = examples!("the runs stop 3f2a9c1e", "the runs stop 3f2a9c1e --wait 300"))]
   Stop(control::Args),
-  /// Publish a state and a segment now, and go on.
+  /// Seal a live run: it publishes a state and a segment now, and goes on.
+  #[command(after_long_help = examples!("the runs seal 3f2a9c1e"))]
   Seal(control::Args),
   /// Write a run's events as CSV, a `TensorBoard` event file or JSON.
+  #[command(after_long_help = examples!(
+    "the runs export 3f2a9c1e --format csv --out run.csv",
+    "the runs export 3f2a9c1e --format tfevents --out events.tfevents",
+    "the runs export keep.best --format json --out run.json.zst",
+  ))]
   Export(events::ExportArgs),
   /// Keep a run as `keep.<name>`.
+  #[command(after_long_help = examples!("the runs pin 3f2a9c1e --as best"))]
   Pin(keep::PinArgs),
   /// Forget a `keep.<name>` pin.
+  #[command(after_long_help = examples!("the runs unpin best"))]
   Unpin(keep::UnpinArgs),
   /// Forget a run (its pins and live folder; the artifacts stay until a collection), or a plan's pin.
+  #[command(after_long_help = examples!(
+    "the runs rm 3f2a9c1e",
+    "the runs rm 3f2a9c1e --apply",
+    "the runs rm --plan plan.demo.zuco1.loso --apply",
+  ))]
   Rm(keep::RmArgs),
   /// Forget scratch, failed or old runs and stale folders; reports only, unless --apply.
+  #[command(after_long_help = examples!(
+    "the runs prune --scratch --failed",
+    "the runs prune --older-than 7d --local --apply",
+  ))]
   Prune(keep::PruneArgs),
 }
 

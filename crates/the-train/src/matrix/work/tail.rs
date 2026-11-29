@@ -38,7 +38,7 @@ impl Entry {
   pub(super) fn evaluation(done: &FinishedRun, error: &TrainError) -> Self {
     tracing::warn!(run = %done.key(), %error, "the held-out evaluation failed");
 
-    Self::Failed(done.key(), format!("evaluation: {error}"))
+    Self::Failed(done.key(), format!("evaluation: {}", the_store::WithCauses(error)))
   }
 
   /// Adds the entry to `outcome`, after those already there.

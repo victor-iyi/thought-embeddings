@@ -718,7 +718,7 @@ fn every_export_format_reads_back_and_a_refused_one_writes_nothing() -> TestResu
     match export(&store, &run, &path, &options, &compute, &cancel) {
       Err(TrainError::Export(ExportError::Refused { format: named, limit })) => {
         println!("refused: {named}: {limit}");
-        assert_eq!(named, format.name());
+        assert_eq!(named, format);
       }
       other => return Err(format!("{format:?} {naming:?} {state} was not refused: {other:?}").into()),
     }
@@ -771,7 +771,7 @@ fn a_windowed_run_is_refused_an_onnx_export_from_its_record_before_any_input_is_
 
   match export(&store, &run, &path, &options, &compute, &Cancel::new()) {
     Err(TrainError::Export(ExportError::Refused { format, limit })) => {
-      assert_eq!(format, "onnx");
+      assert_eq!(format, Format::Onnx);
       assert!(limit.contains("thought encoder only"), "{limit}");
     }
     other => return Err(format!("a windowed ONNX export was not refused: {other:?}").into()),

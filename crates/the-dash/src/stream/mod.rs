@@ -40,10 +40,20 @@ use crate::http::response::Response;
 use render::{Batch, write_line, write_message};
 
 /// The errors of the `stream` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::stream::StreamError;
+///
+/// let error = StreamError::Tailer("it could not start".to_owned());
+///
+/// assert_eq!(error.to_string(), "the thread that scans the runs failed: it could not start");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum StreamError {
   /// The scan thread could not start or did not end cleanly.
-  #[error("the tailer failed: {0}")]
+  #[error("the thread that scans the runs failed: {0}")]
   Tailer(String),
 }
 

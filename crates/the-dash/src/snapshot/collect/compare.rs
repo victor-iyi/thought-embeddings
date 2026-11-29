@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::{Reader, encode, parse};
+use crate::api::ScoreRole;
 use crate::error::DashError;
 
 impl Reader<'_> {
@@ -47,7 +48,7 @@ impl Reader<'_> {
 
     self.maybe_keep(&diff).await?;
 
-    for role in ["validation", "held_out"] {
+    for role in [ScoreRole::Validation, ScoreRole::HeldOut] {
       let mut by_label: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
 
       for key in runs {
@@ -79,8 +80,8 @@ impl Reader<'_> {
 
   /// Each label of a run and the gallery key its rank-percentile metric was scored on, for `role`: the newest
   /// selection card of a label for validation, the report's card for held out.
-  fn galleries(&self, key: &str, role: &str) -> Vec<(String, String)> {
-    let cards: Vec<(String, Value)> = if role == "held_out" {
+  fn galleries(&self, key: &str, role: ScoreRole) -> Vec<(String, String)> {
+    let cards: Vec<(String, Value)> = if role == ScoreRole::HeldOut {
       self
         .answers
         .get(&format!("runs/{key}/report"))

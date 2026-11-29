@@ -170,6 +170,7 @@ definition that is itself a term is linked.
 | <a id="slot-recipe"></a>slot (of a recipe) | One decision of a [training recipe](#training-recipe), filled by one [part](#training-part): `program`, `view`, `fit`, `model`, `text`, `sampler`, `loss`, `optim`, `schedule`, `select`, `eval`. |
 | <a id="stale-run"></a>stale (run) | A run whose lock is free and which neither stopped, finished nor failed: its trainer crashed. It resumes from its last segment, as a stopped run does. |
 | <a id="state"></a>state | What a run publishes to continue or to keep: a full state (model, optimiser and cursor) or a weights state (the model alone, for a best). A state is found only through the segment that names it. Also the word for a run's condition (`running`, `paused`, `stopped`, ...), which [Runs](training.md) lists. |
+| <a id="tail"></a>tail (of a matrix slot) | What follows a trained run in a matrix slot: it scores the run on its held-out subject, drains its uploads and gives back its claim. It is a thread of its own per slot, one job deep, so the slot can start the next run meanwhile; when overlap is off, or the slot runs on a rayon worker, the slot does it itself, in order. `crates/the-train/src/matrix/work/tail.rs`. |
 | <a id="windowed-model"></a>windowed model | The second model kind (`model.kind = "windowed"`): one tensor of `T` samples per word slot with unmasked zero padding, attention across the electrodes and a conformer over time, then the encoder's word stack, pool and head. [The windowed model](training.md). |
 
 ## Concurrency

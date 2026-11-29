@@ -218,7 +218,7 @@ fn fetch_and_pin_exist_and_refuse_a_name_the_registry_lacks_before_any_request()
   let (_dir, made) = demo()?;
 
   for (args, flag) in [
-    (["models", "fetch", "--help"], "NAMES"),
+    (["models", "fetch", "--help"], "<MODEL>..."),
     (["models", "pin", "--help"], "--write"),
   ] {
     let output = run_in(&made, &args)?;
@@ -241,7 +241,7 @@ fn fetch_and_pin_exist_and_refuse_a_name_the_registry_lacks_before_any_request()
   assert!(stderr.contains("no-such-model"), "{stderr}");
 
   let stderr = refused_in(&made, &["models", "fetch"], 2)?;
-  assert!(stderr.contains("<NAMES>"), "{stderr}");
+  assert!(stderr.contains("<MODEL>"), "{stderr}");
 
   Ok(())
 }

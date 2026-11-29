@@ -12,12 +12,16 @@ use the::compute::{Compute, NUMERICS_EPOCH};
 use the::hub::Registry;
 use the::runs::event::Origin;
 use the::runs::segment::chain::{self, Sides};
+use the::store::Closed;
 use the::store::{Cancel, Key, Store};
+use the::train::catalog::ProtocolName;
+use the::train::recipe::{DeviceName, FeedMode};
 use the::train::{Outcome, RunSpec};
 
 use super::spec::{Wanted, spec};
 use super::{STOPPED, compute_beside, provider_over, requested};
 use crate::Cli;
+use crate::closed::{closed, device};
 use crate::host::INTERRUPTED;
 use crate::output::emit;
 
@@ -40,33 +44,34 @@ pub struct Args {
   #[arg(long)]
   dataset: String,
   /// The held-out subject: the fold.
-  #[arg(long)]
+  #[arg(long, value_name = "SUBJECT")]
   held_out: String,
   /// The training seed [default: the experiment's first; 0 for a scratch run].
   #[arg(long)]
   seed: Option<u64>,
   /// The protocol, when several apply.
-  #[arg(long)]
-  protocol: Option<String>,
+  #[arg(long, value_parser = closed::<ProtocolName>())]
+  protocol: Option<ProtocolName>,
   /// A scratch run's tasks [default: every task of the dataset].
-  #[arg(long, value_delimiter = ',', value_name = "A,B")]
+  #[arg(long, value_delimiter = ',', value_name = "TASK,..")]
   tasks: Option<Vec<String>>,
   /// Change a recipe field by dotted path (`budget.epochs=40`); a catalogue run changes only `exec.*`.
   #[arg(long = "set", value_name = "PATH=VALUE")]
   sets: Vec<String>,
-  /// The device, as `the devices` names it [default: the recipe's `exec.device`, else `THE_DEVICE`, else the first
+  /// The device, as `the devices ls` names it [default: the recipe's `exec.device`, else `THE_DEVICE`, else the first
   /// that answers].
-  #[arg(long)]
-  device: Option<String>,
-  /// Skip the held-out evaluation after the run finishes.
+  #[arg(long, value_parser = device::<DeviceName>())]
+  device: Option<DeviceName>,
+  /// Skip the held-out evaluation after the run finishes; the run's states record it, so `the train resume` skips it
+  /// too.
   #[arg(long)]
   no_eval: bool,
   /// Seconds between two states (`exec.checkpoint.secs`); moves no key.
   #[arg(long, value_name = "SECS")]
   checkpoint_secs: Option<u64>,
-  /// How batches reach the device (`exec.feed`): auto, resident or stream; moves no key.
-  #[arg(long, value_name = "MODE")]
-  feed: Option<String>,
+  /// How batches reach the device (`exec.feed`); moves no key [default: the recipe's].
+  #[arg(long, value_name = "MODE", value_parser = closed::<FeedMode>())]
+  feed: Option<FeedMode>,
 }
 
 /// What `run` prints with `--json`.
@@ -95,12 +100,19 @@ struct Printed {
 /// # Errors
 ///
 /// The errors of building the spec, opening the device and the registry, and of the run.
+///
+/// # Examples
+///
+/// ```text
+/// the train run --recipe experiments/recipes/demo.toml --scratch --dataset demo --held-out S1             # evaluated
+/// the train run --recipe experiments/recipes/demo.toml --scratch --dataset demo --held-out S1 --no-eval   # not
+/// ```
 pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let store = super::store(cli)?;
 
   let mut sets = args.sets.clone();
   sets.extend(args.checkpoint_secs.map(|secs| format!("exec.checkpoint.secs={secs}")));
-  sets.extend(args.feed.as_ref().map(|feed| format!("exec.feed=\"{feed}\"")));
+  sets.extend(args.feed.map(|feed| format!("exec.feed=\"{}\"", feed.name())));
 
   let wanted = Wanted {
     experiment: args.experiment.as_deref(),
@@ -110,13 +122,13 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     dataset: &args.dataset,
     held_out: &args.held_out,
     seed: args.seed,
-    protocol: args.protocol.as_deref(),
+    protocol: args.protocol.map(Closed::name),
     tasks: args.tasks.as_deref(),
     sets: &sets,
   };
 
   // With `--device` the device is known before the spec is read, so the two are made side by side.
-  let Some(device) = args.device.as_deref() else {
+  let Some(device) = &args.device else {
     let spec = spec(&store, &wanted)?;
 
     return train(&store, spec, None, !args.no_eval, cli.json, cancel);
@@ -126,33 +138,37 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
     Ok((spec(&store, &wanted)?, Registry::find()?))
   })?;
 
-  // The device opened, so its name reads.
-  spec.recipe.exec.device = device.parse()?;
+  spec.recipe.exec.device = device.clone();
 
   trained(&store, &spec, &compute, registry, !args.no_eval, cli.json, cancel)
 }
 
 /// Trains `spec` on `device` (else the recipe's, else the default) to its record or a stop, evaluates a finished run
-/// when `evaluate`, prints what happened and returns its exit status: what `run` and `resume` share.
+/// when `evaluate`, prints what happened and returns its exit status: what `run` and `resume` share. Every state the
+/// attempt seals records `evaluate`, which a later `resume` reads back.
 ///
 /// # Errors
 ///
 /// The errors of opening the device and the registry, of the run and of its evaluation; a run another process holds
 /// or another writer superseded.
+///
+/// # Examples
+///
+/// [`run`] and `the train resume` both end in it; the test
+/// `train_resume_of_a_run_started_with_no_eval_does_not_evaluate_it` in `tests/train.rs` runs each.
 pub fn train(
   store: &Store,
   mut spec: RunSpec,
-  device: Option<&str>,
+  device: Option<&DeviceName>,
   evaluate: bool,
   json: bool,
   cancel: &Cancel,
 ) -> Result<ExitCode> {
-  let named = device.unwrap_or(spec.recipe.exec.device.as_str());
+  let named = device.unwrap_or(&spec.recipe.exec.device);
   let (compute, registry) = compute_beside(store, requested(named), || Ok(Registry::find()?))?;
 
-  // The device opened, so its name reads.
   if let Some(device) = device {
-    spec.recipe.exec.device = device.parse()?;
+    spec.recipe.exec.device = device.clone();
   }
 
   trained(store, &spec, &compute, registry, evaluate, json, cancel)
@@ -186,6 +202,7 @@ fn trained(
   let outcome = the::train::contrastive::run_prepared(store, &prepared, compute, &exec, cancel, |lifecycle| {
     lifecycle
       .with_probe(the::dash::probe::system())
+      .with_evaluate(evaluate)
       .with_on_open(Box::new(|_| {
         said.store(true, Ordering::Relaxed);
         anstream::eprint!("{found}");

@@ -13,7 +13,7 @@ use crate::output::emit;
 /// `the runs pause|resume|stop|seal RUN [--wait SECS]`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   run: String,
   /// Seconds to wait for the trainer to answer; an update in flight is finished first.
   #[arg(long, default_value_t = 120, value_name = "SECS")]

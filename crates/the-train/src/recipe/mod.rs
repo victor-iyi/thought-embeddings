@@ -49,10 +49,20 @@ use crate::parts::{
 pub const RECIPE_SCHEMA: u32 = 1;
 
 /// The errors of the `recipe` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::Recipe;
+///
+/// let error = Recipe::parse("colour = 3").unwrap_err();
+///
+/// assert!(error.to_string().starts_with("`colour` is not a recipe field; choose one of "), "{error}");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum RecipeError {
   /// The text is not TOML.
-  #[error("the recipe is not TOML: {0}")]
+  #[error("the recipe is not valid TOML: {0}")]
   Toml(String),
 
   /// A recipe value cannot be written as TOML.
@@ -60,7 +70,7 @@ pub enum RecipeError {
   Unwritable(String),
 
   /// The recipe names a field no recipe has.
-  #[error("`{field}` is not a recipe field (the fields are {known})")]
+  #[error("`{field}` is not a recipe field; choose one of {known}")]
   Unknown {
     /// The field.
     field: String,
@@ -69,7 +79,7 @@ pub enum RecipeError {
   },
 
   /// A plain field does not read.
-  #[error("`{field}`: {message}")]
+  #[error("recipe field `{field}` does not read: {message}")]
   Field {
     /// The field.
     field: String,
@@ -91,7 +101,7 @@ pub enum RecipeError {
   },
 
   /// A dotted path names no field.
-  #[error("`{path}`: {reason}")]
+  #[error("cannot set `{path}` in the recipe: {reason}")]
   Path {
     /// The path.
     path: String,

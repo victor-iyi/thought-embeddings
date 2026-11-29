@@ -49,7 +49,7 @@ pub use warm::{WarmReport, WarmShape, WarmTile, warm, warm_runs};
 
 pub(crate) use inputs::{Inputs, Text, montage, on_tasks, prepare};
 pub(crate) use load::{model_only, rebuilt};
-pub(crate) use run::{card_spec, planned_inputs, run_planned, text_table};
+pub(crate) use run::{card_field, card_spec, planned_inputs, run_planned, text_table};
 pub(crate) use score::{Ask, Scorer};
 pub(crate) use state::read as read_state_file;
 
@@ -63,24 +63,34 @@ use schedule::Schedule;
 use score::Built;
 
 /// The errors of the `contrastive` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::contrastive::ContrastiveError;
+///
+/// let error = ContrastiveError::Validators { spec: vec!["s2".into()], fold: vec!["s3".into(), "s4".into()] };
+///
+/// assert_eq!(error.to_string(), "the run names validators s2, but its fold names s3, s4");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ContrastiveError {
   /// The held-out subject names no fold of the protocol's splits.
-  #[error("no fold of the protocol holds out {held_out}")]
+  #[error("no fold of the protocol holds out subject {held_out}")]
   NoFold {
     /// The held-out subject.
     held_out: String,
   },
 
   /// The run selects on its own held-out subject.
-  #[error("the run validates on {subject}, the subject it holds out: selection would see the held-out readings")]
+  #[error("the run validates on subject {subject}, which it holds out: selection would see the held-out readings")]
   HeldOutValidates {
     /// The held-out subject.
     subject: String,
   },
 
   /// The run's validators are not the ones the fold names.
-  #[error("the run names validators {spec:?}, but its fold names {fold:?}")]
+  #[error("the run names validators {}, but its fold names {}", .spec.join(", "), .fold.join(", "))]
   Validators {
     /// The run's.
     spec: Vec<String>,
@@ -89,13 +99,11 @@ pub enum ContrastiveError {
   },
 
   /// The text targets cannot be had or read.
-  #[error("the text targets: {0}")]
+  #[error("cannot use the text targets: {0}")]
   Text(String),
 
   /// The store's copy of the text targets is not the one the run's bill recorded.
-  #[error(
-    "the text targets {key} hold vectors {found}, but the run's bill recorded {recorded}: this store's copy differs"
-  )]
+  #[error("text targets {key} hold vectors {found}, but the run's bill recorded {recorded}: this store's copy differs")]
   TextChanged {
     /// The targets' key.
     key: Key,
@@ -106,7 +114,7 @@ pub enum ContrastiveError {
   },
 
   /// An input the run reads is not in the store.
-  #[error("the {what} {key} are not in the store")]
+  #[error("the {what} {key} are not in this store")]
   Missing {
     /// What it is.
     what: &'static str,
@@ -119,7 +127,7 @@ pub enum ContrastiveError {
   Ir(String),
 
   /// A run with nothing to train.
-  #[error("the run plans no update: {0}")]
+  #[error("the run has nothing to train: {0}")]
   Empty(String),
 
   /// A recipe this program cannot run.
@@ -127,27 +135,27 @@ pub enum ContrastiveError {
   Unsupported(String),
 
   /// A tensor that cannot be read back to the host.
-  #[error("reading a tensor back: {0}")]
+  #[error("cannot read a tensor back from the device: {0}")]
   Read(String),
 
   /// A state's cursor that does not read or does not fit the run.
-  #[error("the state's cursor: {0}")]
+  #[error("the state's cursor does not fit the run: {0}")]
   Cursor(String),
 
   /// A state made over another montage than the run's frame has.
-  #[error("the state was made over another montage than the run's frame: it is another run's state")]
+  #[error("the state was made over another montage than the run's frame, so it is another run's state")]
   Montage,
 
   /// The model or the objective is out of the program while it steps: a step failed half way.
-  #[error("the model is not in the program: a step failed half way")]
+  #[error("the model is not in the program, since a step failed half way")]
   Taken,
 
   /// A card that has no rank percentile to select by.
-  #[error("the validation card has no rank percentile")]
+  #[error("the validation card has no rank percentile to select by")]
   NoMetric,
 
   /// A run's record that does not say what run it is.
-  #[error("the record {key} does not say what run it is: {reason}")]
+  #[error("record {key} does not say what run it is: {reason}")]
   Record {
     /// The record.
     key: Key,

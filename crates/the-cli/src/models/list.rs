@@ -25,6 +25,7 @@ pub struct LsArgs {
 #[derive(Debug, clap::Args)]
 pub struct ShowArgs {
   /// The model, by its name in the registry.
+  #[arg(value_name = "MODEL")]
   name: String,
 }
 

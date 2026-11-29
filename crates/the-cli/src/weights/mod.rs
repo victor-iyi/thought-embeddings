@@ -41,13 +41,26 @@ pub struct Args {
 /// The `the weights` actions.
 #[derive(Debug, Subcommand)]
 enum Action {
-  /// The four weight containers: what each can read and write, its tensor names and its limits.
+  /// List the four weight containers: what each can read and write, its tensor names and its limits.
+  #[command(after_long_help = examples!("the weights formats", "the --json weights formats"))]
   Formats,
-  /// What a weight file holds: container, tensors, metadata, graph. Reads the header only.
+  /// Show what a weight file holds: container, tensors, metadata, graph; reads the header only.
+  #[command(after_long_help = examples!(
+    "the weights inspect model.safetensors",
+    "the --json weights inspect model.onnx",
+  ))]
   Inspect(formats::InspectArgs),
   /// Write a finished run's weights to a file.
+  #[command(after_long_help = examples!(
+    "the weights export 3f2a9c1e --format safetensors --out model.safetensors",
+    "the weights export keep.best --format torch --naming torch --state --out model.pt",
+  ))]
   Export(export::ExportArgs),
   /// Load a checkpoint into the model a recipe builds, and report what applied.
+  #[command(after_long_help = examples!(
+    "the weights import model.pt --from torch --model encoder --recipe experiments/recipes/demo.toml --dataset zuco1",
+    "the weights import model.pt --from torch --model encoder --recipe experiments/recipes/demo.toml --dataset zuco1 --check run.npz --held-out ZAB --role test",
+  ))]
   Import(import::ImportArgs),
 }
 

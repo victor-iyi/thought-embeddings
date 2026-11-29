@@ -20,31 +20,41 @@ pub use schedule::rate;
 pub use stepper::{Stepper, parameters};
 
 /// The errors of the `optim` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::optim::OptimError;
+///
+/// let error = OptimError::Config("the rate 0 is not positive".into());
+///
+/// assert_eq!(error.to_string(), "the optimiser settings cannot run: the rate 0 is not positive");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum OptimError {
   /// A setting reserved for a later arm.
-  #[error("optim: {what} is reserved: it arrives as an arm, not as a setting")]
+  #[error("the optimiser setting {what} is reserved: it arrives as an arm, not as a setting")]
   Reserved {
     /// The setting.
     what: String,
   },
 
   /// A setting no optimiser can run with.
-  #[error("optim: {0}")]
+  #[error("the optimiser settings cannot run: {0}")]
   Config(String),
 
   /// Gradients that hold nothing to clip.
-  #[error("optim: no parameter of the module has a gradient")]
+  #[error("no parameter of the model has a gradient, so there is nothing to clip")]
   Empty,
 
   /// An optimiser record that cannot be written or read.
-  #[error("optim: the optimiser record: {0}")]
+  #[error("cannot write or read the optimiser record: {0}")]
   Record(String),
 
   /// A restored record whose state does not match the parameters.
   #[error(
-    "optim: the record holds a state for {parameters} parameters in {tensors} tensors; the run has {expected} \
-     parameters"
+    "the optimiser record holds a state for {parameters} parameters in {tensors} tensors, but the run has \
+     {expected} parameters: it is another run's record"
   )]
   Count {
     /// Parameters the run trains.
@@ -56,7 +66,7 @@ pub enum OptimError {
   },
 
   /// A restored state tensor on another device than the run's.
-  #[error("optim: a restored state tensor is on {found}, not the run's {wanted}")]
+  #[error("a restored optimiser tensor is on device {found}, not on the run's device {wanted}")]
   Device {
     /// Its device.
     found: String,
@@ -65,7 +75,7 @@ pub enum OptimError {
   },
 
   /// A read of the training scalars that failed.
-  #[error("optim: reading the training scalars: {0}")]
+  #[error("cannot read the training scalars back: {0}")]
   Read(String),
 }
 

@@ -37,8 +37,16 @@ use crate::host::INTERRUPTED;
 #[derive(Debug, Subcommand)]
 pub enum Action {
   /// Score an archive of embeddings: every metric with its basis, chance level and floors.
+  #[command(after_long_help = examples!(
+    "the verdict score --embeddings run.npz --loso",
+    "the verdict score --embeddings run.npz --gallery text-band:1 --holdout ZAB --trained-on-all-but-holdout --floors length:0,signature:total",
+  ))]
   Score(score::Args),
   /// Rank a built dataset's readings with the brain-free floors alone, fold by fold, through the store.
+  #[command(after_long_help = examples!(
+    "the verdict floors --dataset zuco1",
+    "the verdict floors --dataset zuco1 --gallery cross-reader-band:1 --fold 0 --resamples 500",
+  ))]
   Floors(floors::Args),
 }
 
@@ -49,7 +57,7 @@ pub struct Sampling {
   #[arg(long, default_value_t = 0)]
   seed: u64,
   /// The number of bootstrap resamples behind every interval.
-  #[arg(long, default_value_t = Bootstrap::default().resamples)]
+  #[arg(long, value_name = "N", default_value_t = Bootstrap::default().resamples)]
   resamples: u32,
 }
 

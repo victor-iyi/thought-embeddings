@@ -9,9 +9,11 @@ use the::hub::Registry;
 use the::runs::list::State;
 use the::store::{Cancel, Key, Store};
 use the::text::Provider;
+use the::train::catalog::ProtocolName;
 use the::train::{Catalog, Plan, PlanOptions};
 
 use crate::Cli;
+use crate::closed::closed;
 use crate::output::{emit, human_bytes};
 
 /// Which part of an experiment's matrix to take; shared by `plan`, `matrix` and `worker`.
@@ -21,24 +23,24 @@ pub struct Selection {
   #[arg(long)]
   pub dataset: String,
   /// The arms, by name [default: every arm].
-  #[arg(long, value_delimiter = ',', value_name = "A,B")]
+  #[arg(long, value_delimiter = ',', value_name = "ARM,..")]
   pub arms: Option<Vec<String>>,
   /// The folds, by held-out subject [default: every fold of the protocol on the dataset].
-  #[arg(long, value_delimiter = ',', value_name = "S1,S2")]
+  #[arg(long, value_delimiter = ',', value_name = "SUBJECT,..")]
   pub folds: Option<Vec<String>>,
   /// The seeds, among the experiment's [default: all of them].
-  #[arg(long, value_delimiter = ',', value_name = "N,M")]
+  #[arg(long, value_delimiter = ',', value_name = "SEED,..")]
   pub seeds: Option<Vec<u64>>,
   /// The protocol, when the experiment is scored under several.
-  #[arg(long)]
-  pub protocol: Option<String>,
+  #[arg(long, value_parser = closed::<ProtocolName>())]
+  pub protocol: Option<ProtocolName>,
 }
 
 impl Selection {
   /// The library's options for this selection; `remote` and `push_inputs` as the command line asks.
   pub fn options(&self, remote: bool, push_inputs: bool) -> PlanOptions {
     PlanOptions {
-      protocol: self.protocol.clone(),
+      protocol: self.protocol.map(|protocol| protocol.name().to_owned()),
       arms: self.arms.clone(),
       folds: self.folds.clone(),
       seeds: self.seeds.clone(),

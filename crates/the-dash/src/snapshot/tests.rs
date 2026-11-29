@@ -95,7 +95,41 @@ fn copies_to_one_out_at_once_each_land_whole() -> Result<(), Box<dyn std::error:
 /// Runs of the plan a concurrent snapshot is compared on.
 const SNAPSHOT_RUNS: u64 = 8;
 
-/// A store holding a plan of `runs` finished runs, and the plan's key.
+/// A store of [`SNAPSHOT_RUNS`] finished runs and the plan's key, shared by the tests that run together.
+///
+/// # Examples
+///
+/// Shown in use by `a_concurrent_snapshot_equals_a_serial_one`, through [`shared_plan`].
+type Shared = std::sync::Arc<(tempfile::TempDir, the_store::Store, the_store::Key)>;
+
+// Weak, so the folder goes with the last test: a static that owned it would never be dropped and would leave a
+// store behind on every run. Only the tests that read the full plan share it; the others need a different plan.
+/// The shared store of the full plan, built by the first test that asks while none is alive.
+///
+/// # Examples
+///
+/// Shown in use by `a_snapshot_on_a_rayon_worker_equals_one_off_it`.
+fn shared_plan() -> Result<Shared, Box<dyn std::error::Error>> {
+  static SHARED: std::sync::Mutex<std::sync::Weak<(tempfile::TempDir, the_store::Store, the_store::Key)>> =
+    std::sync::Mutex::new(std::sync::Weak::new());
+
+  let mut held = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+  if let Some(found) = held.upgrade() {
+    return Ok(found);
+  }
+
+  let built = std::sync::Arc::new(planned_store(SNAPSHOT_RUNS)?);
+  *held = std::sync::Arc::downgrade(&built);
+
+  Ok(built)
+}
+
+/// A store in a fresh folder holding a plan of `runs` finished runs, and the plan's key.
+///
+/// # Examples
+///
+/// Shown in use by `a_cancelled_snapshot_keeps_nothing`.
 fn planned_store(
   runs: u64,
 ) -> Result<(tempfile::TempDir, the_store::Store, the_store::Key), Box<dyn std::error::Error>> {
@@ -112,20 +146,6 @@ fn planned_store(
   let plan = the_runs::testing::plan(&store, &specs)?;
 
   Ok((root, store, plan))
-}
-
-/// A store of [`SNAPSHOT_RUNS`] finished runs, built once for the tests that compare two snapshots of it; each writes
-/// its pages to files of its own.
-fn shared_store() -> Result<&'static (tempfile::TempDir, the_store::Store, the_store::Key), Box<dyn std::error::Error>>
-{
-  /// The store, or why it could not be made.
-  static SHARED: std::sync::OnceLock<Result<(tempfile::TempDir, the_store::Store, the_store::Key), String>> =
-    std::sync::OnceLock::new();
-
-  SHARED
-    .get_or_init(|| planned_store(SNAPSHOT_RUNS).map_err(|error| error.to_string()))
-    .as_ref()
-    .map_err(|error| error.clone().into())
 }
 
 /// A snapshot of `plan` in `store` written to `out`, with control off.
@@ -152,7 +172,8 @@ fn snapshot_of(
 
 #[test]
 fn a_snapshot_on_a_rayon_worker_equals_one_off_it() -> Result<(), Box<dyn std::error::Error>> {
-  let (root, store, plan) = shared_store()?;
+  let shared = shared_plan()?;
+  let (root, store, plan) = (&shared.0, &shared.1, &shared.2);
   let cancel = the_store::Cancel::new();
 
   let off = snapshot_of(store, plan, &root.path().join("off.html"), &cancel)?;
@@ -200,7 +221,8 @@ fn a_snapshot_on_a_the_io_worker_is_refused() -> Result<(), Box<dyn std::error::
 
 #[test]
 fn a_concurrent_snapshot_equals_a_serial_one() -> Result<(), Box<dyn std::error::Error>> {
-  let (root, store, plan) = shared_store()?;
+  let shared = shared_plan()?;
+  let (root, store, plan) = (&shared.0, &shared.1, &shared.2);
   let cancel = the_store::Cancel::new();
 
   let serial = the_store::io::pool(the_store::io::Lane::Call)

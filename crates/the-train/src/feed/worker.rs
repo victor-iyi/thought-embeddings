@@ -11,11 +11,12 @@ use the_store::Cancel;
 
 use burn::tensor::Tensor;
 
-use super::device::Arena;
+use super::device::{Arena, PackedArena};
 use super::host::HostStep;
 use super::job::{Hold, Job, Message};
 use super::masks::MaskSites;
 use super::plan::{PlanScratch, Planner, StepPlan};
+use super::thread::{StepThread, feed_side};
 use super::{FeedError, FeedMode, FeedOptions, FeedSource, FeedUploads, MaskSource, resolved_mode};
 use crate::error::TrainError;
 use crate::sampler::Sampler;
@@ -97,15 +98,58 @@ pub struct Feed {
   ln_table: Option<Tensor<1>>,
   /// The one-off batch being packed ahead on the pool, if any.
   ahead: Option<ahead::Ahead>,
+  /// The thread that started the feed: every upload of its steps runs here, on its device stream.
+  owner: StepThread,
 }
 
 impl Feed {
   /// Starts a feed of `sampler`'s batches over `source`, from step `from` = (epoch, batch index), on the device of
-  /// `compute`. In resident mode the arena is built and uploaded first, on the calling (device) thread.
+  /// `compute`. In resident mode the arena is built first: packed on the feed's pool, uploaded on the calling thread.
+  ///
+  /// The calling thread is the feed's step thread: every upload of its steps runs there, on the device stream they
+  /// are read on, and each call that uploads must come from it.
   ///
   /// # Errors
   ///
   /// [`FeedError::Pool`] when the worker's pool or thread cannot be made; the errors of [`Arena::build`].
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, a later call that uploads ([`next`](Self::next), [`next_fed`](Self::next_fed),
+  /// [`batch_of`](Self::batch_of) and the other one-off batches) from any other thread.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use std::sync::Arc;
+  ///
+  /// use the_train::feed::{Feed, FeedMode, FeedOptions, FeedSource};
+  /// use the_train::guard::TrainFrame;
+  /// use the_train::sampler::UniformSampler;
+  /// use the_view::{Epoch, Protocol, Signal, Split, View, testing};
+  ///
+  /// let root = testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::readers(&store, "readers")?;
+  ///
+  /// let sentence = || serde_json::from_value(serde_json::json!("sentence"));
+  /// let view = View::open(&store, "readers")?;
+  /// let epochs = view.epochs(&Epoch::new(sentence()?, "eeg"))?;
+  /// let masks = view.masks(&epochs, sentence()?)?;
+  /// let splits = view.splits(&Split::new(Protocol::Loso, sentence()?))?;
+  /// let frame = TrainFrame::new(view.frame(&epochs, &Signal::default())?.fold(&masks, &splits, 0)?, &splits)?;
+  /// let sampler = Arc::new(UniformSampler::new(&frame, 4, 42)?);
+  /// let source = FeedSource::new(Arc::new(frame), None)?;
+  /// let options = FeedOptions { mode: FeedMode::Stream, ..FeedOptions::default() };
+  ///
+  /// // This thread starts the feed, so its steps are uploaded and read here.
+  /// let mut feed = Feed::start(source, sampler, (0, 0), &options, &the_train::testing::test_compute()?)?;
+  ///
+  /// assert!(feed.next()?.is_some(), "the first epoch has a step");
+  /// # Ok(())
+  /// # }
+  /// ```
   pub fn start(
     source: FeedSource,
     sampler: Arc<dyn Sampler>,
@@ -151,6 +195,7 @@ impl Feed {
     arena: Option<Arc<Arena>>,
     build: &Cancel,
   ) -> Result<Self, TrainError> {
+    let owner = StepThread::current();
     let mode = resolved_mode(&source, options, compute);
     let given = match (mode, arena) {
       (FeedMode::Resident, Some(arena)) => Some(checked(arena, &source, compute)?),
@@ -170,9 +215,11 @@ impl Feed {
     let arena = match (mode, given) {
       (FeedMode::Resident, Some(arena)) => Some(arena),
       (FeedMode::Resident, None) => {
-        Some(Arc::new(pool.install(|| {
-          Arena::build_as(source.frame(), source.arena_id(compute), compute, build)
-        })?))
+        // Packed on the pool; uploaded here, on the step thread, whose stream reads the arena.
+        let packed =
+          pool.install(|| feed_side(|| PackedArena::pack(source.frame(), source.arena_id(compute), build)))?;
+
+        Some(Arc::new(packed.upload(compute, owner)))
       }
       (FeedMode::Auto | FeedMode::Stream, _) => None,
     };
@@ -219,7 +266,7 @@ impl Feed {
     };
     let worker = std::thread::Builder::new()
       .name("feed".to_owned())
-      .spawn(move || job.run(&ready_tx, &free_rx, &plans_rx))
+      .spawn(move || feed_side(|| job.run(&ready_tx, &free_rx, &plans_rx)))
       .map_err(|error| FeedError::Pool(error.to_string()))?;
 
     Ok(Self {
@@ -248,6 +295,7 @@ impl Feed {
       most,
       ln_table: None,
       ahead: None,
+      owner,
     })
   }
 
@@ -407,11 +455,24 @@ impl std::fmt::Debug for Feed {
   }
 }
 
-/// `arena`, once it is checked to be the arena of `source` on the device of `compute`.
+// A shared arena was uploaded on the thread of the run that first leased it, and this feed reads it from its own
+// thread's stream. The backend orders that read after the upload: Burn's fusion layer gives a tensor cloned on
+// another thread's stream a shared view of its buffer, draining the stream that writes it first (burn-fusion's
+// `MultiStream`), and CubeCL flushes the stream that wrote a buffer to an event that the reading stream waits on before
+// it binds the buffer (cubecl-server's `MultiStream::resolve`). Flex computes each operation when it is made, on no
+// stream. So the one rule to check here is the device: an arena is read only on the device it was uploaded to, which
+// its identity holds.
+/// `arena`, once it is checked to be the arena of `source` on the device of `compute`: an arena uploaded on any step
+/// thread, read here from this one.
 ///
 /// # Errors
 ///
-/// [`FeedError::OtherArena`] naming both when it is not.
+/// [`FeedError::OtherArena`] naming both when it is not, another device among them.
+///
+/// # Examples
+///
+/// [`Feed::start_with`] runs it; the test `a_shared_arena_is_read_on_another_thread_as_on_its_own` in
+/// `feed::tests::thread` shows an arena leased on one thread read on another.
 fn checked(arena: Arc<Arena>, source: &FeedSource, compute: &Compute) -> Result<Arc<Arena>, TrainError> {
   let wanted = source.arena_id(compute);
   let found = arena.identity();

@@ -10,6 +10,7 @@ use crate::error::TrainError;
 use crate::feed::FeedError;
 use crate::feed::host::HostStep;
 use crate::feed::plan::{PlanScratch, StepPlan};
+use crate::feed::thread::feed_side;
 
 /// A batch packed ahead: the one-off buffers it was made in, its plan, and whether planning and packing succeeded.
 pub(super) type Packed = Box<(HostStep, PlanScratch, StepPlan, Result<(), TrainError>)>;
@@ -39,22 +40,24 @@ impl Feed {
 
     // A pool job only plans and packs host bytes; the side table and the samples are uploaded by the caller.
     self.pool.spawn(move || {
-      let packed = planner
-        .plan((0, 0, 0), &units, units.len(), &mut plan, &mut scratch)
-        .and_then(|()| {
-          if stream {
-            step.pack(&frame, &plan, &cancel)
-          } else {
-            Ok(())
-          }
-        })
-        .map(|()| {
-          step.side.clear();
-          step.side.batch(&plan);
-        });
+      feed_side(move || {
+        let packed = planner
+          .plan((0, 0, 0), &units, units.len(), &mut plan, &mut scratch)
+          .and_then(|()| {
+            if stream {
+              step.pack(&frame, &plan, &cancel)
+            } else {
+              Ok(())
+            }
+          })
+          .map(|()| {
+            step.side.clear();
+            step.side.batch(&plan);
+          });
 
-      // The feed may have been dropped meanwhile: the buffers then go with the job.
-      let _ = done.send(Box::new((step, scratch, plan, packed)));
+        // The feed may have been dropped meanwhile: the buffers then go with the job.
+        let _ = done.send(Box::new((step, scratch, plan, packed)));
+      });
     });
 
     self.ahead = Some(ahead);

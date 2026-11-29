@@ -86,6 +86,7 @@ impl<'w> Worker<'w> {
 
     let owner = self.options.owner.as_str();
     let remote = self.options.remote;
+    let evaluate = self.options.evaluate;
     let reading = &self.reading;
     let configure = self.steering.configure;
     let parts = SlotParts {
@@ -103,7 +104,8 @@ impl<'w> Worker<'w> {
       self.cancel,
       parts,
       |life| {
-        let mut life = life;
+        // Every state records the worker's choice, so `the train resume` evaluates the run only when it would have.
+        let mut life = life.with_evaluate(evaluate);
 
         if remote {
           life = life.with_remote(reading, owner);
@@ -172,7 +174,9 @@ impl<'w> Worker<'w> {
       Err(error) => {
         tracing::warn!(run = %run.name, %error, "run failed; this worker does not start it again");
 
-        (Ended::Entry(Entry::Failed(run.key, error.to_string())), None, None)
+        let reason = the_store::WithCauses(&error).to_string();
+
+        (Ended::Entry(Entry::Failed(run.key, reason)), None, None)
       }
     }
   }

@@ -29,10 +29,23 @@ use crate::lifecycle::FinishedRun;
 use crate::parts::Probe;
 
 /// The errors of the `evaluate` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::evaluate::EvaluateError;
+///
+/// let error = EvaluateError::Card { label: "sentences".into(), reason: "a NaN".into() };
+///
+/// assert_eq!(error.to_string(), "the card of gallery sentences cannot be written as JSON: a NaN");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum EvaluateError {
   /// The inputs rebuilt from the run's record make another run's key: this store's inputs are not the run's.
-  #[error("the inputs rebuilt for run {run} make the key {found}: this store does not hold the run's inputs")]
+  #[error(
+    "the inputs rebuilt for run {} make key {found}, not the run's: this store does not hold the run's inputs",
+    the_runs::pins::id(.run)
+  )]
   Inputs {
     /// The run's key.
     run: Key,
@@ -41,7 +54,7 @@ pub enum EvaluateError {
   },
 
   /// A card that does not serialise.
-  #[error("the card {label} does not serialise: {reason}")]
+  #[error("the card of gallery {label} cannot be written as JSON: {reason}")]
   Card {
     /// The gallery's label.
     label: String,

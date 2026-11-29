@@ -1,7 +1,7 @@
 //! `the obtain`: datasets fetched and built, and models fetched, in one call on one download budget.
 //!
 //! The command resolves nothing itself. [`the::obtain_plan`] turns the ids and names into plans (an unknown one is
-//! refused before any request), and one [`the::hub::obtain`] call runs every leg side by side.
+//! refused before any request), and one [`the::hub::obtain()`] call runs every leg side by side.
 
 use std::process::ExitCode;
 
@@ -23,20 +23,20 @@ use crate::output::emit;
 #[command(group(ArgGroup::new("what").required(true).multiple(true).args(["dataset", "model"])))]
 pub struct Args {
   /// A dataset to fetch and build, by id; repeat the flag or separate ids with commas.
-  #[arg(long, value_delimiter = ',', value_name = "ID")]
+  #[arg(long, value_delimiter = ',', value_name = "DATASET")]
   dataset: Vec<String>,
   /// A model to fetch, by its name in the registry; repeat the flag or separate names with commas.
-  #[arg(long, value_delimiter = ',', value_name = "NAME")]
+  #[arg(long, value_delimiter = ',', value_name = "MODEL")]
   model: Vec<String>,
   /// Fetch the datasets without building them.
   #[arg(long)]
   no_build: bool,
   /// Units built at once in each dataset (0 counts as 1) [default: the available cores, fewer on a small-memory
   /// machine].
-  #[arg(long)]
+  #[arg(long, value_name = "N")]
   jobs: Option<usize>,
   /// Files downloaded at once in each dataset (0 counts as 1; at most 6) [default: 6].
-  #[arg(long)]
+  #[arg(long, value_name = "N")]
   downloads: Option<usize>,
   /// List each dataset's remote again even when its pinned source index already names every file.
   #[arg(long)]

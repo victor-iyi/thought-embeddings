@@ -1,6 +1,19 @@
 //! The error type of the-train: one variant for each module's errors, and the errors of the crates below.
 
 /// The errors of the-train.
+///
+/// Each module's error passes through unchanged, so its message is the one shown.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::{Recipe, error::TrainError};
+///
+/// let error = TrainError::from(Recipe::parse("budget = [").unwrap_err());
+///
+/// assert!(error.to_string().starts_with("the recipe is not valid TOML: "), "{error}");
+/// assert!(!error.is_cancelled());
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum TrainError {
   /// An error of the `recipe` module.

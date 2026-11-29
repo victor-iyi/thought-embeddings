@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="training-guard-title training-guard-desc">
   <title id="training-guard-title">Who may read which subject</title>
-  <desc id="training-guard-desc">A fold gives every unit one of four roles. Train units train the model. Validation units, from named training subjects, select the model. Test units, the held-out subject&#x27;s, are scored once. Calibration units, the held-out subject&#x27;s units that are never scored, fit a label-free calibration. Training and selection read a TrainFrame, which holds only train and validation units and has no accessor for the other two. The held-out evaluation reads a HeldOutFrame, which can only be made from a finished run.</desc>
+  <desc id="training-guard-desc">A fold gives every unit one of four roles. Train units train the model. Validation units, from named training subjects, select the model. Test units, the held-out subject&#x27;s, are scored once. Calibration units, the held-out subject&#x27;s units that are never scored, fit a label-free calibration. Training and selection read a TrainFrame, which holds only train and validation units and has no accessor for the other two. The held-out evaluation reads a HeldOutFrame, which can only be made from a finished run. In time: prepare, train, select, freeze, record, then the held-out scoring, which a matrix runs in the slot&#x27;s tail and a single run runs in the host.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -106,6 +106,6 @@
   <line class="wire" x1="788" y1="366" x2="800" y2="366" marker-end="url(#training-guard-arrow)"/>
   <rect class="bad" x="800" y="338" width="140" height="56" rx="8"/>
   <text class="name sans" x="812" y="360">held out</text>
-  <text class="muted sans" x="812" y="380">scored once</text>
-  <text class="muted sans" x="40" y="424">The held-out subject never reaches training, the fit or selection. The compile-time guard is a type, not a convention.</text>
+  <text class="muted sans" x="812" y="380">scored in tail or host</text>
+  <text class="muted sans" x="40" y="424">The held-out subject never reaches training, the fit or selection: the guard is a type. A matrix scores it in the slot&#x27;s tail, a single run in the host.</text>
 </svg>

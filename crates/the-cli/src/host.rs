@@ -1,12 +1,10 @@
 //! What the process needs around a command: the exit statuses, the telemetry guard and its release, the interrupt
-//! handler, the error report, and the store the command line names.
+//! handler, and the store the command line names.
 
-use std::io::IsTerminal as _;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use color_eyre::config::{HookBuilder, Theme};
 use color_eyre::eyre::{Result, WrapErr as _};
 use the::store::{Cancel, DirTier, Publisher, Store};
 use the::telemetry;
@@ -126,22 +124,6 @@ pub(super) fn install_interrupt(cancel: &Cancel) -> Result<()> {
   let cancel = cancel.clone();
 
   ctrlc::set_handler(move || interrupted(&cancel)).wrap_err("cannot install the interrupt handler")
-}
-
-/// Installs `color-eyre`'s report for errors that end `main`, coloured as `--color` asks for stderr.
-///
-/// `auto` colours the report only when stderr is a terminal and `NO_COLOR` is unset.
-///
-/// # Errors
-///
-/// An error if a report hook is already installed in this process.
-pub(super) fn install_error_report(color: telemetry::Color) -> Result<()> {
-  let colored = color.resolve(std::io::stderr().is_terminal());
-
-  HookBuilder::default()
-    .theme(if colored { Theme::dark() } else { Theme::new() })
-    .display_env_section(false)
-    .install()
 }
 
 /// Opens the store the command line names (`--store`, else [`default_root`]), with `--remote` as its remote tier and,

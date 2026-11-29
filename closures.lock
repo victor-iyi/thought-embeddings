@@ -1,6 +1,6 @@
 # Written by `cargo run -p the-testguard -- closures`. Never edited by hand.
 lock = "97d5081d70ad57b28a17939c7500be62e28f5891f99658c8a87301209cfb395c"
-manifests = "13d2a58241b299b2dabf0defb7e24f14fbb698243cd912c209ec11b16ad19558"
+manifests = "337257e5795c4b71e8b2067eee35e6d41f12801b008b69da11123fb3b57e6eb5"
 
 [closure.the]
 packages = 433

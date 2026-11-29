@@ -52,10 +52,20 @@ pub const BIND_ENV: &str = "THE_DASH_BIND";
 pub(crate) const HEAVY_READS: usize = 4;
 
 /// The errors of the `http` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::http::HttpError;
+///
+/// let error = HttpError::BadBind("localhost:8".to_owned());
+///
+/// assert!(error.to_string().starts_with("THE_DASH_BIND is `localhost:8`, which is not an IP address"));
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
   /// The address could not be bound or read back.
-  #[error("cannot serve on {address}: {source}")]
+  #[error("cannot serve on {address}")]
   Bind {
     /// The address asked for.
     address: String,
@@ -67,7 +77,7 @@ pub enum HttpError {
   #[error("a thread of the server failed: {0}")]
   Thread(String),
   /// `THE_DASH_BIND` does not hold an IP address.
-  #[error("{BIND_ENV} is `{0}`, which is not an IP address")]
+  #[error("{BIND_ENV} is `{0}`, which is not an IP address; set it to one, such as 127.0.0.1")]
   BadBind(String),
 }
 

@@ -6,7 +6,7 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use serde_json::Value;
 use support::{Checked, Failure, get, host, options, serve};
@@ -96,9 +96,12 @@ fn made(store: &Store, selection: &Selection, dir: &Path) -> Result<(the_dash::S
   Ok((made, std::fs::read_to_string(&out)?))
 }
 
-/// One snapshot of the whole plan, made once for the tests that only read it: its store (kept for the binary's life),
-/// what was made, and the file's text.
-struct Shared {
+/// One snapshot of the whole plan: its store, what was made, and the file's text.
+///
+/// # Examples
+///
+/// Shown in use by `a_snapshot_holds_the_same_json_as_the_api`, through [`shared_plan`].
+struct Planned {
   /// The store's folder.
   root: tempfile::TempDir,
   /// What the snapshot made.
@@ -107,25 +110,40 @@ struct Shared {
   html: String,
 }
 
-/// The plan snapshot the read-only tests share, made on first use; its runs' locks are left to the binary's end.
-fn plan_snapshot() -> Result<&'static Shared, String> {
-  static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
+/// A fresh store holding the fixture of [`SHARED_SEED`], and a snapshot of its plan.
+///
+/// # Examples
+///
+/// Shown in use by [`shared_plan`], which builds the one the tests share.
+fn planned() -> Result<Planned, Failure> {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  fixture_of(&store, SHARED_SEED)?;
+  let (made, html) = made(&store, &Selection::Plan("plan.demo.demo.loso".to_owned()), root.path())?;
 
-  SHARED
-    .get_or_init(|| {
-      let make = || -> Result<Shared, Failure> {
-        let root = tempfile::tempdir()?;
-        let store = Store::open(root.path())?;
-        fixture_of(&store, SHARED_SEED)?;
-        let (made, html) = made(&store, &Selection::Plan("plan.demo.demo.loso".to_owned()), root.path())?;
+  Ok(Planned { root, made, html })
+}
 
-        Ok(Shared { root, made, html })
-      };
+/// The plan snapshot, built once for the tests that run together and dropped, folder and all, with the last of them.
+///
+/// # Examples
+///
+/// Shown in use by `a_snapshot_names_no_external_url`.
+fn shared_plan() -> Result<Arc<Planned>, Failure> {
+  // Weak, so the folder goes with the last test: a static that owned it would never be dropped and would leave a
+  // store behind on every run.
+  static SHARED: Mutex<Weak<Planned>> = Mutex::new(Weak::new());
 
-      make().map_err(|error| error.to_string())
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+  let mut held = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+
+  if let Some(found) = held.upgrade() {
+    return Ok(found);
+  }
+
+  let built = Arc::new(planned()?);
+  *held = Arc::downgrade(&built);
+
+  Ok(built)
 }
 
 /// Each module the snapshot's import map carries, by its name, decoded from its data address.
@@ -173,9 +191,9 @@ fn base64_decode(text: &str) -> Result<Vec<u8>, Failure> {
 
 #[test]
 fn a_snapshot_holds_the_same_json_as_the_api() -> Checked {
-  let shared = plan_snapshot()?;
-  let store = Store::open(shared.root.path())?;
-  let (made, html) = (&shared.made, &shared.html);
+  let planned = shared_plan()?;
+  let store = Store::open(planned.root.path())?;
+  let (made, html) = (&planned.made, &planned.html);
   let data = data_of(html)?;
   let answers = data["answers"].as_array().ok_or("answers")?;
   let (dashboard, address) = serve(&store, &quiet())?;
@@ -319,7 +337,7 @@ fn a_snapshot_holds_only_the_runs_it_was_asked_for() -> Checked {
 
 #[test]
 fn a_snapshot_names_no_external_url() -> Checked {
-  let html = &plan_snapshot()?.html;
+  let html = &shared_plan()?.html;
 
   // The fixture registry names the Hub's address; the data block writes it escaped, and the page still holds none.
   assert!(!html.contains("://"), "the document names no address");
@@ -382,7 +400,7 @@ fn a_snapshot_names_no_external_url() -> Checked {
 
 #[test]
 fn every_module_of_the_page_is_in_the_snapshot() -> Checked {
-  let html = &plan_snapshot()?.html;
+  let html = &shared_plan()?.html;
 
   let opening = "<script type=\"importmap\">";
   let start = html.find(opening).ok_or("the import map")? + opening.len();
@@ -419,7 +437,7 @@ fn every_module_of_the_page_is_in_the_snapshot() -> Checked {
 
 #[test]
 fn every_stylesheet_of_the_page_is_inlined_in_its_order() -> Checked {
-  let html = &plan_snapshot()?.html;
+  let html = &shared_plan()?.html;
   let index = std::str::from_utf8(the_dash::assets::INDEX_HTML)?;
   let linked = the_dash::assets::stylesheets(index, "assets/");
 

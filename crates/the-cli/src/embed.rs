@@ -16,15 +16,17 @@ use std::process::ExitCode;
 
 use color_eyre::eyre::{Result, WrapErr as _, ensure, eyre};
 use serde::Serialize;
+use the::compute::DeviceSpec;
 use the::store::{Cancel, Key};
 use the::train::{EmbedRole, Embedded};
 use the::verdict::{NpzReadings, NpzWriter};
 use the::view::Role;
 
 use crate::Cli;
-use crate::closed::closed;
+use crate::closed::{closed, device};
 use crate::host::open_store;
-use crate::output::emit;
+use crate::output::{emit, unfinished};
+use crate::report::Hint as _;
 use crate::train::compute_beside;
 
 /// `the embed RUN [--role train|validation|test|all] [--device D] [--out FILE.npz]`.
@@ -35,9 +37,9 @@ pub struct Args {
   /// Which readings of the run's fold to embed.
   #[arg(long, value_parser = closed::<EmbedRole>(), default_value_t = EmbedRole::All)]
   role: EmbedRole,
-  /// The device that embeds [default: `THE_DEVICE`, else the first that answers].
-  #[arg(long)]
-  device: Option<String>,
+  /// The device that embeds, as `the devices ls` names it [default: `THE_DEVICE`, else the first that answers].
+  #[arg(long, value_parser = device::<DeviceSpec>())]
+  device: Option<DeviceSpec>,
   /// Write the rows to this `.npz`.
   #[arg(long, value_name = "FILE.npz")]
   out: Option<PathBuf>,
@@ -71,10 +73,12 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let key = the::runs::list::resolve(&store, &args.run)?;
 
   // The run is looked up while the device opens: a missing run is reported whatever the device says.
-  let (compute, run) = compute_beside(&store, args.device.as_deref(), || {
-    the::train::find_finished(&store, &key)?.ok_or_else(|| {
-      eyre!("run {key} is not finished: its record is not in the store, so it has no weights to embed with")
-    })
+  let (compute, run) = compute_beside(&store, Ok(args.device), || {
+    the::train::find_finished(&store, &key)?
+      .ok_or_else(|| {
+        eyre!("run {key} is not finished: its record is not in the store, so it has no weights to embed with")
+      })
+      .hint(unfinished(&key))
   })?;
 
   let embedded = the::train::embed_with_readings(&store, &run, args.role.roles(), &compute, cancel)?;

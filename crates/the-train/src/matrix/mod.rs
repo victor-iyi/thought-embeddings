@@ -46,12 +46,23 @@ use crate::error::TrainError;
 use crate::plan::Plan;
 
 /// The errors of the `matrix` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::matrix::MatrixError;
+///
+/// let error = MatrixError::Worker { device: "cuda:1".into(), reason: "cannot wait for it".into() };
+///
+/// assert_eq!(error.to_string(), "the worker for device cuda:1 failed: cannot wait for it");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum MatrixError {
   /// Inputs a run reads are neither in this store nor on its tier.
   #[error(
-    "run {run} reads {count} input(s) neither this store nor its tier holds ({first}, ...): run `the train plan \
+    "run {} reads {count} input(s) neither this store nor its tier holds ({first}, ...): run `the train plan \
      --remote --push-inputs` on the machine that planned it, then start this worker again",
+    the_runs::pins::id(.run),
     count = .missing.len(),
     first = .missing.first().map_or_else(String::new, ToString::to_string)
   )]
@@ -74,7 +85,10 @@ pub enum MatrixError {
 
   /// This machine computes another key for a planned run than the plan holds: it is not the code, or not the
   /// inputs, the plan was made with.
-  #[error("run {name}: the plan names key {planned}, this machine computes {computed}")]
+  #[error(
+    "the plan names key {planned} for run {name}, but this machine computes {computed}: its code or its inputs \
+     are not the plan's"
+  )]
   KeyDiffers {
     /// The run's name.
     name: String,
@@ -85,7 +99,7 @@ pub enum MatrixError {
   },
 
   /// The plan does not read as a plan this crate wrote.
-  #[error("the plan {key}: {reason}")]
+  #[error("plan {key} does not read: {reason}")]
   Plan {
     /// The plan's key.
     key: Key,
@@ -101,7 +115,7 @@ pub enum MatrixError {
   },
 
   /// A worker asked to work through a tier was given a store without one.
-  #[error("a worker asked to work through a tier needs a store opened with one")]
+  #[error("a worker that works through a tier needs a store opened with one; open the store with its remote tier")]
   NoTier,
 
   /// The states a matrix may leave on disk do not fit the free space of the store's disk.
@@ -119,7 +133,7 @@ pub enum MatrixError {
   },
 
   /// A worker process could not be started or waited for.
-  #[error("worker {device}: {reason}")]
+  #[error("the worker for device {device} failed: {reason}")]
   Worker {
     /// The device it was started for.
     device: String,

@@ -160,7 +160,7 @@ pub fn serve(store: &Store, host: HostInfo, options: &DashOptions) -> Result<Das
     None => format!("http://{address}/"),
   };
 
-  let runtime = the_io::try_runtime().map_err(|error| HttpError::Thread(error.to_string()))?;
+  let runtime = the_io::try_runtime().map_err(|error| HttpError::Thread(the_store::WithCauses(&error).to_string()))?;
   let tailer = Tailer::start(Arc::clone(&shared))?;
   let task = runtime.spawn(run(listener, Arc::clone(&shared)));
 

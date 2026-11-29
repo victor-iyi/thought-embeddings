@@ -72,7 +72,18 @@ impl Feed {
   /// # Errors
   ///
   /// The errors of cutting the side table and of uploading host masks.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, off the feed's step thread.
+  ///
+  /// # Examples
+  ///
+  /// [`next_fed`](Self::next_fed) runs it for every step; the test `a_step_uploaded_off_the_step_thread_is_caught`
+  /// in `feed::tests::thread` shows the panic.
   fn fed(&mut self, slot: &mut HostStep, plan: StepPlan) -> Result<FedStep, TrainError> {
+    self.owner.check("Feed::next_fed");
+
     let width = self.source.frame().channels().len();
     let device = self.compute.device().clone();
     let mut step = FedStep {

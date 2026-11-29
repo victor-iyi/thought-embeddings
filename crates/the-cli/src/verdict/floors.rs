@@ -38,11 +38,11 @@ const fn fold_unit(anchor: EventKind) -> EventKind {
 /// The options of `the verdict floors`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
-  /// The built dataset to read.
+  /// The built dataset to read, by id.
   #[arg(long, default_value = DEFAULT_DATASET)]
   dataset: String,
   /// Only these tasks of the dataset [default: every task].
-  #[arg(long, value_delimiter = ',', value_name = "TASK")]
+  #[arg(long, value_delimiter = ',', value_name = "TASK,..")]
   tasks: Vec<String>,
   /// What one reading is, and so what its stimulus is: a sentence read (its stimulus the sentence, its length the
   /// word count), a trial (its class label, no word count), or a word or fixation (the sentence it sits in).
@@ -53,7 +53,7 @@ pub struct Args {
   gallery: GallerySpec,
   /// The floors, comma-separated: length:TOL or signature:total|multiset|profile [default: length at 0, 1 and 2,
   /// leaving out any that every candidate of a banded gallery already passes].
-  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR")]
+  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..")]
   floors: Vec<FloorSpec>,
   /// Only this fold (a row of the dataset's leave-one-subject-out folds, from 0).
   #[arg(long, conflicts_with = "loso", value_name = "N")]

@@ -11,6 +11,7 @@ use super::host::HostStep;
 use super::masks::MaskSites;
 use super::plan::{PlanScratch, Planner, StepPlan};
 use super::side::real_units;
+use super::thread::feed_side;
 use crate::error::TrainError;
 use crate::sampler::Sampler;
 
@@ -124,11 +125,13 @@ impl Job {
 
         self.sampler.batch(epoch, index, &mut units);
 
-        let built = self.pool.install(|| -> Result<(), TrainError> {
-          let at = (epoch, index, update);
+        let built = self.pool.install(|| {
+          feed_side(|| -> Result<(), TrainError> {
+            let at = (epoch, index, update);
 
-          self.planner.plan(at, &units, rows, &mut plan, &mut scratch)?;
-          self.build(&mut slot, &plan, at, &mut scratch)
+            self.planner.plan(at, &units, rows, &mut plan, &mut scratch)?;
+            self.build(&mut slot, &plan, at, &mut scratch)
+          })
         });
 
         let message = match built {

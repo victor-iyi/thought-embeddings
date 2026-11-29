@@ -470,7 +470,8 @@ fn an_import_that_does_not_fit_the_recipe_the_file_or_the_flags_is_refused() -> 
   // A safetensors file is not the container `--from torch` names.
   let stderr = import(&["--from", "torch", "--model", "encoder"])?;
   assert!(
-    stderr.contains("is Safetensors, not the Torch file `--from` names"),
+    stderr.contains("is a safetensors file, not the torch file `--from torch` names")
+      && stderr.contains("hint: `the weights inspect"),
     "{stderr}"
   );
 

@@ -5,6 +5,7 @@
 use std::process::ExitCode;
 
 use color_eyre::eyre::{Result, ensure, eyre};
+use the::compute::DeviceSpec;
 use the::hub::Registry;
 use the::runs::live::host_name;
 use the::store::{Cancel, Key};
@@ -14,6 +15,7 @@ use the::train::matrix::{WorkOptions, WorkOutcome};
 use super::plan::{Selection, make};
 use super::{STOPPED, compute_beside, provider_over};
 use crate::Cli;
+use crate::closed::device;
 use crate::output::emit;
 
 /// `the train worker (EXPERIMENT --dataset ID | --plan PLAN_KEY) [--device D] [--slots N] [--remote] [--name OWNER]`.
@@ -22,17 +24,17 @@ pub struct Args {
   /// The experiment to plan here and work through, by its name in the workspace's catalogue.
   #[arg(conflicts_with = "plan", requires = "dataset")]
   experiment: Option<String>,
-  /// The dataset the experiment is planned on.
+  /// The dataset the experiment is planned on, by id.
   #[arg(long)]
   dataset: Option<String>,
   /// A published plan, by its key: read from the store or its tier, never planned again.
-  #[arg(long, value_name = "PLAN_KEY", required_unless_present = "experiment")]
+  #[arg(long, value_name = "KEY", required_unless_present = "experiment")]
   plan: Option<Key>,
-  /// The device, as `the devices` names it [default: `THE_DEVICE`, else the first that answers].
-  #[arg(long)]
-  device: Option<String>,
+  /// The device, as `the devices ls` names it [default: `THE_DEVICE`, else the first that answers].
+  #[arg(long, value_parser = device::<DeviceSpec>())]
+  device: Option<DeviceSpec>,
   /// Runs trained at once.
-  #[arg(long, default_value_t = 1)]
+  #[arg(long, value_name = "N", default_value_t = 1)]
   slots: usize,
   /// The worker's name on the tier [default: `<host>-0-<device>`].
   #[arg(long, value_name = "OWNER")]
@@ -52,7 +54,7 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let store = super::store(cli)?;
 
   // The plan is read (or made) while the device opens.
-  let (compute, (plan, registry)) = compute_beside(&store, args.device.as_deref(), || {
+  let (compute, (plan, registry)) = compute_beside(&store, Ok(args.device), || {
     let plan = match (&args.plan, &args.experiment) {
       (Some(key), _) => Plan::read(&store, key)?,
       (None, Some(experiment)) => {

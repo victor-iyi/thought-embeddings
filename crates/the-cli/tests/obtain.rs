@@ -185,14 +185,15 @@ fn a_missing_run_is_reported_before_the_device() -> TestResult {
   let (_dir, made) = demo()?;
   let missing = "0".repeat(64);
 
-  // An unknown device would fail too, but the run lookup runs beside the device and its error is the one reported.
-  let stderr = refused_in(&made, &["embed", &missing, "--device", "no-such-device"], 1)?;
+  // A device that cannot open would fail too, but the run lookup runs beside the device and its error is the one
+  // reported. (A name that is no device at all is refused by the flag itself, before anything runs.)
+  let stderr = refused_in(&made, &["embed", &missing, "--device", "cuda:7"], 1)?;
 
   assert!(
     stderr.contains("not finished") || stderr.contains("no run"),
     "the read's error, not the device's: {stderr}"
   );
-  assert!(!stderr.contains("no-such-device"), "{stderr}");
+  assert!(!stderr.contains("cuda:7"), "{stderr}");
 
   Ok(())
 }

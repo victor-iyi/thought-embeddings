@@ -45,14 +45,37 @@ pub const SLICE: Duration = Duration::from_millis(250);
 /// How long a run waits at its end for the uploader to push what it was handed, before it reads whether it lost.
 pub const LAST_UPLOAD: Duration = Duration::from_secs(30);
 
+/// The field of every state's card that says whether the host evaluates the finished run on its held-out subject.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::lifecycle::EVALUATE_FIELD;
+///
+/// let card = serde_json::json!({ "unit": 3, EVALUATE_FIELD: false });
+///
+/// assert_eq!(card[EVALUATE_FIELD], false, "this run's start asked for no held-out evaluation");
+/// ```
+pub const EVALUATE_FIELD: &str = "evaluate";
+
 /// The errors of the `lifecycle` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::lifecycle::LifecycleError;
+///
+/// let error = LifecycleError::WentBack { before: 5, after: 3 };
+///
+/// assert_eq!(error.to_string(), "the program went back from unit 5 to unit 3; units done never go down");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum LifecycleError {
   /// A cursor's selection does not read or does not serialise.
-  #[error("a state's cursor does not hold a selection that reads: {0}")]
+  #[error("the cursor of a state holds a selection that does not read: {0}")]
   Cursor(String),
   /// The program restored a state but counts another unit than the state holds.
-  #[error("the program restored the state of unit {state} but says it has done {program}")]
+  #[error("the program restored the state of unit {state}, but says it has done {program} units")]
   Restored {
     /// The unit the state holds.
     state: u64,
@@ -60,7 +83,7 @@ pub enum LifecycleError {
     program: u64,
   },
   /// The program went back: a slice reported fewer units done than before it.
-  #[error("the program went back from unit {before} to {after}")]
+  #[error("the program went back from unit {before} to unit {after}; units done never go down")]
   WentBack {
     /// Units done before the slice.
     before: u64,
@@ -71,16 +94,16 @@ pub enum LifecycleError {
   #[error("the run's recipe cannot be written as TOML: {0}")]
   RecipeToml(String),
   /// A state the record needs cannot be had from the store.
-  #[error("the state {0} the record needs is not in the store")]
+  #[error("state {0}, which the run's record needs, is not in this store")]
   MissingState(Key),
   /// A segment of the chain cannot be had from the store.
-  #[error("the segment {0} of the chain is not in the store")]
+  #[error("segment {0} of the run's chain is not in this store")]
   MissingSegment(Key),
   /// The loop asked for the program before it was built.
   #[error("the program was asked for before it was built")]
   Unbuilt,
   /// A program cannot read a state it is handed.
-  #[error("the program cannot read the state {key}: {reason}")]
+  #[error("the program cannot read state {key}: {reason}")]
   Unreadable {
     /// The state.
     key: Key,
@@ -94,7 +117,7 @@ pub enum LifecycleError {
     unit: u64,
   },
   /// The artifact under a run's key is not a run's record.
-  #[error("the artifact {key} is a `{kind}`, not a run's record")]
+  #[error("artifact {key} is a `{kind}`, not a run's record")]
   NotARecord {
     /// The key asked for.
     key: Key,
@@ -278,6 +301,8 @@ pub struct Lifecycle<'a> {
   hook: Option<Hook<'a>>,
   /// What runs once the attempt has opened the run.
   on_open: Option<OnOpen<'a>>,
+  /// Whether the host evaluates the finished run on its held-out subject, as every state records it.
+  evaluate: bool,
 }
 
 impl std::fmt::Debug for Lifecycle<'_> {
@@ -287,6 +312,7 @@ impl std::fmt::Debug for Lifecycle<'_> {
       .field("remote", &self.remote.as_ref().map(|(_, owner)| owner))
       .field("cadence", &self.cadence)
       .field("probe", &self.probe.is_some())
+      .field("evaluate", &self.evaluate)
       .finish_non_exhaustive()
   }
 }
@@ -308,6 +334,7 @@ impl<'a> Lifecycle<'a> {
       cadence_units: None,
       hook: None,
       on_open: None,
+      evaluate: true,
     }
   }
 
@@ -367,6 +394,37 @@ impl<'a> Lifecycle<'a> {
   #[must_use]
   pub fn with_on_open(mut self, on_open: OnOpen<'a>) -> Self {
     self.on_open = Some(on_open);
+
+    self
+  }
+
+  /// Records in every state this attempt publishes whether the host evaluates the finished run on its held-out
+  /// subject (true unless set), so a later start from a state does as this one does.
+  ///
+  /// The lifecycle never evaluates: the choice is the host's, read back with [`crate::host::resumable`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{Cancel, Store};
+  /// use the_train::Exec;
+  /// use the_train::lifecycle::Lifecycle;
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let (exec, cancel) = (Exec::default(), Cancel::new());
+  ///
+  /// // A start given `--no-eval`: every state it seals records the skip, so a resume skips it too.
+  /// let lifecycle = Lifecycle::new(&store, &exec, &cancel).with_evaluate(false);
+  ///
+  /// assert!(format!("{lifecycle:?}").contains("evaluate: false"));
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn with_evaluate(mut self, evaluate: bool) -> Self {
+    self.evaluate = evaluate;
 
     self
   }

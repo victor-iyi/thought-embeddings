@@ -58,6 +58,11 @@ A [recipe](glossary.md#training-recipe) is one TOML file read into one typed val
 field is a parse error. A part states the dataset [capabilities](glossary.md#capability) it needs, so a recipe is
 refused before anything trains when the built dataset lacks one.
 
+The `[exec]` table says how to run, never what: `slots` is how many runs a device trains at once. Each slot hands
+a trained run to its [tail](glossary.md#tail): a thread of its own that the slot does not wait for, or the slot itself when
+overlap is off. A kind a slot does not have is refused,
+and the error lists the kinds it has.
+
 ![What moves a run key, and what does not](img/training-keys.svg)
 
 The [run key](glossary.md#run-key) is taken on the typed value, so table order and written-out defaults change
@@ -81,6 +86,8 @@ A recipe outside it runs only with `--scratch`, and its card and every number ma
 The [held-out subject](glossary.md#held-out-subject) is kept out by type, not by care
 (`crates/the-train/src/guard/mod.rs`). The sampler, the feed, the fit and
 [model selection](glossary.md#model-selection) take a `TrainFrame`, which cannot yield a held-out row.
+A matrix runs the held-out evaluation in the slot's tail, after the record is published. A single run
+(`the train run`, `resume`) runs it in the host, after the run finishes.
 
 - **Selection** scores validation subjects (named training subjects) through Verdict. A tie keeps the earlier state.
 - **The held-out report** is made once, after the record, with the selected weights. It is Verdict's own scorecard:

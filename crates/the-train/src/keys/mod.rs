@@ -12,8 +12,8 @@ mod bill;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use the_runs::artifacts::{Naming, RUN_VERSION, run_recipe};
-use the_store::Key;
-use the_view::Split;
+use the_store::{Closed, Key};
+use the_view::{ReadRole, Split};
 
 pub(crate) use bill::vectors_group;
 pub use bill::{bill, line};
@@ -27,16 +27,80 @@ use crate::recipe::Recipe;
 pub const FEED_VERSION: u32 = 1;
 
 /// The errors of the `keys` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::keys::{InputRole, KeysError};
+///
+/// let key = the_store::Key::from_bytes([0xab; 32]);
+/// let error = KeysError::Missing { role: InputRole::Text, key };
+///
+/// assert_eq!(error.to_string(), format!("the text input {key} is not in this store"));
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum KeysError {
   /// An input the bill names is not in the store.
-  #[error("the {role} input {key} is not in the store")]
+  #[error("the {role} input {key} is not in this store")]
   Missing {
     /// What the run reads it for.
-    role: String,
+    role: InputRole,
     /// Its key.
     key: Key,
   },
+}
+
+/// What a run reads an input for: one of a frame's [`ReadRole`]s, then the fit, the text targets, the piece counts
+/// and imported weights. Its name is the `role` a bill line records.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::keys::InputRole;
+/// use the_view::ReadRole;
+///
+/// assert_eq!(InputRole::from(ReadRole::Masks), InputRole::Masks);
+/// assert_eq!(InputRole::Text.to_string(), "text");
+/// assert_eq!(serde_json::to_string(&InputRole::Resampled)?, r#""resampled""#);
+/// assert!(ReadRole::NAMES.iter().all(|name| InputRole::from_name(name).is_some()), "every read role is a role");
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum InputRole {
+  /// [`ReadRole::Epochs`].
+  Epochs,
+  /// [`ReadRole::Samples`].
+  Samples,
+  /// [`ReadRole::Spans`].
+  Spans,
+  /// [`ReadRole::Resampled`].
+  Resampled,
+  /// [`ReadRole::Masks`].
+  Masks,
+  /// [`ReadRole::Splits`].
+  Splits,
+  /// The fitted transform the batches are packed with.
+  Fit,
+  /// The text targets: the vectors the run's embeddings are trained towards.
+  Text,
+  /// The piece counts of the text targets.
+  Pieces,
+  /// The weights a recipe imports to start from.
+  Weights,
+}
+
+impl From<ReadRole> for InputRole {
+  fn from(role: ReadRole) -> Self {
+    match role {
+      ReadRole::Epochs => Self::Epochs,
+      ReadRole::Samples => Self::Samples,
+      ReadRole::Spans => Self::Spans,
+      ReadRole::Resampled => Self::Resampled,
+      ReadRole::Masks => Self::Masks,
+      ReadRole::Splits => Self::Splits,
+    }
+  }
 }
 
 /// One run: a recipe at a place in a matrix.
@@ -78,7 +142,7 @@ pub struct InputsBill {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputLine {
   /// What the run reads it for: the frame's read roles, then `fit`, `text`, `pieces`, `weights`.
-  pub role: String,
+  pub role: InputRole,
   /// The artifact's key.
   pub key: Key,
   /// The file group read, as a path prefix inside the artifact; `None` for all of it.

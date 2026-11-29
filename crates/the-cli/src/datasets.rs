@@ -50,7 +50,7 @@ pub struct Args {
   #[arg(long, value_parser = clap::value_parser!(u8).range(TIERS))]
   tier: Option<u8>,
 
-  /// Every dataset, candidates included (by default: implemented, planned and tier 1).
+  /// Every dataset, candidates included [default: implemented, planned and tier 1 only].
   #[arg(long)]
   all: bool,
 }

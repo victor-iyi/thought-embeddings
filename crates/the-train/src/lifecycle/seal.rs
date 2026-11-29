@@ -183,7 +183,14 @@ impl Attempt<'_> {
     Ok(Value::Object(object))
   }
 
-  /// A state's card: the run's card with the run, the unit, the part, the attempt and what it restored.
+  /// A state's card: the run's card with the run, the unit, the part, the attempt, what it restored and whether the
+  /// host evaluates the finished run.
+  ///
+  /// # Examples
+  ///
+  /// Every state the lifecycle seals carries one; the test
+  /// `a_resumed_run_is_evaluated_on_its_held_out_subject_only_when_its_start_asked` in `tests/resume.rs` reads its
+  /// evaluation choice back through [`crate::host::resumable`].
   fn state_card(&self, unit: u64, part: StatePart, weights: &the_store::Key, extra: &[the_store::Key]) -> Value {
     let mut card = match &self.id.card {
       Value::Object(object) => object.clone(),
@@ -202,6 +209,7 @@ impl Attempt<'_> {
       ("parent", json!(self.joined.attempt.restored)),
       ("weights", json!(weights)),
       ("extra", json!(extra)),
+      (super::EVALUATE_FIELD, json!(self.life.evaluate)),
     ];
 
     for (name, value) in fields {

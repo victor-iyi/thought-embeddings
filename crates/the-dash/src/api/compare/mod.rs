@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use the_runs::event::Event;
 use the_runs::pins::Pin;
-use the_store::{Key, Store};
+use the_store::{Closed, Key, Store};
 use the_verdict::{Bootstrap, Interval, MetricName, Scorecard};
 
 use super::columns::RunColumns;
@@ -26,6 +26,30 @@ use crate::http::response::Response;
 mod matrix;
 
 pub(super) use matrix::{matrix, matrix_async};
+
+/// Which cards a comparison reads, as the `role` parameter of `/api/pair` and `/api/matrix` names them: each run's
+/// validation cards, or its held-out report.
+///
+/// # Examples
+///
+/// Crate-private: the API test `matrix_reads_each_report_once` asks `/api/matrix` for both names, and the snapshot
+/// asks `/api/pair` for both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ScoreRole {
+  /// The validation cards of each run's view; also what an absent or unknown `role` asks for.
+  #[default]
+  Validation,
+  /// The held-out cards of each run's report.
+  HeldOut,
+}
+
+impl ScoreRole {
+  /// The role `request`'s `role` parameter names: `held_out`, or validation for anything else.
+  fn of(request: &Request) -> Self {
+    request.param("role").and_then(Self::from_name).unwrap_or_default()
+  }
+}
 
 /// The fewest and most runs one comparison takes.
 const COMPARED: std::ops::RangeInclusive<usize> = 2..=8;
@@ -294,8 +318,8 @@ pub(crate) struct PairRoute {
   label: String,
   /// The metric.
   name: MetricName,
-  /// Whether the held-out reports are compared.
-  held_out: bool,
+  /// Which cards are compared.
+  role: ScoreRole,
 }
 
 impl PairRoute {
@@ -315,7 +339,7 @@ impl PairRoute {
       sides: [a.to_owned(), b.to_owned()],
       label: label.to_owned(),
       name: metric_name(request.param("metric").unwrap_or("rank_percentile"))?,
-      held_out: request.param("role") == Some("held_out"),
+      role: ScoreRole::of(request),
     })
   }
 }
@@ -328,7 +352,10 @@ impl ViewRoute for PairRoute {
   }
 
   fn ids(&self) -> Vec<String> {
-    if self.held_out { Vec::new() } else { self.sides.to_vec() }
+    match self.role {
+      ScoreRole::HeldOut => Vec::new(),
+      ScoreRole::Validation => self.sides.to_vec(),
+    }
   }
 
   fn pick(&self, _: &Shared, run: &Key, view: &RunColumns) -> Result<Scored, DashError> {
@@ -339,7 +366,7 @@ impl ViewRoute for PairRoute {
     let [a, b] = [self.sides[0].as_str(), self.sides[1].as_str()];
     let (label, name) = (self.label.as_str(), self.name);
 
-    let (left, right) = if self.held_out {
+    let (left, right) = if self.role == ScoreRole::HeldOut {
       (
         held_out_card(&shared.store, a, label)?,
         held_out_card(&shared.store, b, label)?,

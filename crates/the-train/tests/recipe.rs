@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use the_ir::Requirement;
 use the_store::{BoxError, Cancel, Determinism, Key, Producer, Store};
 use the_train::catalog::{Catalog, FoldNames, PlanOptions};
-use the_train::keys::{InputsBill, RunSpec, bill, line};
+use the_train::keys::{InputRole, InputsBill, RunSpec, bill, line};
 use the_train::parts::{self, PARTS, Slot};
 use the_train::recipe::Recipe;
 use the_train::testing::{demo_catalogue, workspace};
@@ -336,7 +336,7 @@ fn a_kind_that_is_not_built_is_refused_as_unknown_with_the_slot_s_parts() -> Tes
     .ok_or("an unbuilt program is refused")?
     .to_string();
 
-  assert!(refused.contains("the parts are contrastive"), "{refused}");
+  assert!(refused.contains("choose one of contrastive"), "{refused}");
 
   Ok(())
 }
@@ -559,7 +559,7 @@ fn a_view_re_keyed_with_the_same_bytes_moves_no_run_key() -> TestResult {
 
   // The epochs artifact published again under another producer version: another key, the same bytes.
   let epochs = &bill.reads[0];
-  assert_eq!(epochs.role, "epochs");
+  assert_eq!(epochs.role, InputRole::Epochs);
 
   let original = store.get(&epochs.key)?.ok_or("the epochs are in the store")?;
   let recipe = the_store::Recipe::new("view.epochs", Producer::built_in("the-view/epochs", "rekeyed"));
@@ -577,7 +577,7 @@ fn a_view_re_keyed_with_the_same_bytes_moves_no_run_key() -> TestResult {
   assert_ne!(copy.key(), epochs.key);
 
   let mut rekeyed = bill.clone();
-  rekeyed.reads[0] = line(&store, "epochs", copy.key(), None)?;
+  rekeyed.reads[0] = line(&store, InputRole::Epochs, copy.key(), None)?;
 
   assert_ne!(rekeyed.reads[0].key, bill.reads[0].key);
   assert_eq!(spec.key(&rekeyed)?, spec.key(&bill)?, "same bytes, same run");
@@ -598,7 +598,7 @@ fn text_targets_rebuilt_with_other_bytes_under_the_same_key_move_no_run_key() ->
   let (a, bill_a) = keys(&store, &spec, &Hashed { first: 1.0 })?;
   let (b, bill_b) = keys(&store_b, &spec, &Hashed { first: 0.6 })?;
 
-  let text = |bill: &InputsBill| bill.reads.iter().find(|line| line.role == "text").cloned();
+  let text = |bill: &InputsBill| bill.reads.iter().find(|line| line.role == InputRole::Text).cloned();
   let (text_a, text_b) = (text(&bill_a).ok_or("a text line")?, text(&bill_b).ok_or("a text line")?);
 
   assert_eq!(text_a.key, text_b.key, "one key");

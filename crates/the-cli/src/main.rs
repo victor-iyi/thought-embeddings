@@ -64,6 +64,20 @@
 //! the runs ls                                         # every run this store knows
 //! ```
 
+/// The `Examples:` block that ends a command's long help, one command line per argument, the common case first.
+///
+/// Every line is parsed by the test `every_example_in_the_help_parses_as_the_command_it_shows`, so none can drift from
+/// the flags.
+///
+/// # Examples
+///
+/// `#[command(after_long_help = examples!("the runs ls", "the runs ls --state finished"))]`
+macro_rules! examples {
+  ($($line:literal),+ $(,)?) => {
+    concat!("Examples:", $("\n  ", $line),+)
+  };
+}
+
 mod bench;
 mod closed;
 mod dash;
@@ -77,6 +91,7 @@ mod models;
 mod obtain;
 mod output;
 mod parts;
+mod report;
 mod runs;
 mod store;
 mod train;
@@ -88,15 +103,16 @@ use std::process::ExitCode;
 use std::sync::PoisonError;
 
 use clap::{ArgAction, Parser, Subcommand};
-use color_eyre::eyre::{Result, ensure};
+use color_eyre::eyre::{Result, eyre};
 use the::store::Cancel;
 use the::telemetry::{self, Verbosity};
 
 use crate::closed::closed;
 use crate::host::{
-  INTERRUPTED, NOT_BUILT, REMOTE_ENV, ReleaseTelemetry, TELEMETRY, close, exit_after_close, install_error_report,
-  install_interrupt, open_local_store, open_store,
+  INTERRUPTED, NOT_BUILT, REMOTE_ENV, ReleaseTelemetry, TELEMETRY, close, exit_after_close, install_interrupt,
+  open_local_store, open_store,
 };
+use crate::report::Hint as _;
 
 // `the bench` reports the heap each benchmark uses, and only the process's own allocator can count that. Counting is
 // switched on for the counted runs of a benchmark alone; at any other time an allocation pays one relaxed load.
@@ -106,17 +122,31 @@ static ALLOCATOR: the_bench::Tracking = the_bench::Tracking;
 
 /// the: thought embeddings from brain recordings, built natively in Rust.
 #[derive(Debug, Parser)]
-#[command(name = "the", version, about, arg_required_else_help = true)]
+#[command(
+  name = "the",
+  version,
+  about,
+  arg_required_else_help = true,
+  after_long_help = examples!(
+    "the datasets --all                                  # the whole registry",
+    "the ingest build --dataset zuco1 --fetch            # download, parse, lower, index and pin ZuCo 1.0",
+    "the obtain --dataset zuco1 --model tiny-bert        # a dataset and a model, fetched side by side",
+    "the train run demo --dataset zuco1 --held-out ZAB   # one run of a catalogue experiment",
+    "the runs ls                                         # every run this store knows",
+    "the --json store verify                             # verify every artifact, as JSON",
+    "the -v --log-json run.jsonl bench --suite store     # debug logs as JSON lines while a suite runs",
+  )
+)]
 struct Cli {
   /// Root of the local content-addressed store [default: `$THE_STORE`, else `res/store` in the enclosing
   /// thought-embeddings workspace; outside a workspace one of the two is required].
-  #[arg(long, global = true)]
+  #[arg(help_heading = "Global options", long, value_name = "DIR", global = true)]
   store: Option<PathBuf>,
 
   /// An existing directory, by absolute path, used as the persistent remote tier (a mounted Google Drive folder, say)
   /// [default: `$THE_STORE_REMOTE`, from the shell or the workspace's `.env`]. Training attaches a tier only when
   /// this flag is given; bare (`--remote`, after the subcommand) it names the default tier.
-  #[arg(long = "remote", global = true, num_args = 0..=1, value_name = "DIR")]
+  #[arg(help_heading = "Global options", long = "remote", global = true, num_args = 0..=1, value_name = "DIR")]
   #[expect(
     clippy::option_option,
     reason = "clap's form of a flag whose value is optional: absent, bare, or a folder"
@@ -132,28 +162,28 @@ struct Cli {
   remote_asked: bool,
 
   /// Print machine-readable JSON instead of text.
-  #[arg(long, global = true)]
+  #[arg(help_heading = "Global options", long, global = true)]
   json: bool,
 
   /// Log more: -v for debug, -vv for trace (`THE_LOG` overrides both).
-  #[arg(short, long, global = true, action = ArgAction::Count, conflicts_with = "quiet")]
+  #[arg(help_heading = "Global options", short, long, global = true, action = ArgAction::Count, conflicts_with = "quiet")]
   verbose: u8,
 
   /// Log warnings and errors only.
-  #[arg(short, long, global = true)]
+  #[arg(help_heading = "Global options", short, long, global = true)]
   quiet: bool,
 
   /// Colour the output.
-  #[arg(long, global = true, value_parser = closed::<telemetry::Color>(), default_value_t, value_name = "WHEN")]
+  #[arg(help_heading = "Global options", long, global = true, value_parser = closed::<telemetry::Color>(), default_value_t, value_name = "WHEN")]
   color: telemetry::Color,
 
   /// Append log events as JSON lines to this file: debug and above from the workspace (trace with -vv), or `THE_LOG`.
-  #[arg(long, global = true, value_name = "PATH")]
+  #[arg(help_heading = "Global options", long, global = true, value_name = "FILE")]
   log_json: Option<PathBuf>,
 
   /// Write a Chrome trace of spans, filtered as --log-json is, to this file (open it in Perfetto or
   /// `chrome://tracing`).
-  #[arg(long, global = true, value_name = "PATH")]
+  #[arg(help_heading = "Global options", long, global = true, value_name = "FILE")]
   trace_chrome: Option<PathBuf>,
 
   /// The subcommand to run.
@@ -173,59 +203,108 @@ const fn color_choice(color: telemetry::Color) -> anstream::ColorChoice {
 /// Every `the` subcommand; the phase placeholders take no arguments.
 #[derive(Debug, Subcommand)]
 enum Command {
-  /// The devices of every compiled-in backend, and the warm-up of one epoch's shapes.
+  /// List the devices of every compiled-in backend, and warm one epoch's shapes on one.
+  #[command(after_long_help = examples!("the devices ls", "the devices warm demo --dataset zuco1 --device metal"))]
   Devices(devices::Args),
-  /// The text models of the workspace's registry: list, pin, fetch, add, verify, and what they make for a dataset.
+  /// Manage the text models of the workspace's registry: list, pin, fetch, add, verify, and build their targets.
+  #[command(after_long_help = examples!(
+    "the models ls",
+    "the models fetch tiny-bert",
+    "the models targets --dataset zuco1 --model tiny-bert",
+  ))]
   Models(models::Args),
-  /// The parts a recipe is made of, by slot and kind.
+  /// List the parts a recipe is made of, by slot and kind, and show one.
+  #[command(after_long_help = examples!("the parts ls", "the parts show model.encoder"))]
   Parts(parts::Args),
   /// List every dataset the registry knows: implemented, planned and candidates, and which are built here.
+  #[command(after_long_help = examples!("the datasets", "the datasets --all", "the --json datasets --tier 1"))]
   Datasets(datasets::Args),
   /// Fetch and build datasets and fetch models in one call, on one download budget.
+  #[command(after_long_help = examples!(
+    "the obtain --dataset zuco1 --model tiny-bert",
+    "the obtain --dataset zuco1,zuco2 --no-build --downloads 4",
+  ))]
   Obtain(obtain::Args),
   /// Build a dataset into the store (native parse, lowering to THE-IR), check it against an oracle, inspect it.
+  #[command(after_long_help = examples!(
+    "the ingest build --dataset zuco1 --fetch",
+    "the ingest status",
+    "the ingest verify --dataset zuco1",
+  ))]
   Ingest {
     /// What to do with the dataset.
     #[command(subcommand)]
     action: ingest::Action,
   },
   /// Inspect and maintain the content-addressed store.
+  #[command(after_long_help = examples!("the store status", "the store gc", "the store gc --apply"))]
   Store {
     /// What to do with the store.
     #[command(subcommand)]
     action: store::Action,
   },
   /// Plan and train: one run, a fold x seed x arm matrix, or a worker on a published plan.
+  #[command(after_long_help = examples!(
+    "the train plan demo --dataset zuco1",
+    "the train run demo --dataset zuco1 --held-out ZAB",
+    "the train matrix demo --dataset zuco1 --devices cuda:0,cuda:1",
+  ))]
   Train {
     /// What to plan or train.
     #[command(subcommand)]
     action: train::Action,
   },
-  /// The runs this store knows: list, read, compare, steer, export, keep and forget them.
+  /// List, read, compare, steer, export, keep and forget the runs this store knows.
+  #[command(after_long_help = examples!("the runs ls", "the runs show 3f2a9c1e", "the runs stop 3f2a9c1e"))]
   Runs {
     /// What to do with the runs.
     #[command(subcommand)]
     action: runs::Action,
   },
-  /// The thought embeddings of a finished run, for one role of its fold or all of them.
+  /// Embed the readings of a finished run's fold: one role of it, or all of them.
+  #[command(after_long_help = examples!(
+    "the embed 3f2a9c1e --out run.npz",
+    "the embed keep.best --role test --device metal --out test.npz",
+  ))]
   Embed(embed::Args),
-  /// Weights: formats, inspection, export and import.
+  /// List the weight containers, inspect a weight file, export a run's weights and import a checkpoint.
+  #[command(after_long_help = examples!(
+    "the weights formats",
+    "the weights export 3f2a9c1e --format safetensors --out model.safetensors",
+  ))]
   Weights(weights::Args),
-  /// The dashboard, and snapshots of runs or a plan as one HTML file.
+  /// Serve the dashboard, or write a snapshot of runs or a plan as one HTML file.
+  #[command(after_long_help = examples!(
+    "the dash",
+    "the dash --port 0 --open",
+    "the dash snapshot --run 3f2a9c1e --out run.html",
+  ))]
   Dash(dash::Args),
   /// Score embeddings: metrics with their basis, brain-free floors, LOSO summaries.
+  #[command(after_long_help = examples!(
+    "the verdict score --embeddings run.npz --loso",
+    "the verdict floors --dataset zuco1",
+  ))]
   Verdict {
     /// What to score or rank.
     #[command(subcommand)]
     action: verdict::Action,
   },
-  /// The transfer matrices: across tasks within a dataset, and across datasets (phase 5).
+  /// Build the transfer matrices: across tasks within a dataset, and across datasets (phase 5, not built yet).
+  #[command(after_long_help = examples!("the transfer   # exits with status 2 and names the phase that brings it"))]
   Transfer,
-  /// Telepath: rescoring, menu capacity and generation against eight controls (phase 6).
+  /// Decode with Telepath: rescoring, menu capacity and generation against eight controls (phase 6, not built yet).
+  #[command(after_long_help = examples!("the decode   # exits with status 2 and names the phase that brings it"))]
   Decode,
-  /// Saliency, attention and latency read-outs for one reading (phase 7).
+  /// Read out saliency, attention and latency for one reading (phase 7, not built yet).
+  #[command(after_long_help = examples!("the lens   # exits with status 2 and names the phase that brings it"))]
   Lens,
-  /// Run the benchmark suites (time, throughput, heap, compared with the last run).
+  /// Run the benchmark suites: time, throughput and heap, compared with the last run.
+  #[command(after_long_help = examples!(
+    "the bench --quick",
+    "the bench --suite store --suite view",
+    "the bench --suite store --no-save open",
+  ))]
   Bench(bench::Args),
 }
 
@@ -251,10 +330,10 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
     Command::Ingest { action } => ingest::run(|| open_store(cli), action, cli.json, cancel)?,
     Command::Store { action } => {
       // Without a tier, `Store::push` uploads nothing and succeeds, which would read as "the remote is up to date".
-      ensure!(
-        cli.remote.is_some() || !matches!(action, store::Action::Push),
-        "`the store push` needs a remote tier: pass --remote DIR or set THE_STORE_REMOTE"
-      );
+      if cli.remote.is_none() && matches!(action, store::Action::Push) {
+        return Err(eyre!("`the store push` has no remote tier to upload to"))
+          .hint("pass `--remote DIR` (an absolute path), or set `THE_STORE_REMOTE`");
+      }
 
       store::run(&open_store(cli)?, action, cli.json, cancel)?
     }
@@ -301,6 +380,23 @@ fn settle(result: Result<ExitCode>, cancel: &Cancel) -> Result<ExitCode> {
   }
 }
 
+/// Runs the command line and prints a failure as [`report`] shows it, with exit status 1.
+///
+/// # Examples
+///
+/// ```text
+/// $ the runs show nope
+/// error: no run is known as `nope`: give a run key, a unique prefix of one, a run's name or `PLAN#index`
+/// hint: `the runs ls` lists the runs this store knows
+/// ```
+fn main() -> ExitCode {
+  start().unwrap_or_else(|failure| {
+    report::print(&failure);
+
+    ExitCode::FAILURE
+  })
+}
+
 /// Parses the command line, installs telemetry and the interrupt handler, and runs the subcommand.
 ///
 /// The order of the first steps matters. The workspace's `.env` is loaded before anything reads a `THE_*` variable,
@@ -308,9 +404,13 @@ fn settle(result: Result<ExitCode>, cancel: &Cancel) -> Result<ExitCode> {
 ///
 /// # Errors
 ///
-/// A report printed by `color-eyre` (exit status 1) if the workspace's `.env` cannot be read, telemetry cannot be
-/// installed (an invalid `THE_LOG`, a log file that cannot be opened) or the subcommand fails.
-fn main() -> Result<ExitCode> {
+/// The workspace's `.env` cannot be read, telemetry cannot be installed (an invalid `THE_LOG`, a log file that cannot
+/// be opened), or the subcommand fails.
+///
+/// # Examples
+///
+/// See [`main`].
+fn start() -> Result<ExitCode> {
   // A binary run from outside the workspace, by a path that leaves it, still finds the `res/` it was built in.
   the::store::anchor(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
 
@@ -326,7 +426,7 @@ fn main() -> Result<ExitCode> {
     .flatten()
     .or_else(|| the::store::env_var(REMOTE_ENV).map(PathBuf::from));
 
-  install_error_report(cli.color)?;
+  report::print_json(cli.json);
   color_choice(cli.color).write_global();
 
   // Held to the end of `main` (or a second interrupt): dropping it flushes the JSON log and closes the Chrome trace.

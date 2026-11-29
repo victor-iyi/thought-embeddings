@@ -11,14 +11,30 @@ pub(crate) use model::ModelFrame;
 pub use train::{TrainFrame, UnitInfo};
 
 /// The errors of the `guard` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::guard::GuardError;
+///
+/// let error = GuardError::OtherFold { run: "ZAB".into(), frame: "ZDM".into() };
+///
+/// assert_eq!(
+///   error.to_string(),
+///   "the run holds out subject ZAB, but the frame is folded on subject ZDM: it is another fold"
+/// );
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum GuardError {
   /// A frame outside any fold: it has no roles, so nothing says which rows training may see.
-  #[error("training reads a frame inside a fold: fold the frame first")]
+  #[error("training reads a frame only inside a fold; fold the frame first")]
   NotFolded,
 
   /// Splits other than the ones the frame was folded with.
-  #[error("the splits name {stimuli} stimuli, but the frame's units name stimulus row {row}: they are not the frame's")]
+  #[error(
+    "the splits name {stimuli} stimuli, but the frame's units name stimulus row {row}: they are another frame's \
+     splits"
+  )]
   Splits {
     /// Stimuli the splits list.
     stimuli: usize,
@@ -27,7 +43,7 @@ pub enum GuardError {
   },
 
   /// A frame folded on another subject than the finished run held out.
-  #[error("the run held out {run}, but the frame is folded on {frame:?}: it is another fold")]
+  #[error("the run holds out subject {run}, but the frame is folded on subject {frame}: it is another fold")]
   OtherFold {
     /// The subject the run held out.
     run: String,
@@ -36,7 +52,7 @@ pub enum GuardError {
   },
 
   /// A unit whose role is neither training nor validation, asked for by training.
-  #[error("unit {unit} is not a training or validation unit of this fold: training never reads it")]
+  #[error("unit {unit} is not a training or validation unit of this fold, and training never reads it")]
   Role {
     /// The unit row.
     unit: u32,

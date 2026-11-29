@@ -14,6 +14,7 @@ use super::host::HostTile;
 use super::masks::HostMaskBuffers;
 use super::plan::{StepPlan, TilePlan};
 use super::side::DeviceSide;
+use super::thread::StepThread;
 use super::{FeedError, FeedUploads};
 use crate::error::TrainError;
 use crate::guard::TrainFrame;
@@ -176,30 +177,37 @@ pub fn arena_bytes(rows: usize, channels: usize) -> u64 {
   (rows as u64 + 1) * (channels as u64 * 4 + 4)
 }
 
-impl Arena {
-  /// Packs every training and validation epoch of `frame` without the fit, in chunks, and uploads them as one
-  /// tensor on the device of `compute`. Packing runs on the current rayon pool.
+/// An arena's samples and validity packed on the host, not yet on the device: [`pack`](Self::pack) may run on a
+/// pool, while [`upload`](Self::upload) runs on the thread that owns the device stream.
+///
+/// # Examples
+///
+/// The test `an_arena_uploaded_on_a_pool_job_is_caught` in `feed::tests::thread` packs one on a pool and uploads it
+/// on the owner; [`Arena::build`] does both on the calling thread.
+#[derive(Debug)]
+pub(crate) struct PackedArena {
+  /// `[R + 1, C]` f32, the fit not applied, the zero row last.
+  samples: Vec<f32>,
+  /// `[R + 1]`: 1 for a recorded row, 0 for a gap and for the zero row.
+  valid: Vec<i32>,
+  /// What the arena is built from, and where it goes.
+  identity: ArenaId,
+}
+
+impl PackedArena {
+  /// Packs every training and validation epoch of `frame` without the fit, in chunks, `identity` being the one
+  /// [`ArenaId::of`] gives for `frame`. Runs on the current rayon pool; nothing reaches the device.
   ///
   /// # Errors
   ///
   /// [`TrainError::Cancelled`] when `cancel` fires between two chunks; the errors of
-  /// [`Frame::pack`](the_view::Frame::pack); [`FeedError::Arena`] for more rows than a `u32` numbers.
-  pub fn build(frame: &TrainFrame, compute: &Compute, cancel: &Cancel) -> Result<Self, TrainError> {
-    Self::build_as(frame, ArenaId::of(frame, compute)?, compute, cancel)
-  }
-
-  /// [`build`](Self::build) for a caller that holds the arena's identity already, `identity` being the one
-  /// [`ArenaId::of`] gives for `frame` on the device of `compute`.
+  /// [`Frame::pack`](the_view::Frame::pack).
   ///
-  /// # Errors
+  /// # Examples
   ///
-  /// As [`build`](Self::build).
-  pub(crate) fn build_as(
-    frame: &TrainFrame,
-    identity: ArenaId,
-    compute: &Compute,
-    cancel: &Cancel,
-  ) -> Result<Self, TrainError> {
+  /// [`Arena::build`] runs it; the test `an_arena_uploaded_on_a_pool_job_is_caught` in `feed::tests::thread` runs it
+  /// on a pool.
+  pub(crate) fn pack(frame: &TrainFrame, identity: ArenaId, cancel: &Cancel) -> Result<Self, TrainError> {
     let (rows, channels) = (identity.rows(), identity.channels());
     let mut samples: Vec<f32> = Vec::with_capacity((rows + 1) * channels);
     let mut valid: Vec<i32> = Vec::with_capacity(rows + 1);
@@ -229,15 +237,112 @@ impl Arena {
     samples.resize((rows + 1) * channels, 0.0);
     valid.resize(rows + 1, 0);
 
+    Ok(Self {
+      samples,
+      valid,
+      identity,
+    })
+  }
+
+  /// The arena on the device of `compute`, its host buffers moved into the tensors without a copy, on `on`: the
+  /// thread that owns the device stream the arena is first read on.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, when the calling thread is not `on`.
+  ///
+  /// # Examples
+  ///
+  /// [`Arena::build`] runs it on the calling thread; the test `an_arena_uploaded_on_a_pool_job_is_caught` in
+  /// `feed::tests::thread` shows the panic for an upload on a pool's job.
+  pub(crate) fn upload(self, compute: &Compute, on: StepThread) -> Arena {
+    on.check("PackedArena::upload");
+
+    let Self {
+      samples,
+      valid,
+      identity,
+    } = self;
+    let (rows, channels) = (identity.rows(), identity.channels());
     let device = compute.device();
 
-    Ok(Self {
+    Arena {
       samples: Tensor::from_data(TensorData::new(samples, [rows + 1, channels]), device),
       valid: Tensor::from_data(TensorData::new(valid, [rows + 1]), device),
       rows,
       channels,
       identity,
-    })
+    }
+  }
+}
+
+impl Arena {
+  /// Packs every training and validation epoch of `frame` without the fit, in chunks, and uploads them as one
+  /// tensor on the device of `compute`, on the calling thread. Packing runs on the current rayon pool.
+  ///
+  /// The upload is made once, on the calling thread, which must be a step thread: never a feed's worker or a job of
+  /// its pool. A shared arena is uploaded by the run that first leases it, on that run's thread, and then read by any
+  /// run on the same device from its own thread; the backend orders those reads after the upload.
+  ///
+  /// # Errors
+  ///
+  /// [`TrainError::Cancelled`] when `cancel` fires between two chunks; the errors of
+  /// [`Frame::pack`](the_view::Frame::pack); [`FeedError::Arena`] for more rows than a `u32` numbers.
+  ///
+  /// # Panics
+  ///
+  /// In debug builds, when called on a feed's worker or a job of its pool.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_store::Cancel;
+  /// use the_train::feed::Arena;
+  /// use the_train::guard::TrainFrame;
+  /// use the_view::{Epoch, Protocol, Signal, Split, View, testing};
+  ///
+  /// let root = testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::readers(&store, "readers")?;
+  ///
+  /// let sentence = || serde_json::from_value(serde_json::json!("sentence"));
+  /// let view = View::open(&store, "readers")?;
+  /// let epochs = view.epochs(&Epoch::new(sentence()?, "eeg"))?;
+  /// let masks = view.masks(&epochs, sentence()?)?;
+  /// let splits = view.splits(&Split::new(Protocol::Loso, sentence()?))?;
+  /// let frame = TrainFrame::new(view.frame(&epochs, &Signal::default())?.fold(&masks, &splits, 0)?, &splits)?;
+  ///
+  /// // Built on this thread, a step thread: uploaded here once, then read by any run on the same device.
+  /// let arena = Arena::build(&frame, &the_train::testing::test_compute()?, &Cancel::new())?;
+  ///
+  /// assert!(arena.rows() > 0, "every training and validation row is on the device");
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn build(frame: &TrainFrame, compute: &Compute, cancel: &Cancel) -> Result<Self, TrainError> {
+    Self::build_as(frame, ArenaId::of(frame, compute)?, compute, cancel)
+  }
+
+  /// [`build`](Self::build) for a caller that holds the arena's identity already, `identity` being the one
+  /// [`ArenaId::of`] gives for `frame` on the device of `compute`: [`PackedArena::pack`], then
+  /// [`PackedArena::upload`], both on the calling thread.
+  ///
+  /// # Errors
+  ///
+  /// As [`build`](Self::build).
+  ///
+  /// # Examples
+  ///
+  /// [`build`](Self::build) runs it, and so does a shared arena's first lease; the test
+  /// `a_shared_arena_is_read_on_another_thread_as_on_its_own` in `feed::tests::thread` leases one.
+  pub(crate) fn build_as(
+    frame: &TrainFrame,
+    identity: ArenaId,
+    compute: &Compute,
+    cancel: &Cancel,
+  ) -> Result<Self, TrainError> {
+    Ok(PackedArena::pack(frame, identity, cancel)?.upload(compute, StepThread::current()))
   }
 
   /// What the arena was built from, and where.

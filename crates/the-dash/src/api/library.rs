@@ -168,7 +168,7 @@ fn library_of(shared: &Shared, scanned: bool) -> Result<Response, DashError> {
         )
         .collect::<Vec<_>>()
     ),
-    Err(error) => serde_json::json!({ "error": error.to_string() }),
+    Err(error) => serde_json::json!({ "error": the_store::WithCauses(&error).to_string() }),
   };
 
   let mut plans = crate::locked(&shared.plans);
@@ -245,7 +245,7 @@ fn sizes(store: &Store) -> Result<serde_json::Value, DashError> {
     Ok(report) => serde_json::json!({ "artifacts": report.unreachable.len(), "bytes": report.unreachable_bytes,
       "kept": report.kept, "spared": report.spared, "stale_staging": report.stale_staging,
       "old_quarantine": report.old_quarantine, "source": read }),
-    Err(error) => serde_json::json!({ "error": error.to_string(), "source": read }),
+    Err(error) => serde_json::json!({ "error": the_store::WithCauses(&error).to_string(), "source": read }),
   };
 
   Ok(serde_json::json!({

@@ -152,3 +152,21 @@ fn a_failed_suite_ends_the_run_with_its_error() {
   assert!(failed.is_err());
   assert_eq!(started, 1, "no suite runs after a failure");
 }
+
+#[test]
+fn a_suite_flag_lists_the_suites_of_this_build() {
+  /// A command with the bench's arguments.
+  #[derive(Debug, clap::Parser)]
+  struct Probe {
+    /// The bench's arguments.
+    #[command(flatten)]
+    args: Args,
+  }
+
+  let help = <Probe as clap::CommandFactory>::command()
+    .render_long_help()
+    .to_string();
+
+  assert!(help.contains("store") && help.contains("view"), "{help}");
+  assert!(!help.contains("corpus"), "{help}");
+}

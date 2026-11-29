@@ -35,7 +35,10 @@ pub(super) fn probe_file(file: &Path, cancel: &Cancel, json: bool) -> Result<Exi
     println!(
       "\n{} {} {}{}  {} stored",
       variable.name,
-      variable.class,
+      // A zero-byte array (MATLAB `[]`) has no class.
+      variable
+        .class
+        .map_or_else(|| "empty".to_owned(), |class| class.to_string()),
       variable.dims,
       if variable.compressed { " compressed" } else { "" },
       human_bytes(variable.stored_bytes)

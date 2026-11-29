@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" role="img" aria-labelledby="training-slots-title training-slots-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" width="960" height="620" role="img" aria-labelledby="training-slots-title training-slots-desc">
   <title id="training-slots-title">The slots of a recipe</title>
-  <desc id="training-slots-desc">A recipe has one slot for each decision. The program slot holds contrastive. The view slot holds fixation or trial; the fit slot holds zscore, euclidean or none; the model slot holds encoder or windowed; the text slot holds registry; the sampler slot holds length_bands or uniform; the loss slot holds info_nce; the optim slot holds adamw; the schedule slot holds warmup_cosine or constant; the select slot holds rank_percentile; the eval slot holds verdict. Plain keyed fields are precision, replicate and budget. The exec table says how to run and is never keyed. Reserved kinds are refused with the phase that builds them.</desc>
+  <desc id="training-slots-desc">A recipe has one slot for each decision. The program slot holds contrastive. The view slot holds fixation or trial; the fit slot holds zscore, euclidean or none; the model slot holds encoder or windowed; the text slot holds registry; the sampler slot holds length_bands or uniform; the loss slot holds info_nce; the optim slot holds adamw; the schedule slot holds warmup_cosine or constant; the select slot holds rank_percentile; the eval slot holds verdict. Plain keyed fields are schema, precision, replicate and budget. The exec table says how to run and is never keyed; its slots field is how many runs a device trains at once, and each slot hands a trained run to its tail, a thread of its own or the slot itself, which scores it, drains its uploads and gives back its claim. A kind a slot does not have is refused with the list of kinds it has.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -52,34 +52,29 @@
       <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
     </marker>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="959" height="609" rx="14"/>
-  <text class="row sans" x="40" y="40">KEYED SLOTS: A KIND AND ITS FIELDS EACH</text>
+  <rect class="card" x="0.5" y="0.5" width="959" height="619" rx="14"/>
+  <text class="row sans" x="40" y="40">KEYED SLOTS: ONE KIND AND ITS FIELDS EACH</text>
   <rect class="keybox" x="40" y="54" width="280" height="66" rx="8"/>
   <text class="name mono" x="54" y="76">program</text>
   <text class="cell sans" x="54" y="96">contrastive</text>
-  <text class="muted sans" x="54" y="112">reserved: bridge, policy</text>
   <rect class="keybox" x="340" y="54" width="280" height="66" rx="8"/>
   <text class="name mono" x="354" y="76">view</text>
   <text class="cell sans" x="354" y="96">fixation | trial</text>
-  <text class="muted sans" x="354" y="112">reserved: onset</text>
   <rect class="keybox" x="640" y="54" width="280" height="66" rx="8"/>
   <text class="name mono" x="654" y="76">fit</text>
   <text class="cell sans" x="654" y="96">zscore | euclidean | none</text>
   <rect class="keybox" x="40" y="132" width="280" height="66" rx="8"/>
   <text class="name mono" x="54" y="154">model</text>
   <text class="cell sans" x="54" y="174">encoder | windowed</text>
-  <text class="muted sans" x="54" y="190">reserved: eegnet, deep_convnet</text>
   <rect class="keybox" x="340" y="132" width="280" height="66" rx="8"/>
   <text class="name mono" x="354" y="154">text</text>
   <text class="cell sans" x="354" y="174">registry</text>
   <rect class="keybox" x="640" y="132" width="280" height="66" rx="8"/>
   <text class="name mono" x="654" y="154">sampler</text>
   <text class="cell sans" x="654" y="174">length_bands | uniform</text>
-  <text class="muted sans" x="654" y="190">reserved: hard_negatives</text>
   <rect class="keybox" x="40" y="210" width="280" height="66" rx="8"/>
   <text class="name mono" x="54" y="232">loss</text>
   <text class="cell sans" x="54" y="252">info_nce</text>
-  <text class="muted sans" x="54" y="268">reserved: consensus, masked_latent</text>
   <rect class="keybox" x="340" y="210" width="280" height="66" rx="8"/>
   <text class="name mono" x="354" y="232">optim</text>
   <text class="cell sans" x="354" y="252">adamw</text>
@@ -106,7 +101,8 @@
   <text class="name mono" x="727" y="430">budget</text>
   <text class="muted sans" x="727" y="448">epochs, patience</text>
   <text class="row sans" x="40" y="494">NEVER KEYED</text>
-  <rect class="warn" x="40" y="506" width="880" height="66" rx="8"/>
+  <rect class="warn" x="40" y="506" width="880" height="84" rx="8"/>
   <text class="name mono" x="56" y="530">[exec]</text>
-  <text class="cell sans" x="56" y="552">device, feed, prefetch, ladder, masks, checkpoint (secs, keep), log_every, autotune, tier_every, slots, eval_device</text>
+  <text class="cell sans" x="56" y="552">device, feed, feed_threads, prefetch, ladder, masks, checkpoint (secs, keep), log_every, autotune, tier_every, slots, eval_device</text>
+  <text class="muted sans" x="56" y="574">slots: runs a device trains at once. Each slot hands a trained run to its tail (own thread, or the slot): scoring, uploads, claim.</text>
 </svg>

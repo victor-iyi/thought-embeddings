@@ -31,7 +31,7 @@ a run clears no floor, and says so. Run it again: the [run](glossary.md#run) is 
 
 ```sh
 the runs pause ID ; the runs resume ID ; the runs stop ID   # steer a run that is still training
-the train resume ID                                         # start a stopped run again, from its saved state
+the train resume ID                                         # start a stopped run again; it evaluates as its start chose
 the train run demo --arm band2 --dataset demo --held-out S1 --seed 1
 the runs diff ID OTHER                                      # the recipe fields in which two runs differ
 the runs export ID --format csv --out res/base-s1.csv       # or --format tfevents, for TensorBoard

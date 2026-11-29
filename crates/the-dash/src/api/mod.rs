@@ -42,6 +42,7 @@ pub use now::free_bytes;
 pub(crate) use columns::Columns;
 #[cfg(test)]
 pub(crate) use columns::RunColumns;
+pub(crate) use compare::ScoreRole;
 pub(crate) use now::{JUST_FINISHED, Now, Plans, StoreDisk, now_message};
 pub(crate) use route::ApiRoute;
 pub(crate) use runs::{encoded, now_unix_ms, settle};
@@ -63,6 +64,16 @@ use crate::http::request::Request;
 use crate::http::response::Response;
 
 /// The errors of the `api` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::api::ApiError;
+///
+/// let error = ApiError::BadRequest("the axis `pages` is not units, epochs or time".to_owned());
+///
+/// assert_eq!(error.to_string(), "the axis `pages` is not units, epochs or time");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
   /// A parameter is missing or does not read.
@@ -135,7 +146,7 @@ pub(crate) fn refusal(error: &DashError) -> Response {
     tracing::warn!(%error, "a request failed");
   }
 
-  Response::error(status, &error.to_string())
+  Response::error(status, &the_store::WithCauses(error).to_string())
 }
 
 /// The error a shared failure carries, however deep.

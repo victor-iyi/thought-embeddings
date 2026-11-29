@@ -420,7 +420,7 @@ impl Attempt<'_> {
       state: State::Failed,
       run: None,
       output: None,
-      error: Some(error.to_string()),
+      error: Some(the_store::WithCauses(error).to_string()),
     };
 
     if let Err(writing) = self.sink.emit(self.unit, end).and_then(|_| self.sink.flush()) {

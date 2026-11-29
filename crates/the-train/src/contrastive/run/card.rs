@@ -127,7 +127,7 @@ pub(super) fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exe
 /// # Errors
 ///
 /// [`ContrastiveError::Record`] when the card lacks the field or it does not read, and the errors of reading the card.
-pub(super) fn card_field<T: serde::de::DeserializeOwned>(
+pub(crate) fn card_field<T: serde::de::DeserializeOwned>(
   card: &Value,
   key: Key,
   name: &str,

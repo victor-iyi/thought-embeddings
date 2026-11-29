@@ -7,7 +7,7 @@ use the_store::{Determinism, Key, Store};
 use the_verdict::artifacts::text::{TEXT_VECTORS, TextHandle};
 use the_view::{Fitted, Frame};
 
-use super::{InputLine, InputsBill, KeysError};
+use super::{InputLine, InputRole, InputsBill, KeysError};
 use crate::error::TrainError;
 
 /// The bill of a run that reads `frame`, packed with `fitted`, towards the text vectors of `text`, starting from
@@ -25,27 +25,22 @@ pub fn bill(
   imported: Option<Key>,
 ) -> Result<InputsBill, TrainError> {
   // (role, key, group, content when the caller already knows it)
-  let mut wanted: Vec<(String, Key, Option<String>, Option<Key>)> = frame
+  let mut wanted: Vec<(InputRole, Key, Option<String>, Option<Key>)> = frame
     .reads()
     .into_iter()
-    .map(|read| (read.role.name().to_owned(), read.key, read.group, None))
+    .map(|read| (read.role.into(), read.key, read.group, None))
     .collect();
 
-  wanted.extend(fitted.map(|fitted| ("fit".to_owned(), fitted.key(), None, None)));
+  wanted.extend(fitted.map(|fitted| (InputRole::Fit, fitted.key(), None, None)));
   // The handle already carries the vectors' group hash; the manifest is still read for its determinism.
-  wanted.push((
-    "text".to_owned(),
-    text.targets,
-    Some(vectors_group()),
-    Some(text.vectors),
-  ));
-  wanted.extend(text.pieces.map(|pieces| ("pieces".to_owned(), pieces, None, None)));
-  wanted.extend(imported.map(|weights| ("weights".to_owned(), weights, None, None)));
+  wanted.push((InputRole::Text, text.targets, Some(vectors_group()), Some(text.vectors)));
+  wanted.extend(text.pieces.map(|pieces| (InputRole::Pieces, pieces, None, None)));
+  wanted.extend(imported.map(|weights| (InputRole::Weights, weights, None, None)));
 
   // One small manifest read per input, collected in order, so the bill is the same at any thread count.
   let reads = wanted
     .into_par_iter()
-    .map(|(role, key, group, content)| read_line(store, &role, key, group, content))
+    .map(|(role, key, group, content)| read_line(store, role, key, group, content))
     .collect::<Result<Vec<_>, _>>()?;
 
   Ok(InputsBill {
@@ -60,7 +55,7 @@ pub fn bill(
 /// # Errors
 ///
 /// [`KeysError::Missing`] if the store holds no such artifact, and the store's errors.
-pub fn line(store: &Store, role: &str, key: Key, group: Option<String>) -> Result<InputLine, TrainError> {
+pub fn line(store: &Store, role: InputRole, key: Key, group: Option<String>) -> Result<InputLine, TrainError> {
   read_line(store, role, key, group, None)
 }
 
@@ -78,15 +73,12 @@ pub(crate) fn vectors_group() -> String {
 /// As [`line`].
 fn read_line(
   store: &Store,
-  role: &str,
+  role: InputRole,
   key: Key,
   group: Option<String>,
   known: Option<Key>,
 ) -> Result<InputLine, TrainError> {
-  let manifest = store.manifest(&key)?.ok_or_else(|| KeysError::Missing {
-    role: role.to_owned(),
-    key,
-  })?;
+  let manifest = store.manifest(&key)?.ok_or(KeysError::Missing { role, key })?;
 
   let content = known.unwrap_or_else(|| {
     group
@@ -100,7 +92,7 @@ fn read_line(
   };
 
   Ok(InputLine {
-    role: role.to_owned(),
+    role,
     key,
     group,
     content,

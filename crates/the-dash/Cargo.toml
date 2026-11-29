@@ -1,6 +1,6 @@
 [package]
 name = "the-dash"
-description = "The live dashboard: a hand-written HTTP server, its API, stream and control, and device readings"
+description = "The live dashboard: an axum HTTP server on the shared async runtime, its API, stream and control, and device readings"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

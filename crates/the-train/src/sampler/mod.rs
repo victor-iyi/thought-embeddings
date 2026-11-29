@@ -19,18 +19,30 @@ use crate::guard::TrainFrame;
 use crate::parts::SamplerPart;
 
 /// The errors of the `sampler` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::sampler::SamplerError;
+///
+/// let error = SamplerError::Invalid("a batch of 0".into());
+///
+/// assert_eq!(error.to_string(), "the sampler settings cannot run: a batch of 0");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum SamplerError {
   /// A sampler setting no plan can be made from.
-  #[error("sampler: {0}")]
+  #[error("the sampler settings cannot run: {0}")]
   Invalid(String),
 
   /// A fold with no training reading that has a text.
-  #[error("the fold has no training reading with a text: there is nothing to sample")]
+  #[error("the fold has no training reading with a text, so there is nothing to sample")]
   Empty,
 
   /// A resumed run whose plan is not the one it was sealed with.
-  #[error("the sampler changed since this run was sealed: epoch {epoch} plans to {found}, the run recorded {sealed}")]
+  #[error(
+    "the sampler changed since this run was sealed: epoch {epoch} now plans {found}, but the run recorded {sealed}"
+  )]
   Changed {
     /// The epoch compared.
     epoch: u64,

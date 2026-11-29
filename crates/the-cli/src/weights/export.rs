@@ -15,9 +15,10 @@ use the::store::{Cancel, Key};
 use the::train::ExportOptions;
 
 use crate::Cli;
-use crate::closed::closed;
+use crate::closed::{closed, device};
 use crate::host::open_store;
-use crate::output::{emit, human_bytes};
+use crate::output::{emit, human_bytes, unfinished};
+use crate::report::Hint as _;
 use crate::train::compute;
 
 /// `the weights export RUN --format bpk|safetensors|torch|onnx [--naming burn|torch] [--state] --out PATH`.
@@ -35,10 +36,10 @@ pub struct ExportArgs {
   #[arg(long)]
   state: bool,
   /// The file to write.
-  #[arg(long, value_name = "PATH")]
+  #[arg(long, value_name = "FILE")]
   out: PathBuf,
-  /// The device that rebuilds the model [default: flex].
-  #[arg(long)]
+  /// The device that rebuilds the model, as `the devices ls` names it [default: flex].
+  #[arg(long, value_parser = device::<DeviceSpec>())]
   device: Option<DeviceSpec>,
 }
 
@@ -91,9 +92,9 @@ pub fn export(cli: &Cli, args: &ExportArgs, cancel: &Cancel) -> Result<ExitCode>
 
   let store = open_store(cli)?;
   let key = the::runs::list::resolve(&store, &args.run)?;
-  let run = the::train::find_finished(&store, &key)?.ok_or_else(|| {
-    eyre!("run {key} is not finished: its record is not in the store, so it has no weights to export")
-  })?;
+  let run = the::train::find_finished(&store, &key)?
+    .ok_or_else(|| eyre!("run {key} is not finished: its record is not in the store, so it has no weights to export"))
+    .hint(unfinished(&key))?;
 
   let compute = compute(&store, Some(args.device.unwrap_or(DeviceSpec::FLEX)))?;
   let report = the::train::export(&store, &run, &args.out, &options, &compute, cancel)?;

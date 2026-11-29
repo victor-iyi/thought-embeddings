@@ -33,7 +33,7 @@ const COMPARED: [&str; 11] = [
 /// `the runs events RUN [--follow] [--kinds K,..]`.
 #[derive(Debug, clap::Args)]
 pub struct EventsArgs {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   run: String,
   /// Keep reading while the run is live, printing new events as they come (JSON lines with --json).
   #[arg(long)]
@@ -42,7 +42,7 @@ pub struct EventsArgs {
   #[arg(
     long,
     value_delimiter = ',',
-    value_name = "K,..",
+    value_name = "KIND,..",
     value_parser = closed::<EventKind>()
   )]
   kinds: Option<Vec<EventKind>>,
@@ -51,22 +51,24 @@ pub struct EventsArgs {
 /// `the runs diff A B`.
 #[derive(Debug, clap::Args)]
 pub struct DiffArgs {
-  /// The left run.
+  /// The left run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
+  #[arg(value_name = "RUN")]
   left: String,
-  /// The right run.
+  /// The right run, named as the left one is.
+  #[arg(value_name = "RUN")]
   right: String,
 }
 
 /// `the runs export RUN --format csv|tfevents|json --out PATH`.
 #[derive(Debug, clap::Args)]
 pub struct ExportArgs {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   run: String,
   /// The file's format.
   #[arg(long, value_parser = closed::<Format>())]
   format: Format,
   /// The file to write; a name ending in `.zst` is written compressed.
-  #[arg(long)]
+  #[arg(long, value_name = "FILE")]
   out: PathBuf,
 }
 

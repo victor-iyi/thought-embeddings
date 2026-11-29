@@ -31,7 +31,7 @@ pub struct LsArgs {
 /// `the runs show RUN`.
 #[derive(Debug, clap::Args)]
 pub struct ShowArgs {
-  /// The run.
+  /// The run: a key, a unique prefix, a name, `PLAN#index` or a `keep.<name>` pin.
   run: String,
 }
 

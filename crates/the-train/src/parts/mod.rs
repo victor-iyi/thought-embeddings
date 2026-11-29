@@ -70,10 +70,20 @@ pub enum Slot {
 }
 
 /// The errors of the `parts` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::parts::{PartsError, Slot};
+///
+/// let error = PartsError::Unknown { slot: Slot::Loss, kind: "hinge".into(), known: "contrastive".into() };
+///
+/// assert_eq!(error.to_string(), "loss: no part is called `hinge`; choose one of contrastive");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum PartsError {
   /// No part of the slot has this kind.
-  #[error("{slot}: no part is called `{kind}` (the parts are {known})")]
+  #[error("{slot}: no part is called `{kind}`; choose one of {known}")]
   Unknown {
     /// The slot.
     slot: Slot,
@@ -84,7 +94,7 @@ pub enum PartsError {
   },
 
   /// The part's table does not read: a field it does not have, or a value of the wrong type.
-  #[error("{slot}: {message}")]
+  #[error("the {slot} part does not read: {message}")]
   Table {
     /// The slot.
     slot: Slot,

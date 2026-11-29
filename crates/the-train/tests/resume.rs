@@ -4,6 +4,15 @@
 //!
 //! On Flex every comparison must be equal. On another device (`THE_DEVICE=metal`) replay is only tolerant, so the
 //! test prints whether each comparison is equal and the largest scalar difference instead of failing.
+//!
+//! A run started without the held-out evaluation, stopped and resumed from what its newest state records, is never
+//! evaluated; one started with it is evaluated on resume.
+//!
+//! # Examples
+//!
+//! ```text
+//! cargo test -p the-train --test resume
+//! ```
 
 #![expect(
   clippy::result_large_err,
@@ -15,11 +24,12 @@ use std::error::Error;
 
 use the_compute::{Backend, Compute, NUMERICS_EPOCH};
 use the_runs::RunReader;
-use the_runs::artifacts::{SelectionRecord, StatePart, read_json};
+use the_runs::artifacts::{SelectionRecord, StatePart, read_json, report_recipe};
 use the_runs::event::Event;
 use the_store::counter::draw;
 use the_store::{Cancel, Key, Store};
 use the_train::error::TrainError;
+use the_train::host::{Resumable, resumable};
 use the_train::keys::RunSpec;
 use the_train::lifecycle::{Outcome, Point};
 use the_train::recipe::{Exec, Recipe};
@@ -87,19 +97,38 @@ fn call(
   exec: &Exec,
   stop_at: Option<u64>,
 ) -> Result<Outcome, TrainError> {
+  call_evaluating(store, spec, compute, exec, stop_at, true)
+}
+
+/// [`call`], its states recording whether the host evaluates the finished run.
+///
+/// # Examples
+///
+/// [`call`] is `call_evaluating(.., true)`; [`host_resume`] passes what the newest state recorded.
+fn call_evaluating(
+  store: &Store,
+  spec: &RunSpec,
+  compute: &Compute,
+  exec: &Exec,
+  stop_at: Option<u64>,
+  evaluate: bool,
+) -> Result<Outcome, TrainError> {
   let cancel = Cancel::new();
   let stop = cancel.clone();
 
   the_train::contrastive::run_with(store, spec, compute, exec, &HashedText, &cancel, |lifecycle| {
-    lifecycle.with_unit_cadence(1).with_hook(Box::new(move |point| {
-      if let (Point::StatePublished { unit, .. }, Some(at)) = (point, stop_at)
-        && unit >= at
-      {
-        stop.cancel();
-      }
+    lifecycle
+      .with_unit_cadence(1)
+      .with_evaluate(evaluate)
+      .with_hook(Box::new(move |point| {
+        if let (Point::StatePublished { unit, .. }, Some(at)) = (point, stop_at)
+          && unit >= at
+        {
+          stop.cancel();
+        }
 
-      Ok(())
-    }))
+        Ok(())
+      }))
   })
 }
 
@@ -274,6 +303,59 @@ fn a_run_stopped_and_resumed_ends_as_an_uninterrupted_one() -> TestResult {
     "GradCache chunk 4 against the full batch: largest scalar difference {:.3e}",
     largest_difference(&straights[0], &straights[1])
   );
+
+  Ok(())
+}
+
+/// What a host does to resume `run`: reads what its newest state records, trains it to the end, and evaluates it once
+/// finished when the record says so. Returns what the state recorded and the outcome.
+///
+/// # Examples
+///
+/// `a_resumed_run_is_evaluated_on_its_held_out_subject_only_when_its_start_asked` resumes each run through it.
+fn host_resume(store: &Store, run: &Key, compute: &Compute) -> Result<(bool, Outcome), Sent> {
+  let Resumable { spec, evaluate } = resumable(store, run)?.ok_or("the stopped run has a state to resume from")?;
+  let outcome = call_evaluating(store, &spec, compute, &spec.recipe.exec, None, evaluate)?;
+
+  if evaluate && let Outcome::Finished(done) = &outcome {
+    the_train::evaluate(store, done, compute, &Cancel::new())?;
+  }
+
+  Ok((evaluate, outcome))
+}
+
+/// Whether `store` holds a held-out report of `run`.
+///
+/// # Examples
+///
+/// `a_resumed_run_is_evaluated_on_its_held_out_subject_only_when_its_start_asked` asks it after each resume.
+fn reported(store: &Store, run: &Key) -> Result<bool, Sent> {
+  Ok(store.manifest(&report_recipe(run, NUMERICS_EPOCH)?.key())?.is_some())
+}
+
+#[test]
+fn a_resumed_run_is_evaluated_on_its_held_out_subject_only_when_its_start_asked() -> TestResult {
+  for evaluate in [false, true] {
+    let (_root, store, compute, spec) = setup(Variant { chunk: 0, threads: 0 }).map_err(|error| error.to_string())?;
+    let exec = exec(Variant { chunk: 0, threads: 0 });
+    let run = the_train::contrastive::run_key(&store, &spec, &HashedText, &Cancel::new())?;
+
+    let Outcome::Stopped { .. } = call_evaluating(&store, &spec, &compute, &exec, Some(1), evaluate)? else {
+      return Err("the first start was stopped".into());
+    };
+
+    let (recorded, finished) = host_resume(&store, &run, &compute)?;
+    let Outcome::Finished(_) = finished else {
+      return Err(format!("the resume finished: {finished:?}").into());
+    };
+
+    assert_eq!(recorded, evaluate, "the state records what the start chose");
+    assert_eq!(
+      reported(&store, &run)?,
+      evaluate,
+      "evaluated on resume only when the start asked"
+    );
+  }
 
   Ok(())
 }

@@ -47,13 +47,23 @@ pub const FILE: &str = "snapshot.html";
 pub const SCHEMA: &str = "the.dash.snapshot/1";
 
 /// The errors of the `snapshot` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::snapshot::SnapshotError;
+///
+/// let error = SnapshotError::Unknown("nope".to_owned());
+///
+/// assert!(error.to_string().starts_with("no run or plan here is known as `nope`"));
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
   /// The selection names no run.
-  #[error("the selection names no run")]
+  #[error("the selection names no run; name at least one")]
   Empty,
   /// A run or plan the selection names is not in the store, or a name matches several plans.
-  #[error("nothing here is known as `{0}` (a run's key, id or name, or one pinned plan)")]
+  #[error("no run or plan here is known as `{0}`; name a run by its key, id or name, or one pinned plan")]
   Unknown(String),
   /// A request a snapshot needs answered was not answered.
   #[error("the server answered {status} to `{path}`: {message}")]
@@ -66,7 +76,7 @@ pub enum SnapshotError {
     message: String,
   },
   /// A request the snapshot made does not read as one.
-  #[error("the request for `{path}` does not read: {why}")]
+  #[error("the request for `{path}` is malformed: {why}")]
   Request {
     /// The request.
     path: String,
@@ -80,13 +90,13 @@ pub enum SnapshotError {
   #[error("`index.html` links the stylesheet `assets/{0}`, which is not an embedded asset")]
   Stylesheet(String),
   /// The answers do not serialise.
-  #[error("the answers do not serialise: {0}")]
+  #[error("cannot write the answers as JSON")]
   Json(#[source] serde_json::Error),
   /// The answers could not be asked on the runtime: on one of its own threads, or when it fails.
-  #[error("the snapshot could not be collected: {0}")]
+  #[error("cannot collect the snapshot")]
   Io(#[source] IoError),
   /// The file could not be written.
-  #[error("cannot write {path}: {source}")]
+  #[error("cannot write {path}")]
   Write {
     /// The file.
     path: PathBuf,

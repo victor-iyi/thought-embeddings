@@ -21,6 +21,7 @@ use the::store::Cancel;
 use the::train::{PlanOptions, WarmReport};
 
 use crate::Cli;
+use crate::closed::device;
 use crate::host::open_local_store;
 use crate::output::{clip, emit, human_bytes};
 use crate::train::plan::make;
@@ -38,8 +39,13 @@ pub struct Args {
 #[derive(Debug, Subcommand)]
 enum Action {
   /// List every device of every backend compiled into this binary.
+  #[command(after_long_help = examples!("the devices ls", "the --json devices ls"))]
   Ls,
   /// Compile and tune the shapes of one epoch of an experiment's runs on a device; print the cost per shape.
+  #[command(after_long_help = examples!(
+    "the devices warm demo --dataset zuco1",
+    "the devices warm demo --dataset zuco1 --device cuda:1",
+  ))]
   Warm {
     /// The experiment, by its name in the workspace's catalogue.
     experiment: String,
@@ -47,7 +53,7 @@ enum Action {
     #[arg(long)]
     dataset: String,
     /// The device, as `the devices ls` names it [default: `THE_DEVICE`, else the first that answers].
-    #[arg(long)]
+    #[arg(long, value_parser = device::<DeviceSpec>())]
     device: Option<DeviceSpec>,
   },
 }

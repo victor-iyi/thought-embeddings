@@ -26,6 +26,7 @@ mod ladder;
 mod masks;
 mod plan;
 mod side;
+mod thread;
 pub mod windowed;
 mod worker;
 
@@ -54,39 +55,47 @@ use crate::parts::LossPart;
 use crate::recipe::Recipe;
 
 /// The errors of the `feed` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::feed::FeedError;
+///
+/// assert_eq!(FeedError::Stopped.to_string(), "the feed's worker stopped");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum FeedError {
   /// A batch no step plan can hold.
-  #[error("feed: {0}")]
+  #[error("the feed cannot hold the batch: {0}")]
   Batch(String),
 
   /// A fit the feed cannot turn into device tables.
-  #[error("feed: the fit: {0}")]
+  #[error("the feed cannot use the fit: {0}")]
   Fit(String),
 
   /// An arena too large to number.
-  #[error("feed: the arena has too many rows to number: {0}")]
+  #[error("the arena has too many rows to number: {0}")]
   Arena(String),
 
   /// An arena handed to a feed that was built from another source, or on another device: never used.
-  #[error("feed: the arena handed in is not this source's: {0}")]
+  #[error("the arena handed to the feed was built for another source or device: {0}")]
   OtherArena(String),
 
   /// A packed epoch outside the training and validation roles.
-  #[error("feed: a packed epoch is not a training or validation epoch; training never reads it")]
+  #[error("a packed epoch is not a training or validation epoch, and training never reads one")]
   Role,
 
   /// The worker stopped: it panicked, or the feed was taken apart.
-  #[error("feed: the worker stopped")]
+  #[error("the feed's worker stopped")]
   Stopped,
 
   /// The worker's thread pool could not be made.
-  #[error("feed: the worker's pool: {0}")]
+  #[error("cannot start the feed's worker pool: {0}")]
   Pool(String),
 
   /// A batch the windowed layout cannot hold: a reading without words (the windowed layout is tied to words) or an
   /// epoch with no word index.
-  #[error("feed: the windowed layout is tied to words: {0}")]
+  #[error("the windowed layout is tied to words: {0}")]
   Windowed(String),
 }
 

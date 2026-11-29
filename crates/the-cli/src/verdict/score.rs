@@ -18,7 +18,7 @@ use crate::output::emit;
 #[derive(Debug, clap::Args)]
 pub struct Args {
   /// The archive of embeddings (`.npz`: `embeddings` and the reading columns `the embed` writes): one row per reading.
-  #[arg(long, value_name = "NPZ")]
+  #[arg(long, value_name = "FILE.npz")]
   embeddings: PathBuf,
   /// The gallery: cross-reader, cross-reader-band:TOL, text or text-band:TOL (text galleries read `text_vectors`).
   #[arg(long, value_parser = spec::gallery, default_value = "cross-reader", value_name = "GALLERY")]
@@ -31,14 +31,14 @@ pub struct Args {
   loso: bool,
   /// The floors, comma-separated: length:TOL or signature:total|multiset|profile [default: length at 0, 1 and 2, and
   /// each signature when the archive has `word_pieces`].
-  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR")]
+  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..")]
   floors: Vec<FloorSpec>,
   /// The subjects the encoder that made the archive was trained on, comma-separated; scoring a query of one of them is
   /// refused. Without this or `--trained-on-all-but-holdout` the model fit is printed as undeclared.
   #[arg(
     long,
     value_delimiter = ',',
-    value_name = "SUBJECT",
+    value_name = "SUBJECT,..",
     conflicts_with = "trained_on_all_but_holdout"
   )]
   trained_on: Vec<String>,
