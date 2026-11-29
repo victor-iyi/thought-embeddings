@@ -37,6 +37,12 @@ async def add(store: Store, name: str, source: str | PathLike[str], *, cancel: C
 
     Raises:
         ModelError: The model is unknown, a file is missing from the folder, or differs from the registry's.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.models.add)
+        True
     """
     return ModelState._from(await started(_native.start_add, store, name, source, cancel=cancel))
 
@@ -61,6 +67,12 @@ async def fetch(
         ModelError: A model is unknown, unpinned or of a licence that is not accepted, or a file differs from the
             registry's size or checksum.
         KeyboardInterrupt: The fetch was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.models.fetch)
+        True
     """
     return tuple(
         ModelState._from(record)
@@ -86,6 +98,12 @@ async def parity(store: Store, name: str, reference: str | PathLike[str], *, can
         TextError: A file is not in the store, the reference is malformed or names another revision, or the entry is
             not a BERT-family encoder.
         KeyboardInterrupt: The gate was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.models.parity)
+        True
     """
     return Parity._from(await started(_native.start_parity, store, name, reference, cancel=cancel))
 
@@ -111,6 +129,12 @@ async def pin(
         ModelError: The model is unknown, the Hub's answer lacks what is needed, a header fails the shape check, or
             the registry cannot be rewritten.
         KeyboardInterrupt: The requests were interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.models.pin)
+        True
     """
     return await started(_native.start_pin, name, revision=revision, token=token, write=write, cancel=cancel)
 
@@ -131,6 +155,16 @@ async def verify(store: Store, name: str, *, cancel: Cancel | None = None) -> Mo
     Raises:
         ModelError: The model is unknown, or a stored file differs from the registry's size or checksum.
         KeyboardInterrupt: The check was interrupted.
+
+    Example:
+        >>> import asyncio
+        >>> import contextlib, tempfile
+        >>> import the
+        >>> demo = the.demo_workspace(tempfile.mkdtemp())
+        >>> store = the.Store(demo.store)
+        >>> with contextlib.chdir(demo.root):
+        ...     asyncio.run(the.aio.models.verify(store, 'tiny-bert')).complete
+        True
     """
     return ModelState._from(await started(_native.start_verify, store, name, cancel=cancel))
 

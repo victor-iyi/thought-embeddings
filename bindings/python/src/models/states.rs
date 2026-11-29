@@ -3,9 +3,10 @@
 use pyo3::prelude::*;
 use the::hub::ModelEntry;
 
-use super::{find_registry, to_py_model};
+use super::{StatesHint, find_registry, to_py_model};
 use crate::convert::plain;
 use crate::store::PyStore;
+use crate::view::Typed;
 
 /// What the store holds of several models' files, with no network: one registry lookup for every name.
 ///
@@ -23,8 +24,12 @@ use crate::store::PyStore;
 ///     >>> [state['name'] for state in _native.models.status_many(store, ['tiny-bert'])]
 ///     ['tiny-bert']
 #[pyfunction]
-#[pyo3(signature = (store, names: "typing.Sequence[str]") -> "list[dict[str, object]]")]
-pub(crate) fn status_many(py: Python<'_>, store: &PyStore, names: Vec<String>) -> PyResult<Py<PyAny>> {
+#[pyo3(signature = (store, names: "typing.Sequence[str]"))]
+pub(crate) fn status_many<'py>(
+  py: Python<'py>,
+  store: &PyStore,
+  names: Vec<String>,
+) -> PyResult<Typed<'py, StatesHint>> {
   let store = store.inner.clone();
 
   let states = py.detach(move || -> PyResult<_> {
@@ -39,5 +44,5 @@ pub(crate) fn status_many(py: Python<'_>, store: &PyStore, names: Vec<String>) -
     the::hub::status_many(&store, &entries).map_err(to_py_model)
   })?;
 
-  Ok(plain(py, &states)?.unbind())
+  Ok(Typed::new(plain(py, &states)?))
 }

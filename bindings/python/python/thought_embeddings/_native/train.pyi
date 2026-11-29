@@ -4,13 +4,20 @@
 """Training: the parts a recipe is made of, recipes, the catalogue, plans, one run and the run matrix."""
 
 import typing
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from os import PathLike
 from typing import Any, Final, Literal, SupportsIndex, final
+
+from _typeshed import SupportsGetItem
+
+from thought_embeddings.compute import DeviceName
+from thought_embeddings.store import Json
+from thought_embeddings.train import ExecChanges, PartRecord, PartRefRecord, RecipeDiffRecord
 
 from . import Cancel, Task
 from .runs import Run
 from .store import Store
+from .view import Protocol
 
 __all__ = [
     'FEED_MODES',
@@ -82,7 +89,7 @@ class Catalog:
     def experiments(self, /) -> list[str]:
         """The experiments' names, in file order."""
     @property
-    def protocols(self, /) -> list[str]:
+    def protocols(self, /) -> list[Protocol]:
         """The protocols' names, in file order."""
     def recipe(self, /, name: str, arm: str | None = None) -> Recipe:
         """An experiment's recipe, with an arm's changes when one is named.
@@ -169,7 +176,7 @@ class Plan:
     def key(self, /) -> str:
         """The `train.plan` artifact's key."""
     @property
-    def protocol(self, /) -> str:
+    def protocol(self, /) -> Protocol:
         """The protocol."""
     @property
     def runs(self, /) -> list[PlannedRun]:
@@ -243,14 +250,14 @@ class Recipe:
             >>> recipe
             Recipe(model='encoder', text='tiny-bert', loss='info_nce')
         """
-    def diff(self, /, other: Recipe) -> list[dict[str, object]]:
+    def diff(self, /, other: Recipe) -> list[RecipeDiffRecord]:
         """The paths at which this recipe and another differ, `exec` included, in path order.
 
         Args:
             other (Recipe): The recipe to compare with.
 
         Returns:
-            list[dict[str, object]]: One record per path: `path` (a JSON pointer), `left` (this recipe's value) and
+            list[RecipeDiffRecord]: One record per path: `path` (a JSON pointer), `left` (this recipe's value) and
             `right` (the other's).
 
         Example:
@@ -258,11 +265,11 @@ class Recipe:
             []
         """
     @staticmethod
-    def from_dict(value: typing.Mapping[str, object]) -> Recipe:
+    def from_dict(value: Mapping[str, Json]) -> Recipe:
         """Reads a recipe given as a mapping, with the same rules as a file.
 
         Args:
-            value (Mapping[str, object]): The recipe as nested mappings of plain values, such as `to_dict` returns.
+            value (Mapping[str, Json]): The recipe as nested mappings of plain values, such as `to_dict` returns.
 
         Returns:
             Recipe: The recipe, every default filled.
@@ -311,16 +318,16 @@ class Recipe:
             1
         """
     @property
-    def parts(self, /) -> list[dict[str, object]]:
+    def parts(self, /) -> list[PartRefRecord]:
         """The part in each slot, in slot order: `slot`, `kind` and `version`."""
-    def replace(self, /, changes: typing.Mapping[str, object]) -> Recipe:
+    def replace(self, /, changes: Mapping[str, Json]) -> Recipe:
         """The same recipe with fields replaced by dotted path, such as `{'loss.band': 2}`.
 
         Setting a `kind` swaps the part: its table takes the new part's defaults. The changes apply in the mapping's
         order.
 
         Args:
-            changes (Mapping[str, object]): Each dotted path and its new value.
+            changes (Mapping[str, Json]): Each dotted path and its new value.
 
         Returns:
             Recipe: A new recipe.
@@ -339,11 +346,11 @@ class Recipe:
     @property
     def text_model(self, /) -> str:
         """The registry model the recipe's text slot names."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> dict[str, Json]:
         """The recipe as nested dicts, `exec` included: what a run's card records.
 
         Returns:
-            dict[str, object]: The recipe's fields.
+            dict[str, Json]: The recipe's fields.
 
         Example:
             >>> recipe.to_dict()['model']['kind']
@@ -401,7 +408,7 @@ class RunSpec:
     def name(self, /) -> str:
         """The run's name: `experiment/arm/dataset/protocol/held-out/seed`."""
     @property
-    def protocol(self, /) -> str:
+    def protocol(self, /) -> Protocol:
         """The protocol's name."""
     @property
     def recipe(self, /) -> Recipe:
@@ -471,10 +478,10 @@ def matrix(
     store: Store,
     plan: Plan,
     *,
-    devices: typing.Sequence[str],
+    devices: SupportsGetItem[int, DeviceName],
     slots: SupportsIndex = 1,
     remote: bool = False,
-    exec: typing.Mapping[str, object] | None = None,
+    exec: ExecChanges | None = None,
     wait: bool = True,
 ) -> list[Run]:
     """Trains a plan with one worker per device, each on a thread of the extension.
@@ -487,11 +494,10 @@ def matrix(
     Args:
         store (Store): The store the plan lives in; with `remote`, opened with its tier.
         plan (Plan): The plan.
-        devices (Sequence[str]): The devices, one worker each, as `compute.resolve` takes them.
+        devices (SupportsGetItem[int, DeviceName]): The devices, one worker each, as `compute.resolve` takes them.
         slots (SupportsIndex): Runs each worker trains at once.
         remote (bool): Whether the workers work through the store's tier: claims, inputs and finished runs there.
-        exec (Mapping[str, object] | None): Changes to how the runs execute, as `exec.*` paths and values; none move a
-            key.
+        exec (ExecChanges | None): Changes to how the runs execute, as `exec.*` paths and values; none move a key.
         wait (bool): Whether to wait for every worker to end.
 
     Returns:
@@ -509,15 +515,15 @@ def matrix(
         ['finished', 'finished', 'finished', 'finished', 'finished', 'finished']
     """
 
-def parts(slot: str | None = None) -> list[dict[str, object]]:
+def parts(slot: Slot | None = None) -> list[PartRecord]:
     """The parts a recipe can name, slot by slot, each with its fields and defaults.
 
     Args:
-        slot (str | None): Only this slot's parts, by its name in `SLOTS`; every slot's when None.
+        slot (Slot | None): Only this slot's parts, by its name in `SLOTS`; every slot's when None.
 
     Returns:
-        list[dict[str, object]]: One record per part, in slot order and kind order within a slot: `slot`, `kind`,
-        `version`, `summary`, `fields` (each `name`, `kind`, `default` as TOML text, `doc`) and `requires`.
+        list[PartRecord]: One record per part, in slot order and kind order within a slot: `slot`, `kind`, `version`,
+        `summary`, `fields` (each `name`, `kind`, `default` as TOML text, `doc`) and `requires`.
 
     Raises:
         ValueError: The slot is not one of the slots (the message lists them).
@@ -573,8 +579,8 @@ def run(
     store: Store,
     spec: Any,
     *,
-    device: str = 'auto',
-    exec: typing.Mapping[str, object] | None = None,
+    device: DeviceName = 'auto',
+    exec: ExecChanges | None = None,
     evaluate: bool = True,
     wait: bool = True,
 ) -> Run:
@@ -588,9 +594,9 @@ def run(
     Args:
         store (Store): The store the dataset lives in, and the run goes to.
         spec (Any): A `PlannedRun` of a plan, or a `RunSpec` from `scratch`.
-        device (str): The device, as `compute.resolve` takes it; `auto` keeps the recipe's `exec.device`.
-        exec (Mapping[str, object] | None): Changes to how the run executes, as `exec.*` paths and values (what `Exec`
-            writes); none move a key.
+        device (DeviceName): The device, as `compute.resolve` takes it; `auto` keeps the recipe's `exec.device`.
+        exec (ExecChanges | None): Changes to how the run executes, as `exec.*` paths and values (what `Exec` writes);
+            none move a key.
         evaluate (bool): Whether a finished run is scored on its held-out subject.
         wait (bool): Whether to wait for the run to end; when False the call returns once the run's key is known.
 
@@ -617,7 +623,7 @@ def scratch(
     held_out: str,
     tasks: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 42,
-    protocol: str | None = None,
+    protocol: Protocol | None = None,
 ) -> RunSpec:
     """One run of a recipe outside the catalogue: marked scratch, so no matrix or summary takes it.
 
@@ -630,14 +636,15 @@ def scratch(
         held_out (str): The held-out subject: the fold.
         tasks (Sequence[str] | None): The tasks; every task of the dataset when None.
         seed (SupportsIndex): The training seed.
-        protocol (str | None): The catalogue's protocol; may be left out when it has one.
+        protocol (Protocol | None): The catalogue's protocol, one of `view.Protocol`; may be left out when it has one.
 
     Returns:
         RunSpec: The spec, as `run` takes it.
 
     Raises:
         TrainError: No workspace encloses the working directory, its catalogue does not read, or the protocol is
-            unknown or must be named.
+            not in the catalogue or must be named.
+        ValueError: The protocol is no protocol's name; the message lists them.
 
     Example:
         >>> train.scratch(recipe, dataset='demo', held_out='S1').seed

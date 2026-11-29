@@ -1,6 +1,7 @@
 //! The one-shot `encode` and `tokenize`: a registry model opened and served in one job, as the handles serve it.
 
 use pyo3::prelude::*;
+use the::compute::DeviceSpec;
 use the::store::{Cancel, Store};
 use the::text::TextError as Error;
 
@@ -9,6 +10,7 @@ use super::handles::{
 };
 use super::to_py_text;
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::compute::DeviceName;
 use crate::store::PyStore;
 use crate::task::{PyTask, start_thread};
 
@@ -17,10 +19,10 @@ fn encoding(
   store: Store,
   texts: Vec<String>,
   model: String,
-  device: String,
+  device: DeviceSpec,
 ) -> impl FnOnce(&Cancel) -> Result<Encoded, Error> + Send + 'static {
   move |cancel: &Cancel| {
-    let encoder = open_text_encoder(&store, &model, &device, cancel)?;
+    let encoder = open_text_encoder(&store, &model, device, cancel)?;
 
     encode_with(&encoder, &texts, cancel)
   }
@@ -69,7 +71,7 @@ fn tokenizing(
   texts: "typing.Sequence[str]",
   *,
   model,
-  device = "flex",
+  device = DeviceName::FLEX,
   cancel = None,
 ))]
 pub(crate) fn encode<'py>(
@@ -77,12 +79,12 @@ pub(crate) fn encode<'py>(
   store: &PyStore,
   texts: Vec<String>,
   model: &str,
-  device: &str,
+  device: DeviceName,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<Vectors<'py>> {
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (
-    encoding(store.inner.clone(), texts, model.to_owned(), device.to_owned()),
+    encoding(store.inner.clone(), texts, model.to_owned(), device.0),
     cancel.clone(),
   );
 
@@ -110,16 +112,16 @@ pub(crate) fn encode<'py>(
 /// Raises:
 ///     RuntimeError: No event loop is running in this thread.
 #[pyfunction]
-#[pyo3(signature = (store, texts: "typing.Sequence[str]", *, model, device = "flex", cancel = None))]
+#[pyo3(signature = (store, texts: "typing.Sequence[str]", *, model, device = DeviceName::FLEX, cancel = None))]
 pub(crate) fn start_encode(
   py: Python<'_>,
   store: &PyStore,
   texts: Vec<String>,
   model: &str,
-  device: &str,
+  device: DeviceName,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
-  let body = encoding(store.inner.clone(), texts, model.to_owned(), device.to_owned());
+  let body = encoding(store.inner.clone(), texts, model.to_owned(), device.0);
 
   crate::anchor_workspace();
 

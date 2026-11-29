@@ -80,9 +80,17 @@ def test_every_module_a_shell_star_imports_says_what_it_exports(name: str) -> No
 def test_the_top_level_re_exports_the_root_extension_and_the_store() -> None:
     """`from thought_embeddings import ...` reaches every root export of the extension and every store export."""
     # `zuco` is read through `thought_embeddings.data.zuco`, not re-exported at the top; `_dotenv_values` is applied at
-    # import, not exported; `CHOICES` is the extension's own table of its type aliases, read only by the tests.
-    assert set(extension.__all__) - {'zuco', '_dotenv_values', 'CHOICES'} <= set(thought_embeddings.__all__)
-    assert 'CHOICES' not in thought_embeddings.__all__
+    # import, not exported; `CHOICES` and `AWAITABLES` are the extension's own tables (of its type aliases, and of the
+    # calls `the.aio` is rendered from), read only by the tests and the renderer. The root `start_` forms are what
+    # `the.aio` awaits, so the package keeps them to itself; the `Task` they return is public, as the methods of
+    # `View` and `Frame` return it too.
+    started = {f'start_{call}' for area, _, sync, call, _ in extension.AWAITABLES if area == '' and '.' not in sync}
+    internal = {'zuco', '_dotenv_values', 'CHOICES', 'AWAITABLES'} | started
+
+    assert set(extension.__all__) - internal <= set(thought_embeddings.__all__)
+    assert not {name for name in internal if not name.startswith('_')} & set(dir(thought_embeddings)), (
+        'bound at the top'
+    )
     assert set(thought_embeddings.store.__all__) <= set(thought_embeddings.__all__)
     assert thought_embeddings.Store is thought_embeddings.store.Store is extension.store.Store
     assert thought_embeddings.StoreError is thought_embeddings.store.StoreError
@@ -96,8 +104,8 @@ def test_each_subpackage_re_exports_its_native_module(name: str) -> None:
     native = set(getattr(extension, name).__all__)
     public = set(getattr(thought_embeddings, name).__all__)
 
-    # A `start_` form returns a `Task` for the awaitable form of its call to wait on: a subpackage wraps it too. Only
-    # the forms the awaitables list names for this area are left out, so a stray `start_` name still fails here.
+    # A `start_` form returns a `Task` for the awaitable form of its call to wait on: a subpackage keeps the form itself
+    # private. Only the forms the awaitables list names for this area are left out, so a stray `start_` name fails.
     started = {f'start_{call}' for area, _, sync, call, _ in extension.AWAITABLES if area == name and '.' not in sync}
 
     assert native - public - started == WRAPPED.get(name, set())
@@ -241,3 +249,93 @@ def test_every_closed_set_is_a_type_alias_of_its_names_where_the_stubs_declare_i
     assert ('_native.view', 'Policy') in declared
     assert typing.get_args(thought_embeddings.store.Key.__value__) == ()
     assert thought_embeddings.store.Key.__value__ is str
+
+
+def keys(record: type) -> frozenset[str]:
+    """Every key a `TypedDict` declares, required or not.
+
+    Args:
+        record (type): The `TypedDict`.
+
+    Returns:
+        frozenset[str]: Its keys.
+    """
+    return frozenset(getattr(record, '__required_keys__') | getattr(record, '__optional_keys__'))
+
+
+def test_the_root_records_have_exactly_their_typed_keys(tmp_path: Path) -> None:
+    """The demo workspace's record and an obtain of nothing carry exactly the keys their `TypedDict`s declare."""
+    demo = extension.demo_workspace(tmp_path / 'demo')
+    obtained = extension.obtain(thought_embeddings.Store(tmp_path / 'store'), datasets=[], models=[])
+
+    assert set(demo) == keys(thought_embeddings.DemoWorkspaceRecord)
+    assert set(obtained) == keys(thought_embeddings.ObtainRecord)
+    assert obtained == {'datasets': [], 'models': []}
+
+
+def literal_names(hint: object) -> set[str]:
+    """Every string a type admits as a literal, through aliases and unions.
+
+    Args:
+        hint (object): A type, a `type` alias, a union or a `Literal`.
+
+    Returns:
+        set[str]: The literal strings it admits; empty for a type with none.
+    """
+    value = getattr(hint, '__value__', hint)
+
+    if typing.get_origin(value) is typing.Literal:
+        return {name for name in typing.get_args(value) if isinstance(name, str)}
+
+    return {name for part in typing.get_args(value) for name in literal_names(part)}
+
+
+def test_every_typed_default_in_the_stubs_is_a_value_its_type_admits() -> None:
+    """A default the stub generator writes for a typed argument (`device: DeviceName = 'auto'`) is one of its names."""
+    import ast  # noqa: PLC0415 -- only this test parses stubs
+    import importlib  # noqa: PLC0415
+
+    stubs = Path(extension.__file__).parent / '_native'
+    checked = 0
+
+    for stub in sorted(stubs.glob('*.pyi')):
+        native = extension if stub.stem == '__init__' else getattr(extension, stub.stem)
+        tree = ast.parse(stub.read_text())
+        imported = {
+            alias.asname or alias.name: (node.module, alias.name)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('thought_embeddings.')
+            for alias in node.names
+        }
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+
+            arguments = node.args
+            positional = arguments.posonlyargs + arguments.args
+            pairs = list(zip(positional[len(positional) - len(arguments.defaults) :], arguments.defaults, strict=True))
+            pairs += [(a, d) for a, d in zip(arguments.kwonlyargs, arguments.kw_defaults, strict=True) if d is not None]
+
+            for argument, default in pairs:
+                annotation = argument.annotation
+
+                if not (isinstance(annotation, ast.Name) and isinstance(default, ast.Constant)):
+                    continue
+
+                if not isinstance(default.value, str):
+                    continue
+
+                if annotation.id in imported:
+                    module, name = imported[annotation.id]
+                    hint = getattr(importlib.import_module(module), name)
+                else:
+                    hint = getattr(native, annotation.id, None)
+
+                names = literal_names(hint)
+
+                if names:
+                    assert default.value in names, f'{stub.name}: {node.name}({argument.arg}={default.value!r})'
+                    checked += 1
+
+    assert checked > 20

@@ -15,7 +15,7 @@ native_error! {
   ///     ...     store.verify('not-a-key')
   ///     ... except StoreError as error:
   ///     ...     print(error)
-  ///     not a valid key: "not-a-key"
+  ///     'not-a-key' is not a valid key: a key is 64 lowercase hex characters, as the store returns them
   StoreError in "thought_embeddings.store";
 
   /// Creates the error with its message, as Python code raising it would.

@@ -11,6 +11,7 @@ mod array;
 mod band;
 mod batch;
 mod build;
+mod error;
 mod fitted;
 mod fixtures;
 mod folds;
@@ -23,17 +24,19 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use the::ir::{EventKind, StreamKind};
-use the::view::{Reference, View, ViewError as Error};
+use the::train::catalog::ProtocolName;
+use the::view::{Containment, Per, Policy, Reference, View, ViewError as Error};
 
 pub(crate) use ahead::PyPackAhead;
-pub(crate) use array::{Exported, NdArray, Record, Records, array, array_shaped};
+pub(crate) use array::{Exported, NdArray, array, array_shaped};
 pub(crate) use band::PyBandPower;
 pub(crate) use batch::PyBatch;
+pub(crate) use error::{ViewError, to_py_view};
 pub(crate) use fitted::PyFitted;
 pub(crate) use fixtures::{SyntheticKind, synthetic};
 pub(crate) use folds::{Asked, PyFoldFrame};
 pub(crate) use frame::PyFrame;
-pub(crate) use hinted::{Hint, Typed, dict_hint, record_hint, tuple_hint};
+pub(crate) use hinted::{Given, Hint, JsonMappingHint, JsonObjectHint, Typed, dict_hint, record_hint, tuple_hint};
 pub(crate) use prepare::{PyPrepared, TransformName, folds_of};
 pub(crate) use tables::{PyEpochs, PyMasks, PyNan, PySplits};
 
@@ -41,55 +44,61 @@ use build::{build, epoch_spec, object, signal_of, split_spec, start};
 use prepare::{Request, Wanted};
 
 use crate::cancel::PyCancel;
-use crate::choice::{Choice, parse};
+use crate::choice::Choice;
 use crate::convert::plain;
-use crate::error::native_error;
-use crate::ir::to_py_ir;
-use crate::store::{PyStore, to_py};
+use crate::store::PyStore;
 use crate::task::PyTask;
 
-native_error! {
-  /// An error raised by a view: a request it cannot meet, or a fit applied in another frame.
-  ///
-  /// Also raised for a capability or stream the dataset lacks.
-  ///
-  /// Store and IR failures raise `StoreError` and `IrError` instead.
-  ///
-  /// Example:
-  ///     >>> try:
-  ///     ...     view.stream('audio')
-  ///     ... except thought_embeddings.view.ViewError as error:
-  ///     ...     print(type(error).__name__)
-  ///     ViewError
-  ViewError in "thought_embeddings.view";
+// Each report and spec crosses as the dict its Rust record serialises to, typed by the `TypedDict` of
+// `thought_embeddings.view` that mirrors that record.
+record_hint!(
+  RecordingEntryHint,
+  RecordingEntriesHint,
+  "thought_embeddings.view",
+  "RecordingEntryRecord"
+);
+record_hint!(EpochSpecHint, "thought_embeddings.view", "EpochSpecRecord");
+record_hint!(
+  EpochReportHint,
+  EpochReportsHint,
+  "thought_embeddings.view",
+  "EpochReportRecord"
+);
+record_hint!(
+  NanReportHint,
+  NanReportsHint,
+  "thought_embeddings.view",
+  "NanReportRecord"
+);
+record_hint!(
+  MaskReportHint,
+  MaskReportsHint,
+  "thought_embeddings.view",
+  "MaskReportRecord"
+);
+record_hint!(SplitSpecHint, "thought_embeddings.view", "SplitSpecRecord");
+record_hint!(FoldHint, FoldsHint, "thought_embeddings.view", "FoldRecord");
+record_hint!(
+  SkippedFoldHint,
+  SkippedFoldsHint,
+  "thought_embeddings.view",
+  "SkippedFoldRecord"
+);
+record_hint!(FitReportHint, "thought_embeddings.view", "FitReportRecord");
 
-  /// Creates the error with its message, as Python code raising it would.
-  ///
-  /// Args:
-  ///     message: The text `str(error)` returns.
-  ///
-  /// Example:
-  ///     >>> str(ViewError('no such task'))
-  ///     'no such task'
-  new;
+/// `collections.abc.Iterator[thought_embeddings.view.FoldRecord]`, in a type hint: what iterating a split gives.
+pub(crate) struct FoldIteratorHint;
 
-  /// The view's message, unchanged.
-  ///
-  /// Returns:
-  ///     The message the error was raised with.
-  str;
+impl Hint for FoldIteratorHint {
+  const TYPE: pyo3::inspect::PyStaticExpr = pyo3::inspect::PyStaticExpr::Subscript {
+    value: &pyo3::inspect::PyStaticExpr::Attribute {
+      value: &pyo3::inspect::PyStaticExpr::Name { id: "collections.abc" },
+      attr: "Iterator",
+    },
+    slice: &FoldHint::TYPE,
+  };
 }
-
-/// Maps a view error to its Python exception: store and IR failures and cancellations keep their own classes.
-pub(crate) fn to_py_view(error: Error) -> PyErr {
-  match error {
-    Error::Store(error) => to_py(error),
-    // The store's own class, as before the view had a variant of its own for it.
-    Error::Cancelled => to_py(the::store::StoreError::Cancelled),
-    Error::Ir(error) => to_py_ir(error),
-    other => PyErr::new::<ViewError, _>(other.to_string()),
-  }
-}
+record_hint!(BandReportHint, "thought_embeddings.view", "BandReportRecord");
 
 /// A reference by name: `'native'`, `'average'`, or a channel's name.
 pub(crate) fn reference(name: &str) -> Reference {
@@ -167,10 +176,10 @@ impl PyView {
   /// Returns:
   ///     One dict per recording: its key, identity, streams and event counts.
   #[getter]
-  fn recordings<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
+  fn recordings<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, RecordingEntriesHint>> {
     let entries: Vec<_> = self.inner.recordings().collect();
 
-    plain(py, &entries).map(Records)
+    plain(py, &entries).map(Typed::new)
   }
 
   /// The name of the one stream of a kind the selected recordings have.
@@ -253,8 +262,10 @@ impl PyView {
   ///     anchor: The event kind each epoch is anchored on.
   ///     stream: The stream's name (see `stream`).
   ///     window: `(start_ns, end_ns)` around each anchor's onset; the anchor's own extent when None.
-  ///     policy: Which of the anchors sharing a parent make epochs: all, the first, the largest, or all concatenated.
-  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept (and flagged).
+  ///     policy: Which of the anchors sharing a parent make epochs: all (the default), the first, the largest, or all
+  ///         concatenated.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded (the default) or kept (and
+  ///         flagged).
   ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
@@ -268,26 +279,26 @@ impl PyView {
   ///     >>> epochs.outcome
   ///     'created'
   #[pyo3(signature = (
-    anchor: "ir.EventKind",
+    anchor,
     stream,
     *,
     window = None,
-    policy: "Policy" = "all",
-    containment: "Containment" = "exclude",
+    policy = Choice(Policy::All),
+    containment = Choice(Containment::Exclude),
     cancel = None,
   ) -> "Epochs")]
   #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
   fn epochs(
     &self,
     py: Python<'_>,
-    anchor: &str,
+    anchor: Choice<EventKind>,
     stream: &str,
     window: Option<(i64, i64)>,
-    policy: &str,
-    containment: &str,
+    policy: Choice<Policy>,
+    containment: Choice<Containment>,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyEpochs> {
-    let spec = epoch_spec(anchor, stream, window, policy, containment)?;
+    let spec = epoch_spec(anchor, stream, window, policy, containment);
     let epochs = build(py, &self.inner, cancel, move |view| view.epochs(&spec))?;
 
     Ok(PyEpochs {
@@ -301,8 +312,9 @@ impl PyView {
   ///     anchor: The event kind each epoch is anchored on.
   ///     stream: The stream's name.
   ///     window: `(start_ns, end_ns)` around each anchor's onset, or the anchor's own extent.
-  ///     policy: Which of the anchors sharing a parent make epochs.
-  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept.
+  ///     policy: Which of the anchors sharing a parent make epochs; `'all'` by default.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept; `'exclude'` by
+  ///         default.
   ///     cancel: Stops the build when fired.
   ///
   /// Returns:
@@ -310,19 +322,19 @@ impl PyView {
   ///
   /// Raises:
   ///     RuntimeError: No event loop is running in this thread.
-  #[pyo3(signature = (anchor, stream, *, window = None, policy = "all", containment = "exclude", cancel = None))]
+  #[pyo3(signature = (anchor, stream, *, window = None, policy = Choice(Policy::All), containment = Choice(Containment::Exclude), cancel = None))]
   #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
   fn start_epochs(
     &self,
     py: Python<'_>,
-    anchor: &str,
+    anchor: Choice<EventKind>,
     stream: &str,
     window: Option<(i64, i64)>,
-    policy: &str,
-    containment: &str,
+    policy: Choice<Policy>,
+    containment: Choice<Containment>,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
-    let spec = epoch_spec(anchor, stream, window, policy, containment)?;
+    let spec = epoch_spec(anchor, stream, window, policy, containment);
 
     start(
       py,
@@ -400,7 +412,7 @@ impl PyView {
   ///     >>> masks = view.masks(epochs, 'word')
   #[pyo3(signature = (
     epochs,
-    unit: "ir.EventKind",
+    unit,
     *,
     cancel = None,
   ) -> "Masks")]
@@ -408,10 +420,10 @@ impl PyView {
     &self,
     py: Python<'_>,
     epochs: &PyEpochs,
-    unit: &str,
+    unit: Choice<EventKind>,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyMasks> {
-    let (epochs, unit) = (Arc::clone(&epochs.inner), parse::<EventKind>(unit)?);
+    let (epochs, Choice(unit)) = (Arc::clone(&epochs.inner), unit);
     let masks = build(py, &self.inner, cancel, move |view| view.masks(&epochs, unit))?;
 
     Ok(PyMasks { inner: Arc::new(masks) })
@@ -434,10 +446,10 @@ impl PyView {
     &self,
     py: Python<'_>,
     epochs: &PyEpochs,
-    unit: &str,
+    unit: Choice<EventKind>,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
-    let (epochs, unit) = (Arc::clone(&epochs.inner), parse::<EventKind>(unit)?);
+    let (epochs, Choice(unit)) = (Arc::clone(&epochs.inner), unit);
 
     start(
       py,
@@ -466,8 +478,8 @@ impl PyView {
   ///     >>> len(splits.folds) == len({entry['id']['subject'] for entry in view.recordings})
   ///     True
   #[pyo3(signature = (
-    protocol: "Protocol",
-    unit: "ir.EventKind",
+    protocol,
+    unit,
     *,
     seed = 0,
     percent = 20,
@@ -476,13 +488,13 @@ impl PyView {
   fn splits(
     &self,
     py: Python<'_>,
-    protocol: &str,
-    unit: &str,
+    protocol: Choice<ProtocolName>,
+    unit: Choice<EventKind>,
     seed: u64,
     percent: u8,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PySplits> {
-    let spec = split_spec(protocol, unit, seed, percent)?;
+    let spec = split_spec(protocol, unit, seed, percent);
     let splits = build(py, &self.inner, cancel, move |view| view.splits(&spec))?;
 
     Ok(PySplits {
@@ -508,13 +520,13 @@ impl PyView {
   fn start_splits(
     &self,
     py: Python<'_>,
-    protocol: &str,
-    unit: &str,
+    protocol: Choice<ProtocolName>,
+    unit: Choice<EventKind>,
     seed: u64,
     percent: u8,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
-    let spec = split_spec(protocol, unit, seed, percent)?;
+    let spec = split_spec(protocol, unit, seed, percent);
 
     start(
       py,
@@ -613,9 +625,10 @@ impl PyView {
   ///     stream: The stream's name.
   ///     unit: The unit event kind of the masks and the split.
   ///     window: `(start_ns, end_ns)` around each anchor's onset; the anchor's own extent when None.
-  ///     policy: Which of the anchors sharing a parent make epochs.
-  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept.
-  ///     protocol: How the split holds subjects, stimuli or tasks out.
+  ///     policy: Which of the anchors sharing a parent make epochs; `'all'` by default.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept; `'exclude'` by
+  ///         default.
+  ///     protocol: How the split holds subjects, stimuli or tasks out; `'loso'` by default.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out or used to calibrate, 1 to 99.
   ///     reference: `'native'`, `'average'`, or a kept channel's name.
@@ -640,23 +653,23 @@ impl PyView {
   ///     >>> len(prepared.folds) == len(prepared.splits.folds)
   ///     True
   #[pyo3(signature = (
-    anchor: "ir.EventKind",
+    anchor,
     stream,
     *,
-    unit: "ir.EventKind",
+    unit,
     window = None,
-    policy: "Policy" = "all",
-    containment: "Containment" = "exclude",
-    protocol: "Protocol" = "loso",
+    policy = Choice(Policy::All),
+    containment = Choice(Containment::Exclude),
+    protocol = Choice(ProtocolName::Loso),
     seed = 0,
     percent = 20,
     reference = "native",
     rate = None,
     fold = None,
     folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
-    transform: "Transform | None" = None,
-    roles: "Role | typing.Iterable[str] | None" = None,
-    per: "Per | None" = None,
+    transform = None,
+    roles: "Role | typing.Iterable[Role] | None" = None,
+    per = None,
     shrinkage = 0.0,
     cancel = None,
   ) -> "Prepared")]
@@ -664,22 +677,22 @@ impl PyView {
   fn prepare(
     &self,
     py: Python<'_>,
-    anchor: &str,
+    anchor: Choice<EventKind>,
     stream: &str,
-    unit: &str,
+    unit: Choice<EventKind>,
     window: Option<(i64, i64)>,
-    policy: &str,
-    containment: &str,
-    protocol: &str,
+    policy: Choice<Policy>,
+    containment: Choice<Containment>,
+    protocol: Choice<ProtocolName>,
     seed: u64,
     percent: u8,
     reference: &str,
     rate: Option<f64>,
     fold: Option<usize>,
     folds: Option<&Bound<'_, PyAny>>,
-    transform: Option<&str>,
+    transform: Option<Choice<TransformName>>,
     roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
+    per: Option<Choice<Per>>,
     shrinkage: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyPrepared> {
@@ -717,9 +730,10 @@ impl PyView {
   ///     stream: The stream's name.
   ///     unit: The unit event kind of the masks and the split.
   ///     window: `(start_ns, end_ns)` around each anchor's onset, or the anchor's own extent.
-  ///     policy: Which of the anchors sharing a parent make epochs.
-  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept.
-  ///     protocol: How the split holds subjects, stimuli or tasks out.
+  ///     policy: Which of the anchors sharing a parent make epochs; `'all'` by default.
+  ///     containment: Whether anchors with an extent outside their ancestors' are excluded or kept; `'exclude'` by
+  ///         default.
+  ///     protocol: How the split holds subjects, stimuli or tasks out; `'loso'` by default.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out or used to calibrate.
   ///     reference: `'native'`, `'average'`, or a kept channel's name.
@@ -743,9 +757,9 @@ impl PyView {
     *,
     unit,
     window = None,
-    policy = "all",
-    containment = "exclude",
-    protocol = "loso",
+    policy = Choice(Policy::All),
+    containment = Choice(Containment::Exclude),
+    protocol = Choice(ProtocolName::Loso),
     seed = 0,
     percent = 20,
     reference = "native",
@@ -762,22 +776,22 @@ impl PyView {
   fn start_prepare(
     &self,
     py: Python<'_>,
-    anchor: &str,
+    anchor: Choice<EventKind>,
     stream: &str,
-    unit: &str,
+    unit: Choice<EventKind>,
     window: Option<(i64, i64)>,
-    policy: &str,
-    containment: &str,
-    protocol: &str,
+    policy: Choice<Policy>,
+    containment: Choice<Containment>,
+    protocol: Choice<ProtocolName>,
     seed: u64,
     percent: u8,
     reference: &str,
     rate: Option<f64>,
     fold: Option<usize>,
     folds: Option<&Bound<'_, PyAny>>,
-    transform: Option<&str>,
+    transform: Option<Choice<TransformName>>,
     roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
+    per: Option<Choice<Per>>,
     shrinkage: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {

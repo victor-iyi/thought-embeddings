@@ -10,6 +10,8 @@ from typing import Final, Literal, final
 
 import numpy.typing
 
+from thought_embeddings.weights import ContentsRecord, FormatInfoRecord
+
 from . import Cancel, Task
 from .store import Store
 
@@ -109,8 +111,8 @@ class Weights:
             name (str): The tensor's name, as `names` lists it.
 
         Returns:
-            numpy.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]: The values, read-only, in the
-            tensor's shape; a scalar comes back as one element.
+            numpy.typing.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]: The values, read-only, in
+            the tensor's shape; a scalar comes back as one element.
 
         Raises:
             KeyError: The file has no such tensor.
@@ -129,8 +131,8 @@ class Weights:
             names (Sequence[str] | None): The tensors to read; every tensor, in file order, when None.
 
         Returns:
-            dict[str, numpy.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]]: Each tensor's name
-            mapped to its values, read-only, in the tensor's shape; a scalar is one element.
+            dict[str, numpy.typing.NDArray[numpy.float32 | numpy.float64 | numpy.int64 | numpy.uint8]]: Each tensor's
+            name mapped to its values, read-only, in the tensor's shape; a scalar is one element.
 
         Raises:
             KeyError: A name is not a tensor of the file; nothing is decoded then.
@@ -214,11 +216,11 @@ def export(
         PosixPath('model.pt')
     """
 
-def formats() -> list[dict[str, object]]:
+def formats() -> list[FormatInfoRecord]:
     """The containers, with what each can do and what it cannot carry.
 
     Returns:
-        list[dict[str, object]]: One record per container: `name`, `extension`, `read` and `write` (whether a module's
+        list[FormatInfoRecord]: One record per container: `name`, `extension`, `read` and `write` (whether a module's
         weights are read from it and written to it), `namings` (the tensor names it can carry), `limits` and `inspect`
         (every container can be inspected).
 
@@ -227,7 +229,7 @@ def formats() -> list[dict[str, object]]:
         ('onnx', False, True)
     """
 
-def inspect(path: str | PathLike[str]) -> dict[str, object]:
+def inspect(path: str | PathLike[str]) -> ContentsRecord:
     """Reads what a weight file holds: its container, tensors, metadata, and graph or archive entries.
 
     The header alone is read, never the tensors, so a file of any size inspects at once. A PyTorch archive lists its
@@ -237,7 +239,7 @@ def inspect(path: str | PathLike[str]) -> dict[str, object]:
         path (str | PathLike[str]): The weight file.
 
     Returns:
-        dict[str, object]: A record: `format`, `tensors` (name, dtype, shape, offset, length and Burn parameter id),
+        ContentsRecord: A record: `format`, `tensors` (name, dtype, shape, offset, length and Burn parameter id),
         `metadata`, `graph` (ONNX only, else None) and `entries` (PyTorch only).
 
     Raises:

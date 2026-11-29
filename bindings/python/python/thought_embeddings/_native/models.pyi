@@ -7,6 +7,8 @@ import typing
 from os import PathLike
 from typing import Final, Literal, final
 
+from thought_embeddings.models import ModelEntryRecord, ModelStateRecord, ParityRecord
+
 from . import Cancel, Task
 from .store import Store
 
@@ -81,7 +83,7 @@ class ModelError(Exception):
             str: The message the error was raised with.
         """
 
-def add(store: Store, name: str, source: str | PathLike[str], *, cancel: Cancel | None = None) -> dict[str, object]:
+def add(store: Store, name: str, source: str | PathLike[str], *, cancel: Cancel | None = None) -> ModelStateRecord:
     """Imports a model's files from a folder, under the keys a fetch would give them.
 
     Every file is read once and checked against the registry's size and checksum before anything is published, so a
@@ -94,7 +96,7 @@ def add(store: Store, name: str, source: str | PathLike[str], *, cancel: Cancel 
         cancel (Cancel | None): Stops the import when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: The model's record, as `status` returns it, after the import.
+        ModelStateRecord: The model's record, as `status` returns it, after the import.
 
     Raises:
         ModelError: The model is unknown, a file is missing from the folder, or differs from the registry's.
@@ -106,14 +108,14 @@ def add(store: Store, name: str, source: str | PathLike[str], *, cancel: Cancel 
         'tiny-bert'
     """
 
-def entry(name: str) -> dict[str, object]:
+def entry(name: str) -> ModelEntryRecord:
     """One model of the registry.
 
     Args:
         name (str): The model's name, as a recipe writes it.
 
     Returns:
-        dict[str, object]: The model's record, as `registry` lists it.
+        ModelEntryRecord: The model's record, as `registry` lists it.
 
     Raises:
         ModelError: The registry has no model of that name (the message lists the names).
@@ -123,7 +125,7 @@ def entry(name: str) -> dict[str, object]:
         'candidate'
     """
 
-def fetch(store: Store, *names: str, token: str | None = None, cancel: Cancel | None = None) -> list[dict[str, object]]:
+def fetch(store: Store, *names: str, token: str | None = None, cancel: Cancel | None = None) -> list[ModelStateRecord]:
     """Downloads the files of some models that the store lacks: the one command that uses the network.
 
     Downloads resume a partial file and are checked against the registry's size and checksum as the bytes arrive; each
@@ -138,7 +140,7 @@ def fetch(store: Store, *names: str, token: str | None = None, cancel: Cancel | 
         cancel (Cancel | None): Stops the fetch when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        list[dict[str, object]]: One record per model, as `status` returns it, after the fetch.
+        list[ModelStateRecord]: One record per model, as `status` returns it, after the fetch.
 
     Raises:
         ModelError: A model is unknown, unpinned or of a licence that is not accepted, or a file differs from the
@@ -151,9 +153,7 @@ def fetch(store: Store, *names: str, token: str | None = None, cancel: Cancel | 
         'e5-base-v2'
     """
 
-def parity(
-    store: Store, name: str, reference: str | PathLike[str], *, cancel: Cancel | None = None
-) -> dict[str, object]:
+def parity(store: Store, name: str, reference: str | PathLike[str], *, cancel: Cancel | None = None) -> ParityRecord:
     """Runs a BERT-family encoder against reference outputs and publishes the record, or finds it.
 
     The gate checks every stored file, the token ids and the hidden states and pooled vectors in `f64` and `f32` against
@@ -166,8 +166,8 @@ def parity(
         cancel (Cancel | None): Stops the gate when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: A record: the gate's `report` with every difference it measured, `passed`, the record's `key`
-        and `outcome`.
+        ParityRecord: A record: the gate's `report` with every difference it measured, `passed`, the record's `key` and
+        `outcome`.
 
     Raises:
         TextError: A file is not in the store, the reference is malformed or names another revision, or the entry is not
@@ -212,11 +212,11 @@ def pin(
         [[model]]
     """
 
-def registry() -> list[dict[str, object]]:
+def registry() -> list[ModelEntryRecord]:
     """Lists every model of the registry.
 
     Returns:
-        list[dict[str, object]]: One record per model: `name`, `status`, `role`, `source` (endpoint, repo, revision and
+        list[ModelEntryRecord]: One record per model: `name`, `status`, `role`, `source` (endpoint, repo, revision and
         files with sizes and SHA-256), `spec` (what a loader builds) and `card` (licence, gate, languages).
 
     Raises:
@@ -319,7 +319,7 @@ def start_verify(store: Store, name: str, *, cancel: Cancel | None = None) -> Ta
         RuntimeError: No event loop is running in this thread.
     """
 
-def status(store: Store, name: str) -> dict[str, object]:
+def status(store: Store, name: str) -> ModelStateRecord:
     """What the store holds of a model's files, with no network.
 
     Args:
@@ -327,7 +327,7 @@ def status(store: Store, name: str) -> dict[str, object]:
         name (str): The model's name.
 
     Returns:
-        dict[str, object]: A record: `name` and `files`, each with its `path`, `bytes`, `key` (None while the registry
+        ModelStateRecord: A record: `name` and `files`, each with its `path`, `bytes`, `key` (None while the registry
         records no checksum) and whether it is `present`.
 
     Raises:
@@ -338,7 +338,7 @@ def status(store: Store, name: str) -> dict[str, object]:
         True
     """
 
-def status_many(store: Store, names: typing.Sequence[str]) -> list[dict[str, object]]:
+def status_many(store: Store, names: typing.Sequence[str]) -> list[ModelStateRecord]:
     """What the store holds of several models' files, with no network: one registry lookup for every name.
 
     Args:
@@ -346,7 +346,7 @@ def status_many(store: Store, names: typing.Sequence[str]) -> list[dict[str, obj
         names (Sequence[str]): The models' names; a name may repeat.
 
     Returns:
-        list[dict[str, object]]: One record per name, in order, as `status` returns it.
+        list[ModelStateRecord]: One record per name, in order, as `status` returns it.
 
     Raises:
         ModelError: The registry has no model of one of the names; nothing is read then.
@@ -356,7 +356,7 @@ def status_many(store: Store, names: typing.Sequence[str]) -> list[dict[str, obj
         ['tiny-bert']
     """
 
-def verify(store: Store, name: str, *, cancel: Cancel | None = None) -> dict[str, object]:
+def verify(store: Store, name: str, *, cancel: Cancel | None = None) -> ModelStateRecord:
     """Hashes a model's stored files again and compares them with the registry.
 
     Args:
@@ -365,7 +365,7 @@ def verify(store: Store, name: str, *, cancel: Cancel | None = None) -> dict[str
         cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: The model's record, as `status` returns it, after the check.
+        ModelStateRecord: The model's record, as `status` returns it, after the check.
 
     Raises:
         ModelError: The model is unknown, or a stored file differs from the registry's size or checksum.

@@ -6,8 +6,12 @@
 //! `__anext__` waits on the async runtime, holding no thread. The thread stops when the run stops being written, when
 //! the iterator is dropped (which fires the thread's [`Cancel`]), or when a read fails, which the iterator then raises.
 
+mod event;
+mod filter;
+mod follow;
 mod next;
 mod queue;
+mod read;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,200 +20,18 @@ use std::time::{Duration, Instant};
 use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use serde_json::Value;
-use the::runs::reader::{Following, ReadLine, Source};
-use the::runs::{RunFollower, RunReader};
+use the::runs::RunReader;
 use the::store::{Cancel, Key, Store};
 
-use super::job::Job;
-use super::to_py_runs;
 use crate::cancel::POLL;
-use crate::convert::{self, plain};
-use crate::view::{Record, array};
+use crate::runs::job::Job;
+use crate::runs::to_py_runs;
+use crate::view::array;
+pub(crate) use event::PyEvent;
+pub(crate) use filter::EventFilter;
+use follow::follow_run;
 use queue::{Queue, Taken};
-
-// The follower returns as soon as something is new, so this only bounds how long one wait lasts.
-/// The longest one wait of a follower for new lines.
-const WAIT: Duration = Duration::from_secs(60);
-
-/// The kinds of event a run writes, in the schema's order.
-pub(crate) const EVENT_KINDS: [&str; the::runs::event::KINDS.len()] = the::runs::event::KINDS;
-
-// `Events.table` holds each kind as its index into `EVENT_KINDS`, one byte.
-const _: () = assert!(
-  EVENT_KINDS.len() <= u8::MAX as usize,
-  "an event kind's code must fit in one byte"
-);
-
-/// Which events an iterator yields: those after a sequence number, of some kinds.
-#[derive(Clone)]
-pub(crate) struct EventFilter {
-  /// Only events with a larger sequence number; `None` for all.
-  after: Option<u64>,
-  /// Only these kinds; `None` for all.
-  kinds: Option<Vec<String>>,
-}
-
-impl EventFilter {
-  /// The filter for `after` (negative for all) and `kinds`.
-  ///
-  /// # Errors
-  ///
-  /// `ValueError` naming the kinds when one is not a kind.
-  pub(crate) fn new(after: i64, kinds: Option<Vec<String>>) -> PyResult<Self> {
-    if let Some(unknown) = kinds
-      .iter()
-      .flatten()
-      .find(|kind| !EVENT_KINDS.contains(&kind.as_str()))
-    {
-      return Err(PyValueError::new_err(format!(
-        "unknown event kind {unknown:?}; choose one of {}",
-        EVENT_KINDS.join(", ")
-      )));
-    }
-
-    Ok(Self {
-      after: u64::try_from(after).ok(),
-      kinds,
-    })
-  }
-
-  /// Whether `line` passes.
-  fn admits(&self, line: &ReadLine) -> bool {
-    self.after.is_none_or(|after| line.line.seq > after)
-      && self
-        .kinds
-        .as_ref()
-        .is_none_or(|kinds| kinds.iter().any(|kind| kind == line.line.event.kind().name()))
-  }
-}
-
-/// One event, read off the run's log, owned so it can cross threads.
-#[derive(Clone)]
-struct Read {
-  /// The sequence number.
-  seq: u64,
-  /// Unix seconds.
-  t: f64,
-  /// Units done.
-  u: u64,
-  /// The kind.
-  kind: &'static str,
-  /// The line as the journal holds it.
-  data: Value,
-  /// The attempt that wrote it.
-  attempt: u32,
-  /// Whether a later attempt did its work again.
-  lost: bool,
-  /// Where it was read: an artifact's key, or `journal`.
-  source: String,
-}
-
-/// `line` as an owned event.
-///
-/// # Errors
-///
-/// A line that does not encode, as a message.
-fn read(line: &ReadLine) -> Result<Read, String> {
-  let bytes = line.line.encode().map_err(|error| error.to_string())?;
-  let data = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-
-  Ok(Read {
-    seq: line.line.seq,
-    t: line.line.t,
-    u: line.line.u,
-    kind: line.line.event.kind().name(),
-    data,
-    attempt: line.attempt,
-    lost: line.lost,
-    source: match line.source {
-      Source::Artifact(key) => key.to_hex(),
-      Source::Journal => "journal".to_owned(),
-    },
-  })
-}
-
-/// One event of a run's log: its sequence number, time, units and kind, and the line as the journal holds it.
-///
-/// Example:
-///     >>> event = next(iter(run.events()))
-///     >>> event.kind, event.seq
-///     ('open', 0)
-#[pyclass(name = "Event", module = "thought_embeddings.runs", frozen)]
-pub(crate) struct PyEvent {
-  /// The event.
-  inner: Arc<Read>,
-}
-
-#[pymethods]
-impl PyEvent {
-  /// The sequence number: dense from 0 per run, across attempts and segments.
-  #[getter]
-  fn seq(&self) -> u64 {
-    self.inner.seq
-  }
-
-  /// When it was written, in Unix seconds.
-  #[getter]
-  fn t(&self) -> f64 {
-    self.inner.t
-  }
-
-  /// The units done when it was written.
-  #[getter]
-  fn u(&self) -> u64 {
-    self.inner.u
-  }
-
-  /// The kind, by its name in `EVENT_KINDS`.
-  #[getter]
-  fn kind(&self) -> &'static str {
-    self.inner.kind
-  }
-
-  /// The attempt that wrote it; 0 when nothing says.
-  #[getter]
-  fn attempt(&self) -> u32 {
-    self.inner.attempt
-  }
-
-  /// Whether a later attempt did its work again: drawn as a ghost, never as the curve.
-  #[getter]
-  fn lost(&self) -> bool {
-    self.inner.lost
-  }
-
-  /// Where it was read: a segment's or the record's key, or `journal` for the live stretch.
-  #[getter]
-  fn source(&self) -> String {
-    self.inner.source.clone()
-  }
-
-  /// The line as the journal holds it, `k`, `seq`, `t` and `u` included; a score's card is Verdict's JSON.
-  #[getter]
-  fn data<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    Ok(Record(plain(py, &self.inner.data)?))
-  }
-
-  /// The event as Python would spell a summary of it.
-  ///
-  /// Returns:
-  ///     The text.
-  ///
-  /// Example:
-  ///     >>> event
-  ///     Event(seq=0, kind='open', u=0, attempt=1, lost=False)
-  fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-    Ok(format!(
-      "Event(seq={}, kind={}, u={}, attempt={}, lost={})",
-      self.inner.seq,
-      convert::repr(py, self.inner.kind)?,
-      self.inner.u,
-      self.inner.attempt,
-      convert::repr(py, self.inner.lost)?
-    ))
-  }
-}
+use read::{Read, columns, read};
 
 /// Where an iterator takes its next event: a list read once, or a follower's queue.
 enum Feed {
@@ -217,22 +39,6 @@ enum Feed {
   Once(Mutex<VecDeque<Read>>),
   /// The follower's queue; an error ends it.
   Follow(Arc<Queue>),
-}
-
-/// The columns of `Events.table`.
-struct Columns {
-  /// Sequence numbers.
-  seq: Vec<u64>,
-  /// Unix seconds.
-  t: Vec<f64>,
-  /// Units done.
-  u: Vec<u64>,
-  /// Kinds, as indices into `EVENT_KINDS`.
-  kind: Vec<u8>,
-  /// Attempts.
-  attempt: Vec<u32>,
-  /// 1 where a later attempt did the work again.
-  lost: Vec<u8>,
 }
 
 /// A run's events, in sequence order; with `follow`, new ones as they are written.
@@ -327,79 +133,6 @@ impl PyEvents {
       stop,
     })
   }
-}
-
-/// Follows `run` while it is written, putting each admitted event on `queue` once, in order; stops when the run is no
-/// longer written (after its last lines), `cancel` fires, or a read fails, which ends the queue with the error.
-///
-/// A run this process's `job` trains is followed until the job ends: the follower waits for a run with no log yet, and
-/// reads on into the job's attempt of a run that ended before it.
-fn follow_run(store: &Store, run: &Key, filter: &EventFilter, job: Option<&Job>, queue: &Queue, cancel: &Cancel) {
-  let taking = || job.is_some_and(|job| !job.has_ended());
-
-  let mut reader = match RunFollower::open_taken(store, run, cancel, taking) {
-    Ok(Some(reader)) => reader,
-    Ok(None) => return queue.finish(Ok(())),
-    Err(error) => return queue.finish(Err(error.to_string())),
-  };
-
-  loop {
-    if cancel.is_cancelled() {
-      return queue.finish(Ok(()));
-    }
-
-    let followed = match reader.wait_taken(WAIT, cancel, taking) {
-      Ok(followed) => followed,
-      Err(error) => return queue.finish(Err(error.to_string())),
-    };
-
-    let mut batch = Vec::with_capacity(followed.lines.len());
-
-    for line in followed.lines.iter().filter(|line| filter.admits(line)) {
-      match read(line) {
-        Ok(read) => batch.push(read),
-        Err(message) => {
-          queue.push(batch, cancel);
-
-          return queue.finish(Err(message));
-        }
-      }
-    }
-
-    if !queue.push(batch, cancel) {
-      return queue.finish(Ok(()));
-    }
-
-    if followed.following != Following::Live {
-      return queue.finish(Ok(()));
-    }
-  }
-}
-
-/// The columns of `reads`, in order.
-fn columns<'a>(reads: impl ExactSizeIterator<Item = &'a Read>) -> Columns {
-  let count = reads.len();
-  let mut columns = Columns {
-    seq: Vec::with_capacity(count),
-    t: Vec::with_capacity(count),
-    u: Vec::with_capacity(count),
-    kind: Vec::with_capacity(count),
-    attempt: Vec::with_capacity(count),
-    lost: Vec::with_capacity(count),
-  };
-
-  for read in reads {
-    let code = EVENT_KINDS.iter().position(|kind| *kind == read.kind).unwrap_or(0);
-
-    columns.seq.push(read.seq);
-    columns.t.push(read.t);
-    columns.u.push(read.u);
-    columns.kind.push(u8::try_from(code).unwrap_or(u8::MAX));
-    columns.attempt.push(read.attempt);
-    columns.lost.push(u8::from(read.lost));
-  }
-
-  columns
 }
 
 #[pymethods]

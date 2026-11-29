@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use the::verdict::GalleryName;
 
 use super::calls::{FloorsCall, LosoCall, ScoreCall, cards_dict};
 use crate::cancel::{PyCancel, job_cancel};
+use crate::choice::Choice;
 use crate::store::PyStore;
 use crate::task::{PyTask, start_thread};
 use crate::verdict::embeddings::PyEmbeddings;
@@ -42,10 +44,10 @@ use crate::verdict::{PyLoso, PyScorecard, to_py_verdict};
   embeddings,
   *,
   trained_on,
-  gallery = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   holdout = None,
-  queries = None,
+  queries: "numpy.typing.ArrayLike | None" = None,
   floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
@@ -60,7 +62,7 @@ pub(crate) fn start_score(
   py: Python<'_>,
   embeddings: &PyEmbeddings,
   trained_on: &Bound<'_, PyAny>,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   holdout: Option<&str>,
   queries: Option<&Bound<'_, PyAny>>,
@@ -77,7 +79,7 @@ pub(crate) fn start_score(
     py,
     embeddings,
     trained_on,
-    gallery,
+    gallery.0,
     tol,
     holdout,
     queries,
@@ -129,7 +131,7 @@ pub(crate) fn start_score(
   embeddings,
   *,
   trained_on,
-  gallery = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   subjects: "typing.Sequence[str] | None" = None,
   floors: "typing.Sequence[str] | None" = None,
@@ -146,7 +148,7 @@ pub(crate) fn start_loso(
   py: Python<'_>,
   embeddings: &PyEmbeddings,
   trained_on: &Bound<'_, PyAny>,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   subjects: Option<Vec<String>>,
   floors: Option<Vec<String>>,
@@ -161,7 +163,7 @@ pub(crate) fn start_loso(
   let body = LosoCall::parse(
     embeddings,
     trained_on,
-    gallery,
+    gallery.0,
     tol,
     subjects,
     floors,
@@ -211,10 +213,10 @@ pub(crate) fn start_loso(
 #[pyo3(signature = (
   embeddings,
   *,
-  gallery = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   holdout = None,
-  queries = None,
+  queries: "numpy.typing.ArrayLike | None" = None,
   floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
@@ -228,7 +230,7 @@ pub(crate) fn start_loso(
 pub(crate) fn start_floors(
   py: Python<'_>,
   embeddings: &PyEmbeddings,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   holdout: Option<&str>,
   queries: Option<&Bound<'_, PyAny>>,
@@ -244,7 +246,7 @@ pub(crate) fn start_floors(
   let body = FloorsCall::parse(
     py,
     embeddings,
-    gallery,
+    gallery.0,
     tol,
     holdout,
     queries,

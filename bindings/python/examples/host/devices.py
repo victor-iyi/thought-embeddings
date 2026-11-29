@@ -34,7 +34,8 @@ def main() -> None:
     #    replaced by the CPU.
     for name in ('tpu', 'cuda'):
         try:
-            the.compute.resolve(name)
+            # `tpu` is no device at all: the type says so, and the run-time check refuses it the same way.
+            the.compute.resolve(name)  # type: ignore[arg-type]
         except the.compute.ComputeError as error:
             print(f'4. {name!r}: {str(error)[:90]}...')
 

@@ -20,6 +20,11 @@ use crate::convert::plain;
 use crate::error::native_error;
 use crate::store::{PyStore, to_py};
 use crate::task::{PyTask, start_async, start_thread};
+use crate::view::{Typed, record_hint};
+
+record_hint!(EntryHint, EntriesHint, "thought_embeddings.models", "ModelEntryRecord");
+record_hint!(StateHint, StatesHint, "thought_embeddings.models", "ModelStateRecord");
+record_hint!(ParityHint, "thought_embeddings.models", "ParityRecord");
 
 native_error! {
   /// An error raised by the model registry or a model's Hub files.
@@ -96,11 +101,10 @@ pub(crate) fn find_entry(name: &str) -> PyResult<ModelEntry> {
 ///     >>> [entry['name'] for entry in _native.models.registry()][0]
 ///     'tiny-bert'
 #[pyfunction]
-#[pyo3(signature = () -> "list[dict[str, object]]")]
-pub(crate) fn registry(py: Python<'_>) -> PyResult<Py<PyAny>> {
+pub(crate) fn registry(py: Python<'_>) -> PyResult<Typed<'_, EntriesHint>> {
   let registry = py.detach(find_registry)?;
 
-  Ok(plain(py, &registry.entries())?.unbind())
+  Ok(Typed::new(plain(py, &registry.entries())?))
 }
 
 /// One model of the registry.
@@ -118,12 +122,11 @@ pub(crate) fn registry(py: Python<'_>) -> PyResult<Py<PyAny>> {
 ///     >>> _native.models.entry('tiny-bert')['status']
 ///     'candidate'
 #[pyfunction]
-#[pyo3(signature = (name) -> "dict[str, object]")]
-pub(crate) fn entry(py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
+pub(crate) fn entry<'py>(py: Python<'py>, name: &str) -> PyResult<Typed<'py, EntryHint>> {
   let name = name.to_owned();
   let entry = py.detach(move || find_entry(&name))?;
 
-  Ok(plain(py, &entry)?.unbind())
+  Ok(Typed::new(plain(py, &entry)?))
 }
 
 /// What the store holds of a model's files, with no network.
@@ -143,8 +146,7 @@ pub(crate) fn entry(py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
 ///     >>> _native.models.status(store, 'tiny-bert')['files'][0]['present']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, name) -> "dict[str, object]")]
-pub(crate) fn status(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py<PyAny>> {
+pub(crate) fn status<'py>(py: Python<'py>, store: &PyStore, name: &str) -> PyResult<Typed<'py, StateHint>> {
   let (store, name) = (store.inner.clone(), name.to_owned());
 
   let state = py.detach(move || -> PyResult<ModelState> {
@@ -153,7 +155,7 @@ pub(crate) fn status(py: Python<'_>, store: &PyStore, name: &str) -> PyResult<Py
     the::hub::status(&store, &entry).map_err(to_py_model)
   })?;
 
-  Ok(plain(py, &state)?.unbind())
+  Ok(Typed::new(plain(py, &state)?))
 }
 
 /// The Hub's options from the environment, with `token` in place of `THE_HF_TOKEN` when one is given.
@@ -204,14 +206,14 @@ fn entries(names: &[String]) -> Result<Vec<ModelEntry>, Error> {
 ///     >>> _native.models.fetch(store, 'e5-base-v2')[0]['name']
 ///     'e5-base-v2'
 #[pyfunction]
-#[pyo3(signature = (store, *names: "str", token = None, cancel = None) -> "list[dict[str, object]]")]
-pub(crate) fn fetch(
-  py: Python<'_>,
+#[pyo3(signature = (store, *names: "str", token = None, cancel = None))]
+pub(crate) fn fetch<'py>(
+  py: Python<'py>,
   store: &PyStore,
   names: Vec<String>,
   token: Option<String>,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, StatesHint>> {
   let store = store.inner.clone();
   let cancel = job_cancel(cancel.map(Bound::get));
   let watch = cancel.clone();
@@ -228,7 +230,7 @@ pub(crate) fn fetch(
     },
   )?;
 
-  Ok(plain(py, &states)?.unbind())
+  Ok(Typed::new(plain(py, &states)?))
 }
 
 /// Starts `fetch` and returns its `Task` at once: the downloads run on the async runtime, holding no thread.
@@ -312,20 +314,20 @@ fn adding(
 ///     >>> _native.models.add(store, 'tiny-bert', 'downloads/tiny-bert')['name']
 ///     'tiny-bert'
 #[pyfunction]
-#[pyo3(signature = (store, name, source, *, cancel = None) -> "dict[str, object]")]
-pub(crate) fn add(
-  py: Python<'_>,
+#[pyo3(signature = (store, name, source, *, cancel = None))]
+pub(crate) fn add<'py>(
+  py: Python<'py>,
   store: &PyStore,
   name: &str,
   source: PathBuf,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, StateHint>> {
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (adding(store.inner.clone(), name.to_owned(), source), cancel.clone());
 
   let state = run_cancellable(py, "add-model", &cancel, std::convert::identity, move || body(&watch))?;
 
-  Ok(plain(py, &state)?.unbind())
+  Ok(Typed::new(plain(py, &state)?))
 }
 
 /// Starts `add` and returns its `Task` at once: the files are checked and published on a Task thread.
@@ -389,13 +391,13 @@ fn verifying(store: Store, name: String) -> impl FnOnce(&Cancel) -> PyResult<Mod
 ///     >>> _native.models.verify(store, 'tiny-bert')['files'][0]['present']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, name, *, cancel = None) -> "dict[str, object]")]
-pub(crate) fn verify(
-  py: Python<'_>,
+#[pyo3(signature = (store, name, *, cancel = None))]
+pub(crate) fn verify<'py>(
+  py: Python<'py>,
   store: &PyStore,
   name: &str,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, StateHint>> {
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (verifying(store.inner.clone(), name.to_owned()), cancel.clone());
 
@@ -403,7 +405,7 @@ pub(crate) fn verify(
     body(&watch)
   })?;
 
-  Ok(plain(py, &state)?.unbind())
+  Ok(Typed::new(plain(py, &state)?))
 }
 
 /// Starts `verify` and returns its `Task` at once: the files are hashed on a Task thread.

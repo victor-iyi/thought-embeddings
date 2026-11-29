@@ -27,17 +27,398 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from types import MappingProxyType
-from typing import Final, cast
+from typing import Final, Literal, TypedDict, cast
 
 from .._native import Cancel
 from .._native import models as _native
-from ..store import Store
+from ..store import Json, Outcome, Store
+from ..text import LoadReportRecord
 
 LicenseClass = _native.LicenseClass
 ModelRole = _native.ModelRole
 ModelStatus = _native.ModelStatus
 
-type _Record = Mapping[str, object]
+
+class ModelFileRecord(TypedDict):
+    """One file of a model as the registry lists it: what `ModelFile` is read from.
+
+    Attributes:
+        path (str): The file's path inside the repository.
+        bytes (int): Its size in bytes; 0 while the entry is a candidate.
+        sha256 (str): Its SHA-256 as lowercase hex; empty while the entry is a candidate.
+
+    Example:
+        >>> from thought_embeddings.models import ModelFileRecord
+        >>> file: ModelFileRecord = {'path': 'vocab.txt', 'bytes': 12, 'sha256': ''}
+        >>> file['bytes']
+        12
+    """
+
+    path: str
+    bytes: int
+    sha256: str
+
+
+class ModelSourceRecord(TypedDict):
+    """Where a model's files are: the Hub, the repository, the commit and the files.
+
+    Attributes:
+        endpoint (str): The Hub the files come from.
+        repo (str): The repository, `owner/name`.
+        revision (str): The commit, as 40 lowercase hex digits.
+        files (list[ModelFileRecord]): The files a loader reads.
+
+    Example:
+        >>> from thought_embeddings.models import ModelSourceRecord
+        >>> sorted(ModelSourceRecord.__required_keys__)
+        ['endpoint', 'files', 'repo', 'revision']
+    """
+
+    endpoint: str
+    repo: str
+    revision: str
+    files: list[ModelFileRecord]
+
+
+class PoolingRecord(TypedDict):
+    """How a text encoder's token vectors become one vector.
+
+    Attributes:
+        kind (Literal['masked_mean', 'cls', 'max']): How the tokens are combined.
+        normalize (bool): Whether the vector is scaled to unit length.
+
+    Example:
+        >>> from thought_embeddings.models import PoolingRecord
+        >>> pooling: PoolingRecord = {'kind': 'masked_mean', 'normalize': True}
+        >>> pooling['kind']
+        'masked_mean'
+    """
+
+    kind: Literal['masked_mean', 'cls', 'max']
+    normalize: bool
+
+
+class PrefixesRecord(TypedDict):
+    """The text a model expects in front of its input, by use.
+
+    Attributes:
+        query (str): Before a query; empty for none.
+        passage (str): Before a passage; empty for none.
+
+    Example:
+        >>> from thought_embeddings.models import PrefixesRecord
+        >>> prefixes: PrefixesRecord = {'query': 'query: ', 'passage': 'passage: '}
+        >>> prefixes['query']
+        'query: '
+    """
+
+    query: str
+    passage: str
+
+
+class TextEncoderSpecRecord(TypedDict):
+    """What a loader builds a transformer text encoder from.
+
+    Attributes:
+        family (Literal['bert', 'xlm-roberta', 'static']): The architecture.
+        pooling (PoolingRecord): How tokens become one vector.
+        prefixes (PrefixesRecord): What goes before the input.
+        use_prefix (Literal['query', 'passage'] | None): Which prefix a run uses, if any.
+        max_length (int): The longest input in tokens; 0 for a candidate.
+        dim (int): The width of the output vector; 0 for a candidate.
+
+    Example:
+        >>> from thought_embeddings.models import TextEncoderSpecRecord
+        >>> sorted(TextEncoderSpecRecord.__required_keys__)[:3]
+        ['dim', 'family', 'max_length']
+    """
+
+    family: Literal['bert', 'xlm-roberta', 'static']
+    pooling: PoolingRecord
+    prefixes: PrefixesRecord
+    use_prefix: Literal['query', 'passage'] | None
+    max_length: int
+    dim: int
+
+
+class StaticEmbeddingSpecRecord(TypedDict):
+    """What a loader builds a static table of word-piece vectors from.
+
+    Attributes:
+        normalize (bool): Whether the averaged vector is scaled to unit length.
+        dim (int): The width of the vectors.
+
+    Example:
+        >>> from thought_embeddings.models import StaticEmbeddingSpecRecord
+        >>> spec: StaticEmbeddingSpecRecord = {'normalize': True, 'dim': 256}
+        >>> spec['dim']
+        256
+    """
+
+    normalize: bool
+    dim: int
+
+
+# The spec is externally tagged, as serde writes an enum: a one-key object naming the variant, or a bare name for a
+# variant without fields.
+class TextEncoderSpec(TypedDict):
+    """A text encoder's spec under its variant's name, as an entry's `spec` holds it.
+
+    Attributes:
+        TextEncoder (TextEncoderSpecRecord): The spec.
+
+    Example:
+        >>> from thought_embeddings.models import TextEncoderSpec
+        >>> list(TextEncoderSpec.__required_keys__)
+        ['TextEncoder']
+    """
+
+    TextEncoder: TextEncoderSpecRecord
+
+
+class StaticEmbeddingSpec(TypedDict):
+    """A static table's spec under its variant's name, as an entry's `spec` holds it.
+
+    Attributes:
+        StaticEmbedding (StaticEmbeddingSpecRecord): The spec.
+
+    Example:
+        >>> from thought_embeddings.models import StaticEmbeddingSpec
+        >>> list(StaticEmbeddingSpec.__required_keys__)
+        ['StaticEmbedding']
+    """
+
+    StaticEmbedding: StaticEmbeddingSpecRecord
+
+
+type ModelSpecRecord = TextEncoderSpec | StaticEmbeddingSpec | Literal['Tokenizer', 'LanguageModel']
+"""What a loader builds from an entry's files: a tagged spec, or the bare name of a kind that has no fields.
+
+Example:
+    >>> from thought_embeddings.models import ModelSpecRecord
+    >>> spec: ModelSpecRecord = 'Tokenizer'
+    >>> spec
+    'Tokenizer'
+"""
+
+
+class ModelCardRecord(TypedDict):
+    """An entry's licence and gate.
+
+    Attributes:
+        license (str): The licence's identifier.
+        license_class (LicenseClass): Whether the licence is permissive, restricted or not accepted.
+        gated (bool): Whether the repository asks for a token.
+        languages (list[str]): The languages the model covers; empty when the registry records none.
+
+    Example:
+        >>> from thought_embeddings.models import ModelCardRecord
+        >>> sorted(ModelCardRecord.__required_keys__)
+        ['gated', 'languages', 'license', 'license_class']
+    """
+
+    license: str
+    license_class: LicenseClass
+    gated: bool
+    languages: list[str]
+
+
+class ModelEntryRecord(TypedDict):
+    """One registry entry as the native `registry` and `entry` return it: what `ModelEntry` is read from.
+
+    Attributes:
+        name (str): What a recipe writes.
+        status (ModelStatus): How far the entry has been checked.
+        role (ModelRole): What it is used for.
+        source (ModelSourceRecord): Where its files are.
+        spec (ModelSpecRecord): What a loader builds from them.
+        card (ModelCardRecord): Its licence and gate.
+
+    Example:
+        >>> from thought_embeddings.models import ModelEntryRecord
+        >>> sorted(ModelEntryRecord.__required_keys__)
+        ['card', 'name', 'role', 'source', 'spec', 'status']
+    """
+
+    name: str
+    status: ModelStatus
+    role: ModelRole
+    source: ModelSourceRecord
+    spec: ModelSpecRecord
+    card: ModelCardRecord
+
+
+class FileStateRecord(TypedDict):
+    """One file of a model and whether the store holds it: what `FileState` is read from.
+
+    Attributes:
+        path (str): The file's path inside the repository.
+        bytes (int): Its size in bytes, as the registry says.
+        key (str | None): Its artifact's key, or None while the registry records no checksum for it.
+        present (bool): Whether the store holds it.
+
+    Example:
+        >>> from thought_embeddings.models import FileStateRecord
+        >>> file: FileStateRecord = {'path': 'vocab.txt', 'bytes': 12, 'key': None, 'present': False}
+        >>> file['present']
+        False
+    """
+
+    path: str
+    bytes: int
+    key: str | None
+    present: bool
+
+
+class ModelStateRecord(TypedDict):
+    """What the store holds of one model, as `status`, `fetch`, `add` and `verify` return it.
+
+    Attributes:
+        name (str): The model's name.
+        files (list[FileStateRecord]): Each file, in the registry's order.
+
+    Example:
+        >>> from thought_embeddings.models import ModelStateRecord
+        >>> state: ModelStateRecord = {'name': 'tiny-bert', 'files': []}
+        >>> state['name']
+        'tiny-bert'
+    """
+
+    name: str
+    files: list[FileStateRecord]
+
+
+class TolerancesRecord(TypedDict):
+    """The bounds a parity gate holds an encoder to.
+
+    Attributes:
+        hidden_f64 (float): The largest f64 hidden-state difference.
+        pooled_f64 (float): The largest f64 pooled difference.
+        pooled_f32 (float): The largest f32 pooled difference.
+        hidden_f32_over_sdpa (float): The f32 hidden-state difference allowed, as a multiple of the reference's own.
+        control_factor (float): How many times the f64 hidden tolerance each negative control must miss by.
+
+    Example:
+        >>> from thought_embeddings.models import TolerancesRecord
+        >>> 'control_factor' in TolerancesRecord.__required_keys__
+        True
+    """
+
+    hidden_f64: float
+    pooled_f64: float
+    pooled_f32: float
+    hidden_f32_over_sdpa: float
+    control_factor: float
+
+
+class BatchDiffRecord(TypedDict):
+    """One reference batch's differences, as a parity report lists them.
+
+    Attributes:
+        batch (int): The batch's index.
+        shape (list[int]): Its `[texts, tokens]`.
+        padded (bool): Whether it holds padding.
+        longest (int): Its longest text in tokens.
+        ids_equal (bool): Whether the token ids agree with the reference.
+        hidden_f64 (float | None): The largest f64 hidden-state difference; None when not finite.
+        pooled_f64 (float | None): The largest f64 pooled difference; None when not finite.
+        hidden_f32 (float | None): The largest f32 hidden-state difference; None when not finite.
+        pooled_f32 (float | None): The largest f32 pooled difference; None when not finite.
+
+    Example:
+        >>> from thought_embeddings.models import BatchDiffRecord
+        >>> 'ids_equal' in BatchDiffRecord.__required_keys__
+        True
+    """
+
+    batch: int
+    shape: list[int]
+    padded: bool
+    longest: int
+    ids_equal: bool
+    hidden_f64: float | None
+    pooled_f64: float | None
+    hidden_f32: float | None
+    pooled_f32: float | None
+
+
+class ControlRecord(TypedDict):
+    """One negative control of a parity gate: an encoder with a known defect, which must miss the reference.
+
+    Attributes:
+        defect (Literal['none', 'tanh_gelu', 'swapped_epsilon', 'inverted_mask', 'no_mask']): The defect.
+        hidden_f64 (float | None): Its largest f64 hidden-state difference; None when not finite.
+        passed (bool): Whether it missed by the factor the gate asks.
+
+    Example:
+        >>> from thought_embeddings.models import ControlRecord
+        >>> control: ControlRecord = {'defect': 'no_mask', 'hidden_f64': 0.5, 'passed': True}
+        >>> control['defect']
+        'no_mask'
+    """
+
+    defect: Literal['none', 'tanh_gelu', 'swapped_epsilon', 'inverted_mask', 'no_mask']
+    hidden_f64: float | None
+    passed: bool
+
+
+class ParityReportRecord(TypedDict):
+    """Everything a parity gate measured, as a parity record's `report` holds it.
+
+    Attributes:
+        model (str): The entry.
+        revision (str): The commit the reference and the files are.
+        tolerances (TolerancesRecord): The bounds applied.
+        files_verified (int): The files whose size and SHA-256 were checked.
+        load_f64 (LoadReportRecord): The load in f64.
+        load_f32 (LoadReportRecord): The load in f32.
+        texts (int): The texts whose ids were compared, per prefix.
+        token_mismatches (list[list[int | str]]): Each text whose ids differ, as `[index, prefix name]`.
+        batches (list[BatchDiffRecord]): Each batch's differences.
+        sdpa_f32 (float | None): The reference's eager-against-SDPA difference in f32; None when not finite.
+        controls (list[ControlRecord]): The negative controls.
+        failures (list[str]): What failed; empty when the gate passed.
+
+    Example:
+        >>> from thought_embeddings.models import ParityReportRecord
+        >>> len(ParityReportRecord.__required_keys__)
+        12
+    """
+
+    model: str
+    revision: str
+    tolerances: TolerancesRecord
+    files_verified: int
+    load_f64: LoadReportRecord
+    load_f32: LoadReportRecord
+    texts: int
+    token_mismatches: list[list[int | str]]
+    batches: list[BatchDiffRecord]
+    sdpa_f32: float | None
+    controls: list[ControlRecord]
+    failures: list[str]
+
+
+class ParityRecord(TypedDict):
+    """A parity gate's published record, as the native `parity` returns it: what `Parity` is read from.
+
+    Attributes:
+        key (str): The record's key in the store.
+        outcome (Outcome): Whether the record was `created` now or found (`hit`).
+        passed (bool): Whether every check held.
+        report (ParityReportRecord): Everything the gate measured.
+
+    Example:
+        >>> from thought_embeddings.models import ParityRecord
+        >>> sorted(ParityRecord.__required_keys__)
+        ['key', 'outcome', 'passed', 'report']
+    """
+
+    key: str
+    outcome: Outcome
+    passed: bool
+    report: ParityReportRecord
+
 
 STATUSES: Final = tuple(_native.STATUSES)
 """The statuses an entry has."""
@@ -64,13 +445,9 @@ class ModelFile:
     sha256: str
 
     @staticmethod
-    def _from(record: _Record) -> ModelFile:
+    def _from(record: ModelFileRecord) -> ModelFile:
         """Reads one file record."""
-        return ModelFile(
-            path=cast('str', record['path']),
-            bytes=cast('int', record['bytes']),
-            sha256=cast('str', record['sha256']),
-        )
+        return ModelFile(path=record['path'], bytes=record['bytes'], sha256=record['sha256'])
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,9 +477,10 @@ class ModelEntry:
     repo: str
     revision: str
     files: tuple[ModelFile, ...]
-    spec: _Record = field(hash=False)
+    # The spec's fields depend on the model's role (a width, a pooling, prefixes), so it stays a JSON mapping.
+    spec: Mapping[str, Json] = field(hash=False)
     license: str
-    license_class: str
+    license_class: LicenseClass
     gated: bool
     languages: tuple[str, ...]
 
@@ -114,25 +492,25 @@ class ModelEntry:
         return width if isinstance(width, int) else None
 
     @staticmethod
-    def _from(record: _Record) -> ModelEntry:
+    def _from(record: ModelEntryRecord) -> ModelEntry:
         """Reads one entry record, every key once."""
-        source = cast('_Record', record['source'])
-        card = cast('_Record', record['card'])
-        spec = record['spec']
+        source, card, spec = record['source'], record['card'], record['spec']
+        # The one variant's fields, untagged; a kind without fields has none. Every field is a JSON value.
+        fields = {} if isinstance(spec, str) else cast('dict[str, Json]', next(iter(spec.values())))
 
         return ModelEntry(
-            name=cast('str', record['name']),
-            status=cast('ModelStatus', record['status']),
-            role=cast('ModelRole', record['role']),
-            endpoint=cast('str', source['endpoint']),
-            repo=cast('str', source['repo']),
-            revision=cast('str', source['revision']),
-            files=tuple(ModelFile._from(file) for file in cast('list[_Record]', source['files'])),
-            spec=MappingProxyType(dict(cast('_Record', next(iter(spec.values()))) if isinstance(spec, dict) else {})),
-            license=cast('str', card['license']),
-            license_class=cast('str', card['license_class']),
-            gated=cast('bool', card['gated']),
-            languages=tuple(cast('list[str]', card['languages'])),
+            name=record['name'],
+            status=record['status'],
+            role=record['role'],
+            endpoint=source['endpoint'],
+            repo=source['repo'],
+            revision=source['revision'],
+            files=tuple(ModelFile._from(file) for file in source['files']),
+            spec=MappingProxyType(dict(fields)),
+            license=card['license'],
+            license_class=card['license_class'],
+            gated=card['gated'],
+            languages=tuple(card['languages']),
         )
 
 
@@ -153,14 +531,9 @@ class FileState:
     present: bool
 
     @staticmethod
-    def _from(record: _Record) -> FileState:
+    def _from(record: FileStateRecord) -> FileState:
         """Reads one file state record."""
-        return FileState(
-            path=cast('str', record['path']),
-            bytes=cast('int', record['bytes']),
-            key=cast('str | None', record['key']),
-            present=cast('bool', record['present']),
-        )
+        return FileState(path=record['path'], bytes=record['bytes'], key=record['key'], present=record['present'])
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,12 +564,9 @@ class ModelState:
         return sum(file.bytes for file in self.files if not file.present)
 
     @staticmethod
-    def _from(record: _Record) -> ModelState:
+    def _from(record: ModelStateRecord) -> ModelState:
         """Reads one model state record."""
-        return ModelState(
-            name=cast('str', record['name']),
-            files=tuple(FileState._from(file) for file in cast('list[_Record]', record['files'])),
-        )
+        return ModelState(name=record['name'], files=tuple(FileState._from(file) for file in record['files']))
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,22 +588,22 @@ class Parity:
     passed: bool
     failures: tuple[str, ...]
     key: str
-    outcome: str
-    report: _Record = field(hash=False)
+    outcome: Outcome
+    report: ParityReportRecord = field(hash=False)
 
     @staticmethod
-    def _from(record: _Record) -> Parity:
+    def _from(record: ParityRecord) -> Parity:
         """Reads one parity record."""
-        report = cast('_Record', record['report'])
+        report = record['report']
 
         return Parity(
-            model=cast('str', report['model']),
-            revision=cast('str', report['revision']),
-            passed=cast('bool', record['passed']),
-            failures=tuple(cast('list[str]', report['failures'])),
-            key=cast('str', record['key']),
-            outcome=cast('str', record['outcome']),
-            report=MappingProxyType(dict(report)),
+            model=report['model'],
+            revision=report['revision'],
+            passed=record['passed'],
+            failures=tuple(report['failures']),
+            key=record['key'],
+            outcome=record['outcome'],
+            report=report,
         )
 
 
@@ -468,15 +838,33 @@ def parity(store: Store, name: str, reference: str | PathLike[str], *, cancel: C
 __all__ = [
     'ROLES',
     'STATUSES',
+    'BatchDiffRecord',
+    'ControlRecord',
     'FileState',
+    'FileStateRecord',
     'LicenseClass',
+    'ModelCardRecord',
     'ModelEntry',
+    'ModelEntryRecord',
     'ModelError',
     'ModelFile',
+    'ModelFileRecord',
     'ModelRole',
+    'ModelSourceRecord',
+    'ModelSpecRecord',
     'ModelState',
+    'ModelStateRecord',
     'ModelStatus',
     'Parity',
+    'ParityRecord',
+    'ParityReportRecord',
+    'PoolingRecord',
+    'PrefixesRecord',
+    'StaticEmbeddingSpec',
+    'StaticEmbeddingSpecRecord',
+    'TextEncoderSpec',
+    'TextEncoderSpecRecord',
+    'TolerancesRecord',
     'add',
     'entry',
     'fetch',

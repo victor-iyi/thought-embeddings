@@ -14,13 +14,13 @@ Example:
 
 from .._native import Cancel
 from .._native import compute as _native
-from ..compute import WarmedRun, WarmReport
+from ..compute import DeviceName, WarmedRun, WarmReport
 from ..store import Store
 from ._task import started
 
 
 async def warm(
-    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
+    store: Store, experiment: str, dataset: str, *, device: DeviceName = 'auto', cancel: Cancel | None = None
 ) -> WarmReport:
     """Awaits `the.compute.warm`: the same arguments and result.
 
@@ -30,7 +30,7 @@ async def warm(
         store (Store): The store the dataset and the plan live in.
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
-        device (str): The device, as `resolve` takes it.
+        device (DeviceName): The device, as `resolve` takes it.
         cancel (Cancel | None): Stops the work between two steps when fired; Ctrl-C fires only the call's own child.
 
     Returns:
@@ -41,6 +41,12 @@ async def warm(
             run.
         ModelError: No workspace encloses the working directory, or its registry does not read.
         StoreError: The store failed.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.compute.warm)
+        True
     """
     runs = tuple(
         WarmedRun._from(record)

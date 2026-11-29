@@ -41,3 +41,40 @@ macro_rules! native_error {
 }
 
 pub(crate) use native_error;
+
+/// The message of an `IndexError` for `position` among `count` items of `what`: what was asked, and what is there.
+///
+/// A negative position counts from the end, as Python's own sequences do, so the message says both ends.
+///
+/// # Examples
+///
+/// Shown in use by `tests::an_index_out_of_range_says_what_is_there`, and by `plan[99]` on a plan of 3 runs:
+/// `run 99 is out of range: the plan has 3 runs (0 to 2, or -3 to -1 from the end)`.
+pub(crate) fn out_of_range(what: &str, position: impl std::fmt::Display, count: usize) -> String {
+  match count {
+    0 => format!("{what} {position} is out of range: there are no {what}s"),
+    1 => format!("{what} {position} is out of range: there is one {what} (0, or -1 from the end)"),
+    _ => format!(
+      "{what} {position} is out of range: there are {count} {what}s (0 to {}, or -{count} to -1 from the end)",
+      count - 1
+    ),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::out_of_range;
+
+  #[test]
+  fn an_index_out_of_range_says_what_is_there() {
+    assert_eq!(
+      out_of_range("run", 99, 3),
+      "run 99 is out of range: there are 3 runs (0 to 2, or -3 to -1 from the end)"
+    );
+    assert_eq!(
+      out_of_range("fold", -2, 1),
+      "fold -2 is out of range: there is one fold (0, or -1 from the end)"
+    );
+    assert_eq!(out_of_range("fold", 0, 0), "fold 0 is out of range: there are no folds");
+  }
+}

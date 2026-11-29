@@ -6,8 +6,9 @@ use pyo3::prelude::*;
 use the::store::Outcome;
 use the::view::{Fitted, Transform};
 
-use super::array::{NdArray, Record, array};
+use super::array::{NdArray, array};
 use super::frame::basis;
+use super::{FitReportHint, Typed};
 use crate::choice::Choice;
 use crate::convert::{plain, repr};
 
@@ -69,8 +70,8 @@ impl PyFitted {
 
   /// The fit's report: spec, basis, frame, channels, rate, and what each group saw.
   #[getter]
-  fn report<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    plain(py, self.inner.report()).map(Record)
+  fn report<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, FitReportHint>> {
+    plain(py, self.inner.report()).map(Typed::new)
   }
 
   /// Each group's subject (a row of `Frame.subjects`), or `UNSET` for the pooled group.

@@ -9,8 +9,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use the::store::Cancel;
 use the::verdict::{
-  Fit, FloorCache, FloorInputs, FloorSpec, LosoSummary, ModelFit, Scorecard, VerdictError as Error, floor_ranking,
-  floor_scorecards,
+  Fit, FloorCache, FloorInputs, FloorSpec, GalleryName, LosoSummary, ModelFit, Scorecard, VerdictError as Error,
+  floor_ranking, floor_scorecards,
 };
 
 use super::settings::{
@@ -43,7 +43,7 @@ impl ScoreCall {
     py: Python<'_>,
     embeddings: &PyEmbeddings,
     trained_on: &Bound<'_, PyAny>,
-    gallery: &str,
+    gallery: GalleryName,
     tol: Option<u32>,
     holdout: Option<&str>,
     queries: Option<&Bound<'_, PyAny>>,
@@ -112,7 +112,7 @@ impl LosoCall {
   pub(super) fn parse(
     embeddings: &PyEmbeddings,
     trained_on: &Bound<'_, PyAny>,
-    gallery: &str,
+    gallery: GalleryName,
     tol: Option<u32>,
     subjects: Option<Vec<String>>,
     floors: Option<Vec<String>>,
@@ -203,7 +203,7 @@ impl FloorsCall {
   pub(super) fn parse(
     py: Python<'_>,
     embeddings: &PyEmbeddings,
-    gallery: &str,
+    gallery: GalleryName,
     tol: Option<u32>,
     holdout: Option<&str>,
     queries: Option<&Bound<'_, PyAny>>,

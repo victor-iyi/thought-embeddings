@@ -1,4 +1,5 @@
-//! Return values typed in the stubs: a tuple or a dict of a named class, which Rust's own types cannot spell.
+//! Values typed in the stubs by a hint Rust's own types cannot spell: a tuple or a dict of a named class, a
+//! `TypedDict` the package declares, or a JSON tree.
 
 use std::convert::Infallible;
 use std::marker::PhantomData;
@@ -31,6 +32,23 @@ impl<'py, H: Hint> IntoPyObject<'py> for Typed<'py, H> {
 
   fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
     Ok(self.0)
+  }
+}
+
+/// A Python argument taken under the type hint `H`: read as it is, typed in the stubs as `H` names.
+///
+/// # Examples
+///
+/// Shown in use by `train.Recipe.from_dict`, whose argument is a `Given<JsonObjectHint>`.
+pub(crate) struct Given<'py, H>(pub(crate) Bound<'py, PyAny>, PhantomData<H>);
+
+impl<'a, 'py, H: Hint> FromPyObject<'a, 'py> for Given<'py, H> {
+  type Error = std::convert::Infallible;
+
+  const INPUT_TYPE: PyStaticExpr = H::TYPE;
+
+  fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+    Ok(Self(obj.to_owned(), PhantomData))
   }
 }
 
@@ -105,3 +123,32 @@ macro_rules! record_hint {
 }
 
 pub(crate) use {dict_hint, record_hint, tuple_hint};
+
+record_hint!(JsonHint, "thought_embeddings.store", "Json");
+
+/// `dict[str, thought_embeddings.store.Json]`, in a type hint: a JSON object whose keys are open.
+pub(crate) struct JsonObjectHint;
+
+impl Hint for JsonObjectHint {
+  const TYPE: PyStaticExpr = PyStaticExpr::Subscript {
+    value: &PyStaticExpr::Name { id: "dict" },
+    slice: &PyStaticExpr::Tuple {
+      elts: &[PyStaticExpr::Name { id: "str" }, JsonHint::TYPE],
+    },
+  };
+}
+
+/// `collections.abc.Mapping[str, thought_embeddings.store.Json]`, in a type hint: a JSON object a caller passes in.
+pub(crate) struct JsonMappingHint;
+
+impl Hint for JsonMappingHint {
+  const TYPE: PyStaticExpr = PyStaticExpr::Subscript {
+    value: &PyStaticExpr::Attribute {
+      value: &PyStaticExpr::Name { id: "collections.abc" },
+      attr: "Mapping",
+    },
+    slice: &PyStaticExpr::Tuple {
+      elts: &[PyStaticExpr::Name { id: "str" }, JsonHint::TYPE],
+    },
+  };
+}

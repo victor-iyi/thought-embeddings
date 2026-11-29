@@ -8,7 +8,9 @@ from typing import Final, Literal, SupportsIndex, final
 
 from _typeshed import SupportsGetItem
 
-from thought_embeddings.ingest.source import FetchRecord
+from thought_embeddings.ingest.build import BuildRecord
+from thought_embeddings.ingest.schema import Probe
+from thought_embeddings.ingest.source import FetchRecord, SourceIndexRecord, VerifyRecord
 
 from . import Cancel, Task
 from .store import Store
@@ -82,7 +84,7 @@ def build(
     dataset_index: bool = False,
     source_index: bool = False,
     cancel: Cancel | None = None,
-) -> dict[str, object]:
+) -> BuildRecord:
     """Builds a dataset into the store, once.
 
     A build is every unit's native parse (each source byte read once), its lowering to THE-IR, the source and
@@ -109,12 +111,12 @@ def build(
         cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: What the build did: `dataset`, `key` (the dataset index), `source` (the source index),
-        `parsed` and `lowered` (units done by this run), `raced` (parses and lowerings done twice, because another run
-        published the same artifact first), `nothing_done`, `capabilities`, and `unmet`: capabilities
-        `datasets/registry.toml` expects that the lowered data does not give. When asked for, also `dataset_index` (as
-        the `ir` module's `dataset_index` returns it) and `source_index` (as `source_index` returns it), both taken from
-        this run rather than read back through the pins.
+        BuildRecord: What the build did: `dataset`, `key` (the dataset index), `source` (the source index), `parsed` and
+        `lowered` (units done by this run), `raced` (parses and lowerings done twice, because another run published
+        the same artifact first), `nothing_done`, `capabilities`, and `unmet`: capabilities
+        `datasets/registry.toml` expects that the lowered data does not give. When asked for, also `dataset_index`
+        (as the `ir` module's `dataset_index` returns it) and `source_index` (as `source_index` returns it), both
+        taken from this run rather than read back through the pins.
 
     Raises:
         IngestError: The dataset has no adapter, its source is missing, a download fails, or a file cannot be read;
@@ -168,7 +170,7 @@ def fetch(
         'present'
     """
 
-def probe(path: str | PathLike[str]) -> dict[str, object]:
+def probe(path: str | PathLike[str]) -> Probe:
     """Dumps any MAT v5 file's schema: every path pattern with its classes, storage types, dims and counts.
 
     Struct arrays are read one element at a time, so memory stays bounded by one element however large the file.
@@ -177,7 +179,7 @@ def probe(path: str | PathLike[str]) -> dict[str, object]:
         path (str | PathLike[str]): The `.mat` file.
 
     Returns:
-        dict[str, object]: `header`, `bytes` and `variables`; each variable has `name`, `class`, `dims`, `compressed`,
+        Probe: `header`, `bytes` and `variables`; each variable has `name`, `class`, `dims`, `compressed`,
         `stored_bytes`, `paths` (one record per path pattern) and `field_sets`.
 
     Raises:
@@ -189,23 +191,23 @@ def probe(path: str | PathLike[str]) -> dict[str, object]:
         'sentenceData'
     """
 
-def require_verified(verified: bool, files: SupportsGetItem[int, tuple[str, str]]) -> None:
+def require_verified(verified: bool, files: SupportsGetItem[int, tuple[str, ParityState]]) -> None:
     """The source gate, shared with Rust: raises unless `verified` is set and every unit's parity state is `'pass'`.
 
     Args:
         verified (bool): The index's `verified` flag.
-        files (SupportsGetItem[int, tuple[str, str]]): Each unit's name and parity state (`'unchecked'`, `'pass'` or
-            `'fail'`).
+        files (SupportsGetItem[int, tuple[str, ParityState]]): Each unit's name and parity state (`'unchecked'`,
+            `'pass'` or `'fail'`).
 
     Raises:
-        IngestError: The index is unverified, naming how many units are unchecked and which failed, or a state is
-            not one of the three.
+        IngestError: The index is unverified, naming how many units are unchecked and which failed.
+        ValueError: A state is not one of the three; the message lists them.
 
     Example:
         >>> require_verified(True, [('resultsZAB_NR.mat', 'pass')])
     """
 
-def source_index(store: Store, dataset: str = 'zuco1', *, cancel: Cancel | None = None) -> dict[str, object] | None:
+def source_index(store: Store, dataset: str = 'zuco1', *, cancel: Cancel | None = None) -> SourceIndexRecord | None:
     """Reads the pinned source index of a dataset without building anything.
 
     Each unit's native artifact is located in the store, on every core. The lookup runs on a worker thread while
@@ -217,7 +219,7 @@ def source_index(store: Store, dataset: str = 'zuco1', *, cancel: Cancel | None 
         cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object] | None: The source index: `key`, `dataset`, `native` (the native artifact kind), `verified`
+        SourceIndexRecord | None: The source index: `key`, `dataset`, `native` (the native artifact kind), `verified`
         and `units`, each unit with its native artifact directory as `root`; or `None` if the dataset was never built
         into this store.
 
@@ -356,7 +358,7 @@ def verify(
     *,
     allow_missing: bool = False,
     cancel: Cancel | None = None,
-) -> dict[str, object]:
+) -> VerifyRecord:
     """Compares every unit's native digest with an independent reader's reference digest (`<stem>.json`).
 
     The digests are computed on every core. The source and dataset indexes are republished, verified only if every
@@ -374,8 +376,8 @@ def verify(
         cancel (Cancel | None): Stops the check when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: `source` (the new source index key), `verified`, `checked`, `failed`, `missing` (units with
-        no reference) and `source_index`: the republished source index as `source_index` returns it, taken from this run
+        VerifyRecord: `source` (the new source index key), `verified`, `checked`, `failed`, `missing` (units with no
+        reference) and `source_index`: the republished source index as `source_index` returns it, taken from this run
         rather than read back through the pin.
 
     Raises:

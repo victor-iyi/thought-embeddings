@@ -4,12 +4,14 @@
 //! Devices cross as records (plain dicts) that the Python package turns into frozen dataclasses. Every device of a
 //! process is opened under one set of runtime settings (see [`settings`]).
 
+mod name;
 mod settings;
 mod warming;
 
 use pyo3::prelude::*;
 use the::compute::{Compute, ComputeError as Error};
 
+pub(crate) use name::DeviceName;
 pub(crate) use settings::process as process_settings;
 pub(crate) use warming::{start_warm, warm};
 
@@ -88,7 +90,7 @@ pub(crate) fn devices(py: Python<'_>) -> PyResult<Typed<'_, DevicesHint>> {
 ///
 /// Args:
 ///     device: `auto` (the first backend this build holds that reports a device), a backend (`flex`, `metal`, `cuda`,
-///         `rocm`, `vulkan`), or a backend and an index (`cuda:1`).
+///         `rocm`, `vulkan`), a `(backend, index)` pair such as `('cuda', 1)`, or a resolved `Device`.
 ///
 /// Returns:
 ///     The device's record, as `devices` lists it.
@@ -100,11 +102,13 @@ pub(crate) fn devices(py: Python<'_>) -> PyResult<Typed<'_, DevicesHint>> {
 /// Example:
 ///     >>> _native.compute.resolve('flex')['id']
 ///     'flex:0'
+///     >>> _native.compute.resolve(('flex', 0))['id']
+///     'flex:0'
 #[pyfunction]
-#[pyo3(signature = (device = "auto"))]
-pub(crate) fn resolve<'py>(py: Python<'py>, device: &str) -> PyResult<Typed<'py, DeviceHint>> {
+#[pyo3(signature = (device = DeviceName::AUTO))]
+pub(crate) fn resolve(py: Python<'_>, device: DeviceName) -> PyResult<Typed<'_, DeviceHint>> {
   let settings = process_settings(None).map_err(to_py_compute)?;
-  let device = device.parse().map_err(to_py_compute)?;
+  let device = device.0;
 
   let identity = py
     .detach(move || Compute::resolve(Some(device), &settings).map(|compute| compute.identity().clone()))

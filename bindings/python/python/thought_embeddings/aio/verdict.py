@@ -13,7 +13,7 @@ Example:
 """
 
 from collections.abc import Iterable, Sequence
-from typing import Any, Literal, SupportsFloat, SupportsIndex
+from typing import TYPE_CHECKING, Literal, SupportsFloat, SupportsIndex
 
 from .._native import Cancel
 from .._native import verdict as _native
@@ -23,6 +23,9 @@ from ..verdict import Embeddings, FloorSweep, Gallery, Loso, Readings, Scorecard
 from ..view import Frame, Masks, Splits, View
 from ._task import started
 
+if TYPE_CHECKING:
+    import numpy.typing
+
 
 async def floors(  # noqa: PLR0913
     embeddings: Embeddings,
@@ -30,7 +33,7 @@ async def floors(  # noqa: PLR0913
     gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: Any | None = None,
+    queries: numpy.typing.ArrayLike | None = None,
     floors: Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
@@ -50,7 +53,7 @@ async def floors(  # noqa: PLR0913
         gallery (Gallery): As `score`.
         tol (SupportsIndex | None): As `score`.
         holdout (str | None): As `score`.
-        queries (Any | None): As `score`.
+        queries (numpy.typing.ArrayLike | None): As `score`.
         floors (Sequence[str] | None): As `score`.
         seed (SupportsIndex): As `score`.
         resamples (SupportsIndex): As `score`.
@@ -68,6 +71,12 @@ async def floors(  # noqa: PLR0913
         ValueError: As `score`.
         VerdictError: Nothing to score, or a floor cannot run on this gallery.
         KeyboardInterrupt: Ctrl-C stopped the scoring.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.verdict.floors)
+        True
     """
     return await started(
         _native.start_floors,
@@ -113,7 +122,7 @@ async def floors_over(  # noqa: PLR0913
         masks (Masks): The masks a fold is made with, of the split's unit kind.
         splits (Splits): The leave-one-subject-out split whose rows are the folds.
         store (Store): The store that keeps each floor's ranking and the readings behind it.
-        gallery (Gallery): What each query is ranked against, as `score` takes it.
+        gallery (Gallery): What each query is ranked against, as `score` takes it; `'cross-reader'` by default.
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
@@ -135,6 +144,12 @@ async def floors_over(  # noqa: PLR0913
         ViewError: A fold does not exist.
         StoreError: The store failed, or the call was stopped.
         KeyboardInterrupt: Ctrl-C stopped the sweep.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.verdict.floors_over)
+        True
     """
     return await started(
         _native.start_floors_over,
@@ -200,6 +215,12 @@ async def loso(  # noqa: PLR0913
         KeyError: A subject the readings do not hold.
         VerdictError: As `score`, or the folds were not scored on one basis.
         KeyboardInterrupt: Ctrl-C stopped the sweep.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.verdict.loso)
+        True
     """
     return await started(
         _native.start_loso,
@@ -240,6 +261,12 @@ async def plan_summaries(
         VerdictError: The cards cannot be summarised.
         StoreError: The store failed, or the call was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.verdict.plan_summaries)
+        True
     """
     return await started(_native.start_plan_summaries, store, plan, labels=labels, cancel=cancel)
 
@@ -261,6 +288,12 @@ async def readings(view: View, frame: Frame, *, cancel: Cancel | None = None) ->
         VerdictError: The frame was made from another dataset.
         ViewError: A recording's epochs cannot be read.
         KeyboardInterrupt: Ctrl-C stopped the build.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.verdict.readings)
+        True
     """
     return await started(Readings.start_from_frame, view, frame, cancel=cancel)
 
@@ -272,7 +305,7 @@ async def score(  # noqa: PLR0913
     gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: Any | None = None,
+    queries: numpy.typing.ArrayLike | None = None,
     floors: Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
@@ -294,12 +327,12 @@ async def score(  # noqa: PLR0913
             `VerdictError`.
         gallery (Gallery): What each query is ranked against: other readers of the same stimulus (`'cross-reader'`), the
             same within a word-count band (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band
-            (`'text-band'`).
+            (`'text-band'`); `'cross-reader'` by default.
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).
-        queries (Any | None): Score these reading positions as queries instead, each once; not with `holdout`. Every
-            reading when neither.
+        queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead, each once; not with
+            `holdout`. Every reading when neither.
         floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
             `'signature:profile'`; length 0, 1 and 2 (those narrower than a banded gallery's band), plus each signature
             when the archive has piece counts, when None.
@@ -323,6 +356,12 @@ async def score(  # noqa: PLR0913
         VerdictError: A trained subject is a scored query, a vector is not finite, no query could be scored, a floor
             cannot run on this gallery, or a text gallery has no texts.
         KeyboardInterrupt: Ctrl-C stopped the scoring.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.verdict.score)
+        True
     """
     return await started(
         _native.start_score,

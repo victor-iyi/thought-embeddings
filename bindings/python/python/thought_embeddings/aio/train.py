@@ -54,6 +54,12 @@ async def plan(  # noqa: PLR0913
         ComputeError: The CPU device cannot be opened.
         StoreError: The store failed.
         KeyboardInterrupt: The planning was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.train.plan)
+        True
     """
     return await started(
         _native.start_plan, store, experiment, dataset, arms=arms, folds=folds, seeds=seeds, cancel=cancel

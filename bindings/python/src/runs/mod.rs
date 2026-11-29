@@ -34,7 +34,15 @@ use crate::error::native_error;
 use crate::store::{PyStore, to_py};
 use crate::task::{PyTask, start_thread};
 use crate::verdict::PyLoso;
-use crate::view::Records;
+use crate::view::{Typed, record_hint};
+
+record_hint!(
+  SummaryHint,
+  SummariesHint,
+  "thought_embeddings.runs",
+  "RunSummaryRecord"
+);
+record_hint!(LineageHint, "thought_embeddings.runs", "LineageRecord");
 
 native_error! {
   /// An error raised by the runs layer.
@@ -138,7 +146,7 @@ pub(crate) fn ls<'py>(
   state: Option<Choice<State>>,
   experiment: Option<&str>,
   plan: Option<String>,
-) -> PyResult<Records<'py>> {
+) -> PyResult<Typed<'py, SummariesHint>> {
   let state = state.map(|Choice(state)| state);
   let store = store.inner.clone();
 
@@ -151,7 +159,7 @@ pub(crate) fn ls<'py>(
       && experiment.is_none_or(|experiment| summary.experiment == experiment)
   });
 
-  Ok(Records(plain(py, &found)?))
+  Ok(Typed::new(plain(py, &found)?))
 }
 
 /// The states a run can be in, as the listing names them.
@@ -205,8 +213,7 @@ pub(crate) fn open(py: Python<'_>, store: &PyStore, run: &str) -> PyResult<PyRun
 ///     >>> _native.runs.verify(store, run.key)['clean']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, run) -> "dict[str, object]")]
-pub(crate) fn verify(py: Python<'_>, store: &PyStore, run: &str) -> PyResult<Py<PyAny>> {
+pub(crate) fn verify<'py>(py: Python<'py>, store: &PyStore, run: &str) -> PyResult<Typed<'py, LineageHint>> {
   let (store, id) = (store.inner.clone(), run.to_owned());
 
   let report = py.detach(move || the::runs::verify(&store, &id)).map_err(to_py_runs)?;
@@ -223,7 +230,7 @@ pub(crate) fn verify(py: Python<'_>, store: &PyStore, run: &str) -> PyResult<Py<
     "clean": report.is_clean(),
   });
 
-  Ok(plain(py, &record)?.unbind())
+  Ok(Typed::new(plain(py, &record)?))
 }
 
 /// One (arm, seed) of a plan's summary: each scored fold's card and Verdict's summary of them.

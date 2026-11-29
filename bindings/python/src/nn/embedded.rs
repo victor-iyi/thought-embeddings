@@ -13,8 +13,8 @@ use the::view::NO_ROLE;
 
 use super::refuse;
 use crate::cancel::run_cancellable;
-use crate::choice::{Choice, parse};
-use crate::compute::{process_settings, to_py_compute};
+use crate::choice::Choice;
+use crate::compute::{DeviceName, process_settings, to_py_compute};
 use crate::task::{PyTask, start_thread};
 use crate::train::{Beside, to_py_train_as};
 use crate::verdict::{PyEmbeddings, PyReadings};
@@ -173,7 +173,7 @@ fn embedding(
   store: Store,
   run: String,
   role: EmbedRole,
-  device: String,
+  device: DeviceSpec,
   settings: Settings,
 ) -> impl FnOnce(&Cancel) -> PyResult<Rows> + Send + 'static {
   move |cancel: &Cancel| {
@@ -191,15 +191,6 @@ fn embedding(
       Ok::<_, Beside>((key, finished))
     };
 
-    // A name that does not parse is the device's error, so a failed read still wins over it.
-    let device = match device.parse() {
-      Ok(device) => device,
-      Err(error) => {
-        reads().map_err(PyErr::from)?;
-
-        return Err(to_py_compute(error));
-      }
-    };
     let (compute, (key, finished)) =
       the::train::host::resolve_beside(Some(device), &settings, reads).map_err(PyErr::from)?;
 
@@ -225,45 +216,34 @@ fn embedding(
   }
 }
 
-/// The body of `embed` for `run`, `role` and `device`, its arguments checked first.
+/// The body of `embed` for `run`, `role` and `device`, the process settings read first.
 ///
 /// # Errors
 ///
-/// `ComputeError` for a device name that does not parse or a store whose compute area fails, and `ValueError` for a
-/// role `embed` does not take.
+/// `ComputeError` for a store whose compute area fails.
 fn embed_body(
   store: &Store,
   run: &str,
-  role: &str,
-  device: &str,
+  role: EmbedRole,
+  device: DeviceName,
 ) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Rows> + Send + 'static> {
-  device.parse::<DeviceSpec>().map_err(to_py_compute)?;
-
-  let role = parse::<EmbedRole>(role)?;
   let settings = process_settings(Some(store)).map_err(to_py_compute)?;
 
-  Ok(embedding(
-    store.clone(),
-    run.to_owned(),
-    role,
-    device.to_owned(),
-    settings,
-  ))
+  Ok(embedding(store.clone(), run.to_owned(), role, device.0, settings))
 }
 
 /// The embeddings of `run`'s readings of `role`: found in the store, or computed on `device` and stored.
 ///
 /// # Errors
 ///
-/// `ComputeError` for a device name that does not parse or names no device here, `ValueError` for a role `embed`
-/// does not take, `NnError` when the run is unknown or has not finished, `StoreError` when the store fails or `cancel`
+/// `ComputeError` for a device that names no device here, `NnError` when the run is unknown or has not finished, `StoreError` when the store fails or `cancel`
 /// fires, and `KeyboardInterrupt`.
 pub(super) fn embed(
   py: Python<'_>,
   store: &Store,
   run: &str,
-  role: &str,
-  device: &str,
+  role: EmbedRole,
+  device: DeviceName,
   cancel: &Cancel,
 ) -> PyResult<PyEmbedded> {
   let (body, watch) = (embed_body(store, run, role, device)?, cancel.clone());
@@ -285,8 +265,8 @@ pub(super) fn start_embed(
   py: Python<'_>,
   store: &Store,
   run: &str,
-  role: &str,
-  device: &str,
+  role: EmbedRole,
+  device: DeviceName,
   cancel: Cancel,
 ) -> PyResult<PyTask> {
   let body = embed_body(store, run, role, device)?;

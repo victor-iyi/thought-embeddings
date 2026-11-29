@@ -12,8 +12,8 @@ Example:
     True
 """
 
+import collections.abc
 from collections.abc import Iterable, Sequence
-from typing import Any
 
 from .._native import Cancel
 from ..store import Key, Outcome, Store, Verification
@@ -21,7 +21,11 @@ from ._task import started
 
 
 async def put_many(
-    store: Store, /, items: Iterable[tuple[str, str, Any] | tuple[str, str, Any, str]], *, cancel: Cancel | None = None
+    store: Store,
+    /,
+    items: Iterable[tuple[str, str, collections.abc.Buffer] | tuple[str, str, collections.abc.Buffer, str]],
+    *,
+    cancel: Cancel | None = None,
 ) -> list[tuple[Key, Outcome]]:
     """Awaits `the.store.Store.put_many`: the same arguments and result.
 
@@ -29,9 +33,9 @@ async def put_many(
 
     Args:
         store (Store): The `Store` whose `put_many` this awaits.
-        items (Iterable[tuple[str, str, Any] | tuple[str, str, Any, str]]): `(kind, name, data)` or `(kind, name,
-            data, params_json)` per file, `params_json` being `'{}'` when left out; `data` is any C-contiguous
-            buffer.
+        items (Iterable[tuple[str, str, collections.abc.Buffer] | tuple[str, str, collections.abc.Buffer, str]]):
+            `(kind, name, data)` or `(kind, name, data, params_json)` per file, `params_json` being `'{}'` when left
+            out; `data` is any C-contiguous buffer.
         cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -41,6 +45,12 @@ async def put_many(
         StoreError: A name is refused, parameters are not JSON, writing fails, or the call was stopped.
         TypeError: An item is not of the forms above, or its data is not a C-contiguous buffer.
         KeyboardInterrupt: The call was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.store.put_many)
+        True
     """
     return await started(store.start_put_many, items, cancel=cancel)
 
@@ -67,6 +77,12 @@ async def verify_many(
     Raises:
         StoreError: One of `keys` is not a key; nothing is verified then.
         KeyboardInterrupt: The check was interrupted and cancelled.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.store.verify_many)
+        True
     """
     return await started(store.start_verify_many, keys, force, cancel=cancel)
 

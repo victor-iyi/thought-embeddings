@@ -54,6 +54,17 @@ async def serve(  # noqa: PLR0913
         ValueError: `bind` is not an IP address.
         DashError: The address cannot be bound.
         StoreError: `cancel` fired before the server ran.
+
+    Example:
+        >>> import asyncio
+        >>> import tempfile
+        >>> import the
+        >>> served = asyncio.run(the.aio.dash.serve(the.Store(tempfile.mkdtemp()), port=0))
+        >>> served.running
+        True
+        >>> served.stop()
+        >>> served.running
+        False
     """
     served = await started(_native.start_serve, store, bind=bind, port=port, control=control, cancel=cancel)
 
@@ -88,6 +99,16 @@ async def snapshot(
     Raises:
         ValueError: Neither a plan nor a run is named, or both are.
         DashError: The selection names nothing, or the file cannot be written.
+
+    Example:
+        >>> import asyncio
+        >>> import tempfile
+        >>> import the
+        >>> try:
+        ...     asyncio.run(the.aio.dash.snapshot(the.Store(tempfile.mkdtemp()), 'page.html'))
+        ... except ValueError as error:
+        ...     print(error)
+        name a plan, or at least one run
     """
     return Path(
         await started(_native.start_snapshot, store, Path(path), plan=plan, runs=list(runs) or None, cancel=cancel)

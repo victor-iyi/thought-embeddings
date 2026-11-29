@@ -9,6 +9,8 @@ from typing import Final, Literal, final
 
 from _typeshed import SupportsGetItem
 
+from thought_embeddings.ir.layout import DatasetIndexRecord, RecordingRecord
+
 from . import Cancel, Task
 from .store import Store
 
@@ -223,7 +225,7 @@ def content_id(level: Level, text: str) -> int:
         True
     """
 
-def dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -> dict[str, object] | None:
+def dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -> DatasetIndexRecord | None:
     """Reads the dataset index pinned as `dataset.<dataset>`, with each recording's artifact directory resolved.
 
     Recordings are located here, on every core, and checked when opened (`Recording.open`), so each is checked once.
@@ -236,8 +238,8 @@ def dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = None) -
         cancel (Cancel | None): Stops the lookup when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object] | None: The dataset index with its directory as `root`, its key as `key`, and each recording's
-        directory as `root`; None if the dataset was never built into this store.
+        DatasetIndexRecord | None: The dataset index with its directory as `root`, its key as `key`, and each
+        recording's directory as `root`; None if the dataset was never built into this store.
 
     Raises:
         IrError: The pinned index is corrupt or of another IR version, or one of its recordings is gone from the store.
@@ -265,7 +267,7 @@ def normalize(text: str) -> str:
         'The cat sat.'
     """
 
-def open_dataset(path: str | PathLike[str]) -> dict[str, object]:
+def open_dataset(path: str | PathLike[str]) -> DatasetIndexRecord:
     """Opens a dataset artifact directory: its index, with every recording's key, identity, streams and event counts.
 
     Recording directories are not resolved here (a bare directory has no store); use `dataset_index` for that.
@@ -274,7 +276,7 @@ def open_dataset(path: str | PathLike[str]) -> dict[str, object]:
         path (str | PathLike[str]): The dataset's directory.
 
     Returns:
-        dict[str, object]: The dataset index (`dataset.json`) with its directory as `root`.
+        DatasetIndexRecord: The dataset index (`dataset.json`) with its directory as `root`.
 
     Raises:
         IrError: The directory is not a valid dataset of this IR version.
@@ -284,14 +286,14 @@ def open_dataset(path: str | PathLike[str]) -> dict[str, object]:
         'zuco1'
     """
 
-def open_recording(path: str | PathLike[str]) -> dict[str, object]:
+def open_recording(path: str | PathLike[str]) -> RecordingRecord:
     """Opens a recording artifact directory and checks every invariant (shapes, row references, span bounds, text ids).
 
     Args:
         path (str | PathLike[str]): The recording's directory.
 
     Returns:
-        dict[str, object]: The recording's description (`recording.json`) with its directory as `root`.
+        RecordingRecord: The recording's description (`recording.json`) with its directory as `root`.
 
     Raises:
         IrError: The directory is not a valid recording of this IR version.
@@ -303,7 +305,7 @@ def open_recording(path: str | PathLike[str]) -> dict[str, object]:
         ('ZAA', 'segmented')
     """
 
-def open_recordings(paths: typing.Sequence[str | PathLike[str]]) -> list[dict[str, object]]:
+def open_recordings(paths: typing.Sequence[str | PathLike[str]]) -> list[RecordingRecord]:
     """Opens several recording directories on all cores in one call, and checks every invariant of each.
 
     Each path is what `open_recording` takes; the answers come back in the order of `paths`. There is no `cancel=`:
@@ -313,7 +315,7 @@ def open_recordings(paths: typing.Sequence[str | PathLike[str]]) -> list[dict[st
         paths (Sequence[str | PathLike[str]]): The recordings' directories.
 
     Returns:
-        list[dict[str, object]]: One description per path, as `open_recording` returns it.
+        list[RecordingRecord]: One description per path, as `open_recording` returns it.
 
     Raises:
         IrError: A directory is not a valid recording of this IR version; the lowest-index one is reported.
@@ -341,7 +343,7 @@ def start_dataset_index(store: Store, dataset: str, *, cancel: Cancel | None = N
         RuntimeError: No event loop is running in this thread.
     """
 
-def unmet(capabilities: SupportsGetItem[int, str], required: SupportsGetItem[int, str]) -> list[str]:
+def unmet(capabilities: SupportsGetItem[int, Capability], required: SupportsGetItem[int, str]) -> list[str]:
     """The requirements a dataset with `capabilities` does not meet, by the rule the Rust crates use.
 
     An entry is one capability's dotted name, or several joined by `|` of which any one will do; spaces around a
@@ -349,12 +351,14 @@ def unmet(capabilities: SupportsGetItem[int, str], required: SupportsGetItem[int
     requirement never passes.
 
     Args:
-        capabilities (SupportsGetItem[int, str]): The capabilities the dataset has, by dotted name; a name that is not a
-            capability is ignored.
+        capabilities (SupportsGetItem[int, Capability]): The capabilities the dataset has, by dotted name.
         required (SupportsGetItem[int, str]): The requirements, as an experiment's `requires` lists them.
 
     Returns:
         list[str]: The entries of `required` that are not met, in order, as written.
+
+    Raises:
+        ValueError: A capability is not one of `CAPABILITIES`; the message lists them.
 
     Example:
         >>> unmet(['text.word', 'neural.fixation'], ['text.word | text.label', 'neural.trial'])

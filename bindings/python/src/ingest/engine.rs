@@ -19,6 +19,9 @@ use crate::task::{Deliver, json, run_body};
 use crate::view::{Typed, record_hint};
 
 record_hint!(FetchHint, "thought_embeddings.ingest.source", "FetchRecord");
+record_hint!(VerifyHint, "thought_embeddings.ingest.source", "VerifyRecord");
+record_hint!(BuildHint, "thought_embeddings.ingest.build", "BuildRecord");
+record_hint!(ProbeHint, "thought_embeddings.ingest.schema", "Probe");
 
 /// Engine options for one call: `jobs` units and `downloads` files at once, listing again when `refresh`, cancelled
 /// through `cancel`.
@@ -166,19 +169,21 @@ pub(crate) fn fetch<'py>(
   *,
   allow_missing = false,
   cancel = None,
-) -> "dict[str, object]")]
-pub(crate) fn verify(
-  py: Python<'_>,
+))]
+pub(crate) fn verify<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   references: Option<PathBuf>,
   jobs: Option<usize>,
   allow_missing: bool,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, VerifyHint>> {
   let body = verifying(store.get(), dataset, references, jobs, allow_missing)?;
 
-  run_body(py, "verify", &job_cancel(cancel.map(Bound::get)), body)
+  Ok(Typed::new(
+    run_body(py, "verify", &job_cancel(cancel.map(Bound::get)), body)?.into_bound(py),
+  ))
 }
 
 /// The body of `verify` and `start_verify`, its inputs looked up on the calling thread.
@@ -240,8 +245,7 @@ pub(super) fn verifying(
 ///     >>> schema['variables'][0]['name']
 ///     'sentenceData'
 #[pyfunction]
-#[pyo3(signature = (path) -> "dict[str, object]")]
-pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
+pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, ProbeHint>> {
   // Serialising needs no interpreter either, so it stays in the released section with the parse.
   let record = py.detach(move || {
     let probe = the::ingest::probe(path).map_err(to_py_ingest)?;
@@ -249,7 +253,7 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
     serde_json::to_value(&probe).map_err(to_py)
   })?;
 
-  Ok(to_python(py, &record)?.unbind())
+  Ok(Typed::new(to_python(py, &record)?))
 }
 
 /// Builds a dataset into the store, once.
@@ -310,9 +314,9 @@ pub(crate) fn probe(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
   dataset_index = false,
   source_index = false,
   cancel = None,
-) -> "dict[str, object]")]
-pub(crate) fn build(
-  py: Python<'_>,
+))]
+pub(crate) fn build<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   source: Option<PathBuf>,
@@ -323,7 +327,7 @@ pub(crate) fn build(
   dataset_index: bool,
   source_index: bool,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, BuildHint>> {
   let building = building(store.get(), dataset, source, fetch)?;
   let asked = Asked {
     jobs,
@@ -333,9 +337,11 @@ pub(crate) fn build(
     source_index,
   };
 
-  run_body(py, "build", &job_cancel(cancel.map(Bound::get)), move |cancel| {
+  let record = run_body(py, "build", &job_cancel(cancel.map(Bound::get)), move |cancel| {
     building.blocking(&asked, cancel)
-  })
+  })?;
+
+  Ok(Typed::new(record.into_bound(py)))
 }
 
 /// The options a build call was given beside its dataset and source.

@@ -10,17 +10,27 @@ use pyo3::prelude::*;
 use serde_json::{Value, json};
 use the::nn::config::ModelConfig;
 use the::nn::cost::{ClosedForm, CostShape};
-use the::train::Recipe;
+use the::train::{EmbedRole, Recipe};
 
 pub(crate) use demo::train_demo;
 pub(crate) use embedded::PyEmbedded;
 
 use crate::arrays::ints;
 use crate::cancel::{PyCancel, job_cancel};
+use crate::choice::Choice;
+use crate::compute::DeviceName;
 use crate::error::native_error;
 use crate::models::find_entry;
 use crate::store::PyStore;
 use crate::task::PyTask;
+use crate::view::{Given, Typed, record_hint};
+
+record_hint!(ModelCostHint, "thought_embeddings.nn", "ModelCostRecord");
+record_hint!(CostHint, "thought_embeddings.nn", "CostRecord");
+record_hint!(RecipeLikeHint, "thought_embeddings.nn", "RecipeLike");
+
+/// A recipe argument: TOML text, a mapping or an object with `to_toml`, typed `thought_embeddings.nn.RecipeLike`.
+type RecipeArg<'py> = Given<'py, RecipeLikeHint>;
 
 native_error! {
   /// An error raised by the model layer.
@@ -109,9 +119,15 @@ pub(crate) fn recipe_of(py: Python<'_>, recipe: &Bound<'_, PyAny>) -> PyResult<R
 ///     >>> _native.nn.describe(recipe_text, channels=64, text_dim=768)['params']
 ///     3855145
 #[pyfunction]
-#[pyo3(signature = (recipe: "object", *, channels, text_dim) -> "dict[str, object]")]
-pub(crate) fn describe(py: Python<'_>, recipe: &Bound<'_, PyAny>, channels: u32, text_dim: u64) -> PyResult<Py<PyAny>> {
-  let recipe = recipe_of(py, recipe)?;
+#[pyo3(signature = (recipe, *, channels, text_dim))]
+pub(crate) fn describe<'py>(
+  py: Python<'py>,
+  recipe: RecipeArg<'py>,
+  channels: u32,
+  text_dim: u64,
+) -> PyResult<Typed<'py, ModelCostHint>> {
+  let RecipeArg { 0: given, .. } = recipe;
+  let recipe = recipe_of(py, &given)?;
 
   let (kind, params, by_module) = match recipe.model.config() {
     ModelConfig::Encoder(config) => {
@@ -141,7 +157,7 @@ pub(crate) fn describe(py: Python<'_>, recipe: &Bound<'_, PyAny>, channels: u32,
     "by_module": by_module,
   });
 
-  Ok(crate::convert::to_python(py, &record)?.unbind())
+  Ok(Typed::new(crate::convert::to_python(py, &record)?))
 }
 
 /// What one batch costs, in closed form: parameters, multiply-adds and element operations of the forward pass.
@@ -166,22 +182,23 @@ pub(crate) fn describe(py: Python<'_>, recipe: &Bound<'_, PyAny>, channels: u32,
 ///     True
 #[pyfunction]
 #[pyo3(signature = (
-  recipe: "object",
+  recipe,
   *,
   samples: "typing.Sequence[int]",
   words: "typing.Sequence[int]",
   channels,
   text_dim = None,
-) -> "dict[str, object]")]
-pub(crate) fn cost(
-  py: Python<'_>,
-  recipe: &Bound<'_, PyAny>,
+))]
+pub(crate) fn cost<'py>(
+  py: Python<'py>,
+  recipe: RecipeArg<'py>,
   samples: &Bound<'_, PyAny>,
   words: &Bound<'_, PyAny>,
   channels: u32,
   text_dim: Option<u64>,
-) -> PyResult<Py<PyAny>> {
-  let recipe = recipe_of(py, recipe)?;
+) -> PyResult<Typed<'py, CostHint>> {
+  let RecipeArg { 0: given, .. } = recipe;
+  let recipe = recipe_of(py, &given)?;
   let (samples, words): (Vec<u32>, Vec<u32>) = (ints(py, "samples", samples)?, ints(py, "words", words)?);
 
   let text_dim = match text_dim {
@@ -207,7 +224,7 @@ pub(crate) fn cost(
     "train_macs": forward.train(),
   });
 
-  Ok(crate::convert::to_python(py, &record)?.unbind())
+  Ok(Typed::new(crate::convert::to_python(py, &record)?))
 }
 
 /// The width of the registry model a recipe's text slot names.
@@ -262,19 +279,26 @@ fn registry_width(recipe: &Recipe) -> PyResult<u64> {
   store,
   run,
   *,
-  role: "EmbedRole" = "test",
-  device = "auto",
+  role = Choice(EmbedRole::Test),
+  device = DeviceName::AUTO,
   cancel = None,
-) -> "Embedded")]
+))]
 pub(crate) fn embed(
   py: Python<'_>,
   store: &PyStore,
   run: &str,
-  role: &str,
-  device: &str,
+  role: Choice<EmbedRole>,
+  device: DeviceName,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyEmbedded> {
-  embedded::embed(py, &store.inner, run, role, device, &job_cancel(cancel.map(Bound::get)))
+  embedded::embed(
+    py,
+    &store.inner,
+    run,
+    role.0,
+    device,
+    &job_cancel(cancel.map(Bound::get)),
+  )
 }
 
 /// Starts `embed` and returns its `Task` at once: the embedding runs on a Task thread.
@@ -300,17 +324,24 @@ pub(crate) fn embed(
   store,
   run,
   *,
-  role: "EmbedRole" = "test",
-  device = "auto",
+  role = Choice(EmbedRole::Test),
+  device = DeviceName::AUTO,
   cancel = None,
 ))]
 pub(crate) fn start_embed(
   py: Python<'_>,
   store: &PyStore,
   run: &str,
-  role: &str,
-  device: &str,
+  role: Choice<EmbedRole>,
+  device: DeviceName,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
-  embedded::start_embed(py, &store.inner, run, role, device, job_cancel(cancel.map(Bound::get)))
+  embedded::start_embed(
+    py,
+    &store.inner,
+    run,
+    role.0,
+    device,
+    job_cancel(cancel.map(Bound::get)),
+  )
 }

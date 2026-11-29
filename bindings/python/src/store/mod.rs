@@ -7,101 +7,30 @@
 
 mod artifact;
 mod error;
+mod key;
 mod put;
 mod status;
+mod verify;
+mod workspace;
 
 use std::convert::Infallible;
-use std::ffi::CString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pyo3::exceptions::PyUserWarning;
-use pyo3::inspect::PyStaticExpr;
 use pyo3::prelude::*;
-use pyo3::pybacked::PyBackedStr;
-use pyo3::types::{PyBytes, PyString};
-use the::store::{Cancel, DirTier, Key, Outcome, Store, Verification};
+use pyo3::types::PyBytes;
+use the::store::{DirTier, Key, Outcome, Store, Verification};
 
 pub(crate) use artifact::{PyArtifact, artifact_dirs};
 pub(crate) use error::{StoreError, to_py};
+pub(crate) use key::{KeyAlias, PyKey};
 pub(crate) use status::StoreStatus;
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::choice::Choice;
 use crate::task::{PyTask, start_thread};
-
-/// One row of `Store.verify_many`: the key, how it passed (`hashed` or `stamped`), or why it did not.
-type VerifiedRow = (PyKey, Option<Choice<Verification>>, Option<String>);
-
-/// The body of `verify_many` and `start_verify_many`: each key verified, one row each, in the order asked.
-fn verifying(store: Store, keys: Vec<Key>, force: bool) -> impl FnOnce(&Cancel) -> Vec<VerifiedRow> + Send + 'static {
-  move |cancel: &Cancel| {
-    store
-      .verify_many(&keys, force, cancel)
-      .into_iter()
-      .map(|(key, row)| match row {
-        Ok(how) => (PyKey(key), Some(Choice(how)), None),
-        Err(error) => (PyKey(key), None, Some(error.to_string())),
-      })
-      .collect()
-  }
-}
-
-/// The type hint of a key: the alias `Key` the store module declares.
-const KEY_HINT: PyStaticExpr = PyStaticExpr::Attribute {
-  value: &PyStaticExpr::Name {
-    id: crate::choice::module_path!(store),
-  },
-  attr: "Key",
-};
-
-/// The alias `Key` the store module declares: `str` at run time and in the stubs, named so a signature says what it
-/// takes.
-pub(crate) struct KeyAlias;
-
-impl<'py> IntoPyObject<'py> for KeyAlias {
-  type Target = PyAny;
-  type Output = Bound<'py, PyAny>;
-  type Error = PyErr;
-
-  const OUTPUT_TYPE: PyStaticExpr = PyStaticExpr::Subscript {
-    value: &crate::choice::TYPE_ALIAS,
-    slice: &PyStaticExpr::Name { id: "str" },
-  };
-
-  fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
-    let alias = py.import("typing")?.getattr("TypeAliasType")?;
-
-    alias.call1(("Key", py.get_type::<PyString>()))
-  }
-}
-
-/// An artifact's key at the Python boundary: read from 64 lowercase hex characters, written as them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PyKey(pub Key);
-
-impl<'a, 'py> FromPyObject<'a, 'py> for PyKey {
-  type Error = PyErr;
-
-  const INPUT_TYPE: PyStaticExpr = KEY_HINT;
-
-  fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-    let text: PyBackedStr = obj.extract()?;
-
-    text.parse().map(Self).map_err(to_py)
-  }
-}
-
-impl<'py> IntoPyObject<'py> for PyKey {
-  type Target = PyString;
-  type Output = Bound<'py, PyString>;
-  type Error = Infallible;
-
-  const OUTPUT_TYPE: PyStaticExpr = KEY_HINT;
-
-  fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-    Ok(PyString::new(py, &self.0.to_hex()))
-  }
-}
+use verify::{VerifiedRow, verifying};
+use workspace::outside_res;
 
 /// The content-addressed store: every expensive result is an artifact, produced once and found by its key.
 ///
@@ -117,33 +46,6 @@ impl<'py> IntoPyObject<'py> for PyKey {
 pub(crate) struct PyStore {
   /// The Rust store: a root path and a shared remote handle, cheap to clone, so worker threads take their own.
   pub(crate) inner: Store,
-}
-
-/// Why `root` is a surprising place for a store, if it is: inside a workspace but outside its `res/` folder.
-///
-/// Everything the system writes belongs under the workspace's `res/`; a store opened beside the code (a relative
-/// `res/store` typed from a sub-folder, say) fills up unseen. A store outside any workspace is the caller's choice.
-///
-/// `root` need not exist yet. A relative root is read against the working directory, as opening it will.
-///
-/// Returns the warning's text, or `None` when the root is under `res/`, outside every workspace, or cannot be made
-/// absolute or written as a C string.
-fn outside_res(root: &Path) -> Option<CString> {
-  let root = std::path::absolute(root).ok()?;
-  let workspace = the::store::find_workspace(&root)?;
-  let res = workspace.join(the::store::RES_DIR);
-
-  if root.starts_with(&res) {
-    return None;
-  }
-
-  CString::new(format!(
-    "the store {} is inside the workspace {} but outside {}: a store there is easy to lose track of",
-    root.display(),
-    workspace.display(),
-    res.display(),
-  ))
-  .ok()
 }
 
 #[pymethods]
@@ -294,7 +196,7 @@ impl PyStore {
   ///     >>> store.put_many([('demo.note', 'a.txt', b'one'), ('demo.note', 'b.txt', bytearray(b'two'))])[0][1]
   ///     'created'
   #[pyo3(signature = (
-    items: "typing.Iterable[tuple[str, str, typing.Any] | tuple[str, str, typing.Any, str]]",
+    items: "typing.Iterable[tuple[str, str, collections.abc.Buffer] | tuple[str, str, collections.abc.Buffer, str]]",
     *,
     cancel = None,
   ))]

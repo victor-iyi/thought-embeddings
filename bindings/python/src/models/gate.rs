@@ -7,11 +7,13 @@ use the::hub::Registry;
 use the::store::{Cancel, Store};
 use the::text::TextError;
 
+use super::ParityHint;
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::compute::process_settings;
 use crate::store::PyStore;
 use crate::task::{PyTask, start_thread};
 use crate::text::to_py_text;
+use crate::view::Typed;
 
 /// The record a parity gate gives, as the Python object its call returns.
 fn record_of(stored: &the::text::StoredParity) -> serde_json::Value {
@@ -62,20 +64,20 @@ fn gating(
 ///     >>> _native.models.parity(store, 'tiny-bert', 'reference.npz')['passed']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, name, reference, *, cancel = None) -> "dict[str, object]")]
-pub(crate) fn parity(
-  py: Python<'_>,
+#[pyo3(signature = (store, name, reference, *, cancel = None))]
+pub(crate) fn parity<'py>(
+  py: Python<'py>,
   store: &PyStore,
   name: &str,
   reference: PathBuf,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, ParityHint>> {
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (gating(store.inner.clone(), name.to_owned(), reference), cancel.clone());
 
   let record = run_cancellable(py, "parity", &cancel, to_py_text, move || body(&watch))?;
 
-  Ok(crate::convert::to_python(py, &record)?.unbind())
+  Ok(Typed::new(crate::convert::to_python(py, &record)?))
 }
 
 /// Starts `parity` and returns its `Task` at once: the gate runs on a Task thread.

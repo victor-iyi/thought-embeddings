@@ -8,6 +8,8 @@ from os import PathLike
 from pathlib import Path
 from typing import SupportsIndex, final
 
+from thought_embeddings.dash import KitRecord
+
 from . import Cancel, Task
 from .store import Store
 
@@ -91,14 +93,14 @@ class Dashboard:
     def url(self, /) -> str:
         """The URL to open: the bound address, with the token off loopback."""
 
-def _kit() -> dict[str, object]:
+def _kit() -> KitRecord:
     """The dashboard kit a notebook draws score bars with.
 
     It holds the score-bar module and the modules it imports, and the stylesheets, as the dashboard embeds them.
 
     Returns:
-        dict[str, object]: A record: `modules` (each file name and its text, in import order) and `css` (the
-        stylesheets, their root tokens scoped to the rendering's box).
+        KitRecord: A record: `modules` (each file name and its text, in import order) and `css` (the stylesheets, their
+        root tokens scoped to the rendering's box).
 
     Example:
         >>> 'scoreBar' in _native.dash._kit()['modules']['scorebar.js']

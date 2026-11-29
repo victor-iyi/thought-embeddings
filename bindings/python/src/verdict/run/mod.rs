@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use the::verdict::GalleryName;
 
 pub(crate) use self::over::{PyFloorSweep, PyFoldFloors, floors_over_call, start_floors_over};
 pub(crate) use self::start::{start_floors, start_loso, start_score};
@@ -21,6 +22,7 @@ use self::calls::{FloorsCall, LosoCall, ScoreCall, cards_dict};
 use super::embeddings::PyEmbeddings;
 use super::{PyLoso, PyScorecard, to_py_verdict};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::choice::Choice;
 use crate::store::PyStore;
 
 /// Scores embeddings on a gallery, with every floor beside every metric.
@@ -42,7 +44,7 @@ use crate::store::PyStore;
 ///         `holdout`. A scored query of a trained subject raises `VerdictError`.
 ///     gallery: What each query is ranked against: other readers of the same stimulus (`'cross-reader'`), the same
 ///         within a word-count band (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band
-///         (`'text-band'`).
+///         (`'text-band'`); `'cross-reader'` by default.
 ///     tol: The band's half-width in words; required by the banded galleries, refused by the others.
 ///     holdout: Score only this subject's readings as queries (they are never their own candidates).
 ///     queries: Score these reading positions as queries instead, each once; not with `holdout`. Every reading when
@@ -80,10 +82,10 @@ use crate::store::PyStore;
   embeddings,
   *,
   trained_on: "typing.Sequence[str] | typing.Literal['undeclared', 'all-but-holdout']",
-  gallery: "Gallery" = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   holdout = None,
-  queries = None,
+  queries: "numpy.typing.ArrayLike | None" = None,
   floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
@@ -98,7 +100,7 @@ pub(crate) fn score(
   py: Python<'_>,
   embeddings: &PyEmbeddings,
   trained_on: &Bound<'_, PyAny>,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   holdout: Option<&str>,
   queries: Option<&Bound<'_, PyAny>>,
@@ -115,7 +117,7 @@ pub(crate) fn score(
     py,
     embeddings,
     trained_on,
-    gallery,
+    gallery.0,
     tol,
     holdout,
     queries,
@@ -176,7 +178,7 @@ pub(crate) fn score(
   embeddings,
   *,
   trained_on: "typing.Sequence[str] | typing.Literal['undeclared', 'all-but-holdout']",
-  gallery: "Gallery" = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   subjects: "typing.Sequence[str] | None" = None,
   floors: "typing.Sequence[str] | None" = None,
@@ -193,7 +195,7 @@ pub(crate) fn loso(
   py: Python<'_>,
   embeddings: &PyEmbeddings,
   trained_on: &Bound<'_, PyAny>,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   subjects: Option<Vec<String>>,
   floors: Option<Vec<String>>,
@@ -208,7 +210,7 @@ pub(crate) fn loso(
   let call = LosoCall::parse(
     embeddings,
     trained_on,
-    gallery,
+    gallery.0,
     tol,
     subjects,
     floors,
@@ -266,10 +268,10 @@ pub(crate) fn loso(
 #[pyo3(signature = (
   embeddings,
   *,
-  gallery: "Gallery" = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   holdout = None,
-  queries = None,
+  queries: "numpy.typing.ArrayLike | None" = None,
   floors: "typing.Sequence[str] | None" = None,
   seed = 0,
   resamples = 2000,
@@ -283,7 +285,7 @@ pub(crate) fn loso(
 pub(crate) fn floors<'py>(
   py: Python<'py>,
   embeddings: &PyEmbeddings,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   holdout: Option<&str>,
   queries: Option<&Bound<'py, PyAny>>,
@@ -299,7 +301,7 @@ pub(crate) fn floors<'py>(
   let call = FloorsCall::parse(
     py,
     embeddings,
-    gallery,
+    gallery.0,
     tol,
     holdout,
     queries,

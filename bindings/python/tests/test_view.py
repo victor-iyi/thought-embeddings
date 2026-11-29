@@ -13,6 +13,7 @@ from typing import Final, Literal
 import numpy as np
 import pytest
 from scipy.signal import resample_poly
+from test_verdict import mismatches
 
 import thought_embeddings
 from thought_embeddings import _native, ir, view
@@ -641,7 +642,7 @@ def test_a_positioned_kind_gives_its_frame_channel_positions_and_the_plain_twin_
         assert index is not None
         assert found is not None
 
-        capabilities = typing.cast('list[str]', index['capabilities'])
+        capabilities = index['capabilities']
         stream = next(stream for stream in found.recording(0).streams if stream.kind == 'neural')
         channels = typing.cast('list[dict[str, object]]', stream.montage['channels'])
 
@@ -672,3 +673,68 @@ def test_a_positioned_twin_has_the_same_recordings_sample_for_sample(
     assert seen[0][0].shape[0] > 0
     assert np.array_equal(seen[0][0], seen[1][0])
     assert np.array_equal(seen[0][1], seen[1][1])
+
+
+def test_every_report_and_spec_dict_has_exactly_the_keys_and_types_its_typeddict_declares(trials: view.View) -> None:
+    """Each view's `spec`, `report`, `reports`, `folds` and `recordings` is the `TypedDict` the stubs name."""
+    epochs = trials.epochs('trial', trials.stream('neural'))
+    windowed = trials.epochs('trial', trials.stream('neural'), window=(0, 200_000_000))
+    masks = trials.masks(epochs, 'trial')
+    splits = trials.splits('loso', 'trial')
+    frame = trials.frame(epochs, reference='average')
+
+    records: list[tuple[object, object]] = [
+        (trials.recordings[0], view.RecordingEntryRecord),
+        (epochs.spec, view.EpochSpecRecord),
+        (windowed.spec, view.EpochSpecRecord),
+        (epochs.reports[0], view.EpochReportRecord),
+        (trials.nan(trials.stream('neural')).reports[0], view.NanReportRecord),
+        (masks.reports[0], view.MaskReportRecord),
+        (splits.spec, view.SplitSpecRecord),
+        (trials.splits('loso_stimulus', 'trial').spec, view.SplitSpecRecord),
+        (splits[0], view.FoldRecord),
+        (frame.fit('zscore').report, view.FitReportRecord),
+        (frame.fit('euclidean', shrinkage=0.1).report, view.FitReportRecord),
+        (frame.band_power().report, view.BandReportRecord),
+    ]
+    records += [(fold, view.FoldRecord) for fold in splits.folds]
+    records += [(skipped, view.SkippedFoldRecord) for skipped in splits.skipped]
+
+    for value, record in records:
+        assert mismatches(value, record) == [], record
+
+    assert windowed.spec['window'] == {'onset': {'end_ns': 200_000_000, 'start_ns': 0}}
+
+
+@pytest.mark.parametrize(
+    ('call', 'choices'),
+    [
+        (lambda trials: trials.epochs('turn', 'eeg'), 'choose one of'),
+        (lambda trials: trials.epochs('trial', 'eeg', containment='drop'), 'choose one of exclude, keep'),
+        (
+            lambda trials: trials.splits('kfold', 'trial'),
+            'choose one of loso, loso_stimulus, transfer_task, enrollment',
+        ),
+        (lambda trials: trials.masks(trials.epochs('trial', 'eeg'), 'turn'), 'choose one of'),
+        (lambda trials: trials.frame(trials.epochs('trial', 'eeg')).fit('pca'), 'choose one of zscore, euclidean'),
+        (
+            lambda trials: trials.frame(trials.epochs('trial', 'eeg')).fit('zscore', per='group'),
+            'choose one of pool, subject',
+        ),
+        (
+            lambda trials: trials.frame(trials.epochs('trial', 'eeg')).fit('zscore', roles=['train', 'dev']),
+            'choose one of train, validation, test, calibration',
+        ),
+        (
+            lambda trials: trials.frame(trials.epochs('trial', 'eeg')).band_power(measure='rms'),
+            'choose one of amplitude, power',
+        ),
+        (lambda trials: trials.prepare('trial', 'eeg', unit='trial', protocol='kfold'), 'choose one of loso'),
+    ],
+)
+def test_every_closed_set_argument_refuses_a_name_it_lacks_listing_the_allowed_ones(
+    trials: view.View, call: typing.Callable[[view.View], object], choices: str
+) -> None:
+    """A closed set is read as its type where it crosses: an unknown name is a `ValueError` naming every choice."""
+    with pytest.raises(ValueError, match=choices):
+        call(trials)

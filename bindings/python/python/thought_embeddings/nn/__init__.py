@@ -22,14 +22,13 @@ Example:
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final, Protocol, cast
+from typing import Final, Literal, Protocol, TypedDict, cast
 
 from .._native import nn as _native
+from ..store import Json
 
 EmbedRole = _native.EmbedRole
 ModelKind = _native.ModelKind
-
-type _Record = Mapping[str, object]
 
 
 class _WritesToml(Protocol):
@@ -40,8 +39,111 @@ class _WritesToml(Protocol):
         ...
 
 
-type RecipeLike = str | Mapping[str, object] | _WritesToml
-"""What `describe` and `cost` take as a recipe."""
+# A recipe as a mapping is its TOML tree, whose tables and keys the recipe format defines, not this module.
+type RecipeLike = str | Mapping[str, Json] | _WritesToml
+"""What `describe` and `cost` take as a recipe: TOML text, its tree as a mapping, or an object with `to_toml`.
+
+Example:
+    >>> from thought_embeddings.nn import RecipeLike
+    >>> recipe: RecipeLike = 'name = "demo"'
+    >>> isinstance(recipe, str)
+    True
+"""
+
+
+class EncoderParamsRecord(TypedDict):
+    """The encoder's learned parameters, module by module, as the native `describe` returns them.
+
+    Attributes:
+        projection (int): The channel projection.
+        stem (int): The stem.
+        temporal (int): The temporal stack.
+        word_pool (int): The pool from samples to words.
+        words (int): The word stack.
+        sentence_pool (int): The pool from words to a sentence.
+        head (int): The head into the text width.
+
+    Example:
+        >>> from thought_embeddings.nn import EncoderParamsRecord
+        >>> 'head' in EncoderParamsRecord.__required_keys__
+        True
+    """
+
+    projection: int
+    stem: int
+    temporal: int
+    word_pool: int
+    words: int
+    sentence_pool: int
+    head: int
+
+
+class WindowedParamsRecord(TypedDict):
+    """The windowed model's learned parameters, part by part, as the native `describe` returns them.
+
+    Attributes:
+        mixer (int): The channel mixer.
+        conformer (int): The conformer stack.
+        words (int): The word stack.
+        pool (int): The pool to a sentence.
+        head (int): The head into the text width.
+
+    Example:
+        >>> from thought_embeddings.nn import WindowedParamsRecord
+        >>> sorted(WindowedParamsRecord.__required_keys__)
+        ['conformer', 'head', 'mixer', 'pool', 'words']
+    """
+
+    mixer: int
+    conformer: int
+    words: int
+    pool: int
+    head: int
+
+
+class ModelCostRecord(TypedDict):
+    """A model's parameters as the native `describe` returns them: what `ModelCost` is read from.
+
+    Attributes:
+        kind (Literal['encoder', 'windowed']): Which model the recipe names.
+        channels (int): The channels of the frames it reads.
+        text_dim (int): The width of the text vectors its head maps into.
+        params (int): The learned parameters in all.
+        by_module (EncoderParamsRecord | WindowedParamsRecord): The parameters of each module, by the kind's parts.
+
+    Example:
+        >>> from thought_embeddings.nn import ModelCostRecord
+        >>> sorted(ModelCostRecord.__required_keys__)
+        ['by_module', 'channels', 'kind', 'params', 'text_dim']
+    """
+
+    kind: Literal['encoder', 'windowed']
+    channels: int
+    text_dim: int
+    params: int
+    by_module: EncoderParamsRecord | WindowedParamsRecord
+
+
+class CostRecord(TypedDict):
+    """One batch's cost as the native `cost` returns it: what `Cost` is read from.
+
+    Attributes:
+        params (int): The learned parameters.
+        macs (int): The multiply-adds of the forward pass.
+        elementwise (int): The element operations of the forward pass.
+        train_macs (int): The multiply-adds of one training step.
+
+    Example:
+        >>> from thought_embeddings.nn import CostRecord
+        >>> sorted(CostRecord.__required_keys__)
+        ['elementwise', 'macs', 'params', 'train_macs']
+    """
+
+    params: int
+    macs: int
+    elementwise: int
+    train_macs: int
+
 
 KINDS: Final = tuple(_native.KINDS)
 """The models a recipe can name."""
@@ -78,14 +180,17 @@ class ModelCost:
     by_module: Mapping[str, int] = field(hash=False)
 
     @staticmethod
-    def _from(record: _Record) -> ModelCost:
+    def _from(record: ModelCostRecord) -> ModelCost:
         """Reads one model cost record."""
+        # Every part of either kind is an int; a `TypedDict` types its values `object` once seen as a mapping.
+        by_module = cast('Mapping[str, int]', record['by_module'])
+
         return ModelCost(
-            kind=cast('ModelKind', record['kind']),
-            channels=cast('int', record['channels']),
-            text_dim=cast('int', record['text_dim']),
-            params=cast('int', record['params']),
-            by_module=MappingProxyType(dict(cast('Mapping[str, int]', record['by_module']))),
+            kind=record['kind'],
+            channels=record['channels'],
+            text_dim=record['text_dim'],
+            params=record['params'],
+            by_module=MappingProxyType(dict(by_module)),
         )
 
 
@@ -106,13 +211,13 @@ class Cost:
     train_macs: int
 
     @staticmethod
-    def _from(record: _Record) -> Cost:
+    def _from(record: CostRecord) -> Cost:
         """Reads one cost record."""
         return Cost(
-            params=cast('int', record['params']),
-            macs=cast('int', record['macs']),
-            elementwise=cast('int', record['elementwise']),
-            train_macs=cast('int', record['train_macs']),
+            params=record['params'],
+            macs=record['macs'],
+            elementwise=record['elementwise'],
+            train_macs=record['train_macs'],
         )
 
 
@@ -182,12 +287,16 @@ __all__ = [
     'KINDS',
     'ROLES',
     'Cost',
+    'CostRecord',
     'Embedded',
     'EmbedRole',
+    'EncoderParamsRecord',
     'ModelCost',
+    'ModelCostRecord',
     'ModelKind',
     'NnError',
     'RecipeLike',
+    'WindowedParamsRecord',
     'cost',
     'describe',
     'embed',

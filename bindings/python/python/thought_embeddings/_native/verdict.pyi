@@ -14,6 +14,18 @@ from numpy import float64, uint8, uint32, uint64
 from numpy.typing import NDArray
 
 from thought_embeddings.runs import Summary as Summary2
+from thought_embeddings.verdict import (
+    BasisRecord,
+    FloorOutcomeRecord,
+    IntervalRecord,
+    LosoRecord,
+    LosoSummaryRecord,
+    MetricRecord,
+    QueriesRecord,
+    ScorecardRecord,
+    SpreadRecord,
+    SummaryRecord,
+)
 
 from . import Cancel, Task
 from .store import Outcome, Store
@@ -120,11 +132,11 @@ class Basis:
     @property
     def queries(self, /) -> Queries:
         """The queries offered, scored and excluded."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> BasisRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            BasisRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -173,14 +185,15 @@ class Embeddings:
         """Embeddings from arrays.
 
         Args:
-            vectors (numpy.ArrayLike): One row per reading, `float32` or `float64`, shape `(len(readings), dim)`.
+            vectors (numpy.typing.ArrayLike): One row per reading, `float32` or `float64`, shape `(len(readings), dim)`.
             readings (Readings): Who read what, in the same order.
             name (str): What the scorecards' basis calls the dataset.
-            pieces (numpy.ArrayLike | None): Sub-word piece counts per word, shape `(len(readings), words)`, for the
-                signature floors; or None.
-            text_ids (numpy.ArrayLike | None): The ids of the texts of a text gallery, `uint64`; with `text_vectors`, or
+            pieces (numpy.typing.ArrayLike | None): Sub-word piece counts per word, shape `(len(readings), words)`, for
+                the signature floors; or None.
+            text_ids (numpy.typing.ArrayLike | None): The ids of the texts of a text gallery, `uint64`; with
+                `text_vectors`, or None.
+            text_vectors (numpy.typing.ArrayLike | None): One row per text, `(len(text_ids), dim)`; with `text_ids`, or
                 None.
-            text_vectors (numpy.ArrayLike | None): One row per text, `(len(text_ids), dim)`; with `text_ids`, or None.
 
         Raises:
             ValueError: A shape does not match the readings, only one of the text tables was given, or two readings of
@@ -255,11 +268,11 @@ class FloorOutcome:
     @property
     def floor(self, /) -> str:
         """The floor's name, such as `'length:1'` or `'signature:total'`."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> FloorOutcomeRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            FloorOutcomeRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -371,11 +384,11 @@ class Interval:
     @property
     def low(self, /) -> float:
         """The lower bound."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> IntervalRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            IntervalRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -426,11 +439,16 @@ class Loso:
     @property
     def summary(self, /) -> LosoSummary:
         """The folds summarised: each metric's spread and how many folds beat chance."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> LosoRecord:
         """The sweep as plain Python objects: each fold's scorecard by subject, and the summary.
 
         Returns:
-            dict[str, object]: The fields; a number that is not finite is None.
+            LosoRecord: The fields; a number that is not finite is None.
+
+        Example:
+            >>> record = verdict.loso(embeddings).to_dict()
+            >>> sorted(record), sorted(record['folds'][0])
+            (['folds', 'summary'], ['scorecard', 'subject'])
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The sweep as JSON.
@@ -469,11 +487,11 @@ class LosoSummary:
     @property
     def spreads(self, /) -> list[Spread]:
         """Each metric's mean, deviation, range and chance level over the folds."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> LosoSummaryRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            LosoSummaryRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -535,11 +553,11 @@ class Metric:
     @property
     def p(self, /) -> float | None:
         """The exact binomial upper tail of a top-K value against its chance level, or None for the other metrics."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> MetricRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            MetricRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -575,11 +593,11 @@ class Queries:
     @property
     def scored(self, /) -> int:
         """The queries scored: the denominator of every pooled value."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> QueriesRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            QueriesRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -633,11 +651,11 @@ class Readings:
         Args:
             subjects (SupportsGetItem[int, str]): The subjects' names; `subject` holds positions in this list.
             tasks (SupportsGetItem[int, str]): The tasks' names; `task` holds positions in this list.
-            subject (numpy.ArrayLike): Each reading's subject, as a position in `subjects`.
-            task (numpy.ArrayLike): Each reading's task, as a position in `tasks`.
-            stimulus (numpy.ArrayLike): Each reading's stimulus id (unsigned 64-bit); 0 for none.
-            length (numpy.ArrayLike | None): Each reading's word count; 0 or None for unknown.
-            recording (numpy.ArrayLike | None): Each reading's recording position, or None.
+            subject (numpy.typing.ArrayLike): Each reading's subject, as a position in `subjects`.
+            task (numpy.typing.ArrayLike): Each reading's task, as a position in `tasks`.
+            stimulus (numpy.typing.ArrayLike): Each reading's stimulus id (unsigned 64-bit); 0 for none.
+            length (numpy.typing.ArrayLike | None): Each reading's word count; 0 or None for unknown.
+            recording (numpy.typing.ArrayLike | None): Each reading's recording position, or None.
 
         Raises:
             ValueError: The columns differ in length or index past their tables.
@@ -690,11 +708,11 @@ class Readings:
 
         Args:
             subject (SupportsGetItem[int, str]): Each reading's subject name.
-            stimulus (numpy.ArrayLike): Each reading's stimulus id (unsigned 64-bit); 0 for none.
+            stimulus (numpy.typing.ArrayLike): Each reading's stimulus id (unsigned 64-bit); 0 for none.
             task (SupportsGetItem[int, str] | None): Each reading's task name; every reading is one task, `'all'`, when
                 None.
-            length (numpy.ArrayLike | None): Each reading's word count; 0 or None for unknown.
-            recording (numpy.ArrayLike | None): Each reading's recording position, or None.
+            length (numpy.typing.ArrayLike | None): Each reading's word count; 0 or None for unknown.
+            recording (numpy.typing.ArrayLike | None): Each reading's recording position, or None.
 
         Raises:
             ValueError: The columns differ in length.
@@ -843,11 +861,16 @@ class Scorecard:
     @property
     def rank_percentile(self, /) -> Metric:
         """The rank percentile."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> ScorecardRecord:
         """The scorecard as plain Python objects: every metric with its basis and floors, and the per-query values.
 
         Returns:
-            dict[str, object]: The fields; a number that is not finite is None.
+            ScorecardRecord: The fields; a number that is not finite is None.
+
+        Example:
+            >>> record = verdict.score(embeddings, holdout='ZAB').to_dict()
+            >>> sorted(record), record['metrics'][0]['name']
+            (['metrics', 'per_query'], {'k': 1, 'metric': 'top'})
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The scorecard as JSON.
@@ -898,11 +921,11 @@ class Spread:
     @property
     def sd(self, /) -> float:
         """The standard deviation over folds (n - 1), NaN with fewer than two."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> SpreadRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            SpreadRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -935,11 +958,11 @@ class Summary:
     @property
     def min(self, /) -> float:
         """The smallest value."""
-    def to_dict(self, /) -> dict[str, object]:
+    def to_dict(self, /) -> SummaryRecord:
         """The record as plain Python objects: dicts, lists, strings and numbers.
 
         Returns:
-            dict[str, object]: The record's fields; a number that is not finite is None.
+            SummaryRecord: The record's fields; a number that is not finite is None.
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The record as JSON.
@@ -1016,7 +1039,7 @@ def bootstrap(
     same for the same seed.
 
     Args:
-        values (numpy.ArrayLike): The per-query values, one-dimensional.
+        values (numpy.typing.ArrayLike): The per-query values, one-dimensional.
         resamples (SupportsIndex): The number of resamples.
         level (SupportsFloat | SupportsIndex): The interval's coverage.
         seed (SupportsIndex): The seed of the draws.
@@ -1055,7 +1078,7 @@ def floors(
     gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: Any | None = None,
+    queries: numpy.typing.ArrayLike | None = None,
     floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
@@ -1077,7 +1100,7 @@ def floors(
         gallery (Gallery): As `score`.
         tol (SupportsIndex | None): As `score`.
         holdout (str | None): As `score`.
-        queries (Any | None): As `score`.
+        queries (numpy.typing.ArrayLike | None): As `score`.
         floors (Sequence[str] | None): As `score`.
         seed (SupportsIndex): As `score`.
         resamples (SupportsIndex): As `score`.
@@ -1130,7 +1153,7 @@ def floors_over(
         masks (Masks): The masks a fold is made with, of the split's unit kind.
         splits (Splits): The leave-one-subject-out split whose rows are the folds.
         store (Store): The store that keeps each floor's ranking and the readings behind it.
-        gallery (Gallery): What each query is ranked against, as `score` takes it.
+        gallery (Gallery): What each query is ranked against, as `score` takes it; `'cross-reader'` by default.
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
@@ -1228,8 +1251,8 @@ def paired_bootstrap(
     A score clears a floor when this interval lies above 0.
 
     Args:
-        score (numpy.ArrayLike): The score's per-query values.
-        floor (numpy.ArrayLike): The floor's per-query values over the same queries.
+        score (numpy.typing.ArrayLike): The score's per-query values.
+        floor (numpy.typing.ArrayLike): The floor's per-query values over the same queries.
         resamples (SupportsIndex): The number of resamples.
         level (SupportsFloat | SupportsIndex): The interval's coverage.
         seed (SupportsIndex): The seed of the draws.
@@ -1283,7 +1306,7 @@ def score(
     gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: Any | None = None,
+    queries: numpy.typing.ArrayLike | None = None,
     floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
@@ -1313,12 +1336,12 @@ def score(
             `VerdictError`.
         gallery (Gallery): What each query is ranked against: other readers of the same stimulus (`'cross-reader'`), the
             same within a word-count band (`'cross-reader-band'`), the texts (`'text'`), or the texts in a band
-            (`'text-band'`).
+            (`'text-band'`); `'cross-reader'` by default.
         tol (SupportsIndex | None): The band's half-width in words; required by the banded galleries, refused by the
             others.
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).
-        queries (Any | None): Score these reading positions as queries instead, each once; not with `holdout`. Every
-            reading when neither.
+        queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead, each once; not with
+            `holdout`. Every reading when neither.
         floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
             `'signature:profile'`; length 0, 1 and 2 (those narrower than a banded gallery's band), plus each signature
             when the archive has piece counts, when None.
@@ -1353,10 +1376,10 @@ def score(
 def start_floors(
     embeddings: Embeddings,
     *,
-    gallery: str = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: Any | None = None,
+    queries: numpy.typing.ArrayLike | None = None,
     floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
@@ -1372,10 +1395,10 @@ def start_floors(
 
     Args:
         embeddings (Embeddings): The readings (and piece counts) to build the floors from.
-        gallery (str): What each query is ranked against.
+        gallery (Gallery): What each query is ranked against.
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         holdout (str | None): Score only this subject's readings as queries.
-        queries (Any | None): Score these reading positions as queries instead.
+        queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead.
         floors (Sequence[str] | None): The floors to score.
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
@@ -1399,7 +1422,7 @@ def start_floors_over(
     splits: Splits,
     *,
     store: Store,
-    gallery: str = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     folds: Any | None = None,
     floors: SupportsGetItem[int, str] | None = None,
@@ -1418,7 +1441,7 @@ def start_floors_over(
         masks (Masks): The masks a fold is made with.
         splits (Splits): The split whose rows are the folds.
         store (Store): The store that keeps each floor's ranking.
-        gallery (str): What each query is ranked against.
+        gallery (Gallery): What each query is ranked against.
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         folds (Any | None): The folds to take, or `'all'`.
         floors (SupportsGetItem[int, str] | None): The floors, or the defaults for the gallery.
@@ -1438,7 +1461,7 @@ def start_loso(
     embeddings: Embeddings,
     *,
     trained_on: Any,
-    gallery: str = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     subjects: typing.Sequence[str] | None = None,
     floors: typing.Sequence[str] | None = None,
@@ -1457,7 +1480,7 @@ def start_loso(
     Args:
         embeddings (Embeddings): The vectors and readings to score.
         trained_on (Any): The subjects the model was trained on, as `loso` takes it.
-        gallery (str): What each query is ranked against.
+        gallery (Gallery): What each query is ranked against.
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         subjects (Sequence[str] | None): The subjects to hold out, each once, in order.
         floors (Sequence[str] | None): The floors to score beside the metrics.
@@ -1498,10 +1521,10 @@ def start_score(
     embeddings: Embeddings,
     *,
     trained_on: Any,
-    gallery: str = 'cross-reader',
+    gallery: Gallery = 'cross-reader',
     tol: SupportsIndex | None = None,
     holdout: str | None = None,
-    queries: Any | None = None,
+    queries: numpy.typing.ArrayLike | None = None,
     floors: typing.Sequence[str] | None = None,
     seed: SupportsIndex = 0,
     resamples: SupportsIndex = 2000,
@@ -1519,10 +1542,10 @@ def start_score(
         embeddings (Embeddings): The vectors and readings to score.
         trained_on (Any): The subjects the model was trained on, `'undeclared'` or `'all-but-holdout'`, as `score` takes
             it.
-        gallery (str): What each query is ranked against.
+        gallery (Gallery): What each query is ranked against.
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         holdout (str | None): Score only this subject's readings as queries.
-        queries (Any | None): Score these reading positions as queries instead.
+        queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead.
         floors (Sequence[str] | None): The floors to score beside the metrics.
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.

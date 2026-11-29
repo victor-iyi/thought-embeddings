@@ -32,13 +32,16 @@ Example:
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 from .._native import Cancel
+from .._native import models as _models
 from .._native import text as _native
-from ..store import Store
+from ..compute import FloatKind
+from ..store import Json, Outcome, Store
 from ..view import View
 
+LicenseClass = _models.LicenseClass
 TextLevel = _native.TextLevel
 
 if TYPE_CHECKING:
@@ -48,7 +51,98 @@ if TYPE_CHECKING:
 type Vectors = NDArray[numpy.float32]
 """One unit-length `float32` vector per text, `(texts, dim)`, read-only: what `encode` returns."""
 
-type _Record = Mapping[str, object]
+
+class LoadReportRecord(TypedDict):
+    """What loading a model's weights applied and left over, as a targets card and a parity record give it.
+
+    Attributes:
+        applied (int): The tensors read into parameters.
+        missing (list[str]): Parameters that found no tensor; empty after a load that passed.
+        unused (list[str]): Tensors of the file no parameter used.
+        dtype (FloatKind): The dtype every float parameter has.
+        parameters (int): The values the module's parameters hold.
+
+    Example:
+        >>> from thought_embeddings.text import LoadReportRecord
+        >>> sorted(LoadReportRecord.__required_keys__)
+        ['applied', 'dtype', 'missing', 'parameters', 'unused']
+    """
+
+    applied: int
+    missing: list[str]
+    unused: list[str]
+    dtype: FloatKind
+    parameters: int
+
+
+class TextCardRecord(TypedDict):
+    """What made a dataset's text targets, as `TextTargets.card` returns it.
+
+    Attributes:
+        name (str): The registry model's name.
+        revision (str): The commit its files are.
+        license (str): Its licence's identifier.
+        license_class (LicenseClass): Whether the licence is permissive, restricted or not accepted.
+        spec (Json): The keyed part of the model's spec the vectors depend on.
+        load (LoadReportRecord): What the load applied and left over.
+        dtype (Literal['f32']): The dtype the vectors are computed in.
+        device (str): The device they were computed on, such as `flex:0`.
+        parity (Json): The model's parity record, or None.
+
+    Example:
+        >>> from thought_embeddings.text import TextCardRecord
+        >>> sorted(TextCardRecord.__required_keys__)[:4]
+        ['device', 'dtype', 'license', 'license_class']
+    """
+
+    name: str
+    revision: str
+    license: str
+    license_class: LicenseClass
+    # The spec is the model family's own tree (pooling, prefixes, widths), keyed as the registry writes it.
+    spec: Json
+    load: LoadReportRecord
+    dtype: Literal['f32']
+    device: str
+    # Written as None today; a later producer may record the parity report here.
+    parity: Json
+
+
+class PieceCountsRecord(TypedDict):
+    """Each text's non-zero piece counts by content id, as the native `pieces` returns them.
+
+    Attributes:
+        by_stimulus (dict[str, list[int]]): Each text's content id, written as decimal text, mapped to the non-zero
+            piece count of each word.
+
+    Example:
+        >>> from thought_embeddings.text import PieceCountsRecord
+        >>> counts: PieceCountsRecord = {'by_stimulus': {'7': [2, 1]}}
+        >>> counts['by_stimulus']['7']
+        [2, 1]
+    """
+
+    by_stimulus: dict[str, list[int]]
+
+
+class PiecesRecord(TypedDict):
+    """A dataset's piece counts under one tokeniser, as the native `pieces` returns them: what `Pieces` reads.
+
+    Attributes:
+        key (str): The `text.pieces` artifact's key.
+        outcome (Outcome): Whether the counts were `created` now or found (`hit`).
+        counts (PieceCountsRecord): Each text's counts.
+
+    Example:
+        >>> from thought_embeddings.text import PiecesRecord
+        >>> sorted(PiecesRecord.__required_keys__)
+        ['counts', 'key', 'outcome']
+    """
+
+    key: str
+    outcome: Outcome
+    counts: PieceCountsRecord
+
 
 LEVELS: Final = tuple(_native.LEVELS)
 """The text levels `targets` and `pieces` take."""
@@ -193,13 +287,13 @@ class Pieces:
         return Pieces(key=table.key, outcome=table.outcome, counts=PieceCounts(table))
 
     @staticmethod
-    def _from(record: _Record) -> Pieces:
+    def _from(record: PiecesRecord) -> Pieces:
         """Reads one piece-count record, turning the ids JSON writes as text back into integers."""
-        by_stimulus = cast('Mapping[str, list[int]]', cast('_Record', record['counts'])['by_stimulus'])
+        by_stimulus = record['counts']['by_stimulus']
 
         return Pieces(
-            key=cast('str', record['key']),
-            outcome=cast('str', record['outcome']),
+            key=record['key'],
+            outcome=record['outcome'],
             counts=MappingProxyType({int(stimulus): tuple(counts) for stimulus, counts in by_stimulus.items()}),
         )
 
@@ -249,9 +343,13 @@ def pieces(
 __all__ = [
     'LEVELS',
     'Encoder',
+    'LoadReportRecord',
     'PieceCounts',
+    'PieceCountsRecord',
     'PieceTable',
     'Pieces',
+    'PiecesRecord',
+    'TextCardRecord',
     'TextError',
     'TextLevel',
     'TextTargets',

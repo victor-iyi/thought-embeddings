@@ -28,7 +28,7 @@ from thought_embeddings.data.zuco import (
     SampleCounts,
 )
 from thought_embeddings.data.zuco1 import corpus, parse
-from thought_embeddings.ingest import IngestError, probe
+from thought_embeddings.ingest import BuildRecord, IngestError, probe
 
 # File number `f` of the fixture formula, by subject.
 FILE_NUMBER: Final[dict[str, int]] = {'ZAA': 0, 'ZAB': 1}
@@ -582,7 +582,7 @@ def test_a_parse_warns_when_the_lowered_data_lacks_an_expected_capability(
     module = sys.modules['thought_embeddings.data.zuco']
     real = module._ingest.build
 
-    def with_unmet(*arguments: object, **flags: bool) -> dict[str, object]:
+    def with_unmet(*arguments: object, **flags: bool) -> BuildRecord:
         return real(*arguments, **flags) | {'unmet': ['neural.trial']}
 
     monkeypatch.setattr(module._ingest, 'build', with_unmet)
@@ -600,7 +600,7 @@ def test_the_per_dataset_parse_points_its_warning_at_its_own_caller(
     module = sys.modules['thought_embeddings.data.zuco']
     real = module._ingest.build
 
-    def with_unmet(*arguments: object, **flags: bool) -> dict[str, object]:
+    def with_unmet(*arguments: object, **flags: bool) -> BuildRecord:
         return real(*arguments, **flags) | {'unmet': ['neural.trial']}
 
     monkeypatch.setattr(module._ingest, 'build', with_unmet)

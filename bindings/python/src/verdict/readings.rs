@@ -12,6 +12,7 @@ use super::to_py_verdict;
 use crate::arrays::ints;
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::choice::Choice;
+use crate::convert::quoted;
 use crate::convert::repr;
 use crate::task::{PyTask, start_thread};
 use crate::view::{NdArray, PyFrame, PyView, array};
@@ -420,7 +421,8 @@ impl PyReadings {
   fn rows_of<'py>(&self, py: Python<'py>, subject: &str) -> PyResult<NdArray<'py, u32>> {
     let index = self.inner.subject_index(subject).ok_or_else(|| {
       PyKeyError::new_err(format!(
-        "no subject {subject:?}; the readings hold {}",
+        "no subject {}; the readings hold {}",
+        quoted(subject),
         self.inner.subjects().join(", ")
       ))
     })?;

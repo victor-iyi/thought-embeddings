@@ -28,19 +28,45 @@ Example:
     (['base', 'base'], 64)
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
-from typing import Final, Literal, cast
+from typing import Final, Literal, TypedDict, cast
 
 from .._native import train as _native
+from ..compute import DeviceName
 from ..runs import Run
-from ..store import Store
+from ..store import Json, Store
 
 FeedMode = _native.FeedMode
 Keep = _native.Keep
 Slot = _native.Slot
 
-type _Record = Mapping[str, object]
+type Masks = Literal['host', 'device']
+"""Where dropout masks are drawn.
+
+Example:
+    >>> from typing import get_args
+    >>> get_args(Masks.__value__)
+    ('host', 'device')
+"""
+
+type Autotune = Literal['minimal', 'balanced']
+"""How hard kernels are tuned.
+
+Example:
+    >>> from typing import get_args
+    >>> get_args(Autotune.__value__)
+    ('minimal', 'balanced')
+"""
+
+type EvalDevice = Literal['same', 'flex']
+"""Where a run is evaluated: on the device that trained it, or on the portable CPU backend.
+
+Example:
+    >>> from typing import get_args
+    >>> get_args(EvalDevice.__value__)
+    ('same', 'flex')
+"""
 
 SLOTS: Final = tuple(_native.SLOTS)
 """The slots a recipe fills, one part each."""
@@ -77,6 +103,141 @@ plan = _native.plan
 
 scratch = _native.scratch
 """One run of a recipe outside the catalogue, marked scratch."""
+
+
+class FieldRecord(TypedDict):
+    """One field of a part, as the native `parts` lists it.
+
+    Attributes:
+        name (str): The field's name inside the part's table.
+        kind (str): Its Rust type.
+        default (str): Its default, as TOML text.
+        doc (str): What it does.
+
+    Example:
+        >>> field: FieldRecord = {'name': 'band', 'kind': 'u32', 'default': '1', 'doc': 'How many neighbours count'}
+        >>> field['default']
+        '1'
+    """
+
+    name: str
+    kind: str
+    default: str
+    doc: str
+
+
+class PartRecord(TypedDict):
+    """A part a recipe can name, as the native `parts` lists it: what `Part` is read from.
+
+    Attributes:
+        slot (Slot): The slot it fills.
+        kind (str): Its name in that slot.
+        version (int): Its version.
+        summary (str): What it does, in one line.
+        fields (list[FieldRecord]): Its fields, in declaration order.
+        requires (list[str]): What it needs of a dataset, as capability names; `a|b` needs either.
+
+    Example:
+        >>> [record['kind'] for record in _native.parts('model')]
+        ['encoder', 'windowed']
+    """
+
+    slot: Slot
+    kind: str
+    version: int
+    summary: str
+    fields: list[FieldRecord]
+    requires: list[str]
+
+
+class PartRefRecord(TypedDict):
+    """A part as a key sees it, as `Recipe.parts` lists it.
+
+    Attributes:
+        slot (Slot): The slot.
+        kind (str): The part's kind.
+        version (int): The part's version.
+
+    Example:
+        >>> ref: PartRefRecord = {'slot': 'loss', 'kind': 'info_nce', 'version': 1}
+        >>> ref['slot']
+        'loss'
+    """
+
+    slot: Slot
+    kind: str
+    version: int
+
+
+class RecipeDiffRecord(TypedDict):
+    """One path at which two recipes differ, as `Recipe.diff` lists it.
+
+    Attributes:
+        path (str): A JSON pointer, such as `/loss/band`.
+        left (Json): This recipe's value there; None when only the other has the key.
+        right (Json): The other's value there; None when only this one has the key.
+
+    Example:
+        >>> difference: RecipeDiffRecord = {'path': '/loss/band', 'left': 1, 'right': 2}
+        >>> difference['right']
+        2
+    """
+
+    path: str
+    # A recipe's fields hold any value a TOML table can: the value at a path has no one type.
+    left: Json
+    right: Json
+
+
+# The paths are dotted, so the record needs the functional form; every key is optional, as each is one change.
+ExecChanges = TypedDict(
+    'ExecChanges',
+    {
+        'exec.device': str,
+        'exec.feed': FeedMode,
+        'exec.feed_threads': int,
+        'exec.prefetch': int,
+        'exec.masks': Masks,
+        'exec.checkpoint.secs': int,
+        'exec.checkpoint.keep': Keep,
+        'exec.log_every': int,
+        'exec.autotune': Autotune,
+        'exec.tier_every': int,
+        'exec.slots': int,
+        'exec.eval_device': EvalDevice,
+    },
+    total=False,
+)
+"""Changes to how a run executes, by `exec.*` path: what `Exec.changes` writes and `run` and `matrix` take.
+
+Example:
+    >>> from thought_embeddings.train import Exec, ExecChanges
+    >>> changes: ExecChanges = Exec(checkpoint_secs=60).changes()
+    >>> changes
+    {'exec.checkpoint.secs': 60}
+"""
+
+
+def _device_text(device: DeviceName) -> str:
+    """A device as a recipe writes it: `'auto'`, a backend, or `backend:index`.
+
+    Args:
+        device (DeviceName): The device.
+
+    Returns:
+        str: Its name.
+
+    Example:
+        >>> _device_text('metal'), _device_text(('cuda', 1))
+        ('metal', 'cuda:1')
+    """
+    if isinstance(device, str):
+        return device
+
+    if isinstance(device, tuple):
+        return f'{device[0]}:{device[1]}'
+
+    return device.id
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,23 +278,18 @@ class Part:
     requires: tuple[str, ...]
 
     @staticmethod
-    def _from(record: _Record) -> Part:
+    def _from(record: PartRecord) -> Part:
         """Reads one part record, every key once."""
         return Part(
-            slot=cast('Slot', record['slot']),
-            kind=cast('str', record['kind']),
-            version=cast('int', record['version']),
-            summary=cast('str', record['summary']),
+            slot=record['slot'],
+            kind=record['kind'],
+            version=record['version'],
+            summary=record['summary'],
             fields=tuple(
-                Field(
-                    name=cast('str', field['name']),
-                    kind=cast('str', field['kind']),
-                    default=cast('str', field['default']),
-                    doc=cast('str', field['doc']),
-                )
-                for field in cast('list[_Record]', record['fields'])
+                Field(name=field['name'], kind=field['kind'], default=field['default'], doc=field['doc'])
+                for field in record['fields']
             ),
-            requires=tuple(cast('list[str]', record['requires'])),
+            requires=tuple(record['requires']),
         )
 
 
@@ -162,7 +318,7 @@ class Exec:
     """How a run executes: never part of its key, recorded in its card. A field left None keeps the recipe's value.
 
     Attributes:
-        device: The device, as `compute.resolve` takes it.
+        device: The device, as every `device=` argument takes it.
         feed: How batches reach the device.
         feed_threads: Threads that pack batches; 0 is max(2, cores / 4).
         prefetch: Batches packed ahead of the device.
@@ -176,24 +332,24 @@ class Exec:
         eval_device: Where a run is evaluated: `same` or `flex`.
     """
 
-    device: str | None = None
+    device: DeviceName | None = None
     feed: FeedMode | None = None
     feed_threads: int | None = None
     prefetch: int | None = None
-    masks: Literal['host', 'device'] | None = None
+    masks: Masks | None = None
     checkpoint_secs: int | None = None
     keep: Keep | None = None
     log_every: int | None = None
-    autotune: Literal['minimal', 'balanced'] | None = None
+    autotune: Autotune | None = None
     tier_every: int | None = None
     slots: int | None = None
-    eval_device: Literal['same', 'flex'] | None = None
+    eval_device: EvalDevice | None = None
 
-    def changes(self) -> dict[str, object]:
+    def changes(self) -> ExecChanges:
         """The fields set, as the recipe paths a run's `exec` takes them.
 
         Returns:
-            dict[str, object]: Each `exec.*` path and its value, in field order.
+            ExecChanges: Each `exec.*` path and its value, in field order.
 
         Example:
             >>> from the.train import Exec
@@ -201,19 +357,24 @@ class Exec:
             {'exec.checkpoint.secs': 60, 'exec.checkpoint.keep': 'last'}
         """
         paths = {'checkpoint_secs': 'exec.checkpoint.secs', 'keep': 'exec.checkpoint.keep'}
-
-        return {
+        set_fields = {
             paths.get(field.name, f'exec.{field.name}'): value
             for field in fields(self)
             if (value := getattr(self, field.name)) is not None
         }
+
+        if self.device is not None:
+            set_fields['exec.device'] = _device_text(self.device)
+
+        # Every key is one of `ExecChanges`' by construction: the fields above are its paths, one each.
+        return cast(ExecChanges, set_fields)
 
 
 def run(  # noqa: PLR0913 - the run's options, all keyword-only
     store: Store,
     spec: RunSpec | PlannedRun,
     *,
-    device: str = 'auto',
+    device: DeviceName = 'auto',
     exec: Exec | None = None,
     evaluate: bool = True,
     wait: bool = True,
@@ -228,7 +389,7 @@ def run(  # noqa: PLR0913 - the run's options, all keyword-only
     Args:
         store (Store): The store the dataset lives in, and the run goes to.
         spec (RunSpec | PlannedRun): A planned run of a plan, or a spec from `scratch`.
-        device (str): The device, as `compute.resolve` takes it; `auto` keeps the recipe's `exec.device`.
+        device (DeviceName): The device; `'auto'` keeps the recipe's `exec.device`.
         exec (Exec | None): Changes to how the run executes; none moves its key.
         evaluate (bool): Whether a finished run is scored on its held-out subject.
         wait (bool): Whether to wait for the run to end; when False the call returns once its key is known.
@@ -260,7 +421,7 @@ def matrix(  # noqa: PLR0913 - the matrix's options, all keyword-only
     store: Store,
     plan: Plan,
     *,
-    devices: Sequence[str] = ('auto',),
+    devices: Sequence[DeviceName] = ('auto',),
     slots: int = 1,
     remote: bool = False,
     exec: Exec | None = None,
@@ -275,7 +436,7 @@ def matrix(  # noqa: PLR0913 - the matrix's options, all keyword-only
     Args:
         store (Store): The store the plan lives in; with `remote`, opened with its tier.
         plan (Plan): The plan.
-        devices (Sequence[str]): The devices, one worker each, as `compute.resolve` takes them.
+        devices (Sequence[DeviceName]): The devices, one worker each.
         slots (int): Runs each worker trains at once.
         remote (bool): Whether the workers work through the store's tier.
         exec (Exec | None): Changes to how the runs execute; none moves a key.
@@ -309,15 +470,23 @@ __all__ = [
     'FEED_MODES',
     'KEEPS',
     'SLOTS',
+    'Autotune',
     'Catalog',
+    'EvalDevice',
     'Exec',
+    'ExecChanges',
     'FeedMode',
     'Field',
+    'FieldRecord',
     'Keep',
+    'Masks',
     'Part',
+    'PartRecord',
+    'PartRefRecord',
     'Plan',
     'PlannedRun',
     'Recipe',
+    'RecipeDiffRecord',
     'RunSpec',
     'Slot',
     'TrainError',

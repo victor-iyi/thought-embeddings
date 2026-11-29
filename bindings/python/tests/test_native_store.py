@@ -272,7 +272,10 @@ def test_a_recording_table_that_cannot_be_mapped_is_a_store_error_not_an_ir_erro
 
     assert isinstance(recordings, list)
 
-    root = recordings[0]['root']
+    root = recordings[0].get('root')
+
+    assert root is not None
+
     copy = tmp_path / 'recording'
     shutil.copytree(root, copy)
     events = copy / 'events.npy'

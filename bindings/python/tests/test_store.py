@@ -206,7 +206,9 @@ def test_store_error_is_an_exception_with_its_message(tmp_path: Path) -> None:
         store.verify('not-a-key')
 
     assert isinstance(caught.value, thought_embeddings.StoreError)
-    assert str(caught.value) == 'not a valid key: "not-a-key"'
+    assert str(caught.value) == (
+        "'not-a-key' is not a valid key: a key is 64 lowercase hex characters, as the store returns them"
+    )
 
 
 def test_status_is_a_typed_object(tmp_path: Path) -> None:

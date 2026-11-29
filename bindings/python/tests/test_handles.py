@@ -106,7 +106,7 @@ def test_an_encoder_gives_what_encode_gives(shared_demo: thought_embeddings.Demo
         for one in texts[:ONE_TEXT_CALLS]:
             assert encoder.encode([one]).tobytes() == text.encode(store, [one], model=MODEL).tobytes()
 
-    assert (encoder.model, encoder.device, encoder.dim) == (MODEL, 'flex', 64)
+    assert (encoder.model, encoder.device, encoder.dim) == (MODEL, 'flex:0', 64)
 
 
 def test_an_encoder_keeps_its_model_when_the_store_loses_it(

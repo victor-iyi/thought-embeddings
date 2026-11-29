@@ -24,16 +24,14 @@ Example:
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final, cast
+from typing import Final, Literal, TypedDict
 
 from .._native import runs as _native
-from ..store import Store
+from ..store import Json, Store
 
 EventKind = _native.EventKind
 ExportFormat = _native.ExportFormat
 RunState = _native.RunState
-
-type _Record = Mapping[str, object]
 
 STATES: Final = tuple(_native.STATES)
 """The states a run can be in."""
@@ -69,16 +67,148 @@ summary = _native.summary
 """Verdict's held-out leave-one-subject-out summary of a plan, one per arm and seed, and the cells it left out."""
 
 
-def _frozen(record: Mapping[str, object] | None) -> Mapping[str, object] | None:
-    """A read-only copy of a record, or None.
+# A Verdict metric is written by the verdict layer with its basis, chance and fit; a listing passes it on whole.
+type Metric = dict[str, Json]
+"""One whole Verdict metric as a listing carries it: its value with its basis, never a bare number.
 
-    Args:
-        record (Mapping[str, object] | None): The record, or None.
+Example:
+    >>> from thought_embeddings.runs import Metric
+    >>> metric: Metric = {'name': 'top1', 'value': 0.5}
+    >>> sorted(metric)
+    ['name', 'value']
+"""
 
-    Returns:
-        Mapping[str, object] | None: The copy, or None when there was no record.
+type MissingKind = Literal['no_report', 'report_absent', 'no_card']
+"""Why a cell of a plan's summary has no card: no report yet, a report the store lacks, or no card of the label.
+
+Example:
+    >>> from typing import get_args
+    >>> from thought_embeddings.runs import MissingKind
+    >>> get_args(MissingKind.__value__)
+    ('no_report', 'report_absent', 'no_card')
+"""
+
+
+class RunSummaryRecord(TypedDict):
+    """One run as the native `ls` and `Run.status` return it, every key of it: what `RunSummary` is read from.
+
+    Attributes:
+        key (str): The run's key, as hex.
+        id (str): Its short id: the first 16 hex digits of the key.
+        name (str): Its name, `experiment/arm/dataset/protocol/held-out/seed`; the id when nothing names it.
+        state (RunState): Its state.
+        scratch (bool): Whether its recipe is outside the catalogue.
+        experiment (str): The experiment.
+        arm (str): The arm.
+        dataset (str): The dataset it is measured on.
+        held_out (str): The held-out subjects, joined by `,`.
+        seed (int): The seed.
+        unit (str): What one unit is, such as `update`.
+        done (int): Units done.
+        total (int | None): Units planned, when known.
+        rate (float | None): Units a second, while live.
+        eta_s (float | None): Seconds left, estimated, while live.
+        started_unix_ms (int): When the newest attempt started, in Unix milliseconds; 0 when unknown.
+        updated_unix_ms (int): When it last wrote, in Unix milliseconds.
+        host (str): The machine it ran on.
+        device (str): The device it trained on.
+        attempt (int): The newest attempt's number; 0 before a first start.
+        epoch (str): The numerics epoch it is keyed by; empty when nothing says.
+        selection (Metric | None): The latest selection metric, whole.
+        headline (Metric | None): The held-out report's first metric, whole.
+        report (str | None): The held-out report's key.
+
+    Example:
+        >>> import tempfile
+        >>> from thought_embeddings import Store, _native
+        >>> records: list[RunSummaryRecord] = _native.runs.ls(Store(tempfile.mkdtemp()))
+        >>> records
+        []
     """
-    return None if record is None else MappingProxyType(dict(record))
+
+    key: str
+    id: str
+    name: str
+    state: RunState
+    scratch: bool
+    experiment: str
+    arm: str
+    dataset: str
+    held_out: str
+    seed: int
+    unit: str
+    done: int
+    total: int | None
+    rate: float | None
+    eta_s: float | None
+    started_unix_ms: int
+    updated_unix_ms: int
+    host: str
+    device: str
+    attempt: int
+    epoch: str
+    selection: Metric | None
+    headline: Metric | None
+    report: str | None
+
+
+class LineageRecord(TypedDict):
+    """A run's lineage as the native `verify` returns it, every key of it: what `LineageReport` is read from.
+
+    Attributes:
+        run (str): The run's key.
+        epoch (str): The numerics epoch it is keyed by.
+        links (int): The segments of its chain.
+        attempts (list[int]): The attempts its segments name, in order.
+        scores (int): The score events read.
+        record (str | None): The record's key, when the run is finished.
+        breaks (list[str]): Every break of the chain, one line each.
+        losers (list[int]): The ordinals of local copies that lost to the tier's.
+        clean (bool): Whether nothing is broken.
+
+    Example:
+        >>> record: LineageRecord = {
+        ...     'run': 'ab' * 32, 'epoch': '1', 'links': 2, 'attempts': [1], 'scores': 3,
+        ...     'record': None, 'breaks': [], 'losers': [], 'clean': True,
+        ... }
+        >>> record['clean']
+        True
+    """
+
+    run: str
+    epoch: str
+    links: int
+    attempts: list[int]
+    scores: int
+    record: str | None
+    breaks: list[str]
+    losers: list[int]
+    clean: bool
+
+
+class UnscoredRecord(TypedDict):
+    """One cell a plan's `Summary` could not score, as `Summary.unscored` lists it.
+
+    Attributes:
+        arm (str): The cell's arm.
+        seed (int): Its seed.
+        held_out (str): Its held-out subject.
+        reason (str): Why there is no card, in words.
+        kind (MissingKind): The same reason, as a closed set to branch on.
+
+    Example:
+        >>> cell: UnscoredRecord = {
+        ...     'arm': 'base', 'seed': 1, 'held_out': 'ZAB', 'reason': 'not finished', 'kind': 'no_report'
+        ... }
+        >>> cell['kind']
+        'no_report'
+    """
+
+    arm: str
+    seed: int
+    held_out: str
+    reason: str
+    kind: MissingKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,38 +263,40 @@ class RunSummary:
     device: str
     attempt: int
     epoch: str
-    selection: Mapping[str, object] | None = field(hash=False)
-    headline: Mapping[str, object] | None = field(hash=False)
+    selection: Mapping[str, Json] | None = field(hash=False)
+    headline: Mapping[str, Json] | None = field(hash=False)
     report: str | None
 
     @staticmethod
-    def _from(record: _Record) -> RunSummary:
+    def _from(record: RunSummaryRecord) -> RunSummary:
         """Reads one listing record, every key once."""
+        selection, headline = record['selection'], record['headline']
+
         return RunSummary(
-            key=cast('str', record['key']),
-            id=cast('str', record['id']),
-            name=cast('str', record['name']),
-            state=cast('RunState', record['state']),
-            scratch=cast('bool', record['scratch']),
-            experiment=cast('str', record['experiment']),
-            arm=cast('str', record['arm']),
-            dataset=cast('str', record['dataset']),
-            held_out=cast('str', record['held_out']),
-            seed=cast('int', record['seed']),
-            unit=cast('str', record['unit']),
-            done=cast('int', record['done']),
-            total=cast('int | None', record['total']),
-            rate=cast('float | None', record['rate']),
-            eta_s=cast('float | None', record['eta_s']),
-            started_unix_ms=cast('int', record['started_unix_ms']),
-            updated_unix_ms=cast('int', record['updated_unix_ms']),
-            host=cast('str', record['host']),
-            device=cast('str', record['device']),
-            attempt=cast('int', record['attempt']),
-            epoch=cast('str', record['epoch']),
-            selection=_frozen(cast('Mapping[str, object] | None', record['selection'])),
-            headline=_frozen(cast('Mapping[str, object] | None', record['headline'])),
-            report=cast('str | None', record['report']),
+            key=record['key'],
+            id=record['id'],
+            name=record['name'],
+            state=record['state'],
+            scratch=record['scratch'],
+            experiment=record['experiment'],
+            arm=record['arm'],
+            dataset=record['dataset'],
+            held_out=record['held_out'],
+            seed=record['seed'],
+            unit=record['unit'],
+            done=record['done'],
+            total=record['total'],
+            rate=record['rate'],
+            eta_s=record['eta_s'],
+            started_unix_ms=record['started_unix_ms'],
+            updated_unix_ms=record['updated_unix_ms'],
+            host=record['host'],
+            device=record['device'],
+            attempt=record['attempt'],
+            epoch=record['epoch'],
+            selection=None if selection is None else MappingProxyType(selection),
+            headline=None if headline is None else MappingProxyType(headline),
+            report=record['report'],
         )
 
 
@@ -253,33 +385,38 @@ def verify(store: Store, run: str) -> LineageReport:
     record = _native.verify(store, run)
 
     return LineageReport(
-        run=cast('str', record['run']),
-        epoch=cast('str', record['epoch']),
-        links=cast('int', record['links']),
-        attempts=tuple(cast('list[int]', record['attempts'])),
-        scores=cast('int', record['scores']),
-        record=cast('str | None', record['record']),
-        breaks=tuple(cast('list[str]', record['breaks'])),
-        losers=tuple(cast('list[int]', record['losers'])),
-        clean=cast('bool', record['clean']),
+        run=record['run'],
+        epoch=record['epoch'],
+        links=record['links'],
+        attempts=tuple(record['attempts']),
+        scores=record['scores'],
+        record=record['record'],
+        breaks=tuple(record['breaks']),
+        losers=tuple(record['losers']),
+        clean=record['clean'],
     )
 
 
 __all__ = [
     'EVENT_KINDS',
-    'STATES',
     'Event',
     'EventKind',
     'Events',
     'ExportFormat',
+    'LineageRecord',
     'LineageReport',
+    'Metric',
+    'MissingKind',
     'Run',
     'RunLog',
     'RunState',
     'RunSummary',
+    'RunSummaryRecord',
     'RunsError',
+    'STATES',
     'Series',
     'Summary',
+    'UnscoredRecord',
     'ls',
     'open',
     'summary',

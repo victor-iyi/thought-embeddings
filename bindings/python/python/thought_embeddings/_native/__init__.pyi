@@ -7,6 +7,8 @@ import typing
 from os import PathLike
 from typing import Final, Literal, final
 
+from thought_embeddings import DemoWorkspaceRecord, ObtainRecord
+
 from . import compute as compute
 from . import dash as dash
 from . import ingest as ingest
@@ -179,7 +181,7 @@ def _dotenv_values() -> list[tuple[str, str]]:
         True
     """
 
-def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> dict[str, str]:
+def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -> DemoWorkspaceRecord:
     """Writes a small workspace of synthetic data in which a plan, a run and text targets work, with no download.
 
     The folder gets a catalogue with the experiments `demo` and `demo-trials`, a registry with the tiny text encoder
@@ -192,7 +194,7 @@ def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -
             end.
 
     Returns:
-        dict[str, str]: A record: `root`, `store`, the `model`, the `experiment`, its `dataset` and the `trials`
+        DemoWorkspaceRecord: A record: `root`, `store`, the `model`, the `experiment`, its `dataset` and the `trials`
         experiment and dataset.
 
     Raises:
@@ -248,7 +250,7 @@ def obtain(
     build: bool = True,
     token: str | None = None,
     cancel: Cancel | None = None,
-) -> dict[str, object]:
+) -> ObtainRecord:
     """Fetches (and, with `build`, builds) some datasets and fetches some models, in one call on one network budget.
 
     Every id and name is looked up before the first request, so an unknown one sends nothing. The datasets' legs and
@@ -264,9 +266,9 @@ def obtain(
         cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: A record: `datasets`, one per id in order with its `id`, `fetched` (as `ingest.fetch` returns
-        it) and `built` (as `ingest.build(dataset_index=True)` returns it, or None without `build`), and `models`, one
-        per name as `models.fetch` returns it.
+        ObtainRecord: A record: `datasets`, one per id in order with its `id`, `fetched` (as `ingest.fetch` returns it)
+        and `built` (as `ingest.build(dataset_index=True)` returns it, or None without `build`), and `models`, one per
+        name as `models.fetch` returns it.
 
     Raises:
         IngestError: A dataset id has no adapter, or its fetch or build failed.

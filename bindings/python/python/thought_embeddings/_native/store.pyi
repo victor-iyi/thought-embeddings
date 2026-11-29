@@ -3,6 +3,7 @@
 
 """The content-addressed store."""
 
+import collections.abc
 import typing
 from os import PathLike
 from pathlib import Path
@@ -260,7 +261,7 @@ class Store:
     def put_many(
         self,
         /,
-        items: typing.Iterable[tuple[str, str, typing.Any] | tuple[str, str, typing.Any, str]],
+        items: typing.Iterable[tuple[str, str, collections.abc.Buffer] | tuple[str, str, collections.abc.Buffer, str]],
         *,
         cancel: Cancel | None = None,
     ) -> list[tuple[Key, Outcome]]:
@@ -272,9 +273,9 @@ class Store:
         in the order given; a key that repeats is published once and its later rows say `'hit'`.
 
         Args:
-            items (Iterable[tuple[str, str, Any] | tuple[str, str, Any, str]]): `(kind, name, data)` or `(kind, name,
-                data, params_json)` per file, `params_json` being `'{}'` when left out; `data` is any C-contiguous
-                buffer.
+            items (Iterable[tuple[str, str, collections.abc.Buffer] | tuple[str, str, collections.abc.Buffer, str]]):
+                `(kind, name, data)` or `(kind, name, data, params_json)` per file, `params_json` being `'{}'` when left
+                out; `data` is any C-contiguous buffer.
             cancel (Cancel | None): Stops the call when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:

@@ -30,6 +30,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 mod aliases;
+mod defaults;
 mod docstrings;
 #[cfg(test)]
 mod tests;
@@ -118,6 +119,17 @@ fn main() -> Result<()> {
   let aliases = aliases::declare(&mut module, MODULE);
 
   aliases::link(&mut module, MODULE, &aliases);
+  defaults::fill(&mut module, MODULE);
+
+  let unfilled = defaults::unfilled(&mut module, MODULE);
+
+  if !unfilled.is_empty() {
+    bail!(
+      "typed arguments whose default the stubs would show as `...` (add each to `defaults::BY_TYPE` or \
+       `defaults::BY_ARGUMENT`): {}",
+      unfilled.join(", ")
+    );
+  }
 
   if exports(&module) == 0 {
     bail!(
@@ -254,13 +266,25 @@ where
   })
 }
 
-/// `body` with `import typing` and `import numpy.typing` added where it uses `typing.` or `numpy.typing.` without
-/// importing the module.
+/// The modules an annotation written as text may name by their dotted path, each imported where a stub uses it.
+///
+/// # Examples
+///
+/// Shown in use by `tests::collections_abc_is_imported_where_a_text_annotation_names_it`.
+const TEXT_MODULES: [&str; 3] = ["typing", "numpy.typing", "collections.abc"];
+
+/// `body` with `import <module>` added for each of [`TEXT_MODULES`] it uses (`typing.`, `numpy.typing.`,
+/// `collections.abc.`) without importing the module.
 ///
 /// Annotations written in `#[pyo3(signature = ... -> "typing.Literal[...]")]` arrive as text, without the import. Each
 /// import goes before the first import, else right after the module docstring, so the docstring stays the module's.
+///
+/// # Examples
+///
+/// Shown in use by `tests::collections_abc_is_imported_where_a_text_annotation_names_it`: a stub naming
+/// `collections.abc.Buffer` gains `import collections.abc`, one that imports `Buffer` itself is left as it is.
 fn with_typing_import(body: String) -> String {
-  ["typing", "numpy.typing"].into_iter().fold(body, with_module_import)
+  TEXT_MODULES.into_iter().fold(body, with_module_import)
 }
 
 /// Whether `body` names an attribute of `module` (`module.x`) rather than of a longer dotted path ending in it.

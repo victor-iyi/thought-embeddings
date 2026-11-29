@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict
 
 from .._native import Cancel
 from .._native import ingest as _native
-from ..store import Store
+from ..store import Json, Store
 
 FetchOutcome = _native.FetchOutcome
 ParityState = _native.ParityState
@@ -54,9 +54,136 @@ def _asked(*, refresh: bool = False, cancel: Cancel | None = None) -> _Asked:
     return asked
 
 
-# The native module's JSON-shaped records; every key is read once, here, into typed fields.
-type _Record = Mapping[str, object]
-"""One record of the native module: a JSON object decoded into Python values."""
+class ParityRecord(TypedDict):
+    """A unit's parity as the source index stores it: `state`, and the evidence once a comparison ran.
+
+    Attributes:
+        state (ParityState): `'unchecked'` until a comparison ran, then `'pass'` or `'fail'`.
+        key (NotRequired[str]): The parity artifact's key, once a comparison ran.
+        patterns (NotRequired[int]): Patterns compared, once a comparison ran.
+        mismatched (NotRequired[int]): Patterns that did not match, when the comparison failed.
+
+    Example:
+        >>> parity: ParityRecord = {'state': 'pass', 'key': '22' * 32, 'patterns': 4}
+        >>> parity['state'], parity.get('mismatched', 0)
+        ('pass', 0)
+    """
+
+    state: ParityState
+    key: NotRequired[str]
+    patterns: NotRequired[int]
+    mismatched: NotRequired[int]
+
+
+class SourceFileRecord(TypedDict):
+    """One source file of a unit, as the source index stores it.
+
+    Attributes:
+        path (str): Its path relative to the source folder, `/`-separated.
+        blake3 (str): BLAKE3 of its bytes, as hex.
+        bytes (int): Its size.
+
+    Example:
+        >>> file: SourceFileRecord = {'path': 'S1.csv', 'blake3': '11' * 32, 'bytes': 38}
+        >>> file['bytes']
+        38
+    """
+
+    path: str
+    blake3: str
+    bytes: int
+
+
+class UnitRecord(TypedDict):
+    """One unit of the native source index, with its native artifact's folder: what `Unit` is read from.
+
+    Attributes:
+        name (str): The unit's name, unique within the dataset.
+        subject (str): The subject, as the dataset codes it.
+        session (NotRequired[str]): The session, if the dataset has several.
+        task (NotRequired[str]): The task, if the dataset has several.
+        sources (list[SourceFileRecord]): Its source files, in the order the adapter lists them.
+        native (NotRequired[str]): The native artifact's key, if the dataset parses natively.
+        root (str | None): The native artifact's directory in the store; None without a native artifact.
+        groups (dict[str, str]): Group hash of each column group of the native artifact.
+        bytes (dict[str, int]): Bytes per column group of the native artifact.
+        summary (dict[str, Json] | None): The adapter's counts of the native artifact, None if it gives none.
+        digest (NotRequired[str]): The native digest's key, once `verify` computed one.
+        parity (ParityRecord): The comparison with the reference digest.
+
+    Example:
+        >>> unit: UnitRecord = {
+        ...     'name': 'S1.csv', 'subject': 'S1', 'sources': [], 'root': None, 'groups': {}, 'bytes': {},
+        ...     'summary': None, 'parity': {'state': 'unchecked'},
+        ... }
+        >>> Unit._from_record(unit).parity.state
+        'unchecked'
+    """
+
+    name: str
+    subject: str
+    session: NotRequired[str]
+    task: NotRequired[str]
+    sources: list[SourceFileRecord]
+    native: NotRequired[str]
+    root: str | None
+    groups: dict[str, str]
+    bytes: dict[str, int]
+    # The adapter writes its own counts, so their keys are the dataset's, not a fixed set.
+    summary: dict[str, Json] | None
+    digest: NotRequired[str]
+    parity: ParityRecord
+
+
+class SourceIndexRecord(TypedDict):
+    """A dataset's source index as the native `source_index` returns it, with its key: what `SourceIndex` reads.
+
+    Attributes:
+        key (str): The index artifact's key.
+        dataset (str): The dataset id.
+        native (NotRequired[str]): The native artifact kind, if the dataset parses natively.
+        verified (bool): Whether every unit passed its parity check when the index was published.
+        units (list[UnitRecord]): The units, sorted by name.
+
+    Example:
+        >>> record: SourceIndexRecord = {'key': '00' * 32, 'dataset': 'demo', 'verified': False, 'units': []}
+        >>> SourceIndex._from_record(record).native is None
+        True
+    """
+
+    key: str
+    dataset: str
+    native: NotRequired[str]
+    verified: bool
+    units: list[UnitRecord]
+
+
+class VerifyRecord(TypedDict):
+    """What the native `verify` returns, every key of it.
+
+    Attributes:
+        source (str): The key of the source index the check published.
+        verified (bool): Whether every unit passed.
+        checked (int): Units compared with a reference this run.
+        failed (int): Units whose parity failed.
+        missing (list[str]): Units the reference folder holds no digest for.
+        source_index (SourceIndexRecord): The source index the check published.
+
+    Example:
+        >>> record: VerifyRecord = {
+        ...     'source': '00' * 32, 'verified': True, 'checked': 0, 'failed': 0, 'missing': [],
+        ...     'source_index': {'key': '00' * 32, 'dataset': 'demo', 'verified': True, 'units': []},
+        ... }
+        >>> record['source_index']['verified']
+        True
+    """
+
+    source: str
+    verified: bool
+    checked: int
+    failed: int
+    missing: list[str]
+    source_index: SourceIndexRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +241,7 @@ class Unit:
         root (Path | None): The native artifact's directory in the store.
         groups (Mapping[str, str]): Group hash of each column group of the native artifact.
         bytes (Mapping[str, int]): Bytes per column group of the native artifact.
-        summary (Mapping[str, object]): The adapter's counts of the native artifact.
+        summary (Mapping[str, Json]): The adapter's counts of the native artifact; empty if it gives none.
         digest (str | None): The native digest's key, once `verify` computed one.
         parity (Parity): The comparison with the reference digest.
 
@@ -133,36 +260,32 @@ class Unit:
     root: Path | None
     groups: Mapping[str, str]
     bytes: Mapping[str, int]
-    summary: Mapping[str, object]
+    summary: Mapping[str, Json]
     digest: str | None
     parity: Parity
 
     @classmethod
-    def _from_record(cls, record: _Record) -> Unit:
+    def _from_record(cls, record: UnitRecord) -> Unit:
         """Builds a unit from one entry of the native source index."""
-        parity = cast(_Record, record['parity'])
-        root = record.get('root')
+        parity, root = record['parity'], record['root']
 
         return cls(
-            name=str(record['name']),
-            subject=str(record['subject']),
-            session=cast(str | None, record.get('session')),
-            task=cast(str | None, record.get('task')),
-            sources=tuple(
-                SourceFile(path=str(s['path']), blake3=str(s['blake3']), bytes=int(cast(int, s['bytes'])))
-                for s in cast(list[_Record], record['sources'])
-            ),
-            native=cast(str | None, record.get('native')),
-            root=None if root is None else Path(str(root)),
-            groups=MappingProxyType({k: str(v) for k, v in cast(_Record, record.get('groups', {})).items()}),
-            bytes=MappingProxyType({k: int(cast(int, v)) for k, v in cast(_Record, record.get('bytes', {})).items()}),
-            summary=MappingProxyType(dict(cast(_Record, record.get('summary') or {}))),
-            digest=cast(str | None, record.get('digest')),
+            name=record['name'],
+            subject=record['subject'],
+            session=record.get('session'),
+            task=record.get('task'),
+            sources=tuple(SourceFile(path=s['path'], blake3=s['blake3'], bytes=s['bytes']) for s in record['sources']),
+            native=record.get('native'),
+            root=None if root is None else Path(root),
+            groups=MappingProxyType(record['groups']),
+            bytes=MappingProxyType(record['bytes']),
+            summary=MappingProxyType(record['summary'] or {}),
+            digest=record.get('digest'),
             parity=Parity(
-                state=cast(ParityState, str(parity['state'])),
-                key=cast(str | None, parity.get('key')),
-                patterns=int(cast(int, parity.get('patterns', 0))),
-                mismatched=int(cast(int, parity.get('mismatched', 0))),
+                state=parity['state'],
+                key=parity.get('key'),
+                patterns=parity.get('patterns', 0),
+                mismatched=parity.get('mismatched', 0),
             ),
         )
 
@@ -211,14 +334,14 @@ class SourceIndex:
         object.__setattr__(self, '_by_name', {unit.name: unit for unit in reversed(self.units)})
 
     @classmethod
-    def _from_record(cls, record: _Record) -> SourceIndex:
+    def _from_record(cls, record: SourceIndexRecord) -> SourceIndex:
         """Builds the index from the native module's record."""
         return cls(
-            key=str(record['key']),
-            dataset=str(record['dataset']),
-            native=cast(str | None, record.get('native')),
-            verified=bool(record['verified']),
-            units=tuple(Unit._from_record(unit) for unit in cast(list[_Record], record['units'])),
+            key=record['key'],
+            dataset=record['dataset'],
+            native=record.get('native'),
+            verified=record['verified'],
+            units=tuple(Unit._from_record(unit) for unit in record['units']),
         )
 
     def __len__(self) -> int:
@@ -312,6 +435,11 @@ class FetchedFileRecord(TypedDict):
         path (str): Its path relative to the source folder.
         bytes (int): Its size.
         outcome (FetchOutcome): How it was obtained.
+
+    Example:
+        >>> file: FetchedFileRecord = {'path': 'resultsZAB_NR.mat', 'bytes': 5725, 'outcome': 'present'}
+        >>> file['outcome']
+        'present'
     """
 
     path: str
@@ -329,6 +457,13 @@ class FetchRecord(TypedDict):
         seconds (float): How long the fetch took.
         files (list[FetchedFileRecord]): Each file, in the order listed.
         leftovers (list[str]): Partial downloads left behind by an earlier run.
+
+    Example:
+        >>> record: FetchRecord = {
+        ...     'root': 'data/demo', 'downloaded': 0, 'transferred': 0, 'seconds': 0.1, 'files': [], 'leftovers': [],
+        ... }
+        >>> len(_fetch_summary(record))
+        0
     """
 
     root: str
@@ -512,7 +647,7 @@ def verify(  # noqa: PLR0913
     # The engine refuses a partial or failed check itself, by the rule the command line uses, in one message.
     record = _native.verify(store, dataset_id, references, jobs, allow_missing=allow_missing, cancel=cancel)
 
-    return SourceIndex._from_record(cast(_Record, record['source_index']))
+    return SourceIndex._from_record(record['source_index'])
 
 
 __all__ = [
@@ -522,10 +657,15 @@ __all__ = [
     'FetchedFile',
     'FetchedFileRecord',
     'Parity',
+    'ParityRecord',
     'ParityState',
     'SourceFile',
+    'SourceFileRecord',
     'SourceIndex',
+    'SourceIndexRecord',
     'Unit',
+    'UnitRecord',
+    'VerifyRecord',
     'fetch',
     'source',
     'verify',

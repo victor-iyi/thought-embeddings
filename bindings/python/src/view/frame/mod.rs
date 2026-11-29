@@ -1,128 +1,34 @@
 //! A frame as a Python class: [`PyFrame`] (`Frame`), with the helpers its methods and its neighbours share.
 
+mod jobs;
+mod rows;
+
 use std::sync::Arc;
 
-use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::*;
-use the::store::Cancel;
-use the::view::{Bands, Basis, Frame, Role, ViewError};
+use the::view::{Bands, Frame, Measure, Per, Role};
 
 use super::array::{NdArray, array};
 use super::band::{PyBandPower, band_spec};
 use super::batch::PyBatch;
 use super::build::object;
 use super::fitted::PyFitted;
-use super::folds::{FoldFrames, folds_job, tuple_of};
-use super::prepare::{fit_for, fit_of, folds_of};
+use super::folds::{FoldFrames, tuple_of};
+use super::prepare::{TransformName, fit_for};
 use super::tables::{PyMasks, PySplits};
 use super::to_py_view;
-use crate::arrays::ints;
-use crate::cancel::{PyCancel, job_cancel, run_cancellable};
+use crate::cancel::PyCancel;
 use crate::choice::Choice;
-use crate::task::{PyTask, start_thread};
+use crate::task::PyTask;
 
-/// A basis as Verdict names it: `train_split`, `enrollment` or `unsplit`.
-pub(super) fn basis(basis: Basis) -> String {
-  serde_json::to_value(basis)
-    .ok()
-    .and_then(|value| value.as_str().map(str::to_owned))
-    .unwrap_or_default()
-}
+pub(super) use jobs::basis;
+pub(crate) use rows::rows_of;
 
-/// Runs one build of `frame` on a worker thread, under a child of `cancel` that Ctrl-C fires, or a token of its own.
-///
-/// The build polls that token, not the one `frame` was made with: a token stays fired, so each call needs its own.
-///
-/// # Errors
-///
-/// `KeyboardInterrupt` when Ctrl-C stopped the build, and the build's own error, as [`to_py_view`] maps it.
-pub(super) fn build<T, F>(
-  py: Python<'_>,
-  frame: &Arc<Frame>,
-  cancel: Option<&Bound<'_, PyCancel>>,
-  job: F,
-) -> PyResult<T>
-where
-  T: Send + 'static,
-  F: FnOnce(Frame) -> Result<T, ViewError> + Send + 'static,
-{
-  let cancel: Cancel = job_cancel(cancel.map(Bound::get));
-  let frame = Frame::clone(frame).with_cancel(cancel.clone());
-
-  run_cancellable(py, "view", &cancel, to_py_view, move || job(frame))
-}
-
-/// Starts one build of `frame` as a Task on a Task thread; `wrap` makes the Python object of its result, on the loop.
-///
-/// # Errors
-///
-/// `RuntimeError` outside a running loop, or if the runtime cannot start.
-fn start<T, F, W>(
-  py: Python<'_>,
-  frame: &Arc<Frame>,
-  cancel: Option<&Bound<'_, PyCancel>>,
-  job: F,
-  wrap: W,
-) -> PyResult<PyTask>
-where
-  T: Send + 'static,
-  F: FnOnce(Frame) -> Result<T, ViewError> + Send + 'static,
-  W: FnOnce(Python<'_>, T) -> PyResult<Py<PyAny>> + Send + 'static,
-{
-  let frame = Arc::clone(frame);
-
-  start_thread(py, "view", job_cancel(cancel.map(Bound::get)), move |cancel| {
-    let frame = Frame::clone(&frame).with_cancel(cancel.clone());
-    let made = job(frame).map_err(to_py_view)?;
-
-    Ok(Box::new(move |py| wrap(py, made)))
-  })
-}
+use jobs::{build, start};
 
 // The signature shows the default as a literal, which stubs and the rendered awaitables can print; this keeps it the
 // library's.
 const _: () = assert!(Bands::TRANSITION_HZ == 1.0);
-
-/// Epoch rows from a one-dimensional NumPy array of `uint32`, `int64` or `uint64` (read through the buffer protocol,
-/// one copy), or from any sequence of ints.
-///
-/// # Errors
-///
-/// `TypeError` if `rows` is none of those; `OverflowError` if a value is not a `u32`.
-pub(crate) fn rows_of(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Vec<u32>> {
-  let narrow =
-    |value: i128| u32::try_from(value).map_err(|_| PyOverflowError::new_err(format!("epoch row {value} is not a u32")));
-
-  if let Ok(buffer) = PyBuffer::<u32>::get(rows)
-    && buffer.dimensions() == 1
-  {
-    return buffer.to_vec(py);
-  }
-
-  // NumPy's default integer: index arithmetic on a frame's rows gives these.
-  if let Ok(buffer) = PyBuffer::<i64>::get(rows)
-    && buffer.dimensions() == 1
-  {
-    return buffer
-      .to_vec(py)?
-      .into_iter()
-      .map(|row| narrow(i128::from(row)))
-      .collect();
-  }
-
-  if let Ok(buffer) = PyBuffer::<u64>::get(rows)
-    && buffer.dimensions() == 1
-  {
-    return buffer
-      .to_vec(py)?
-      .into_iter()
-      .map(|row| narrow(i128::from(row)))
-      .collect();
-  }
-
-  ints(py, "epoch rows", rows)
-}
 
 /// A view's epochs read one way: kept channels, reference and rate, optionally inside one fold of a split.
 ///
@@ -141,29 +47,6 @@ pub(crate) fn rows_of(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Vec<u
 pub(crate) struct PyFrame {
   /// The Rust frame.
   pub(crate) inner: Arc<Frame>,
-}
-
-impl PyFrame {
-  /// The job `folds` and `start_folds` run: the arguments parsed, before any work.
-  fn folds_job(
-    masks: &PyMasks,
-    splits: &PySplits,
-    folds: Option<&Bound<'_, PyAny>>,
-    transform: Option<&str>,
-    roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
-    shrinkage: f64,
-  ) -> PyResult<impl FnOnce(Frame) -> Result<Vec<the::view::FoldFrame>, ViewError> + Send + 'static> {
-    let asked = folds_of(folds)?.unwrap_or(super::folds::Asked::All);
-    let fit = fit_of(transform, roles, per, shrinkage)?;
-
-    Ok(folds_job(
-      Arc::clone(&masks.inner),
-      Arc::clone(&splits.inner),
-      asked,
-      fit,
-    ))
-  }
 }
 
 #[pymethods]
@@ -322,9 +205,9 @@ impl PyFrame {
     splits,
     folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
     *,
-    transform: "Transform | None" = None,
-    roles: "Role | typing.Iterable[str] | None" = None,
-    per: "Per | None" = None,
+    transform = None,
+    roles: "Role | typing.Iterable[Role] | None" = None,
+    per = None,
     shrinkage = 0.0,
     cancel = None,
   ))]
@@ -335,9 +218,9 @@ impl PyFrame {
     masks: &PyMasks,
     splits: &PySplits,
     folds: Option<&Bound<'_, PyAny>>,
-    transform: Option<&str>,
+    transform: Option<Choice<TransformName>>,
     roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
+    per: Option<Choice<Per>>,
     shrinkage: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<FoldFrames<'py>> {
@@ -373,9 +256,9 @@ impl PyFrame {
     masks: &PyMasks,
     splits: &PySplits,
     folds: Option<&Bound<'_, PyAny>>,
-    transform: Option<&str>,
+    transform: Option<Choice<TransformName>>,
     roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
+    per: Option<Choice<Per>>,
     shrinkage: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
@@ -403,19 +286,19 @@ impl PyFrame {
   /// Raises:
   ///     ViewError: No role, a shrinkage outside 0 to 1, or no epoch to see.
   #[pyo3(signature = (
-    transform: "Transform",
+    transform,
     *,
-    roles: "Role | typing.Iterable[str] | None" = None,
-    per: "Per | None" = None,
+    roles: "Role | typing.Iterable[Role] | None" = None,
+    per = None,
     shrinkage = 0.0,
     cancel = None,
   ) -> "Fitted")]
   fn fit(
     &self,
     py: Python<'_>,
-    transform: &str,
+    transform: Choice<TransformName>,
     roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
+    per: Option<Choice<Per>>,
     shrinkage: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyFitted> {
@@ -445,9 +328,9 @@ impl PyFrame {
   fn start_fit(
     &self,
     py: Python<'_>,
-    transform: &str,
+    transform: Choice<TransformName>,
     roles: Option<&Bound<'_, PyAny>>,
-    per: Option<&str>,
+    per: Option<Choice<Per>>,
     shrinkage: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
@@ -516,7 +399,7 @@ impl PyFrame {
   ///
   /// Args:
   ///     bands: `(name, low_hz, high_hz)` per band; the classic delta, theta, alpha, beta and gamma when None.
-  ///     measure: Average the envelope (`amplitude`) or its square (`power`).
+  ///     measure: Average the envelope (`amplitude`, the default) or its square (`power`).
   ///     transition: How far outside each edge the gain falls to zero, in Hz; positive.
   ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
@@ -528,7 +411,7 @@ impl PyFrame {
   ///     ViewError: A band is not inside 0 to half the frame's rate, or the transition is not finite and positive.
   #[pyo3(signature = (
     bands: "list[tuple[str, float, float]] | None" = None,
-    measure: "Measure" = "amplitude",
+    measure = Choice(Measure::Amplitude),
     transition = 1.0,
     *,
     cancel = None,
@@ -537,7 +420,7 @@ impl PyFrame {
     &self,
     py: Python<'_>,
     bands: Option<Vec<(String, f64, f64)>>,
-    measure: &str,
+    measure: Choice<Measure>,
     transition: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyBandPower> {
@@ -551,7 +434,7 @@ impl PyFrame {
   ///
   /// Args:
   ///     bands: `(name, low_hz, high_hz)` per band; the classic five when None.
-  ///     measure: Average the envelope (`amplitude`) or its square (`power`).
+  ///     measure: Average the envelope (`amplitude`, the default) or its square (`power`).
   ///     transition: How far outside each edge the gain falls to zero, in Hz.
   ///     cancel: Stops the build when fired.
   ///
@@ -562,7 +445,7 @@ impl PyFrame {
   ///     RuntimeError: No event loop is running in this thread.
   #[pyo3(signature = (
     bands: "list[tuple[str, float, float]] | None" = None,
-    measure = "amplitude",
+    measure = Choice(Measure::Amplitude),
     transition = 1.0,
     *,
     cancel = None,
@@ -571,7 +454,7 @@ impl PyFrame {
     &self,
     py: Python<'_>,
     bands: Option<Vec<(String, f64, f64)>>,
-    measure: &str,
+    measure: Choice<Measure>,
     transition: f64,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {

@@ -2,13 +2,14 @@
 
 import warnings
 from os import PathLike, path
-from typing import Final, cast
+from typing import Final, NotRequired, TypedDict
 
 from .._native import Cancel
 from .._native import ingest as _native
-from ..ir import Dataset
+from ..ir import Capability, Dataset
+from ..ir.layout import DatasetIndexRecord
 from ..store import Store
-from .source import _asked, _Record
+from .source import SourceIndexRecord, _asked
 
 # Every public entry point (`build`, `data.zuco.parse` and the per-dataset wrappers over it) lives in the package, at
 # a depth that differs between them, so the warning skips the package's frames rather than counting them.
@@ -16,12 +17,47 @@ _PACKAGE: Final[str] = path.join(path.dirname(path.dirname(__file__)), '')
 """The package's folder, with a trailing separator: frames in files under it are skipped by the warning."""
 
 
-def _warn_unmet(dataset_id: str, summary: _Record) -> None:
+class BuildRecord(TypedDict):
+    """What the native `build` returns, every key of it; the indexes only when asked for.
+
+    Attributes:
+        dataset (str): The dataset id.
+        key (str): The dataset index's key.
+        source (str): The source index's key.
+        parsed (int): Units parsed this run.
+        lowered (int): Units lowered this run.
+        raced (int): Units another process finished first.
+        nothing_done (bool): Whether everything was already in the store.
+        capabilities (list[Capability]): What the lowered data allows.
+        unmet (list[str]): The registry's expectations of the dataset the lowered data does not meet.
+        dataset_index (NotRequired[DatasetIndexRecord]): The dataset index the build pinned, with `dataset_index=True`.
+        source_index (NotRequired[SourceIndexRecord]): The source index the build pinned, with `source_index=True`.
+
+    Example:
+        >>> record: BuildRecord = _native.build(store, 'zuco1', corpus_dir, 1)
+        >>> record['dataset'], record['nothing_done'], 'dataset_index' in record
+        ('zuco1', True, False)
+    """
+
+    dataset: str
+    key: str
+    source: str
+    parsed: int
+    lowered: int
+    raced: int
+    nothing_done: bool
+    capabilities: list[Capability]
+    unmet: list[str]
+    dataset_index: NotRequired[DatasetIndexRecord]
+    source_index: NotRequired[SourceIndexRecord]
+
+
+def _warn_unmet(dataset_id: str, summary: BuildRecord) -> None:
     """Warns when the lowered data lacks a capability the registry expects of the dataset.
 
     Args:
         dataset_id (str): The dataset id.
-        summary (_Record): The native build summary.
+        summary (BuildRecord): The native build summary.
     """
     if unmet := summary['unmet']:
         # Attributed to the first caller outside the package, whichever public function it called.
@@ -29,6 +65,24 @@ def _warn_unmet(dataset_id: str, summary: _Record) -> None:
             f'datasets/registry.toml expects {dataset_id} to have {unmet}, which the lowered data does not give',
             skip_file_prefixes=(_PACKAGE,),
         )
+
+
+def _index(summary: BuildRecord) -> DatasetIndexRecord:
+    """The dataset index a build asked with `dataset_index=True` hands back.
+
+    Args:
+        summary (BuildRecord): The native build summary.
+
+    Returns:
+        DatasetIndexRecord: The index the build pinned.
+
+    Raises:
+        IngestError: The summary holds no dataset index, which a build asked for one never gives.
+    """
+    if 'dataset_index' not in summary:
+        raise _native.IngestError('the build handed back no dataset index')
+
+    return summary['dataset_index']
 
 
 # Eight arguments, over the linter's limit: the last five are keyword-only options of the one engine call.
@@ -110,7 +164,7 @@ def build(  # noqa: PLR0913
     )
     _warn_unmet(dataset_id, summary)
 
-    return Dataset._from(cast(_Record, summary['dataset_index']))
+    return Dataset._from(_index(summary))
 
 
-__all__ = ['build']
+__all__ = ['BuildRecord', 'build']

@@ -121,6 +121,20 @@ def test_a_recipe_that_does_not_read_is_an_nn_error() -> None:
         nn.describe(3, channels=64, text_dim=WIDTH)  # type: ignore[arg-type]
 
 
+def test_the_cost_records_have_exactly_the_keys_their_typed_dicts_declare(
+    shared_demo: thought_embeddings.DemoWorkspace,
+) -> None:
+    """`ModelCostRecord`, its encoder parts and `CostRecord` name exactly the keys the native calls return."""
+    text = demo_recipe(shared_demo)
+
+    described = _native.nn.describe(text, channels=64, text_dim=WIDTH)
+    cost = _native.nn.cost(text, samples=[500], words=[7], channels=64, text_dim=WIDTH)
+
+    assert set(described) == nn.ModelCostRecord.__required_keys__
+    assert set(described['by_module']) == nn.EncoderParamsRecord.__required_keys__
+    assert set(cost) == nn.CostRecord.__required_keys__
+
+
 def test_cost_counts_what_a_batch_does(shared_demo: thought_embeddings.DemoWorkspace) -> None:
     """More windows cost more, a training step costs three forwards, and the parameters are the model's."""
     text = demo_recipe(shared_demo)
@@ -166,7 +180,7 @@ def test_embed_of_a_run_that_does_not_exist_is_an_nn_error(
         nn.embed(store, 'no-such-run', role='calibration')  # type: ignore[arg-type]
 
     with pytest.raises(thought_embeddings.compute.ComputeError, match='choose one of'):
-        nn.embed(store, 'no-such-run', device='tpu')
+        nn.embed(store, 'no-such-run', device='tpu')  # type: ignore[arg-type]
 
 
 def test_embed_computes_once_then_finds_what_it_stored(trained: Trained) -> None:

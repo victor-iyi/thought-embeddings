@@ -56,6 +56,12 @@ async def export(  # noqa: PLR0913
         ComputeError: The CPU device cannot be opened.
         StoreError: The store failed, or the export was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.weights.export)
+        True
     """
     return await started(
         _native.start_export, store, run, path, format=format, naming=naming, state=state, cancel=cancel

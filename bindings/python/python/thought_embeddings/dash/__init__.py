@@ -20,6 +20,7 @@ import webbrowser
 from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
+from typing import TypedDict
 
 from .._native import Cancel
 from .._native import dash as _native
@@ -30,6 +31,25 @@ DashError = _native.DashError
 
 Dashboard = _native.Dashboard
 """A dashboard served from this process: its `url` and `stop()`; a context manager."""
+
+
+class KitRecord(TypedDict):
+    """The dashboard kit a notebook draws score bars with, as the native `_kit` returns it.
+
+    Attributes:
+        modules (dict[str, str]): Each module's file name mapped to its text, in import order.
+        css (str): The stylesheets, their root tokens scoped to the rendering's box.
+
+    Example:
+        >>> from thought_embeddings import _native
+        >>> kit = _native.dash._kit()
+        >>> sorted(kit) == sorted(KitRecord.__required_keys__)
+        True
+    """
+
+    # File names are the dashboard's own module files; which there are is the dashboard's, not this module's.
+    modules: dict[str, str]
+    css: str
 
 
 def serve(  # noqa: PLR0913
@@ -117,4 +137,4 @@ def snapshot(
     return Path(_native.snapshot(store, Path(path), plan=plan, runs=list(runs) or None, cancel=cancel))
 
 
-__all__ = ['DashError', 'Dashboard', 'serve', 'snapshot']
+__all__ = ['DashError', 'Dashboard', 'KitRecord', 'serve', 'snapshot']

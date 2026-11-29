@@ -5,7 +5,6 @@ The kit a notebook draws score bars with is the dashboard's own, byte for byte.
 
 import asyncio
 import json
-import typing
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -177,8 +176,9 @@ def test_a_snapshot_of_a_run_is_one_html_file_kept_in_the_store(demo: the.DemoWo
 def test_the_notebook_kit_is_the_dashboards_own_score_bar() -> None:
     """The modules a notebook draws with are the dashboard's files, and the stylesheet scopes its tokens to its box."""
     kit = the._native.dash._kit()
-    modules = typing.cast('dict[str, str]', kit['modules'])
-    css = typing.cast('str', kit['css'])
+    modules, css = kit['modules'], kit['css']
+
+    assert set(kit) == the.dash.KitRecord.__required_keys__
 
     assert list(modules) == ['dom.js', 'words.js', 'chips.js', 'scorebar.js']
 

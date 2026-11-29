@@ -8,6 +8,7 @@ use std::time::Duration;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use the::runs::control::Request;
+use the::runs::event::EventKind;
 use the::runs::export::Format;
 use the::runs::list::State;
 use the::store::{Key, Store};
@@ -19,12 +20,12 @@ use super::log::{self, PyRunLog, scalar};
 use super::series::PySeries;
 use super::{refuse, to_py_runs};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
-use crate::choice::{Choice, parse};
+use crate::choice::Choice;
 use crate::convert::{self, plain};
 use crate::task::{PyTask, start_thread};
 use crate::train::{PyRecipe, short};
 use crate::verdict::PyScorecard;
-use crate::view::Record;
+use crate::view::Typed;
 
 mod access;
 mod waiting;
@@ -247,18 +248,18 @@ impl PyRun {
   ///     ['open']
   #[pyo3(signature = (
     *, after = -1,
-    kinds: "typing.Sequence[str] | None" = None,
+    kinds = None,
     follow = false, timeout = None
   ))]
   fn events(
     &self,
     py: Python<'_>,
     after: i64,
-    kinds: Option<Vec<String>>,
+    kinds: Option<Vec<Choice<EventKind>>>,
     follow: bool,
     timeout: Option<f64>,
   ) -> PyResult<PyEvents> {
-    let filter = EventFilter::new(after, kinds)?;
+    let filter = EventFilter::new(after, kinds);
     let limit = timeout
       .map(Duration::try_from_secs_f64)
       .transpose()
@@ -367,10 +368,10 @@ impl PyRun {
   /// Example:
   ///     >>> run.status()['state']
   ///     'finished'
-  fn status<'py>(&self, py: Python<'py>) -> PyResult<Option<Record<'py>>> {
+  fn status<'py>(&self, py: Python<'py>) -> PyResult<Option<Typed<'py, super::SummaryHint>>> {
     self
       .summary(py)?
-      .map(|summary| plain(py, &summary).map(Record))
+      .map(|summary| plain(py, &summary).map(Typed::new))
       .transpose()
   }
 
@@ -420,9 +421,9 @@ impl PyRun {
   /// Raises:
   ///     ValueError: The format is not one of the three.
   ///     RunsError: The file cannot be written.
-  #[pyo3(signature = (path, *, format: "ExportFormat" = "csv"))]
-  fn export(&self, py: Python<'_>, path: PathBuf, format: &str) -> PyResult<PathBuf> {
-    let format = parse::<Format>(format)?;
+  #[pyo3(signature = (path, *, format = Choice(Format::Csv)))]
+  fn export(&self, py: Python<'_>, path: PathBuf, format: Choice<Format>) -> PyResult<PathBuf> {
+    let Choice(format) = format;
     let reader = self.reader(py)?;
     let (store, written) = (self.store.clone(), path.clone());
 

@@ -26,6 +26,23 @@ def test_a_device_record_has_exactly_the_keys_its_typed_dict_declares() -> None:
     assert set(record['floats']) <= set(typing.get_args(compute.FloatKind.__value__))
 
 
+def test_a_device_is_named_by_its_parts_or_by_a_resolved_device() -> None:
+    """A `(backend, index)` pair and a resolved `Device` name the device its name does, with no free string."""
+    flex = compute.resolve('flex')
+
+    assert compute.resolve(('flex', 0)) == compute.resolve(flex) == flex
+    assert _native.compute.resolve(('flex', 0))['id'] == 'flex:0'
+
+
+def test_a_device_pair_with_an_unknown_backend_names_the_backends() -> None:
+    """A pair whose backend is no backend raises `ValueError` listing every backend; a bad index type raises too."""
+    with pytest.raises(ValueError, match='choose one of flex, metal, cuda, rocm, vulkan'):
+        compute.resolve(('tpu', 0))  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError):
+        compute.resolve(('flex', 'zero'))  # type: ignore[arg-type]
+
+
 def test_the_backends_a_wheel_holds_are_listed_and_flex_is_always_there() -> None:
     """`BUILT` is a subset of `BACKENDS` that always holds the portable CPU backend, last, where `auto` ends."""
     assert set(compute.BUILT) <= set(compute.BACKENDS)
@@ -58,7 +75,7 @@ def test_a_device_is_a_frozen_value() -> None:
 
 def test_resolve_takes_a_backend_an_index_or_auto() -> None:
     """`flex`, `flex:0` and `auto` name the same device on a build that holds only the CPU backend."""
-    assert compute.resolve('flex') == compute.resolve('flex:0')
+    assert compute.resolve('flex') == compute.resolve(('flex', 0)) == compute.resolve('flex:0')  # type: ignore[arg-type]
 
     if compute.BUILT == ('flex',):
         assert compute.resolve('auto') == compute.resolve('flex')
@@ -69,25 +86,25 @@ def test_resolve_takes_a_backend_an_index_or_auto() -> None:
 def test_a_name_that_does_not_parse_lists_the_choices() -> None:
     """A device name the parser refuses raises `ComputeError` whose message names every choice."""
     with pytest.raises(compute.ComputeError, match='choose one of') as refused:
-        compute.resolve('tpu')
+        compute.resolve('tpu')  # type: ignore[arg-type]
 
     for backend in compute.BACKENDS:
         assert backend in str(refused.value)
 
     with pytest.raises(compute.ComputeError, match='choose one of'):
-        compute.resolve('flex:first')
+        compute.resolve('flex:first')  # type: ignore[arg-type]
 
 
 def test_a_backend_this_build_lacks_is_refused_and_never_falls_back_to_the_cpu() -> None:
     """Asking for a backend that is not compiled in raises, and so does an index the machine does not have."""
-    absent = [backend for backend in compute.BACKENDS if backend not in compute.BUILT]
+    absent: list[compute.Backend] = [backend for backend in compute.BACKENDS if backend not in compute.BUILT]
 
     for backend in absent:
         with pytest.raises(compute.ComputeError):
             compute.resolve(backend)
 
     with pytest.raises(compute.ComputeError):
-        compute.resolve('flex:7')
+        compute.resolve(('flex', 7))
 
 
 def test_the_error_is_a_compute_error_by_its_public_path() -> None:
@@ -132,7 +149,7 @@ def test_warm_refuses_a_device_or_an_experiment_it_cannot_use(trained: Trained) 
 
     with inside(trained.demo):
         with pytest.raises(compute.ComputeError, match='choose one of'):
-            compute.warm(trained.store, trained.demo.experiment, trained.demo.dataset, device='tpu')
+            compute.warm(trained.store, trained.demo.experiment, trained.demo.dataset, device='tpu')  # type: ignore[arg-type]
 
         with pytest.raises(compute.ComputeError, match='no-such-experiment'):
             compute.warm(trained.store, 'no-such-experiment', trained.demo.dataset, device='flex')

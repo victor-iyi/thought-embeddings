@@ -12,7 +12,7 @@ use the::view::{Containment, Epoch, Policy, Protocol, Signal, Split, View, ViewE
 
 use super::{reference, to_py_view};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
-use crate::choice::parse;
+use crate::choice::Choice;
 use crate::task::{PyTask, start_thread};
 
 /// Runs one build of `view` on a worker thread, under a child of `cancel` that Ctrl-C fires, or under a token of its own.
@@ -71,43 +71,38 @@ where
   Ok(Py::new(py, value)?.into_any())
 }
 
-/// The epoch spec `View.epochs` takes its arguments as.
-///
-/// # Errors
-///
-/// `ValueError` for an unknown anchor, policy or containment.
+/// The epoch spec `View.epochs` takes its arguments as; their names were read where they crossed.
 pub(super) fn epoch_spec(
-  anchor: &str,
+  Choice(anchor): Choice<EventKind>,
   stream: &str,
   window: Option<(i64, i64)>,
-  policy: &str,
-  containment: &str,
-) -> PyResult<Epoch> {
-  let mut spec = Epoch::new(parse::<EventKind>(anchor)?, stream)
-    .policy(parse::<Policy>(policy)?)
-    .containment(parse::<Containment>(containment)?);
+  Choice(policy): Choice<Policy>,
+  Choice(containment): Choice<Containment>,
+) -> Epoch {
+  let mut spec = Epoch::new(anchor, stream).policy(policy).containment(containment);
 
   if let Some((start_ns, end_ns)) = window {
     spec = spec.onset(start_ns, end_ns);
   }
 
-  Ok(spec)
+  spec
 }
 
-/// The split spec `View.splits` takes its arguments as.
-///
-/// # Errors
-///
-/// `ValueError` for an unknown protocol or unit.
-pub(super) fn split_spec(protocol: &str, unit: &str, seed: u64, percent: u8) -> PyResult<Split> {
-  let protocol = match parse::<ProtocolName>(protocol)? {
+/// The split spec `View.splits` takes its arguments as; the protocol's `percent` goes where it applies.
+pub(super) fn split_spec(
+  Choice(protocol): Choice<ProtocolName>,
+  Choice(unit): Choice<EventKind>,
+  seed: u64,
+  percent: u8,
+) -> Split {
+  let protocol = match protocol {
     ProtocolName::Loso => Protocol::Loso,
     ProtocolName::LosoStimulus => Protocol::LosoStimulus { percent },
     ProtocolName::TransferTask => Protocol::TransferTask,
     ProtocolName::Enrollment => Protocol::Enrollment { percent },
   };
 
-  Ok(Split::new(protocol, parse::<EventKind>(unit)?).seed(seed))
+  Split::new(protocol, unit).seed(seed)
 }
 
 /// The signal `View.frame` takes its arguments as.

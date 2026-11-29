@@ -14,6 +14,7 @@ use the::nn::weights::Format;
 use super::decode::{self, Values, shape_of};
 use super::{refuse, to_py_weights};
 use crate::choice::Choice;
+use crate::convert::quoted;
 
 /// Where one tensor lies in the file.
 pub(super) struct Entry {
@@ -65,7 +66,13 @@ impl Held {
       .by_name
       .get(name)
       .and_then(|&at| self.tensors.get(at).map(|entry| (at, entry)))
-      .ok_or_else(|| PyKeyError::new_err(format!("the file has no tensor {name:?}")))
+      .ok_or_else(|| {
+        PyKeyError::new_err(format!(
+          "the file has no tensor {}; `names()` lists the {} it holds",
+          quoted(name),
+          self.tensors.len()
+        ))
+      })
   }
 
   /// The tensor's bytes, as written in the file.

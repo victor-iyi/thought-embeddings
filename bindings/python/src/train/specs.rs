@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use the::store::Store;
-use the::train::catalog::Protocol;
+use the::train::catalog::{Protocol, ProtocolName};
 use the::train::error::TrainError as Error;
 use the::train::{Catalog, Recipe, RunSpec};
 
 use super::recipe::PyRecipe;
 use super::{refuse, to_py_train_error};
+use crate::choice::Choice;
 use crate::convert;
 
 /// A scratch run before its fold is split: the recipe and where it runs.
@@ -170,10 +171,10 @@ impl PyRunSpec {
 
   /// The protocol's name.
   #[getter]
-  fn protocol(&self) -> String {
+  fn protocol(&self) -> Choice<ProtocolName> {
     match &*self.inner {
-      Spec::Ready(spec) => spec.protocol.name.name().to_owned(),
-      Spec::Scratch(scratch) => scratch.protocol.name.name().to_owned(),
+      Spec::Ready(spec) => Choice(spec.protocol.name),
+      Spec::Scratch(scratch) => Choice(scratch.protocol.name),
     }
   }
 
@@ -242,12 +243,12 @@ impl PyCatalog {
 
   /// The protocols' names, in file order.
   #[getter]
-  fn protocols(&self) -> Vec<String> {
+  fn protocols(&self) -> Vec<Choice<ProtocolName>> {
     self
       .inner
       .protocols
       .iter()
-      .map(|protocol| protocol.name.name().to_owned())
+      .map(|protocol| Choice(protocol.name))
       .collect()
   }
 
@@ -337,14 +338,15 @@ pub(crate) fn catalog() -> PyResult<PyCatalog> {
 ///     held_out: The held-out subject: the fold.
 ///     tasks: The tasks; every task of the dataset when None.
 ///     seed: The training seed.
-///     protocol: The catalogue's protocol; may be left out when it has one.
+///     protocol: The catalogue's protocol, one of `view.Protocol`; may be left out when it has one.
 ///
 /// Returns:
 ///     The spec, as `run` takes it.
 ///
 /// Raises:
 ///     TrainError: No workspace encloses the working directory, its catalogue does not read, or the protocol is
-///         unknown or must be named.
+///         not in the catalogue or must be named.
+///     ValueError: The protocol is no protocol's name; the message lists them.
 ///
 /// Example:
 ///     >>> train.scratch(recipe, dataset='demo', held_out='S1').seed
@@ -359,12 +361,12 @@ pub(crate) fn scratch(
   held_out: &str,
   tasks: Option<Vec<String>>,
   seed: u64,
-  protocol: Option<&str>,
+  protocol: Option<Choice<ProtocolName>>,
 ) -> PyResult<PyRunSpec> {
   let catalog = found()?;
 
   let protocol = catalog
-    .choose_protocol(protocol)
+    .choose_protocol(protocol.map(|Choice(protocol)| protocol.name()))
     .map_err(|error| {
       refuse(format!(
         "{error}; a recipe runs under one protocol of the catalogue: protocol= names it"

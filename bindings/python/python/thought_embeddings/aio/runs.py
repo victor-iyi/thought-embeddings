@@ -35,6 +35,12 @@ async def read(run: Run, /, *, cancel: Cancel | None = None) -> RunLog:
         RunsError: The run's log does not read.
         StoreError: The store failed.
         KeyboardInterrupt: The read was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.runs.read)
+        True
     """
     return await started(run.start_read, cancel=cancel)
 
@@ -59,6 +65,12 @@ async def summary(store: Store, plan: str, *, label: str, cancel: Cancel | None 
         VerdictError: The cards cannot be summarised.
         StoreError: The store failed.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.runs.summary)
+        True
     """
     return await started(_native.start_summary, store, plan, label=label, cancel=cancel)
 

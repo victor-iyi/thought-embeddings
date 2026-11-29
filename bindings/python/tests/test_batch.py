@@ -70,10 +70,10 @@ CANCELLABLE: Final[dict[tuple[str, str], tuple[str, ...] | None]] = {
     ('runs/run/mod.rs', 'read-run'): ('runs.read',),
     ('store/mod.rs', 'verify'): ('store.verify_many',),
     ('store/put.rs', 'put-many'): ('store.put_many',),
-    ('text/handles.rs', 'encode'): ('text.encode_with',),
-    ('text/handles.rs', 'open-encoder'): ('text.open_encoder',),
-    ('text/handles.rs', 'open-tokenizer'): ('text.open_tokenizer',),
-    ('text/handles.rs', 'tokenize'): ('text.tokenize_with',),
+    ('text/handles/encoder.rs', 'encode'): ('text.encode_with',),
+    ('text/handles/openers.rs', 'open-encoder'): ('text.open_encoder',),
+    ('text/handles/openers.rs', 'open-tokenizer'): ('text.open_tokenizer',),
+    ('text/handles/tokenizer.rs', 'tokenize'): ('text.tokenize_with',),
     ('text/oneshot.rs', 'encode'): ('text.encode',),
     ('text/oneshot.rs', 'tokenize'): ('text.tokenize',),
     ('text/stored.rs', 'pieces'): ('text.pieces',),
@@ -94,7 +94,7 @@ CANCELLABLE: Final[dict[tuple[str, str], tuple[str, ...] | None]] = {
         'view.frame',
         'view.prepare',
     ),
-    ('view/frame.rs', 'view'): ('view.fold', 'view.folds', 'view.fit', 'view.band_power'),
+    ('view/frame/jobs.rs', 'view'): ('view.fold', 'view.folds', 'view.fit', 'view.band_power'),
     ('weights/mod.rs', 'export'): ('weights.export',),
 }
 

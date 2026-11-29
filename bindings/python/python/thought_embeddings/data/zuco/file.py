@@ -11,10 +11,11 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, SupportsIndex, cast
+from typing import TYPE_CHECKING, SupportsIndex, TypedDict, cast
 
 from ..._native import zuco as _native
 from ...ingest.source import Parity, Unit
+from ...store import Json
 from .layout import _SEGMENT, _SENTENCE, ET_KINDS, SEGMENT_KINDS, SampleArray, SegmentKind, Task
 
 # NumPy costs most of `import thought_embeddings`; annotations and `type` aliases are lazy, so only the readers import
@@ -23,30 +24,82 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
-# The native module's JSON-shaped records; every key is read once, here, into typed fields.
-type _Record = Mapping[str, object]
-"""One record of the native module: a JSON object decoded into Python values."""
+
+class SampleCountsRecord(TypedDict):
+    """Rows of one file's sample columns, as its L2 summary records them.
+
+    Attributes:
+        eeg_rows (int): Rows of sentence EEG.
+        eeg_own_rows (int): Rows of own segments, which no sentence buffer holds.
+        eeg_prefix_rows (int): Rows of prefix slices, stored whole.
+        et_rows (int): Rows of eye tracking.
+        segment_rows (int): Rows of every EEG segment before deduplication.
+
+    Example:
+        >>> unit = thought_embeddings.ingest.source(store, 'zuco1').units[0]
+        >>> sorted(cast(L2SummaryRecord, unit.summary)['samples']) == sorted(SampleCountsRecord.__required_keys__)
+        True
+    """
+
+    eeg_rows: int
+    eeg_own_rows: int
+    eeg_prefix_rows: int
+    et_rows: int
+    segment_rows: int
 
 
-def _int(record: _Record, name: str) -> int:
-    """Reads the integer field `name` of a native record."""
-    return int(cast(int, record[name]))
+class SegmentCountsRecord(TypedDict):
+    """Fixation slots of one file by kind and alignment, as its L2 summary records them.
+
+    Attributes:
+        slots (int): Fixation slots.
+        eeg (dict[str, int]): EEG segments by kind; a kind the file lacks is absent.
+        et (dict[str, int]): Eye-tracking segments by kind; a kind the file lacks is absent.
+        alignment (dict[str, int]): Slots by how they align with their sentence's buffer.
+        shifted_sentences (dict[str, list[int]]): Sentences whose segments are shifted, by shift.
+
+    Example:
+        >>> segments: SegmentCountsRecord = {
+        ...     'slots': 2, 'eeg': {'slice': 2}, 'et': {}, 'alignment': {}, 'shifted_sentences': {}
+        ... }
+        >>> segments['eeg']['slice']
+        2
+    """
+
+    slots: int
+    eeg: dict[str, int]
+    et: dict[str, int]
+    alignment: dict[str, int]
+    shifted_sentences: dict[str, list[int]]
 
 
-def _mapping(record: _Record, name: str) -> _Record:
-    """Reads the object field `name` of a native record."""
-    return cast(_Record, record[name])
+class L2SummaryRecord(TypedDict):
+    """The counts the ZuCo adapter records of one file's L2 in the source index: a ZuCo `Unit.summary`.
+
+    Attributes:
+        sentences (int): Sentences.
+        sentences_with_raw (int): Sentences whose raw EEG is a matrix of the file's precision.
+        words (int): Words.
+        values (int): Values of the whole tree, containers included.
+        samples (SampleCountsRecord): Sample rows.
+        segments (SegmentCountsRecord): Fixation slots by kind and alignment.
+
+    Example:
+        >>> unit = thought_embeddings.ingest.source(store, 'zuco1').units[0]
+        >>> cast(L2SummaryRecord, unit.summary)['sentences']
+        3
+    """
+
+    sentences: int
+    sentences_with_raw: int
+    words: int
+    values: int
+    samples: SampleCountsRecord
+    segments: SegmentCountsRecord
 
 
-def _counts(record: _Record, name: str) -> Mapping[str, int]:
-    """Reads the object field `name` of a native record as read-only integer counts by key."""
-    return MappingProxyType({key: int(cast(int, value)) for key, value in _mapping(record, name).items()})
-
-
-def _dense_counts(record: _Record, name: str, kinds: tuple[str, ...]) -> Mapping[str, int]:
+def _dense_counts(counts: Mapping[str, int], kinds: tuple[str, ...]) -> Mapping[str, int]:
     """Counts per kind with every kind present, 0 where the file has none, so lookups never raise `KeyError`."""
-    counts = _counts(record, name)
-
     return MappingProxyType({kind: counts.get(kind, 0) for kind in kinds})
 
 
@@ -175,10 +228,9 @@ class L2File:
         if unit.root is None or unit.native is None or unit.task is None or len(unit.sources) != 1:
             raise ValueError(f'{unit.name} is not a parsed ZuCo results file')
 
-        summary = cast(_Record, unit.summary)
-        samples = _mapping(summary, 'samples')
-        segments = _mapping(summary, 'segments')
-        shifted = _mapping(segments, 'shifted_sentences')
+        # The generic source index holds an adapter's counts as open JSON; a ZuCo unit's are always this shape.
+        summary = cast(L2SummaryRecord, unit.summary)
+        samples, segments = summary['samples'], summary['segments']
 
         return cls(
             name=unit.name,
@@ -189,25 +241,25 @@ class L2File:
             digest=unit.digest,
             source_blake3=unit.sources[0].blake3,
             source_bytes=unit.sources[0].bytes,
-            sentences=_int(summary, 'sentences'),
-            sentences_with_raw=_int(summary, 'sentences_with_raw'),
-            words=_int(summary, 'words'),
-            values=_int(summary, 'values'),
+            sentences=summary['sentences'],
+            sentences_with_raw=summary['sentences_with_raw'],
+            words=summary['words'],
+            values=summary['values'],
             eeg_offset=eeg_offset,
             samples=SampleCounts(
-                eeg_rows=_int(samples, 'eeg_rows'),
-                eeg_own_rows=_int(samples, 'eeg_own_rows'),
-                et_rows=_int(samples, 'et_rows'),
-                segment_rows=_int(samples, 'segment_rows'),
-                eeg_prefix_rows=_int(samples, 'eeg_prefix_rows'),
+                eeg_rows=samples['eeg_rows'],
+                eeg_own_rows=samples['eeg_own_rows'],
+                et_rows=samples['et_rows'],
+                segment_rows=samples['segment_rows'],
+                eeg_prefix_rows=samples['eeg_prefix_rows'],
             ),
             segments=SegmentCounts(
-                slots=_int(segments, 'slots'),
-                eeg=_dense_counts(segments, 'eeg', SEGMENT_KINDS),
-                et=_dense_counts(segments, 'et', ET_KINDS),
-                alignment=_counts(segments, 'alignment'),
+                slots=segments['slots'],
+                eeg=_dense_counts(segments['eeg'], SEGMENT_KINDS),
+                et=_dense_counts(segments['et'], ET_KINDS),
+                alignment=MappingProxyType(segments['alignment']),
                 shifted_sentences=MappingProxyType(
-                    {key: tuple(cast(list[int], value)) for key, value in shifted.items()}
+                    {key: tuple(value) for key, value in segments['shifted_sentences'].items()}
                 ),
             ),
             groups=unit.groups,
@@ -436,11 +488,12 @@ class L2File:
 
         return self._view(_native.ET_PATH)[start : start + row[_SEGMENT['et_rows']]]
 
-    def report(self) -> dict[str, object]:
+    # The report holds a census per field path of the source tree, keyed by the file's own paths: an open shape.
+    def report(self) -> dict[str, Json]:
         """Reads the file's parse report: values by presence, NaNs, segments by kind and alignment, text, dedup.
 
         Returns:
-            dict[str, object]: The decoded `report.json`.
+            dict[str, Json]: The decoded `report.json`.
 
         Example:
             >>> file.report()['sentences']
@@ -449,4 +502,4 @@ class L2File:
         return json.loads(self.path('report.json').read_text(encoding='utf-8'))
 
 
-__all__ = ['L2File', 'SampleCounts', 'SegmentCounts']
+__all__ = ['L2File', 'L2SummaryRecord', 'SampleCounts', 'SampleCountsRecord', 'SegmentCounts', 'SegmentCountsRecord']

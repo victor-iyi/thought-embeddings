@@ -8,8 +8,8 @@ use pyo3::type_object::PyTypeInfo;
 use pyo3::types::{PyDict, PyTuple};
 use the::store::{Cancel, Outcome, Store};
 use the::verdict::{
-  Bootstrap, Fit, FloorInputs, FloorSpec, FloorSweep, FloorsOver, FoldFloors, GallerySpec, LosoSummary, ModelFit,
-  Scorecard, ScoringContext, VerdictError as Error, floors_over,
+  Bootstrap, Fit, FloorInputs, FloorSpec, FloorSweep, FloorsOver, FoldFloors, GalleryName, GallerySpec, LosoSummary,
+  ModelFit, Scorecard, ScoringContext, VerdictError as Error, floors_over,
 };
 use the::view::{Frame, Masks, Splits, View};
 
@@ -248,7 +248,7 @@ impl Sweep {
     masks: &PyMasks,
     splits: &PySplits,
     store: &PyStore,
-    gallery: &str,
+    gallery: GalleryName,
     tol: Option<u32>,
     folds: Option<&Bound<'_, PyAny>>,
     floors: Option<Vec<String>>,
@@ -328,7 +328,7 @@ impl Sweep {
 ///     masks: The masks a fold is made with, of the split's unit kind.
 ///     splits: The leave-one-subject-out split whose rows are the folds.
 ///     store: The store that keeps each floor's ranking and the readings behind it.
-///     gallery: What each query is ranked against, as `score` takes it.
+///     gallery: What each query is ranked against, as `score` takes it; `'cross-reader'` by default.
 ///     tol: The band's half-width in words; required by the banded galleries, refused by the others.
 ///     folds: The folds to take, as rows of the split, in order; `'all'`, or None, is every fold.
 ///     floors: The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`, `'signature:profile'`;
@@ -361,7 +361,7 @@ impl Sweep {
   splits,
   *,
   store,
-  gallery: "Gallery" = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   folds: "typing.Iterable[int] | typing.Literal['all'] | None" = None,
   floors: "typing.Sequence[str] | None" = None,
@@ -379,7 +379,7 @@ pub(crate) fn floors_over_call(
   masks: &PyMasks,
   splits: &PySplits,
   store: &PyStore,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   folds: Option<&Bound<'_, PyAny>>,
   floors: Option<Vec<String>>,
@@ -389,7 +389,7 @@ pub(crate) fn floors_over_call(
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyFloorSweep> {
   let sweep = Sweep::parse(
-    view, frame, masks, splits, store, gallery, tol, folds, floors, seed, resamples, level,
+    view, frame, masks, splits, store, gallery.0, tol, folds, floors, seed, resamples, level,
   )?;
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (sweep.body(), cancel.clone());
@@ -431,7 +431,7 @@ pub(crate) fn floors_over_call(
   splits,
   *,
   store,
-  gallery = "cross-reader",
+  gallery = Choice(GalleryName::CrossReader),
   tol = None,
   folds = None,
   floors = None,
@@ -448,7 +448,7 @@ pub(crate) fn start_floors_over(
   masks: &PyMasks,
   splits: &PySplits,
   store: &PyStore,
-  gallery: &str,
+  gallery: Choice<GalleryName>,
   tol: Option<u32>,
   folds: Option<&Bound<'_, PyAny>>,
   floors: Option<Vec<String>>,
@@ -458,7 +458,7 @@ pub(crate) fn start_floors_over(
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
   let body = Sweep::parse(
-    view, frame, masks, splits, store, gallery, tol, folds, floors, seed, resamples, level,
+    view, frame, masks, splits, store, gallery.0, tol, folds, floors, seed, resamples, level,
   )?
   .body();
 

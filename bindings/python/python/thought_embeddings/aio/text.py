@@ -16,6 +16,7 @@ from collections.abc import Sequence
 
 from .._native import Cancel
 from .._native import text as _native
+from ..compute import DeviceName
 from ..store import Store
 from ..text import Encoder, Pieces, PieceTable, TextLevel, TextTargets, Tokenizer, Vectors
 from ..view import View
@@ -23,7 +24,7 @@ from ._task import started
 
 
 async def encode(
-    store: Store, texts: Sequence[str], *, model: str, device: str = 'flex', cancel: Cancel | None = None
+    store: Store, texts: Sequence[str], *, model: str, device: DeviceName = 'flex', cancel: Cancel | None = None
 ) -> Vectors:
     """Awaits `the.text.encode`: the same arguments and result.
 
@@ -33,7 +34,7 @@ async def encode(
         store (Store): The store holding the model's files.
         texts (Sequence[str]): The texts to embed.
         model (str): A registry model that embeds text, by name.
-        device (str): The device to run on, as `compute.resolve` takes it.
+        device (DeviceName): The device to run on, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -44,6 +45,12 @@ async def encode(
         ComputeError: The device name does not parse or the device is not available.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.encode)
+        True
     """
     return await started(_native.start_encode, store, texts, model=model, device=device, cancel=cancel)
 
@@ -65,11 +72,19 @@ async def encode_with(encoder: Encoder, /, texts: Sequence[str], *, cancel: Canc
         TextError: A text does not encode.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.encode_with)
+        True
     """
     return await started(encoder.start_encode, texts, cancel=cancel)
 
 
-async def open_encoder(store: Store, model: str, *, device: str = 'flex', cancel: Cancel | None = None) -> Encoder:
+async def open_encoder(
+    store: Store, model: str, *, device: DeviceName = 'flex', cancel: Cancel | None = None
+) -> Encoder:
     """Awaits `the.text.open_encoder`: the same arguments and result.
 
     Cancelling the awaiting task stops this call only.
@@ -77,7 +92,7 @@ async def open_encoder(store: Store, model: str, *, device: str = 'flex', cancel
     Args:
         store (Store): The store holding the model's files.
         model (str): A registry model that embeds text, by name.
-        device (str): The device to run on, as `compute.resolve` takes it.
+        device (DeviceName): The device to run on, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -89,6 +104,12 @@ async def open_encoder(store: Store, model: str, *, device: str = 'flex', cancel
         ComputeError: The device name does not parse or the device is not available.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.open_encoder)
+        True
     """
     return await started(_native.start_open_encoder, store, model, device=device, cancel=cancel)
 
@@ -111,6 +132,12 @@ async def open_tokenizer(store: Store, tokenizer: str, *, cancel: Cancel | None 
         ModelError: The model is not in the registry.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.open_tokenizer)
+        True
     """
     return await started(_native.start_open_tokenizer, store, tokenizer, cancel=cancel)
 
@@ -138,6 +165,12 @@ async def piece_table(
         ModelError: The model is not in the registry.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.piece_table)
+        True
     """
     return await started(_native.start_piece_table, store, dataset, tokenizer=tokenizer, level=level, cancel=cancel)
 
@@ -169,6 +202,17 @@ async def pieces(
         ModelError: The model is not in the registry.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import asyncio
+        >>> import contextlib, tempfile
+        >>> import the
+        >>> demo = the.demo_workspace(tempfile.mkdtemp())
+        >>> store = the.Store(demo.store)
+        >>> with contextlib.chdir(demo.root):
+        ...     counts = asyncio.run(the.aio.text.pieces(store, demo.dataset, tokenizer=demo.model))
+        >>> len(counts.counts) > 0
+        True
     """
     return Pieces._of(
         await started(_native.start_piece_table, store, dataset, tokenizer=tokenizer, level=level, cancel=cancel)
@@ -209,6 +253,12 @@ async def targets(  # noqa: PLR0913
         ValueError: A `View` is given with `tasks`.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted; finished artifacts are kept.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.targets)
+        True
     """
     return await started(_native.start_targets, store, dataset, model=model, level=level, tasks=tasks, cancel=cancel)
 
@@ -234,6 +284,12 @@ async def tokenize(
         ModelError: The model is not in the registry.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.tokenize)
+        True
     """
     return await started(_native.start_tokenize, store, texts, tokenizer=tokenizer, cancel=cancel)
 
@@ -258,6 +314,12 @@ async def tokenize_with(
         TextError: A text does not encode.
         StoreError: The work was stopped.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.text.tokenize_with)
+        True
     """
     return await started(tokenizer.start_tokenize, texts, cancel=cancel)
 

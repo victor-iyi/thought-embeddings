@@ -39,6 +39,9 @@ from .layout import (
     SPAN_COLUMNS,
     STREAM_KINDS,
     TIMINGS,
+    Capability,
+    CardRecord,
+    DatasetIndexRecord,
     EventKind,
     Float32Array,
     Int64Array,
@@ -48,7 +51,6 @@ from .layout import (
     Timing,
     UInt64Array,
     _map,
-    _Record,
 )
 from .recording import Recording, Stream
 
@@ -94,14 +96,14 @@ class Dataset:
         root (Path): The dataset artifact's directory.
         key (str | None): The dataset artifact's key, when read through a store.
         id (str): The dataset id (`'zuco1'`).
-        card (Mapping[str, object]): What the dataset is: name, modality, paradigm, citation, licence, preprocessing.
+        card (CardRecord): What the dataset is: name, modality, paradigm, citation, licence, preprocessing.
         verified (bool): Whether the adapter's check against an independent reader passed.
         verification (str): How it was verified, or why it is not.
-        capabilities (frozenset[str]): What the data allows, computed from its contents.
+        capabilities (frozenset[Capability]): What the data allows, computed from its contents.
         subjects (tuple[str, ...]): Subjects with neural data.
         tasks (tuple[str, ...]): Tasks.
         recordings (tuple[RecordingEntry, ...]): Recordings, sorted by subject, session, task and run.
-        index (Mapping[str, object]): The whole index (`dataset.json`).
+        index (DatasetIndexRecord): The whole index (`dataset.json`), as the native module read it.
 
     Example:
         >>> dataset = thought_embeddings.ir.dataset(thought_embeddings.Store(), 'zuco1')
@@ -114,16 +116,16 @@ class Dataset:
     id: str
     # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
     # uses it.
-    card: Mapping[str, object] = field(hash=False)
+    card: CardRecord = field(hash=False)
     verified: bool
     verification: str
-    capabilities: frozenset[str]
+    capabilities: frozenset[Capability]
     subjects: tuple[str, ...]
     tasks: tuple[str, ...]
     recordings: tuple[RecordingEntry, ...]
     # Mappings cannot be hashed; leaving this one out of the hash keeps the hash consistent with equality, which
     # uses it.
-    index: Mapping[str, object] = field(repr=False, hash=False)
+    index: DatasetIndexRecord = field(repr=False, hash=False)
     # The texts, decoded on the first `texts()` call and published here whole, in one attribute store, so a concurrent
     # caller sees either None or the complete mapping, never a partial one; None (not emptiness) means "not decoded",
     # so a dataset without texts is decoded once too.
@@ -163,44 +165,40 @@ class Dataset:
             >>> bare.id, bare.key, bare.recordings[0].root
             ('zuco1', None, None)
         """
-        return Dataset._from(cast(_Record, _native.open_dataset(Path(path))))
+        return Dataset._from(_native.open_dataset(Path(path)))
 
     @staticmethod
-    def _from(record: _Record) -> Dataset:
+    def _from(record: DatasetIndexRecord) -> Dataset:
         """Builds a dataset from the native module's record of an opened dataset index."""
-        card = cast(_Record, record['card'])
         entries = []
 
-        for entry in cast(list[_Record], record['recordings']):
-            identity = cast(_Record, entry['id'])
-            session, run, root = identity.get('session'), identity.get('run'), entry.get('root')
+        for entry in record['recordings']:
+            identity, root = entry['id'], entry.get('root')
 
             entries.append(
                 RecordingEntry(
-                    key=str(entry['key']),
-                    subject=str(identity['subject']),
-                    session=None if session is None else str(session),
-                    task=str(identity['task']),
-                    run=None if run is None else str(run),
-                    root=None if root is None else Path(str(root)),
-                    events=MappingProxyType({k: int(cast(int, v)) for k, v in cast(_Record, entry['events']).items()}),
+                    key=entry['key'],
+                    subject=identity['subject'],
+                    session=identity['session'],
+                    task=identity['task'],
+                    run=identity['run'],
+                    root=None if root is None else Path(root),
+                    events=MappingProxyType(entry['events']),
                 )
             )
 
-        key = record.get('key')
-
         return Dataset(
-            root=Path(str(record['root'])),
-            key=None if key is None else str(key),
-            id=str(card['id']),
-            card=MappingProxyType(dict(card)),
-            verified=bool(record['verified']),
-            verification=str(record['verification']),
-            capabilities=frozenset(str(c) for c in cast(list[object], record['capabilities'])),
-            subjects=tuple(str(s) for s in cast(list[object], record['subjects'])),
-            tasks=tuple(str(t) for t in cast(list[object], record['tasks'])),
+            root=Path(record['root']),
+            key=record.get('key'),
+            id=record['card']['id'],
+            card=record['card'],
+            verified=record['verified'],
+            verification=record['verification'],
+            capabilities=frozenset(record['capabilities']),
+            subjects=tuple(record['subjects']),
+            tasks=tuple(record['tasks']),
             recordings=tuple(entries),
-            index=MappingProxyType(dict(record)),
+            index=record,
         )
 
     def recording(self, index: int) -> Recording:
@@ -299,7 +297,7 @@ class Dataset:
 
             if missing:
                 records = _native.open_recordings([cast(Path, entry.root) for entry in missing])
-                fresh = {entry.key: Recording._from(cast(_Record, record)) for entry, record in zip(missing, records)}
+                fresh = {entry.key: Recording._from(record) for entry, record in zip(missing, records)}
 
                 with self._opened_lock:
                     self._opened.update(fresh)
@@ -403,7 +401,7 @@ def dataset(store: Store, dataset_id: str, *, cancel: Cancel | None = None) -> D
     if record is None:
         return None
 
-    return Dataset._from(cast(_Record, record))
+    return Dataset._from(record)
 
 
 def card_json(dataset: Dataset) -> str:

@@ -9,7 +9,8 @@ from typing import Final, Literal, final
 from numpy import float32, uint16, uint64
 from numpy.typing import NDArray
 
-from thought_embeddings.text import Vectors
+from thought_embeddings.compute import DeviceName
+from thought_embeddings.text import PiecesRecord, TextCardRecord, Vectors
 
 from . import Cancel, Task
 from .store import Outcome, Store
@@ -64,7 +65,12 @@ class Encoder:
         """
     @property
     def device(self, /) -> str:
-        """The device the model runs on, as `open_encoder` was given it."""
+        """The device the model runs on, as `open_encoder` was given it: `auto`, or a backend and an index (`flex:0`).
+
+        Example:
+            >>> text.open_encoder(store, 'tiny-bert', device='flex').device
+            'flex:0'
+        """
     @property
     def dim(self, /) -> int:
         """The vectors' width."""
@@ -204,11 +210,11 @@ class TextTargets:
             str: The text.
         """
     @property
-    def card(self, /) -> dict[str, object]:
+    def card(self, /) -> TextCardRecord:
         """What made the vectors: the model's name, commit and licence, how it loaded, and its parity record or None.
 
         Returns:
-            dict[str, object]: The card.
+            TextCardRecord: The card.
         """
     @property
     def dim(self, /) -> int:
@@ -291,7 +297,7 @@ class Tokenizer:
         """
 
 def encode(
-    store: Store, texts: typing.Sequence[str], *, model: str, device: str = 'flex', cancel: Cancel | None = None
+    store: Store, texts: typing.Sequence[str], *, model: str, device: DeviceName = 'flex', cancel: Cancel | None = None
 ) -> Vectors:
     """Embeds texts with a registry model: one unit-length `float32` vector per text.
 
@@ -302,7 +308,7 @@ def encode(
         store (Store): The store holding the model's files.
         texts (Sequence[str]): The texts to embed.
         model (str): A registry model that embeds text, by name.
-        device (str): The device to run on, as `compute.resolve` takes it.
+        device (DeviceName): The device to run on, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -319,7 +325,7 @@ def encode(
         (2, 64)
     """
 
-def open_encoder(store: Store, model: str, *, device: str = 'flex', cancel: Cancel | None = None) -> Encoder:
+def open_encoder(store: Store, model: str, *, device: DeviceName = 'flex', cancel: Cancel | None = None) -> Encoder:
     """Opens a registry model once as a text encoder on a device, for many `encode` calls.
 
     The model is found in the registry (from the working directory), its files read from the store and loaded on the
@@ -329,7 +335,7 @@ def open_encoder(store: Store, model: str, *, device: str = 'flex', cancel: Canc
     Args:
         store (Store): The store holding the model's files.
         model (str): A registry model that embeds text, by name.
-        device (str): The device to run on, as `compute.resolve` takes it.
+        device (DeviceName): The device to run on, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -403,7 +409,7 @@ def piece_table(
 
 def pieces(
     store: Store, dataset: str | View, *, tokenizer: str, level: TextLevel = 'sentence', cancel: Cancel | None = None
-) -> dict[str, object]:
+) -> PiecesRecord:
     """The piece counts of a dataset's texts under a tokeniser: how many word pieces each word of each text becomes.
 
     Built once and found in the store after. Any registry model with a `tokenizer.json` serves, a text encoder, a
@@ -417,8 +423,8 @@ def pieces(
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
-        dict[str, object]: A record: the artifact's `key`, whether it was `created` or a `hit`, and `counts`, each
-        text's content id (as text) mapped to the non-zero piece count of each word.
+        PiecesRecord: A record: the artifact's `key`, whether it was `created` or a `hit`, and `counts`, each text's
+        content id (as text) mapped to the non-zero piece count of each word.
 
     Raises:
         TextError: The tokeniser's file is not in the store, or a text does not encode.
@@ -432,7 +438,7 @@ def pieces(
     """
 
 def start_encode(
-    store: Store, texts: typing.Sequence[str], *, model: str, device: str = 'flex', cancel: Cancel | None = None
+    store: Store, texts: typing.Sequence[str], *, model: str, device: DeviceName = 'flex', cancel: Cancel | None = None
 ) -> Task:
     """Starts `encode` and returns its `Task` at once: the model is opened and the texts embedded on a Task thread.
 
@@ -442,7 +448,7 @@ def start_encode(
         store (Store): The store holding the model's files.
         texts (Sequence[str]): The texts to embed.
         model (str): A registry model that embeds text, by name.
-        device (str): The device to run on, as `compute.resolve` takes it.
+        device (DeviceName): The device to run on, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired.
 
     Returns:
@@ -452,7 +458,7 @@ def start_encode(
         RuntimeError: No event loop is running in this thread.
     """
 
-def start_open_encoder(store: Store, model: str, *, device: str = 'flex', cancel: Cancel | None = None) -> Task:
+def start_open_encoder(store: Store, model: str, *, device: DeviceName = 'flex', cancel: Cancel | None = None) -> Task:
     """Starts `open_encoder` and returns its `Task` at once: the model is loaded on a Task thread.
 
     It takes `open_encoder`'s arguments and its result is `open_encoder`'s, from the running loop.
@@ -460,7 +466,7 @@ def start_open_encoder(store: Store, model: str, *, device: str = 'flex', cancel
     Args:
         store (Store): The store holding the model's files.
         model (str): A registry model that embeds text, by name.
-        device (str): The device to run on, as `compute.resolve` takes it.
+        device (DeviceName): The device to run on, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired.
 
     Returns:

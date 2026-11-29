@@ -8,14 +8,14 @@ use the::store::{Cancel, Key, Outcome, Store};
 use the::text::TextError as Error;
 use the::verdict::artifacts::text::{TEXT_IDS, TEXT_VECTORS, TextLevel};
 
-use super::{DatasetArg, to_py_text, view_of};
+use super::{DatasetArg, PiecesHint, TextCardHint, to_py_text, view_of};
 use crate::cancel::run_cancellable;
 use crate::choice::Choice;
 use crate::compute::process_settings;
 use crate::convert::plain;
 use crate::store::to_py;
 use crate::task::{PyTask, start_thread};
-use crate::view::{NdArray, Record, array};
+use crate::view::{NdArray, Typed, array};
 
 /// What a `text.targets` artifact holds, mapped once and shared by every array handed out.
 pub(crate) struct Held {
@@ -103,8 +103,8 @@ impl PyTextTargets {
   /// Returns:
   ///     The card.
   #[getter]
-  fn card<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    plain(py, &self.inner.card).map(Record)
+  fn card<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, TextCardHint>> {
+    plain(py, &self.inner.card).map(Typed::new)
   }
 
   /// The number of texts.
@@ -206,14 +206,14 @@ where
 /// # Errors
 ///
 /// The errors `pieces` lists.
-pub(super) fn pieces(
-  py: Python<'_>,
+pub(super) fn pieces<'py>(
+  py: Python<'py>,
   store: &Store,
   dataset: DatasetArg,
   tokenizer: &str,
   level: TextLevel,
   cancel: &Cancel,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, PiecesHint>> {
   let (store, tokenizer) = (store.clone(), tokenizer.to_owned());
   let watch = cancel.clone();
 
@@ -235,5 +235,5 @@ pub(super) fn pieces(
     }))
   })?;
 
-  Ok(crate::convert::to_python(py, &record)?.unbind())
+  Ok(Typed::new(crate::convert::to_python(py, &record)?))
 }

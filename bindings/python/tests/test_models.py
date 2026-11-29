@@ -94,6 +94,72 @@ def test_an_unknown_model_lists_the_registry(shared_demo: thought_embeddings.Dem
         models.entry('no-such-model')
 
 
+def keys(record: typing.Mapping[str, object]) -> set[str]:
+    """The keys of a record, as a set.
+
+    Args:
+        record (typing.Mapping[str, object]): The record.
+
+    Returns:
+        set[str]: Its keys.
+    """
+    return set(record)
+
+
+def declared(cls: type) -> set[str]:
+    """Every key a `TypedDict` declares, required or not.
+
+    Args:
+        cls (type): The `TypedDict` class.
+
+    Returns:
+        set[str]: Its keys.
+    """
+    return set(cls.__required_keys__ | cls.__optional_keys__)  # type: ignore[attr-defined]
+
+
+def test_an_entry_record_has_exactly_the_keys_its_typed_dicts_declare(
+    shared_demo: thought_embeddings.DemoWorkspace,
+) -> None:
+    """`ModelEntryRecord` and every record it nests name exactly the keys the native entry holds."""
+    with inside(shared_demo):
+        record = _native.models.entry(MODEL)
+        listed = _native.models.registry()
+
+    assert keys(record) == declared(models.ModelEntryRecord)
+    assert keys(record['source']) == declared(models.ModelSourceRecord)
+    assert keys(record['card']) == declared(models.ModelCardRecord)
+    assert all(keys(file) == declared(models.ModelFileRecord) for file in record['source']['files'])
+    assert [keys(row) for row in listed] == [declared(models.ModelEntryRecord)] * len(listed)
+
+    spec = record['spec']
+
+    assert isinstance(spec, dict) and 'TextEncoder' in spec
+    assert keys(spec) == declared(models.TextEncoderSpec)
+
+    fields = spec['TextEncoder']
+
+    assert keys(fields) == declared(models.TextEncoderSpecRecord)
+    assert keys(fields['pooling']) == declared(models.PoolingRecord)
+    assert keys(fields['prefixes']) == declared(models.PrefixesRecord)
+    assert record['card']['license_class'] in typing.get_args(models.LicenseClass.__value__)
+
+
+def test_a_state_record_has_exactly_the_keys_its_typed_dicts_declare(
+    shared_demo: thought_embeddings.DemoWorkspace,
+) -> None:
+    """`ModelStateRecord` and `FileStateRecord` name exactly the keys `status` and `status_many` return."""
+    store = thought_embeddings.Store(shared_demo.store)
+
+    with inside(shared_demo):
+        state = _native.models.status(store, MODEL)
+        many = _native.models.status_many(store, [MODEL])
+
+    assert keys(state) == declared(models.ModelStateRecord)
+    assert all(keys(file) == declared(models.FileStateRecord) for file in state['files'])
+    assert many == [state]
+
+
 def test_status_reads_what_the_store_holds_with_no_network(
     shared_demo: thought_embeddings.DemoWorkspace, proxy: RefusingProxy, tmp_path: Path
 ) -> None:

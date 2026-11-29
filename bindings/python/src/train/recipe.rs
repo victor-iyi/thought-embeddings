@@ -14,7 +14,10 @@ use the::train::recipe::RecipeError;
 use super::refuse;
 use crate::convert;
 use crate::convert::plain;
-use crate::view::{Record, Records};
+use crate::view::{Given, JsonMappingHint, JsonObjectHint, Typed, record_hint};
+
+record_hint!(DiffHint, DiffsHint, "thought_embeddings.train", "RecipeDiffRecord");
+record_hint!(PartRefHint, PartRefsHint, "thought_embeddings.train", "PartRefRecord");
 
 /// A recipe error as a `TrainError`.
 fn to_py_recipe(error: &RecipeError) -> PyErr {
@@ -30,7 +33,15 @@ pub(crate) fn json_of(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Valu
   let text: String = py
     .import("json")?
     .call_method1("dumps", (value,))
-    .map_err(|error| PyTypeError::new_err(format!("not a recipe value: {error}")))?
+    .map_err(|error| {
+      let refused = PyTypeError::new_err(format!(
+        "a recipe value must be plain JSON (None, a bool, a number, a string, or a list or dict of those): {error}"
+      ));
+
+      refused.set_cause(py, Some(error));
+
+      refused
+    })?
     .extract()?;
 
   serde_json::from_str(&text).map_err(|error| PyValueError::new_err(error.to_string()))
@@ -125,9 +136,10 @@ impl PyRecipe {
   ///     >>> train.Recipe.from_dict(recipe.to_dict()) == recipe
   ///     True
   #[staticmethod]
-  #[pyo3(signature = (value: "typing.Mapping[str, object]"))]
-  fn from_dict(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Self> {
-    Recipe::from_value(json_of(py, value)?)
+  fn from_dict(py: Python<'_>, value: Given<'_, JsonMappingHint>) -> PyResult<Self> {
+    let value = value.0;
+
+    Recipe::from_value(json_of(py, &value)?)
       .map(Self::new)
       .map_err(|error| to_py_recipe(&error))
   }
@@ -150,8 +162,8 @@ impl PyRecipe {
   /// Example:
   ///     >>> recipe.replace({'loss.band': 2}).to_dict()['loss']['band']
   ///     2
-  #[pyo3(signature = (changes: "typing.Mapping[str, object]") -> "Recipe")]
-  fn replace(&self, py: Python<'_>, changes: &Bound<'_, PyAny>) -> PyResult<Self> {
+  fn replace(&self, py: Python<'_>, changes: Given<'_, JsonMappingHint>) -> PyResult<Self> {
+    let changes = changes.0;
     let changes = changes
       .cast::<PyMapping>()
       .map_err(|_| PyTypeError::new_err("changes must be a mapping of dotted paths to values"))?;
@@ -179,9 +191,8 @@ impl PyRecipe {
   /// Example:
   ///     >>> recipe.diff(recipe)
   ///     []
-  #[pyo3(signature = (other) -> "list[dict[str, object]]")]
-  fn diff(&self, py: Python<'_>, other: &Self) -> PyResult<Py<PyAny>> {
-    Ok(plain(py, &self.inner.diff(&other.inner))?.unbind())
+  fn diff<'py>(&self, py: Python<'py>, other: &Self) -> PyResult<Typed<'py, DiffsHint>> {
+    Ok(Typed::new(plain(py, &self.inner.diff(&other.inner))?))
   }
 
   /// The recipe as TOML text, every field written out; `Recipe.parse` reads it back to the same recipe.
@@ -199,6 +210,7 @@ impl PyRecipe {
     self.inner.to_toml().map_err(|error| to_py_recipe(&error))
   }
 
+  // Each slot's table holds the fields of the part it names, so the tree's shape is the recipe's, not one fixed set.
   /// The recipe as nested dicts, `exec` included: what a run's card records.
   ///
   /// Returns:
@@ -207,14 +219,14 @@ impl PyRecipe {
   /// Example:
   ///     >>> recipe.to_dict()['model']['kind']
   ///     'encoder'
-  fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    Ok(Record(plain(py, &self.inner.keyed_with_exec())?))
+  fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, JsonObjectHint>> {
+    Ok(Typed::new(plain(py, &self.inner.keyed_with_exec())?))
   }
 
   /// The part in each slot, in slot order: `slot`, `kind` and `version`.
   #[getter]
-  fn parts<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
-    Ok(Records(plain(py, &self.inner.parts())?))
+  fn parts<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, PartRefsHint>> {
+    Ok(Typed::new(plain(py, &self.inner.parts())?))
   }
 
   /// What the recipe needs of a dataset, as capability names; `a|b` needs either.

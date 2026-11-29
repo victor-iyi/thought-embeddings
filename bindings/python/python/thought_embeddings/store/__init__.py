@@ -15,6 +15,18 @@ Example:
 
 from .._native import store as _native
 
+# Recipes, cards and metadata nest values whose keys are the dataset's or the user's, not a fixed set: the one open
+# shape of the package, named once so no signature falls back to `object`.
+type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
+"""A JSON value: `None`, a bool, a number, a string, a list of values, or an object of values by key.
+
+Example:
+    >>> from thought_embeddings.store import Json
+    >>> value: Json = {'name': 'demo', 'sizes': [1, 2.5, None]}
+    >>> Json.__value__
+    None | bool | int | float | str | list[Json] | dict[str, Json]
+"""
+
 Key = _native.Key
 Outcome = _native.Outcome
 Verification = _native.Verification
@@ -31,4 +43,4 @@ StoreError = _native.StoreError
 StoreStatus = _native.StoreStatus
 """What `Store.status()` reports: artifacts, bytes, pins, quarantine and staging counts."""
 
-__all__ = ['Artifact', 'Key', 'Outcome', 'Store', 'StoreError', 'StoreStatus', 'Verification']
+__all__ = ['Artifact', 'Json', 'Key', 'Outcome', 'Store', 'StoreError', 'StoreStatus', 'Verification']

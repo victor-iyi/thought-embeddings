@@ -118,6 +118,27 @@ def test_inspect_reads_the_header_and_never_the_tensors(table: Path) -> None:
     assert by_name['layer.bias'].param_id is None
 
 
+def test_the_records_have_exactly_the_keys_their_typed_dicts_declare(table: Path) -> None:
+    """`FormatInfoRecord`, `ContentsRecord` and `TensorInfoRecord` name exactly the keys the native calls return."""
+    rows = _native.weights.formats()
+    contents = _native.weights.inspect(table)
+
+    assert [set(row) for row in rows] == [weights.FormatInfoRecord.__required_keys__] * len(rows)
+    assert set(contents) == weights.ContentsRecord.__required_keys__
+    assert all(set(tensor) == weights.TensorInfoRecord.__required_keys__ for tensor in contents['tensors'])
+
+
+def test_a_format_or_naming_export_does_not_know_lists_the_choices(tmp_path: Path) -> None:
+    """A wrong `format` or `naming` raises `ValueError` naming every choice, before any run is looked up."""
+    store = thought_embeddings.Store(tmp_path / 'store')
+
+    with pytest.raises(ValueError, match='choose one of bpk, safetensors, torch, onnx'):
+        weights.export(store, 'no-such-run', tmp_path / 'm', format='zip')  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match='choose one of burn, torch'):
+        weights.export(store, 'no-such-run', tmp_path / 'm', naming='jax')  # type: ignore[arg-type]
+
+
 def test_contents_hash_and_their_metadata_cannot_be_changed(table: Path) -> None:
     """A file's contents are hashable and equal when read again; the metadata is a read-only mapping."""
     contents = weights.inspect(table)

@@ -14,6 +14,9 @@ use crate::ingest::{build_record, fetch_record, to_py_ingest};
 use crate::models::{hub_options, to_py_model};
 use crate::store::{PyStore, to_py};
 use crate::task::{Deliver, PyTask, json, run_body, start_async};
+use crate::view::{Typed, record_hint};
+
+record_hint!(ObtainHint, "thought_embeddings", "ObtainRecord");
 
 /// An obtain error as a Python exception: a dataset's keeps the engine's class, a model's the registry's.
 fn to_py_obtain(error: HubError) -> PyErr {
@@ -91,20 +94,20 @@ fn options(build: bool, token: Option<String>) -> ObtainOptions {
   datasets: "typing.Sequence[str]",
   models: "typing.Sequence[str]",
   build = true, token = None, cancel = None
-) -> "dict[str, object]")]
-pub(crate) fn obtain(
-  py: Python<'_>,
+))]
+pub(crate) fn obtain<'py>(
+  py: Python<'py>,
   store: &PyStore,
   datasets: Vec<String>,
   models: Vec<String>,
   build: bool,
   token: Option<String>,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, ObtainHint>> {
   let store = store.inner.clone();
   let options = options(build, token);
 
-  run_body(
+  let obtained = run_body(
     py,
     "obtain",
     &job_cancel(cancel.map(Bound::get)),
@@ -113,7 +116,9 @@ pub(crate) fn obtain(
 
       record(&summary)
     },
-  )
+  )?;
+
+  Ok(Typed::new(obtained.into_bound(py)))
 }
 
 /// Starts `obtain` and returns its `Task` at once: the legs run on the async runtime, holding no thread.

@@ -10,8 +10,12 @@ from pathlib import Path
 from typing import Any, Final, Literal, SupportsFloat, SupportsIndex, final
 
 import numpy.typing
+from _typeshed import SupportsGetItem
 from numpy import float64, uint8, uint64
 from numpy.typing import NDArray
+
+from thought_embeddings.runs import LineageRecord, RunSummaryRecord, UnscoredRecord
+from thought_embeddings.store import Json
 
 from . import Cancel, Task
 from .store import Store
@@ -104,7 +108,7 @@ class Event:
     def attempt(self, /) -> int:
         """The attempt that wrote it; 0 when nothing says."""
     @property
-    def data(self, /) -> dict[str, object]:
+    def data(self, /) -> dict[str, Json]:
         """The line as the journal holds it, `k`, `seq`, `t` and `u` included; a score's card is Verdict's JSON."""
     @property
     def kind(self, /) -> str:
@@ -178,7 +182,7 @@ class Events:
         into `EVENT_KINDS`), `attempt` (uint32) and `lost` (bool).
 
         Returns:
-            dict[str, numpy.NDArray[Any]]: The columns by name, each as long as the events left.
+            dict[str, numpy.typing.NDArray[Any]]: The columns by name, each as long as the events left.
 
         Raises:
             ValueError: The iterator follows a live run, which has no end to make columns of.
@@ -238,7 +242,7 @@ class Run:
         /,
         *,
         after: SupportsIndex = ...,
-        kinds: typing.Sequence[str] | None = None,
+        kinds: SupportsGetItem[int, EventKind] | None = None,
         follow: bool = False,
         timeout: SupportsFloat | SupportsIndex | None = None,
     ) -> Events:
@@ -249,7 +253,7 @@ class Run:
 
         Args:
             after (SupportsIndex): Only events with a larger sequence number.
-            kinds (Sequence[str] | None): Only these kinds of event, by their names in `EVENT_KINDS`.
+            kinds (SupportsGetItem[int, EventKind] | None): Only these kinds of event, by their names in `EVENT_KINDS`.
             follow (bool): Whether to wait for new events while the run is live.
             timeout (SupportsFloat | SupportsIndex | None): Seconds to wait for each next event at most; the iteration
                 ends after it. No limit when None.
@@ -408,11 +412,11 @@ class Run:
     @property
     def state(self, /) -> RunState:
         """The run's state now, by its name in `STATES`."""
-    def status(self, /) -> dict[str, object] | None:
+    def status(self, /) -> RunSummaryRecord | None:
         """The run's listing record now: one read of the listing, with the keys `runs.ls` gives each run.
 
         Returns:
-            dict[str, object] | None: The record, or None when the store knows nothing of the run.
+            RunSummaryRecord | None: The record, or None when the store knows nothing of the run.
 
         Raises:
             RunsError: A file does not read.
@@ -486,12 +490,12 @@ class RunLog:
             >>> run.read()
             RunLog(key='...', lines=...)
         """
-    def events(self, /, *, after: SupportsIndex = ..., kinds: typing.Sequence[str] | None = None) -> Events:
+    def events(self, /, *, after: SupportsIndex = ..., kinds: SupportsGetItem[int, EventKind] | None = None) -> Events:
         """The log's events in sequence order, from what is held: no store read.
 
         Args:
             after (SupportsIndex): Only events with a larger sequence number.
-            kinds (Sequence[str] | None): Only these kinds of event, by their names in `EVENT_KINDS`.
+            kinds (SupportsGetItem[int, EventKind] | None): Only these kinds of event, by their names in `EVENT_KINDS`.
 
         Returns:
             Events: An iterator of events, whose `table()` gives them as columns.
@@ -668,14 +672,14 @@ class Summary:
             list[tuple[str, int]]: The pairs.
         """
     @property
-    def unscored(self, /) -> list[dict[str, object]]:
+    def unscored(self, /) -> list[UnscoredRecord]:
         """The cells the summary could not score, one record each: `arm`, `seed`, `held_out`, `reason` and `kind`.
 
         `kind` is `no_report` (the run is not finished, or not evaluated yet), `report_absent` or `no_card`. Empty when
         every cell of the plan is scored.
 
         Returns:
-            list[dict[str, object]]: The records, in (arm, seed) order.
+            list[UnscoredRecord]: The records, in (arm, seed) order.
         """
     def values(self, /) -> list[Loso]:
         """The sweeps, in the order of `keys`.
@@ -686,7 +690,7 @@ class Summary:
 
 def ls(
     store: Store, *, state: RunState | None = None, experiment: str | None = None, plan: str | None = None
-) -> list[dict[str, object]]:
+) -> list[RunSummaryRecord]:
     """Lists the runs this store knows, newest first, each with its state and progress; a plan's in plan order.
 
     A listing reads pins, live folders and one small file per run; it walks no run's log. Score fields hold Verdict's
@@ -700,7 +704,7 @@ def ls(
             prefix.
 
     Returns:
-        list[dict[str, object]]: One record per run: `key`, `id`, `name`, `state`, `scratch`, `experiment`, `arm`,
+        list[RunSummaryRecord]: One record per run: `key`, `id`, `name`, `state`, `scratch`, `experiment`, `arm`,
         `dataset`, `held_out`, `seed`, `unit`, `done`, `total`, `rate`, `eta_s`, `started_unix_ms`, `updated_unix_ms`,
         `host`, `device`, `attempt`, `epoch`, `selection`, `headline` and `report`.
 
@@ -780,7 +784,7 @@ def summary(store: Store, plan: str, *, label: str, cancel: Cancel | None = None
         (True, [])
     """
 
-def verify(store: Store, run: str) -> dict[str, object]:
+def verify(store: Store, run: str) -> LineageRecord:
     """Checks a run's lineage and its held-out guard; moves nothing.
 
     Args:
@@ -788,7 +792,7 @@ def verify(store: Store, run: str) -> dict[str, object]:
         run (str): The run, as `open` takes it.
 
     Returns:
-        dict[str, object]: A record: `run`, `epoch`, `links` (segments in the chain), `attempts`, `scores` (score events
+        LineageRecord: A record: `run`, `epoch`, `links` (segments in the chain), `attempts`, `scores` (score events
         read), `record` (or None), `breaks` (one line each), `losers` (ordinals of local copies that lost) and `clean`.
 
     Raises:

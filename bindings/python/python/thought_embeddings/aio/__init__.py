@@ -18,8 +18,8 @@ from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
 
-from .. import DemoWorkspace, Obtained, _obtained
-from .._native import Cancel, start_demo_workspace, start_obtain
+from .. import DemoWorkspace, Obtained, _native, _obtained
+from .._native import Cancel
 from ..store import Store
 from . import compute, dash, ingest, ir, models, nn, runs, store, text, train, verdict, view, weights
 from ._task import started
@@ -41,8 +41,16 @@ async def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = N
         OSError: A file or folder could not be written.
         StoreError: The store failed.
         KeyboardInterrupt: The work was interrupted.
+
+    Example:
+        >>> import asyncio
+        >>> import tempfile
+        >>> import thought_embeddings
+        >>> demo = asyncio.run(thought_embeddings.aio.demo_workspace(tempfile.mkdtemp()))
+        >>> (demo.root / 'experiments' / 'catalog.toml').is_file(), demo.model
+        (True, 'tiny-bert')
     """
-    record = await started(start_demo_workspace, Path(root), cancel=cancel)
+    record = await started(_native.start_demo_workspace, Path(root), cancel=cancel)
 
     return DemoWorkspace(
         root=Path(record['root']),
@@ -83,9 +91,22 @@ async def obtain(  # noqa: PLR0913
         ModelError: A model is unknown, or its fetch failed.
         StoreError: The store failed, or the call was stopped.
         KeyboardInterrupt: The call was interrupted.
+
+    Example:
+        >>> import asyncio
+        >>> import tempfile
+        >>> import thought_embeddings
+        >>> asyncio.run(thought_embeddings.aio.obtain(thought_embeddings.Store(tempfile.mkdtemp())))
+        Obtained(datasets=(), models=())
     """
     record = await started(
-        start_obtain, store, datasets=list(datasets), models=list(models), build=build, token=token, cancel=cancel
+        _native.start_obtain,
+        store,
+        datasets=list(datasets),
+        models=list(models),
+        build=build,
+        token=token,
+        cancel=cancel,
     )
 
     return _obtained(record)

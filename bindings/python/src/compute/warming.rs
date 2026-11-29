@@ -7,13 +7,16 @@ use the::store::Cancel;
 use the::text::Provider;
 use the::train::{Catalog, PlanOptions, WarmReport};
 
-use super::{ComputeError, process_settings, to_py_compute};
+use super::{ComputeError, DeviceName, process_settings, to_py_compute};
 use crate::cancel::{PyCancel, job_cancel};
 use crate::convert::plain;
 use crate::models::to_py_model;
 use crate::store::PyStore;
 use crate::task::{Deliver, PyTask, run_body, start_thread};
 use crate::train::{Beside, to_py_train_as};
+use crate::view::{Typed, record_hint};
+
+record_hint!(WarmHint, WarmsHint, "thought_embeddings.compute", "WarmRecord");
 
 /// A message as a `ComputeError`.
 fn refuse(message: String) -> PyErr {
@@ -32,7 +35,7 @@ fn refuse(message: String) -> PyErr {
 ///     store: The store the dataset and the plan live in.
 ///     experiment: The catalogue's experiment.
 ///     dataset: The dataset it is planned on.
-///     device: The device, as `resolve` takes it.
+///     device: The device, as `resolve` takes it: `'auto'`, a backend, a `(backend, index)` pair or a `Device`.
 ///     cancel: Stops the work between two steps when fired; Ctrl-C fires only the call's own child of it.
 ///
 /// Returns:
@@ -50,18 +53,19 @@ fn refuse(message: String) -> PyErr {
 ///     >>> [report['count'] > 0 for report in _native.compute.warm(store, 'demo', 'demo', device='flex')]
 ///     [True, True]
 #[pyfunction]
-#[pyo3(signature = (store, experiment, dataset, *, device = "auto", cancel = None) -> "list[dict[str, object]]")]
-pub(crate) fn warm(
-  py: Python<'_>,
+#[pyo3(signature = (store, experiment, dataset, *, device = DeviceName::AUTO, cancel = None))]
+pub(crate) fn warm<'py>(
+  py: Python<'py>,
   store: &PyStore,
   experiment: &str,
   dataset: &str,
-  device: &str,
+  device: DeviceName,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, WarmsHint>> {
   let body = warming(store, experiment, dataset, device)?;
+  let warmed = run_body(py, "warm", &job_cancel(cancel.map(Bound::get)), body)?;
 
-  run_body(py, "warm", &job_cancel(cancel.map(Bound::get)), body)
+  Ok(Typed::new(warmed.into_bound(py)))
 }
 
 /// Starts `warm` and returns its `Task` at once: the passes run on a Task thread.
@@ -82,13 +86,13 @@ pub(crate) fn warm(
 ///     RuntimeError: No event loop is running in this thread.
 ///     StoreError: The store's compute area cannot be created.
 #[pyfunction]
-#[pyo3(signature = (store, experiment, dataset, *, device = "auto", cancel = None))]
+#[pyo3(signature = (store, experiment, dataset, *, device = DeviceName::AUTO, cancel = None))]
 pub(crate) fn start_warm(
   py: Python<'_>,
   store: &PyStore,
   experiment: &str,
   dataset: &str,
-  device: &str,
+  device: DeviceName,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
   let body = warming(store, experiment, dataset, device)?;
@@ -105,11 +109,11 @@ fn warming(
   store: &PyStore,
   experiment: &str,
   dataset: &str,
-  device: &str,
+  device: DeviceName,
 ) -> PyResult<impl FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static> {
   let store = store.inner.clone();
   let settings = process_settings(Some(&store)).map_err(to_py_compute)?;
-  let (experiment, dataset, device) = (experiment.to_owned(), dataset.to_owned(), device.to_owned());
+  let (experiment, dataset) = (experiment.to_owned(), dataset.to_owned());
 
   Ok(move |watch: &Cancel| -> PyResult<Deliver> {
     // The catalogue and the registry are read while the device opens, and a failed read is the error reported.
@@ -120,17 +124,9 @@ fn warming(
       Ok::<_, Beside>((catalog, registry))
     };
 
-    // A name that does not parse is the device's error, so a failed read still wins over it.
-    let device = match device.parse() {
-      Ok(device) => device,
-      Err(error) => {
-        reads().map_err(PyErr::from)?;
-
-        return Err(to_py_compute(error));
-      }
-    };
     let (compute, (catalog, registry)) =
-      the::train::host::resolve_beside(Some(device), &settings, reads).map_err(PyErr::from)?;
+      the::train::host::resolve_beside(Some(device.0), &settings, reads).map_err(PyErr::from)?;
+
     let provider = Provider::new(registry).with_compute(compute.clone());
 
     let plan = the::train::plan(

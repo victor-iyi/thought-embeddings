@@ -8,7 +8,10 @@ use the::testing::DemoError;
 
 use crate::cancel::{PyCancel, job_cancel};
 use crate::task::{Deliver, PyTask, json, run_body, start_thread};
+use crate::view::{Typed, record_hint};
 use crate::{anchor_workspace, ir, models, store};
+
+record_hint!(DemoHint, "thought_embeddings", "DemoWorkspaceRecord");
 
 /// Reads the workspace's `.env` file without changing the environment; the package applies it at import.
 ///
@@ -66,13 +69,15 @@ fn to_py_demo(error: DemoError) -> PyErr {
 ///     >>> _native.demo_workspace(tempfile.mkdtemp())['model']
 ///     'tiny-bert'
 #[pyfunction]
-#[pyo3(signature = (root, *, cancel = None) -> "dict[str, str]")]
-pub(crate) fn demo_workspace(
-  py: Python<'_>,
+#[pyo3(signature = (root, *, cancel = None))]
+pub(crate) fn demo_workspace<'py>(
+  py: Python<'py>,
   root: PathBuf,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
-  run_body(py, "demo-workspace", &job_cancel(cancel.map(Bound::get)), demo(root))
+) -> PyResult<Typed<'py, DemoHint>> {
+  let record = run_body(py, "demo-workspace", &job_cancel(cancel.map(Bound::get)), demo(root))?;
+
+  Ok(Typed::new(record.into_bound(py)))
 }
 
 /// Starts `demo_workspace` and returns its `Task` at once: the workspace is written on a Task thread.

@@ -3,6 +3,7 @@
 import annotationlib
 import asyncio
 import contextlib
+import doctest
 import importlib.util
 import inspect
 import json
@@ -410,14 +411,23 @@ def test_every_native_start_form_is_listed_among_the_awaitables() -> None:
 def comparable(function: Callable[..., object], *, receiver: bool) -> list[tuple[str, object, object]]:
     """A signature's parameters as kind and default, the receiver's name left out.
 
+    Note:
+        Annotations are read as forward references: a name imported for type checkers alone is not bound at run time.
+
     Args:
         function (Callable[..., object]): The function.
         receiver (bool): Whether its first parameter is a receiver, compared by kind only.
 
     Returns:
         list[tuple[str, object, object]]: Each parameter's name, kind and default.
+
+    Example:
+        >>> def method(self, key: str, *, cancel: object = None) -> None: ...
+        >>> [(name, kind.name) for name, kind, _ in comparable(method, receiver=True)]
+        [('receiver', 'POSITIONAL_OR_KEYWORD'), ('key', 'POSITIONAL_OR_KEYWORD'), ('cancel', 'KEYWORD_ONLY')]
     """
-    parameters = list(inspect.signature(function).parameters.values())
+    signature = inspect.signature(function, annotation_format=annotationlib.Format.FORWARDREF)
+    parameters = list(signature.parameters.values())
     rows: list[tuple[str, object, object]] = [
         (parameter.name, parameter.kind, parameter.default) for parameter in parameters
     ]
@@ -454,6 +464,19 @@ def test_every_aio_function_has_the_signature_of_its_sync_name(entry: tuple[str,
         )
     else:
         assert comparable(awaitable, receiver=False) == comparable(sync_function, receiver=False)
+
+
+@pytest.mark.parametrize('entry', entries(), ids=lambda entry: f'{entry[0]}.{entry[1]}')
+def test_every_aio_function_shows_an_example_that_uses_it(entry: tuple[str, str, str, str, str]) -> None:
+    """Each `the.aio` docstring has an `Example:` that skips nothing and uses it; `test_docstrings` runs it."""
+    module, name, _, _, _ = entry
+    docstring = inspect.getdoc(awaitable_of(module, name)) or ''
+    examples = doctest.DocTestParser().get_examples(docstring.partition('\nExample:\n')[2])
+    spelled = '.'.join(part for part in ('aio', module, name) if part)
+
+    assert examples, f'the.{spelled} has no example'
+    assert not any(example.options.get(doctest.SKIP) for example in examples)
+    assert any(f'.{spelled}' in example.source for example in examples), f'the example of the.{spelled} never uses it'
 
 
 def test_a_method_entry_renders_a_function_taking_the_receiver_first(planned: Planned) -> None:
@@ -499,11 +522,9 @@ def test_two_calls_share_a_cancel_and_cancelling_one_task_leaves_the_other_to_co
 
 def test_a_cancelled_call_waits_for_its_job_to_stop_before_raising(tmp_path: Path) -> None:
     """Cancelling an awaited call fires its job's token and raises only once the job has stopped."""
-    tasks: list[thought_embeddings.Task] = []
+    tasks: list[the.Task] = []
 
-    def start(
-        store: the.Store, dataset: str, source: Path, jobs: int, *, cancel: the.Cancel
-    ) -> thought_embeddings.Task:
+    def start(store: the.Store, dataset: str, source: Path, jobs: int, *, cancel: the.Cancel) -> the.Task:
         """`start_build`, keeping the Task it returns."""
         task = _native.ingest.start_build(store, dataset, source, jobs, cancel=cancel)
         tasks.append(task)

@@ -8,8 +8,11 @@ use pyo3::types::PyList;
 use serde_json::Value;
 
 use crate::convert::plain;
+use crate::convert::quoted;
 use crate::verdict::PyLoso;
-use crate::view::Records;
+use crate::view::{Typed, record_hint};
+
+record_hint!(UnscoredHint, UnscoredsHint, "thought_embeddings.runs", "UnscoredRecord");
 
 /// One (arm, seed) of a plan.
 pub(crate) type Group = (String, u64);
@@ -48,8 +51,8 @@ impl PySummary {
   /// Returns:
   ///     The records, in (arm, seed) order.
   #[getter]
-  fn unscored<'py>(&self, py: Python<'py>) -> PyResult<Records<'py>> {
-    Ok(Records(plain(py, &self.unscored)?))
+  fn unscored<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, UnscoredsHint>> {
+    Ok(Typed::new(plain(py, &self.unscored)?))
   }
 
   /// Whether every cell of the plan is in the summary.
@@ -110,7 +113,9 @@ impl PySummary {
 
     self.groups.get(&group).cloned().ok_or_else(|| {
       PyKeyError::new_err(format!(
-        "no summary for {group:?}; {} cells are unscored (see `unscored`)",
+        "no summary for arm {} seed {}: that pair scored no fold; {} cells are unscored, and `unscored` lists them",
+        quoted(&group.0),
+        group.1,
         self.unscored.len()
       ))
     })

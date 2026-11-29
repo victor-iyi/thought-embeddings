@@ -13,12 +13,11 @@ Example:
 """
 
 from os import PathLike
-from typing import cast
 
 from .._native import Cancel
 from .._native import ingest as _native
-from ..ingest.build import _warn_unmet
-from ..ingest.source import FetchSummary, SourceIndex, _asked, _fetch_summary, _Record
+from ..ingest.build import _index, _warn_unmet
+from ..ingest.source import FetchSummary, SourceIndex, _asked, _fetch_summary
 from ..ir import Dataset
 from ..store import Store
 from ._task import started
@@ -62,6 +61,12 @@ async def build(  # noqa: PLR0913
         IrError: A recording the build published is gone from the store before the build returned.
         StoreError: The store failed.
         KeyboardInterrupt: Ctrl-C cancelled the build; finished units stay in the store.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.ingest.build)
+        True
     """
     # Refused, not ignored: a caller who set it expects downloads, and this build makes none.
     if downloads is not None and not fetch:
@@ -82,7 +87,7 @@ async def build(  # noqa: PLR0913
     )
     _warn_unmet(dataset_id, summary)
 
-    return Dataset._from(cast(_Record, summary['dataset_index']))
+    return Dataset._from(_index(summary))
 
 
 async def fetch(  # noqa: PLR0913
@@ -115,6 +120,12 @@ async def fetch(  # noqa: PLR0913
             its published checksum.
         StoreError: The store failed.
         KeyboardInterrupt: Ctrl-C cancelled the fetch; finished files stay, partial ones resume on the next run.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.ingest.fetch)
+        True
     """
     record = await started(
         _native.start_fetch, store, dataset_id, source_dir, downloads, **_asked(refresh=refresh, cancel=cancel)
@@ -143,6 +154,12 @@ async def source(store: Store, dataset_id: str, *, cancel: Cancel | None = None)
             again to rebuild it).
         StoreError: The store failed.
         KeyboardInterrupt: Ctrl-C stopped the lookup of the units' native artifacts.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.ingest.source)
+        True
     """
     record = await started(_native.start_source_index, store, dataset_id, cancel=cancel)
 
@@ -180,13 +197,19 @@ async def verify(  # noqa: PLR0913
             the message names both.
         StoreError: The store failed.
         KeyboardInterrupt: Ctrl-C cancelled the check; the digests already computed stay in the store.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.ingest.verify)
+        True
     """
     # The engine refuses a partial or failed check itself, by the rule the command line uses, in one message.
     record = await started(
         _native.start_verify, store, dataset_id, references, jobs, allow_missing=allow_missing, cancel=cancel
     )
 
-    return SourceIndex._from_record(cast(_Record, record['source_index']))
+    return SourceIndex._from_record(record['source_index'])
 
 
 __all__ = ['build', 'fetch', 'source', 'verify']

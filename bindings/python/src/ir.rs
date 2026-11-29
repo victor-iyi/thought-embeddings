@@ -20,6 +20,15 @@ use crate::error::native_error;
 use crate::ingest::to_py_ingest;
 use crate::store::{PyStore, artifact_dirs, to_py};
 use crate::task::{PyTask, start_thread};
+use crate::view::{Typed, record_hint};
+
+record_hint!(
+  RecordingHint,
+  RecordingsHint,
+  "thought_embeddings.ir.layout",
+  "RecordingRecord"
+);
+record_hint!(DatasetHint, "thought_embeddings.ir.layout", "DatasetIndexRecord");
 
 native_error! {
   /// An error raised while reading THE-IR.
@@ -92,8 +101,7 @@ fn with_root(description: serde_json::Result<serde_json::Value>, dir: &Path) -> 
 ///     >>> meta['id']['subject'], meta['form']
 ///     ('ZAA', 'segmented')
 #[pyfunction]
-#[pyo3(signature = (path) -> "dict[str, object]")]
-pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
+pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, RecordingHint>> {
   // Serialising needs no interpreter either, so it stays in the released section with the open.
   let record = py.detach(move || {
     let recording = Recording::open(path).map_err(to_py_ir)?;
@@ -101,7 +109,7 @@ pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny
     with_root(serde_json::to_value(recording.meta()), recording.dir())
   })?;
 
-  Ok(to_python(py, &record)?.unbind())
+  Ok(Typed::new(to_python(py, &record)?))
 }
 
 /// Opens several recording directories on all cores in one call, and checks every invariant of each.
@@ -123,8 +131,8 @@ pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny
 ///     >>> [meta['id']['subject'] for meta in open_recordings([entry['root'] for entry in index['recordings']])]
 ///     ['ZAA', 'ZAB']
 #[pyfunction]
-#[pyo3(signature = (paths: "typing.Sequence[str | PathLike[str]]") -> "list[dict[str, object]]")]
-pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<Py<PyAny>> {
+#[pyo3(signature = (paths: "typing.Sequence[str | PathLike[str]]"))]
+pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<Typed<'_, RecordingsHint>> {
   let records = py.detach(move || {
     // Each open checks one recording on its own, so the opens run side by side; the lowest failing index is reported.
     let opened: Vec<PyResult<serde_json::Value>> = paths
@@ -139,7 +147,7 @@ pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<P
     opened.into_iter().collect::<PyResult<Vec<_>>>()
   })?;
 
-  Ok(to_python(py, &serde_json::Value::Array(records))?.unbind())
+  Ok(Typed::new(to_python(py, &serde_json::Value::Array(records))?))
 }
 
 /// Opens a dataset artifact directory: its index, with every recording's key, identity, streams and event counts.
@@ -159,15 +167,14 @@ pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<P
 ///     >>> open_dataset(dataset_index(store, 'zuco1')['root'])['card']['id']
 ///     'zuco1'
 #[pyfunction]
-#[pyo3(signature = (path) -> "dict[str, object]")]
-pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
+pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, DatasetHint>> {
   let record = py.detach(move || {
     let dataset = Dataset::open(path).map_err(to_py_ir)?;
 
     with_root(serde_json::to_value(dataset.index()), dataset.dir())
   })?;
 
-  Ok(to_python(py, &record)?.unbind())
+  Ok(Typed::new(to_python(py, &record)?))
 }
 
 /// A dataset index as Python reads it: its key as `key`, its directory as `root`, and each recording's artifact
@@ -281,13 +288,13 @@ fn locating(
 ///     >>> index['key'] == dict(store.pins())['dataset.zuco1']
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, dataset, *, cancel = None) -> "dict[str, object] | None")]
-pub(crate) fn dataset_index(
-  py: Python<'_>,
+#[pyo3(signature = (store, dataset, *, cancel = None))]
+pub(crate) fn dataset_index<'py>(
+  py: Python<'py>,
   store: &PyStore,
   dataset: &str,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Option<Py<PyAny>>> {
+) -> PyResult<Option<Typed<'py, DatasetHint>>> {
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (locating(store.inner.clone(), dataset.to_owned()), cancel.clone());
 
@@ -295,7 +302,7 @@ pub(crate) fn dataset_index(
     body(&watch)
   })?;
 
-  record.map(|record| Ok(to_python(py, &record)?.unbind())).transpose()
+  record.map(|record| Ok(Typed::new(to_python(py, &record)?))).transpose()
 }
 
 /// Starts `dataset_index` and returns its `Task` at once: the recordings are located on a Task thread.
@@ -336,21 +343,21 @@ pub(crate) fn start_dataset_index(
 /// requirement never passes.
 ///
 /// Args:
-///     capabilities: The capabilities the dataset has, by dotted name; a name that is not a capability is ignored.
+///     capabilities: The capabilities the dataset has, by dotted name.
 ///     required: The requirements, as an experiment's `requires` lists them.
 ///
 /// Returns:
 ///     The entries of `required` that are not met, in order, as written.
 ///
+/// Raises:
+///     ValueError: A capability is not one of `CAPABILITIES`; the message lists them.
+///
 /// Example:
 ///     >>> unmet(['text.word', 'neural.fixation'], ['text.word | text.label', 'neural.trial'])
 ///     ['neural.trial']
 #[pyfunction]
-pub(crate) fn unmet(capabilities: Vec<String>, required: Vec<String>) -> Vec<String> {
-  let have: Vec<Capability> = capabilities
-    .into_iter()
-    .filter_map(|name| Capability::from_name(&name))
-    .collect();
+pub(crate) fn unmet(capabilities: Vec<Choice<Capability>>, required: Vec<String>) -> Vec<String> {
+  let have: Vec<Capability> = capabilities.into_iter().map(|Choice(capability)| capability).collect();
 
   required
     .into_iter()

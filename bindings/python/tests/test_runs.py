@@ -15,6 +15,7 @@ import pytest
 from conftest import inside, literal
 
 import the
+from thought_embeddings import _native
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,3 +325,37 @@ def test_a_follower_dropped_while_its_run_is_live_ends_its_reader_thread(tmp_pat
 
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout.strip().splitlines()[-1]) == {'stopped': True, 'live': True}
+
+
+def keys(record: type) -> frozenset[str]:
+    """Every key a `TypedDict` declares, required or not.
+
+    Args:
+        record (type): The `TypedDict`.
+
+    Returns:
+        frozenset[str]: Its keys.
+    """
+    return frozenset(getattr(record, '__required_keys__') | getattr(record, '__optional_keys__'))
+
+
+def test_the_runs_records_have_exactly_their_typed_keys(finished: Finished) -> None:
+    """A listing row, a run's status, its lineage and a plan summary's unscored cells match their `TypedDict`s."""
+    native = _native.runs
+    (row,) = native.ls(finished.store)
+    status = finished.run.status()
+
+    assert set(row) == keys(the.runs.RunSummaryRecord)
+    assert status is not None and set(status) == keys(the.runs.RunSummaryRecord)
+    assert set(native.verify(finished.store, finished.run.key)) == keys(the.runs.LineageRecord)
+
+    summary = the.runs.summary(finished.store, finished.plan.key, label='text')
+
+    assert all(set(cell) == keys(the.runs.UnscoredRecord) for cell in summary.unscored)
+    assert all(isinstance(event.data, dict) for event in finished.run.events(kinds=['open', 'end']))
+
+
+def test_an_event_kind_outside_the_closed_set_is_refused_naming_the_kinds(finished: Finished) -> None:
+    """A kind that is no event kind's name is a `ValueError` at the boundary that lists every kind."""
+    with pytest.raises(ValueError, match='choose one of ' + ', '.join(the.runs.EVENT_KINDS)):
+        finished.run.read().events(kinds=typing.cast('list[the.runs.EventKind]', ['nothing']))

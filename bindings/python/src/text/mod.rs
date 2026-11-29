@@ -26,13 +26,17 @@ pub(crate) use stored::PyTextTargets;
 pub(crate) use table::{PyPieceTable, piece_table, start_piece_table};
 
 use crate::cancel::{PyCancel, job_cancel};
+use crate::choice::Choice;
 use crate::compute::to_py_compute;
 use crate::error::native_error;
 use crate::models::to_py_model;
 use crate::store::{PyStore, to_py};
 use crate::task::PyTask;
 use crate::verdict::to_py_verdict;
-use crate::view::{PyView, to_py_view};
+use crate::view::{PyView, Typed, record_hint, to_py_view};
+
+record_hint!(PiecesHint, "thought_embeddings.text", "PiecesRecord");
+record_hint!(TextCardHint, "thought_embeddings.text", "TextCardRecord");
 
 native_error! {
   /// An error raised by the text layer.
@@ -78,15 +82,6 @@ pub(crate) fn to_py_text(error: Error) -> PyErr {
     Error::Cancelled => to_py(CoreStoreError::Cancelled),
     other => PyErr::new::<TextError, _>(other.to_string()),
   }
-}
-
-/// The text level a name stands for.
-///
-/// # Errors
-///
-/// `ValueError` naming the choices.
-pub(crate) fn level_of(name: &str) -> PyResult<TextLevel> {
-  crate::choice::parse(name)
 }
 
 /// A dataset as a text call takes it: its id, or a `View` already open.
@@ -192,7 +187,7 @@ pub(crate) fn open_view(store: &the::store::Store, dataset: &str, tasks: Option<
   dataset,
   *,
   model,
-  level: "TextLevel" = "sentence",
+  level = Choice(TextLevel::Sentence),
   tasks: "typing.Sequence[str] | None" = None,
   cancel = None,
 ) -> "TextTargets")]
@@ -201,7 +196,7 @@ pub(crate) fn targets(
   store: &PyStore,
   dataset: DatasetGiven<'_>,
   model: &str,
-  level: &str,
+  level: Choice<TextLevel>,
   tasks: Option<Vec<String>>,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTextTargets> {
@@ -209,7 +204,7 @@ pub(crate) fn targets(
 
   stored::build(
     py,
-    stored::targeting(store.inner.clone(), dataset, model.to_owned(), level_of(level)?, tasks),
+    stored::targeting(store.inner.clone(), dataset, model.to_owned(), level.0, tasks),
     &job_cancel(cancel.map(Bound::get)),
   )
 }
@@ -238,7 +233,7 @@ pub(crate) fn targets(
   dataset,
   *,
   model,
-  level: "TextLevel" = "sentence",
+  level = Choice(TextLevel::Sentence),
   tasks: "typing.Sequence[str] | None" = None,
   cancel = None,
 ))]
@@ -247,7 +242,7 @@ pub(crate) fn start_targets(
   store: &PyStore,
   dataset: DatasetGiven<'_>,
   model: &str,
-  level: &str,
+  level: Choice<TextLevel>,
   tasks: Option<Vec<String>>,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
@@ -255,7 +250,7 @@ pub(crate) fn start_targets(
 
   stored::start_build(
     py,
-    stored::targeting(store.inner.clone(), dataset, model.to_owned(), level_of(level)?, tasks),
+    stored::targeting(store.inner.clone(), dataset, model.to_owned(), level.0, tasks),
     job_cancel(cancel.map(Bound::get)),
   )
 }
@@ -291,17 +286,17 @@ pub(crate) fn start_targets(
   dataset,
   *,
   tokenizer,
-  level: "TextLevel" = "sentence",
+  level = Choice(TextLevel::Sentence),
   cancel = None,
-) -> "dict[str, object]")]
-pub(crate) fn pieces(
-  py: Python<'_>,
+))]
+pub(crate) fn pieces<'py>(
+  py: Python<'py>,
   store: &PyStore,
   dataset: DatasetGiven<'_>,
   tokenizer: &str,
-  level: &str,
+  level: Choice<TextLevel>,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Typed<'py, PiecesHint>> {
   let dataset = DatasetArg::of(dataset, None)?;
 
   stored::pieces(
@@ -309,7 +304,7 @@ pub(crate) fn pieces(
     &store.inner,
     dataset,
     tokenizer,
-    level_of(level)?,
+    level.0,
     &job_cancel(cancel.map(Bound::get)),
   )
 }

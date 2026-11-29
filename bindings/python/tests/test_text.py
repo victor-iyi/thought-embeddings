@@ -175,7 +175,7 @@ def test_encode_of_no_texts_is_an_empty_array(shared_demo: thought_embeddings.De
 def test_encode_refuses_a_device_that_does_not_parse(shared_demo: thought_embeddings.DemoWorkspace) -> None:
     """A bad device name raises `ComputeError` with the choices."""
     with inside(shared_demo), pytest.raises(thought_embeddings.compute.ComputeError, match='choose one of'):
-        text.encode(thought_embeddings.Store(shared_demo.store), ['a'], model=MODEL, device='tpu')
+        text.encode(thought_embeddings.Store(shared_demo.store), ['a'], model=MODEL, device='tpu')  # type: ignore[arg-type]
 
 
 def test_tokenize_gives_each_text_its_ids_with_the_special_tokens(
@@ -216,6 +216,23 @@ def test_pieces_count_what_the_tokeniser_makes_of_each_text(demo: thought_embedd
 
             assert sum(counts) == len(words) - 2
             assert all(isinstance(count, int) and count > 0 for count in counts)
+
+
+def test_the_text_records_have_exactly_the_keys_their_typed_dicts_declare(
+    shared_demo: thought_embeddings.DemoWorkspace,
+) -> None:
+    """`TextCardRecord`, `LoadReportRecord`, `PiecesRecord` and `PieceCountsRecord` name every key the records hold."""
+    store = thought_embeddings.Store(shared_demo.store)
+
+    with inside(shared_demo):
+        card = text.targets(store, shared_demo.dataset, model=MODEL).card
+        pieces = _native.text.pieces(store, shared_demo.dataset, tokenizer=MODEL)
+
+    assert set(card) == text.TextCardRecord.__required_keys__
+    assert set(card['load']) == text.LoadReportRecord.__required_keys__
+    assert set(pieces) == text.PiecesRecord.__required_keys__
+    assert set(pieces['counts']) == text.PieceCountsRecord.__required_keys__
+    assert card['license_class'] in typing.get_args(models.LicenseClass.__value__)
 
 
 def test_targets_and_encode_release_the_interpreter_lock(demo: thought_embeddings.DemoWorkspace) -> None:

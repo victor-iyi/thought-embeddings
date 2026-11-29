@@ -6,11 +6,12 @@ use std::sync::Arc;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use the::runs::RunReader;
-use the::runs::event::{Event, ScalarName};
+use the::runs::event::{Event, EventKind, ScalarName};
 
 use super::events::{EventFilter, PyEvents};
 use super::run::card;
 use super::series::PySeries;
+use crate::choice::Choice;
 use crate::convert;
 use crate::verdict::PyScorecard;
 
@@ -105,9 +106,9 @@ impl PyRunLog {
   /// Example:
   ///     >>> [event.kind for event in run.read().events(kinds=['open'])]
   ///     ['open']
-  #[pyo3(signature = (*, after = -1, kinds: "typing.Sequence[str] | None" = None))]
-  fn events(&self, py: Python<'_>, after: i64, kinds: Option<Vec<String>>) -> PyResult<PyEvents> {
-    PyEvents::listed(py, &self.reader, &EventFilter::new(after, kinds)?)
+  #[pyo3(signature = (*, after = -1, kinds = None))]
+  fn events(&self, py: Python<'_>, after: i64, kinds: Option<Vec<Choice<EventKind>>>) -> PyResult<PyEvents> {
+    PyEvents::listed(py, &self.reader, &EventFilter::new(after, kinds))
   }
 
   /// One training scalar over the run, such as `loss/total`: the redone (lost) points left out.

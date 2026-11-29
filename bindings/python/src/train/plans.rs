@@ -7,12 +7,14 @@ use pyo3::prelude::*;
 use the::hub::Registry;
 use the::store::{Cancel, Store};
 use the::text::Provider;
+use the::train::catalog::ProtocolName;
 use the::train::{Plan, PlanOptions, PlannedRun};
 
 use super::launch::settings_of;
 use super::specs::{PyRunSpec, Spec, found};
 use super::{Beside, to_py_train_error};
 use crate::cancel::{PyCancel, job_cancel};
+use crate::choice::Choice;
 use crate::convert;
 use crate::models::to_py_model;
 use crate::store::PyStore;
@@ -138,8 +140,8 @@ impl PyPlan {
 
   /// The protocol.
   #[getter]
-  fn protocol(&self) -> &'static str {
-    self.inner.protocol.name()
+  fn protocol(&self) -> Choice<ProtocolName> {
+    Choice(self.inner.protocol)
   }
 
   /// The key of the dataset index the plan names.
@@ -189,7 +191,7 @@ impl PyPlan {
       .map(|run| PyPlannedRun {
         inner: Arc::new(run.clone()),
       })
-      .ok_or_else(|| PyIndexError::new_err(format!("run {index} of {count}")))
+      .ok_or_else(|| PyIndexError::new_err(crate::error::out_of_range("run", index, count)))
   }
 
   /// The runs, in plan order.

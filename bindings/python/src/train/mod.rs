@@ -19,12 +19,15 @@ pub(crate) use plans::{PyPlan, PyPlannedRun, plan, short, start_plan};
 pub(crate) use recipe::PyRecipe;
 pub(crate) use specs::{PyCatalog, PyRunSpec, Spec, catalog, scratch};
 
+use crate::choice::Choice;
 use crate::compute::to_py_compute;
 use crate::convert::plain;
 use crate::error::native_error;
 use crate::store::to_py;
 use crate::verdict::to_py_verdict;
-use crate::view::to_py_view;
+use crate::view::{Typed, record_hint, to_py_view};
+
+record_hint!(PartHint, PartsHint, "thought_embeddings.train", "PartRecord");
 
 native_error! {
   /// An error raised by training.
@@ -116,23 +119,14 @@ pub(crate) fn to_py_train_as(error: Error, other: fn(String) -> PyErr) -> PyErr 
 ///     >>> [part['kind'] for part in _native.train.parts('loss')]
 ///     ['info_nce']
 #[pyfunction]
-#[pyo3(signature = (slot = None) -> "list[dict[str, object]]")]
-pub(crate) fn parts(py: Python<'_>, slot: Option<&str>) -> PyResult<Py<PyAny>> {
-  let slot = slot
-    .map(|slot| {
-      Slot::from_name(slot).ok_or_else(|| {
-        pyo3::exceptions::PyValueError::new_err(format!(
-          "unknown slot {slot:?}; choose one of {}",
-          Slot::NAMES.join(", ")
-        ))
-      })
-    })
-    .transpose()?;
+#[pyo3(signature = (slot = None))]
+pub(crate) fn parts(py: Python<'_>, slot: Option<Choice<Slot>>) -> PyResult<Typed<'_, PartsHint>> {
+  let slot = slot.map(|Choice(slot)| slot);
 
   let chosen: Vec<&PartInfo> = PARTS
     .iter()
     .filter(|part| slot.is_none_or(|slot| part.slot == slot))
     .collect();
 
-  Ok(plain(py, &chosen)?.unbind())
+  Ok(Typed::new(plain(py, &chosen)?))
 }

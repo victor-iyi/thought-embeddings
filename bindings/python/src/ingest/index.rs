@@ -3,15 +3,19 @@
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use the::ingest::{IngestError as Error, ParityState, SourceIndex, UnitRecord};
+use the::ingest::{ParityState, SourceIndex, UnitRecord};
 use the::store::{Cancel, Key, Store};
 
 use super::adapter;
 use super::error::{IngestError, to_py_ingest};
 use crate::cancel::{PyCancel, job_cancel};
+use crate::choice::Choice;
 use crate::convert::to_python;
 use crate::store::{PyStore, artifact_dirs, to_py};
 use crate::task::{Deliver, PyTask, run_body, start_thread};
+use crate::view::{Typed, record_hint};
+
+record_hint!(SourceIndexHint, "thought_embeddings.ingest.source", "SourceIndexRecord");
 
 /// The source index as plain data, with each unit's native artifact directory added as `root` (`None` without one)
 /// and the index's own key as `key`.
@@ -108,16 +112,17 @@ pub(super) fn source_record_at(
 ///     >>> source_index(store, 'zuco1') is None
 ///     True
 #[pyfunction]
-#[pyo3(signature = (store, dataset = "zuco1", *, cancel = None) -> "dict[str, object] | None")]
-pub(crate) fn source_index(
-  py: Python<'_>,
+#[pyo3(signature = (store, dataset = "zuco1", *, cancel = None))]
+pub(crate) fn source_index<'py>(
+  py: Python<'py>,
   store: &Bound<'_, PyStore>,
   dataset: &str,
   cancel: Option<&Bound<'_, PyCancel>>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Option<Typed<'py, SourceIndexHint>>> {
   let body = looking_up(store.get(), dataset);
+  let record = run_body(py, "source-index", &job_cancel(cancel.map(Bound::get)), body)?.into_bound(py);
 
-  run_body(py, "source-index", &job_cancel(cancel.map(Bound::get)), body)
+  Ok((!record.is_none()).then(|| Typed::new(record)))
 }
 
 /// Starts `source_index` and returns its `Task` at once: the lookup runs on a Task thread.
@@ -175,20 +180,18 @@ fn looking_up(store: &PyStore, dataset: &str) -> impl FnOnce(&Cancel) -> PyResul
 ///     files: Each unit's name and parity state (`'unchecked'`, `'pass'` or `'fail'`).
 ///
 /// Raises:
-///     IngestError: The index is unverified, naming how many units are unchecked and which failed, or a state is
-///         not one of the three.
+///     IngestError: The index is unverified, naming how many units are unchecked and which failed.
+///     ValueError: A state is not one of the three; the message lists them.
 ///
 /// Example:
 ///     >>> require_verified(True, [('resultsZAB_NR.mat', 'pass')])
 #[pyfunction]
 #[pyo3(signature = (verified, files) -> "None")]
-pub(crate) fn require_verified(verified: bool, files: Vec<(String, String)>) -> PyResult<()> {
-  let states = files
-    .into_iter()
-    .map(|(name, state)| Ok((name, state.parse::<ParityState>()?)))
-    .collect::<Result<Vec<_>, Error>>()
-    .map_err(to_py_ingest)?;
-
-  the::ingest::require_verified(verified, states.iter().map(|(name, state)| (name.as_str(), *state)))
-    .map_err(to_py_ingest)
+#[expect(clippy::needless_pass_by_value, reason = "PyO3 hands a list argument over owned")]
+pub(crate) fn require_verified(verified: bool, files: Vec<(String, Choice<ParityState>)>) -> PyResult<()> {
+  the::ingest::require_verified(
+    verified,
+    files.iter().map(|(name, Choice(state))| (name.as_str(), *state)),
+  )
+  .map_err(to_py_ingest)
 }

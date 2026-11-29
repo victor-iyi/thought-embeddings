@@ -19,12 +19,21 @@ use the::train::export::{ExportOptions, check};
 pub(crate) use loaded::PyWeights;
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
-use crate::choice::{Choice, parse};
+use crate::choice::Choice;
 use crate::compute::{process_settings, to_py_compute};
 use crate::error::native_error;
 use crate::store::PyStore;
 use crate::task::{PyTask, start_thread};
 use crate::train::to_py_train_as;
+use crate::view::{Typed, record_hint};
+
+record_hint!(
+  FormatHint,
+  FormatsHint,
+  "thought_embeddings.weights",
+  "FormatInfoRecord"
+);
+record_hint!(ContentsHint, "thought_embeddings.weights", "ContentsRecord");
 
 native_error! {
   /// An error raised by a weight container: a file that is none of them, a bad header, or a refused conversion.
@@ -80,8 +89,7 @@ pub(crate) fn refuse(message: impl Into<String>) -> PyErr {
 ///     >>> [(row['name'], row['read'], row['write']) for row in _native.weights.formats()][-1]
 ///     ('onnx', False, True)
 #[pyfunction]
-#[pyo3(signature = () -> "list[dict[str, object]]")]
-pub(crate) fn formats(py: Python<'_>) -> PyResult<Py<PyAny>> {
+pub(crate) fn formats(py: Python<'_>) -> PyResult<Typed<'_, FormatsHint>> {
   let rows: Vec<Value> = Format::ALL
     .iter()
     .map(|&format| {
@@ -97,7 +105,7 @@ pub(crate) fn formats(py: Python<'_>) -> PyResult<Py<PyAny>> {
     })
     .collect();
 
-  Ok(crate::convert::to_python(py, &Value::Array(rows))?.unbind())
+  Ok(Typed::new(crate::convert::to_python(py, &Value::Array(rows))?))
 }
 
 /// Reads what a weight file holds: its container, tensors, metadata, and graph or archive entries.
@@ -119,11 +127,10 @@ pub(crate) fn formats(py: Python<'_>) -> PyResult<Py<PyAny>> {
 ///     >>> _native.weights.inspect('model.safetensors')['format']
 ///     'safetensors'
 #[pyfunction]
-#[pyo3(signature = (path) -> "dict[str, object]")]
-pub(crate) fn inspect(py: Python<'_>, path: PathBuf) -> PyResult<Py<PyAny>> {
+pub(crate) fn inspect(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, ContentsHint>> {
   let contents = py.detach(move || the::formats::inspect(&path)).map_err(to_py_weights)?;
 
-  Ok(crate::convert::to_python(py, &describe(&contents))?.unbind())
+  Ok(Typed::new(crate::convert::to_python(py, &describe(&contents))?))
 }
 
 /// The body of `export` and `start_export`: the run found, its model rebuilt on the CPU and its weights written.
@@ -159,10 +166,8 @@ fn exporting(
 ///
 /// # Errors
 ///
-/// `ValueError` for a format or a naming this call does not know, and `WeightsError` for a combination a container
-/// cannot hold.
-fn export_options(format: &str, naming: &str, state: bool) -> PyResult<ExportOptions> {
-  let (format, naming) = (parse::<Format>(format)?, parse::<Naming>(naming)?);
+/// `WeightsError` for a combination a container cannot hold.
+fn export_options(format: Format, naming: Naming, state: bool) -> PyResult<ExportOptions> {
   let options = ExportOptions {
     format,
     naming,
@@ -214,8 +219,8 @@ fn export_options(format: &str, naming: &str, state: bool) -> PyResult<ExportOpt
   run,
   path,
   *,
-  format: "Format" = "safetensors",
-  naming: "Naming" = "burn",
+  format = Choice(Format::Safetensors),
+  naming = Choice(Naming::Burn),
   state = false,
   cancel = None,
 ))]
@@ -228,12 +233,12 @@ pub(crate) fn export(
   store: &PyStore,
   run: &str,
   path: PathBuf,
-  format: &str,
-  naming: &str,
+  format: Choice<Format>,
+  naming: Choice<Naming>,
   state: bool,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PathBuf> {
-  let options = export_options(format, naming, state)?;
+  let options = export_options(format.0, naming.0, state)?;
   let settings = process_settings(Some(&store.inner)).map_err(to_py_compute)?;
   let cancel = job_cancel(cancel.map(Bound::get));
   let (body, watch) = (
@@ -271,8 +276,8 @@ pub(crate) fn export(
   run,
   path,
   *,
-  format: "Format" = "safetensors",
-  naming: "Naming" = "burn",
+  format = Choice(Format::Safetensors),
+  naming = Choice(Naming::Burn),
   state = false,
   cancel = None,
 ))]
@@ -285,12 +290,12 @@ pub(crate) fn start_export(
   store: &PyStore,
   run: &str,
   path: PathBuf,
-  format: &str,
-  naming: &str,
+  format: Choice<Format>,
+  naming: Choice<Naming>,
   state: bool,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
-  let options = export_options(format, naming, state)?;
+  let options = export_options(format.0, naming.0, state)?;
   let settings = process_settings(Some(&store.inner)).map_err(to_py_compute)?;
   let body = exporting(store.inner.clone(), run.to_owned(), path, options, settings);
 

@@ -8,8 +8,8 @@ import json
 import sys
 import threading
 import time
+import typing
 from pathlib import Path
-from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -147,7 +147,7 @@ def test_a_dataset_opened_without_a_store_cannot_resolve_recordings(zuco: ir.Dat
 def test_a_shifted_fixation_slot_is_noted_in_the_provenance(zuco: ir.Dataset) -> None:
     """The fixture's slot stored in the next sentence's buffer is stated in the recording's notes, not hidden."""
     recording = next(zuco.recording(i) for i, r in enumerate(zuco.recordings) if r.subject == 'ZAA')
-    notes = recording.meta['provenance']['notes']  # type: ignore[index]
+    notes = recording.meta['provenance']['notes']
 
     assert any('neighbouring sentence' in str(note) for note in notes), notes
 
@@ -323,7 +323,7 @@ def test_the_card_serialises_with_sorted_keys_and_round_trips(zuco: ir.Dataset) 
     assert list(decoded) == sorted(decoded)
     assert ir.card_json(ir.Dataset.open(zuco.root)) == text
 
-    shuffled = dataclasses.replace(zuco, card=MappingProxyType({'zeta': 1, 'id': 'zuco1', 'alpha': [2, 1]}))
+    shuffled = dataclasses.replace(zuco, card=typing.cast('ir.CardRecord', {'zeta': 1, 'id': 'zuco1', 'alpha': [2, 1]}))
 
     assert ir.card_json(shuffled) == '{\n  "alpha": [\n    2,\n    1\n  ],\n  "id": "zuco1",\n  "zeta": 1\n}'
 
@@ -379,7 +379,7 @@ def test_stream_rows_and_spans_count_the_span_table(zuco: ir.Dataset) -> None:
             assert stream.parts == tuple(len(recording.part(stream.name, i)) for i in range(len(stream.parts)))
 
 
-def _identity(session: str | None, run: str | None) -> dict[str, object]:
+def _identity(session: str | None, run: str | None) -> ir.RecordingIdRecord:
     """A native recording identity with the given session and run.
 
     Args:
@@ -387,7 +387,7 @@ def _identity(session: str | None, run: str | None) -> dict[str, object]:
         run (str | None): The run.
 
     Returns:
-        dict[str, object]: The identity record.
+        ir.RecordingIdRecord: The identity record.
     """
     return {'dataset': 'demo', 'subject': 'S01', 'session': session, 'task': 'listen', 'run': run, 'aggregate': False}
 
@@ -405,13 +405,17 @@ def test_session_and_run_are_read_from_their_own_fields() -> None:
         'spans': 2,
     }
 
+    # Only the keys the reader reads: the rest of a description plays no part here.
     recording = ir.Recording._from(
-        {
-            'id': _identity('ses-1', 'run-2'),
-            'root': '/nowhere/recording',
-            'streams': [stream],
-            'features': [{'name': 'FFD'}],
-        }
+        typing.cast(
+            'ir.RecordingRecord',
+            {
+                'id': _identity('ses-1', 'run-2'),
+                'root': '/nowhere/recording',
+                'streams': [stream],
+                'features': [{'name': 'FFD'}],
+            },
+        )
     )
 
     assert (recording.session, recording.run, recording.task) == ('ses-1', 'run-2', 'listen')
@@ -422,20 +426,23 @@ def test_session_and_run_are_read_from_their_own_fields() -> None:
     assert recording.feature_names == ('FFD',)
 
     dataset = ir.Dataset._from(
-        {
-            'root': '/nowhere/dataset',
-            'key': None,
-            'card': {'id': 'demo'},
-            'verified': False,
-            'verification': 'no independent reader',
-            'capabilities': ['neural.trial'],
-            'subjects': ['S01'],
-            'tasks': ['listen'],
-            'recordings': [
-                {'key': 'k1', 'id': _identity('ses-1', 'run-2'), 'root': None, 'events': {'trial': 4}},
-                {'key': 'k2', 'id': _identity(None, None), 'root': '/nowhere/r2', 'events': {}},
-            ],
-        }
+        typing.cast(
+            'ir.DatasetIndexRecord',
+            {
+                'root': '/nowhere/dataset',
+                'key': None,
+                'card': {'id': 'demo'},
+                'verified': False,
+                'verification': 'no independent reader',
+                'capabilities': ['neural.trial'],
+                'subjects': ['S01'],
+                'tasks': ['listen'],
+                'recordings': [
+                    {'key': 'k1', 'id': _identity('ses-1', 'run-2'), 'root': None, 'events': {'trial': 4}},
+                    {'key': 'k2', 'id': _identity(None, None), 'root': '/nowhere/r2', 'events': {}},
+                ],
+            },
+        )
     )
 
     first, second = dataset.recordings
@@ -556,3 +563,76 @@ def test_a_dataset_without_texts_is_decoded_once_too(zuco: ir.Dataset, monkeypat
     assert dict(zuco.texts()) == {}
     assert dict(zuco.texts()) == {}
     assert len(calls) == 2, 'the units and bytes tables were mapped once each'
+
+
+def keys(record: type) -> frozenset[str]:
+    """Every key a `TypedDict` declares, required or not.
+
+    Args:
+        record (type): The `TypedDict`.
+
+    Returns:
+        frozenset[str]: Its keys.
+    """
+    return frozenset(getattr(record, '__required_keys__') | getattr(record, '__optional_keys__'))
+
+
+def matches(record: object, typed: type) -> bool:
+    """Whether a record holds every required key of its `TypedDict` and no key it does not declare.
+
+    Args:
+        record (object): A record the native module returned.
+        typed (type): The `TypedDict` that names it.
+
+    Returns:
+        bool: Whether the keys match.
+    """
+    found = set(typing.cast('dict[str, object]', record))
+
+    return getattr(typed, '__required_keys__') <= found <= keys(typed)
+
+
+def test_the_ir_records_have_exactly_their_typed_keys(zuco_store: thought_embeddings.Store, zuco: ir.Dataset) -> None:
+    """A dataset index read through the store and from its folder, and each recording, match their `TypedDict`s."""
+    located = thought_embeddings._native.ir.dataset_index(zuco_store, 'zuco1')
+    bare = thought_embeddings._native.ir.open_dataset(zuco.root)
+
+    assert located is not None and 'key' in located and 'key' not in bare
+
+    for index in (located, bare):
+        assert matches(index, ir.DatasetIndexRecord) and matches(index['card'], ir.CardRecord)
+        assert all(matches(entry, ir.RecordingEntryRecord) for entry in index['recordings'])
+        assert all(matches(entry['id'], ir.RecordingIdRecord) for entry in index['recordings'])
+        assert all(matches(s, ir.StreamSummaryRecord) for entry in index['recordings'] for s in entry['streams'])
+
+    for record in thought_embeddings._native.ir.open_recordings([entry.root for entry in zuco.recordings if entry.root is not None]):
+        assert matches(record, ir.RecordingRecord) and matches(record['counts'], ir.CountsRecord)
+        assert matches(record['provenance'], ir.ProvenanceRecord) and matches(record['id'], ir.RecordingIdRecord)
+        assert all(matches(feature, ir.FeatureRecord) for feature in record['features'])
+
+        for stream in record['streams']:
+            assert matches(stream, ir.StreamRecord) and matches(stream['montage'], ir.MontageRecord)
+            assert all(matches(channel, ir.ChannelRecord) for channel in stream['montage']['channels'])
+
+
+def test_the_montage_values_lie_in_their_closed_sets(zuco: ir.Dataset) -> None:
+    """Every channel kind, unit, status, frame and provenance the fixture holds is a value of its `Literal`."""
+    for entry in all_recordings(zuco):
+        for stream in entry.streams:
+            montage = stream.montage
+
+            assert montage['frame'] is None or montage['frame'] in typing.get_args(ir.Frame.__value__)
+            assert montage['provenance'] is None or montage['provenance'] in typing.get_args(
+                ir.PositionsProvenance.__value__
+            )
+
+            for channel in montage['channels']:
+                assert channel['kind'] in typing.get_args(ir.ChannelKind.__value__)
+                assert channel['unit'] in typing.get_args(ir.ChannelUnit.__value__)
+                assert channel['status'] in typing.get_args(ir.ChannelStatus.__value__)
+
+
+def test_a_capability_outside_the_closed_set_is_refused_naming_them() -> None:
+    """`unmet` reads each capability at the boundary, so a name that is none of them is a `ValueError` listing them."""
+    with pytest.raises(ValueError, match='choose one of text.'):
+        thought_embeddings._native.ir.unmet([typing.cast('ir.Capability', 'text.nothing')], ['text.word'])

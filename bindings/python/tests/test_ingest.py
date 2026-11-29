@@ -15,12 +15,15 @@ from thought_embeddings import _native
 from thought_embeddings.data import zuco1
 from thought_embeddings.ingest import (
     DATASETS,
+    BuildRecord,
     FetchedFile,
+    FetchRecord,
     FetchSummary,
     IngestError,
     Parity,
     SourceIndex,
     Unit,
+    UnitRecord,
     build,
     fetch,
     source,
@@ -269,13 +272,17 @@ def test_units_files_and_streams_are_found_without_scanning(store: thought_embed
 
 def test_a_unit_without_a_native_parse_reads_with_empty_defaults() -> None:
     """A dataset with no native parse records no root, groups, summary or parity details; they read as empty."""
-    record = {
+    record: UnitRecord = {
         'name': 'sub-01_task-listen',
         'subject': '01',
         'sources': [
             {'path': 'sub-01/eeg.edf', 'blake3': 'ab' * 32, 'bytes': 10},
             {'path': 'sub-01/events.tsv', 'blake3': 'cd' * 32, 'bytes': 5},
         ],
+        'root': None,
+        'groups': {},
+        'bytes': {},
+        'summary': None,
         'parity': {'state': 'unchecked'},
     }
 
@@ -312,7 +319,7 @@ def test_fetch_returns_what_the_run_did_with_one_typed_file_per_native_record(
     """The native fetch summary becomes a `FetchSummary`: where, the bytes added and received, each file, leftovers."""
     calls: list[tuple[object, ...]] = []
 
-    def native_fetch(*args: object) -> dict[str, object]:
+    def native_fetch(*args: object) -> FetchRecord:
         calls.append(args)
 
         return {
@@ -361,7 +368,7 @@ def test_a_build_warns_when_the_lowered_data_lacks_an_expected_capability(
     module = sys.modules['thought_embeddings.ingest.build']
     native_build = module._native.build
 
-    def with_unmet(*args: object, **flags: bool) -> dict[str, object]:
+    def with_unmet(*args: object, **flags: bool) -> BuildRecord:
         return native_build(*args, **flags) | {'unmet': ['neural.trial']}
 
     monkeypatch.setattr(module._native, 'build', with_unmet)

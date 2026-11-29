@@ -63,7 +63,7 @@ record! {
   /// Example:
   ///     >>> verdict.bootstrap([0.0, 1.0, 1.0, 0.0, 1.0], seed=1).level
   ///     0.95
-  PyInterval("Interval") wraps Interval, text = shown::<Interval>;
+  PyInterval("Interval") wraps Interval as super::IntervalHint, text = shown::<Interval>;
 
   /// The lower bound.
   #[getter]
@@ -112,7 +112,7 @@ record! {
   /// How many queries a scoring was offered and what became of them.
   ///
   /// A query with no positive among its candidates is excluded and counted, never scored zero.
-  PyQueries("Queries") wraps Queries, text = queries_text;
+  PyQueries("Queries") wraps Queries as super::QueriesHint, text = queries_text;
 
   /// The labelled queries offered.
   #[getter]
@@ -147,7 +147,7 @@ record! {
 
 record! {
   /// The mean, median and range of a count, such as the candidates per query.
-  PySummary("Summary") wraps Summary, text = shown::<Summary>;
+  PySummary("Summary") wraps Summary as super::SummaryHint, text = shown::<Summary>;
 
   /// The mean.
   #[getter]
@@ -178,7 +178,7 @@ record! {
   /// What a number was measured on: dataset, gallery, positives, denominator, candidates and fit.
   ///
   /// Two metrics are comparable only on the same basis; `gallery_key` digests everything the gallery ranks.
-  PyBasis("Basis") wraps Basis, text = shown::<Basis>;
+  PyBasis("Basis") wraps Basis as super::BasisHint, text = shown::<Basis>;
 
   /// The dataset or archive the readings came from.
   #[getter]
@@ -272,7 +272,7 @@ record! {
   /// It carries its own value, the paired difference to the score and whether the score clears it.
   ///
   /// A score clears a floor when the paired bootstrap interval of the per-query difference lies above 0.
-  PyFloorOutcome("FloorOutcome") wraps FloorOutcome, text = shown::<FloorOutcome>;
+  PyFloorOutcome("FloorOutcome") wraps FloorOutcome as super::FloorOutcomeHint, text = shown::<FloorOutcome>;
 
   /// The floor's name, such as `'length:1'` or `'signature:total'`.
   #[getter]
@@ -308,7 +308,7 @@ record! {
   /// Example:
   ///     >>> 'chance' in str(card['top-1'])
   ///     True
-  PyMetric("Metric") wraps Metric, text = shown::<Metric>;
+  PyMetric("Metric") wraps Metric as super::MetricHint, text = shown::<Metric>;
 
   /// The metric's name: `'top-1'`, `'top-5'`, `'top-10'`, `'mrr'` or `'rank_percentile'`.
   #[getter]

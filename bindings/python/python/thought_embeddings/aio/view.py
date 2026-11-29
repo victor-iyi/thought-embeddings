@@ -56,7 +56,7 @@ async def band_power(
         frame (Frame): The `Frame` whose `band_power` this awaits.
         bands (list[tuple[str, float, float]] | None): `(name, low_hz, high_hz)` per band; the classic delta, theta,
             alpha, beta and gamma when None.
-        measure (Measure): Average the envelope (`amplitude`) or its square (`power`).
+        measure (Measure): Average the envelope (`amplitude`, the default) or its square (`power`).
         transition (SupportsFloat | SupportsIndex): How far outside each edge the gain falls to zero, in Hz;
             positive.
         cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
@@ -67,6 +67,12 @@ async def band_power(
     Raises:
         ValueError: No band, or a measure that is not `amplitude` or `power`.
         ViewError: A band is not inside 0 to half the frame's rate, or the transition is not finite and positive.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.band_power)
+        True
     """
     return await started(frame.start_band_power, bands, measure, transition, cancel=cancel)
 
@@ -92,10 +98,10 @@ async def epochs(  # noqa: PLR0913
         stream (str): The stream's name (see `stream`).
         window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
             anchor's own extent when None.
-        policy (Policy): Which of the anchors sharing a parent make epochs: all, the first, the largest, or all
-            concatenated.
-        containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept (and
-            flagged).
+        policy (Policy): Which of the anchors sharing a parent make epochs: all (the default), the first, the
+            largest, or all concatenated.
+        containment (Containment): Whether anchors with an extent outside their ancestors' are excluded (the
+            default) or kept (and flagged).
         cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -103,6 +109,12 @@ async def epochs(  # noqa: PLR0913
 
     Raises:
         ViewError: The dataset lacks the capability or some recordings lack the stream; nothing was computed.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.epochs)
+        True
     """
     return await started(
         view.start_epochs, anchor, stream, window=window, policy=policy, containment=containment, cancel=cancel
@@ -114,7 +126,7 @@ async def fit(  # noqa: PLR0913
     /,
     transform: Transform,
     *,
-    roles: Role | Iterable[str] | None = None,
+    roles: Role | Iterable[Role] | None = None,
     per: Per | None = None,
     shrinkage: SupportsFloat | SupportsIndex = 0.0,
     cancel: Cancel | None = None,
@@ -127,7 +139,7 @@ async def fit(  # noqa: PLR0913
         frame (Frame): The `Frame` whose `fit` this awaits.
         transform (Transform): `zscore` (per-channel mean and standard deviation) or `euclidean` (alignment by the
             inverse square root of the mean epoch covariance).
-        roles (Role | Iterable[str] | None): The roles whose epochs the fit sees; by default the training role for
+        roles (Role | Iterable[Role] | None): The roles whose epochs the fit sees; by default the training role for
             `zscore` and every role for `euclidean`. Outside a fold every epoch is seen.
         per (Per | None): Pool every subject, or fit each on its own; by default `pool` for `zscore`, `subject` for
             `euclidean`.
@@ -140,6 +152,12 @@ async def fit(  # noqa: PLR0913
 
     Raises:
         ViewError: No role, a shrinkage outside 0 to 1, or no epoch to see.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.fit)
+        True
     """
     return await started(frame.start_fit, transform, roles=roles, per=per, shrinkage=shrinkage, cancel=cancel)
 
@@ -163,6 +181,12 @@ async def fold(
 
     Raises:
         ViewError: The masks are over other epochs, of another unit kind than the split, or the fold does not exist.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.fold)
+        True
     """
     return await started(frame.start_fold, masks, splits, fold, cancel=cancel)
 
@@ -175,7 +199,7 @@ async def folds(  # noqa: PLR0913
     folds: Iterable[int] | Literal['all'] | None = None,
     *,
     transform: Transform | None = None,
-    roles: Role | Iterable[str] | None = None,
+    roles: Role | Iterable[Role] | None = None,
     per: Per | None = None,
     shrinkage: SupportsFloat | SupportsIndex = 0.0,
     cancel: Cancel | None = None,
@@ -191,7 +215,7 @@ async def folds(  # noqa: PLR0913
         folds (Iterable[int] | Literal['all'] | None): The folds' indexes in `splits.folds`, in the order wanted;
             `'all'`, or None, is every fold, in order.
         transform (Transform | None): `zscore` or `euclidean` to fit in each fold's frame; no fit when None.
-        roles (Role | Iterable[str] | None): The roles whose epochs each fit sees, as `fit` takes them.
+        roles (Role | Iterable[Role] | None): The roles whose epochs each fit sees, as `fit` takes them.
         per (Per | None): Pool every subject, or fit each on its own, as `fit` takes it.
         shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
             eigenvalue, 0 to 1.
@@ -204,6 +228,12 @@ async def folds(  # noqa: PLR0913
         ValueError: An unknown transform, role or fold list.
         ViewError: The masks are over other epochs or of another unit kind than the split, a fold does not exist, or
             a fit fails; the first failing fold is the one reported.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.folds)
+        True
     """
     return await started(
         frame.start_folds,
@@ -245,6 +275,12 @@ async def frame(
     Raises:
         ViewError: The kept channels differ between recordings, the reference is not a good kept channel, the
             rates differ and no rate is given, or the rate cannot be reached.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.frame)
+        True
     """
     return await started(view.start_frame, epochs, reference=reference, rate=rate, cancel=cancel)
 
@@ -262,6 +298,12 @@ async def masks(view: View, /, epochs: Epochs, unit: EventKind, *, cancel: Cance
 
     Returns:
         Masks: The masks.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.masks)
+        True
     """
     return await started(view.start_masks, epochs, unit, cancel=cancel)
 
@@ -278,6 +320,12 @@ async def nan(view: View, /, stream: str, *, cancel: Cancel | None = None) -> Na
 
     Returns:
         Nan: The NaN runs.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.nan)
+        True
     """
     return await started(view.start_nan, stream, cancel=cancel)
 
@@ -300,7 +348,7 @@ async def prepare(  # noqa: PLR0913
     fold: SupportsIndex | None = None,
     folds: Iterable[int] | Literal['all'] | None = None,
     transform: Transform | None = None,
-    roles: Role | Iterable[str] | None = None,
+    roles: Role | Iterable[Role] | None = None,
     per: Per | None = None,
     shrinkage: SupportsFloat | SupportsIndex = 0.0,
     cancel: Cancel | None = None,
@@ -316,9 +364,10 @@ async def prepare(  # noqa: PLR0913
         unit (EventKind): The unit event kind of the masks and the split.
         window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
             anchor's own extent when None.
-        policy (Policy): Which of the anchors sharing a parent make epochs.
-        containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept.
-        protocol (Protocol): How the split holds subjects, stimuli or tasks out.
+        policy (Policy): Which of the anchors sharing a parent make epochs; `'all'` by default.
+        containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept;
+            `'exclude'` by default.
+        protocol (Protocol): How the split holds subjects, stimuli or tasks out; `'loso'` by default.
         seed (SupportsIndex): The seed of every choice the protocol makes.
         percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
         reference (str): `'native'`, `'average'`, or a kept channel's name.
@@ -327,7 +376,7 @@ async def prepare(  # noqa: PLR0913
         fold (SupportsIndex | None): The one fold to put the frame in.
         folds (Iterable[int] | Literal['all'] | None): The folds to prepare, or `'all'`.
         transform (Transform | None): `zscore` or `euclidean`, fitted in the frame or in each fold's frame.
-        roles (Role | Iterable[str] | None): The roles whose epochs each fit sees, as `Frame.fit` takes them.
+        roles (Role | Iterable[Role] | None): The roles whose epochs each fit sees, as `Frame.fit` takes them.
         per (Per | None): Pool every subject, or fit each on its own.
         shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
             eigenvalue, 0 to 1.
@@ -339,6 +388,12 @@ async def prepare(  # noqa: PLR0913
     Raises:
         ValueError: `fold` and `folds` are both given, or an argument is unknown; nothing was computed.
         ViewError: A view cannot be built; the first failing view, in build order, is the one reported.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.prepare)
+        True
     """
     return await started(
         view.start_prepare,
@@ -389,6 +444,12 @@ async def splits(  # noqa: PLR0913
 
     Returns:
         Splits: The split.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.view.splits)
+        True
     """
     return await started(view.start_splits, protocol, unit, seed=seed, percent=percent, cancel=cancel)
 

@@ -8,10 +8,11 @@ use pyo3::prelude::*;
 use the::store::Outcome;
 use the::view::{Band, BandPower, Bands, Measure};
 
-use super::array::{NdArray, Record, array};
+use super::array::{NdArray, array};
 use super::frame::rows_of;
 use super::to_py_view;
-use crate::choice::{Choice, parse};
+use super::{BandReportHint, Typed};
+use crate::choice::Choice;
 use crate::convert::{plain, repr};
 
 /// A frame's band power: each epoch's mean envelope (or its square) per channel and band.
@@ -72,8 +73,8 @@ impl PyBandPower {
 
   /// What it holds besides its values: bands, channels, rate, and epochs left NaN.
   #[getter]
-  fn report<'py>(&self, py: Python<'py>) -> PyResult<Record<'py>> {
-    plain(py, self.inner.report()).map(Record)
+  fn report<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, BandReportHint>> {
+    plain(py, self.inner.report()).map(Typed::new)
   }
 
   /// The epochs measured, as rows of the epochs table, rising: the frame's epochs.
@@ -144,8 +145,12 @@ impl PyBandPower {
 ///
 /// # Errors
 ///
-/// `ValueError` for no band or an unknown measure.
-pub(crate) fn band_spec(bands: Option<Vec<(String, f64, f64)>>, measure: &str, transition: f64) -> PyResult<Bands> {
+/// `ValueError` for no band.
+pub(crate) fn band_spec(
+  bands: Option<Vec<(String, f64, f64)>>,
+  Choice(measure): Choice<Measure>,
+  transition: f64,
+) -> PyResult<Bands> {
   Ok(
     match bands {
       None => Bands::classic(),
@@ -157,7 +162,7 @@ pub(crate) fn band_spec(bands: Option<Vec<(String, f64, f64)>>, measure: &str, t
           .collect(),
       ),
     }
-    .measure(parse::<Measure>(measure)?)
+    .measure(measure)
     .transition(transition),
   )
 }

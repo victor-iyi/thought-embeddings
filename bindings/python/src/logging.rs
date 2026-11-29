@@ -192,6 +192,27 @@ pub(crate) enum LogLevel {
   Error,
 }
 
+/// A level as `init_logging` takes it: a [`LogLevel`] by name, in any case, typed `LogLevel` in the stubs.
+///
+/// # Examples
+///
+/// Shown in use by `init_logging`, whose test `tests/test_native_logging.py` passes lower-case names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LevelName(LogLevel);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for LevelName {
+  type Error = PyErr;
+
+  const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <LogLevel as crate::choice::PyChoice>::HINT;
+
+  fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+    let name: pyo3::pybacked::PyBackedStr = obj.extract()?;
+
+    // Case does not matter, so a name is raised before it is looked up.
+    crate::choice::parse(&name.to_ascii_uppercase()).map(Self)
+  }
+}
+
 impl LogLevel {
   /// How much the subscriber emits at this level.
   const fn verbosity(self) -> Verbosity {
@@ -236,14 +257,13 @@ impl LogLevel {
 ///     True
 #[pyfunction]
 #[pyo3(signature = (
-  level: "LogLevel" = "INFO",
+  level = LevelName(LogLevel::Info),
   *,
   color = None,
   forward = true,
 ))]
-pub(crate) fn init_logging(level: &str, color: Option<bool>, forward: bool) -> PyResult<bool> {
-  // Case does not matter, so a name is raised before it is looked up.
-  let verbosity = crate::choice::parse::<LogLevel>(&level.to_ascii_uppercase())?.verbosity();
+pub(crate) fn init_logging(level: LevelName, color: Option<bool>, forward: bool) -> PyResult<bool> {
+  let verbosity = level.0.verbosity();
 
   let options = Options {
     verbosity,

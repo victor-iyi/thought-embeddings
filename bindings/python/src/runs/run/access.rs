@@ -104,8 +104,8 @@ impl PyRun {
     }
 
     let reading = store.clone();
-    let spec = py
-      .detach(move || the::train::stopped_spec(&reading, &key).map_err(to_py_train_error))?
+    let resumable = py
+      .detach(move || the::train::host::resumable(&reading, &key).map_err(to_py_train_error))?
       .ok_or_else(|| {
         refuse(format!(
           "run {key} has no state in this store to resume from: start it with the call that started it, which finds \
@@ -114,7 +114,14 @@ impl PyRun {
       })?;
 
     let settings = settings_of(&store)?;
-    let job = launch(store, Spec::Ready(spec), Vec::new(), "auto".to_owned(), true, settings)?;
+    let job = launch(
+      store,
+      Spec::Ready(resumable.spec),
+      Vec::new(),
+      crate::compute::DeviceName::AUTO,
+      resumable.evaluate,
+      settings,
+    )?;
 
     *self.job.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(job);
 

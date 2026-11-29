@@ -32,10 +32,22 @@ pub(crate) use run::{
 pub(crate) use spreads::{PyLosoSummary, PySpread};
 pub(crate) use stats::{binomial_tail, bootstrap, chance_rank_percentile, paired_bootstrap};
 
-use crate::choice::parse;
 use crate::error::native_error;
 use crate::store::to_py;
-use crate::view::to_py_view;
+use crate::view::{record_hint, to_py_view};
+
+// Each record class's `to_dict` is typed by the `TypedDict` of `thought_embeddings.verdict` that mirrors its Rust
+// record, so a reader of the dict sees its keys and their types.
+record_hint!(IntervalHint, "thought_embeddings.verdict", "IntervalRecord");
+record_hint!(QueriesHint, "thought_embeddings.verdict", "QueriesRecord");
+record_hint!(SummaryHint, "thought_embeddings.verdict", "SummaryRecord");
+record_hint!(BasisHint, "thought_embeddings.verdict", "BasisRecord");
+record_hint!(FloorOutcomeHint, "thought_embeddings.verdict", "FloorOutcomeRecord");
+record_hint!(MetricHint, "thought_embeddings.verdict", "MetricRecord");
+record_hint!(SpreadHint, "thought_embeddings.verdict", "SpreadRecord");
+record_hint!(LosoSummaryHint, "thought_embeddings.verdict", "LosoSummaryRecord");
+record_hint!(ScorecardHint, "thought_embeddings.verdict", "ScorecardRecord");
+record_hint!(LosoHint, "thought_embeddings.verdict", "LosoRecord");
 
 native_error! {
   /// An error raised by a scoring that cannot go on.
@@ -84,13 +96,21 @@ pub(crate) fn to_py_verdict(error: Error) -> PyErr {
 ///
 /// # Errors
 ///
-/// `ValueError` for an unknown name, a band without a tolerance, or a tolerance on a gallery that has no band.
-pub(crate) fn gallery_spec(kind: &str, tol: Option<u32>) -> PyResult<GallerySpec> {
-  parse::<GalleryName>(kind)?.spec(tol).map_err(|error| {
+/// `ValueError` for a band without a tolerance, or a tolerance on a gallery that has no band; an unknown name is
+/// refused earlier, where [`Choice`](crate::choice::Choice) reads the argument.
+///
+/// # Examples
+///
+/// Shown in use by `verdict.score(..., gallery='text-band')`, which `tests/test_verdict.py` calls without a `tol` to
+/// see the `ValueError`.
+pub(crate) fn gallery_spec(name: GalleryName, tol: Option<u32>) -> PyResult<GallerySpec> {
+  let kind = name.name();
+
+  name.spec(tol).map_err(|error| {
     PyValueError::new_err(match error {
-      BandMismatch::NeedsTolerance(_) => format!("the gallery {kind:?} needs a tolerance: pass tol=WORDS"),
+      BandMismatch::NeedsTolerance(_) => format!("the gallery '{kind}' needs a tolerance: pass tol=WORDS"),
       BandMismatch::NoBand(_) => {
-        format!("the gallery {kind:?} has no length band, so it takes no tol; use '{kind}-band' for one")
+        format!("the gallery '{kind}' has no length band, so it takes no tol; use '{kind}-band' for one")
       }
     })
   })

@@ -103,6 +103,18 @@ fn numpy_typing_is_imported_beside_typing_and_does_not_count_as_typing() {
 }
 
 #[test]
+fn collections_abc_is_imported_where_a_text_annotation_names_it() {
+  assert_eq!(
+    with_typing_import("def f(a: collections.abc.Buffer) -> None: ...\n".to_owned()),
+    "import collections.abc\ndef f(a: collections.abc.Buffer) -> None: ...\n"
+  );
+  assert_eq!(
+    with_typing_import("from collections.abc import Buffer\ndef f(a: Buffer) -> None: ...\n".to_owned()),
+    "from collections.abc import Buffer\ndef f(a: Buffer) -> None: ...\n"
+  );
+}
+
+#[test]
 fn orphans_are_the_stubs_at_any_depth_this_run_did_not_write() {
   let dir = tempfile::tempdir().expect("temp dir");
   let stubs = dir.path();

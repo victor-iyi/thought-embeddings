@@ -20,11 +20,10 @@ Example:
 """
 
 from os import PathLike
-from typing import cast
 
 from ..._native import ingest as _ingest
 from ...ingest.build import _warn_unmet
-from ...ingest.source import SourceIndex, _Record, source
+from ...ingest.source import SourceIndex, source
 from ...store import Store
 from .corpora import Corpus
 from .file import L2File, SampleCounts, SegmentCounts
@@ -82,7 +81,10 @@ def parse(
     summary = _ingest.build(store, dataset, source_dir, jobs, source_index=True)
     _warn_unmet(dataset, summary)
 
-    index = SourceIndex._from_record(cast(_Record, summary['source_index']))
+    if 'source_index' not in summary:
+        raise _ingest.IngestError('the build handed back no source index')
+
+    index = SourceIndex._from_record(summary['source_index'])
 
     return Corpus._from_index(dataset, index)
 

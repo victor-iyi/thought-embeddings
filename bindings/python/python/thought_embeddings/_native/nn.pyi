@@ -9,6 +9,9 @@ from typing import Final, Literal, SupportsIndex, final
 from numpy import float32, uint8, uint32
 from numpy.typing import NDArray
 
+from thought_embeddings.compute import DeviceName
+from thought_embeddings.nn import CostRecord, ModelCostRecord, RecipeLike
+
 from . import Cancel, Task
 from .store import Store
 from .verdict import Embeddings, Readings
@@ -151,7 +154,7 @@ class NnError(Exception):
             str: The message the error was raised with.
         """
 
-def _train_demo(store: Store, experiment: str, dataset: str, *, device: str = 'auto') -> str:
+def _train_demo(store: Store, experiment: str, dataset: str, *, device: DeviceName = 'auto') -> str:
     """Plans an experiment of the enclosing workspace's catalogue and trains its first run to its end; for tests.
 
     The plan is the catalogue's whole plan of the experiment on the dataset; its first run (first arm, fold and seed)
@@ -162,7 +165,7 @@ def _train_demo(store: Store, experiment: str, dataset: str, *, device: str = 'a
         store (Store): The store the dataset lives in, and the run goes to.
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
-        device (str): The device, as `compute.resolve` takes it.
+        device (DeviceName): The device, as `compute.resolve` takes it.
 
     Returns:
         str: The finished run's key, as 64 hex characters.
@@ -180,19 +183,19 @@ def _train_demo(store: Store, experiment: str, dataset: str, *, device: str = 'a
     """
 
 def cost(
-    recipe: object,
+    recipe: RecipeLike,
     *,
     samples: typing.Sequence[int],
     words: typing.Sequence[int],
     channels: SupportsIndex,
     text_dim: SupportsIndex | None = None,
-) -> dict[str, object]:
+) -> CostRecord:
     """What one batch costs, in closed form: parameters, multiply-adds and element operations of the forward pass.
 
     A multiply-add is one multiply and one add. A training step costs three times the forward, by convention.
 
     Args:
-        recipe (object): The recipe: TOML text, a mapping, or an object with a `to_toml` method.
+        recipe (RecipeLike): The recipe: TOML text, a mapping, or an object with a `to_toml` method.
         samples (Sequence[int]): The samples of each window of the batch.
         words (Sequence[int]): The words of each reading of the batch.
         channels (SupportsIndex): The channels of the frames.
@@ -200,7 +203,7 @@ def cost(
             model when None.
 
     Returns:
-        dict[str, object]: A record: `params`, `macs`, `elementwise` and `train_macs`.
+        CostRecord: A record: `params`, `macs`, `elementwise` and `train_macs`.
 
     Raises:
         NnError: The recipe does not read, or a model of the recipe's text slot is not in the registry.
@@ -210,17 +213,17 @@ def cost(
         True
     """
 
-def describe(recipe: object, *, channels: SupportsIndex, text_dim: SupportsIndex) -> dict[str, object]:
+def describe(recipe: RecipeLike, *, channels: SupportsIndex, text_dim: SupportsIndex) -> ModelCostRecord:
     """What a recipe's model is and costs in parameters, with the text width it maps into.
 
     Args:
-        recipe (object): The recipe: TOML text, a mapping, or an object with a `to_toml` method.
+        recipe (RecipeLike): The recipe: TOML text, a mapping, or an object with a `to_toml` method.
         channels (SupportsIndex): The channels of the frames the model reads. The encoder's parameters do not depend on
             it; the windowed model is built for one channel count and refuses another.
         text_dim (SupportsIndex): The width of the text encoder's vectors, which the model's head maps into.
 
     Returns:
-        dict[str, object]: A record: the model's `kind`, `channels`, `text_dim`, `params` in all and `by_module`.
+        ModelCostRecord: A record: the model's `kind`, `channels`, `text_dim`, `params` in all and `by_module`.
 
     Raises:
         NnError: The recipe does not read, or the windowed model is asked for a channel count it is not built for.
@@ -231,7 +234,7 @@ def describe(recipe: object, *, channels: SupportsIndex, text_dim: SupportsIndex
     """
 
 def embed(
-    store: Store, run: str, *, role: EmbedRole = 'test', device: str = 'auto', cancel: Cancel | None = None
+    store: Store, run: str, *, role: EmbedRole = 'test', device: DeviceName = 'auto', cancel: Cancel | None = None
 ) -> Embedded:
     """A finished run's embeddings of one role of its fold, with the readings they are.
 
@@ -244,7 +247,7 @@ def embed(
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
         role (EmbedRole): Which readings: one role of the run's fold, or `all` of them.
-        device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
+        device (DeviceName): The device that embeds what the store lacks, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -264,7 +267,7 @@ def embed(
     """
 
 def start_embed(
-    store: Store, run: str, *, role: EmbedRole = 'test', device: str = 'auto', cancel: Cancel | None = None
+    store: Store, run: str, *, role: EmbedRole = 'test', device: DeviceName = 'auto', cancel: Cancel | None = None
 ) -> Task:
     """Starts `embed` and returns its `Task` at once: the embedding runs on a Task thread.
 
@@ -274,7 +277,7 @@ def start_embed(
         store (Store): The store the run lives in.
         run (str): The run, by key, name or a unique prefix of its key.
         role (EmbedRole): Which readings: one role of the run's fold, or `all` of them.
-        device (str): The device that embeds what the store lacks, as `compute.resolve` takes it.
+        device (DeviceName): The device that embeds what the store lacks, as `compute.resolve` takes it.
         cancel (Cancel | None): Stops the work when fired.
 
     Returns:

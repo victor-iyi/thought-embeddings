@@ -11,6 +11,19 @@ from _typeshed import SupportsGetItem
 from numpy import float32, int64, uint8, uint32, uint64
 from numpy.typing import NDArray
 
+from thought_embeddings.view import (
+    BandReportRecord,
+    EpochReportRecord,
+    EpochSpecRecord,
+    FitReportRecord,
+    FoldRecord,
+    MaskReportRecord,
+    NanReportRecord,
+    RecordingEntryRecord,
+    SkippedFoldRecord,
+    SplitSpecRecord,
+)
+
 from . import Cancel, Task
 from .ir import EventKind, StreamKind
 from .store import Outcome, Store
@@ -160,7 +173,7 @@ class BandPower:
     def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
-    def report(self, /) -> dict[str, object]:
+    def report(self, /) -> BandReportRecord:
         """What it holds besides its values: bands, channels, rate, and epochs left NaN."""
     @property
     def rows(self, /) -> NDArray[uint32]:
@@ -291,7 +304,7 @@ class Epochs:
     def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
-    def reports(self, /) -> list[dict[str, object]]:
+    def reports(self, /) -> list[EpochReportRecord]:
         """Each selected recording's report: what building its epochs kept and refused."""
     def row(self, /, index: SupportsIndex) -> int | None:
         """The row of `table` holding the view's epoch `index`.
@@ -335,7 +348,7 @@ class Epochs:
     def segments(self, /) -> NDArray[int64]:
         """Every recording's segment rows, `(segments, len(SEGMENT_COLUMNS))` int64: event, span, part, start, rows."""
     @property
-    def spec(self, /) -> dict[str, object]:
+    def spec(self, /) -> EpochSpecRecord:
         """The spec the epochs were made from: anchor, stream, window, policy and containment."""
     @property
     def table(self, /) -> NDArray[int64]:
@@ -384,7 +397,7 @@ class Fitted:
     def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
-    def report(self, /) -> dict[str, object]:
+    def report(self, /) -> FitReportRecord:
         """The fit's report: spec, basis, frame, channels, rate, and what each group saw."""
     def shift(self, /, group: SupportsIndex = 0) -> NDArray[float32]:
         """One group's shift, one value per channel: the means a z-score subtracts, zeros for an alignment.
@@ -470,7 +483,7 @@ class Frame:
         Args:
             bands (list[tuple[str, float, float]] | None): `(name, low_hz, high_hz)` per band; the classic delta, theta,
                 alpha, beta and gamma when None.
-            measure (Measure): Average the envelope (`amplitude`) or its square (`power`).
+            measure (Measure): Average the envelope (`amplitude`, the default) or its square (`power`).
             transition (SupportsFloat | SupportsIndex): How far outside each edge the gain falls to zero, in Hz;
                 positive.
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
@@ -490,7 +503,7 @@ class Frame:
         /,
         transform: Transform,
         *,
-        roles: Role | typing.Iterable[str] | None = None,
+        roles: Role | typing.Iterable[Role] | None = None,
         per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
@@ -500,7 +513,7 @@ class Frame:
         Args:
             transform (Transform): `zscore` (per-channel mean and standard deviation) or `euclidean` (alignment by the
                 inverse square root of the mean epoch covariance).
-            roles (Role | Iterable[str] | None): The roles whose epochs the fit sees; by default the training role for
+            roles (Role | Iterable[Role] | None): The roles whose epochs the fit sees; by default the training role for
                 `zscore` and every role for `euclidean`. Outside a fold every epoch is seen.
             per (Per | None): Pool every subject, or fit each on its own; by default `pool` for `zscore`, `subject` for
                 `euclidean`.
@@ -540,7 +553,7 @@ class Frame:
         folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
         *,
         transform: Transform | None = None,
-        roles: Role | typing.Iterable[str] | None = None,
+        roles: Role | typing.Iterable[Role] | None = None,
         per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
@@ -556,7 +569,7 @@ class Frame:
             folds (Iterable[int] | Literal['all'] | None): The folds' indexes in `splits.folds`, in the order wanted;
                 `'all'`, or None, is every fold, in order.
             transform (Transform | None): `zscore` or `euclidean` to fit in each fold's frame; no fit when None.
-            roles (Role | Iterable[str] | None): The roles whose epochs each fit sees, as `fit` takes them.
+            roles (Role | Iterable[Role] | None): The roles whose epochs each fit sees, as `fit` takes them.
             per (Per | None): Pool every subject, or fit each on its own, as `fit` takes it.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
                 eigenvalue, 0 to 1.
@@ -613,7 +626,7 @@ class Frame:
         self,
         /,
         bands: list[tuple[str, float, float]] | None = None,
-        measure: str = 'amplitude',
+        measure: Measure = 'amplitude',
         transition: SupportsFloat | SupportsIndex = 1.0,
         *,
         cancel: Cancel | None = None,
@@ -623,7 +636,7 @@ class Frame:
         Args:
             bands (list[tuple[str, float, float]] | None): `(name, low_hz, high_hz)` per band; the classic five when
                 None.
-            measure (str): Average the envelope (`amplitude`) or its square (`power`).
+            measure (Measure): Average the envelope (`amplitude`, the default) or its square (`power`).
             transition (SupportsFloat | SupportsIndex): How far outside each edge the gain falls to zero, in Hz.
             cancel (Cancel | None): Stops the build when fired.
 
@@ -636,19 +649,19 @@ class Frame:
     def start_fit(
         self,
         /,
-        transform: str,
+        transform: Transform,
         *,
         roles: Any | None = None,
-        per: str | None = None,
+        per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
     ) -> Task:
         """Starts `fit` and returns its `Task` at once: the fit is made on a Task thread.
 
         Args:
-            transform (str): `zscore` or `euclidean`.
+            transform (Transform): `zscore` or `euclidean`.
             roles (Any | None): The roles whose epochs the fit sees.
-            per (str | None): Pool every subject, or fit each on its own.
+            per (Per | None): Pool every subject, or fit each on its own.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, the covariance shrinkage.
             cancel (Cancel | None): Stops the fit when fired.
 
@@ -680,9 +693,9 @@ class Frame:
         splits: Splits,
         folds: Any | None = None,
         *,
-        transform: str | None = None,
+        transform: Transform | None = None,
         roles: Any | None = None,
-        per: str | None = None,
+        per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
     ) -> Task:
@@ -692,9 +705,9 @@ class Frame:
             masks (Masks): Masks over the frame's epochs.
             splits (Splits): The split.
             folds (Any | None): The folds' indexes in the order wanted, or `'all'`.
-            transform (str | None): The transform to fit in each fold's frame, if any.
+            transform (Transform | None): The transform to fit in each fold's frame, if any.
             roles (Any | None): The roles whose epochs each fit sees.
-            per (str | None): Pool every subject, or fit each on its own.
+            per (Per | None): Pool every subject, or fit each on its own.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, the covariance shrinkage.
             cancel (Cancel | None): Stops the build when fired.
 
@@ -755,7 +768,7 @@ class Masks:
     def owners(self, /) -> NDArray[int64]:
         """Each epoch's unit, as a row of `units`, or -1, by row of the epochs table."""
     @property
-    def reports(self, /) -> list[dict[str, object]]:
+    def reports(self, /) -> list[MaskReportRecord]:
         """Each selected recording's counts: units, fixated, with samples, epochs with NaN, NaN elements."""
     @property
     def runs(self, /) -> NDArray[int64]:
@@ -789,7 +802,7 @@ class Nan:
     def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
-    def reports(self, /) -> list[dict[str, object]]:
+    def reports(self, /) -> list[NanReportRecord]:
         """Each recording's report: whether it has the stream, its elements and NaN count, its runs."""
     @property
     def runs(self, /) -> NDArray[int64]:
@@ -897,23 +910,23 @@ class Splits:
         >>> splits.folds[0]['held_out']
         'P01'
     """
-    def __getitem__(self, fold: SupportsIndex, /) -> dict[str, object]:
+    def __getitem__(self, fold: SupportsIndex, /) -> FoldRecord:
         """One fold's record: who is held out and validates, counts per role, exclusions, overlaps.
 
         Args:
             fold (SupportsIndex): The fold's index; negative counts from the end.
 
         Returns:
-            dict[str, object]: The record, as `splits.folds[fold]` is.
+            FoldRecord: The record, as `splits.folds[fold]` is.
 
         Raises:
             IndexError: There is no such fold.
         """
-    def __iter__(self, /) -> Iterator:
+    def __iter__(self, /) -> Iterator[FoldRecord]:
         """Iterates the folds' records, in order.
 
         Returns:
-            Iterator: An iterator over `splits.folds`.
+            Iterator[FoldRecord]: An iterator over `splits.folds`.
         """
     def __len__(self, /) -> int:
         """The number of folds.
@@ -928,7 +941,7 @@ class Splits:
             str: The text, with the first eight characters of the key.
         """
     @property
-    def folds(self, /) -> list[dict[str, object]]:
+    def folds(self, /) -> list[FoldRecord]:
         """The folds, in order: who is held out and validates, counts per role, exclusions, overlaps."""
     @property
     def key(self, /) -> str:
@@ -947,10 +960,10 @@ class Splits:
     def outcome(self, /) -> Outcome:
         """Whether this call built the artifact (`'created'`) or found it (`'hit'`)."""
     @property
-    def skipped(self, /) -> list[dict[str, object]]:
+    def skipped(self, /) -> list[SkippedFoldRecord]:
         """The folds the protocol asks for that could not be built, with why."""
     @property
-    def spec(self, /) -> dict[str, object]:
+    def spec(self, /) -> SplitSpecRecord:
         """The spec: protocol, unit kind and seed."""
     @property
     def unit_columns(self, /) -> NDArray[uint32]:
@@ -1015,10 +1028,10 @@ class View:
             stream (str): The stream's name (see `stream`).
             window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
                 anchor's own extent when None.
-            policy (Policy): Which of the anchors sharing a parent make epochs: all, the first, the largest, or all
-                concatenated.
-            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept (and
-                flagged).
+            policy (Policy): Which of the anchors sharing a parent make epochs: all (the default), the first, the
+                largest, or all concatenated.
+            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded (the
+                default) or kept (and flagged).
             cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
         Returns:
@@ -1115,7 +1128,7 @@ class View:
         fold: SupportsIndex | None = None,
         folds: typing.Iterable[int] | typing.Literal['all'] | None = None,
         transform: Transform | None = None,
-        roles: Role | typing.Iterable[str] | None = None,
+        roles: Role | typing.Iterable[Role] | None = None,
         per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
@@ -1133,9 +1146,10 @@ class View:
             unit (EventKind): The unit event kind of the masks and the split.
             window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset; the
                 anchor's own extent when None.
-            policy (Policy): Which of the anchors sharing a parent make epochs.
-            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept.
-            protocol (Protocol): How the split holds subjects, stimuli or tasks out.
+            policy (Policy): Which of the anchors sharing a parent make epochs; `'all'` by default.
+            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept;
+                `'exclude'` by default.
+            protocol (Protocol): How the split holds subjects, stimuli or tasks out; `'loso'` by default.
             seed (SupportsIndex): The seed of every choice the protocol makes.
             percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
             reference (str): `'native'`, `'average'`, or a kept channel's name.
@@ -1144,7 +1158,7 @@ class View:
             fold (SupportsIndex | None): The one fold to put the frame in.
             folds (Iterable[int] | Literal['all'] | None): The folds to prepare, or `'all'`.
             transform (Transform | None): `zscore` or `euclidean`, fitted in the frame or in each fold's frame.
-            roles (Role | Iterable[str] | None): The roles whose epochs each fit sees, as `Frame.fit` takes them.
+            roles (Role | Iterable[Role] | None): The roles whose epochs each fit sees, as `Frame.fit` takes them.
             per (Per | None): Pool every subject, or fit each on its own.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, how far the covariance is pulled toward its mean
                 eigenvalue, 0 to 1.
@@ -1163,11 +1177,11 @@ class View:
             True
         """
     @property
-    def recordings(self, /) -> list[dict[str, object]]:
+    def recordings(self, /) -> list[RecordingEntryRecord]:
         """The selected recordings' index entries, in index order.
 
         Returns:
-            list[dict[str, object]]: One dict per recording: its key, identity, streams and event counts.
+            list[RecordingEntryRecord]: One dict per recording: its key, identity, streams and event counts.
         """
     def splits(
         self,
@@ -1201,23 +1215,24 @@ class View:
     def start_epochs(
         self,
         /,
-        anchor: str,
+        anchor: EventKind,
         stream: str,
         *,
         window: tuple[SupportsIndex, SupportsIndex] | None = None,
-        policy: str = 'all',
-        containment: str = 'exclude',
+        policy: Policy = 'all',
+        containment: Containment = 'exclude',
         cancel: Cancel | None = None,
     ) -> Task:
         """Starts `epochs` and returns its `Task` at once: the build runs on a Task thread.
 
         Args:
-            anchor (str): The event kind each epoch is anchored on.
+            anchor (EventKind): The event kind each epoch is anchored on.
             stream (str): The stream's name.
             window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset, or the
                 anchor's own extent.
-            policy (str): Which of the anchors sharing a parent make epochs.
-            containment (str): Whether anchors with an extent outside their ancestors' are excluded or kept.
+            policy (Policy): Which of the anchors sharing a parent make epochs; `'all'` by default.
+            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept;
+                `'exclude'` by default.
             cancel (Cancel | None): Stops the build when fired.
 
         Returns:
@@ -1250,12 +1265,12 @@ class View:
         Raises:
             RuntimeError: No event loop is running in this thread.
         """
-    def start_masks(self, /, epochs: Epochs, unit: str, *, cancel: Cancel | None = None) -> Task:
+    def start_masks(self, /, epochs: Epochs, unit: EventKind, *, cancel: Cancel | None = None) -> Task:
         """Starts `masks` and returns its `Task` at once: the build runs on a Task thread.
 
         Args:
             epochs (Epochs): Epochs of this view's dataset.
-            unit (str): The unit event kind.
+            unit (EventKind): The unit event kind.
             cancel (Cancel | None): Stops the build when fired.
 
         Returns:
@@ -1280,23 +1295,23 @@ class View:
     def start_prepare(
         self,
         /,
-        anchor: str,
+        anchor: EventKind,
         stream: str,
         *,
-        unit: str,
+        unit: EventKind,
         window: tuple[SupportsIndex, SupportsIndex] | None = None,
-        policy: str = 'all',
-        containment: str = 'exclude',
-        protocol: str = 'loso',
+        policy: Policy = 'all',
+        containment: Containment = 'exclude',
+        protocol: Protocol = 'loso',
         seed: SupportsIndex = 0,
         percent: SupportsIndex = 20,
         reference: str = 'native',
         rate: SupportsFloat | SupportsIndex | None = None,
         fold: SupportsIndex | None = None,
         folds: Any | None = None,
-        transform: str | None = None,
+        transform: Transform | None = None,
         roles: Any | None = None,
-        per: str | None = None,
+        per: Per | None = None,
         shrinkage: SupportsFloat | SupportsIndex = 0.0,
         cancel: Cancel | None = None,
     ) -> Task:
@@ -1305,14 +1320,15 @@ class View:
         It takes `prepare`'s arguments and its result is `prepare`'s, from the running loop.
 
         Args:
-            anchor (str): The event kind each epoch is anchored on.
+            anchor (EventKind): The event kind each epoch is anchored on.
             stream (str): The stream's name.
-            unit (str): The unit event kind of the masks and the split.
+            unit (EventKind): The unit event kind of the masks and the split.
             window (tuple[SupportsIndex, SupportsIndex] | None): `(start_ns, end_ns)` around each anchor's onset, or the
                 anchor's own extent.
-            policy (str): Which of the anchors sharing a parent make epochs.
-            containment (str): Whether anchors with an extent outside their ancestors' are excluded or kept.
-            protocol (str): How the split holds subjects, stimuli or tasks out.
+            policy (Policy): Which of the anchors sharing a parent make epochs; `'all'` by default.
+            containment (Containment): Whether anchors with an extent outside their ancestors' are excluded or kept;
+                `'exclude'` by default.
+            protocol (Protocol): How the split holds subjects, stimuli or tasks out; `'loso'` by default.
             seed (SupportsIndex): The seed of every choice the protocol makes.
             percent (SupportsIndex): The share of stimuli held out or used to calibrate.
             reference (str): `'native'`, `'average'`, or a kept channel's name.
@@ -1320,9 +1336,9 @@ class View:
                 recordings' own.
             fold (SupportsIndex | None): The one fold to put the frame in.
             folds (Any | None): The folds to prepare, or `'all'`.
-            transform (str | None): `zscore` or `euclidean`.
+            transform (Transform | None): `zscore` or `euclidean`.
             roles (Any | None): The roles whose epochs each fit sees.
-            per (str | None): Pool every subject, or fit each on its own.
+            per (Per | None): Pool every subject, or fit each on its own.
             shrinkage (SupportsFloat | SupportsIndex): For `euclidean`, the covariance shrinkage.
             cancel (Cancel | None): Stops the build when fired.
 
@@ -1335,8 +1351,8 @@ class View:
     def start_splits(
         self,
         /,
-        protocol: str,
-        unit: str,
+        protocol: Protocol,
+        unit: EventKind,
         *,
         seed: SupportsIndex = 0,
         percent: SupportsIndex = 20,
@@ -1345,8 +1361,8 @@ class View:
         """Starts `splits` and returns its `Task` at once: the build runs on a Task thread.
 
         Args:
-            protocol (str): How subjects, stimuli or tasks are held out.
-            unit (str): The unit event kind a fold assigns roles to.
+            protocol (Protocol): How subjects, stimuli or tasks are held out.
+            unit (EventKind): The unit event kind a fold assigns roles to.
             seed (SupportsIndex): The seed of every choice the protocol makes.
             percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
             cancel (Cancel | None): Stops the build when fired.

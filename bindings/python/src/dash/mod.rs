@@ -23,6 +23,9 @@ use crate::error::native_error;
 use crate::store::{PyStore, to_py};
 use crate::task::{Deliver, PyTask, run_body, start_thread};
 use crate::train::to_py_train_as;
+use crate::view::{Typed, record_hint};
+
+record_hint!(KitHint, "thought_embeddings.dash", "KitRecord");
 
 native_error! {
   /// An error raised by the dashboard.
@@ -85,9 +88,12 @@ fn host(store: &Store, cancel: &Cancel) -> PyResult<HostInfo> {
 ///
 /// `ValueError` when `bind` is not an IP address.
 fn options(bind: &str, port: u16, control: bool) -> PyResult<DashOptions> {
-  let bind: IpAddr = bind
-    .parse()
-    .map_err(|_| PyValueError::new_err(format!("{bind:?} is not an IP address")))?;
+  let bind: IpAddr = bind.parse().map_err(|_| {
+    PyValueError::new_err(format!(
+      "bind={} is not an IP address; give one such as '127.0.0.1' (this machine only) or '0.0.0.0' (every network)",
+      crate::convert::quoted(bind)
+    ))
+  })?;
 
   Ok(DashOptions {
     bind,
@@ -466,8 +472,7 @@ fn snapshotting(
 ///     >>> 'scoreBar' in _native.dash._kit()['modules']['scorebar.js']
 ///     True
 #[pyfunction(name = "_kit")]
-#[pyo3(signature = () -> "dict[str, object]")]
-pub(crate) fn kit(py: Python<'_>) -> PyResult<Py<PyAny>> {
+pub(crate) fn kit(py: Python<'_>) -> PyResult<Typed<'_, KitHint>> {
   let modules = PyDict::new(py);
 
   for (name, source) in html::modules() {
@@ -478,5 +483,5 @@ pub(crate) fn kit(py: Python<'_>) -> PyResult<Py<PyAny>> {
   found.set_item("modules", modules)?;
   found.set_item("css", html::stylesheet())?;
 
-  Ok(found.into_any().unbind())
+  Ok(Typed::new(found.into_any()))
 }

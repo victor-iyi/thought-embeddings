@@ -10,7 +10,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyMapping;
 use serde_json::Value;
-use the::compute::{Compute, Settings};
+use the::compute::{Compute, ComputeError, DeviceSpec, Settings};
 use the::hub::Registry;
 use the::runs::event::Origin;
 use the::store::Store;
@@ -22,12 +22,16 @@ use super::plans::{PyPlan, PyPlannedRun};
 use super::recipe::json_of;
 use super::specs::{PyRunSpec, Spec};
 use super::{Beside, refuse, to_py_train_error};
-use crate::compute::{process_settings, to_py_compute};
+use crate::compute::{DeviceName, process_settings, to_py_compute};
+use crate::convert::quoted;
 use crate::models::to_py_model;
 use crate::runs::job::{Ended, Job, Started};
 use crate::runs::{Known, PyRun};
 use crate::store::PyStore;
 use crate::task::watch_job;
+use crate::view::{Given, record_hint};
+
+record_hint!(ExecHint, "thought_embeddings.train", "ExecChanges");
 
 /// The `exec` changes a call asked for, as dotted paths and values (`exec.checkpoint.secs` = 60).
 ///
@@ -49,7 +53,9 @@ fn changes(py: Python<'_>, exec: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<(Str
 
     if !path.starts_with("exec.") {
       return Err(PyValueError::new_err(format!(
-        "{path}: only `exec.*` changes how a run executes"
+        "exec got {}: only `exec.*` paths change how a run executes; change the others on the recipe \
+         (`Recipe.replace`)",
+        quoted(&path)
       )));
     }
 
@@ -77,12 +83,16 @@ fn executed(mut spec: RunSpec, changes: &[(String, Value)]) -> PyResult<RunSpec>
 /// # Errors
 ///
 /// The registry's error, else the device's.
-fn device_and_registry(requested: Option<&str>, settings: &Settings) -> PyResult<(Compute, Registry)> {
+fn device_and_registry(
+  requested: Result<DeviceSpec, ComputeError>,
+  settings: &Settings,
+) -> PyResult<(Compute, Registry)> {
   let reads = || Registry::find().map_err(|error| Beside(to_py_model(error)));
 
-  // A name that does not parse is the device's error, so the read's error still wins over it.
-  let requested = match requested.map(str::parse).transpose() {
-    Ok(requested) => requested,
+  // A recipe's name that does not parse is the device's error, so the read's error still wins over it.
+  let requested = match requested {
+    Ok(DeviceSpec::Auto) => None,
+    Ok(requested) => Some(requested),
     Err(error) => {
       reads()?;
 
@@ -106,7 +116,7 @@ pub(crate) fn launch(
   store: Store,
   spec: Spec,
   changes: Vec<(String, Value)>,
-  device: String,
+  device: DeviceName,
   evaluate: bool,
   settings: Settings,
 ) -> PyResult<Arc<Job>> {
@@ -114,17 +124,19 @@ pub(crate) fn launch(
 
   let job = Job::spawn("train", move |job, cancel| {
     let mut spec = executed(spec.resolve(&store)?, &changes)?;
-    let named = if device == "auto" {
-      spec.recipe.exec.device.as_str()
+    let DeviceName(device) = device;
+    let auto = matches!(device, DeviceSpec::Auto);
+    let requested = if auto {
+      spec.recipe.exec.device.spec()
     } else {
-      device.as_str()
+      Ok(device)
     };
 
-    let (compute, registry) = device_and_registry(Some(named).filter(|&named| named != "auto"), &settings)?;
+    let (compute, registry) = device_and_registry(requested, &settings)?;
 
     // The device opened, so its name reads.
-    if device != "auto" {
-      spec.recipe.exec.device = device.parse().map_err(to_py_compute)?;
+    if !auto {
+      spec.recipe.exec.device = device.to_string().parse().map_err(to_py_compute)?;
     }
 
     let provider = Provider::new(registry).with_compute(compute.clone());
@@ -140,7 +152,7 @@ pub(crate) fn launch(
 
     let outcome =
       the::train::contrastive::run_prepared(&store, &prepared, &compute, &spec.recipe.exec, cancel, |lifecycle| {
-        lifecycle.with_probe(the::dash::probe::system())
+        lifecycle.with_probe(the::dash::probe::system()).with_evaluate(evaluate)
       })
       .map_err(to_py_train_error)?;
 
@@ -211,23 +223,24 @@ fn spec_of(spec: &Bound<'_, PyAny>) -> PyResult<Spec> {
 ///     'finished'
 #[pyfunction]
 #[pyo3(signature = (
-  store, spec, *, device = "auto", exec: "typing.Mapping[str, object] | None" = None, evaluate = true, wait = true
+  store, spec, *, device = DeviceName::AUTO, exec = None, evaluate = true, wait = true
 ))]
 pub(crate) fn run(
   py: Python<'_>,
   store: &PyStore,
   spec: &Bound<'_, PyAny>,
-  device: &str,
-  exec: Option<&Bound<'_, PyAny>>,
+  device: DeviceName,
+  exec: Option<Given<'_, ExecHint>>,
   evaluate: bool,
   wait: bool,
 ) -> PyResult<PyRun> {
   let spec = spec_of(spec)?;
-  let changes = changes(py, exec)?;
+  let exec = exec.map(|exec| exec.0);
+  let changes = changes(py, exec.as_ref())?;
   let store = store.inner.clone();
   let settings = process_settings(Some(&store)).map_err(to_py_compute)?;
 
-  let job = launch(store.clone(), spec, changes, device.to_owned(), evaluate, settings)?;
+  let job = launch(store.clone(), spec, changes, device, evaluate, settings)?;
   job.wait_started(py)?;
 
   let Some(started) = job.started() else {
@@ -286,8 +299,7 @@ pub(crate) fn run(
 ///     ['finished', 'finished', 'finished', 'finished', 'finished', 'finished']
 #[pyfunction]
 #[pyo3(signature = (
-  store, plan, *, devices: "typing.Sequence[str]", slots = 1, remote = false,
-  exec: "typing.Mapping[str, object] | None" = None, wait = true
+  store, plan, *, devices, slots = 1, remote = false, exec = None, wait = true
 ))]
 #[expect(
   clippy::too_many_arguments,
@@ -297,17 +309,18 @@ pub(crate) fn matrix(
   py: Python<'_>,
   store: &PyStore,
   plan: &PyPlan,
-  devices: Vec<String>,
+  devices: Vec<DeviceName>,
   slots: usize,
   remote: bool,
-  exec: Option<&Bound<'_, PyAny>>,
+  exec: Option<Given<'_, ExecHint>>,
   wait: bool,
 ) -> PyResult<Vec<PyRun>> {
   if devices.is_empty() {
     return Err(PyValueError::new_err("a matrix needs at least one device"));
   }
 
-  let changes = changes(py, exec)?;
+  let exec = exec.map(|exec| exec.0);
+  let changes = changes(py, exec.as_ref())?;
   let store = store.inner.clone();
   let settings = process_settings(Some(&store)).map_err(to_py_compute)?;
   let plan = Arc::clone(&plan.inner);
@@ -337,12 +350,11 @@ pub(crate) fn matrix(
       let workers: Vec<_> = devices
         .iter()
         .enumerate()
-        .map(|(index, device)| {
+        .map(|(index, &DeviceName(device))| {
           let (plan, store, settings, exec) = (&plan, &store, &settings, &exec);
 
           scope.spawn(move || -> PyResult<bool> {
-            let wanted = Some(device.as_str()).filter(|&named| named != "auto");
-            let (compute, registry) = device_and_registry(wanted, settings)?;
+            let (compute, registry) = device_and_registry(Ok(device), settings)?;
             let provider = Provider::new(registry).with_compute(compute.clone());
             let options = WorkOptions {
               slots,

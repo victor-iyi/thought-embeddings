@@ -10,7 +10,7 @@ use the::train::{Catalog, Outcome, PlanOptions};
 
 use super::refuse;
 use crate::cancel::run_cancellable;
-use crate::compute::{process_settings, to_py_compute};
+use crate::compute::{DeviceName, process_settings, to_py_compute};
 use crate::models::to_py_model;
 use crate::store::PyStore;
 use crate::train::to_py_train_as;
@@ -41,17 +41,17 @@ use crate::train::to_py_train_as;
 ///     >>> len(_native.nn._train_demo(store, 'demo', 'demo', device='flex'))
 ///     64
 #[pyfunction(name = "_train_demo")]
-#[pyo3(signature = (store, experiment, dataset, *, device = "auto") -> "str")]
+#[pyo3(signature = (store, experiment, dataset, *, device = DeviceName::AUTO))]
 pub(crate) fn train_demo(
   py: Python<'_>,
   store: &PyStore,
   experiment: &str,
   dataset: &str,
-  device: &str,
+  device: DeviceName,
 ) -> PyResult<String> {
   let store = store.inner.clone();
   let settings = process_settings(Some(&store)).map_err(to_py_compute)?;
-  let (experiment, dataset, device) = (experiment.to_owned(), dataset.to_owned(), device.to_owned());
+  let (experiment, dataset) = (experiment.to_owned(), dataset.to_owned());
   let cancel = Cancel::new();
   let watch = cancel.clone();
 
@@ -61,7 +61,7 @@ pub(crate) fn train_demo(
     &cancel,
     std::convert::identity,
     move || -> PyResult<String> {
-      let compute = Compute::resolve(Some(device.parse().map_err(to_py_compute)?), &settings).map_err(to_py_compute)?;
+      let compute = Compute::resolve(Some(device.0), &settings).map_err(to_py_compute)?;
       let catalog = Catalog::find().map_err(|error| to_py_train_as(error, refuse))?;
       let provider = Provider::new(Registry::find().map_err(to_py_model)?).with_compute(compute.clone());
 
@@ -93,7 +93,16 @@ pub(crate) fn train_demo(
 
       match outcome {
         Outcome::Finished(run) | Outcome::Hit(run) => Ok(run.key().to_hex()),
-        other => Err(refuse(format!("the run ended without finishing: {other:?}"))),
+        Outcome::Stopped { unit, .. } => Err(refuse(format!(
+          "the demo run stopped at unit {unit} before it finished; call `_train_demo` again to continue it"
+        ))),
+        Outcome::Busy(_) => Err(refuse(
+          "another process is training the demo run now; wait for it to finish, then call `_train_demo` again"
+            .to_owned(),
+        )),
+        Outcome::Superseded(_) => Err(refuse(
+          "another writer published the demo run first; call `_train_demo` again to use its run".to_owned(),
+        )),
       }
     },
   )

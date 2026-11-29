@@ -22,16 +22,28 @@ BINARY: Final[Path] = Path(__file__).resolve().parents[3] / 'target' / 'debug' /
 """The `the` binary a development build leaves; `scripts/check.sh` builds it before the Python tests."""
 
 
-def loss(recipe: the.train.Recipe) -> dict[str, object]:
+def keys(record: type) -> frozenset[str]:
+    """Every key a `TypedDict` declares, required or not.
+
+    Args:
+        record (type): The `TypedDict`.
+
+    Returns:
+        frozenset[str]: Its keys.
+    """
+    return frozenset(getattr(record, '__required_keys__') | getattr(record, '__optional_keys__'))
+
+
+def loss(recipe: the.train.Recipe) -> dict[str, the.store.Json]:
     """A recipe's `loss` table.
 
     Args:
         recipe (the.train.Recipe): The recipe.
 
     Returns:
-        dict[str, object]: The table, defaults filled.
+        dict[str, the.store.Json]: The table, defaults filled.
     """
-    return typing.cast('dict[str, object]', recipe.to_dict()['loss'])
+    return typing.cast('dict[str, the.store.Json]', recipe.to_dict()['loss'])
 
 
 def test_each_closed_set_alias_equals_the_native_list() -> None:
@@ -177,16 +189,49 @@ def test_exec_writes_the_paths_a_run_takes() -> None:
         the.train.Exec('flex')  # type: ignore[misc]
 
 
+def test_exec_writes_a_typed_device_as_a_recipe_spells_it() -> None:
+    """A device given as a backend, a `(backend, index)` pair or a `Device` is written as the recipe spells it."""
+    assert the.train.Exec(device='flex').changes() == {'exec.device': 'flex'}
+    assert the.train.Exec(device=('cuda', 1)).changes() == {'exec.device': 'cuda:1'}
+    assert the.train.Exec(device=the.compute.resolve('flex')).changes() == {'exec.device': 'flex:0'}
+
+
+def test_parts_and_recipe_records_have_exactly_their_typed_keys(shared_demo: the.DemoWorkspace) -> None:
+    """Each record the train binding returns carries exactly the keys its `TypedDict` declares."""
+    with inside(shared_demo):
+        recipe = the.train.catalog().recipe('demo')
+
+    (part,) = thought_embeddings._native.train.parts('loss')
+    banded = recipe.replace({'loss.band': 2})
+
+    assert set(part) == keys(the.train.PartRecord)
+    assert all(set(field) == keys(the.train.FieldRecord) for field in part['fields'])
+    assert all(set(ref) == keys(the.train.PartRefRecord) for ref in recipe.parts)
+    assert all(set(difference) == keys(the.train.RecipeDiffRecord) for difference in banded.diff(recipe))
+    assert set(the.train.Exec(device='flex', feed='stream', checkpoint_secs=5, keep='last').changes()) <= keys(
+        the.train.ExecChanges
+    )
+
+
+def test_a_slot_outside_the_closed_set_is_refused_naming_the_slots() -> None:
+    """A slot that is no slot's name is a `ValueError` at the boundary that lists every slot."""
+    with pytest.raises(ValueError, match='choose one of ' + ', '.join(the.train.SLOTS)):
+        the.train.parts(typing.cast('the.train.Slot', 'nothing'))
+
+
 def test_a_scratch_specs_protocol_is_the_catalogues_only_one_or_one_it_lists(shared_demo: the.DemoWorkspace) -> None:
-    """The demo lists one protocol, used when none is named; a name it does not list is refused with the hint."""
+    """The demo's one protocol is used when none is named; another is refused with the hint; a non-name lists them."""
     recipe = the.train.Recipe.load(Path(shared_demo.root) / 'experiments' / 'recipes' / 'demo.toml')
 
     with inside(shared_demo):
         assert the.train.scratch(recipe, dataset='demo', held_out='S1').protocol == 'loso'
         assert the.train.scratch(recipe, dataset='demo', held_out='S1', protocol='loso').protocol == 'loso'
 
-        with pytest.raises(the.train.TrainError, match=r'nothing.*protocol= names it'):
-            the.train.scratch(recipe, dataset='demo', held_out='S1', protocol='nothing')
+        with pytest.raises(the.train.TrainError, match=r'enrollment.*protocol= names it'):
+            the.train.scratch(recipe, dataset='demo', held_out='S1', protocol='enrollment')
+
+        with pytest.raises(ValueError, match='choose one of loso, loso_stimulus, transfer_task, enrollment'):
+            the.train.scratch(recipe, dataset='demo', held_out='S1', protocol=typing.cast('the.view.Protocol', 'x'))
 
 
 def test_a_scratch_spec_splits_its_fold_when_it_runs(demo: the.DemoWorkspace) -> None:

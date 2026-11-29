@@ -19,9 +19,8 @@ Example:
     'flex'
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, TypedDict, cast
+from typing import Final, Literal, TypedDict
 
 from .._native import Cancel
 from .._native import compute as _native
@@ -31,15 +30,26 @@ Backend = _native.Backend
 FloatKind = _native.FloatKind
 Precision = _native.Precision
 
-type _Record = Mapping[str, object]
+# A device has structure (a backend and an index), so it is typed by its parts rather than as a free string; a name
+# such as `'cuda:1'` still parses at run time, as the command line and `THE_DEVICE` spell it.
+type DeviceName = Literal['auto'] | Backend | tuple[Backend, int] | Device
+"""A device as every `device=` argument takes it: `'auto'`, a backend, a `(backend, index)` pair or a `Device`.
 
-BACKENDS: Final = tuple(_native.BACKENDS)
+`'auto'` is the first backend of `BUILT` that reports a device; a backend alone is its device 0.
+
+Example:
+    >>> from thought_embeddings import compute
+    >>> [compute.resolve(name).id for name in ('flex', ('flex', 0), compute.resolve('auto'))][:2]
+    ['flex:0', 'flex:0']
+"""
+
+BACKENDS: Final[tuple[Backend, ...]] = tuple(_native.BACKENDS)
 """Every backend a device name can start with, compiled into this build or not."""
 
-BUILT: Final = tuple(_native.BUILT)
+BUILT: Final[tuple[Backend, ...]] = tuple(_native.BUILT)
 """The backends compiled into this build, in the order `auto` tries them."""
 
-PRECISIONS: Final = tuple(_native.PRECISIONS)
+PRECISIONS: Final[tuple[Precision, ...]] = tuple(_native.PRECISIONS)
 """The precisions a recipe can ask for."""
 
 ComputeError = _native.ComputeError
@@ -133,12 +143,12 @@ def devices() -> tuple[Device, ...]:
     return tuple(Device._from(record) for record in _native.devices())
 
 
-def resolve(device: str = 'auto') -> Device:
+def resolve(device: DeviceName = 'auto') -> Device:
     """Resolves a device by name and says what it is.
 
     Args:
-        device (str): `auto` (the first backend this build holds that reports a device), a backend, or a backend and
-            an index such as `cuda:1`.
+        device (DeviceName): `auto` (the first backend this build holds that reports a device), a backend, a
+            `(backend, index)` pair such as `('cuda', 1)`, or a `Device`.
 
     Returns:
         Device: The device.
@@ -153,6 +163,71 @@ def resolve(device: str = 'auto') -> Device:
         'flex'
     """
     return Device._from(_native.resolve(device))
+
+
+class WarmTileRecord(TypedDict):
+    """One tile of a warmed step's temporal stage, as the native `warm` returns it.
+
+    Attributes:
+        samples (int): Samples per window in the tile.
+        windows (int): Windows the tile holds.
+
+    Example:
+        >>> from thought_embeddings.compute import WarmTileRecord
+        >>> sorted(WarmTileRecord.__required_keys__)
+        ['samples', 'windows']
+    """
+
+    samples: int
+    windows: int
+
+
+class WarmShapeRecord(TypedDict):
+    """One distinct step shape of a warmed run, as the native `warm` returns it: what `WarmShape` is read from.
+
+    Attributes:
+        tiles (list[WarmTileRecord]): The temporal stage's tiles, in rising token order.
+        words (int): Word slots per reading.
+        rows (int): Readings in the batch, padding included.
+        texts (int): Unique texts in the batch.
+        first_ms (float): Milliseconds the first forward and backward pass at this shape took.
+
+    Example:
+        >>> from thought_embeddings.compute import WarmShapeRecord
+        >>> sorted(WarmShapeRecord.__required_keys__)
+        ['first_ms', 'rows', 'texts', 'tiles', 'words']
+    """
+
+    tiles: list[WarmTileRecord]
+    words: int
+    rows: int
+    texts: int
+    first_ms: float
+
+
+class WarmRecord(TypedDict):
+    """One run a device was warmed for, as the native `warm` returns it: what `WarmedRun` is read from.
+
+    Attributes:
+        run (str): The run's name.
+        key (str): The run's key, as 64 hex characters.
+        steps (int): Steps in the epoch read.
+        count (int): Distinct shapes among them.
+        shapes (list[WarmShapeRecord]): Each shape, in the order the epoch first meets it.
+        total_ms (float): Milliseconds the passes took in all.
+
+    Example:
+        >>> from thought_embeddings.compute import WarmRecord
+        >>> sorted(WarmRecord.__required_keys__)
+        ['count', 'key', 'run', 'shapes', 'steps', 'total_ms']
+    """
+
+    run: str
+    key: str
+    steps: int
+    count: int
+    shapes: list[WarmShapeRecord]
+    total_ms: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,17 +262,14 @@ class WarmShape:
     first_ms: float
 
     @staticmethod
-    def _from(record: _Record) -> WarmShape:
+    def _from(record: WarmShapeRecord) -> WarmShape:
         """Reads one shape record."""
         return WarmShape(
-            tiles=tuple(
-                WarmTile(samples=cast('int', tile['samples']), windows=cast('int', tile['windows']))
-                for tile in cast('list[_Record]', record['tiles'])
-            ),
-            words=cast('int', record['words']),
-            rows=cast('int', record['rows']),
-            texts=cast('int', record['texts']),
-            first_ms=cast('float', record['first_ms']),
+            tiles=tuple(WarmTile(samples=tile['samples'], windows=tile['windows']) for tile in record['tiles']),
+            words=record['words'],
+            rows=record['rows'],
+            texts=record['texts'],
+            first_ms=record['first_ms'],
         )
 
 
@@ -222,15 +294,15 @@ class WarmedRun:
     total_ms: float
 
     @staticmethod
-    def _from(record: _Record) -> WarmedRun:
+    def _from(record: WarmRecord) -> WarmedRun:
         """Reads one warmed run's record."""
         return WarmedRun(
-            run=cast('str', record['run']),
-            key=cast('str', record['key']),
-            steps=cast('int', record['steps']),
-            count=cast('int', record['count']),
-            shapes=tuple(WarmShape._from(shape) for shape in cast('list[_Record]', record['shapes'])),
-            total_ms=cast('float', record['total_ms']),
+            run=record['run'],
+            key=record['key'],
+            steps=record['steps'],
+            count=record['count'],
+            shapes=tuple(WarmShape._from(shape) for shape in record['shapes']),
+            total_ms=record['total_ms'],
         )
 
 
@@ -250,7 +322,7 @@ class WarmReport:
 
 
 def warm(
-    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
+    store: Store, experiment: str, dataset: str, *, device: DeviceName = 'auto', cancel: Cancel | None = None
 ) -> WarmReport:
     """Warms a device for an experiment: one forward and backward pass at every distinct step shape of one epoch.
 
@@ -264,7 +336,7 @@ def warm(
         store (Store): The store the dataset and the plan live in.
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
-        device (str): The device, as `resolve` takes it.
+        device (DeviceName): The device, as `resolve` takes it.
         cancel (Cancel | None): Stops the work between two steps when fired; Ctrl-C fires only the call's own child.
 
     Returns:
@@ -303,12 +375,16 @@ __all__ = [
     'Backend',
     'ComputeError',
     'Device',
+    'DeviceName',
     'DeviceRecord',
     'FloatKind',
     'Precision',
+    'WarmRecord',
     'WarmReport',
     'WarmShape',
+    'WarmShapeRecord',
     'WarmTile',
+    'WarmTileRecord',
     'WarmedRun',
     'devices',
     'resolve',

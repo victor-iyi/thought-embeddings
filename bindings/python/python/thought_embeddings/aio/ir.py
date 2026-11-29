@@ -12,12 +12,9 @@ Example:
     True
 """
 
-from typing import cast
-
 from .._native import Cancel
 from .._native import ir as _native
 from ..ir.dataset import Dataset
-from ..ir.layout import _Record
 from ..store import Store
 from ._task import started
 
@@ -40,13 +37,19 @@ async def dataset(store: Store, dataset_id: str, *, cancel: Cancel | None = None
         IngestError: Nothing is pinned under `dataset_id` and no adapter implements it (a mistyped id).
         StoreError: The store failed, or the lookup was stopped.
         KeyboardInterrupt: Ctrl-C stopped the lookup of the recordings.
+
+    Example:
+        >>> import inspect
+        >>> import the
+        >>> inspect.iscoroutinefunction(the.aio.ir.dataset)
+        True
     """
     record = await started(_native.start_dataset_index, store, dataset_id, cancel=cancel)
 
     if record is None:
         return None
 
-    return Dataset._from(cast(_Record, record))
+    return Dataset._from(record)
 
 
 __all__ = ['dataset']

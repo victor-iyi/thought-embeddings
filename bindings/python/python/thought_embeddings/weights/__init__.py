@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, TypedDict
 
 from .._native import weights as _native
 
@@ -31,7 +31,153 @@ Naming = _native.Naming
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-type _Record = Mapping[str, object]
+
+class FormatInfoRecord(TypedDict):
+    """One container as the native `formats` lists it: what `FormatInfo` is read from.
+
+    Attributes:
+        name (Format): The container's name.
+        extension (str): The file extension, without the dot.
+        read (bool): Whether a module's weights are read from it.
+        write (bool): Whether a module's weights are written to it.
+        namings (list[Naming]): The tensor names it can carry.
+        limits (str): What it cannot carry, in one sentence.
+        inspect (bool): Whether `inspect` reads it.
+
+    Example:
+        >>> from thought_embeddings.weights import FormatInfoRecord
+        >>> sorted(FormatInfoRecord.__required_keys__)
+        ['extension', 'inspect', 'limits', 'name', 'namings', 'read', 'write']
+    """
+
+    name: Format
+    extension: str
+    read: bool
+    write: bool
+    namings: list[Naming]
+    limits: str
+    inspect: bool
+
+
+class TensorInfoRecord(TypedDict):
+    """One tensor a file describes, as the native `inspect` returns it: what `TensorInfo` is read from.
+
+    Attributes:
+        name (str): Its path.
+        dtype (str): Its element type in lowercase; a type no container here writes (`f8_e4m3`) keeps its own name.
+        shape (list[int]): Its dimensions, outermost first.
+        offset (int): Where its bytes start, from the start of the file.
+        len (int): How many bytes it has.
+        param_id (int | None): Its Burn parameter id; burnpack only.
+
+    Example:
+        >>> from thought_embeddings.weights import TensorInfoRecord
+        >>> sorted(TensorInfoRecord.__required_keys__)
+        ['dtype', 'len', 'name', 'offset', 'param_id', 'shape']
+    """
+
+    name: str
+    dtype: str
+    shape: list[int]
+    offset: int
+    len: int
+    param_id: int | None
+
+
+class ValueInfoRecord(TypedDict):
+    """One input or output of an ONNX graph.
+
+    Attributes:
+        name (str): The value's name.
+        dtype (str): Its element type in lowercase.
+
+    Example:
+        >>> from thought_embeddings.weights import ValueInfoRecord
+        >>> value: ValueInfoRecord = {'name': 'input', 'dtype': 'f32'}
+        >>> value['dtype']
+        'f32'
+    """
+
+    name: str
+    dtype: str
+
+
+class GraphRecord(TypedDict):
+    """An ONNX graph's summary, as `inspect` gives it.
+
+    Attributes:
+        ir_version (int): The ONNX IR version.
+        opset (int): The operator set version.
+        producer (str): What wrote the graph.
+        name (str): The graph's name.
+        inputs (list[ValueInfoRecord]): Its inputs.
+        outputs (list[ValueInfoRecord]): Its outputs.
+        nodes (int): Its nodes.
+        operators (dict[str, int]): How many nodes each operator has, by the operator's name.
+        initializers (int): Its initializers: the weights it carries.
+
+    Example:
+        >>> from thought_embeddings.weights import GraphRecord
+        >>> 'operators' in GraphRecord.__required_keys__
+        True
+    """
+
+    ir_version: int
+    opset: int
+    producer: str
+    name: str
+    inputs: list[ValueInfoRecord]
+    outputs: list[ValueInfoRecord]
+    nodes: int
+    operators: dict[str, int]
+    initializers: int
+
+
+class ArchiveEntryRecord(TypedDict):
+    """One zip entry of a PyTorch archive, as `inspect` gives it.
+
+    Attributes:
+        name (str): Its path in the archive.
+        offset (int): Where its data starts, from the start of the file.
+        len (int): Its data's length in the file.
+        compressed (bool): Whether the data is compressed.
+
+    Example:
+        >>> from thought_embeddings.weights import ArchiveEntryRecord
+        >>> entry: ArchiveEntryRecord = {'name': 'archive/data.pkl', 'offset': 64, 'len': 9, 'compressed': False}
+        >>> entry['len']
+        9
+    """
+
+    name: str
+    offset: int
+    len: int
+    compressed: bool
+
+
+class ContentsRecord(TypedDict):
+    """What a weight file holds, as the native `inspect` returns it: what `Contents` is read from.
+
+    Attributes:
+        format (Format): The container.
+        tensors (list[TensorInfoRecord]): The tensors, in file order.
+        metadata (dict[str, str]): The string metadata the container carries, by key.
+        graph (GraphRecord | None): The graph's summary, for ONNX; None otherwise.
+        entries (list[ArchiveEntryRecord]): The zip entries, for a PyTorch archive; empty otherwise.
+
+    Example:
+        >>> from thought_embeddings.weights import ContentsRecord
+        >>> sorted(ContentsRecord.__required_keys__)
+        ['entries', 'format', 'graph', 'metadata', 'tensors']
+    """
+
+    format: Format
+    tensors: list[TensorInfoRecord]
+    # The container's own metadata: its keys are whatever the file's writer chose.
+    metadata: dict[str, str]
+    graph: GraphRecord | None
+    entries: list[ArchiveEntryRecord]
+
 
 FORMATS: Final = tuple(_native.FORMATS)
 """The containers, by name."""
@@ -75,16 +221,16 @@ class FormatInfo:
     inspect: bool
 
     @staticmethod
-    def _from(record: _Record) -> FormatInfo:
+    def _from(record: FormatInfoRecord) -> FormatInfo:
         """Reads one container record."""
         return FormatInfo(
-            name=cast('Format', record['name']),
-            extension=cast('str', record['extension']),
-            read=cast('bool', record['read']),
-            write=cast('bool', record['write']),
-            namings=tuple(cast('list[Naming]', record['namings'])),
-            limits=cast('str', record['limits']),
-            inspect=cast('bool', record['inspect']),
+            name=record['name'],
+            extension=record['extension'],
+            read=record['read'],
+            write=record['write'],
+            namings=tuple(record['namings']),
+            limits=record['limits'],
+            inspect=record['inspect'],
         )
 
 
@@ -109,15 +255,15 @@ class TensorInfo:
     param_id: int | None
 
     @staticmethod
-    def _from(record: _Record) -> TensorInfo:
+    def _from(record: TensorInfoRecord) -> TensorInfo:
         """Reads one tensor record."""
         return TensorInfo(
-            name=cast('str', record['name']),
-            dtype=cast('str', record['dtype']),
-            shape=tuple(cast('list[int]', record['shape'])),
-            offset=cast('int', record['offset']),
-            len=cast('int', record['len']),
-            param_id=cast('int | None', record['param_id']),
+            name=record['name'],
+            dtype=record['dtype'],
+            shape=tuple(record['shape']),
+            offset=record['offset'],
+            len=record['len'],
+            param_id=record['param_id'],
         )
 
 
@@ -136,18 +282,18 @@ class Contents:
     format: Format
     tensors: tuple[TensorInfo, ...]
     metadata: Mapping[str, str] = field(hash=False)
-    graph: _Record | None = field(hash=False)
-    entries: tuple[_Record, ...] = field(hash=False)
+    graph: GraphRecord | None = field(hash=False)
+    entries: tuple[ArchiveEntryRecord, ...] = field(hash=False)
 
     @staticmethod
-    def _from(record: _Record) -> Contents:
+    def _from(record: ContentsRecord) -> Contents:
         """Reads one contents record."""
         return Contents(
-            format=cast('Format', record['format']),
-            tensors=tuple(TensorInfo._from(tensor) for tensor in cast('list[_Record]', record['tensors'])),
-            metadata=MappingProxyType(dict(cast('Mapping[str, str]', record['metadata']))),
-            graph=None if (graph := cast('_Record | None', record['graph'])) is None else MappingProxyType(dict(graph)),
-            entries=tuple(MappingProxyType(dict(entry)) for entry in cast('list[_Record]', record['entries'])),
+            format=record['format'],
+            tensors=tuple(TensorInfo._from(tensor) for tensor in record['tensors']),
+            metadata=MappingProxyType(record['metadata']),
+            graph=record['graph'],
+            entries=tuple(record['entries']),
         )
 
 
@@ -192,6 +338,7 @@ def inspect(path: str | PathLike[str]) -> Contents:
     return Contents._from(_native.inspect(path))
 
 
+# PyTorch is optional and absent from the package's environment, so `torch.Tensor` cannot be named in the signature.
 def to_torch(path: str | PathLike[str]) -> dict[str, object]:
     """Reads a weight file's tensors as PyTorch tensors, by name.
 
@@ -224,11 +371,17 @@ def to_torch(path: str | PathLike[str]) -> dict[str, object]:
 __all__ = [
     'FORMATS',
     'NAMINGS',
+    'ArchiveEntryRecord',
     'Contents',
+    'ContentsRecord',
     'Format',
     'FormatInfo',
+    'FormatInfoRecord',
+    'GraphRecord',
     'Naming',
     'TensorInfo',
+    'TensorInfoRecord',
+    'ValueInfoRecord',
     'Weights',
     'WeightsError',
     'export',

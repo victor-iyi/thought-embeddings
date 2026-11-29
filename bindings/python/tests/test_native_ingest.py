@@ -17,12 +17,22 @@ from conftest import CORPUS, PARITY, RefusingProxy
 
 import thought_embeddings
 from thought_embeddings import _native
+from thought_embeddings.ingest import (
+    BuildRecord,
+    ParityRecord,
+    Probe,
+    SourceFileRecord,
+    SourceIndexRecord,
+    UnitRecord,
+    VerifyRecord,
+)
+from thought_embeddings.ingest.schema import PathStats, VariableProbe
 
 ingest = _native.ingest
 ir = _native.ir
 
-# The native records are JSON trees, typed `dict[str, object]`; the tests index deep into them, so they read them
-# through this one alias rather than narrowing every level.
+# The tests index deep into the native records, keys the build was asked for included, so they read them through
+# this one alias rather than narrowing every level.
 type Tree = Any
 """A native record as the tests read it."""
 
@@ -76,14 +86,14 @@ def remove_artifact(root: Path) -> None:
 
 
 @pytest.fixture
-def built(store: thought_embeddings.Store) -> dict[str, object]:
+def built(store: thought_embeddings.Store) -> BuildRecord:
     """The fixture corpus built once into an empty store, as the native call reports it.
 
     Args:
         store (thought_embeddings.Store): An empty store.
 
     Returns:
-        dict[str, object]: The build summary.
+        BuildRecord: The build summary.
     """
     return ingest.build(store, 'zuco1', CORPUS, jobs=1)
 
@@ -107,9 +117,7 @@ def test_a_build_reports_what_it_did_and_a_rerun_does_nothing(store: thought_emb
     assert again['key'] == first['key']
 
 
-def test_the_source_index_names_each_units_native_artifact(
-    store: thought_embeddings.Store, built: dict[str, object]
-) -> None:
+def test_the_source_index_names_each_units_native_artifact(store: thought_embeddings.Store, built: BuildRecord) -> None:
     """`source_index` adds the index key and each unit's native artifact directory to the record."""
     index = ingest.source_index(store, 'zuco1')
 
@@ -121,26 +129,31 @@ def test_the_source_index_names_each_units_native_artifact(
     assert isinstance(units, list) and len(units) == 2
 
     for unit in units:
-        assert Path(unit['root']).is_dir()
+        root = unit['root']
+
+        assert root is not None and Path(root).is_dir()
 
 
 def test_a_unit_whose_native_artifact_is_gone_is_an_ingest_error(
-    store: thought_embeddings.Store, built: dict[str, object]
+    store: thought_embeddings.Store, built: BuildRecord
 ) -> None:
     """A source index that names an artifact the store no longer has is an error telling the caller to rebuild."""
     index = ingest.source_index(store, 'zuco1')
 
     assert index is not None
 
-    unit = index['units'][0]  # type: ignore[index]
-    remove_artifact(Path(unit['root']))
+    root = index['units'][0]['root']
+
+    assert root is not None
+
+    remove_artifact(Path(root))
 
     with pytest.raises(ingest.IngestError, match='is not in the store; build the dataset again'):
         ingest.source_index(store, 'zuco1')
 
 
 def test_the_dataset_index_resolves_every_recording_in_the_store(
-    store: thought_embeddings.Store, built: dict[str, object]
+    store: thought_embeddings.Store, built: BuildRecord
 ) -> None:
     """`dataset_index` carries the pinned key and each recording's directory, and each opens as a valid recording."""
     index = tree(ir.dataset_index(store, 'zuco1'))
@@ -158,9 +171,7 @@ def test_the_dataset_index_resolves_every_recording_in_the_store(
     assert [entry['id']['subject'] for entry in index['recordings']] == ['ZAA', 'ZAB']
 
 
-def test_a_dataset_whose_recording_is_gone_is_an_ir_error(
-    store: thought_embeddings.Store, built: dict[str, object]
-) -> None:
+def test_a_dataset_whose_recording_is_gone_is_an_ir_error(store: thought_embeddings.Store, built: BuildRecord) -> None:
     """A pinned dataset index naming a recording the store lost raises `IrError`, never a partial index."""
     index = tree(ir.dataset_index(store, 'zuco1'))
 
@@ -172,9 +183,7 @@ def test_a_dataset_whose_recording_is_gone_is_an_ir_error(
         ir.dataset_index(store, 'zuco1')
 
 
-def test_the_first_recording_that_is_gone_is_the_one_named(
-    store: thought_embeddings.Store, built: dict[str, object]
-) -> None:
+def test_the_first_recording_that_is_gone_is_the_one_named(store: thought_embeddings.Store, built: BuildRecord) -> None:
     """With several recordings lost, the error names the first in index order, whichever lookup finished first."""
     index = tree(ir.dataset_index(store, 'zuco1'))
 
@@ -200,7 +209,7 @@ def test_the_dataset_index_of_an_unbuilt_or_unknown_dataset(store: thought_embed
 
 
 def test_a_dataset_pinned_under_an_id_no_adapter_implements_is_read_by_its_pin(
-    store: thought_embeddings.Store, built: dict[str, object]
+    store: thought_embeddings.Store, built: BuildRecord
 ) -> None:
     """Reading THE-IR needs the pin, not an adapter: a dataset lowered by an adapter this build does not list reads."""
     store.pin('dataset.demo', str(built['key']))
@@ -222,15 +231,13 @@ def test_a_build_hands_back_the_indexes_it_pinned_only_when_asked(store: thought
 
     asked = ingest.build(store, 'zuco1', CORPUS, jobs=1, dataset_index=True, source_index=True)
 
-    assert asked['dataset_index'] == ir.dataset_index(store, 'zuco1')
-    assert asked['source_index'] == ingest.source_index(store, 'zuco1')
-    assert tree(asked['dataset_index'])['key'] == asked['key'] == plain['key']
-    assert tree(asked['source_index'])['key'] == asked['source'] == plain['source']
+    assert asked.get('dataset_index') == ir.dataset_index(store, 'zuco1')
+    assert asked.get('source_index') == ingest.source_index(store, 'zuco1')
+    assert tree(asked.get('dataset_index'))['key'] == asked['key'] == plain['key']
+    assert tree(asked.get('source_index'))['key'] == asked['source'] == plain['source']
 
 
-def test_a_verify_hands_back_the_source_index_it_published(
-    store: thought_embeddings.Store, built: dict[str, object]
-) -> None:
+def test_a_verify_hands_back_the_source_index_it_published(store: thought_embeddings.Store, built: BuildRecord) -> None:
     """The verify summary carries the republished source index, equal to a read through the moved pin."""
     record = ingest.verify(store, 'zuco1', PARITY, jobs=1)
 
@@ -356,9 +363,9 @@ def test_a_store_with_a_remote_locates_every_artifact_it_fetched_into_its_own_fo
 
     assert fetched['key'] == built['key']
 
-    recordings = cast(Entries, cast(dict[str, object], fetched['dataset_index'])['recordings'])
-    units = cast(Entries, cast(dict[str, object], fetched['source_index'])['units'])
-    expected = cast(Entries, cast(dict[str, object], built['dataset_index'])['recordings'])
+    recordings = cast(Entries, tree(fetched)['dataset_index']['recordings'])
+    units = cast(Entries, tree(fetched)['source_index']['units'])
+    expected = cast(Entries, tree(built)['dataset_index']['recordings'])
 
     assert [entry['key'] for entry in recordings] == [entry['key'] for entry in expected]
     assert all(Path(entry['root']).is_relative_to(tmp_path / 'two') for entry in recordings)
@@ -384,7 +391,7 @@ def test_fetch_and_build_check_the_dataset_and_source_before_any_download(
 
 
 def test_verify_reads_the_parity_when_no_folder_is_given(
-    store: thought_embeddings.Store, built: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    store: thought_embeddings.Store, built: BuildRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Without `references`, the folder is `$THE_PARITY/<id>`; a missing one is named in the error, not passed."""
     monkeypatch.setenv('THE_PARITY', str(tmp_path / 'parity'))
@@ -399,15 +406,20 @@ def test_verify_reads_the_parity_when_no_folder_is_given(
         (False, [('a.mat', 'pass')], 'not verified: 0 unchecked, 0 failed'),
         (True, [('a.mat', 'pass'), ('b.mat', 'unchecked')], 'not verified: 1 unchecked, 0 failed'),
         (True, [('a.mat', 'fail')], 'failed: a.mat'),
-        (True, [('a.mat', 'maybe')], 'unknown parity state "maybe"'),
     ],
 )
 def test_the_source_gate_refuses_anything_short_of_verified_and_all_passed(
-    verified: bool, files: list[tuple[str, str]], refusal: str
+    verified: bool, files: list[tuple[str, ingest.ParityState]], refusal: str
 ) -> None:
-    """The gate passes only a verified index whose units all passed; an unknown state is refused, not ignored."""
+    """The gate passes only a verified index whose units all passed."""
     with pytest.raises(ingest.IngestError, match=refusal):
         ingest.require_verified(verified, files)
+
+
+def test_the_source_gate_refuses_a_state_outside_the_closed_set_naming_the_three() -> None:
+    """An unknown parity state is a `ValueError` at the boundary that lists every state, never ignored."""
+    with pytest.raises(ValueError, match='choose one of unchecked, pass, fail'):
+        ingest.require_verified(True, [('a.mat', cast('ingest.ParityState', 'maybe'))])
 
 
 def test_the_source_gate_passes_a_verified_index() -> None:
@@ -454,7 +466,7 @@ def test_layout_name_tables_follow_the_rust_enumerations() -> None:
 
 
 def test_integers_cross_as_int_and_only_real_valued_fields_as_float(
-    store: thought_embeddings.Store, built: dict[str, object]
+    store: thought_embeddings.Store, built: BuildRecord
 ) -> None:
     """Counts, sizes and versions arrive as `int`, never as an equal float; only rates and positions are floats."""
     assert type(built['parsed']) is int and type(built['lowered']) is int
@@ -528,3 +540,56 @@ def test_build_with_fetch_resolves_a_source_folder_that_does_not_exist_yet(
 
     assert proxy.requests and all('osf.io' in line for line in proxy.requests), proxy.requests
     assert store.status().artifacts == 0
+
+
+def keys(record: type) -> frozenset[str]:
+    """Every key a `TypedDict` declares, required or not.
+
+    Args:
+        record (type): The `TypedDict`.
+
+    Returns:
+        frozenset[str]: Its keys.
+    """
+    return frozenset(getattr(record, '__required_keys__') | getattr(record, '__optional_keys__'))
+
+
+def has_its_keys(record: object, typed: type) -> bool:
+    """Whether a record holds every required key of its `TypedDict` and no key it does not declare.
+
+    Args:
+        record (object): A record the native module returned.
+        typed (type): The `TypedDict` that names it.
+
+    Returns:
+        bool: Whether the keys match.
+    """
+    found = set(tree(record))
+
+    return getattr(typed, '__required_keys__') <= found <= keys(typed)
+
+
+def test_the_engine_records_have_exactly_their_typed_keys(store: thought_embeddings.Store) -> None:
+    """A build with both indexes, its source index, a verify and a probe each match their `TypedDict`, nested too."""
+    built = ingest.build(store, 'zuco1', CORPUS, 1, False, dataset_index=True, source_index=True)
+
+    assert has_its_keys(built, BuildRecord) and set(built) == keys(BuildRecord)
+
+    index = ingest.source_index(store, 'zuco1')
+
+    assert index is not None and has_its_keys(index, SourceIndexRecord)
+
+    for unit in index['units']:
+        assert has_its_keys(unit, UnitRecord) and has_its_keys(unit['parity'], ParityRecord)
+        assert all(has_its_keys(file, SourceFileRecord) for file in unit['sources'])
+
+    verified = ingest.verify(store, 'zuco1', PARITY)
+
+    assert has_its_keys(verified, VerifyRecord)
+    assert all(has_its_keys(unit['parity'], ParityRecord) for unit in verified['source_index']['units'])
+
+    probed = ingest.probe(CORPUS / 'resultsZAA_NR.mat')
+
+    assert has_its_keys(probed, Probe)
+    assert all(has_its_keys(variable, VariableProbe) for variable in probed['variables'])
+    assert all(has_its_keys(stats, PathStats) for variable in probed['variables'] for stats in variable['paths'])

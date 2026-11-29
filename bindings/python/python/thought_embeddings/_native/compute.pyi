@@ -5,7 +5,7 @@
 
 from typing import Final, Literal, final
 
-from thought_embeddings.compute import DeviceRecord
+from thought_embeddings.compute import DeviceName, DeviceRecord, WarmRecord
 
 from . import Cancel, Task
 from .store import Store
@@ -93,12 +93,12 @@ def devices() -> list[DeviceRecord]:
         'flex:0'
     """
 
-def resolve(device: str = 'auto') -> DeviceRecord:
+def resolve(device: DeviceName = 'auto') -> DeviceRecord:
     """Resolves a device by name and says what it is.
 
     Args:
-        device (str): `auto` (the first backend this build holds that reports a device), a backend (`flex`, `metal`,
-            `cuda`, `rocm`, `vulkan`), or a backend and an index (`cuda:1`).
+        device (DeviceName): `auto` (the first backend this build holds that reports a device), a backend (`flex`,
+            `metal`, `cuda`, `rocm`, `vulkan`), a `(backend, index)` pair such as `('cuda', 1)`, or a resolved `Device`.
 
     Returns:
         DeviceRecord: The device's record, as `devices` lists it.
@@ -110,10 +110,12 @@ def resolve(device: str = 'auto') -> DeviceRecord:
     Example:
         >>> _native.compute.resolve('flex')['id']
         'flex:0'
+        >>> _native.compute.resolve(('flex', 0))['id']
+        'flex:0'
     """
 
 def start_warm(
-    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
+    store: Store, experiment: str, dataset: str, *, device: DeviceName = 'auto', cancel: Cancel | None = None
 ) -> Task:
     """Starts `warm` and returns its `Task` at once: the passes run on a Task thread.
 
@@ -123,7 +125,7 @@ def start_warm(
         store (Store): The store the dataset and the plan live in.
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
-        device (str): The device, as `resolve` takes it.
+        device (DeviceName): The device, as `resolve` takes it.
         cancel (Cancel | None): Stops the work between two steps when fired.
 
     Returns:
@@ -135,8 +137,8 @@ def start_warm(
     """
 
 def warm(
-    store: Store, experiment: str, dataset: str, *, device: str = 'auto', cancel: Cancel | None = None
-) -> list[dict[str, object]]:
+    store: Store, experiment: str, dataset: str, *, device: DeviceName = 'auto', cancel: Cancel | None = None
+) -> list[WarmRecord]:
     """Warms a device for an experiment: one forward and one backward pass at every distinct step shape of one epoch.
 
     The experiment is planned on the dataset as the catalogue says (every arm, fold and seed), and one run per distinct
@@ -149,14 +151,14 @@ def warm(
         store (Store): The store the dataset and the plan live in.
         experiment (str): The catalogue's experiment.
         dataset (str): The dataset it is planned on.
-        device (str): The device, as `resolve` takes it.
+        device (DeviceName): The device, as `resolve` takes it: `'auto'`, a backend, a `(backend, index)` pair or a
+            `Device`.
         cancel (Cancel | None): Stops the work between two steps when fired; Ctrl-C fires only the call's own child of
             it.
 
     Returns:
-        list[dict[str, object]]: One record per run warmed: `run` (its name), `key`, `steps` (in the epoch read),
-        `count` (distinct shapes), `shapes` (each with its `tiles`, `words`, `rows`, `texts` and `first_ms`) and
-        `total_ms`.
+        list[WarmRecord]: One record per run warmed: `run` (its name), `key`, `steps` (in the epoch read), `count`
+        (distinct shapes), `shapes` (each with its `tiles`, `words`, `rows`, `texts` and `first_ms`) and `total_ms`.
 
     Raises:
         ComputeError: The device name does not parse or names no device here, or the experiment cannot be planned

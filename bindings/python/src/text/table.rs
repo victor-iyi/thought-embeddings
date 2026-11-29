@@ -8,7 +8,7 @@ use the::store::{Cancel, Key, Npy, Outcome, Store};
 use the::verdict::VerdictError;
 use the::verdict::artifacts::text::{PieceFiles, TextLevel, open_pieces};
 
-use super::{DatasetArg, DatasetGiven, TextError, level_of, to_py_text, view_of};
+use super::{DatasetArg, DatasetGiven, TextError, to_py_text, view_of};
 use crate::arrays::{Uint16Array, bytes_as};
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::choice::Choice;
@@ -201,7 +201,7 @@ fn tabling(
   dataset,
   *,
   tokenizer,
-  level: "TextLevel" = "sentence",
+  level = Choice(TextLevel::Sentence),
   cancel = None,
 ) -> "PieceTable")]
 pub(crate) fn piece_table(
@@ -209,11 +209,11 @@ pub(crate) fn piece_table(
   store: &PyStore,
   dataset: DatasetGiven<'_>,
   tokenizer: &str,
-  level: &str,
+  level: Choice<TextLevel>,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyPieceTable> {
   let dataset = DatasetArg::of(dataset, None)?;
-  let body = tabling(store.inner.clone(), dataset, tokenizer.to_owned(), level_of(level)?);
+  let body = tabling(store.inner.clone(), dataset, tokenizer.to_owned(), level.0);
   let cancel = job_cancel(cancel.map(Bound::get));
   let watch = cancel.clone();
 
@@ -245,7 +245,7 @@ pub(crate) fn piece_table(
   dataset,
   *,
   tokenizer,
-  level: "TextLevel" = "sentence",
+  level = Choice(TextLevel::Sentence),
   cancel = None,
 ))]
 pub(crate) fn start_piece_table(
@@ -253,11 +253,11 @@ pub(crate) fn start_piece_table(
   store: &PyStore,
   dataset: DatasetGiven<'_>,
   tokenizer: &str,
-  level: &str,
+  level: Choice<TextLevel>,
   cancel: Option<&Bound<'_, PyCancel>>,
 ) -> PyResult<PyTask> {
   let dataset = DatasetArg::of(dataset, None)?;
-  let body = tabling(store.inner.clone(), dataset, tokenizer.to_owned(), level_of(level)?);
+  let body = tabling(store.inner.clone(), dataset, tokenizer.to_owned(), level.0);
 
   crate::anchor_workspace();
 

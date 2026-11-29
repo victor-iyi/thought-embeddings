@@ -4,17 +4,21 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyString, PyTuple};
 use the::ir::EventKind;
 use the::store::Closed;
-use the::view::{Epoch, Fit, FoldFrame, Per, Prepared, Role, Signal, Split, View, ViewError as Error};
+use the::train::catalog::ProtocolName;
+use the::view::{
+  Containment, Epoch, Fit, FoldFrame, Per, Policy, Prepared, Role, Signal, Split, View, ViewError as Error,
+};
 
 use super::build::{epoch_spec, signal_of, split_spec};
 use super::fitted::PyFitted;
 use super::folds::{Asked, PyFoldFrame};
 use super::frame::PyFrame;
 use super::tables::{PyEpochs, PyMasks, PyNan, PySplits};
-use crate::choice::parse;
+use crate::choice::Choice;
+use crate::convert::quoted;
 
 /// A transform `Frame.fit` and `View.prepare` take, by name: its parameters are separate arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
@@ -26,35 +30,47 @@ pub(crate) enum TransformName {
   Euclidean,
 }
 
-/// Role names from one name or any iterable of names (a list, a tuple, a set).
+/// Roles from one name or any iterable of names (a list, a tuple, a set), each read as a [`Role`] as it crosses.
 ///
 /// # Errors
 ///
-/// `TypeError` if `roles` is neither a string nor an iterable of strings.
-fn role_names(roles: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
-  if let Ok(one) = roles.extract::<String>() {
-    return Ok(vec![one]);
+/// `TypeError` if `roles` is neither a string nor an iterable of strings; `ValueError` naming every role for a name
+/// that is none of them.
+fn roles_of(roles: &Bound<'_, PyAny>) -> PyResult<Vec<Role>> {
+  let refused = || PyTypeError::new_err("roles must be a role name or an iterable of role names");
+
+  if roles.is_instance_of::<PyString>() {
+    return Ok(vec![roles.extract::<Choice<Role>>()?.0]);
   }
 
   roles
     .try_iter()
-    .and_then(|names| names.map(|name| name?.extract::<String>()).collect())
-    .map_err(|_| PyTypeError::new_err("roles must be a role name or an iterable of role names"))
+    .map_err(|_| refused())?
+    .map(|name| {
+      let name = name?;
+
+      if !name.is_instance_of::<PyString>() {
+        return Err(refused());
+      }
+
+      name.extract::<Choice<Role>>().map(|Choice(role)| role)
+    })
+    .collect()
 }
 
 /// The fit `Frame.fit` and the batch forms take their arguments as; `None` when no transform is asked for.
 ///
 /// # Errors
 ///
-/// `ValueError` for an unknown transform, role or `per`, or a shrinkage that does not belong to the transform;
-/// `TypeError` for roles that are not names.
+/// `ValueError` for an unknown role or a shrinkage that does not belong to the transform; `TypeError` for roles that
+/// are not names.
 pub(super) fn fit_of(
-  transform: Option<&str>,
+  transform: Option<Choice<TransformName>>,
   roles: Option<&Bound<'_, PyAny>>,
-  per: Option<&str>,
+  per: Option<Choice<Per>>,
   shrinkage: f64,
 ) -> PyResult<Option<Fit>> {
-  let Some(transform) = transform else {
+  let Some(Choice(transform)) = transform else {
     if roles.is_some() || per.is_some() || shrinkage != 0.0 {
       return Err(PyValueError::new_err(
         "roles, per and shrinkage apply to a transform; give one",
@@ -64,7 +80,7 @@ pub(super) fn fit_of(
     return Ok(None);
   };
 
-  let mut fit = match parse::<TransformName>(transform)? {
+  let mut fit = match transform {
     TransformName::Zscore if shrinkage != 0.0 => {
       return Err(PyValueError::new_err("shrinkage applies to euclidean, not zscore"));
     }
@@ -73,15 +89,11 @@ pub(super) fn fit_of(
   };
 
   if let Some(roles) = roles {
-    let roles: Vec<Role> = role_names(roles)?
-      .iter()
-      .map(|name| parse::<Role>(name))
-      .collect::<PyResult<_>>()?;
-    fit = fit.roles_of(&roles);
+    fit = fit.roles_of(&roles_of(roles)?);
   }
 
-  if let Some(per) = per {
-    fit = fit.per_of(parse::<Per>(per)?);
+  if let Some(Choice(per)) = per {
+    fit = fit.per_of(per);
   }
 
   Ok(Some(fit))
@@ -93,9 +105,9 @@ pub(super) fn fit_of(
 ///
 /// As [`fit_of`].
 pub(super) fn fit_for(
-  transform: &str,
+  transform: Choice<TransformName>,
   roles: Option<&Bound<'_, PyAny>>,
-  per: Option<&str>,
+  per: Option<Choice<Per>>,
   shrinkage: f64,
 ) -> PyResult<Fit> {
   fit_of(Some(transform), roles, per, shrinkage)?.ok_or_else(|| PyValueError::new_err("a transform is needed"))
@@ -116,7 +128,8 @@ pub(crate) fn folds_of(folds: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Aske
       Ok(Some(Asked::All))
     } else {
       Err(PyValueError::new_err(format!(
-        "folds must be 'all' or fold indexes, not {word:?}"
+        "folds must be 'all' or fold indexes, not {}",
+        quoted(&word)
       )))
     };
   }
@@ -131,19 +144,19 @@ pub(crate) fn folds_of(folds: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Aske
 /// What `View.prepare` was asked, as the Python arguments spell it.
 pub(super) struct Wanted<'a, 'py> {
   /// The anchor event kind of the epochs.
-  pub(super) anchor: &'a str,
+  pub(super) anchor: Choice<EventKind>,
   /// The stream's name.
   pub(super) stream: &'a str,
   /// The masks' and the split's unit kind.
-  pub(super) unit: &'a str,
+  pub(super) unit: Choice<EventKind>,
   /// The epochs' window around each anchor.
   pub(super) window: Option<(i64, i64)>,
   /// The epochs' segment policy.
-  pub(super) policy: &'a str,
+  pub(super) policy: Choice<Policy>,
   /// The epochs' containment.
-  pub(super) containment: &'a str,
+  pub(super) containment: Choice<Containment>,
   /// The split's protocol.
-  pub(super) protocol: &'a str,
+  pub(super) protocol: Choice<ProtocolName>,
   /// The split's seed.
   pub(super) seed: u64,
   /// The split's percent.
@@ -157,11 +170,11 @@ pub(super) struct Wanted<'a, 'py> {
   /// The folds to prepare.
   pub(super) folds: Option<&'a Bound<'py, PyAny>>,
   /// The fit's transform.
-  pub(super) transform: Option<&'a str>,
+  pub(super) transform: Option<Choice<TransformName>>,
   /// The fit's roles.
   pub(super) roles: Option<&'a Bound<'py, PyAny>>,
   /// The fit's pooling.
-  pub(super) per: Option<&'a str>,
+  pub(super) per: Option<Choice<Per>>,
   /// The fit's shrinkage.
   pub(super) shrinkage: f64,
 }
@@ -202,9 +215,9 @@ impl Request {
         wanted.window,
         wanted.policy,
         wanted.containment,
-      )?,
-      unit: parse::<EventKind>(wanted.unit)?,
-      split: split_spec(wanted.protocol, wanted.unit, wanted.seed, wanted.percent)?,
+      ),
+      unit: wanted.unit.0,
+      split: split_spec(wanted.protocol, wanted.unit, wanted.seed, wanted.percent),
       signal: signal_of(wanted.reference, wanted.rate),
       fold: wanted.fold,
       folds: folds_of(wanted.folds)?,

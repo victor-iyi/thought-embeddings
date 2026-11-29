@@ -7,11 +7,12 @@ use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use the::store::{Cancel, Key, Store};
 use the::verdict::{
-  Bootstrap, Cosine, Fit, FloorInputs, FloorSpec, Gallery, GallerySpec, ModelFit, Normalised, Readings, Scorecard,
-  ScorecardRequest, ScoringContext, VerdictError as Error, cached_scorecard, column_readings, evaluate,
+  Bootstrap, Cosine, Fit, FloorInputs, FloorSpec, Gallery, GalleryName, GallerySpec, ModelFit, Normalised, Readings,
+  Scorecard, ScorecardRequest, ScoringContext, VerdictError as Error, cached_scorecard, column_readings, evaluate,
 };
 
 use crate::arrays::ints;
+use crate::convert::quoted;
 use crate::store::PyStore;
 use crate::verdict::embeddings::{PyEmbeddings, SourceHandle};
 use crate::verdict::{floor_spec, gallery_spec};
@@ -55,8 +56,9 @@ impl TrainedOn {
         "undeclared" => Ok(Self::Undeclared),
         "all-but-holdout" => Ok(Self::AllButHoldout),
         other => Err(PyValueError::new_err(format!(
-          "trained_on={other:?}: give the subjects the model was trained on as a list, or 'undeclared', or \
-           'all-but-holdout'"
+          "trained_on={}: give the subjects the model was trained on as a list, or 'undeclared', or \
+           'all-but-holdout'",
+          quoted(other)
         ))),
       };
     }
@@ -89,7 +91,8 @@ impl TrainedOn {
       Self::Subjects(names) => {
         if let Some(unknown) = names.iter().find(|name| !readings.subjects().contains(name)) {
           return Err(PyKeyError::new_err(format!(
-            "trained_on names {unknown:?}, which the readings lack; they hold {}",
+            "trained_on names {}, which the readings lack; they hold {}",
+            quoted(unknown),
             readings.subjects().join(", ")
           )));
         }
@@ -113,7 +116,7 @@ impl Settings {
   )]
   pub(super) fn new(
     embeddings: &PyEmbeddings,
-    gallery: &str,
+    gallery: GalleryName,
     tol: Option<u32>,
     floors: Option<Vec<String>>,
     seed: u64,
@@ -186,12 +189,12 @@ pub(super) fn query_rows(
 /// # Errors
 ///
 /// `ValueError` naming the first repeat.
-pub(super) fn distinct<T: std::hash::Hash + Eq + std::fmt::Debug>(what: &str, values: &[T]) -> PyResult<()> {
+pub(super) fn distinct<T: std::hash::Hash + Eq + std::fmt::Display>(what: &str, values: &[T]) -> PyResult<()> {
   let mut seen = HashSet::with_capacity(values.len());
 
   match values.iter().find(|&value| !seen.insert(value)) {
     Some(repeat) => Err(PyValueError::new_err(format!(
-      "{what} repeats {repeat:?}; give each once"
+      "{what} names {repeat} twice; give each once"
     ))),
     None => Ok(()),
   }
@@ -208,7 +211,8 @@ pub(super) fn subject_rows(readings: &Readings, name: &str) -> PyResult<Vec<usiz
     .map(|index| readings.rows_of(index))
     .ok_or_else(|| {
       PyKeyError::new_err(format!(
-        "no subject {name:?}; the readings hold {}",
+        "no subject {}; the readings hold {}",
+        quoted(name),
         readings.subjects().join(", ")
       ))
     })

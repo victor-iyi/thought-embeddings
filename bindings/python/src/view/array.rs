@@ -26,20 +26,6 @@ const NDARRAY: PyStaticExpr = PyStaticExpr::Attribute {
   attr: "NDArray",
 };
 
-/// `dict[str, object]`, in a type hint.
-const RECORD: PyStaticExpr = PyStaticExpr::Subscript {
-  value: &PyStaticExpr::Name { id: "dict" },
-  slice: &PyStaticExpr::Tuple {
-    elts: &[PyStaticExpr::Name { id: "str" }, PyStaticExpr::Name { id: "object" }],
-  },
-};
-
-/// `list[dict[str, object]]`, in a type hint.
-const RECORDS: PyStaticExpr = PyStaticExpr::Subscript {
-  value: &PyStaticExpr::Name { id: "list" },
-  slice: &RECORD,
-};
-
 /// A type a NumPy array can hold, by its buffer-protocol format code.
 pub(crate) trait Element: Copy + Send + Sync + 'static {
   /// The `struct` format code of the type, in native byte order.
@@ -79,36 +65,6 @@ impl<'py, T: Element> IntoPyObject<'py> for NdArray<'py, T> {
   type Error = Infallible;
 
   const OUTPUT_TYPE: PyStaticExpr = T::ARRAY;
-
-  fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
-    Ok(self.0)
-  }
-}
-
-/// A record (a serialised Rust value) as a `dict`, typed `dict[str, object]` in the stubs.
-pub(crate) struct Record<'py>(pub(crate) Bound<'py, PyAny>);
-
-impl<'py> IntoPyObject<'py> for Record<'py> {
-  type Target = PyAny;
-  type Output = Bound<'py, PyAny>;
-  type Error = Infallible;
-
-  const OUTPUT_TYPE: PyStaticExpr = RECORD;
-
-  fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
-    Ok(self.0)
-  }
-}
-
-/// Records as a `list` of `dict`s, typed `list[dict[str, object]]` in the stubs.
-pub(crate) struct Records<'py>(pub(crate) Bound<'py, PyAny>);
-
-impl<'py> IntoPyObject<'py> for Records<'py> {
-  type Target = PyAny;
-  type Output = Bound<'py, PyAny>;
-  type Error = Infallible;
-
-  const OUTPUT_TYPE: PyStaticExpr = RECORDS;
 
   fn into_pyobject(self, _: Python<'py>) -> Result<Self::Output, Self::Error> {
     Ok(self.0)

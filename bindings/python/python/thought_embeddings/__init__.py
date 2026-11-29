@@ -31,8 +31,8 @@ line never diverge:
   thread while it waits.
 
 `init_logging` forwards the Rust crates' events to the Python logger `thought_embeddings`; `Cancel` stops the long
-calls it is passed to as `cancel=`, and a `Task` is what a native `start_<name>` form returns; `demo_workspace` writes
-a small workspace of synthetic data in which models, text targets, plans and runs work with no download; `obtain`
+calls it is passed to as `cancel=`, and a `Task` is what a `start_<name>` form returns; `demo_workspace` writes a
+small workspace of synthetic data in which models, text targets, plans and runs work with no download; `obtain`
 fetches (and builds) datasets and fetches models in one call, on one network budget. Importing the package fills
 `os.environ` from the workspace's `.env` for every `THE_*` variable the environment lacks or holds empty, and nothing
 else; a malformed file raises `OSError`.
@@ -46,25 +46,14 @@ Example:
 """
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
-from typing import cast
+from typing import TypedDict
 
-from ._native import (
-    AWAITABLES,
-    Cancel,
-    LogLevel,
-    Task,
-    __version__,
-    _dotenv_values,
-    init_logging,
-    start_demo_workspace,
-    start_obtain,
-)
-from ._native import demo_workspace as _demo_workspace
-from ._native import obtain as _obtain
+from . import _native
+from ._native import Cancel, LogLevel, Task, __version__, _dotenv_values, init_logging
 
 # Before the subpackages, so any default they read already sees `.env`. Empty counts as unset, as the Rust readers
 # treat it; assigning `os.environ` also calls `putenv`, so the native code sees the same values.
@@ -73,11 +62,78 @@ for _name, _value in _dotenv_values():
         os.environ[_name] = _value
 
 from . import compute, dash, data, ingest, ir, models, nn, runs, store, text, train, verdict, view, weights  # noqa: E402
-from .ingest import FetchSummary  # noqa: E402
+from .ingest import BuildRecord, FetchSummary  # noqa: E402
+from .ingest.build import _index  # noqa: E402
 from .ingest.source import FetchRecord, _fetch_summary  # noqa: E402
 from .ir import Dataset  # noqa: E402
-from .models import ModelState  # noqa: E402
+from .models import ModelState, ModelStateRecord  # noqa: E402
 from .store import Artifact, Key, Outcome, Store, StoreError, StoreStatus, Verification  # noqa: E402
+
+
+class DemoWorkspaceRecord(TypedDict):
+    """What the native `demo_workspace` returns, every key of it: what `DemoWorkspace` is read from.
+
+    Attributes:
+        root (str): The workspace's folder.
+        store (str): The store inside it.
+        model (str): The registry's one model.
+        experiment (str): The catalogue's experiment on `dataset`.
+        dataset (str): The dataset of readers.
+        trials (str): The second experiment and its dataset.
+
+    Example:
+        >>> import tempfile
+        >>> record: DemoWorkspaceRecord = _native.demo_workspace(tempfile.mkdtemp())
+        >>> record['model'], record['experiment']
+        ('tiny-bert', 'demo')
+    """
+
+    root: str
+    store: str
+    model: str
+    experiment: str
+    dataset: str
+    trials: str
+
+
+class ObtainedDatasetRecord(TypedDict):
+    """One dataset of an `ObtainRecord`: its fetch, and its build when one was asked for.
+
+    Attributes:
+        id (str): The dataset's id.
+        fetched (FetchRecord): Its fetch, as the native `ingest.fetch` returns it.
+        built (BuildRecord | None): Its build with its dataset index, as the native `ingest.build` returns it; None
+            when `obtain` was asked not to build.
+
+    Example:
+        >>> fetched: FetchRecord = {
+        ...     'root': 'data/demo', 'downloaded': 0, 'transferred': 0, 'seconds': 0.0, 'files': [], 'leftovers': []
+        ... }
+        >>> entry: ObtainedDatasetRecord = {'id': 'demo', 'fetched': fetched, 'built': None}
+        >>> entry['built'] is None
+        True
+    """
+
+    id: str
+    fetched: FetchRecord
+    built: BuildRecord | None
+
+
+class ObtainRecord(TypedDict):
+    """What the native `obtain` returns, every key of it: what `Obtained` is read from.
+
+    Attributes:
+        datasets (list[ObtainedDatasetRecord]): One entry per dataset id, in order.
+        models (list[ModelStateRecord]): One state per model name, in order.
+
+    Example:
+        >>> record: ObtainRecord = {'datasets': [], 'models': []}
+        >>> _obtained(record)
+        Obtained(datasets=(), models=())
+    """
+
+    datasets: list[ObtainedDatasetRecord]
+    models: list[ModelStateRecord]
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +184,7 @@ def demo_workspace(root: str | PathLike[str], *, cancel: Cancel | None = None) -
         >>> (demo.root / 'experiments' / 'catalog.toml').is_file(), demo.model
         (True, 'tiny-bert')
     """
-    record = _demo_workspace(Path(root), cancel=cancel)
+    record = _native.demo_workspace(Path(root), cancel=cancel)
 
     return DemoWorkspace(
         root=Path(record['root']),
@@ -168,29 +224,29 @@ class Obtained:
     models: tuple[ModelState, ...]
 
 
-def _obtained(record: Mapping[str, object]) -> Obtained:
+def _obtained(record: ObtainRecord) -> Obtained:
     """Reads the record `obtain` returns.
 
     Args:
-        record (Mapping[str, object]): The record.
+        record (ObtainRecord): The record.
 
     Returns:
         Obtained: What was obtained.
     """
     datasets = []
 
-    for dataset in cast('list[Mapping[str, object]]', record['datasets']):
-        built = cast('Mapping[str, object] | None', dataset['built'])
+    for dataset in record['datasets']:
+        built = dataset['built']
 
         datasets.append(
             ObtainedDataset(
-                id=str(dataset['id']),
-                fetched=_fetch_summary(cast('FetchRecord', dataset['fetched'])),
-                dataset=None if built is None else Dataset._from(cast('Mapping[str, object]', built['dataset_index'])),
+                id=dataset['id'],
+                fetched=_fetch_summary(dataset['fetched']),
+                dataset=None if built is None else Dataset._from(_index(built)),
             )
         )
 
-    models = tuple(ModelState._from(state) for state in cast('list[Mapping[str, object]]', record['models']))
+    models = tuple(ModelState._from(state) for state in record['models'])
 
     return Obtained(datasets=tuple(datasets), models=models)
 
@@ -233,7 +289,9 @@ def obtain(  # noqa: PLR0913
         >>> thought_embeddings.obtain(thought_embeddings.Store(tempfile.mkdtemp()))
         Obtained(datasets=(), models=())
     """
-    record = _obtain(store, datasets=list(datasets), models=list(models), build=build, token=token, cancel=cancel)
+    record = _native.obtain(
+        store, datasets=list(datasets), models=list(models), build=build, token=token, cancel=cancel
+    )
 
     return _obtained(record)
 
@@ -242,14 +300,16 @@ def obtain(  # noqa: PLR0913
 from . import aio  # noqa: E402
 
 __all__ = [
-    'AWAITABLES',
     'Artifact',
     'Cancel',
     'DemoWorkspace',
+    'DemoWorkspaceRecord',
     'Key',
     'LogLevel',
+    'ObtainRecord',
     'Obtained',
     'ObtainedDataset',
+    'ObtainedDatasetRecord',
     'Outcome',
     'Store',
     'StoreError',
@@ -269,8 +329,6 @@ __all__ = [
     'nn',
     'obtain',
     'runs',
-    'start_demo_workspace',
-    'start_obtain',
     'store',
     'text',
     'train',

@@ -170,3 +170,11 @@ def test_warning_and_its_aliases_forward_warnings_but_not_information(tmp_path: 
     assert result.returncode == 0, result.stderr
     assert 'PY WARNING unreadable manifest' in result.stdout, result.stdout
     assert ('PY INFO swept staging' in result.stdout) is info, result.stdout
+
+
+def test_a_level_that_is_none_names_every_level() -> None:
+    """An unknown level raises `ValueError` listing the levels before anything is installed, in this process too."""
+    import thought_embeddings  # noqa: PLC0415 - imported here so the module's other tests start fresh interpreters
+
+    with pytest.raises(ValueError, match='choose one of TRACE, DEBUG, INFO, WARNING, ERROR'):
+        thought_embeddings.init_logging('LOUD')  # type: ignore[arg-type]
