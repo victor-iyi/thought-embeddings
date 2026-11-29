@@ -7,13 +7,14 @@ use super::*;
 #[test]
 fn io_and_json_errors_name_their_path_and_keep_their_source() {
   let error = io("/some/file")(std::io::Error::new(std::io::ErrorKind::NotFound, "gone"));
-  assert_eq!(error.to_string(), "I/O error at /some/file: gone");
+  assert_eq!(error.to_string(), "cannot read or write /some/file");
+  assert_eq!(WithCauses(&error).to_string(), "cannot read or write /some/file: gone");
   assert!(error.source().is_some_and(|source| source.to_string() == "gone"));
 
   let parse = serde_json::from_str::<u32>("x").map(|_| ()).map_err(json("/m.json"));
   let Err(error) = parse else { panic!("x is not JSON") };
 
-  assert!(error.to_string().starts_with("JSON error at /m.json: "), "{error}");
+  assert_eq!(error.to_string(), "cannot read or write /m.json as JSON");
   assert!(error.source().is_some());
 }
 
@@ -63,10 +64,10 @@ fn another_manifest_format_is_named_beside_the_one_this_build_reads() {
 
   assert_eq!(
     error.to_string(),
-    format!("artifact {key} has a manifest in format 2, and this build reads format {FORMAT}")
+    format!("artifact {key} has manifest format 2, but this build reads only format {FORMAT}")
   );
 
-  assert!(error.to_string().ends_with("reads format 1"), "{error}");
+  assert!(error.to_string().ends_with("reads only format 1"), "{error}");
 }
 
 #[test]
@@ -97,7 +98,7 @@ fn a_claim_without_an_owner_names_the_claim_it_was_for() {
 
   assert_eq!(
     error.to_string(),
-    r#"the claim on "run.x" names no owner: an owner is a name unique to one worker, never empty"#
+    r#"the claim on "run.x" names no owner; give each worker a name of its own, never an empty one"#
   );
 }
 
@@ -106,8 +107,8 @@ fn a_message_wrapped_in_the_source_reads_as_one_sentence() {
   assert_eq!(
     StoreError::NoDefaultRoot.to_string(),
     concat!(
-      "no store root given: run inside a thought-embeddings workspace (its res/store is the default), ",
-      "name a root, or set THE_STORE"
+      "no store folder given: run inside a thought-embeddings workspace (its res/store is the default), ",
+      "name a folder, or set THE_STORE to an absolute path"
     )
   );
 }

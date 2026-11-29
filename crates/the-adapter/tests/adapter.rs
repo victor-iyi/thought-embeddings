@@ -93,7 +93,7 @@ fn composite_errors_name_every_part_a_reader_needs() {
 
   assert_eq!(
     files.to_string(),
-    "2 of 3 units failed: a.mat: truncated; b.mat: corrupt"
+    "2 of 3 units failed, and the others were published: a.mat: truncated; b.mat: corrupt"
   );
 
   let unchecked_only = IngestError::Unverified {
@@ -103,7 +103,7 @@ fn composite_errors_name_every_part_a_reader_needs() {
 
   assert_eq!(
     unchecked_only.to_string(),
-    "the source is not verified: 2 unchecked, 0 failed parity (run `the ingest verify`)"
+    "the source is not verified: 2 unchecked, 0 failed parity; run `the ingest verify` first"
   );
 
   let with_failures = IngestError::Unverified {
@@ -111,7 +111,10 @@ fn composite_errors_name_every_part_a_reader_needs() {
     failed: vec!["c".into(), "d".into()],
   };
 
-  assert!(with_failures.to_string().ends_with("; failed: c, d"), "{with_failures}");
+  assert!(
+    with_failures.to_string().contains("2 failed parity (c, d)"),
+    "{with_failures}"
+  );
 
   let incomplete = |missing: &[&str], failed: &[&str]| IngestError::ParityIncomplete {
     total: 5,
@@ -164,7 +167,7 @@ fn composite_errors_name_every_part_a_reader_needs() {
 
   assert_eq!(
     unknown.to_string(),
-    "no adapter lowers dataset \"nope\"; implemented: zuco1, alice-eeg"
+    "no adapter reads dataset \"nope\"; implemented: zuco1, alice-eeg"
   );
 }
 

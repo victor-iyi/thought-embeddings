@@ -99,7 +99,7 @@ pub(super) fn to_dtype(path: &str, dtype: DType) -> Result<Dtype, NnError> {
       return Err(
         WeightsError::Dtype {
           path: path.to_owned(),
-          dtype: format!("{other:?}"),
+          dtype: other,
         }
         .into(),
       );

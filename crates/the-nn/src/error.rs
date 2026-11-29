@@ -1,6 +1,17 @@
 //! The error type of the-nn: one variant for each module's errors, and the errors of the crates below.
 
 /// The errors of the-nn.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::dropout::DropoutError;
+/// use the_nn::error::NnError;
+///
+/// let error = NnError::from(DropoutError::Rate { rate: -0.1 });
+///
+/// assert_eq!(error.to_string(), "dropout rate -0.1 must be at least 0 and below 1");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum NnError {
   /// An error of the `config` module.

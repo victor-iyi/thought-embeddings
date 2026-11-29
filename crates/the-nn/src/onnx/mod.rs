@@ -26,6 +26,7 @@ pub use graph::Graph;
 pub use the_formats::onnx::Value;
 
 use crate::batch::{FitScale, FitTables};
+use crate::config::ModelKind;
 use crate::encoder::Encoder;
 use crate::error::NnError;
 use crate::harmonics::MontageBasis;
@@ -33,17 +34,27 @@ use crate::model::Model;
 use crate::weights::{self, Export, Format, Naming, OwnedTensor, Saved, WeightsError};
 
 /// The errors of the `onnx` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::onnx::OnnxError;
+///
+/// let error = OnnxError::Channels { fit: 104, montage: 105 };
+///
+/// assert_eq!(error.to_string(), "the fit covers 104 channels, but the encoder's montage has 105");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum OnnxError {
   /// A model kind the export does not hold.
-  #[error("an ONNX export holds the thought encoder only; the `{kind}` model is refused")]
+  #[error("an ONNX export holds only the thought encoder, not the `{kind}` model")]
   Unsupported {
     /// The kind refused.
-    kind: &'static str,
+    kind: ModelKind,
   },
 
   /// A fit over another channel count than the encoder's montage.
-  #[error("a fit over {fit} channels for an encoder over a montage of {montage}")]
+  #[error("the fit covers {fit} channels, but the encoder's montage has {montage}")]
   Channels {
     /// The fit's channels.
     fit: usize,
@@ -52,14 +63,14 @@ pub enum OnnxError {
   },
 
   /// No training montage was given, or the one given is not the montage the encoder's basis was made from.
-  #[error("the training montage: {reason}")]
+  #[error("the training montage is refused: {reason}")]
   Montage {
     /// What is wrong, in words.
     reason: String,
   },
 
   /// A tensor the graph needs that the model does not hold, or cannot give as f32.
-  #[error("tensor `{path}`: {reason}")]
+  #[error("cannot put tensor `{path}` in the graph: {reason}")]
   Tensor {
     /// Its path.
     path: String,
@@ -68,7 +79,7 @@ pub enum OnnxError {
   },
 
   /// A module emitted with another number of inputs than it takes.
-  #[error("`{module}` takes {expected} inputs, not {found}")]
+  #[error("`{module}` takes {expected} inputs, but was given {found}")]
   Inputs {
     /// The module.
     module: &'static str,
@@ -146,7 +157,12 @@ pub struct OnnxOptions {
 /// [`Graph::finish`], and of writing the files.
 pub fn export(model: &Model, fit: &FitTables, path: &Path, options: &OnnxOptions) -> Result<Saved, NnError> {
   let Model::Encoder(encoder) = model else {
-    return Err(OnnxError::Unsupported { kind: "windowed" }.into());
+    return Err(
+      OnnxError::Unsupported {
+        kind: ModelKind::Windowed,
+      }
+      .into(),
+    );
   };
 
   fit.check()?;

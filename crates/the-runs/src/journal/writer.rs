@@ -127,8 +127,9 @@ impl Writer {
 
   /// Opens the stretch files of `ordinal` in place of the open ones.
   fn rotate(&mut self, ordinal: u64) -> Result<(), String> {
-    let events = create_stretch(&self.dir.join(events_name(ordinal))).map_err(|error| error.to_string())?;
-    let system = create_stretch(&self.dir.join(system_name(ordinal))).map_err(|error| error.to_string())?;
+    let text = |error: crate::RunsError| the_store::WithCauses(&error).to_string();
+    let events = create_stretch(&self.dir.join(events_name(ordinal))).map_err(text)?;
+    let system = create_stretch(&self.dir.join(system_name(ordinal))).map_err(text)?;
 
     self.events = events;
     self.system = system;

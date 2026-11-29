@@ -10,10 +10,20 @@ use crate::dropout::{DropCx, Group, MaskSource, Mode};
 pub use fit::{FitOp, FitScale, FitTables};
 
 /// The errors of the `batch` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::batch::BatchError;
+///
+/// let error = BatchError::Class { class: 4, table: "group", row: 9, rows: 3 };
+///
+/// assert_eq!(error.to_string(), "class 4 points at group row 9, but the group table has only 3 rows");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum BatchError {
   /// A fit table whose length does not match the shape the others give it.
-  #[error("fit tables: `{table}` holds {found} values, not {expected}")]
+  #[error("fit table `{table}` holds {found} values, but the other tables call for {expected}")]
   Table {
     /// The table.
     table: &'static str,
@@ -24,7 +34,7 @@ pub enum BatchError {
   },
 
   /// A class that points past its fit group or recording table.
-  #[error("fit tables: class {class} names {table} row {row}, but there are {rows}")]
+  #[error("class {class} points at {table} row {row}, but the {table} table has only {rows} rows")]
   Class {
     /// The class.
     class: usize,
@@ -37,7 +47,7 @@ pub enum BatchError {
   },
 
   /// A value of a fit table that is not finite.
-  #[error("fit tables: `{table}` holds a value that is not finite")]
+  #[error("fit table `{table}` holds a value that is not finite (NaN or infinity)")]
   NotFinite {
     /// The table.
     table: &'static str,

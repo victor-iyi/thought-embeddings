@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use rayon::ThreadPool;
 use the_adapter::{Adapter, IngestError};
-use the_io::IoError;
+use the_io::{IoError, OnDrop};
 use the_store::Store;
 use the_store::io::Permits;
 use tracing::Instrument as _;
@@ -19,7 +19,7 @@ use super::schedule::schedule;
 use super::summary::BuildSummary;
 use crate::fetch::{FetchSummary, MAX_DOWNLOADS, Settings, fetch_dataset, fetch_listed, listed_blocking};
 use crate::jobs::{Options, cores, jobs_cap, total_memory};
-use crate::net::{from_io, spawned};
+use crate::net::{TASK_PANICKED, from_io};
 
 // Each build leg is a thread that schedules units on a pool; two keep the pools busy while a third call downloads.
 // A `Permits` value is safe across a fork, so a static is right.
@@ -89,18 +89,24 @@ pub async fn fetch_and_build(
   let at = root.clone();
   let options = capped(&options);
 
-  spawned(&cancel, at, move |child| {
-    side_by_side(
-      store,
-      adapter,
-      root,
-      Options {
-        cancel: child,
-        ..options
-      },
-      pool,
-    )
-  })
+  the_io::spawned(
+    &cancel,
+    OnDrop::Abort,
+    TASK_PANICKED,
+    move |error| from_io(error, &at),
+    move |child| {
+      side_by_side(
+        store,
+        adapter,
+        root,
+        Options {
+          cancel: child,
+          ..options
+        },
+        pool,
+      )
+    },
+  )
   .await
 }
 

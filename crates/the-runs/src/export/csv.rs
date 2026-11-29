@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::written;
 use crate::error::RunsError;
-use crate::event::Event;
+use crate::event::{Event, EventKind};
 use crate::reader::{ReadLine, RunReader, Source};
 
 /// The header row, in column order.
@@ -55,17 +55,17 @@ pub fn csv(reader: &RunReader, out: &mut dyn Write) -> Result<(), RunsError> {
     match &read.line.event {
       Event::Scalars { v, .. } => {
         for (name, value) in v {
-          row(out, &head.plain(name.as_str(), number(*value), "scalars"))?;
+          row(out, &head.plain(name.as_str(), number(*value), EventKind::Scalars))?;
         }
       }
       Event::Episode { v } => {
         for (name, value) in v {
-          row(out, &head.plain(name, number(*value), "episode"))?;
+          row(out, &head.plain(name, number(*value), EventKind::Episode))?;
         }
       }
       Event::Counter { v } => {
         for (name, value) in v {
-          row(out, &head.plain(name, value.to_string(), "counter"))?;
+          row(out, &head.plain(name, value.to_string(), EventKind::Counter))?;
         }
       }
       Event::Score {
@@ -140,7 +140,7 @@ impl Head {
   }
 
   /// A row of a plain value: `kind` and where it was read in `source`, the score columns empty.
-  fn plain(&self, name: &str, value: String, kind: &str) -> [String; 22] {
+  fn plain(&self, name: &str, value: String, kind: EventKind) -> [String; 22] {
     let mut fields = self.start(name, value, kind);
 
     for field in &mut fields[9..] {
@@ -156,7 +156,7 @@ impl Head {
     let text = |pointer: &str| field(pointer).map_or_default(compact);
     let float = |pointer: &str| field(pointer).and_then(Value::as_f64).map_or_default(number);
 
-    let mut fields = self.start(&metric_name(metric), float("/value"), "score");
+    let mut fields = self.start(&metric_name(metric), float("/value"), EventKind::Score);
 
     label.clone_into(&mut fields[9]);
     purpose.clone_into(&mut fields[10]);
@@ -177,8 +177,12 @@ impl Head {
     fields
   }
 
-  /// The first nine columns.
-  fn start(&self, name: &str, value: String, kind: &str) -> [String; 22] {
+  /// The first nine columns; the `source` column is the event's kind, `@`, and where the line was read.
+  ///
+  /// # Examples
+  ///
+  /// Private; the test `the_csv_keeps_each_scores_basis_columns` of `tests/export.rs` reads its `score@` rows.
+  fn start(&self, name: &str, value: String, kind: EventKind) -> [String; 22] {
     let mut fields: [String; 22] = Default::default();
 
     fields[0].clone_from(&self.run);

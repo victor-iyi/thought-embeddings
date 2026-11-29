@@ -6,10 +6,25 @@ use the_ingest::IngestError;
 use the_store::StoreError;
 
 /// The errors of the model registry and the Hub fetches.
+///
+/// A wrapper says its own context and leaves its cause to [`std::error::Error::source`]; print the chain with
+/// [`the_store::WithCauses`] where only one line of text survives.
+///
+/// # Examples
+///
+/// ```
+/// use the_hub::HubError;
+///
+/// let error = HubError::Unpinned { name: "tiny".into(), path: "model.safetensors".into() };
+/// assert_eq!(
+///   error.to_string(),
+///   r#"file "model.safetensors" of model "tiny" has no SHA-256 yet; run `the models pin tiny` first"#
+/// );
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum HubError {
   /// A file could not be read or written.
-  #[error("I/O error at {}: {source}", path.display())]
+  #[error("cannot read or write {}", path.display())]
   Io {
     /// The path involved.
     path: PathBuf,
@@ -18,7 +33,7 @@ pub enum HubError {
   },
 
   /// The registry is not valid TOML, or a field has the wrong type.
-  #[error("{}: {source}", path.display())]
+  #[error("{} is not a valid model registry", path.display())]
   Toml {
     /// The registry file.
     path: PathBuf,
@@ -27,11 +42,11 @@ pub enum HubError {
   },
 
   /// An entry could not be written back as TOML.
-  #[error("cannot write the entry as TOML: {0}")]
+  #[error("cannot write the entry as TOML")]
   Render(#[from] toml::ser::Error),
 
   /// The registry's `schema` is not the one this build reads.
-  #[error("the registry has schema {found}, this build reads schema {supported}")]
+  #[error("the registry has schema {found}, but this build reads only schema {supported}")]
   Schema {
     /// The schema in the file.
     found: u32,
@@ -40,14 +55,17 @@ pub enum HubError {
   },
 
   /// An entry names no licence.
-  #[error("model {name:?} names no licence: an entry without one is refused")]
+  #[error("model {name:?} names no licence; give its entry a `license`, since an entry without one is refused")]
   NoLicence {
     /// The entry.
     name: String,
   },
 
   /// An entry's revision is not a full commit.
-  #[error("model {name:?}: revision {revision:?} is not a 40-digit lowercase hexadecimal commit; a branch moves")]
+  #[error(
+    "model {name:?} has revision {revision:?}, which is not a 40-character lowercase hex commit; name a commit, \
+     since a branch moves"
+  )]
   BadRevision {
     /// The entry.
     name: String,
@@ -56,7 +74,7 @@ pub enum HubError {
   },
 
   /// An entry is inconsistent in itself.
-  #[error("model {name:?}: {reason}")]
+  #[error("model {name:?} is not a valid entry: {reason}")]
   Invalid {
     /// The entry.
     name: String,
@@ -65,7 +83,7 @@ pub enum HubError {
   },
 
   /// No entry has this name.
-  #[error("unknown model {name:?}; the registry holds: {known}")]
+  #[error("unknown model {name:?}; choose one of {known}")]
   Unknown {
     /// What was asked for.
     name: String,
@@ -74,7 +92,7 @@ pub enum HubError {
   },
 
   /// An entry has no file of this path.
-  #[error("model {name:?} lists no file {path:?}")]
+  #[error("model {name:?} has no file {path:?}")]
   NoSuchFile {
     /// The entry.
     name: String,
@@ -83,7 +101,7 @@ pub enum HubError {
   },
 
   /// A file has no checksum in the registry yet, so it has no key.
-  #[error("model {name:?}: file {path:?} has no SHA-256 yet; run `the models pin {name}` first")]
+  #[error("file {path:?} of model {name:?} has no SHA-256 yet; run `the models pin {name}` first")]
   Unpinned {
     /// The entry.
     name: String,
@@ -92,7 +110,7 @@ pub enum HubError {
   },
 
   /// The model's files are not all in the store.
-  #[error("model {name:?} is missing {files} file(s), {bytes} bytes; run `the models fetch {name}`")]
+  #[error("model {name:?} is missing {files} file(s) ({bytes} bytes); run `the models fetch {name}` first")]
   NotFetched {
     /// The entry.
     name: String,
@@ -114,7 +132,7 @@ pub enum HubError {
   },
 
   /// A file is not the size the registry says.
-  #[error("{}: {actual} bytes, the registry says {expected}", path.display())]
+  #[error("{} is {actual} bytes, but the registry says {expected}", path.display())]
   Size {
     /// The file.
     path: PathBuf,
@@ -125,7 +143,7 @@ pub enum HubError {
   },
 
   /// A file does not hash to what the registry says.
-  #[error("{}: SHA-256 {actual}, the registry says {expected}", path.display())]
+  #[error("{} has SHA-256 {actual}, but the registry says {expected}", path.display())]
   Checksum {
     /// The file.
     path: PathBuf,
@@ -136,7 +154,7 @@ pub enum HubError {
   },
 
   /// A path to import or store is not a regular file.
-  #[error("{}: {reason}", path.display())]
+  #[error("cannot use {}: {reason}", path.display())]
   NotRegular {
     /// The path.
     path: PathBuf,
@@ -145,7 +163,7 @@ pub enum HubError {
   },
 
   /// The Hub's answer is not what its API documents.
-  #[error("the Hub's answer for {what} is unexpected: {reason}")]
+  #[error("the Hub's answer for {what} is not what its API documents: {reason}")]
   Answer {
     /// What was asked.
     what: String,
@@ -154,7 +172,7 @@ pub enum HubError {
   },
 
   /// A safetensors file's tensors are not the ones the model needs.
-  #[error("{path}: the tensors do not match what the model needs: {reason}")]
+  #[error("the tensors in {path} do not match what the model needs: {reason}")]
   Shapes {
     /// The file in the repository.
     path: String,
@@ -222,6 +240,15 @@ impl From<StoreError> for HubError {
     }
   }
 }
+
+/// What a panicked task of an async call is told as.
+///
+/// # Examples
+///
+/// Shown in use by [`fetch_async`](crate::fetch_async) and [`obtain_async`](crate::obtain_async), whose
+/// [`HubError`] names it when their task panics.
+#[cfg(feature = "net")]
+pub(crate) const TASK_PANICKED: &str = "a Hub task panicked";
 
 /// A refusal or failure of the async runtime as this crate's error, with `path` naming the work in an I/O error.
 ///

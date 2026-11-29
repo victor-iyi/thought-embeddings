@@ -35,17 +35,27 @@ pub(crate) use device::step_limbs;
 pub use host::host_mask;
 
 /// The errors of the `dropout` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::dropout::DropoutError;
+///
+/// let error = DropoutError::Rate { rate: 1.5 };
+///
+/// assert_eq!(error.to_string(), "dropout rate 1.5 must be at least 0 and below 1");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum DropoutError {
   /// A rate no mask can be drawn at.
-  #[error("dropout rate {rate} is not at least 0 and below 1")]
+  #[error("dropout rate {rate} must be at least 0 and below 1")]
   Rate {
     /// The rate asked for.
     rate: f64,
   },
 
   /// Mask bytes that are not one per element of the rows.
-  #[error("{bytes} mask bytes for {rows} rows of {per_row} elements")]
+  #[error("{bytes} mask bytes were given, but {rows} rows of {per_row} elements need one byte per element")]
   Bytes {
     /// Bytes given.
     bytes: usize,

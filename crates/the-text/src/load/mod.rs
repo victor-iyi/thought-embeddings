@@ -50,8 +50,13 @@ pub struct LoadReport {
   pub parameters: usize,
 }
 
-/// The name a report and an error give a dtype.
-fn dtype_name(dtype: DType) -> String {
+/// The name a report and an error give a dtype: Burn's variant in lowercase (`f32`, `bf16`).
+///
+/// # Examples
+///
+/// Private; [`TextError::WrongDtype`]'s message shows it, as the test
+/// `a_load_that_keeps_the_files_dtype_is_refused` of `tests/bert.rs` checks.
+pub(crate) fn dtype_name(dtype: DType) -> String {
   format!("{dtype:?}").to_ascii_lowercase()
 }
 
@@ -145,8 +150,8 @@ pub fn check(
   {
     return Err(TextError::WrongDtype {
       name: wrong.name.clone(),
-      found: dtype_name(wrong.dtype),
-      wanted: dtype_name(wanted),
+      found: wrong.dtype,
+      wanted: dtype,
     });
   }
 

@@ -11,6 +11,8 @@
 //!   ([`the_store::io::Lane`]); both are awaited.
 //! - [`ordered`] runs a bounded number of futures at once and collects them by index; [`Flight`] runs one key's work
 //!   once for every caller that asks while it runs; a [`Class`] names a kind of bounded work and its permits.
+//! - [`spawned`] runs an async call's work as a task under a child cancel; [`OnDrop`] says whether dropping the call
+//!   aborts the task or lets it run on to its own clean-up; [`Task`] is that guard over any spawned task.
 //! - [`shutdown`] waits for the work in flight at exit.
 //!
 //! # Examples
@@ -38,6 +40,7 @@ mod jobs;
 mod lossy;
 mod ordered;
 mod runtime;
+mod spawned;
 #[cfg(test)]
 mod testing;
 
@@ -50,6 +53,7 @@ pub use jobs::{Shutdown, shutdown};
 pub use lossy::LossyQueue;
 pub use ordered::ordered;
 pub use runtime::{runtime, runtimes_built, try_runtime};
+pub use spawned::{OnDrop, Task, spawned};
 
 /// The most downloads at once, and their default: the bound of `THE_DOWNLOADS`.
 pub const MAX_DOWNLOADS: usize = 6;

@@ -229,9 +229,11 @@ impl<'a> Claimer<'a> {
       Err(StoreError::ClaimLost { holder, .. }) => Ok(Renewed::Lost { holder }),
       Err(error @ (StoreError::InvalidPinName(_) | StoreError::EmptyClaimOwner { .. })) => Err(error.into()),
       Err(error) => {
+        let error = the_store::WithCauses(&error).to_string();
+
         tracing::warn!(run = %self.run, %error, "renewing the claim failed; trying again at the next renewal");
 
-        Ok(Renewed::Failed(error.to_string()))
+        Ok(Renewed::Failed(error))
       }
     }
   }

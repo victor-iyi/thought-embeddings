@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub use causes::WithCauses;
+
 use crate::key::Key;
 use crate::manifest::FORMAT;
 
@@ -67,7 +69,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
   /// A filesystem operation failed.
-  #[error("I/O error at {path}: {source}")]
+  #[error("cannot read or write {path}")]
   Io {
     /// The path the operation touched.
     path: PathBuf,
@@ -75,7 +77,7 @@ pub enum StoreError {
     source: std::io::Error,
   },
   /// A manifest or stamp could not be read or written as JSON.
-  #[error("JSON error at {path}: {source}")]
+  #[error("cannot read or write {path} as JSON")]
   Json {
     /// The file involved.
     path: PathBuf,
@@ -83,16 +85,16 @@ pub enum StoreError {
     source: serde_json::Error,
   },
   /// Recipe parameters could not be serialised.
-  #[error("recipe parameters are not serialisable: {source}")]
+  #[error("the recipe's parameters cannot be written as JSON")]
   Params {
     /// The underlying error.
     source: serde_json::Error,
   },
   /// Text that should have been a 64-character hex key was not.
-  #[error("not a valid key: {0:?}")]
+  #[error("{0:?} is not a valid key: a key is 64 lowercase hex characters")]
   InvalidKey(String),
   /// A stored file no longer matches its manifest. The artifact has been quarantined.
-  #[error("artifact {key} is corrupt: {path} does not match its manifest")]
+  #[error("artifact {key} is corrupt: its file {path} does not match the manifest, so the artifact was set aside")]
   Corrupt {
     /// The artifact.
     key: Key,
@@ -102,7 +104,7 @@ pub enum StoreError {
   /// A manifest was written in a format this build does not read (by a newer build, say). Not corruption: the
   /// artifact stays where it is, and the store does not serve it. A forced
   /// [`Store::verify`](crate::Store::verify) moves it aside.
-  #[error("artifact {key} has a manifest in format {found}, and this build reads format {FORMAT}")]
+  #[error("artifact {key} has manifest format {found}, but this build reads only format {FORMAT}")]
   ManifestFormat {
     /// The artifact.
     key: Key,
@@ -110,7 +112,7 @@ pub enum StoreError {
     found: u32,
   },
   /// The producer closure failed; nothing was published.
-  #[error("producer for {key} failed: {source}")]
+  #[error("cannot make artifact {key}")]
   Producer {
     /// The artifact being produced.
     key: Key,
@@ -118,7 +120,9 @@ pub enum StoreError {
     source: BoxError,
   },
   /// A producer declared deterministic gave two different outputs for one key.
-  #[error("producer for {key} is not deterministic: local output {local}, remote output {remote}")]
+  #[error(
+    "the producer of {key} is not deterministic: this machine made output {local}, the remote tier holds {remote}"
+  )]
   Nondeterministic {
     /// The artifact.
     key: Key,
@@ -128,31 +132,39 @@ pub enum StoreError {
     remote: Key,
   },
   /// A file path was absolute, empty, or tried to leave its artifact (`..`).
-  #[error("invalid artifact path {0:?}: use a relative path without '..'")]
+  #[error("{0:?} is not a valid artifact path: use a relative path without '..'")]
   InvalidPath(String),
   /// A file name the operating system's file browser writes (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`); the
   /// store ignores those names in a published artifact, so it never lets a producer use one.
-  #[error("artifact path {0:?} uses a name the OS file browser writes (.DS_Store, ._*, Thumbs.db, desktop.ini)")]
+  #[error(
+    "artifact path {0:?} uses a name the OS file browser writes (.DS_Store, ._*, Thumbs.db, desktop.ini); rename it"
+  )]
   ReservedPath(String),
   /// A producer left something in its staging directory that is neither a regular file nor a directory (a symbolic
   /// link, a FIFO, a socket or a device). The manifest could not describe it and the remote tier would not copy it,
   /// so the store refuses to publish it rather than leave it out.
-  #[error("artifact path {0:?} is not a regular file or directory (a symbolic link, FIFO, socket or device)")]
+  #[error(
+    "artifact path {0:?} is a symbolic link, FIFO, socket or device; an artifact holds only regular files and \
+     folders"
+  )]
   SpecialFile(String),
   /// Garbage collection could not read every manifest or pin, so it cannot tell what is reachable.
-  #[error("garbage collection refused: {0}; run `the store verify` or fix the pin, then try again")]
+  #[error(
+    "garbage collection stopped, since it cannot tell what is still in use: {0}; run `the store verify` or fix \
+     the pin, then try again"
+  )]
   GcRefused(String),
   /// No pin of this name exists.
   #[error("no pin named {0:?}")]
   PinNotFound(String),
   /// A pin name contained characters other than letters, digits, `-`, `_` and `.`.
-  #[error("invalid pin name {0:?}: use letters, digits, '-', '_' and '.'")]
+  #[error("{0:?} is not a valid pin name: use letters, digits, '-', '_' and '.'")]
   InvalidPinName(String),
   /// No store root was given, `THE_STORE` is unset, and no thought-embeddings workspace encloses the current
   /// directory, the executable or the registered anchor.
   #[error(
-    "no store root given: run inside a thought-embeddings workspace (its res/store is the default), name a root, or \
-     set THE_STORE"
+    "no store folder given: run inside a thought-embeddings workspace (its res/store is the default), name a folder, \
+     or set THE_STORE to an absolute path"
   )]
   NoDefaultRoot,
   /// Scratch space was asked for, but no thought-embeddings workspace encloses the current directory, the executable
@@ -166,13 +178,13 @@ pub enum StoreError {
   #[error("the remote tier must be an absolute path, not {0:?}")]
   RelativeRemote(PathBuf),
   /// A remote tier's root does not exist (an unmounted drive, say); it is never created on local disk.
-  #[error("the remote tier {0} does not exist or is not a directory: mount it, or create it first")]
+  #[error("the remote tier {0} does not exist or is not a folder: mount it, or create it first")]
   RemoteMissing(PathBuf),
   /// Work was cancelled through a [`Cancel`](crate::Cancel); nothing was published.
   #[error("cancelled")]
   Cancelled,
   /// A producer supplied a file entry that does not match what it left in staging.
-  #[error("producer for {key} supplied a wrong entry for {path:?}: {reason}")]
+  #[error("the producer of {key} gave a wrong entry for {path:?}: {reason}")]
   Prehashed {
     /// The artifact being produced.
     key: Key,
@@ -182,7 +194,7 @@ pub enum StoreError {
     reason: &'static str,
   },
   /// An NPY file is malformed, or is not of the requested type.
-  #[error("NPY file {path}: {reason}")]
+  #[error("the NPY file {path} cannot be used: {reason}")]
   Npy {
     /// The file.
     path: PathBuf,
@@ -190,7 +202,7 @@ pub enum StoreError {
     reason: String,
   },
   /// A source file changed while it was being fingerprinted.
-  #[error("source {0} changed while it was being hashed")]
+  #[error("source file {0} changed while it was being read; try again once nothing writes to it")]
   SourceChanged(PathBuf),
   /// A claim on a tier was renewed by an owner that no longer holds it: it lapsed and another owner took it over, or
   /// it was released. Not an I/O failure: the tier answered, and the answer is that the name is someone else's.
@@ -205,20 +217,23 @@ pub enum StoreError {
   },
   /// A claim was made, renewed or released for an empty owner. An owner is a name unique to one worker; the empty
   /// one is how a tier reads a claim file whose owner is not written yet, so no claimer may use it.
-  #[error("the claim on {name:?} names no owner: an owner is a name unique to one worker, never empty")]
+  #[error("the claim on {name:?} names no owner; give each worker a name of its own, never an empty one")]
   EmptyClaimOwner {
     /// The name the claim was to be on.
     name: String,
   },
   /// A push was asked for a key the store holds no verified local copy of (a corrupt one has been quarantined).
   /// Nothing went to the tier, and trying again changes nothing until the key is produced or fetched.
-  #[error("no verified local copy of {key} to push")]
+  #[error("no verified local copy of {key} to push; make or fetch it first")]
   NothingToPush {
     /// The key that was to be pushed.
     key: Key,
   },
   /// A background upload to the remote tier failed; the local copy is complete.
-  #[error("uploading {key} to the remote tier failed ({failed} uploads queued before this flush failed): {source}")]
+  #[error(
+    "cannot upload {key} to the remote tier ({failed} queued uploads failed before this flush); the local copy is \
+     complete"
+  )]
   Publisher {
     /// The key of the earliest queued upload that failed.
     key: Key,
@@ -256,6 +271,8 @@ pub(crate) fn json<P: AsRef<Path>>(path: P) -> impl FnOnce(serde_json::Error) ->
     source,
   }
 }
+
+mod causes;
 
 #[cfg(test)]
 mod tests;

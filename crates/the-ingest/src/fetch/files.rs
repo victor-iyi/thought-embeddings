@@ -15,12 +15,13 @@ use {
   super::run::{Halted, agent, downloads},
   super::{Fetched, refuse_shared_paths, report, wait_for},
   crate::jobs::{Results, settle},
-  crate::net::{from_io, spawned},
+  crate::net::{TASK_PANICKED, from_io},
   std::path::Path,
   std::sync::atomic::AtomicU64,
   std::sync::{Arc, Mutex},
   std::time::Instant,
   the_adapter::{IngestError, RemoteFile},
+  the_io::OnDrop,
   the_store::Cancel,
   the_store::io::Lane,
   tracing::field::Empty,
@@ -225,9 +226,13 @@ pub async fn fetch_files_async(
 ) -> Result<Vec<Obtained>, IngestError> {
   let at = dest.clone();
 
-  spawned(&cancel, at, move |child| {
-    fetch_files_core(files, dest, options, child, Retry::DEFAULT, Writes::default(), done)
-  })
+  the_io::spawned(
+    &cancel,
+    OnDrop::Abort,
+    TASK_PANICKED,
+    move |error| from_io(error, &at),
+    move |child| fetch_files_core(files, dest, options, child, Retry::DEFAULT, Writes::default(), done),
+  )
   .await
 }
 

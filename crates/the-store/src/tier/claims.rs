@@ -289,11 +289,17 @@ impl DirTier {
     let temp = folder.join(format!("claim-{name}-{}", unique_suffix()));
 
     match self.mount(WRITE, || write_aside(&temp, path, bytes, true)) {
-      // `tmp/` is made by its first write: this may be it.
+      // `tmp/` is made by its first write: this may be it. Its root is never made again, so a tier removed under a
+      // live claim fails here instead of coming back as a bare folder.
       Err(StoreError::Io { path: failed, source })
         if failed == temp && source.kind() == std::io::ErrorKind::NotFound =>
       {
-        self.mount(MKDIR, || fs::create_dir_all(&folder)).map_err(io(&folder))?;
+        self
+          .mount(MKDIR, || match fs::create_dir(&folder) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            made => made,
+          })
+          .map_err(io(&folder))?;
         self.mount(WRITE, || write_aside(&temp, path, bytes, true))
       }
       written => written,

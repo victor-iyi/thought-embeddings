@@ -219,6 +219,30 @@ fn the_claim_probe_runs_once_across_clones() -> TestResult {
 }
 
 #[test]
+fn a_tier_whose_root_was_removed_keeps_no_claims_and_makes_no_folder() -> TestResult {
+  let drive = tempfile::tempdir()?;
+  let root = drive.path().join("tier");
+  std::fs::create_dir(&root)?;
+  let tier = DirTier::open(&root)?;
+
+  std::fs::remove_dir_all(&root)?;
+
+  let mine = Claim {
+    owner: "one".to_owned(),
+    host: "host".to_owned(),
+    pid: 1,
+    expires_unix_ms: u64::MAX,
+    note: Vec::new(),
+  };
+
+  assert_eq!(tier.claims()?, Vec::new());
+  assert_eq!(tier.claim("job", &mine)?, Claimed::Unsupported);
+  assert!(!root.exists(), "the root is not made again");
+
+  Ok(())
+}
+
+#[test]
 fn publishing_to_a_fresh_tier_makes_its_folders() -> TestResult {
   let (drive, local) = (tempfile::tempdir()?, tempfile::tempdir()?);
   let tier = DirTier::open(drive.path())?;

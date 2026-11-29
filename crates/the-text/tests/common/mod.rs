@@ -42,12 +42,22 @@ pub fn fixtures() -> PathBuf {
 /// If the scratch folder cannot be made or the device does not resolve.
 #[must_use]
 pub fn compute() -> Compute {
-  static TUNING: OnceLock<tempfile::TempDir> = OnceLock::new();
+  // One folder per test binary, as the binaries of a crate run side by side. Fixed, since a static TempDir is never
+  // dropped and would leak; a GPU run reuses its warm tuning cache on purpose.
+  static TUNING: OnceLock<PathBuf> = OnceLock::new();
 
-  let tuning =
-    TUNING.get_or_init(|| the_view::testing::tempdir().unwrap_or_else(|error| panic!("a scratch folder: {error}")));
+  let tuning = TUNING.get_or_init(|| {
+    the_store::scratch_root()
+      .unwrap_or_else(|error| panic!("a scratch folder: {error}"))
+      .join(concat!(
+        env!("CARGO_PKG_NAME"),
+        "-",
+        env!("CARGO_CRATE_NAME"),
+        "-tuning"
+      ))
+  });
 
-  Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))
+  Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.as_path()))
     .unwrap_or_else(|error| panic!("flex resolves: {error}"))
 }
 

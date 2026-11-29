@@ -29,7 +29,7 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -37,17 +37,24 @@ use bytes::{Bytes, BytesMut};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, HeaderName, HeaderValue, RANGE};
 use serde::de::DeserializeOwned;
 use the_adapter::IngestError;
-use the_io::{Class, IoError};
+use the_io::{Class, IoError, OnDrop};
 use the_store::Cancel;
 
 use crate::fetch::fetch_error;
 use crate::fetch::retry::{Failure, Retry};
 use crate::fetch::transport::content_range;
-pub(crate) use crate::fetch::transport::{Exchange, build, describe, silent, spawned};
+pub(crate) use crate::fetch::transport::{Exchange, build, describe, silent};
 
 // Downloads of one host share its connections; more idle ones than downloads at once would only hold sockets open.
 /// Idle connections the client keeps per host.
 pub(crate) const IDLE_PER_HOST: usize = 8;
+
+/// What a panicked task of a public async call is told as.
+///
+/// # Examples
+///
+/// Shown in use by [`fetch_async`](crate::fetch_async) and [`Client`], whose error names it when a task panics.
+pub(crate) const TASK_PANICKED: &str = "a download task panicked";
 
 /// The longest wait to connect to a host.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -266,22 +273,27 @@ impl Client {
 
   /// One call, retried as the policy says, run on the runtime under a child of `cancel`.
   async fn read(&self, url: &str, range: Option<Range<u64>>, cap: u64, cancel: &Cancel) -> Result<Ranged, IngestError> {
-    let at = PathBuf::from(without_query(url));
-    let (client, url) = (self.clone(), url.to_owned());
+    let (client, owned) = (self.clone(), url.to_owned());
 
+    // Each attempt borrows the task's own client, URL and cancel; only the range, which is plain data, is copied.
     let work = move |child: Cancel| async move {
-      let retry = client.retry;
-
-      retry
-        .run(&child, without_query(&url), |_| {
-          let (client, url, range, child) = (client.clone(), url.clone(), range.clone(), child.clone());
-
-          async move { client.read_once(&url, range, cap, &child).await }
+      client
+        .retry
+        .run(&child, without_query(&owned), |_| {
+          client.read_once(&owned, range.clone(), cap, &child)
         })
         .await
     };
 
-    spawned(cancel, at, work).await
+    // The path an error names is built only when there is an error.
+    the_io::spawned(
+      cancel,
+      OnDrop::Abort,
+      TASK_PANICKED,
+      |error| from_io(error, Path::new(without_query(url))),
+      work,
+    )
+    .await
   }
 
   /// One exchange of a call: the reply checked, its body read up to `cap`.

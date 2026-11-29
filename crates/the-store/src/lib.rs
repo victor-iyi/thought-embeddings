@@ -123,7 +123,7 @@ pub use clock::{now_unix_ms, now_unix_s};
 pub use closed::__private;
 pub use closed::{Closed, InvalidId, UnknownName};
 pub use environment::{env_var, set_env_defaults};
-pub use error::{BoxError, StoreError};
+pub use error::{BoxError, StoreError, WithCauses};
 pub use file::{FileWriter, write_file};
 pub use hex::{CommitSha, Hex, InvalidHex, Sha256, ShortHex};
 pub use key::{Key, Recipe};

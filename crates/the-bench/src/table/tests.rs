@@ -213,7 +213,7 @@ fn the_machine_line_names_the_accelerator_after_the_cores_and_only_when_there_is
   let cpu = crate::testing::machine();
   let mut gpu = cpu.clone();
   gpu.accelerator = Some(crate::machine::Accelerator {
-    backend: "metal".to_owned(),
+    backend: the::compute::Backend::Metal,
     name: "Apple M5".to_owned(),
     memory_bytes: 0,
     driver: None,

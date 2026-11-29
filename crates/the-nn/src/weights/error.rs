@@ -2,13 +2,28 @@
 
 use std::path::PathBuf;
 
+use burn::tensor::DType;
+
 use super::{Format, Naming};
 
 /// The errors of the `weights` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::weights::WeightsError;
+/// use the_store::WithCauses;
+///
+/// let gone = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+/// let error = WeightsError::Read { path: "/w/model.safetensors".into(), source: gone };
+///
+/// assert_eq!(error.to_string(), "cannot read /w/model.safetensors");
+/// assert_eq!(WithCauses(&error).to_string(), "cannot read /w/model.safetensors: no such file");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum WeightsError {
   /// An operation a container cannot hold, stated before anything is written.
-  #[error("{format}: {reason}")]
+  #[error("the {format} format cannot do this: {reason}")]
   Unsupported {
     /// The container.
     format: Format,
@@ -28,12 +43,12 @@ pub enum WeightsError {
   },
 
   /// A tensor of an element type no weight file of this workspace holds.
-  #[error("tensor `{path}` is {dtype}, which no weight file of this workspace holds")]
+  #[error("tensor `{path}` is {dtype:?}, an element type no weight file here holds")]
   Dtype {
     /// The tensor's path.
     path: String,
-    /// Its element type.
-    dtype: String,
+    /// Its Burn element type.
+    dtype: DType,
   },
 
   /// A tensor's bytes could not be read, from the module or from a file.
@@ -46,7 +61,7 @@ pub enum WeightsError {
   },
 
   /// One of Burn's stores failed.
-  #[error("{format}: {reason}")]
+  #[error("the {format} store failed: {reason}")]
   Store {
     /// The container.
     format: Format,
@@ -55,7 +70,12 @@ pub enum WeightsError {
   },
 
   /// The file lacks tensors the module has, and the load was not partial.
-  #[error("{} of the module's tensors are not in {}: {}", missing.len(), path.display(), missing.join(", "))]
+  #[error(
+    "{} of the module's tensors are not in {}: {}; a partial load skips them",
+    missing.len(),
+    path.display(),
+    missing.join(", ")
+  )]
   Missing {
     /// The file.
     path: PathBuf,
@@ -73,7 +93,7 @@ pub enum WeightsError {
   },
 
   /// A key-remapping pattern that is not a regular expression.
-  #[error("remap pattern `{pattern}`: {reason}")]
+  #[error("remap pattern `{pattern}` is not a valid regular expression: {reason}")]
   Remap {
     /// The pattern.
     pattern: String,
@@ -82,28 +102,28 @@ pub enum WeightsError {
   },
 
   /// A metadata key this module writes itself.
-  #[error("metadata key `{key}` is written by the weights module itself")]
+  #[error("metadata key `{key}` is reserved, since the weights module writes it itself; pick another key")]
   Reserved {
     /// The key.
     key: String,
   },
 
   /// An optimiser state that does not match the module, or that a file holds malformed.
-  #[error("optimiser state: {reason}")]
+  #[error("the optimiser state is refused: {reason}")]
   State {
     /// What is wrong, in words.
     reason: String,
   },
 
   /// An export card could not be serialised.
-  #[error("export card: {reason}")]
+  #[error("cannot write the export card: {reason}")]
   Sidecar {
     /// What the serialiser said.
     reason: String,
   },
 
   /// A file could not be read.
-  #[error("cannot read {}: {source}", path.display())]
+  #[error("cannot read {}", path.display())]
   Read {
     /// The file.
     path: PathBuf,
@@ -121,7 +141,7 @@ pub enum WeightsError {
   },
 
   /// A path that does not name a file.
-  #[error("{} does not name a file", path.display())]
+  #[error("{} does not name a file; give a path that ends in a file name", path.display())]
   Path {
     /// The path.
     path: PathBuf,

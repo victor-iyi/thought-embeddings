@@ -276,7 +276,7 @@ fn the_baseline_is_the_newest_report_of_the_same_suite_machine_and_profile() -> 
   other_suite.save(&store)?;
 
   let mut debug_build = report("store", 4, vec![measurement("a/b", 900.0, 1.0)]);
-  debug_build.machine.profile = "debug".to_owned();
+  debug_build.machine.profile = crate::machine::Profile::Debug;
   debug_build.save(&store)?;
 
   let mut other_machine = report("store", 5, vec![measurement("a/b", 50.0, 1.0)]);
@@ -354,7 +354,7 @@ fn a_report_from_another_machine_or_profile_is_not_compared_and_the_reason_is_gi
   let (_root, store) = crate::testing::store()?;
 
   let mut debug_build = report("store", 1, vec![measurement("a/b", 900.0, 1.0)]);
-  debug_build.machine.profile = "debug".to_owned();
+  debug_build.machine.profile = crate::machine::Profile::Debug;
   debug_build.save(&store)?;
 
   let mut other_machine = report("store", 2, vec![measurement("a/b", 50.0, 1.0)]);

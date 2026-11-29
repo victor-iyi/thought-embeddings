@@ -60,6 +60,16 @@ impl Default for WriteOptions {
 }
 
 /// A value the writer cannot encode as its storage type says.
+///
+/// # Examples
+///
+/// ```
+/// use the_adapter::mat::DataType;
+/// use the_adapter::mat::testing::EncodeError;
+///
+/// let error = EncodeError::BadStorage(DataType::Utf8);
+/// assert_eq!(error.to_string(), "storage type miUTF8 cannot hold this array");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EncodeError {
   /// A value does not fit the storage type exactly.

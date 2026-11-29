@@ -2,17 +2,33 @@
 
 use std::path::PathBuf;
 
-use the_compute::ComputeError;
+use burn::tensor::DType;
+use the_compute::{ComputeError, FloatKind};
 use the_formats::FormatsError;
 use the_hub::HubError;
 use the_store::StoreError;
 use the_verdict::VerdictError;
 
 /// The errors of the text encoders and targets.
+///
+/// A wrapper says its own context and leaves its cause to [`std::error::Error::source`]; print the chain with
+/// [`the_store::WithCauses`] where only one line of text survives.
+///
+/// # Examples
+///
+/// ```
+/// use the_text::TextError;
+///
+/// let error = TextError::NotFetched { name: "tiny-bert".into(), bytes: 4096 };
+/// assert_eq!(
+///   error.to_string(),
+///   r#"4096 bytes of the files of model "tiny-bert" are not in the store; run `the models fetch tiny-bert` first"#
+/// );
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum TextError {
   /// A file could not be read or written.
-  #[error("I/O error at {}: {source}", path.display())]
+  #[error("cannot read or write {}", path.display())]
   Io {
     /// The path involved.
     path: PathBuf,
@@ -21,7 +37,7 @@ pub enum TextError {
   },
 
   /// A JSON file is not what its reader expects.
-  #[error("{}: {source}", path.display())]
+  #[error("{} is not the JSON its reader expects", path.display())]
   Json {
     /// The file.
     path: PathBuf,
@@ -30,7 +46,7 @@ pub enum TextError {
   },
 
   /// A model's `config.json` names something this encoder does not implement, or lacks a field it reads.
-  #[error("{}: {reason}", path.display())]
+  #[error("{} names something this encoder does not read: {reason}", path.display())]
   Config {
     /// The configuration file.
     path: PathBuf,
@@ -39,7 +55,7 @@ pub enum TextError {
   },
 
   /// A model's files disagree with what its registry entry claims.
-  #[error("model {name:?}: {reason}")]
+  #[error("the files of model {name:?} disagree with its registry entry: {reason}")]
   Spec {
     /// The entry.
     name: String,
@@ -48,7 +64,7 @@ pub enum TextError {
   },
 
   /// The entry's role or family has no encoder here.
-  #[error("model {name:?}: {reason}")]
+  #[error("model {name:?} has no encoder here: {reason}")]
   Unsupported {
     /// The entry.
     name: String,
@@ -57,7 +73,7 @@ pub enum TextError {
   },
 
   /// The model's files are not in the store.
-  #[error("model {name:?}: {bytes} bytes of its files are not in the store; run `the models fetch {name}`")]
+  #[error("{bytes} bytes of the files of model {name:?} are not in the store; run `the models fetch {name}` first")]
   NotFetched {
     /// The entry.
     name: String,
@@ -66,11 +82,11 @@ pub enum TextError {
   },
 
   /// A tokeniser could not be read or could not encode a text.
-  #[error("tokeniser: {0}")]
+  #[error("the tokeniser failed: {0}")]
   Tokenizer(String),
 
   /// The weights could not be read into the module.
-  #[error("{}: {reason}", path.display())]
+  #[error("cannot load the weights in {}: {reason}", path.display())]
   Load {
     /// The weights file.
     path: PathBuf,
@@ -79,7 +95,7 @@ pub enum TextError {
   },
 
   /// Parameters of the module found no tensor in the weights.
-  #[error("{}: {} parameter(s) found no tensor: {}", path.display(), names.len(), names.join(", "))]
+  #[error("{} has no tensor for {} parameter(s): {}", path.display(), names.len(), names.join(", "))]
   MissingTensors {
     /// The weights file.
     path: PathBuf,
@@ -88,7 +104,7 @@ pub enum TextError {
   },
 
   /// The weights hold tensors the module does not use, beyond the ones a checkpoint may carry.
-  #[error("{}: {} tensor(s) are used by no parameter: {}", path.display(), names.len(), names.join(", "))]
+  #[error("{} holds {} tensor(s) that no parameter uses: {}", path.display(), names.len(), names.join(", "))]
   UnusedTensors {
     /// The weights file.
     path: PathBuf,
@@ -97,14 +113,14 @@ pub enum TextError {
   },
 
   /// A parameter's dtype after loading is not the one asked for.
-  #[error("parameter {name} is {found} after loading, {wanted} was asked for")]
+  #[error("parameter {name} is {} after loading, but {wanted} was asked for", crate::load::dtype_name(*found))]
   WrongDtype {
     /// The parameter.
     name: String,
-    /// Its dtype.
-    found: String,
-    /// The dtype asked for.
-    wanted: String,
+    /// Its Burn element type.
+    found: DType,
+    /// The float type asked for.
+    wanted: FloatKind,
   },
 
   /// A tensor or an artifact has a shape other than the one expected.
@@ -112,7 +128,7 @@ pub enum TextError {
   Shape(String),
 
   /// A parity reference is not readable, or the gate's inputs are inconsistent.
-  #[error("parity reference {}: {reason}", path.display())]
+  #[error("cannot use the parity reference {}: {reason}", path.display())]
   Reference {
     /// The reference file.
     path: PathBuf,

@@ -11,10 +11,20 @@ pub use shapes::ParamShape;
 use crate::error::NnError;
 
 /// The errors of the `config` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::config::ConfigError;
+///
+/// let error = ConfigError::Invalid { field: "temporal.heads".to_owned(), reason: "must be at least 1".to_owned() };
+///
+/// assert_eq!(error.to_string(), "the model config's `temporal.heads` must be at least 1");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
   /// A field holds a value no model can be built from; the message names the field and the rule.
-  #[error("model config: `{field}` {reason}")]
+  #[error("the model config's `{field}` {reason}")]
   Invalid {
     /// The field, as a recipe names it (`temporal.heads`).
     field: String,

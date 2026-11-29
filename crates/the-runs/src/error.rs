@@ -10,13 +10,29 @@ use crate::control::Request;
 ///
 /// Every variant that concerns a file carries its path. The store's own errors pass through as
 /// [`RunsError::Store`].
+///
+/// # Examples
+///
+/// ```
+/// use the_runs::RunsError;
+///
+/// let error = RunsError::UnknownRun { id: "nope".into() };
+/// assert_eq!(
+///   error.to_string(),
+///   "no run is known as `nope`: give a run key, a unique prefix of one, a run's name or `PLAN#index`"
+/// );
+///
+/// let error = RunsError::Io { path: "live/x.json".into(), source: std::io::Error::other("disk full") };
+/// assert_eq!(error.to_string(), "cannot read or write live/x.json");
+/// assert_eq!(the_store::WithCauses(&error).to_string(), "cannot read or write live/x.json: disk full");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum RunsError {
   /// The store failed: a read, a publish, a lock or a move.
   #[error(transparent)]
   Store(#[from] StoreError),
   /// A file of the live area or of an artifact could not be read or written.
-  #[error("cannot read or write {}: {source}", path.display())]
+  #[error("cannot read or write {}", path.display())]
   Io {
     /// The file or folder concerned.
     path: PathBuf,
@@ -24,7 +40,7 @@ pub enum RunsError {
     source: std::io::Error,
   },
   /// A JSON file or line does not read as what it should hold.
-  #[error("{} does not read: {source}", path.display())]
+  #[error("{} does not read as the JSON it should hold", path.display())]
   Json {
     /// The file concerned (for a line, its file).
     path: PathBuf,
@@ -32,10 +48,10 @@ pub enum RunsError {
     source: serde_json::Error,
   },
   /// An event could not be written as JSON.
-  #[error("an event does not serialise: {0}")]
+  #[error("cannot write an event as JSON")]
   Encode(#[source] serde_json::Error),
   /// One event line passed the bound every line of the journal keeps.
-  #[error("an event line of {bytes} bytes passes the bound of {limit} bytes")]
+  #[error("an event line of {bytes} bytes is longer than the limit of {limit} bytes; write a smaller event")]
   LineTooLong {
     /// The line's size, newline included.
     bytes: usize,
@@ -51,20 +67,21 @@ pub enum RunsError {
   #[error("a score is written only by `EventSink::score`, with its scorecard's key")]
   ScoreThroughEmit,
   /// A scorecard's JSON lacks what every metric must carry.
-  #[error("a scorecard does not hold what a score must: {0}")]
+  #[error("the scorecard lacks what a score must carry: {0}")]
   Card(String),
   /// The journal's writer thread stopped, or failed to write.
-  #[error("the journal's writer failed: {0}")]
+  #[error("the journal's writer stopped: {0}")]
   Writer(String),
   /// A stretch with no event was handed to a seal.
-  #[error("the stretch {ordinal} holds no event; a segment closes at least one")]
+  #[error("stretch {ordinal} holds no event, and a segment closes at least one")]
   EmptyStretch {
     /// The ordinal the segment would have taken.
     ordinal: u64,
   },
   /// Another writer sealed after the same segment in this store, although this attempt holds the run's lock.
   #[error(
-    "segment {ordinal} ({key}) was sealed by another writer after the same predecessor: this attempt is superseded"
+    "segment {ordinal} ({key}) was sealed by another writer after the same predecessor, so this attempt is \
+     superseded"
   )]
   Superseded {
     /// The ordinal both sealed.
@@ -85,7 +102,7 @@ pub enum RunsError {
     reason: String,
   },
   /// A control request was sent to a run that no process holds.
-  #[error("run {run} is not live on this machine: no process holds its lock")]
+  #[error("run {} is not live on this machine: no process holds its lock", crate::pins::id(run))]
   NotLive {
     /// The run's key.
     run: Key,
@@ -105,22 +122,29 @@ pub enum RunsError {
     matches: Vec<Key>,
   },
   /// A run whose trainer holds its lock cannot be forgotten or pruned.
-  #[error("run {run} is live on this machine: stop it before forgetting it")]
+  #[error("run {} is live on this machine; stop it before forgetting it", crate::pins::id(run))]
   LiveRun {
     /// The run's key.
     run: Key,
   },
   /// Nothing this store holds says under which numerics epoch a run was keyed.
-  #[error("run {run} names no numerics epoch: no record, no segment and no `open.json` here say it")]
+  #[error(
+    "run {} names no numerics epoch: no record, no segment and no `open.json` in this store say which",
+    crate::pins::id(run)
+  )]
   NoEpoch {
     /// The run's key.
     run: Key,
   },
   /// An export could not be written to its output.
-  #[error("the export could not be written: {0}")]
+  #[error("cannot write the export")]
   Export(#[source] std::io::Error),
   /// A control request was not acknowledged in time.
-  #[error("the trainer of run {run} did not acknowledge `{request:?}` (request {id}) within {waited_ms} ms")]
+  #[error(
+    "the trainer of run {} did not acknowledge the {request:?} request (id {id}) within {waited_ms} ms; check that it \
+     is still running",
+    crate::pins::id(run)
+  )]
   NotAcknowledged {
     /// The run's key.
     run: Key,

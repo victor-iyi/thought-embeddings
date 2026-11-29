@@ -8,7 +8,7 @@
 //!
 //! ```
 //! use the_adapter::mat::testing::{WriteOptions, write_mat};
-//! use the_adapter::mat::{Char, Value};
+//! use the_adapter::mat::{ArrayClass, Char, Value};
 //! use the_adapter::probe;
 //!
 //! let dir = tempfile::tempdir()?;
@@ -19,14 +19,15 @@
 //! let schema = probe(&path)?;
 //! assert_eq!(schema.variables.len(), 1);
 //! assert_eq!(schema.variables[0].name, "greeting");
-//! assert_eq!(schema.variables[0].class, "char");
+//! assert_eq!(schema.variables[0].class, Some(ArrayClass::Char));
+//! assert_eq!(serde_json::to_value(&schema)?["variables"][0]["class"], "char");
 //! assert_eq!(schema.variables[0].dims, "1x2");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use the_store::Cancel;
 
 use crate::error::IngestError;
@@ -38,8 +39,9 @@ use crate::mat::{Census, PathStats};
 pub struct VariableProbe {
   /// The variable's name.
   pub name: String,
-  /// Its MATLAB class name (`double`, `struct`, ...; `empty` for a zero-byte `[]`).
-  pub class: String,
+  /// Its MATLAB class (`double`, `struct`, ...); `None` for a zero-byte `[]`, which JSON writes as `empty`.
+  #[serde(serialize_with = "class_name")]
+  pub class: Option<ArrayClass>,
   /// Its dimensions, as `1x400`.
   pub dims: String,
   /// Whether it is stored `miCOMPRESSED`.
@@ -50,6 +52,20 @@ pub struct VariableProbe {
   pub paths: Vec<PathStats>,
   /// Field lists of the struct values under it, by first appearance.
   pub field_sets: Vec<Vec<String>>,
+}
+
+/// Writes a variable's class by its MATLAB name, `empty` for a zero-byte `[]`.
+///
+/// # Examples
+///
+/// Private; the module's example reads it back as `char` from [`probe`]'s JSON.
+#[expect(
+  clippy::ref_option,
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's `serialize_with` hands the field by reference"
+)]
+fn class_name<S: Serializer>(class: &Option<ArrayClass>, serializer: S) -> Result<S::Ok, S::Error> {
+  serializer.serialize_str(class.map_or("empty", ArrayClass::name))
 }
 
 /// A MAT file's schema, as [`probe`] records it.
@@ -154,7 +170,7 @@ pub fn probe_with(path: impl AsRef<Path>, cancel: &Cancel) -> Result<Probe, Inge
 
     variables.push(VariableProbe {
       name: head.name,
-      class: head.class.map_or_else(|| "empty".to_owned(), |c| c.name().to_owned()),
+      class: head.class,
       dims: head.dims.to_string(),
       compressed: head.compressed,
       stored_bytes: head.stored_len,

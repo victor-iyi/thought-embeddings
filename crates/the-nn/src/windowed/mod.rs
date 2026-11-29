@@ -50,10 +50,20 @@ pub use mixer::{HarmonicEncoding, SpatialMixer};
 pub use words::{Mlp, WordLayer, WordStack};
 
 /// The errors of the `windowed` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::windowed::WindowedError;
+///
+/// let error = WindowedError::Channels { what: "the batch", expected: 105, found: 7 };
+///
+/// assert_eq!(error.to_string(), "the windowed model is tied to 105 channels, but the batch has 7");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum WindowedError {
   /// A channel count other than the one the model is tied to.
-  #[error("the windowed model is tied to {expected} channels; {what} has {found}")]
+  #[error("the windowed model is tied to {expected} channels, but {what} has {found}")]
   Channels {
     /// What brought the other count: the montage or the batch.
     what: &'static str,
@@ -64,7 +74,7 @@ pub enum WindowedError {
   },
 
   /// A batch whose shape is not the windowed layout the model reads.
-  #[error("a windowed batch's `{field}` is {found:?}, not {expected:?}")]
+  #[error("the windowed batch's `{field}` has shape {found:?}, but the model reads {expected:?}")]
   Batch {
     /// The field.
     field: &'static str,
@@ -75,7 +85,10 @@ pub enum WindowedError {
   },
 
   /// The model cannot be moved to another montage or rate: it is tied to one cap and one window.
-  #[error("the windowed model is tied to the cap and the window it was built for and cannot be rebased")]
+  #[error(
+    "the windowed model is tied to the cap and the window it was built for, so it cannot move to another montage or \
+     rate"
+  )]
   Rebase,
 }
 

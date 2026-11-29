@@ -23,7 +23,7 @@ pub enum IrError {
   #[error(transparent)]
   Store(#[from] StoreError),
   /// A filesystem operation (reading a JSON file, writing one, creating a folder, copying a part) failed.
-  #[error("I/O error at {path}: {source}")]
+  #[error("cannot read or write {path}")]
   Io {
     /// The path the operation was on.
     path: PathBuf,
@@ -34,7 +34,7 @@ pub enum IrError {
   ///
   /// The file is a recording's [`RECORDING_JSON`](crate::layout::RECORDING_JSON) or a dataset's
   /// [`DATASET_JSON`](crate::layout::DATASET_JSON).
-  #[error("JSON error at {path}: {source}")]
+  #[error("cannot read or write {path} as JSON")]
   Json {
     /// The file involved.
     path: PathBuf,
@@ -52,7 +52,7 @@ pub enum IrError {
     reason: String,
   },
   /// An artifact was written by another version of the IR; it must be lowered again, never reinterpreted.
-  #[error("{at} holds IR version {found}, but this build reads version {expected}")]
+  #[error("{at} holds IR version {found}, but this build reads version {expected}; build the dataset again")]
   Version {
     /// The artifact directory.
     at: PathBuf,
@@ -81,7 +81,7 @@ pub enum IrError {
   ///
   /// The artifact is gone, or was quarantined after it failed verification. A caller answers this differently from a
   /// dataset that was never built.
-  #[error("pin {pin} names {key}, which the store no longer holds")]
+  #[error("pin {pin} names {key}, which the store no longer holds; build it again")]
   Lost {
     /// The pin's name.
     pin: String,
@@ -118,7 +118,7 @@ impl IrError {
   /// use std::io::{Error, ErrorKind};
   ///
   /// let error = the_ir::IrError::io("a.json", Error::from(ErrorKind::NotFound));
-  /// assert!(error.to_string().starts_with("I/O error at a.json"));
+  /// assert_eq!(error.to_string(), "cannot read or write a.json");
   /// ```
   pub fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
     Self::Io {
@@ -137,7 +137,8 @@ mod tests {
   #[test]
   fn every_message_names_where_it_happened() {
     let io = IrError::io("x/recording.json", std::io::Error::other("disk on fire"));
-    assert_eq!(io.to_string(), "I/O error at x/recording.json: disk on fire");
+    assert_eq!(io.to_string(), "cannot read or write x/recording.json");
+    assert_eq!(the_store::WithCauses(&io).to_string(), "cannot read or write x/recording.json: disk on fire");
     assert!(io.source().is_some(), "the cause stays reachable");
 
     let version = IrError::Version {
@@ -148,7 +149,7 @@ mod tests {
 
     assert_eq!(
       version.to_string(),
-      "art holds IR version 2, but this build reads version 3"
+      "art holds IR version 2, but this build reads version 3; build the dataset again"
     );
 
     let collision = IrError::Collision {
@@ -178,7 +179,7 @@ mod tests {
       source,
     });
 
-    assert!(json.is_some_and(|error| error.to_string().starts_with("JSON error at d.json: ")));
+    assert!(json.is_some_and(|error| error.to_string() == "cannot read or write d.json as JSON"));
 
     let key = the_store::Key::from_bytes([0xab; 32]);
 
@@ -189,7 +190,7 @@ mod tests {
 
     assert_eq!(
       lost.to_string(),
-      format!("pin dataset.demo names {key}, which the store no longer holds")
+      format!("pin dataset.demo names {key}, which the store no longer holds; build it again")
     );
   }
 }

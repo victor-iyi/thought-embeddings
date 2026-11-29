@@ -191,10 +191,24 @@ pub enum Malformed {
 ///
 /// Errors raised inside an element carry a boxed [`Location`] (see [`MatError::location`]). Its path is built only
 /// when an error is raised, so reading a well-formed file never formats or allocates one.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+///
+/// use the_adapter::mat::MatFile;
+///
+/// let error = MatFile::from_reader(Cursor::new(vec![0_u8; 16])).err().expect("16 bytes are no MAT file");
+/// assert!(error.to_string().starts_with("not a MAT v5 file: "), "{error}");
+///
+/// let missing = MatFile::open("no-such-file.mat").err().expect("the file does not exist");
+/// assert_eq!(missing.to_string(), "cannot open no-such-file.mat");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum MatError {
   /// The file could not be opened.
-  #[error("cannot open {path}: {source}")]
+  #[error("cannot open {path}")]
   Open {
     /// The path.
     path: PathBuf,
@@ -205,7 +219,7 @@ pub enum MatError {
   #[error("not a MAT v5 file: {0}")]
   NotMat(String),
   /// An I/O error while reading.
-  #[error("I/O error {at}: {source}")]
+  #[error("cannot read the file {at}")]
   Io {
     /// Where it occurred.
     at: Box<Location>,
@@ -213,13 +227,13 @@ pub enum MatError {
     source: io::Error,
   },
   /// The input ended inside an element.
-  #[error("input truncated {at}")]
+  #[error("the file ends early, {at}")]
   Truncated {
     /// Where it occurred.
     at: Box<Location>,
   },
   /// A compressed element is not a valid zlib stream, or its checksum does not match its data.
-  #[error("corrupt compressed data {at}: {source}")]
+  #[error("the compressed data is corrupt {at}")]
   Corrupt {
     /// Where it occurred.
     at: Box<Location>,
@@ -235,7 +249,7 @@ pub enum MatError {
     at: Box<Location>,
   },
   /// An array class this reader does not decode (object, sparse, function handle, opaque).
-  #[error("unsupported MATLAB class {class} {at}")]
+  #[error("this reader does not decode MATLAB class {class}, found {at}")]
   Unsupported {
     /// The class.
     class: ArrayClass,

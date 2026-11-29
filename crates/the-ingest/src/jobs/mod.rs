@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 
-use the_store::Cancel;
+use the_store::{Cancel, WithCauses};
 use tracing::warn;
 
 use the_adapter::IngestError;
@@ -370,7 +370,7 @@ pub(crate) fn settle<I, T>(
     match result {
       Ok(value) => done.push(value),
       Err(error) if error.is_cancelled() => cancelled = true,
-      Err(error) => failures.push((name(&items[index]), error.to_string())),
+      Err(error) => failures.push((name(&items[index]), WithCauses(&error).to_string())),
     }
   }
 

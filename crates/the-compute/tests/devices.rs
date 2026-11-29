@@ -15,12 +15,23 @@ use the_compute::{
 };
 use the_store::Cancel;
 
+// One folder per test binary, as the binaries of a crate run side by side. Fixed, since a static TempDir is never
+// dropped and would leak; a GPU run reuses its warm tuning cache on purpose.
 /// One tuning folder for the whole binary: every test resolves under the same settings, as one process must.
-static TUNING: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().expect("a temporary folder"));
+static TUNING: LazyLock<PathBuf> = LazyLock::new(|| {
+  the_store::scratch_root()
+    .expect("a scratch folder in the workspace")
+    .join(concat!(
+      env!("CARGO_PKG_NAME"),
+      "-",
+      env!("CARGO_CRATE_NAME"),
+      "-tuning"
+    ))
+});
 
 /// The settings every test of this binary uses.
 fn settings() -> Settings {
-  Settings::in_dir(TUNING.path())
+  Settings::in_dir(TUNING.as_path())
 }
 
 #[test]

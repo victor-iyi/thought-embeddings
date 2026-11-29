@@ -34,10 +34,20 @@ use crate::harmonics::MontageBasis;
 use crate::precision::{float_dtype, reduce_dtype};
 
 /// The errors of the `encoder` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::encoder::EncoderError;
+///
+/// let error = EncoderError::Rate { rate_hz: 0.0 };
+///
+/// assert_eq!(error.to_string(), "the sample rate 0 Hz must be a finite number above zero");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum EncoderError {
   /// A montage basis made to another harmonic degree than the encoder's.
-  #[error("a montage basis of degree {montage} for an encoder of degree {config}")]
+  #[error("the montage basis has harmonic degree {montage}, but the encoder is built for degree {config}")]
   Degree {
     /// The basis's degree.
     montage: u32,
@@ -46,7 +56,7 @@ pub enum EncoderError {
   },
 
   /// A sample rate that is not a finite number above zero.
-  #[error("sample rate {rate_hz} Hz is not a finite number above zero")]
+  #[error("the sample rate {rate_hz} Hz must be a finite number above zero")]
   Rate {
     /// The rate given.
     rate_hz: f64,

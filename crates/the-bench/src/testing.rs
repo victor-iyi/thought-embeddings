@@ -34,7 +34,7 @@ pub(crate) fn machine() -> Machine {
     logical_cores: 10,
     rayon_threads: 10,
     memory_bytes: 24 << 30,
-    profile: "release".to_owned(),
+    profile: crate::machine::Profile::Release,
     rustc: "rustc 1.99.1".to_owned(),
     version: "0.1.0".to_owned(),
     lock: "a".repeat(64),

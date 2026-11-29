@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use the_ingest::{Obtained, RemoteFile, fetch_files_async};
+use the_io::OnDrop;
 use the_store::io::Lane;
 use the_store::{Area, Cancel, Key, Store};
 use tokio::sync::mpsc;
@@ -14,8 +15,8 @@ use super::HubOptions;
 use super::state::{ModelState, status_many};
 use crate::HubError;
 use crate::api::resolve_url;
+use crate::error::TASK_PANICKED;
 use crate::source::{ModelEntry, ModelSource, SourceFile, endpoint_host, file_recipe, sha256_hex};
-use crate::spawned::spawned;
 use publish::{prune_partials, publish_one, settle};
 
 /// The async form a refused blocking fetch names.
@@ -164,7 +165,7 @@ pub async fn fetch_async(
   options: HubOptions,
   cancel: Cancel,
 ) -> Result<Vec<ModelState>, HubError> {
-  spawned(&cancel, move |child| {
+  the_io::spawned(&cancel, OnDrop::RunOn, TASK_PANICKED, HubError::from, move |child| {
     fetch_core(store, entries.into(), None, options, child)
   })
   .await

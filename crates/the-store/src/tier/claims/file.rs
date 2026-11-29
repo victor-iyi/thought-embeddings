@@ -26,17 +26,26 @@ const UNWRITTEN_LIFETIME: Duration = Duration::from_mins(2);
 const TAKEOVER_READS: (usize, Duration) = (100, Duration::from_millis(2));
 
 // The probe is an empty file that is never written or flushed: the question is what a second create answers, and
-// every tier is opened by every command that names one.
-/// Whether exclusive create works in `dir` (created if missing): a first create of a new name, `.probe-<suffix>`,
-/// succeeds and a second fails because the file exists. Any other answer, or a folder that cannot be made, means it
-/// does not. The probe is removed again.
+// every tier is opened by every command that names one. Only `dir` itself is made, never its parents: a tier whose
+// root has gone (a folder removed under a live handle) keeps no claims rather than coming back as a bare folder.
+/// Whether exclusive create works in `dir` (created if missing, inside a root that exists): a first create of a new
+/// name, `.probe-<suffix>`, succeeds and a second fails because the file exists. Any other answer, or a folder that
+/// cannot be made, means it does not. The probe is removed again.
+///
+/// # Examples
+///
+/// Shown in use by the test `a_tier_whose_root_was_removed_keeps_no_claims_and_makes_no_folder`, through
+/// [`Tier::claim`](crate::tier::Tier::claim) on a [`DirTier`](crate::tier::DirTier).
 pub(in crate::tier) fn exclusive_create_works(dir: &Path) -> bool {
   let probe = dir.join(format!(".probe-{}", unique_suffix()));
   let create = || fs::OpenOptions::new().write(true).create_new(true).open(&probe);
+  let made = match fs::create_dir(dir) {
+    Ok(()) => true,
+    Err(error) => error.kind() == std::io::ErrorKind::AlreadyExists,
+  };
 
-  let works = fs::create_dir_all(dir).is_ok()
-    && create().is_ok()
-    && create().is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists);
+  let works =
+    made && create().is_ok() && create().is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists);
 
   let _ = fs::remove_file(&probe);
 

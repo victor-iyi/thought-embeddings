@@ -12,7 +12,7 @@ fn the_id_is_stable_and_names_the_hardware_only() {
 
   let rebuilt = Machine {
     rayon_threads: 4,
-    profile: "debug".to_owned(),
+    profile: Profile::Debug,
     rustc: "rustc 2.0.0".to_owned(),
     version: "9.9.9".to_owned(),
     lock: "b".repeat(64),
@@ -87,7 +87,7 @@ fn reports_compare_only_on_the_same_hardware_and_profile() {
   assert!(why.contains("another machine (Xeon, 64 cores)"), "{why}");
 
   let debug = Machine {
-    profile: "debug".to_owned(),
+    profile: Profile::Debug,
     ..machine()
   };
 
@@ -199,9 +199,9 @@ fn proc_files_give_the_first_model_name_and_the_total_memory_in_bytes() {
 }
 
 /// A device of the kind a GPU build reports.
-fn device(backend: &str, name: &str) -> Accelerator {
+fn device(backend: Backend, name: &str) -> Accelerator {
   Accelerator {
-    backend: backend.to_owned(),
+    backend,
     name: name.to_owned(),
     memory_bytes: 24 << 30,
     driver: Some("msl 3.2".to_owned()),
@@ -232,17 +232,17 @@ fn a_report_saved_before_devices_were_named_still_loads_and_compares() -> Result
 fn two_devices_on_one_host_are_two_machines() {
   let cpu = machine();
   let metal = Machine {
-    accelerator: Some(device("metal", "Apple M5")),
+    accelerator: Some(device(Backend::Metal, "Apple M5")),
     ..machine()
   };
   let other = Machine {
-    accelerator: Some(device("vulkan", "Apple M5")),
+    accelerator: Some(device(Backend::Vulkan, "Apple M5")),
     ..machine()
   };
   let bigger = Machine {
     accelerator: Some(Accelerator {
       memory_bytes: 48 << 30,
-      ..device("metal", "Apple M5")
+      ..device(Backend::Metal, "Apple M5")
     }),
     ..machine()
   };
@@ -262,13 +262,13 @@ fn two_devices_on_one_host_are_two_machines() {
 #[test]
 fn a_driver_change_is_said_beside_a_comparison() {
   let before = Machine {
-    accelerator: Some(device("metal", "Apple M5")),
+    accelerator: Some(device(Backend::Metal, "Apple M5")),
     ..machine()
   };
   let after = Machine {
     accelerator: Some(Accelerator {
       driver: Some("msl 3.3".to_owned()),
-      ..device("metal", "Apple M5")
+      ..device(Backend::Metal, "Apple M5")
     }),
     ..machine()
   };
@@ -291,7 +291,11 @@ fn this_machine_is_detected_without_failing() {
 
   assert_eq!(
     machine.profile,
-    if cfg!(debug_assertions) { "debug" } else { "release" }
+    if cfg!(debug_assertions) {
+      Profile::Debug
+    } else {
+      Profile::Release
+    }
   );
 
   assert_eq!(machine.lock, the::store::LOCK_HASH);

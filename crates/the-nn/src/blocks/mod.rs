@@ -20,10 +20,20 @@ pub(crate) use rotary::{frequencies, frequency_table};
 pub use stack::RotaryStack;
 
 /// The errors of the `blocks` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::blocks::BlocksError;
+///
+/// let error = BlocksError::Heads { width: 10, heads: 3 };
+///
+/// assert!(error.to_string().starts_with("a block of width 10 cannot have 3 heads"));
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum BlocksError {
   /// A width that the heads do not divide, or a size of zero.
-  #[error("a block of width {width} cannot have {heads} heads")]
+  #[error("a block of width {width} cannot have {heads} heads: the heads must divide the width, and neither may be 0")]
   Heads {
     /// The model width.
     width: usize,

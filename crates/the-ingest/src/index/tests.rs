@@ -79,7 +79,7 @@ fn a_status_reduces_to_its_state_and_names_its_evidence() {
   assert!(matches!("Pass".parse::<ParityState>(), Err(IngestError::UnknownParityState(text)) if text == "Pass"));
   assert_eq!(
     "Pass".parse::<ParityState>().map_err(|error| error.to_string()),
-    Err(r#"unknown parity state "Pass": expected 'unchecked', 'pass' or 'fail'"#.to_owned())
+    Err(r#"unknown parity state "Pass"; expected one of unchecked, pass, fail"#.to_owned())
   );
 }
 

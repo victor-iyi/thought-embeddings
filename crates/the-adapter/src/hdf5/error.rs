@@ -14,10 +14,21 @@
 use std::io;
 
 /// What went wrong reading an HDF5 file.
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+///
+/// use the_adapter::hdf5::Hdf5File;
+///
+/// let error = Hdf5File::open(Cursor::new(vec![0_u8; 64])).err().expect("64 zero bytes are no HDF5 file");
+/// assert_eq!(error.to_string(), "not an HDF5 file: no superblock signature in its first 64 bytes");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum Hdf5Error {
   /// The input could not be read or ended early.
-  #[error("I/O error at byte {offset}: {source}")]
+  #[error("cannot read the HDF5 file at byte {offset}")]
   Io {
     /// The absolute file offset of the read.
     offset: u64,
@@ -31,7 +42,7 @@ pub enum Hdf5Error {
     searched: u64,
   },
   /// A structure is inconsistent: a bad signature, a length past its block, a reference out of the file.
-  #[error("malformed HDF5 at byte {offset}: {what}")]
+  #[error("the HDF5 file is malformed at byte {offset}: {what}")]
   Malformed {
     /// The absolute file offset of the structure.
     offset: u64,
@@ -42,7 +53,7 @@ pub enum Hdf5Error {
   ///
   /// Examples: a newer object header, a filter other than deflate and shuffle, a big-endian or non-IEEE number, a
   /// region reference.
-  #[error("unsupported HDF5 feature at byte {offset}: {what}")]
+  #[error("this reader does not decode the HDF5 feature at byte {offset}: {what}")]
   Unsupported {
     /// The absolute file offset of the structure.
     offset: u64,

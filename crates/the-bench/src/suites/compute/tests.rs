@@ -130,7 +130,7 @@ fn a_quick_run_names_no_accelerator_and_a_gpu_the_suite_ran_on_names_the_machine
   assert_eq!(
     named,
     Some(Accelerator {
-      backend: "metal".to_owned(),
+      backend: the::compute::Backend::Metal,
       name: "Apple M5".to_owned(),
       memory_bytes: 24 << 30,
       driver: Some("msl".to_owned()),

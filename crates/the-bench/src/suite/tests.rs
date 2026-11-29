@@ -139,11 +139,13 @@ fn a_failing_benchmark_fails_the_suite_and_the_error_names_it() {
     Ok(())
   });
 
-  let message = set_up.err().map_or_default(|error| error.to_string());
+  let message = set_up
+    .err()
+    .map_or_default(|error| the_store::WithCauses(&error).to_string());
 
   assert_eq!(
     message,
-    "benchmark \"fails/in-set-up\" failed: check failed: the input exists"
+    "benchmark \"fails/in-set-up\" failed: a benchmark's own check failed: expected the input exists"
   );
 
   let routine = suite.bench("fails/in-routine", |b| {

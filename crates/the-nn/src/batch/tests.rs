@@ -16,18 +16,22 @@ const CHANNELS: usize = 5;
 /// Tokens per window: 4 n + 21 = 29 samples.
 const TOKENS: usize = 2;
 
+// One folder per test binary, as the binaries of a crate run side by side. Fixed, since a static TempDir is never
+// dropped and would leak; a GPU run reuses its warm tuning cache on purpose.
 /// The Flex device, resolved once per test binary (the runtime is set up once per process).
 fn compute() -> &'static Compute {
-  static COMPUTE: OnceLock<(tempfile::TempDir, Compute)> = OnceLock::new();
+  static COMPUTE: OnceLock<Compute> = OnceLock::new();
 
-  &COMPUTE
-    .get_or_init(|| {
-      let tuning = tempfile::tempdir().expect("a scratch folder");
-      let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path())).expect("flex resolves");
+  COMPUTE.get_or_init(|| {
+    let tuning = the_store::scratch_root().expect("a scratch folder").join(concat!(
+      env!("CARGO_PKG_NAME"),
+      "-",
+      env!("CARGO_CRATE_NAME"),
+      "-tuning"
+    ));
 
-      (tuning, compute)
-    })
-    .1
+    Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning)).expect("flex resolves")
+  })
 }
 
 /// A value in `[-scale, scale)`, a pure function of `(stream, index)`.

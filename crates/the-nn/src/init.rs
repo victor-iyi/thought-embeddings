@@ -8,7 +8,7 @@
 
 use burn::module::{Module, ParamId};
 use burn::store::{ModuleSnapshot, bridge};
-use burn::tensor::TensorData;
+use burn::tensor::{DType, TensorData};
 use the_compute::Compute;
 use the_compute::counter::{draw, stream};
 use the_formats::{Dtype, TensorView, digest};
@@ -23,6 +23,16 @@ use crate::weights::named;
 use crate::windowed::WindowedEncoder;
 
 /// The errors of the `init` module.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::init::InitError;
+///
+/// let error = InitError::FanIn { path: "f.weight".to_owned(), shape: vec![5] };
+///
+/// assert!(error.to_string().starts_with("`f.weight` of shape [5] has no fan-in"));
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum InitError {
   /// A fan-in scheme asked of a tensor whose fan-in its shape does not give.
@@ -37,16 +47,16 @@ pub enum InitError {
   },
 
   /// A parameter that is not a float tensor.
-  #[error("`{path}` is a {dtype} tensor; initial weights are drawn for float parameters only")]
+  #[error("`{path}` is a {dtype:?} tensor; initial weights are drawn for float parameters only")]
   NotFloat {
     /// The parameter's path.
     path: String,
-    /// Its dtype.
-    dtype: String,
+    /// Its Burn element type.
+    dtype: DType,
   },
 
   /// The module did not take every initial tensor, or took one with an error.
-  #[error("initial weights did not apply: {0}")]
+  #[error("the module did not take its initial weights: {0}")]
   Apply(String),
 }
 
@@ -256,7 +266,7 @@ pub fn shapes<M: Module>(module: &M) -> Result<Vec<ParamShape>, NnError> {
         return Err(
           InitError::NotFloat {
             path: tensor.name.clone(),
-            dtype: format!("{:?}", tensor.dtype),
+            dtype: tensor.dtype,
           }
           .into(),
         );
@@ -295,7 +305,19 @@ pub fn fill<M: Module>(mut model: M, seed: u64, scheme: &dyn Fn(&str) -> Scheme)
     || !result.unused.is_empty()
     || result.applied.len() != count
   {
-    return Err(InitError::Apply(format!("{result:?}")).into());
+    let missing: Vec<&str> = result.missing.iter().map(|(path, _)| path.as_str()).collect();
+    let errors: Vec<String> = result.errors.iter().map(ToString::to_string).collect();
+
+    return Err(
+      InitError::Apply(format!(
+        "{} of {count} applied; missing: [{}]; unused: [{}]; errors: [{}]",
+        result.applied.len(),
+        missing.join(", "),
+        result.unused.join(", "),
+        errors.join("; ")
+      ))
+      .into(),
+    );
   }
 
   Ok(model)

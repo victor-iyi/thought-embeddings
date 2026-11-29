@@ -11,12 +11,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use the_ingest::{Adapter, BuildSummary, FetchSummary, Options, fetch_and_build, fetch_async};
+use the_io::OnDrop;
 use the_store::{Cancel, Store};
 
 use crate::HubError;
+use crate::error::TASK_PANICKED;
 use crate::fetch::{HubOptions, ModelState, fetch_core};
 use crate::source::ModelEntry;
-use crate::spawned::spawned;
 
 /// The async form a refused blocking `obtain` names.
 const OBTAIN_ASYNC: &str = "the_hub::obtain_async";
@@ -172,7 +173,7 @@ pub async fn obtain_async(
   options: ObtainOptions,
   cancel: Cancel,
 ) -> Result<ObtainSummary, HubError> {
-  spawned(&cancel, move |child| {
+  the_io::spawned(&cancel, OnDrop::RunOn, TASK_PANICKED, HubError::from, move |child| {
     obtain_core(store, datasets, models, options, child)
   })
   .await

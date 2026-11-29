@@ -53,10 +53,20 @@ pub enum Pass {
 }
 
 /// Why an op failed the harness.
+///
+/// # Examples
+///
+/// ```
+/// use the_kernels::harness::{HarnessError, Pass};
+///
+/// let error = HarnessError::Length { what: Pass::Gradient, expected: 4, actual: 3 };
+///
+/// assert_eq!(error.to_string(), "the gradient pass gave 3 values, but the reference gave 4");
+/// ```
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum HarnessError {
   /// The op returned a different number of values than its reference.
-  #[error("{what}: {actual} values where {expected} were expected")]
+  #[error("the {what} pass gave {actual} values, but the reference gave {expected}")]
   Length {
     /// What was compared.
     what: Pass,
@@ -66,7 +76,12 @@ pub enum HarnessError {
     actual: usize,
   },
   /// A value was outside the tolerance, or not finite.
-  #[error("{what}[{index}]: {got} where {want} was expected, outside {tolerance:?}")]
+  #[error(
+    "the {what} pass gave {got} at value {index}, but the reference gave {want}; that is outside the tolerance \
+     (absolute {}, relative {})",
+    tolerance.absolute,
+    tolerance.relative
+  )]
   Mismatch {
     /// What was compared.
     what: Pass,

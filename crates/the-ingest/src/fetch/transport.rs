@@ -1,22 +1,22 @@
-//! The transport under the client: one exchange and its body, the HTTP pool, the words a failed request is told in,
-//! and the task a public async call runs its work in.
+//! The transport under the client: one exchange and its body, the HTTP pool, and the words a failed request is told
+//! in.
+//!
+//! # Examples
+//!
+//! Shown in use by [`Client`](crate::Client), whose every request is one [`Exchange`] on this transport.
 
-use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use reqwest::header::{HeaderName, RETRY_AFTER};
 use the_adapter::IngestError;
-use the_io::IoError;
 use the_store::Cancel;
 use the_store::io::Permit;
-use tokio::task::JoinHandle;
 
 use super::fetch_error;
 use super::retry::Failure;
-use crate::net::{CONNECT_TIMEOUT, IDLE_PER_HOST, USER_AGENT, from_io};
+use crate::net::{CONNECT_TIMEOUT, IDLE_PER_HOST, USER_AGENT};
 
 /// One request's reply while its body is read, holding its `Class::NETWORK` permit.
 pub(crate) struct Exchange {
@@ -147,59 +147,4 @@ pub(crate) fn describe(error: &reqwest::Error) -> String {
   }
 
   text
-}
-
-/// A task of the runtime, aborted when this is dropped.
-struct Aborting<T>(JoinHandle<T>);
-
-impl<T> Drop for Aborting<T> {
-  fn drop(&mut self) {
-    self.0.abort();
-  }
-}
-
-/// Runs `work` on the runtime under a child of `cancel`, and returns its value, or [`IngestError::Cancelled`] at once
-/// when `cancel` fires.
-///
-/// Dropping the returned future fires the child and aborts the task. `at` names the work in the error of a runtime
-/// that cannot start or a task that panicked.
-///
-/// # Errors
-///
-/// What `work` returns; [`IngestError::Cancelled`] once `cancel` fires; [`from_io`]'s mapping of a runtime that
-/// cannot start or a panic.
-pub(crate) async fn spawned<T, Fut>(
-  cancel: &Cancel,
-  at: PathBuf,
-  work: impl FnOnce(Cancel) -> Fut,
-) -> Result<T, IngestError>
-where
-  Fut: Future<Output = Result<T, IngestError>> + Send + 'static,
-  T: Send + 'static,
-{
-  if cancel.is_cancelled() {
-    return Err(IngestError::Cancelled);
-  }
-
-  let runtime = the_io::try_runtime().map_err(|error| from_io(error, &at))?;
-  let child = cancel.child();
-  let guard = child.guard();
-  let mut task = Aborting(runtime.spawn(work(child)));
-
-  let outcome = tokio::select! {
-    biased;
-    () = cancel.cancelled() => Err(IngestError::Cancelled),
-    joined = &mut task.0 => match joined {
-      Ok(outcome) => outcome,
-      Err(error) if error.is_panic() => Err(from_io(
-        IoError::Panicked { what: "a download task panicked".to_owned() },
-        &at,
-      )),
-      Err(_) => Err(IngestError::Cancelled),
-    },
-  };
-
-  drop(guard);
-
-  outcome
 }

@@ -143,21 +143,29 @@ pub fn ints(values: Vec<i32>, device: &Device) -> Tensor<1, Int> {
   Tensor::from_data(TensorData::new(values, [len]), device)
 }
 
-/// The one Flex compute of a test binary, its tuning folder a temporary one kept for the process.
+// One folder per test binary, as the binaries of a crate run side by side. Fixed, since a static TempDir is never
+// dropped and would leak; a GPU run reuses its warm tuning cache on purpose.
+/// The one Flex compute of a test binary, its tuning folder the workspace's `res/tmp/<crate>-<binary>-tuning`.
+///
+/// # Examples
+///
+/// Shown in use by `a_built_model_names_its_parameters_under_its_variant_with_the_encoders_ids` in `tests/counts.rs`.
 ///
 /// Every device of the binary comes from here (through [`device`] or [`training`]): the runtime's settings are fixed
 /// by the first tensor or autodiff graph, so a device made by hand can win the race and make this call fail.
 pub fn compute() -> &'static Compute {
-  static COMPUTE: OnceLock<(tempfile::TempDir, Compute)> = OnceLock::new();
+  static COMPUTE: OnceLock<Compute> = OnceLock::new();
 
-  &COMPUTE
-    .get_or_init(|| {
-      let tuning = tempfile::tempdir().expect("a temporary folder");
-      let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path())).expect("Flex resolves");
+  COMPUTE.get_or_init(|| {
+    let tuning = the_store::scratch_root().expect("a scratch folder").join(concat!(
+      env!("CARGO_PKG_NAME"),
+      "-",
+      env!("CARGO_CRATE_NAME"),
+      "-tuning"
+    ));
 
-      (tuning, compute)
-    })
-    .1
+    Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning)).expect("Flex resolves")
+  })
 }
 
 /// The Flex device for inference, taken from [`compute`] so that nothing touches Burn before the runtime is set up.

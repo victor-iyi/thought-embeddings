@@ -48,21 +48,29 @@ const TEMPORAL_SITES: [u32; 2] = [0, 1];
 const WORD_SITES: [u32; 2] = [2, 3];
 const HEAD_SITE: u32 = 4;
 
-/// The one compute of the binary, its tuning folder a temporary one kept for the process.
+// One folder per test binary, as the binaries of a crate run side by side. Fixed, since a static TempDir is never
+// dropped and would leak; a GPU run reuses its warm tuning cache on purpose.
+/// The one compute of the binary, its tuning folder the workspace's `res/tmp/<crate>-<binary>-tuning`.
+///
+/// # Examples
+///
+/// Shown in use by `hoisting_changes_no_bit_of_a_forward`.
 fn compute() -> &'static Compute {
-  static COMPUTE: OnceLock<(tempfile::TempDir, Compute)> = OnceLock::new();
+  static COMPUTE: OnceLock<Compute> = OnceLock::new();
 
-  &COMPUTE
-    .get_or_init(|| {
-      let named = the_store::env_var("THE_DEVICE").map_or(DeviceSpec::FLEX, |_| {
-        DeviceSpec::from_env().expect("`THE_DEVICE` names a device")
-      });
-      let tuning = tempfile::tempdir().expect("a temporary folder");
-      let compute = Compute::resolve(Some(named), &Settings::in_dir(tuning.path())).expect("the device resolves");
+  COMPUTE.get_or_init(|| {
+    let named = the_store::env_var("THE_DEVICE").map_or(DeviceSpec::FLEX, |_| {
+      DeviceSpec::from_env().expect("`THE_DEVICE` names a device")
+    });
+    let tuning = the_store::scratch_root().expect("a scratch folder").join(concat!(
+      env!("CARGO_PKG_NAME"),
+      "-",
+      env!("CARGO_CRATE_NAME"),
+      "-tuning"
+    ));
 
-      (tuning, compute)
-    })
-    .1
+    Compute::resolve(Some(named), &Settings::in_dir(tuning)).expect("the device resolves")
+  })
 }
 
 /// A montage of [`CHANNELS`] channels at degree 2.

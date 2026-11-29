@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{COLLECT_ALL, REPORT_ALL, TestResult, entries, named, object_dir, tmp_entries, writes};
-use the_store::{Determinism, DirTier, Key, Manifest, Outcome, Store, StoreError, Tier, Verification};
+use the_store::{Determinism, DirTier, Key, Manifest, Outcome, Store, StoreError, Tier, Verification, WithCauses};
 
 /// A remote tier holding `kind`'s artifact made with "first", whose file has since been damaged, so another machine
 /// cannot fetch it and must produce it again; returns that machine's store and the directory holding it.
@@ -83,7 +83,11 @@ fn a_producer_error_keeps_its_cause_and_a_store_error_inside_stays_typed() -> Te
 
   assert_eq!(
     StoreError::Producer { key, source }.to_string(),
-    format!("producer for {key} failed: not a valid key: \"inner\"")
+    format!("cannot make artifact {key}")
+  );
+  assert_eq!(
+    WithCauses(&StoreError::Producer { key, source: StoreError::InvalidKey("inner".into()).into() }).to_string(),
+    format!(r#"cannot make artifact {key}: "inner" is not a valid key: a key is 64 lowercase hex characters"#)
   );
 
   Ok(())

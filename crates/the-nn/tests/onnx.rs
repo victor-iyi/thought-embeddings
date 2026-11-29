@@ -252,7 +252,7 @@ fn an_export_of_the_windowed_model_is_refused_before_anything_is_written() {
   let Err(NnError::Onnx(OnnxError::Unsupported { kind })) = result else {
     panic!("the windowed model is refused, not {result:?}");
   };
-  assert_eq!(kind, "windowed");
+  assert_eq!(kind, the_nn::config::ModelKind::Windowed);
   assert_eq!(
     std::fs::read_dir(dir.path()).expect("the folder lists").count(),
     0,

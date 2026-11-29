@@ -24,31 +24,34 @@ pub enum IoError {
   #[error("cancelled")]
   Cancelled,
   /// The work panicked.
-  #[error("the work panicked: {what}")]
+  #[error("the work stopped with a panic: {what}")]
   Panicked {
     /// The panic's message.
     what: String,
   },
   /// A blocking call on a thread of the async runtime, which must never block.
-  #[error("a blocking call on an async runtime thread would stall it; use {use_instead}")]
+  #[error("this call blocks, and an async runtime thread must never block; use {use_instead}")]
   SyncInsideRuntime {
     /// The call to use there.
     use_instead: &'static str,
   },
   /// A blocking call on a rayon worker, which would hold the worker while it waits on the runtime.
-  #[error("a blocking call on a rayon worker would hold it while it waits on the runtime; use {use_instead}")]
+  #[error(
+    "this call blocks, and a rayon worker must not wait on the async runtime; use {use_instead}, or call it from \
+     another thread"
+  )]
   SyncOnWorker {
     /// The call to use there.
     use_instead: &'static str,
   },
   /// The global rayon pool was asked for in a forked child, where its threads do not exist.
-  #[error("the global rayon pool does not exist in a forked child; pass a pool built in this process")]
+  #[error("the global rayon pool does not exist in a forked child process; pass a pool built in this process")]
   Forked,
   /// The runtime or a pool could not start its threads.
-  #[error("the async runtime or a pool could not start")]
+  #[error("cannot start the async runtime or a thread pool")]
   Runtime(#[source] std::io::Error),
   /// The work ended without a result.
-  #[error("the work ended without a result")]
+  #[error("the work ended without giving a result")]
   Closed,
 }
 

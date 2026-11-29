@@ -7,6 +7,7 @@ use super::blocks::{keys, to_i64};
 use super::graph::Graph;
 use super::{Emit, OnnxError};
 use crate::batch::{FitScale, FitTables};
+use crate::config::ModelKind;
 use crate::encoder::{Encoder, Head, MontageProjection, Stem, WordPool};
 use crate::model::Model;
 
@@ -145,7 +146,9 @@ impl Emit for Model {
     match self {
       Self::Encoder(encoder) => graph.scoped("Encoder", |graph| encoder.emit(graph, inputs)),
       Self::Windowed(_) => {
-        graph.fail(OnnxError::Unsupported { kind: "windowed" });
+        graph.fail(OnnxError::Unsupported {
+          kind: ModelKind::Windowed,
+        });
         Vec::new()
       }
     }

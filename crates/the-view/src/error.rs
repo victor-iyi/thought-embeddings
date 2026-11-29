@@ -14,7 +14,7 @@ use the_store::{BoxError, Key, StoreError};
 /// use the_view::ViewError;
 ///
 /// let error = ViewError::Unmet { dataset: "demo".into(), missing: vec![Capability::NeuralFixation] };
-/// assert_eq!(error.to_string(), "dataset demo lacks neural.fixation");
+/// assert_eq!(error.to_string(), "dataset demo lacks neural.fixation, which this view needs");
 /// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {
@@ -35,7 +35,7 @@ pub enum ViewError {
   NotBuilt(String),
 
   /// The dataset lacks capabilities the view needs; nothing was computed.
-  #[error("dataset {dataset} lacks {}", names(missing))]
+  #[error("dataset {dataset} lacks {}, which this view needs", names(missing))]
   Unmet {
     /// The dataset id.
     dataset: String,
@@ -44,7 +44,11 @@ pub enum ViewError {
   },
 
   /// Some selected recordings have no stream of this name; nothing was computed.
-  #[error("stream {stream} is missing from {} recording(s): {}", recordings.len(), recordings.join(", "))]
+  #[error(
+    "stream {stream} is missing from {} recording(s): {}; choose a stream every selected recording has",
+    recordings.len(),
+    recordings.join(", ")
+  )]
   NoStream {
     /// The stream asked for.
     stream: String,
@@ -53,7 +57,7 @@ pub enum ViewError {
   },
 
   /// A fit was applied in another frame than the one it was fitted in.
-  #[error("the fit was made in frame {fitted}, not in this frame ({frame})")]
+  #[error("the fit was made in frame {fitted}, but is applied in frame {frame}; fit it again in this frame")]
   Frame {
     /// The frame the fit was made in.
     fitted: Key,

@@ -7,6 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use burn::tensor::DType;
 use common::{PREFIX, SENTS, TestResult, compute, fixtures, floats, ints, max_abs, reference};
 use the_compute::FloatKind;
 use the_formats::{TensorView, safetensors};
@@ -358,7 +359,14 @@ fn a_load_that_keeps_the_files_dtype_is_refused() -> TestResult {
   );
 
   assert!(
-    matches!(&refused, Err(TextError::WrongDtype { found, wanted, .. }) if found == "f32" && wanted == "f64"),
+    matches!(
+      &refused,
+      Err(TextError::WrongDtype {
+        found: DType::F32,
+        wanted: FloatKind::F64,
+        ..
+      })
+    ),
     "an f32 file asked for in f64 without the cast must not load silently: {refused:?}"
   );
 

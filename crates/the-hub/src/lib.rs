@@ -39,8 +39,6 @@ pub mod obtain;
 pub mod registry;
 mod scratch;
 pub mod source;
-#[cfg(feature = "net")]
-mod spawned;
 #[cfg(test)]
 mod test_support;
 #[cfg(feature = "testing")]

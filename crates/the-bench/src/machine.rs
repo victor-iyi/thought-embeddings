@@ -18,6 +18,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
+use the::compute::Backend;
+use the_store::Closed;
 
 /// What a field holds when the machine cannot say: no such command, no such file, or not a git repository.
 pub const UNKNOWN: &str = "unknown";
@@ -35,13 +37,56 @@ const GIB: u64 = 1 << 30;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Accelerator {
   /// The backend that drove it: `metal`, `cuda`, `rocm` or `vulkan`.
-  pub backend: String,
+  pub backend: Backend,
   /// The device's own name.
   pub name: String,
   /// The device's memory in bytes, or 0 when its backend does not say.
   pub memory_bytes: u64,
   /// The driver or compilation target the backend reports, when it does.
   pub driver: Option<String>,
+}
+
+/// The build profile a report was measured under: whether the binary has debug assertions.
+///
+/// # Examples
+///
+/// ```
+/// use the_bench::machine::Profile;
+///
+/// assert_eq!(Profile::Release.to_string(), "release");
+/// assert_eq!(serde_json::to_string(&Profile::Debug)?, r#""debug""#);
+/// assert_eq!("debug".parse::<Profile>(), Ok(Profile::Debug));
+/// assert_eq!(Profile::of_this_build() == Profile::Debug, cfg!(debug_assertions));
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "lowercase")]
+pub enum Profile {
+  /// An optimised build without debug assertions.
+  Release,
+  /// A build with debug assertions.
+  Debug,
+}
+
+impl Profile {
+  /// The profile of the binary running this code.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_bench::machine::Profile;
+  ///
+  /// let expected = if cfg!(debug_assertions) { Profile::Debug } else { Profile::Release };
+  /// assert_eq!(Profile::of_this_build(), expected);
+  /// ```
+  #[must_use]
+  pub const fn of_this_build() -> Self {
+    if cfg!(debug_assertions) {
+      Self::Debug
+    } else {
+      Self::Release
+    }
+  }
 }
 
 /// Where and how a report was measured: the hardware, the build and the code.
@@ -60,7 +105,7 @@ pub struct Machine {
   /// Installed memory in bytes, or 0 when it cannot be read.
   pub memory_bytes: u64,
   /// `release` or `debug`: whether this build has debug assertions.
-  pub profile: String,
+  pub profile: Profile,
   /// What `rustc --version` printed when this crate was built, or [`UNKNOWN`].
   pub rustc: String,
   /// This crate's version.
@@ -133,7 +178,7 @@ impl Machine {
       logical_cores: cores.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get)),
       rayon_threads: rayon::current_num_threads(),
       memory_bytes: memory.unwrap_or(0),
-      profile: if cfg!(debug_assertions) { "debug" } else { "release" }.to_owned(),
+      profile: Profile::of_this_build(),
       rustc: env!("THE_BENCH_RUSTC").to_owned(),
       version: env!("CARGO_PKG_VERSION").to_owned(),
       lock: the::store::LOCK_HASH.to_owned(),
@@ -166,7 +211,7 @@ impl Machine {
     if let Some(device) = &self.accelerator {
       hasher.update(b"accelerator");
 
-      for text in [&device.backend, &device.name] {
+      for text in [device.backend.name(), device.name.as_str()] {
         hasher.update(&(text.len() as u64).to_le_bytes());
         hasher.update(text.as_bytes());
       }

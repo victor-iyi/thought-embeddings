@@ -52,7 +52,9 @@ fn on(quick: bool, tuning: impl FnOnce() -> Result<PathBuf, BenchError>) -> Resu
   static FULL: OnceLock<Resolved> = OnceLock::new();
 
   let settings = settings(tuning)?;
-  let resolve = |spec: Option<DeviceSpec>| Compute::resolve(spec, settings).map_err(|error| error.to_string());
+  let resolve = |spec: Option<DeviceSpec>| {
+    Compute::resolve(spec, settings).map_err(|error| the_store::WithCauses(&error).to_string())
+  };
 
   let resolved = if quick {
     QUICK.get_or_init(|| resolve(Some(DeviceSpec::FLEX)))
@@ -104,7 +106,7 @@ pub(crate) fn for_tests() -> Result<&'static Compute, BenchError> {
 /// The accelerator a report names for a run on `identity`: `None` for the CPU backend.
 pub(crate) fn accelerator(identity: &DeviceIdentity) -> Option<Accelerator> {
   (identity.id.backend != Backend::Flex).then(|| Accelerator {
-    backend: identity.id.backend.name().to_owned(),
+    backend: identity.id.backend,
     name: identity.name.clone(),
     memory_bytes: identity.memory_bytes.unwrap_or(0),
     driver: identity.driver.clone(),

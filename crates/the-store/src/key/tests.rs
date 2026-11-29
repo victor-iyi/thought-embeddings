@@ -263,7 +263,7 @@ fn a_key_is_one_json_string_wherever_serde_meets_it() -> TestResult {
   assert!(
     bad_text
       .as_ref()
-      .is_err_and(|error| error.starts_with("not a valid key: \"nope\"")),
+      .is_err_and(|error| error.starts_with(r#""nope" is not a valid key"#)),
     "{bad_text:?}"
   );
 
