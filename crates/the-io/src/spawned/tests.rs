@@ -173,3 +173,47 @@ fn a_dropped_call_aborts_its_task() {
 
   assert!(ended.is_ok(), "the aborted task dropped what it held");
 }
+
+#[test]
+fn an_aborted_task_finds_its_child_cancel_fired_when_it_is_dropped() {
+  /// Reports, when the task is dropped, whether its child cancel had fired.
+  struct Watch(Cancel, Option<oneshot::Sender<bool>>);
+
+  impl Drop for Watch {
+    fn drop(&mut self) {
+      if let Some(report) = self.1.take() {
+        let _ = report.send(self.0.is_cancelled());
+      }
+    }
+  }
+
+  let cancel = Cancel::new();
+  let (started, running) = oneshot::channel::<()>();
+  let (report, reported) = oneshot::channel::<bool>();
+
+  let fired = on_user_runtime(async {
+    let mut waiting = Box::pin(call(&cancel, OnDrop::Abort, move |child| async move {
+      let _watch = Watch(child, Some(report));
+      let _ = started.send(());
+
+      // It never checks its child: only the abort can end it.
+      std::future::pending::<Outcome<()>>().await
+    }));
+
+    tokio::select! {
+      biased;
+      outcome = &mut waiting => panic!("the work never ends, yet it gave {outcome:?}"),
+      signal = running => assert!(signal.is_ok(), "the work starts"),
+    }
+
+    drop(waiting);
+
+    timeout(PATIENCE, reported).await
+  });
+
+  assert!(matches!(fired, Ok(Ok(true))), "{fired:?}");
+  assert!(
+    !cancel.is_cancelled(),
+    "only the child fires, never the caller's cancel"
+  );
+}

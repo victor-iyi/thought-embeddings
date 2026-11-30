@@ -10,8 +10,7 @@ use the_store::{FileEntry, NpyWriter, Recipe, producer};
 use super::moments::{Partial, fold_into, parameters, sum_groups};
 use super::partial::Moments;
 use super::{
-  Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
-  Per, Transform,
+  Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, Fit, FitReport, Fitted, GroupReport, Per, Transform,
 };
 use crate::error::ViewError;
 use crate::frame::{Frame, UNSET};
@@ -88,7 +87,7 @@ impl Frame {
     // one artifact; the basis is in the key, so a shared artifact never carries another basis.
     let digests: Vec<(u32, String)> = groups.iter().map(|(subject, rows)| (*subject, digest(rows))).collect();
 
-    let recipe = Recipe::new("view.fit", producer!("the-view/fit", FIT_VERSION))
+    let recipe = Recipe::new("view.fit", producer!("the-view/fit", fit.version()))
       .input(self.base_id())
       .input(self.epochs().key())
       .params(&(fit, basis, &digests))?;
@@ -101,7 +100,7 @@ impl Frame {
           .iter()
           .map(|(_, rows)| self.pooled(fit.transform(), rows))
           .collect::<Result<Vec<_>, ViewError>>()?,
-        Per::Pool => sum_groups(self, fit.transform(), &groups)?,
+        Per::Pool => sum_groups(self, fit.transform(), &rows_of(&groups))?,
         Per::Subject => {
           let moments = Moments::of(fit.transform());
 
@@ -136,7 +135,7 @@ impl Frame {
   /// # Examples
   ///
   /// Reached through [`Frame::fit`] with [`Per::Pool`]; the test
-  /// `transform::tests::a_pooled_loso_sweep_sums_each_subjects_epochs_once` shows it.
+  /// `transform::tests::a_pooled_alignment_sweep_sums_each_subjects_epochs_once` shows it.
   fn pooled(&self, transform: Transform, rows: &[u32]) -> Result<Partial, ViewError> {
     let subjects = self.groups(rows, Per::Subject);
     let mut total = None;
@@ -152,7 +151,7 @@ impl Frame {
       .collect();
 
     if !orphans.is_empty() {
-      for partial in sum_groups(self, transform, &[(UNSET, orphans)])? {
+      for partial in sum_groups(self, transform, &[orphans.as_slice()])? {
         fold_into(&mut total, partial, transform);
       }
     }
@@ -277,6 +276,11 @@ impl Frame {
 /// `transform::tests::a_pooled_zscore_is_one_pass_over_the_pool_and_stores_no_partial`.
 pub(super) fn merges_partials(transform: Transform) -> bool {
   matches!(transform, Transform::Euclidean { .. })
+}
+
+/// Each group's rows, borrowed, in group order: what [`sum_groups`] sums.
+pub(super) fn rows_of(groups: &[(u32, Vec<u32>)]) -> Vec<&[u32]> {
+  groups.iter().map(|(_, rows)| rows.as_slice()).collect()
 }
 
 /// A digest of a group's epoch rows: equal row sets, and only those, give equal digests.

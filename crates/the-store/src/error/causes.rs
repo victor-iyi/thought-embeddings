@@ -73,6 +73,11 @@ impl<'a> WithCauses<'a> {
 }
 
 /// Whether `line` adds nothing to `last`: it is all of `last`, or all of what follows a `": "` that ends `last`.
+///
+/// # Examples
+///
+/// Shown through [`WithCauses::lines`]'s example, and by the test
+/// `a_cause_the_line_before_ends_with_is_skipped_and_one_inside_it_is_kept`.
 fn repeats(last: &str, line: &str) -> bool {
   last
     .strip_suffix(line)

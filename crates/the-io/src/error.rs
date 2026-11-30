@@ -75,6 +75,35 @@ impl IoError {
       other => other,
     }
   }
+
+  /// Why a joined task gave no value: [`IoError::Panicked`] carrying `what` for a panic, else
+  /// [`IoError::Cancelled`] for a task the runtime cancelled or aborted.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_io::IoError;
+  ///
+  /// let cancel = the_store::Cancel::new();
+  /// let task = the_io::try_runtime()?.spawn(std::future::pending::<()>());
+  ///
+  /// task.abort();
+  ///
+  /// let joined = the_io::block_on(task, &cancel)?;
+  ///
+  /// let ended = joined.map_err(|error| IoError::joined(&error, "a fetch task panicked"));
+  ///
+  /// assert!(matches!(ended, Err(IoError::Cancelled)));
+  /// # Ok::<(), IoError>(())
+  /// ```
+  #[must_use]
+  pub fn joined(error: &tokio::task::JoinError, what: &str) -> Self {
+    if error.is_panic() {
+      Self::Panicked { what: what.to_owned() }
+    } else {
+      Self::Cancelled
+    }
+  }
 }
 
 /// The error for a panic that carried `payload`.

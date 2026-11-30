@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde::Serialize;
-use the::store::{Store, StoreError};
+use the::store::{Store, StoreError, WithCauses};
 
 use crate::error::BenchError;
 use crate::machine::Machine;
@@ -239,7 +239,17 @@ fn not_saved(why: &str) -> Record {
 ///
 /// `path` is the suite function's path as written (`the_bench::suites::store`); its last segment names the suite.
 /// The exit status is 0 for a run that measured (whatever got slower), 2 for a wrong command line and 1 for a
-/// benchmark that failed.
+/// benchmark that failed, whose message names each cause under it (`the-bench store: benchmark "x" failed: why`).
+///
+/// # Examples
+///
+/// A bench target's whole `main`, as [`main!`](crate::main!) writes it:
+///
+/// ```no_run
+/// fn main() -> std::process::ExitCode {
+///   the_bench::main("the_bench::suites::store", the_bench::suites::store)
+/// }
+/// ```
 pub fn main(path: &str, suite: SuiteFn) -> ExitCode {
   let name = suite_name(path);
 
@@ -251,11 +261,20 @@ pub fn main(path: &str, suite: SuiteFn) -> ExitCode {
       ExitCode::from(2)
     }
     Err(error) => {
-      eprintln!("the-bench {name}: {error}");
+      eprintln!("{}", failure(name, &error));
 
       ExitCode::FAILURE
     }
   }
+}
+
+/// The line [`main`] prints for a suite `name` that failed with `error`: the suite, the error and each cause under it.
+///
+/// # Examples
+///
+/// The test `a_failed_benchmark_prints_its_cause` shows one.
+fn failure(name: &str, error: &BenchError) -> String {
+  format!("the-bench {name}: {}", WithCauses(error))
 }
 
 /// The last segment of a function's path as `stringify!` writes it.

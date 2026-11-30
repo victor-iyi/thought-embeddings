@@ -41,17 +41,34 @@ pub const FIT_MATRIX: &str = "matrix.npy";
 /// The fit report's file name.
 pub const FIT_REPORT: &str = "fit.json";
 
-// Closures hash no source code, so a change to what a fit computes for the same frame and spec must bump this; the
-// tests pin each transform against an f64 reference. 4: a pooled alignment merges its subjects' stored partials
-// instead of summing the pool's epochs again, which moves its last bits within a pinned tolerance.
-/// The fit producer's version.
+// Closures hash no source code, so a change to what a fit computes for the same frame and spec must bump the version
+// of the fits it moves, and only theirs: a bump re-keys every stored fit it covers. The tests pin each transform
+// against an f64 reference, and one stored key of each version against the code that first wrote it.
+/// The fit producer's version for every fit but a pooled alignment: z-scores, and every fit per subject.
 ///
 /// # Examples
 ///
 /// ```
-/// assert_eq!(the_view::FIT_VERSION, 4);
+/// use the_view::{FIT_VERSION, Fit};
+///
+/// assert_eq!(FIT_VERSION, 3);
+/// assert_eq!((Fit::zscore().version(), Fit::euclidean(0.1).version()), (FIT_VERSION, FIT_VERSION));
 /// ```
-pub const FIT_VERSION: u32 = 4;
+pub const FIT_VERSION: u32 = 3;
+
+// 4: a pooled alignment merges its subjects' stored partials instead of summing the pool's epochs again, which moves
+// its last bits within a pinned tolerance. Its own number, so the fits whose bytes did not move keep their keys.
+/// The fit producer's version for a pooled alignment ([`Per::Pool`] with [`Transform::Euclidean`]).
+///
+/// # Examples
+///
+/// ```
+/// use the_view::{Fit, POOLED_ALIGNMENT_VERSION, Per};
+///
+/// assert_eq!(POOLED_ALIGNMENT_VERSION, 4);
+/// assert_eq!(Fit::euclidean(0.1).per_of(Per::Pool).version(), POOLED_ALIGNMENT_VERSION);
+/// ```
+pub const POOLED_ALIGNMENT_VERSION: u32 = 4;
 
 /// What a fit computes from the samples it sees.
 ///
@@ -184,6 +201,25 @@ impl Fit {
   #[must_use]
   pub fn per(&self) -> Per {
     self.per
+  }
+
+  /// The producer version the fit's key carries: [`POOLED_ALIGNMENT_VERSION`] for a pooled alignment, which merges
+  /// its subjects' stored partials, and [`FIT_VERSION`] for every other fit.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_view::{FIT_VERSION, Fit, POOLED_ALIGNMENT_VERSION, Per};
+  ///
+  /// assert_eq!(Fit::zscore().per_of(Per::Subject).version(), FIT_VERSION);
+  /// assert_eq!(Fit::euclidean(0.0).per_of(Per::Pool).version(), POOLED_ALIGNMENT_VERSION);
+  /// ```
+  #[must_use]
+  pub fn version(&self) -> u32 {
+    match self.per {
+      Per::Pool if build::merges_partials(self.transform) => POOLED_ALIGNMENT_VERSION,
+      Per::Pool | Per::Subject => FIT_VERSION,
+    }
   }
 }
 

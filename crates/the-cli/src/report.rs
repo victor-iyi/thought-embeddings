@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anstyle::{AnsiColor, Style};
 use color_eyre::eyre::{self, Report};
 use serde::Serialize;
+use the::store::WithCauses;
 
 /// Whether the failure is printed as JSON: what `--json` asked, set once the command line is parsed.
 static JSON: AtomicBool = AtomicBool::new(false);
@@ -104,7 +105,7 @@ impl<T, E: Into<Report>> Hint<T> for Result<T, E> {
 struct Failure {
   /// What went wrong, about what.
   message: String,
-  /// Why, outermost first; a cause whose words the line before already holds is left out.
+  /// Why, outermost first; a cause the line before already ends with is left out.
   causes: Vec<String>,
   /// What to do next.
   hints: Vec<String>,
@@ -112,23 +113,21 @@ struct Failure {
 
 impl Failure {
   /// The failure of `error`, with the hints its commands attached and those [`known`] adds.
+  ///
+  /// Its lines are [`WithCauses::lines`], so a failure shows the same causes here as in any other place that keeps an
+  /// error as text.
+  ///
+  /// # Examples
+  ///
+  /// The test `two_and_three_causes_keep_a_cause_that_is_only_inside_the_line_before` shows two chains.
   fn of(error: &(dyn StdError + 'static)) -> Self {
-    let mut lines: Vec<String> = Vec::new();
     let mut hints = Vec::new();
-    let mut cause = Some(error);
 
-    while let Some(error) = cause {
-      let line = error.to_string();
-
+    for error in std::iter::successors(Some(error), |&error| error.source()) {
       // A hinted failure reads as the failure it wraps, which the chain then skips: its own next step is read here.
       if let Some(hinted) = error.downcast_ref::<Hinted>() {
         hints.extend(hinted.hints.iter().cloned());
         hints.extend(known(hinted.failure.as_ref()));
-      }
-
-      // A wrapper often ends with its cause's words (`cannot read X: No such file`), so the cause adds nothing.
-      if !line.is_empty() && lines.last().is_none_or(|last| !last.contains(&line)) {
-        lines.push(line);
       }
 
       if let Some(hint) = known(error)
@@ -136,11 +135,9 @@ impl Failure {
       {
         hints.push(hint);
       }
-
-      cause = error.source();
     }
 
-    let mut lines = lines.into_iter();
+    let mut lines = WithCauses(error).lines();
 
     Self {
       message: lines.next().unwrap_or_default(),
@@ -286,6 +283,40 @@ mod tests {
       "error: cannot score x.npz\n  caused by: cannot read x.npz: no such file\n"
     );
     assert!(!text.contains("Location") && !text.contains("Report"), "{text}");
+  }
+
+  #[test]
+  fn two_and_three_causes_keep_a_cause_that_is_only_inside_the_line_before() {
+    let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+    let two = Report::new(io)
+      .wrap_err("the folder denied/ is not a store")
+      .wrap_err("cannot open the store");
+    let failure = Failure::of(two.as_ref());
+
+    assert_eq!(failure.message, "cannot open the store");
+    assert_eq!(failure.causes, ["the folder denied/ is not a store", "denied"]);
+
+    let io = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+    let three = Report::new(io)
+      .wrap_err("cannot read x.npz: no such file")
+      .wrap_err("cannot load the embeddings")
+      .wrap_err("cannot score x.npz");
+    let failure = Failure::of(three.as_ref());
+
+    assert_eq!(failure.message, "cannot score x.npz");
+    assert_eq!(
+      failure.causes,
+      ["cannot load the embeddings", "cannot read x.npz: no such file"]
+    );
+    assert_eq!(
+      failure.causes.join(": "),
+      WithCauses(three.as_ref())
+        .lines()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .join(": "),
+      "the CLI and every other reader of a chain keep the same lines"
+    );
   }
 
   #[test]

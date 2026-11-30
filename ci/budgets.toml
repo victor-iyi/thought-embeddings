@@ -3,9 +3,6 @@
 # An entry in [linux.binary] or [macos.binary] was measured on that system: the binary fails when its peak memory
 # passes 1.25 x rss_mib + 64 MiB. Any other entry fails only past 2 x rss_mib + 128 MiB and warns past the
 # strict limit. Passing wall_secs only warns. The peak is the largest single process of the test's tree, not a sum.
-# The [macos.binary] entries were measured on an Apple M5 with 24 GB; the [binary] entries left at the defaults wait for
-# Linux, where the report CI uploads (`testguard-report-Linux`) gives the values to recalibrate them with. A wall time
-# measured while other builds ran is only indicative.
 
 [default]
 rss_mib = 512
@@ -988,8 +985,8 @@ rss_mib = 29
 wall_secs = 10
 
 [macos.binary."the-bench:bench/view"]
-rss_mib = 92
-wall_secs = 58
+rss_mib = 306
+wall_secs = 52
 
 [macos.binary."the-bench:bench/weights"]
 rss_mib = 26

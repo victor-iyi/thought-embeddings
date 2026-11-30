@@ -212,22 +212,19 @@ fn add_epoch(partial: &mut Partial, scratch: &mut Scratch, good: &[bool], transf
 // `Partial::empty` merged with its own chunks in chunk order, whatever the batch boundaries. So a group summed alone is
 // the same bits as that group summed beside others, and a per-subject fit may take each group's total from a sum made
 // for that subject alone.
-/// Each group's sums over its rows, in group order: chunks summed side by side, each group's merged in chunk order.
+/// Each group's sums over its rows (each group a slice of rows, borrowed), in group order: chunks summed side by side,
+/// each group's merged in chunk order.
 ///
 /// # Errors
 ///
 /// As [`Frame::prepare`] fails, and [`ViewError::Cancelled`] once the frame's token fires.
-pub(super) fn sum_groups(
-  frame: &Frame,
-  transform: Transform,
-  groups: &[(u32, Vec<u32>)],
-) -> Result<Vec<Partial>, ViewError> {
+pub(super) fn sum_groups(frame: &Frame, transform: Transform, groups: &[&[u32]]) -> Result<Vec<Partial>, ViewError> {
   let width = frame.channels().len();
 
   let chunks: Vec<Chunk<'_>> = groups
     .iter()
     .enumerate()
-    .flat_map(|(group, (_, rows))| rows.chunks(CHUNK_EPOCHS).map(move |rows| Chunk { group, rows }))
+    .flat_map(|(group, rows)| rows.chunks(CHUNK_EPOCHS).map(move |rows| Chunk { group, rows }))
     .collect();
 
   let mut totals: Vec<Partial> = groups.iter().map(|_| Partial::empty(transform, width)).collect();

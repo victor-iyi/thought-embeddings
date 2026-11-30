@@ -16,7 +16,8 @@ use crate::{IoError, try_runtime};
 
 /// What becomes of a [`spawned`] task when the future waiting for it is dropped.
 ///
-/// Either way the task's child cancel fires first, so work that checks it stops at its next check.
+/// Either way the task's child cancel fires first, so work that checks it stops at its next check, and an aborted
+/// task that cleans up on drop sees it fired.
 ///
 /// # Examples
 ///
@@ -181,17 +182,16 @@ where
   };
 
   let child = cancel.child();
+  let mut task = Task::new(runtime.spawn(work(child.clone())), on_drop);
+
+  // Declared after the task, so it drops first on every path: a dropped call fires the child cancel, then aborts or
+  // leaves the task.
   let guard = child.guard();
-  let mut task = Task::new(runtime.spawn(work(child)), on_drop);
 
   let outcome = tokio::select! {
     biased;
     () = cancel.cancelled() => Err(failed(IoError::Cancelled)),
-    joined = &mut task => match joined {
-      Ok(outcome) => outcome,
-      Err(error) if error.is_panic() => Err(failed(IoError::Panicked { what: what.to_owned() })),
-      Err(_) => Err(failed(IoError::Cancelled)),
-    },
+    joined = &mut task => joined.unwrap_or_else(|error| Err(failed(IoError::joined(&error, what)))),
   };
 
   drop(guard);

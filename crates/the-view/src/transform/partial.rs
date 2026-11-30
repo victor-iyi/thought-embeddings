@@ -149,8 +149,7 @@ impl Frame {
     let mut made = None;
 
     let (artifact, outcome) = produce(self.store(), &recipe, |dir| {
-      let groups = [(subject, rows.to_vec())];
-      let summed = sum_groups(self, moments.transform(), &groups)?;
+      let summed = sum_groups(self, moments.transform(), &[rows])?;
       let total = summed
         .into_iter()
         .next()
@@ -207,7 +206,10 @@ impl Frame {
     let summed = sum_groups(
       self,
       moments.transform(),
-      &missing.iter().map(|&index| groups[index].clone()).collect::<Vec<_>>(),
+      &missing
+        .iter()
+        .map(|&index| groups[index].1.as_slice())
+        .collect::<Vec<_>>(),
     )?;
 
     for (&index, total) in missing.iter().zip(summed) {

@@ -115,6 +115,6 @@ pub use splits::{
 };
 pub use transform::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
-  Per, Transform,
+  POOLED_ALIGNMENT_VERSION, Per, Transform,
 };
 pub use view::{Prepared, View};

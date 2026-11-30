@@ -145,7 +145,7 @@ fn a_failing_benchmark_fails_the_suite_and_the_error_names_it() {
 
   assert_eq!(
     message,
-    "benchmark \"fails/in-set-up\" failed: a benchmark's own check failed: expected the input exists"
+    "benchmark \"fails/in-set-up\" failed: a benchmark's own check did not hold: the input exists"
   );
 
   let routine = suite.bench("fails/in-routine", |b| {

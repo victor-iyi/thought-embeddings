@@ -7,7 +7,9 @@
 //! use the_bench::{BenchError, check};
 //!
 //! assert!(check(1 + 1 == 2, "addition works").is_ok());
-//! assert!(matches!(check(false, "the artifact was created"), Err(BenchError::Check(claim)) if claim.contains("created")));
+//! let failed = check(false, "the artifact was created");
+//!
+//! assert!(matches!(failed, Err(BenchError::Check(claim)) if claim.contains("created")));
 //! ```
 
 use std::path::PathBuf;
@@ -44,7 +46,7 @@ use crate::options::USAGE;
 /// assert_eq!(error.to_string(), r#"benchmark "store/publish" failed"#);
 /// assert_eq!(
 ///   WithCauses(&error).to_string(),
-///   r#"benchmark "store/publish" failed: a benchmark's own check failed: expected the artifact was created"#
+///   r#"benchmark "store/publish" failed: a benchmark's own check did not hold: the artifact was created"#
 /// );
 /// ```
 #[derive(Debug, thiserror::Error)]
@@ -105,7 +107,7 @@ pub enum BenchError {
   #[error("benchmark {0:?} must call `iter` (or one of its variants) exactly once")]
   NotMeasuredOnce(String),
   /// A check a benchmark makes on its own result did not hold (see [`check`]).
-  #[error("a benchmark's own check failed: expected {0}")]
+  #[error("a benchmark's own check did not hold: {0}")]
   Check(String),
   /// A benchmark asked for scratch space outside a workspace and without `THE_STORE`.
   #[error(

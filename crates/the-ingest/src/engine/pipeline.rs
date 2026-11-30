@@ -185,7 +185,7 @@ pub fn fetch_and_build_blocking(
 
   let fetched = the_io::block_on(task, &options.cancel)
     .map_err(|error| from_io(error.instead(PLAIN_THREAD_FORM), root))
-    .and_then(|joined| joined.map_err(|error| joined_error(&error, root)))
+    .and_then(|joined| joined.map_err(|error| from_io(IoError::joined(&error, "a fetch task panicked"), root)))
     .and_then(|fetched| fetched);
 
   writes.wait();
@@ -316,20 +316,6 @@ fn capped(options: &Options) -> Options {
   Options {
     jobs: options.jobs.min(jobs_cap(total_memory(), cores(), streams)),
     ..options.clone()
-  }
-}
-
-/// A fetch task that ended without a value, as an error naming `root`.
-fn joined_error(error: &tokio::task::JoinError, root: &Path) -> IngestError {
-  if error.is_panic() {
-    from_io(
-      IoError::Panicked {
-        what: "a fetch task panicked".to_owned(),
-      },
-      root,
-    )
-  } else {
-    IngestError::Cancelled
   }
 }
 

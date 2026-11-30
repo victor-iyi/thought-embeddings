@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use the_ir::{EventKind, IrError};
 use the_store::{Cancel, Key, NpyWriter, Outcome, Recipe, Store, producer};
 
-use super::build::{digest, merges_partials};
+use super::build::{digest, merges_partials, rows_of};
 use super::moments::{Partial, fold_into, parameters, prepared, sum_groups};
 use super::partial::{Moments, PARTIAL_COUNT, PARTIAL_MEAN, PARTIAL_REPORT, PARTIAL_SECOND, read_log, read_partial};
 use super::*;
@@ -208,7 +208,7 @@ fn from_samples(frame: &Frame, fit: &Fit) -> Result<(Key, Files), Failure> {
   let groups = frame.groups(&rows, fit.per());
   let digests: Vec<(u32, String)> = groups.iter().map(|(subject, rows)| (*subject, digest(rows))).collect();
 
-  let key = Recipe::new("view.fit", producer!("the-view/fit", FIT_VERSION))
+  let key = Recipe::new("view.fit", producer!("the-view/fit", fit.version()))
     .input(frame.base_id())
     .input(frame.epochs().key())
     .params(&(fit, basis, digests))?
@@ -217,7 +217,7 @@ fn from_samples(frame: &Frame, fit: &Fit) -> Result<(Key, Files), Failure> {
   let scratch = testing::tempdir()?;
   let totals = match fit.per() {
     Per::Pool if merges_partials(fit.transform()) => vec![pooled_from_samples(frame, fit.transform(), &rows)?],
-    Per::Pool | Per::Subject => sum_groups(frame, fit.transform(), &groups)?,
+    Per::Pool | Per::Subject => sum_groups(frame, fit.transform(), &rows_of(&groups))?,
   };
   frame.write_parameters(fit, basis, &groups, &totals, scratch.path())?;
 
@@ -240,7 +240,7 @@ fn pooled_from_samples(frame: &Frame, transform: Transform, rows: &[u32]) -> Res
 
   let mut total = None;
 
-  for partial in sum_groups(frame, transform, &groups)? {
+  for partial in sum_groups(frame, transform, &rows_of(&groups))? {
     fold_into(&mut total, partial, transform);
   }
 
@@ -800,7 +800,7 @@ fn a_pooled_fit_merged_from_its_subjects_is_within_the_tolerance_of_one_pass() -
       for fit in &fits {
         let (rows, _) = frame.fitted_rows(fit);
         let width = frame.channels().len();
-        let one_pass = sum_groups(&frame, fit.transform(), &[(UNSET, rows.clone())])?;
+        let one_pass = sum_groups(&frame, fit.transform(), &[rows.as_slice()])?;
         let merged = pooled_from_samples(&frame, fit.transform(), &rows)?;
 
         let (mean, matrix) = parameters(&one_pass[0], fit.transform(), width);
@@ -915,6 +915,80 @@ fn the_names_of_policy_containment_per_and_measure_are_their_stored_spellings() 
   assert_eq!(Per::NAMES, ["pool", "subject"]);
   assert_eq!(serde_json::to_string(&Measure::ALL)?, r#"["amplitude","power"]"#);
   assert_eq!(Measure::NAMES, ["amplitude", "power"]);
+
+  Ok(())
+}
+
+/// A digest of an artifact's files: each name, length and bytes, in name order.
+fn files_digest(files: &Files) -> String {
+  let mut hasher = blake3::Hasher::new();
+
+  for (name, bytes) in files {
+    hasher.update(name.as_bytes());
+    hasher.update(&(bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+  }
+
+  hasher.finalize().to_hex().to_string()
+}
+
+// Written by the code that last bumped `FIT_VERSION` to 3, on this fixture: the trial cohort, LOSO by trial, fold 0.
+// A fit whose bytes have not moved since must keep both, so no store recomputes it.
+/// Each fit's key and files digest as that code stored them.
+const STORED: [(&str, &str, &str); 3] = [
+  (
+    "zscore",
+    "550a7023bfa1559df40db1a523de176b8970a7252bf58139d1bb8c319bb8fcf6",
+    "50bcebea3409a7a5678d36bff32c9063db7665258347c6f791605097f880ac2f",
+  ),
+  (
+    "per-subject alignment",
+    "0979928c5a395524532e5ab3d5cde12a811d3c6d6079512a4e8091c3bc2db3c8",
+    "f6c240c82f7d6215d9602dadc4f5c79be210c4926e0dacb9d05b8f031d6575cf",
+  ),
+  (
+    "pooled alignment",
+    "c6f48814100eab878ee59abf611465f858a4f9a2dd73a250ec2df9a05b6f1fff",
+    "314f6cfd85b63cd6f7108a1b7f1e421211b561cc8419fd6f93b37bb233af09b7",
+  ),
+];
+
+#[test]
+fn only_a_pooled_alignment_is_re_keyed_and_every_other_fit_keeps_its_stored_key_and_bytes() -> TestResult {
+  let sweep = Sweep::new(TRIALS, Protocol::Loso)?;
+  let frame = sweep.fold(0)?;
+  let pooled = Fit::new(Transform::Euclidean { shrinkage: 0.1 }, &[Role::Train], Per::Pool);
+
+  let fits = [Fit::zscore(), Fit::euclidean(0.1), pooled];
+  let mut found = Vec::with_capacity(fits.len());
+
+  for fit in &fits {
+    let fitted = frame.fit(fit)?;
+
+    found.push((
+      fit.version(),
+      fitted.key().to_string(),
+      files_digest(&published(&sweep.store, &fitted)?),
+    ));
+  }
+
+  for ((name, key, bytes), (version, found_key, found_bytes)) in STORED.iter().zip(&found).take(2) {
+    assert_eq!(*version, FIT_VERSION, "{name}");
+    assert_eq!(
+      (found_key.as_str(), found_bytes.as_str()),
+      (*key, *bytes),
+      "{name} keeps its key and bytes"
+    );
+  }
+
+  let (name, key, _) = STORED[2];
+  let (version, found_key, _) = &found[2];
+
+  assert_eq!(*version, POOLED_ALIGNMENT_VERSION, "{name}");
+  assert_ne!(
+    found_key, key,
+    "a {name} merges partials, so it never serves the old one-pass bytes"
+  );
 
   Ok(())
 }
