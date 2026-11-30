@@ -76,8 +76,9 @@ pub(crate) fn refuse(message: impl Into<String>) -> PyErr {
 ///
 /// `NnError` carrying the recipe parser's message if the recipe does not read, and `TypeError` for any other object.
 pub(crate) fn recipe_of(py: Python<'_>, recipe: &Bound<'_, PyAny>) -> PyResult<Recipe> {
-  let read =
-    |result: Result<Recipe, the::train::recipe::RecipeError>| result.map_err(|error| refuse(error.to_string()));
+  let read = |result: Result<Recipe, the::train::recipe::RecipeError>| {
+    result.map_err(|error| refuse(crate::error::with_causes(&error)))
+  };
 
   if let Ok(text) = recipe.extract::<String>() {
     return read(Recipe::parse(&text));
@@ -91,7 +92,8 @@ pub(crate) fn recipe_of(py: Python<'_>, recipe: &Bound<'_, PyAny>) -> PyResult<R
 
   if recipe.hasattr("items")? {
     let text: String = py.import("json")?.call_method1("dumps", (recipe,))?.extract()?;
-    let value: Value = serde_json::from_str(&text).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let value: Value =
+      serde_json::from_str(&text).map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))?;
 
     return read(Recipe::from_value(value));
   }

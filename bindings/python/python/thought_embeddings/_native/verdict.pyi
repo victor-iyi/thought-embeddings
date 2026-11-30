@@ -38,6 +38,7 @@ __all__ = [
     'METRICS',
     'ModelFitKind',
     'Positives',
+    'PresentationOrder',
     'Basis',
     'Embeddings',
     'FloorOutcome',
@@ -87,6 +88,9 @@ type ModelFitKind = Literal['undeclared', 'declared']
 type Positives = Literal['one_text', 'other_readers']
 """What counts as a hit in a scoring."""
 
+type PresentationOrder = Literal['unrecorded', 'stimulus_and_position_locked', 'partial']
+"""What the presentation order of a reader gallery's queries lets a number mean, by the tag its basis stores."""
+
 @final
 class Basis:
     """What a number was measured on: dataset, gallery, positives, denominator, candidates and fit.
@@ -127,8 +131,39 @@ class Basis:
     def non_finite_candidates(self, /) -> int:
         """The candidates dropped, on request (`drop_non_finite=True`), for a vector that was NaN or infinite."""
     @property
+    def position_locked(self, /) -> int | None:
+        """How many scored queries are position-locked; None when no order is recorded, or on a text gallery.
+
+        Example:
+            >>> import numpy
+            >>> readings = verdict.Readings.from_names(subject=['A', 'B'], stimulus=[1, 1])
+            >>> embeddings = verdict.Embeddings(numpy.ones((2, 2), dtype=numpy.float32), readings, name='toy')
+            >>> card = verdict.score(embeddings, trained_on='undeclared', holdout='A', resamples=50)
+            >>> card.top1.basis.presentation, card.top1.basis.position_locked is None
+            ('unrecorded', True)
+        """
+    @property
     def positives(self, /) -> Positives:
         """What counts as a hit: `'one_text'` or `'other_readers'`."""
+    @property
+    def presentation(self, /) -> PresentationOrder | None:
+        """What the presentation order lets the number mean; None on a text gallery, never presented in an order.
+
+        It is `'unrecorded'` when the source records no order, `'partial'` when not every query is position-locked,
+        and `'stimulus_and_position_locked'` when every scored query met a positive, and no other candidate, at its own
+        presentation place (task and position), so presentation position alone ranks a positive first; set the
+        positions with `Readings.with_positions`.
+
+        Example:
+            >>> import numpy
+            >>> readings = verdict.Readings.from_names(
+            ...     subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2], length=[3, 4, 3, 4]
+            ... ).with_positions([0, 1, 0, 1])
+            >>> embeddings = verdict.Embeddings(numpy.eye(2, dtype=numpy.float32)[[0, 1, 0, 1]], readings, name='toy')
+            >>> basis = verdict.score(embeddings, trained_on='undeclared', holdout='A', resamples=50).top1.basis
+            >>> basis.presentation, basis.position_locked
+            ('stimulus_and_position_locked', 2)
+        """
     @property
     def queries(self, /) -> Queries:
         """The queries offered, scored and excluded."""
@@ -777,6 +812,32 @@ class Readings:
     @property
     def tasks(self, /) -> list[str]:
         """The tasks' names."""
+    def with_positions(self, /, positions: numpy.typing.ArrayLike) -> Readings:
+        """These readings with each one's presentation position in its recording, the whole column in one call.
+
+        Two readings share a presentation place when they share a task and a position: subjects who saw the stimuli in
+        one order meet each stimulus at one place. A reader gallery's basis then says whether its number is
+        stimulus-and-position-locked (`Basis.presentation`), and the `'position'` floor ranks by place alone.
+
+        Args:
+            positions (numpy.typing.ArrayLike): Each reading's position, counted from 0; a negative value for unknown.
+
+        Returns:
+            Readings: New readings with the positions; these readings are unchanged, and a frame's rows and roles are
+            kept.
+
+        Raises:
+            ValueError: `positions` does not hold one entry per reading, or is not one-dimensional.
+            OverflowError: A position does not fit 32 bits.
+            TypeError: The positions are not integers.
+
+        Example:
+            >>> readings = verdict.Readings.from_names(
+            ...     subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2], length=[4, 6, 4, 6]
+            ... ).with_positions([0, 1, 0, -1])
+            >>> len(readings)
+            4
+        """
     def with_role(self, /, role: Role) -> NDArray[uint32]:
         """The positions of the readings in a fold role: the queries of a scoring, for `'test'`.
 
@@ -870,7 +931,7 @@ class Scorecard:
         Example:
             >>> record = verdict.score(embeddings, holdout='ZAB').to_dict()
             >>> sorted(record), record['metrics'][0]['name']
-            (['metrics', 'per_query'], {'k': 1, 'metric': 'top'})
+            (['bits', 'metrics', 'per_query'], {'k': 1, 'metric': 'top'})
         """
     def to_json(self, /, *, indent: SupportsIndex | None = None) -> str:
         """The scorecard as JSON.
@@ -1158,8 +1219,9 @@ def floors_over(
             others.
         folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
             None, is every fold.
-        floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
-            `'signature:profile'`; the defaults for the gallery when None.
+        floors (Sequence[str] | None): The floors, as `'length:TOL'`, `'position'`, or `'signature:total'`,
+            `'signature:multiset'`, `'signature:profile'`; the defaults for the gallery (length at 0, 1 and 2, position
+            on a reader gallery, the signatures when the pieces are known) when None.
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -1342,9 +1404,9 @@ def score(
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).
         queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead, each once; not with
             `holdout`. Every reading when neither.
-        floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
-            `'signature:profile'`; length 0, 1 and 2 (those narrower than a banded gallery's band), plus each signature
-            when the archive has piece counts, when None.
+        floors (Sequence[str] | None): The floors, as `'length:TOL'`, `'position'`, or `'signature:total'`,
+            `'signature:multiset'`, `'signature:profile'`; when None, length 0, 1 and 2 (those narrower than a banded
+            gallery's bin), position on a reader gallery, plus each signature when the archive has piece counts.
         seed (SupportsIndex): The bootstrap's seed; the same seed gives the same intervals on any number of threads.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -1399,7 +1461,7 @@ def start_floors(
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         holdout (str | None): Score only this subject's readings as queries.
         queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead.
-        floors (Sequence[str] | None): The floors to score.
+        floors (Sequence[str] | None): The floors to score, by name (`'length:TOL'`, `'position'`, `'signature:KIND'`).
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -1444,7 +1506,8 @@ def start_floors_over(
         gallery (Gallery): What each query is ranked against.
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         folds (Any | None): The folds to take, or `'all'`.
-        floors (SupportsGetItem[int, str] | None): The floors, or the defaults for the gallery.
+        floors (SupportsGetItem[int, str] | None): The floors (`'length:TOL'`, `'position'`, `'signature:KIND'`), or the
+            defaults for the gallery.
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -1483,7 +1546,8 @@ def start_loso(
         gallery (Gallery): What each query is ranked against.
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         subjects (Sequence[str] | None): The subjects to hold out, each once, in order.
-        floors (Sequence[str] | None): The floors to score beside the metrics.
+        floors (Sequence[str] | None): The floors to score beside the metrics, by name (`'length:TOL'`, `'position'`,
+            `'signature:KIND'`).
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -1546,7 +1610,8 @@ def start_score(
         tol (SupportsIndex | None): The band's half-width in words, for the banded galleries.
         holdout (str | None): Score only this subject's readings as queries.
         queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead.
-        floors (Sequence[str] | None): The floors to score beside the metrics.
+        floors (Sequence[str] | None): The floors to score beside the metrics, by name (`'length:TOL'`, `'position'`,
+            `'signature:KIND'`).
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.

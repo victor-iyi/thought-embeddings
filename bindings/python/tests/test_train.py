@@ -189,6 +189,27 @@ def test_exec_writes_the_paths_a_run_takes() -> None:
         the.train.Exec('flex')  # type: ignore[misc]
 
 
+def test_exec_slots_and_masks_take_auto_and_a_recipe_reads_both_back(shared_demo: the.DemoWorkspace) -> None:
+    """`slots` takes a count or `auto` and `masks` takes `auto`, `host` or `device`; a recipe keeps each as written."""
+    with inside(shared_demo):
+        recipe = the.train.catalog().recipe('demo')
+
+    def written(recipe: the.train.Recipe) -> tuple[the.store.Json, the.store.Json]:
+        table = typing.cast('dict[str, the.store.Json]', recipe.to_dict()['exec'])
+
+        return table['slots'], table['masks']
+
+    assert written(recipe) == ('auto', 'auto'), 'the defaults'
+
+    cases: list[tuple[the.train.Slots, the.train.Masks]] = [('auto', 'host'), (3, 'device'), (1, 'auto')]
+
+    for slots, masks in cases:
+        changes = the.train.Exec(slots=slots, masks=masks).changes()
+
+        assert changes == {'exec.slots': slots, 'exec.masks': masks}
+        assert written(recipe.replace({'exec.slots': slots, 'exec.masks': masks})) == (slots, masks)
+
+
 def test_exec_writes_a_typed_device_as_a_recipe_spells_it() -> None:
     """A device given as a backend, a `(backend, index)` pair or a `Device` is written as the recipe spells it."""
     assert the.train.Exec(device='flex').changes() == {'exec.device': 'flex'}
@@ -230,7 +251,9 @@ def test_a_scratch_specs_protocol_is_the_catalogues_only_one_or_one_it_lists(sha
         with pytest.raises(the.train.TrainError, match=r'enrollment.*protocol= names it'):
             the.train.scratch(recipe, dataset='demo', held_out='S1', protocol='enrollment')
 
-        with pytest.raises(ValueError, match='choose one of loso, loso_stimulus, transfer_task, enrollment'):
+        with pytest.raises(
+            ValueError, match='choose one of loso, loso_stimulus, transfer_task, enrollment, hold_out_groups'
+        ):
             the.train.scratch(recipe, dataset='demo', held_out='S1', protocol=typing.cast('the.view.Protocol', 'x'))
 
 

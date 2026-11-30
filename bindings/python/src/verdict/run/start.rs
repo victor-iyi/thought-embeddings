@@ -25,7 +25,7 @@ use crate::verdict::{PyLoso, PyScorecard, to_py_verdict};
 ///     tol: The band's half-width in words, for the banded galleries.
 ///     holdout: Score only this subject's readings as queries.
 ///     queries: Score these reading positions as queries instead.
-///     floors: The floors to score beside the metrics.
+///     floors: The floors to score beside the metrics, by name (`'length:TOL'`, `'position'`, `'signature:KIND'`).
 ///     seed: The bootstrap's seed.
 ///     resamples: The bootstrap's resamples.
 ///     level: The intervals' coverage.
@@ -112,7 +112,7 @@ pub(crate) fn start_score(
 ///     gallery: What each query is ranked against.
 ///     tol: The band's half-width in words, for the banded galleries.
 ///     subjects: The subjects to hold out, each once, in order.
-///     floors: The floors to score beside the metrics.
+///     floors: The floors to score beside the metrics, by name (`'length:TOL'`, `'position'`, `'signature:KIND'`).
 ///     seed: The bootstrap's seed.
 ///     resamples: The bootstrap's resamples.
 ///     level: The intervals' coverage.
@@ -195,7 +195,7 @@ pub(crate) fn start_loso(
 ///     tol: The band's half-width in words, for the banded galleries.
 ///     holdout: Score only this subject's readings as queries.
 ///     queries: Score these reading positions as queries instead.
-///     floors: The floors to score.
+///     floors: The floors to score, by name (`'length:TOL'`, `'position'`, `'signature:KIND'`).
 ///     seed: The bootstrap's seed.
 ///     resamples: The bootstrap's resamples.
 ///     level: The intervals' coverage.

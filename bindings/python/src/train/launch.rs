@@ -279,7 +279,8 @@ pub(crate) fn run(
 ///     store: The store the plan lives in; with `remote`, opened with its tier.
 ///     plan: The plan.
 ///     devices: The devices, one worker each, as `compute.resolve` takes them.
-///     slots: Runs each worker trains at once.
+///     slots: Runs each worker trains at once; None follows the recipe's `exec.slots`, whose `auto` starts at one
+///         run and adds slots once the first run's peak shows how many the device holds.
 ///     remote: Whether the workers work through the store's tier: claims, inputs and finished runs there.
 ///     exec: Changes to how the runs execute, as `exec.*` paths and values; none move a key.
 ///     wait: Whether to wait for every worker to end.
@@ -299,7 +300,7 @@ pub(crate) fn run(
 ///     ['finished', 'finished', 'finished', 'finished', 'finished', 'finished']
 #[pyfunction]
 #[pyo3(signature = (
-  store, plan, *, devices, slots = 1, remote = false, exec = None, wait = true
+  store, plan, *, devices, slots = None, remote = false, exec = None, wait = true
 ))]
 #[expect(
   clippy::too_many_arguments,
@@ -310,7 +311,7 @@ pub(crate) fn matrix(
   store: &PyStore,
   plan: &PyPlan,
   devices: Vec<DeviceName>,
-  slots: usize,
+  slots: Option<usize>,
   remote: bool,
   exec: Option<Given<'_, ExecHint>>,
   wait: bool,
@@ -332,7 +333,7 @@ pub(crate) fn matrix(
     for (path, value) in &changes {
       recipe = recipe
         .with(path, value.clone())
-        .map_err(|error| refuse(error.to_string()))?;
+        .map_err(|error| refuse(crate::error::with_causes(&error)))?;
     }
 
     exec = Some(recipe);
@@ -357,7 +358,7 @@ pub(crate) fn matrix(
             let (compute, registry) = device_and_registry(Ok(device), settings)?;
             let provider = Provider::new(registry).with_compute(compute.clone());
             let options = WorkOptions {
-              slots,
+              slots: slots.unwrap_or(0),
               remote,
               owner: format!("{host}-py{}-{index}-{device}", std::process::id()),
               exec: exec.clone(),

@@ -479,7 +479,7 @@ def matrix(
     plan: Plan,
     *,
     devices: SupportsGetItem[int, DeviceName],
-    slots: SupportsIndex = 1,
+    slots: SupportsIndex | None = None,
     remote: bool = False,
     exec: ExecChanges | None = None,
     wait: bool = True,
@@ -495,7 +495,8 @@ def matrix(
         store (Store): The store the plan lives in; with `remote`, opened with its tier.
         plan (Plan): The plan.
         devices (SupportsGetItem[int, DeviceName]): The devices, one worker each, as `compute.resolve` takes them.
-        slots (SupportsIndex): Runs each worker trains at once.
+        slots (SupportsIndex | None): Runs each worker trains at once; None follows the recipe's `exec.slots`, whose
+            `auto` starts at one run and adds slots once the first run's peak shows how many the device holds.
         remote (bool): Whether the workers work through the store's tier: claims, inputs and finished runs there.
         exec (ExecChanges | None): Changes to how the runs execute, as `exec.*` paths and values; none move a key.
         wait (bool): Whether to wait for every worker to end.

@@ -460,7 +460,7 @@ def test_an_extent_row_with_a_negative_stream_or_span_is_refused(zuco: ir.Datase
         bad = row.copy()
         bad[ir.EXTENT_COLUMNS.index(column)] = -1
 
-        with pytest.raises(IndexError, match='never negative'):
+        with pytest.raises(IndexError, match='a row names both by a code from 0'):
             recording.extent(bad)
 
     beyond = row.copy()
@@ -605,7 +605,9 @@ def test_the_ir_records_have_exactly_their_typed_keys(zuco_store: thought_embedd
         assert all(matches(entry['id'], ir.RecordingIdRecord) for entry in index['recordings'])
         assert all(matches(s, ir.StreamSummaryRecord) for entry in index['recordings'] for s in entry['streams'])
 
-    for record in thought_embeddings._native.ir.open_recordings([entry.root for entry in zuco.recordings if entry.root is not None]):
+    roots = [entry.root for entry in zuco.recordings if entry.root is not None]
+
+    for record in thought_embeddings._native.ir.open_recordings(roots):
         assert matches(record, ir.RecordingRecord) and matches(record['counts'], ir.CountsRecord)
         assert matches(record['provenance'], ir.ProvenanceRecord) and matches(record['id'], ir.RecordingIdRecord)
         assert all(matches(feature, ir.FeatureRecord) for feature in record['features'])

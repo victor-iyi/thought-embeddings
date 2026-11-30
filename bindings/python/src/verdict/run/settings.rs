@@ -176,7 +176,7 @@ pub(super) fn query_rows(
     (None, Some(queries)) => {
       let rows: Vec<usize> = ints(py, "queries", queries)?;
 
-      distinct("queries", &rows)?;
+      distinct("queries", &rows, usize::to_string)?;
 
       Ok(rows)
     }
@@ -188,13 +188,14 @@ pub(super) fn query_rows(
 ///
 /// # Errors
 ///
-/// `ValueError` naming the first repeat.
-pub(super) fn distinct<T: std::hash::Hash + Eq + std::fmt::Display>(what: &str, values: &[T]) -> PyResult<()> {
+/// `ValueError` naming the first repeat as `show` writes it (`0`, or a quoted subject `'A'`).
+pub(super) fn distinct<T: std::hash::Hash + Eq>(what: &str, values: &[T], show: impl Fn(&T) -> String) -> PyResult<()> {
   let mut seen = HashSet::with_capacity(values.len());
 
   match values.iter().find(|&value| !seen.insert(value)) {
     Some(repeat) => Err(PyValueError::new_err(format!(
-      "{what} names {repeat} twice; give each once"
+      "{what} names {} twice; give each once",
+      show(repeat)
     ))),
     None => Ok(()),
   }

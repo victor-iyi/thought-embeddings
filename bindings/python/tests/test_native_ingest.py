@@ -405,7 +405,7 @@ def test_verify_reads_the_parity_when_no_folder_is_given(
     [
         (False, [('a.mat', 'pass')], 'not verified: 0 unchecked, 0 failed'),
         (True, [('a.mat', 'pass'), ('b.mat', 'unchecked')], 'not verified: 1 unchecked, 0 failed'),
-        (True, [('a.mat', 'fail')], 'failed: a.mat'),
+        (True, [('a.mat', 'fail')], r'1 failed parity \(a\.mat\)'),
     ],
 )
 def test_the_source_gate_refuses_anything_short_of_verified_and_all_passed(

@@ -331,8 +331,9 @@ impl Sweep {
 ///     gallery: What each query is ranked against, as `score` takes it; `'cross-reader'` by default.
 ///     tol: The band's half-width in words; required by the banded galleries, refused by the others.
 ///     folds: The folds to take, as rows of the split, in order; `'all'`, or None, is every fold.
-///     floors: The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`, `'signature:profile'`;
-///         the defaults for the gallery when None.
+///     floors: The floors, as `'length:TOL'`, `'position'`, or `'signature:total'`, `'signature:multiset'`,
+///         `'signature:profile'`; the defaults for the gallery (length at 0, 1 and 2, position on a reader gallery,
+///         the signatures when the pieces are known) when None.
 ///     seed: The bootstrap's seed.
 ///     resamples: The bootstrap's resamples.
 ///     level: The intervals' coverage.
@@ -412,7 +413,7 @@ pub(crate) fn floors_over_call(
 ///     gallery: What each query is ranked against.
 ///     tol: The band's half-width in words, for the banded galleries.
 ///     folds: The folds to take, or `'all'`.
-///     floors: The floors, or the defaults for the gallery.
+///     floors: The floors (`'length:TOL'`, `'position'`, `'signature:KIND'`), or the defaults for the gallery.
 ///     seed: The bootstrap's seed.
 ///     resamples: The bootstrap's resamples.
 ///     level: The intervals' coverage.

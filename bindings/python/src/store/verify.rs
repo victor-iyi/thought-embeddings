@@ -25,7 +25,7 @@ pub(super) fn verifying(
       .into_iter()
       .map(|(key, row)| match row {
         Ok(how) => (PyKey(key), Some(Choice(how)), None),
-        Err(error) => (PyKey(key), None, Some(error.to_string())),
+        Err(error) => (PyKey(key), None, Some(crate::error::with_causes(&error))),
       })
       .collect()
   }

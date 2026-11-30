@@ -99,7 +99,7 @@ pub(crate) fn to_py_train_as(error: Error, other: fn(String) -> PyErr) -> PyErr 
     Error::View(error) => to_py_view(error),
     Error::Verdict(error) => to_py_verdict(error),
     Error::Runs(error) => crate::runs::to_py_runs(error),
-    other_error => other(other_error.to_string()),
+    other_error => other(crate::error::with_causes(&other_error)),
   }
 }
 

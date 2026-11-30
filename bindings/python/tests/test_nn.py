@@ -114,7 +114,7 @@ def test_a_recipe_that_does_not_read_is_an_nn_error() -> None:
     with pytest.raises(nn.NnError):
         nn.describe('model = 3', channels=64, text_dim=WIDTH)
 
-    with pytest.raises(nn.NnError, match='the parts are encoder, windowed'):
+    with pytest.raises(nn.NnError, match='no part is called `no-such-model`; choose one of encoder, windowed'):
         nn.describe({'model': {'kind': 'no-such-model'}}, channels=64, text_dim=WIDTH)
 
     with pytest.raises(TypeError, match='TOML text'):

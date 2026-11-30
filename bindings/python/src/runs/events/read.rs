@@ -36,8 +36,8 @@ pub(super) struct Read {
 ///
 /// A line that does not encode, as a message.
 pub(super) fn read(line: &ReadLine) -> Result<Read, String> {
-  let bytes = line.line.encode().map_err(|error| error.to_string())?;
-  let data = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+  let bytes = line.line.encode().map_err(|error| crate::error::with_causes(&error))?;
+  let data = serde_json::from_slice(&bytes).map_err(|error| crate::error::with_causes(&error))?;
 
   Ok(Read {
     seq: line.line.seq,

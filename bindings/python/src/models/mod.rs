@@ -64,7 +64,7 @@ pub(crate) fn to_py_model(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
     Error::Cancelled => to_py(CoreStoreError::Cancelled),
-    other => PyErr::new::<ModelError, _>(other.to_string()),
+    other => PyErr::new::<ModelError, _>(crate::error::with_causes(&other)),
   }
 }
 

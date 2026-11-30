@@ -86,7 +86,7 @@ pub(crate) fn refuse(message: impl Into<String>) -> PyErr {
 pub(crate) fn to_py_runs(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
-    other => refuse(other.to_string()),
+    other => refuse(crate::error::with_causes(&other)),
   }
 }
 

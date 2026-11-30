@@ -139,7 +139,7 @@ impl LosoCall {
     let held = subjects.unwrap_or_else(|| readings.subjects().to_vec());
     let declared = TrainedOn::parse(trained_on)?;
 
-    distinct("subjects", &held)?;
+    distinct("subjects", &held, |name| crate::convert::quoted(name))?;
 
     let scopes = held
       .into_iter()

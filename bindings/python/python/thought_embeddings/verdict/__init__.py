@@ -38,13 +38,14 @@ Example:
     True
 """
 
-from typing import Final, Literal, TypedDict
+from typing import Final, Literal, NotRequired, TypedDict
 
 from .._native import verdict as _native
 
 FitKind = _native.FitKind
 Gallery = _native.Gallery
 ModelFitKind = _native.ModelFitKind
+PresentationOrder = _native.PresentationOrder
 Positives = _native.Positives
 
 type MetricName = Literal['top-1', 'top-5', 'top-10', 'mrr', 'rank_percentile']
@@ -136,11 +137,14 @@ class UnbandedGalleryRecord(TypedDict):
 
 
 class BandedGalleryRecord(TypedDict):
-    """A gallery narrowed to candidates within a length band, as a basis stores it.
+    """A gallery narrowed to the candidates in the query's length bin, as a basis stores it.
+
+    Lengths are cut into fixed bins of `2 tol + 1` words (the exact length at `tol` 0), not a window centred on the
+    query.
 
     Attributes:
         kind (Literal['cross_reader_length_band', 'text_length_band']): Which gallery is narrowed.
-        tol (int): The band's half-width in words.
+        tol (int): The bins' half-width: each bin holds `2 tol + 1` lengths.
 
     Example:
         >>> record: BandedGalleryRecord = {'kind': 'text_length_band', 'tol': 1}
@@ -263,6 +267,70 @@ Example:
 """
 
 
+class UnrecordedPresentationRecord(TypedDict):
+    """The source records no presentation order for a reader gallery's queries.
+
+    Attributes:
+        order (Literal['unrecorded']): The tag.
+
+    Example:
+        >>> record: UnrecordedPresentationRecord = {'order': 'unrecorded'}
+        >>> record['order']
+        'unrecorded'
+    """
+
+    order: Literal['unrecorded']
+
+
+class LockedPresentationRecord(TypedDict):
+    """Every scored query meets a positive, and no other candidate, at its own presentation place.
+
+    Presentation position alone then ranks a positive first, so the number cannot tell stimulus-locked from
+    position-locked information.
+
+    Attributes:
+        order (Literal['stimulus_and_position_locked']): The tag.
+        queries (int): The scored queries.
+
+    Example:
+        >>> record: LockedPresentationRecord = {'order': 'stimulus_and_position_locked', 'queries': 12}
+        >>> record['queries']
+        12
+    """
+
+    order: Literal['stimulus_and_position_locked']
+    queries: int
+
+
+class PartialPresentationRecord(TypedDict):
+    """Some scored queries, perhaps none, meet a positive and no other candidate at their own presentation place.
+
+    Attributes:
+        order (Literal['partial']): The tag.
+        locked (int): The position-locked queries.
+        queries (int): The scored queries.
+
+    Example:
+        >>> record: PartialPresentationRecord = {'order': 'partial', 'locked': 3, 'queries': 12}
+        >>> record['locked'] / record['queries']
+        0.25
+    """
+
+    order: Literal['partial']
+    locked: int
+    queries: int
+
+
+type PresentationRecord = UnrecordedPresentationRecord | LockedPresentationRecord | PartialPresentationRecord
+"""What a reader gallery's presentation order lets its number mean: its `order` (a `PresentationOrder`) and counts.
+
+Example:
+    >>> record: PresentationRecord = {'order': 'stimulus_and_position_locked', 'queries': 12}
+    >>> record['order']
+    'stimulus_and_position_locked'
+"""
+
+
 class BasisRecord(TypedDict):
     """What a number was measured on, as `Basis.to_dict` returns it.
 
@@ -277,6 +345,8 @@ class BasisRecord(TypedDict):
         fit (FitBasisRecord): What was fitted before the scoring.
         model (ModelFitRecord): What the model was declared to be trained on.
         non_finite_candidates (int): The candidates dropped because their vector is not finite.
+        presentation (NotRequired[PresentationRecord]): What the presentation order lets the number mean; absent on
+            a text gallery.
 
     Example:
         >>> import numpy
@@ -287,6 +357,8 @@ class BasisRecord(TypedDict):
         >>> record: BasisRecord = card.top1.basis.to_dict()
         >>> record['gallery'], record['positives'], record['model']
         ({'kind': 'cross_reader'}, 'other_readers', {'kind': 'undeclared'})
+        >>> record.get('presentation')
+        {'order': 'unrecorded'}
     """
 
     dataset: str
@@ -299,6 +371,7 @@ class BasisRecord(TypedDict):
     fit: FitBasisRecord
     model: ModelFitRecord
     non_finite_candidates: int
+    presentation: NotRequired[PresentationRecord]
 
 
 class LengthFloorRecord(TypedDict):
@@ -316,6 +389,24 @@ class LengthFloorRecord(TypedDict):
 
     floor: Literal['length']
     tol: int
+
+
+class PositionFloorRecord(TypedDict):
+    """The presentation-position floor: 1 when a candidate was presented at the query's own task and position, else 0.
+
+    When every subject saw the stimuli in one order it finds every positive; a score that does not clear it may be
+    position-locked rather than stimulus-locked.
+
+    Attributes:
+        floor (Literal['position']): The tag.
+
+    Example:
+        >>> record: PositionFloorRecord = {'floor': 'position'}
+        >>> record['floor']
+        'position'
+    """
+
+    floor: Literal['position']
 
 
 class SignatureFloorRecord(TypedDict):
@@ -371,7 +462,9 @@ class FeaturesToTextFloorRecord(TypedDict):
     ridge: int
 
 
-type FloorSpecRecord = LengthFloorRecord | SignatureFloorRecord | FeaturesFloorRecord | FeaturesToTextFloorRecord
+type FloorSpecRecord = (
+    LengthFloorRecord | PositionFloorRecord | SignatureFloorRecord | FeaturesFloorRecord | FeaturesToTextFloorRecord
+)
 """A brain-free floor as a record stores it: its `floor` tag and that floor's parameters.
 
 Example:
@@ -427,10 +520,10 @@ class TopMetricRecord(TypedDict):
 
 
 class RankMetricRecord(TypedDict):
-    """The name of a metric of the first positive's rank: its reciprocal (`mrr`) or its percentile.
+    """The name of a metric of the first positive's rank: its reciprocal (`mrr`), its percentile, or its bits bound.
 
     Attributes:
-        metric (Literal['mrr', 'rank_percentile']): Which metric.
+        metric (Literal['mrr', 'rank_percentile', 'bits_lower_bound']): Which metric.
 
     Example:
         >>> record: RankMetricRecord = {'metric': 'mrr'}
@@ -438,7 +531,7 @@ class RankMetricRecord(TypedDict):
         'mrr'
     """
 
-    metric: Literal['mrr', 'rank_percentile']
+    metric: Literal['mrr', 'rank_percentile', 'bits_lower_bound']
 
 
 type MetricNameRecord = TopMetricRecord | RankMetricRecord
@@ -508,12 +601,167 @@ class PerQueryRecord(TypedDict):
     hit_at: list[list[float | None]]
 
 
+class BitsBasisRecord(TypedDict):
+    """What a bits bound depends on: its clusters, their one model, the gallery of `N`, the cuts and `alpha`.
+
+    Attributes:
+        clusters (int): The number of clusters, `C`.
+        key (Literal['subject', 'recording']): What a cluster is.
+        model (str): The model that scored every cluster.
+        n (int): The gallery size, the same for every query.
+        gallery_key (NotRequired[str]): The gallery's key, when the bound came from a scorecard.
+        cuts (list[int]): The cuts of the CDF, the powers of 4 below `n`.
+        alpha (float): The miss probability.
+        queries (int): The scored queries over every cluster.
+        estimand (str): What the cluster form bounds, in words.
+
+    Example:
+        >>> record: BitsBasisRecord = {
+        ...     'clusters': 6, 'key': 'subject', 'model': 'trained on S7, S8', 'n': 64, 'cuts': [1, 4, 16],
+        ...     'alpha': 0.05, 'queries': 120, 'estimand': 'cluster-equal-weighted rank law of clusters like these'
+        ... }
+        >>> record['cuts'][-1] < record['n']
+        True
+    """
+
+    clusters: int
+    key: Literal['subject', 'recording']
+    model: str
+    n: int
+    gallery_key: NotRequired[str]
+    cuts: list[int]
+    alpha: float
+    queries: int
+    estimand: str
+
+
+class BitsFormRecord(TypedDict):
+    """One form of a bits bound: its bits, its plug-in value, and the CDF and its lower bounds at the cuts.
+
+    Attributes:
+        lower (float | None): The lower confidence bound on `log2 N - H(R)`, in bits.
+        point (float | None): The plug-in value of the same functional, with no slack.
+        cdf (list[float]): The mean CDF at each cut.
+        lows (list[float]): The lower bound on it at each cut.
+        units (int): The independent units behind it: clusters, or queries for the pooled form.
+
+    Example:
+        >>> record: BitsFormRecord = {'lower': 0.4, 'point': 1.2, 'cdf': [0.3, 0.6], 'lows': [0.1, 0.4], 'units': 6}
+        >>> record['lower'] <= record['point']
+        True
+    """
+
+    lower: float | None
+    point: float | None
+    cdf: list[float]
+    lows: list[float]
+    units: int
+
+
+class BitsFloorRecord(TypedDict):
+    """A floor's bits bound on the same clusters, cuts and `alpha`.
+
+    Attributes:
+        floor (FloorSpecRecord): The floor.
+        lower (float | None): Its cluster form's lower bound.
+        point (float | None): Its plug-in value.
+
+    Example:
+        >>> record: BitsFloorRecord = {'floor': {'floor': 'length', 'tol': 0}, 'lower': 0.0, 'point': 0.2}
+        >>> record['floor']['floor']
+        'length'
+    """
+
+    floor: FloorSpecRecord
+    lower: float | None
+    point: float | None
+
+
+class BitsBoundRecord(TypedDict):
+    """A computed bits bound: the cluster form it claims, the pooled form beside it, its chance level and floors.
+
+    Attributes:
+        status (Literal['bound']): The tag.
+        name (MetricNameRecord): `{'metric': 'bits_lower_bound'}`.
+        basis (BitsBasisRecord): What it depends on.
+        cluster (BitsFormRecord): The cluster form: the claim.
+        pooled (BitsFormRecord): The pooled form, every query a unit: another estimand.
+        pooled_label (str): The pooled form's label.
+        chance (float | None): The plug-in value of the queries' chance hits; None when unknown.
+        floors (list[BitsFloorRecord]): The floors' bounds on the same clusters.
+
+    Example:
+        >>> form: BitsFormRecord = {'lower': 0.4, 'point': 1.2, 'cdf': [0.5], 'lows': [0.2], 'units': 2}
+        >>> basis: BitsBasisRecord = {
+        ...     'clusters': 2, 'key': 'subject', 'model': 'm', 'n': 4, 'cuts': [1], 'alpha': 0.05, 'queries': 8,
+        ...     'estimand': 'clusters like these',
+        ... }
+        >>> record: BitsBoundRecord = {
+        ...     'status': 'bound', 'name': {'metric': 'bits_lower_bound'}, 'basis': basis, 'cluster': form,
+        ...     'pooled': form, 'pooled_label': 'query-weighted', 'chance': 0.0, 'floors': [],
+        ... }
+        >>> record['cluster']['lower']
+        0.4
+    """
+
+    status: Literal['bound']
+    name: MetricNameRecord
+    basis: BitsBasisRecord
+    cluster: BitsFormRecord
+    pooled: BitsFormRecord
+    pooled_label: str
+    chance: float | None
+    floors: list[BitsFloorRecord]
+
+
+type BitsRefusalKind = Literal[
+    'not_computed', 'no_queries', 'malformed', 'model_undeclared', 'models_differ', 'gallery_varies', 'too_few_clusters'
+]
+"""Why a scorecard claims no bits bound.
+
+Example:
+    >>> kind: BitsRefusalKind = 'models_differ'
+    >>> kind
+    'models_differ'
+"""
+
+
+class BitsRefusedRecord(TypedDict):
+    """Why a scorecard claims no bits bound: one subject, an undeclared model, models that differ, a varying `N`.
+
+    Attributes:
+        status (Literal['refused']): The tag.
+        kind (BitsRefusalKind): Why.
+        detail (str): What was found.
+
+    Example:
+        >>> record: BitsRefusedRecord = {'status': 'refused', 'kind': 'too_few_clusters', 'detail': '1 cluster'}
+        >>> record['kind']
+        'too_few_clusters'
+    """
+
+    status: Literal['refused']
+    kind: BitsRefusalKind
+    detail: str
+
+
+type BitsRecord = BitsBoundRecord | BitsRefusedRecord
+"""A scorecard's bits bound, or the refusal that says why there is none.
+
+Example:
+    >>> record: BitsRecord = {'status': 'refused', 'kind': 'model_undeclared', 'detail': 'undeclared'}
+    >>> record['status']
+    'refused'
+"""
+
+
 class ScorecardRecord(TypedDict):
     """One scoring's metrics with their floors, and the per-query values, as `Scorecard.to_dict` returns it.
 
     Attributes:
         metrics (list[MetricRecord]): Top-1, top-5, top-10, MRR and rank percentile, in that order.
         per_query (PerQueryRecord): The values behind them.
+        bits (BitsRecord): The bits bound over the scored subjects, or why there is none.
 
     Example:
         >>> import numpy
@@ -528,6 +776,7 @@ class ScorecardRecord(TypedDict):
 
     metrics: list[MetricRecord]
     per_query: PerQueryRecord
+    bits: BitsRecord
 
 
 class SpreadRecord(TypedDict):
@@ -765,6 +1014,7 @@ __all__ = [
     'Interval',
     'IntervalRecord',
     'LengthFloorRecord',
+    'LockedPresentationRecord',
     'Loso',
     'LosoFoldRecord',
     'LosoRecord',
@@ -777,14 +1027,25 @@ __all__ = [
     'ModelFitKind',
     'ModelFitRecord',
     'NoFitRecord',
+    'PartialPresentationRecord',
     'PerQueryRecord',
+    'PositionFloorRecord',
     'Positives',
+    'PresentationOrder',
+    'PresentationRecord',
     'Queries',
     'QueriesRecord',
     'RankMetricRecord',
     'Readings',
     'Scorecard',
     'ScorecardRecord',
+    'BitsBasisRecord',
+    'BitsBoundRecord',
+    'BitsFloorRecord',
+    'BitsFormRecord',
+    'BitsRecord',
+    'BitsRefusalKind',
+    'BitsRefusedRecord',
     'SignatureFloorRecord',
     'Spread',
     'SpreadRecord',
@@ -794,6 +1055,7 @@ __all__ = [
     'TrainSplitFitRecord',
     'UnbandedGalleryRecord',
     'UndeclaredModelRecord',
+    'UnrecordedPresentationRecord',
     'VerdictError',
     'binomial_tail',
     'bootstrap',

@@ -35,9 +35,11 @@ native_error! {
   str;
 }
 
-/// Wraps any displayable error as a Python `StoreError` whose message is the error's `Display` text.
+/// Wraps an error or a message as a Python `StoreError` whose text is the error's message and every cause beneath it.
 ///
-/// `error` is usually a [`the::store::StoreError`], a serde error or a plain message.
-pub(crate) fn to_py(error: impl std::fmt::Display) -> PyErr {
-  PyErr::new::<StoreError, _>(error.to_string())
+/// `error` is usually a [`the::store::StoreError`], a serde error or a plain message (`String` or `&str`).
+pub(crate) fn to_py(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> PyErr {
+  let error = error.into();
+
+  PyErr::new::<StoreError, _>(crate::error::with_causes(&*error))
 }

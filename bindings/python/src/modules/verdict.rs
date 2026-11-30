@@ -21,6 +21,10 @@ pub(crate) mod verdict {
   #[expect(non_upper_case_globals, reason = "a type alias, named as Python names its types")]
   #[pymodule_export]
   const ModelFitKind: crate::choice::Alias<crate::verdict::ModelFitKind> = crate::choice::Alias::NEW;
+  /// What the presentation order of a reader gallery's queries lets a number mean, by the tag its basis stores.
+  #[expect(non_upper_case_globals, reason = "a type alias, named as Python names its types")]
+  #[pymodule_export]
+  const PresentationOrder: crate::choice::Alias<crate::verdict::PresentationOrder> = crate::choice::Alias::NEW;
 
   #[pymodule_export]
   use crate::verdict::{

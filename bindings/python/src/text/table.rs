@@ -112,7 +112,7 @@ impl PyPieceTable {
 fn to_py_table(error: VerdictError) -> PyErr {
   match error {
     VerdictError::Store(error) => to_py(error),
-    other => PyErr::new::<TextError, _>(other.to_string()),
+    other => PyErr::new::<TextError, _>(crate::error::with_causes(&other)),
   }
 }
 

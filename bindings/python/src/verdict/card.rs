@@ -20,7 +20,7 @@ use crate::view::{NdArray, Typed, array};
 /// Printing it prints every metric with its interval, chance level, binomial tail, basis and floors. It is immutable.
 ///
 /// Example:
-///     >>> card = verdict.score(embeddings, holdout='ZAB')
+///     >>> card = verdict.score(embeddings, trained_on='undeclared', holdout='ZAB')
 ///     >>> card['top-1'].basis.queries.scored > 0
 ///     True
 #[pyclass(name = "Scorecard", module = "thought_embeddings.verdict", frozen, eq)]
@@ -201,9 +201,9 @@ impl PyScorecard {
   ///     The fields; a number that is not finite is None.
   ///
   /// Example:
-  ///     >>> record = verdict.score(embeddings, holdout='ZAB').to_dict()
+  ///     >>> record = verdict.score(embeddings, trained_on='undeclared', holdout='ZAB').to_dict()
   ///     >>> sorted(record), record['metrics'][0]['name']
-  ///     (['metrics', 'per_query'], {'k': 1, 'metric': 'top'})
+  ///     (['bits', 'metrics', 'per_query'], {'k': 1, 'metric': 'top'})
   fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, ScorecardHint>> {
     dict(py, &*self.inner)
   }
@@ -238,7 +238,7 @@ impl PyScorecard {
 /// Indexing by subject gives that fold's scorecard; `summary` is the spread over folds.
 ///
 /// Example:
-///     >>> sweep = verdict.loso(embeddings)
+///     >>> sweep = verdict.loso(embeddings, trained_on='undeclared')
 ///     >>> sorted(sweep.subjects) == sorted(embeddings.readings.subjects)
 ///     True
 #[pyclass(name = "Loso", module = "thought_embeddings.verdict", frozen, eq)]
@@ -352,7 +352,7 @@ impl PyLoso {
   ///     The fields; a number that is not finite is None.
   ///
   /// Example:
-  ///     >>> record = verdict.loso(embeddings).to_dict()
+  ///     >>> record = verdict.loso(embeddings, trained_on='undeclared').to_dict()
   ///     >>> sorted(record), sorted(record['folds'][0])
   ///     (['folds', 'summary'], ['scorecard', 'subject'])
   fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Typed<'py, LosoHint>> {

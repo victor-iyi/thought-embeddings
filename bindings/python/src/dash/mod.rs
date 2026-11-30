@@ -64,7 +64,7 @@ native_error! {
 fn to_py_dash(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
-    other => PyErr::new::<DashError, _>(other.to_string()),
+    other => PyErr::new::<DashError, _>(crate::error::with_causes(&other)),
   }
 }
 

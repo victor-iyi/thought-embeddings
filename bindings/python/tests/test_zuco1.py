@@ -137,10 +137,10 @@ def test_a_verified_index_passes_the_gate(index: Corpus) -> None:
     with pytest.raises(IngestError, match='2 unchecked'):
         dataclasses.replace(verified, units=source.units).require_verified()
 
-    # The gate is Rust's: a parity state it does not know is refused, never read as a pass.
+    # The gate is Rust's: a parity state it does not know is refused at its boundary, never read as a pass.
     odd = dataclasses.replace(source.units[0].parity, state='passed')
 
-    with pytest.raises(IngestError, match='unknown parity state'):
+    with pytest.raises(ValueError, match="unknown parity state 'passed'; choose one of unchecked, pass, fail"):
         dataclasses.replace(verified, units=(dataclasses.replace(source.units[0], parity=odd),)).require_verified()
 
 

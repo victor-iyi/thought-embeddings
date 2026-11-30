@@ -67,7 +67,7 @@ from .ingest.build import _index  # noqa: E402
 from .ingest.source import FetchRecord, _fetch_summary  # noqa: E402
 from .ir import Dataset  # noqa: E402
 from .models import ModelState, ModelStateRecord  # noqa: E402
-from .store import Artifact, Key, Outcome, Store, StoreError, StoreStatus, Verification  # noqa: E402
+from .store import Artifact, Json, Key, Outcome, Store, StoreError, StoreStatus, Verification  # noqa: E402
 
 
 class DemoWorkspaceRecord(TypedDict):
@@ -304,6 +304,7 @@ __all__ = [
     'Cancel',
     'DemoWorkspace',
     'DemoWorkspaceRecord',
+    'Json',
     'Key',
     'LogLevel',
     'ObtainRecord',

@@ -24,7 +24,9 @@ pub(crate) use card::{PyLoso, PyScorecard};
 pub(crate) use embeddings::PyEmbeddings;
 pub(crate) use plans::{plan_summaries, start_plan_summaries};
 pub(crate) use readings::PyReadings;
-pub(crate) use records::{FitKind, ModelFitKind, PyBasis, PyFloorOutcome, PyInterval, PyMetric, PyQueries, PySummary};
+pub(crate) use records::{
+  FitKind, ModelFitKind, PresentationOrder, PyBasis, PyFloorOutcome, PyInterval, PyMetric, PyQueries, PySummary,
+};
 pub(crate) use run::{
   PyFloorSweep, PyFoldFloors, floors, floors_over_call, loso, score, start_floors, start_floors_over, start_loso,
   start_score,
@@ -88,7 +90,7 @@ pub(crate) fn to_py_verdict(error: Error) -> PyErr {
     Error::Store(error) => to_py(error),
     Error::View(error) => to_py_view(error),
     Error::Cancelled => to_py(the::store::StoreError::Cancelled),
-    other => PyErr::new::<VerdictError, _>(other.to_string()),
+    other => PyErr::new::<VerdictError, _>(crate::error::with_causes(&other)),
   }
 }
 
@@ -116,7 +118,7 @@ pub(crate) fn gallery_spec(name: GalleryName, tol: Option<u32>) -> PyResult<Gall
   })
 }
 
-/// A floor from its name: `length:TOL` or `signature:total|multiset|profile`.
+/// A floor from its name: `length:TOL`, `position` or `signature:total|multiset|profile`.
 ///
 /// # Errors
 ///
@@ -124,7 +126,7 @@ pub(crate) fn gallery_spec(name: GalleryName, tol: Option<u32>) -> PyResult<Gall
 pub(crate) fn floor_spec(text: &str) -> PyResult<FloorSpec> {
   text
     .parse()
-    .map_err(|error: FloorNameError| PyValueError::new_err(error.to_string()))
+    .map_err(|error: FloorNameError| PyValueError::new_err(crate::error::with_causes(&error)))
 }
 
 /// A floor's name, as [`floor_spec`] reads it back.

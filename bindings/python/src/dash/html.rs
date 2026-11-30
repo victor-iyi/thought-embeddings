@@ -214,8 +214,8 @@ fn report(store: &Store, key: &Key) -> Result<Vec<(String, Key, Scorecard)>, Run
     return Ok(Vec::new());
   };
 
-  let read =
-    the::verdict::artifacts::report::read_report(&artifact).map_err(|error| RunsError::Card(error.to_string()))?;
+  let read = the::verdict::artifacts::report::read_report(&artifact)
+    .map_err(|error| RunsError::Card(crate::error::with_causes(&error)))?;
 
   Ok(
     read

@@ -68,10 +68,10 @@ def test_a_frame_has_a_length_and_splits_iterate_their_folds(parts: dict[str, ty
     assert list(splits) == splits.folds
     assert [fold['held_out'] for fold in splits] == [fold['held_out'] for fold in splits.folds]
 
-    with pytest.raises(IndexError, match='fold 5 of 5'):
+    with pytest.raises(IndexError, match=r'fold 5 is out of range: there are 5 folds \(0 to 4'):
         splits[5]
 
-    with pytest.raises(IndexError, match='fold -6 of 5'):
+    with pytest.raises(IndexError, match=r'fold -6 is out of range: there are 5 folds \(0 to 4, or -5 to -1'):
         splits[-6]
 
 
@@ -138,7 +138,7 @@ def test_rows_take_any_integer_dtype_and_name_what_is_wrong_otherwise(
     with pytest.raises(ValueError, match='epoch rows must be one-dimensional'):
         frame.pack(train.reshape(2, 2))
 
-    with pytest.raises(OverflowError, match='is not a u32'):
+    with pytest.raises(OverflowError, match='epoch row -1 is out of range: rows run from 0 to 4294967295'):
         frame.pack(numpy.array([-1], dtype=numpy.int64))
 
 

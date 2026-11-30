@@ -292,6 +292,6 @@ pub(crate) fn init_logging(level: LevelName, color: Option<bool>, forward: bool)
     Ok(_guard) => Ok(true),
     // This module, or another library, installed a global subscriber first; it stays.
     Err(TelemetryError::AlreadyInitialised) => Ok(false),
-    Err(error) => Err(PyValueError::new_err(error.to_string())),
+    Err(error) => Err(PyValueError::new_err(crate::error::with_causes(&error))),
   }
 }

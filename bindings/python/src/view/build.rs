@@ -88,18 +88,20 @@ pub(super) fn epoch_spec(
   spec
 }
 
-/// The split spec `View.splits` takes its arguments as; the protocol's `percent` goes where it applies.
+/// The split spec `View.splits` takes its arguments as; the protocol's `percent` and `groups` go where they apply.
 pub(super) fn split_spec(
   Choice(protocol): Choice<ProtocolName>,
   Choice(unit): Choice<EventKind>,
   seed: u64,
   percent: u8,
+  groups: u8,
 ) -> Split {
   let protocol = match protocol {
     ProtocolName::Loso => Protocol::Loso,
     ProtocolName::LosoStimulus => Protocol::LosoStimulus { percent },
     ProtocolName::TransferTask => Protocol::TransferTask,
     ProtocolName::Enrollment => Protocol::Enrollment { percent },
+    ProtocolName::HoldOutGroups => Protocol::HoldOutGroups { groups },
   };
 
   Split::new(protocol, unit).seed(seed)

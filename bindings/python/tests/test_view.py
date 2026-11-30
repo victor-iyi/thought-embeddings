@@ -700,6 +700,15 @@ def test_every_report_and_spec_dict_has_exactly_the_keys_and_types_its_typeddict
     records += [(fold, view.FoldRecord) for fold in splits.folds]
     records += [(skipped, view.SkippedFoldRecord) for skipped in splits.skipped]
 
+    # Five subjects in three groups: every group leaves at least three subjects outside it, so none is skipped.
+    groups = trials.splits('hold_out_groups', 'trial', groups=3)
+    records += [(groups.spec, view.SplitSpecRecord)]
+    records += [(fold, view.FoldRecord) for fold in groups.folds]
+    assert groups.spec['protocol'] == {'hold_out_groups': {'groups': 3}}
+    assert sorted(subject for fold in groups.folds for subject in fold.get('group', [])) == sorted(
+        fold['held_out'] for fold in splits.folds
+    )
+
     for value, record in records:
         assert mismatches(value, record) == [], record
 
@@ -713,7 +722,7 @@ def test_every_report_and_spec_dict_has_exactly_the_keys_and_types_its_typeddict
         (lambda trials: trials.epochs('trial', 'eeg', containment='drop'), 'choose one of exclude, keep'),
         (
             lambda trials: trials.splits('kfold', 'trial'),
-            'choose one of loso, loso_stimulus, transfer_task, enrollment',
+            'choose one of loso, loso_stimulus, transfer_task, enrollment, hold_out_groups',
         ),
         (lambda trials: trials.masks(trials.epochs('trial', 'eeg'), 'turn'), 'choose one of'),
         (lambda trials: trials.frame(trials.epochs('trial', 'eeg')).fit('pca'), 'choose one of zscore, euclidean'),

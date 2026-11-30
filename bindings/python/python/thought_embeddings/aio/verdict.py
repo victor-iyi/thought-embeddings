@@ -127,8 +127,9 @@ async def floors_over(  # noqa: PLR0913
             others.
         folds (Iterable[int] | Literal['all'] | None): The folds to take, as rows of the split, in order; `'all'`, or
             None, is every fold.
-        floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
-            `'signature:profile'`; the defaults for the gallery when None.
+        floors (Sequence[str] | None): The floors, as `'length:TOL'`, `'position'`, or `'signature:total'`,
+            `'signature:multiset'`, `'signature:profile'`; the defaults for the gallery (length at 0, 1 and 2, position
+            on a reader gallery, the signatures when the pieces are known) when None.
         seed (SupportsIndex): The bootstrap's seed.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.
@@ -333,9 +334,9 @@ async def score(  # noqa: PLR0913
         holdout (str | None): Score only this subject's readings as queries (they are never their own candidates).
         queries (numpy.typing.ArrayLike | None): Score these reading positions as queries instead, each once; not with
             `holdout`. Every reading when neither.
-        floors (Sequence[str] | None): The floors, as `'length:TOL'` or `'signature:total'`, `'signature:multiset'`,
-            `'signature:profile'`; length 0, 1 and 2 (those narrower than a banded gallery's band), plus each signature
-            when the archive has piece counts, when None.
+        floors (Sequence[str] | None): The floors, as `'length:TOL'`, `'position'`, or `'signature:total'`,
+            `'signature:multiset'`, `'signature:profile'`; when None, length 0, 1 and 2 (those narrower than a banded
+            gallery's bin), position on a reader gallery, plus each signature when the archive has piece counts.
         seed (SupportsIndex): The bootstrap's seed; the same seed gives the same intervals on any number of threads.
         resamples (SupportsIndex): The bootstrap's resamples.
         level (SupportsFloat | SupportsIndex): The intervals' coverage.

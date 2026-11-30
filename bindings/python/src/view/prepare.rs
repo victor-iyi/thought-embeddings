@@ -161,6 +161,8 @@ pub(super) struct Wanted<'a, 'py> {
   pub(super) seed: u64,
   /// The split's percent.
   pub(super) percent: u8,
+  /// The split's number of held-out groups.
+  pub(super) groups: u8,
   /// The frame's reference.
   pub(super) reference: &'a str,
   /// The frame's rate.
@@ -217,7 +219,7 @@ impl Request {
         wanted.containment,
       ),
       unit: wanted.unit.0,
-      split: split_spec(wanted.protocol, wanted.unit, wanted.seed, wanted.percent),
+      split: split_spec(wanted.protocol, wanted.unit, wanted.seed, wanted.percent, wanted.groups),
       signal: signal_of(wanted.reference, wanted.rate),
       fold: wanted.fold,
       folds: folds_of(wanted.folds)?,

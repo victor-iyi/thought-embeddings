@@ -58,7 +58,13 @@ def toy(subjects: int = 3, texts: int = 12, dim: int = 8, seed: int = 4) -> tupl
 
 
 def oracle_cross_reader(vectors: numpy.ndarray, subject: numpy.ndarray, stimulus: numpy.ndarray, held: int) -> dict:
-    """Cross-reader retrieval of one held-out subject, brute force, ranks from SciPy (no ties in random floats)."""
+    """Cross-reader retrieval of one held-out subject, brute force, ranks from SciPy (no ties in random floats).
+
+    Note:
+        A query's chance is the mean, over every candidate stimulus read by the same subjects as its own, of the first
+        hit that stimulus's readings would have under these very scores: a scorer that knows no stimulus cannot tell
+        them apart.
+    """
     unit = vectors / (numpy.linalg.norm(vectors, axis=1, keepdims=True) + 1e-12)
     queries = numpy.flatnonzero(subject == held)
     gallery = numpy.flatnonzero(subject != held)
@@ -72,11 +78,15 @@ def oracle_cross_reader(vectors: numpy.ndarray, subject: numpy.ndarray, stimulus
 
         scores = unit[gallery] @ unit[query]
         order = stats.rankdata(-scores, method='min')
-        n, k = len(gallery), int(positive.sum())
+        n = len(gallery)
+        firsts = [
+            order[stimulus[gallery] == other].min()
+            for other in exchangeable(subject[gallery], stimulus[gallery], stimulus[query])
+        ]
 
         ranks.append(order[positive].min())
-        chance_top1.append(k / n)
-        chance_percentile.append(1 - ((n + 1) / (k + 1) - 1) / max(n - 1, 1))
+        chance_top1.append(numpy.mean([first <= 1 for first in firsts]))
+        chance_percentile.append(1 - (numpy.mean(firsts) - 1) / max(n - 1, 1))
 
     ranks = numpy.array(ranks)
 
@@ -155,6 +165,46 @@ def unit(vectors: numpy.ndarray) -> numpy.ndarray:
     return vectors / (numpy.linalg.norm(vectors, axis=1, keepdims=True) + NORM_GUARD)
 
 
+def exchangeable(subjects: numpy.ndarray, stimuli: numpy.ndarray, own: int) -> list[int]:
+    """The candidate stimuli (never 0) read by the same multiset of candidate subjects as `own`, its own among them."""
+
+    def readers(stimulus: int) -> list[str]:
+        return sorted(subjects[stimuli == stimulus].tolist())
+
+    wanted = readers(own)
+
+    return [int(other) for other in numpy.unique(stimuli) if other != 0 and readers(int(other)) == wanted]
+
+
+def stimulus_medians(archive: Archive) -> numpy.ndarray:
+    """Each reading's stimulus length: the median known word count of its stimulus's readings, else NaN."""
+    known = numpy.isfinite(archive.length)
+    medians: dict[int, float] = {}
+
+    for text in numpy.unique(archive.stimulus):
+        counts = archive.length[(archive.stimulus == text) & known]
+
+        # Readings of no stimulus (id 0) have no stimulus length.
+        if text != 0 and len(counts):
+            medians[int(text)] = float(numpy.median(counts))
+
+    return numpy.array([medians.get(int(text), math.nan) for text in archive.stimulus])
+
+
+def same_bin(lengths: numpy.ndarray, length: float, tol: int) -> numpy.ndarray:
+    """Which of `lengths` share `length`'s bin: equal at `tol` 0, else the same `floor(length / (2 tol + 1))`."""
+    # An unknown length is in no bin, on either side, so it drops the candidate (NaN equals nothing).
+    if not math.isfinite(length):
+        return numpy.zeros(len(lengths), dtype=bool)
+
+    if tol == 0:
+        return lengths == length
+
+    width = 2 * tol + 1
+
+    return numpy.floor(lengths / width) == math.floor(length / width)
+
+
 def candidates_of(
     archive: Archive, gallery: verdict.Gallery, row: int, tol: int | None
 ) -> tuple[numpy.ndarray, numpy.ndarray, float]:
@@ -162,9 +212,10 @@ def candidates_of(
 
     Note:
         A reader gallery's candidates are the readings of every other subject, its positives those of the query's
-        stimulus, and lengths are the readings' own. A text gallery's candidates are the texts, its one positive the
-        query's own text, and lengths are gallery lengths: a query takes its text's, or its own count when that is
-        unknown. A band keeps the candidates whose length is within `tol` of the query's, both known.
+        stimulus, and every reading's length is its stimulus's (`stimulus_medians`). A text gallery's candidates are
+        the texts, its one positive the query's own text, and lengths are gallery lengths: a query takes its text's,
+        or its own count when that is unknown. A band keeps the candidates whose length falls in the query's fixed
+        bin of `2 tol + 1` words, both known.
     """
     if gallery.startswith('text'):
         own = numpy.flatnonzero(archive.texts == archive.stimulus[row])
@@ -173,13 +224,12 @@ def candidates_of(
         keep = numpy.ones(len(archive.texts), dtype=bool)
         lengths, ids = archive.text_length, archive.texts
     else:
-        query_length = float(archive.length[row])
+        lengths, ids = stimulus_medians(archive), archive.stimulus
+        query_length = float(lengths[row])
         keep = archive.subject != archive.subject[row]
-        lengths, ids = archive.length, archive.stimulus
 
     if tol is not None:
-        # NaN is within no distance of anything, so an unknown length on either side drops the candidate.
-        keep &= numpy.abs(lengths - query_length) <= tol
+        keep &= same_bin(lengths, query_length, tol)
 
     indexes = numpy.flatnonzero(keep)
 
@@ -218,6 +268,15 @@ def first_hit(ahead: int, tied: int, positives: int) -> tuple[Fraction, Fraction
     return rank, reciprocal, hits
 
 
+def block_hit(scores: numpy.ndarray, positives: numpy.ndarray) -> tuple[Fraction, Fraction, list[Fraction]]:
+    """The first hit of `positives` under `scores`: the block above the best positive and the block tied with it."""
+    best = scores[positives].max()
+    tied = numpy.abs(scores - best) <= TIE
+    ahead = int((scores > best + TIE).sum())
+
+    return first_hit(ahead, int(tied.sum()), int((tied & positives).sum()))
+
+
 @dataclass(slots=True)
 class Expected:
     """What a scorecard must hold, by the oracle: each scored query's values and chance levels, and the exclusions."""
@@ -248,7 +307,9 @@ def oracle_ranks(
 
     Note:
         A query is scored when it has at least one candidate (two for a text gallery) and a positive among them;
-        otherwise it is excluded and counted. Its chance level is the same expectation with every candidate tied.
+        otherwise it is excluded and counted. On a text gallery its chance level is the same expectation with every
+        candidate tied; on a reader gallery it is the mean of that expectation, under these scores, over the stimuli
+        it is exchangeable with (`exchangeable`).
     """
     minimum = 2 if gallery.startswith('text') else 1
     expected = Expected(rows=[], rank_percentile=[], reciprocal=[], hits=[[] for _ in KS], chance={})
@@ -264,12 +325,19 @@ def oracle_ranks(
             continue
 
         scores = scorer(row, indexes, query_length)
-        best = scores[positives].max()
-        tied = numpy.abs(scores - best) <= TIE
-        ahead = int((scores > best + TIE).sum())
-        rank, reciprocal, hits = first_hit(ahead, int(tied.sum()), int((tied & positives).sum()))
-        _, chance_reciprocal, chance_hits = first_hit(0, n, k)
+        rank, reciprocal, hits = block_hit(scores, positives)
         spread = max(n - 1, 1)
+
+        if gallery.startswith('text'):
+            chance_rank, chance_reciprocal, chance_hits = first_hit(0, n, k)
+        else:
+            stimuli = archive.stimulus[indexes]
+            others = exchangeable(archive.subject[indexes], stimuli, int(archive.stimulus[row]))
+            blocks = [block_hit(scores, stimuli == other) for other in others]
+            size = len(blocks)
+            chance_rank = sum((block[0] for block in blocks), Fraction(0)) / size
+            chance_reciprocal = sum((block[1] for block in blocks), Fraction(0)) / size
+            chance_hits = [sum((block[2][at] for block in blocks), Fraction(0)) / size for at in range(len(KS))]
 
         expected.rows.append(row)
         expected.rank_percentile.append(1 - (rank - 1) / spread)
@@ -282,7 +350,7 @@ def oracle_ranks(
             chance[f'top-{k_cut}'].append(hit)
 
         chance['mrr'].append(chance_reciprocal)
-        chance['rank_percentile'].append(1 - (Fraction(n + 1, k + 1) - 1) / spread)
+        chance['rank_percentile'].append(1 - (chance_rank - 1) / spread)
 
     expected.chance = chance
 
@@ -625,8 +693,8 @@ def test_a_metric_always_prints_its_value_interval_chance_p_basis_and_floors() -
         assert 'length +-0' in text
 
     assert metric.p is not None
-    assert [floor.floor for floor in metric.floors] == ['length:0', 'length:1', 'length:2']
-    assert all(floor.floor in {'length:0', 'length:1', 'length:2'} for floor in metric.cleared)
+    assert [floor.floor for floor in metric.floors] == ['length:0', 'length:1', 'length:2', 'position']
+    assert all(floor.floor in {'length:0', 'length:1', 'length:2', 'position'} for floor in metric.cleared)
     assert metric.lift == pytest.approx(metric.value - metric.chance)
 
 
@@ -676,7 +744,7 @@ def test_per_query_values_are_read_only_views_that_agree_with_the_metrics() -> N
     for k in KS:
         assert card.query_hits(k).mean() == pytest.approx(card[f'top-{k}'].value)
 
-    with pytest.raises(KeyError, match='cut-off 3'):
+    with pytest.raises(KeyError, match='no cut-off k=3; this scorecard holds k = '):
         card.query_hits(3)
 
     assert not card.query_rank_percentile.flags.writeable
@@ -758,7 +826,7 @@ def test_options_are_keyword_only_and_closed_sets_are_checked() -> None:
     with pytest.raises(ValueError, match='no length band'):
         verdict.score(embeddings, trained_on='undeclared', gallery='cross-reader', tol=1)
 
-    with pytest.raises(ValueError, match=r'length:TOL or signature:total\|multiset\|profile'):
+    with pytest.raises(ValueError, match=r'length:TOL, position or signature:total\|multiset\|profile'):
         verdict.score(embeddings, trained_on='undeclared', floors=['length'])
 
     with pytest.raises(ValueError, match='unknown signature'):
@@ -806,7 +874,15 @@ def test_signature_floors_run_when_piece_counts_are_given() -> None:
     card = verdict.score(with_pieces, trained_on='undeclared', holdout='S0', resamples=50)
     names = [floor.floor for floor in card.top1.floors]
 
-    assert names == ['length:0', 'length:1', 'length:2', 'signature:total', 'signature:multiset', 'signature:profile']
+    assert names == [
+        'length:0',
+        'length:1',
+        'length:2',
+        'position',
+        'signature:total',
+        'signature:multiset',
+        'signature:profile',
+    ]
     assert with_pieces.has_pieces
     assert not embeddings.has_pieces
 
@@ -1060,7 +1136,7 @@ def test_readings_from_a_frame_carry_their_rows_and_roles(store: thought_embeddi
 
 
 def test_trial_readings_have_class_labels_and_no_lengths(store: thought_embeddings.Store) -> None:
-    """A KaraOne-shaped cohort scores on class labels with no lengths, and its length floors sit at chance."""
+    """A KaraOne-shaped cohort scores on class labels with no lengths, and its length floor knows nothing of them."""
     view.synthetic(store, 'trial_cohort', 'trials')
     trials = view.View(store, 'trials')
     epochs = trials.epochs('trial', trials.stream('neural'))
@@ -1077,7 +1153,12 @@ def test_trial_readings_have_class_labels_and_no_lengths(store: thought_embeddin
         embeddings, trained_on='undeclared', queries=readings.with_role('test'), floors=['length:0'], resamples=50
     )
 
-    assert card.top1.floors[0].value == pytest.approx(card.top1.chance)
+    # With no length every candidate ties under the floor, as it does under a scorer that gives every one score.
+    flat = verdict.Embeddings(numpy.ones((len(readings), 5)), readings, name='flat')
+    blind = verdict.score(flat, trained_on='undeclared', queries=readings.with_role('test'), floors=[], resamples=50)
+
+    assert card.top1.floors[0].value == pytest.approx(blind.top1.value)
+    assert blind.top1.value == pytest.approx(blind.top1.chance)
     assert not card.top1.floors[0].cleared
 
 
@@ -1107,6 +1188,56 @@ def test_readings_from_columns_validate_like_the_library() -> None:
 
     with pytest.raises(TypeError):
         verdict.Readings(['A'], ['t'], [0], [0], [1])  # type: ignore[misc]
+
+
+def test_one_presentation_order_makes_the_basis_stimulus_and_position_locked() -> None:
+    """Positions set in one call mark a reader basis locked when every subject read in one order, partial otherwise."""
+    embeddings, vectors = toy()
+    texts = len(vectors) // 3
+    one_order = embeddings.readings.with_positions(numpy.tile(numpy.arange(texts), 3))
+    shuffled = embeddings.readings.with_positions(
+        numpy.concatenate([numpy.arange(texts), numpy.arange(texts)[::-1], numpy.roll(numpy.arange(texts), 1)])
+    )
+
+    locked = verdict.score(
+        verdict.Embeddings(vectors, one_order, name='toy'), trained_on=['S1', 'S2'], holdout='S0', resamples=30
+    )
+    partial = verdict.score(
+        verdict.Embeddings(vectors, shuffled, name='toy'), trained_on=['S1', 'S2'], holdout='S0', resamples=30
+    )
+    unordered = verdict.score(embeddings, trained_on=['S1', 'S2'], holdout='S0', resamples=30)
+    position = next(floor for floor in locked.top1.floors if floor.floor == 'position')
+
+    basis = locked.top1.basis
+
+    assert (basis.presentation, basis.position_locked) == ('stimulus_and_position_locked', texts)
+    assert basis.to_dict().get('presentation') == {'order': 'stimulus_and_position_locked', 'queries': texts}
+    assert 'STIMULUS-AND-POSITION-LOCKED' in str(basis)
+    assert (position.value, position.cleared) == (1.0, False)
+    assert partial.top1.basis.presentation == 'partial'
+    assert partial.top1.basis.position_locked is not None and partial.top1.basis.position_locked < texts
+    assert (unordered.top1.basis.presentation, unordered.top1.basis.position_locked) == ('unrecorded', None)
+    assert not mismatches(basis.to_dict(), verdict.BasisRecord)
+    assert not mismatches(partial.top1.basis.to_dict(), verdict.BasisRecord)
+    assert embeddings.readings.with_positions([-1] * len(vectors)) == embeddings.readings.with_positions(
+        numpy.full(len(vectors), -1)
+    )
+
+    with pytest.raises(ValueError, match='positions for'):
+        embeddings.readings.with_positions([0])
+
+    with pytest.raises(OverflowError, match='does not fit'):
+        embeddings.readings.with_positions(numpy.full(len(vectors), 2**32 - 1, dtype=numpy.int64))
+
+
+def test_a_text_basis_has_no_presentation_order(main: verdict.Embeddings) -> None:
+    """A text gallery's candidates were never presented in an order, so its basis has no `presentation`."""
+    subject = main.readings.subjects[0]
+    card = verdict.score(main, trained_on='undeclared', gallery='text', holdout=subject, floors=[], resamples=30)
+
+    assert card.top1.basis.presentation is None
+    assert card.top1.basis.position_locked is None
+    assert 'presentation' not in card.top1.basis.to_dict()
 
 
 def test_the_error_is_an_exception_of_its_own_class() -> None:
@@ -1254,10 +1385,10 @@ def test_repeated_queries_and_subjects_are_refused() -> None:
     """A repeated reading or subject would count one dependent row twice, so each is given once."""
     embeddings, _ = toy()
 
-    with pytest.raises(ValueError, match='queries repeats 0'):
+    with pytest.raises(ValueError, match='queries names 0 twice; give each once'):
         verdict.score(embeddings, trained_on='undeclared', queries=[0, 0, 0, 1], resamples=30)
 
-    with pytest.raises(ValueError, match='subjects repeats "A"|subjects repeats'):
+    with pytest.raises(ValueError, match="subjects names 'S0' twice; give each once"):
         verdict.loso(embeddings, trained_on='undeclared', subjects=['S0', 'S0'], resamples=30)
 
 
@@ -1294,7 +1425,7 @@ def test_a_sweep_is_indexed_by_position_from_either_end_and_by_name() -> None:
     assert sweep[-3] == sweep[0]
 
     for position in (3, -4):
-        with pytest.raises(IndexError, match='of 3'):
+        with pytest.raises(IndexError, match=r'is out of range: there are 3 folds \(0 to 2, or -3 to -1'):
             sweep[position]
 
     with pytest.raises(TypeError, match='subject name or position'):

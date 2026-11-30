@@ -80,7 +80,7 @@ pub(crate) fn to_py_text(error: Error) -> PyErr {
     Error::Verdict(error) => to_py_verdict(error),
     Error::Compute(error) => to_py_compute(error),
     Error::Cancelled => to_py(CoreStoreError::Cancelled),
-    other => PyErr::new::<TextError, _>(other.to_string()),
+    other => PyErr::new::<TextError, _>(crate::error::with_causes(&other)),
   }
 }
 

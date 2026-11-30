@@ -140,7 +140,8 @@ impl PyEmbedded {
 
     let narrow = &self.inner.vectors;
     let values: Vec<f64> = py.detach(|| narrow.par_iter().map(|&value| f64::from(value)).collect());
-    let vectors = Embeddings::new(values, self.inner.dim).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let vectors = Embeddings::new(values, self.inner.dim)
+      .map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))?;
 
     Ok(PyEmbeddings::from_parts(name.to_owned(), &self.readings, vectors))
   }
@@ -178,7 +179,8 @@ fn embedding(
 ) -> impl FnOnce(&Cancel) -> PyResult<Rows> + Send + 'static {
   move |cancel: &Cancel| {
     let reads = || {
-      let key = the::runs::list::resolve(&store, &run).map_err(|error| Beside(refuse(error.to_string())))?;
+      let key =
+        the::runs::list::resolve(&store, &run).map_err(|error| Beside(refuse(crate::error::with_causes(&error))))?;
       let finished = the::train::find_finished(&store, &key)
         .map_err(|error| Beside(to_py_train_as(error, refuse)))?
         .ok_or_else(|| {

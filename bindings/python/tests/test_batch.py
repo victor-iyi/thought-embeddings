@@ -717,7 +717,7 @@ def test_floors_over_two_folds_equals_each_fold_alone(tmp_path: Path) -> None:
         assert fold.outcomes == single.outcomes
         assert (fold.hits, fold.made) == (single.hits, single.made)
 
-    assert list(together.folds[0].cards) == ['length:0', 'length:1', 'length:2']
+    assert list(together.folds[0].cards) == ['length:0', 'length:1', 'length:2', 'position']
 
 
 def test_a_second_floors_over_makes_nothing(tmp_path: Path) -> None:
@@ -743,7 +743,7 @@ def test_floors_over_spreads_only_past_one_fold(tmp_path: Path) -> None:
 
     spread = sweep(trials, store, folds=[0, 1]).spreads
 
-    assert list(spread) == ['length:0', 'length:1', 'length:2']
+    assert list(spread) == ['length:0', 'length:1', 'length:2', 'position']
     assert all(summary.folds == 2 for summary in spread.values())
 
 

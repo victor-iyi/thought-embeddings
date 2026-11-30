@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pyo3::exceptions::{PyKeyError, PyValueError};
+use pyo3::exceptions::{PyKeyError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use the::verdict::{ReadingColumns, Readings, UnitReadings};
 use the::view::{NO_ROLE, Role};
@@ -96,9 +96,22 @@ fn intern(values: Vec<String>) -> (Vec<String>, Vec<u32>) {
   (names, codes)
 }
 
+/// The code [`Readings::with_positions`] stores for `position`: the position itself, or `u32::MAX` (unknown) for a
+/// negative one; a position of `u32::MAX` or more is an `OverflowError`, since that value means unknown.
+fn position_code(position: i64) -> PyResult<u32> {
+  if position < 0 {
+    return Ok(u32::MAX);
+  }
+
+  u32::try_from(position)
+    .ok()
+    .filter(|&code| code != u32::MAX)
+    .ok_or_else(|| PyOverflowError::new_err(format!("positions: {position} does not fit")))
+}
+
 /// Readings from columns, or a `ValueError` saying which column is wrong.
 fn build(columns: ReadingColumns) -> PyResult<Readings> {
-  Readings::new(columns).map_err(|error| PyValueError::new_err(error.to_string()))
+  Readings::new(columns).map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))
 }
 
 #[pymethods]
@@ -286,6 +299,46 @@ impl PyReadings {
       let made = Readings::from_frame(&view, &frame, cancel).map_err(to_py_verdict)?;
 
       Ok(Box::new(move |py| Ok(Py::new(py, Self::from_made(made))?.into_any())))
+    })
+  }
+
+  /// These readings with each one's presentation position in its recording, the whole column in one call.
+  ///
+  /// Two readings share a presentation place when they share a task and a position: subjects who saw the stimuli in
+  /// one order meet each stimulus at one place. A reader gallery's basis then says whether its number is
+  /// stimulus-and-position-locked (`Basis.presentation`), and the `'position'` floor ranks by place alone.
+  ///
+  /// Args:
+  ///     positions: Each reading's position, counted from 0; a negative value for unknown.
+  ///
+  /// Returns:
+  ///     New readings with the positions; these readings are unchanged, and a frame's rows and roles are kept.
+  ///
+  /// Raises:
+  ///     ValueError: `positions` does not hold one entry per reading, or is not one-dimensional.
+  ///     OverflowError: A position does not fit 32 bits.
+  ///     TypeError: The positions are not integers.
+  ///
+  /// Example:
+  ///     >>> readings = verdict.Readings.from_names(
+  ///     ...     subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2], length=[4, 6, 4, 6]
+  ///     ... ).with_positions([0, 1, 0, -1])
+  ///     >>> len(readings)
+  ///     4
+  #[pyo3(signature = (positions: "numpy.typing.ArrayLike"))]
+  fn with_positions(&self, py: Python<'_>, positions: &Bound<'_, PyAny>) -> PyResult<Self> {
+    let positions = ints::<i64>(py, "positions", positions)?
+      .into_iter()
+      .map(position_code)
+      .collect::<PyResult<Vec<u32>>>()?;
+
+    let readings = Readings::clone(&self.inner)
+      .with_positions(positions)
+      .map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))?;
+
+    Ok(Self {
+      inner: Arc::new(readings),
+      frame: self.frame.clone(),
     })
   }
 

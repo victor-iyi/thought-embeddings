@@ -7,7 +7,7 @@
 use pyo3::prelude::*;
 use the::store::Closed;
 use the::verdict::{
-  Basis, FitBasis, FloorOutcome, GalleryName, Interval, Metric, ModelFit, Positives, Queries, Summary,
+  Basis, FitBasis, FloorOutcome, GalleryName, Interval, Metric, ModelFit, Positives, Presentation, Queries, Summary,
 };
 
 use super::record::{record, shown};
@@ -53,6 +53,30 @@ impl ModelFitKind {
     match model {
       ModelFit::Undeclared => Self::Undeclared,
       ModelFit::Declared { .. } => Self::Declared,
+    }
+  }
+}
+
+/// What the presentation order of a reader gallery's queries lets a number mean, by the tag its basis stores:
+/// `unrecorded`, `stimulus_and_position_locked` or `partial`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Closed)]
+#[closed(rename_all = "snake_case", kind = "presentation order")]
+pub(crate) enum PresentationOrder {
+  /// The source records no presentation order.
+  Unrecorded,
+  /// Every scored query meets a positive, and no other candidate, at its own presentation place.
+  StimulusAndPositionLocked,
+  /// Some scored queries, perhaps none, are position-locked.
+  Partial,
+}
+
+impl PresentationOrder {
+  /// The tag of `presentation`.
+  const fn of(presentation: Presentation) -> Self {
+    match presentation {
+      Presentation::Unrecorded => Self::Unrecorded,
+      Presentation::Locked { .. } => Self::StimulusAndPositionLocked,
+      Presentation::Partial { .. } => Self::Partial,
     }
   }
 }
@@ -253,6 +277,45 @@ record! {
   #[getter]
   fn non_finite_candidates(&self) -> usize {
     self.inner.non_finite_candidates
+  }
+
+  /// What the presentation order lets the number mean; None on a text gallery, never presented in an order.
+  ///
+  /// It is `'unrecorded'` when the source records no order, `'partial'` when not every query is position-locked,
+  /// and `'stimulus_and_position_locked'` when every scored query met a positive, and no other candidate, at its own
+  /// presentation place (task and position), so presentation position alone ranks a positive first; set the
+  /// positions with `Readings.with_positions`.
+  ///
+  /// Example:
+  ///     >>> import numpy
+  ///     >>> readings = verdict.Readings.from_names(
+  ///     ...     subject=['A', 'A', 'B', 'B'], stimulus=[1, 2, 1, 2], length=[3, 4, 3, 4]
+  ///     ... ).with_positions([0, 1, 0, 1])
+  ///     >>> embeddings = verdict.Embeddings(numpy.eye(2, dtype=numpy.float32)[[0, 1, 0, 1]], readings, name='toy')
+  ///     >>> basis = verdict.score(embeddings, trained_on='undeclared', holdout='A', resamples=50).top1.basis
+  ///     >>> basis.presentation, basis.position_locked
+  ///     ('stimulus_and_position_locked', 2)
+  #[getter]
+  fn presentation(&self) -> Option<Choice<PresentationOrder>> {
+    self.inner.presentation.map(|presentation| Choice(PresentationOrder::of(presentation)))
+  }
+
+  /// How many scored queries are position-locked; None when no order is recorded, or on a text gallery.
+  ///
+  /// Example:
+  ///     >>> import numpy
+  ///     >>> readings = verdict.Readings.from_names(subject=['A', 'B'], stimulus=[1, 1])
+  ///     >>> embeddings = verdict.Embeddings(numpy.ones((2, 2), dtype=numpy.float32), readings, name='toy')
+  ///     >>> card = verdict.score(embeddings, trained_on='undeclared', holdout='A', resamples=50)
+  ///     >>> card.top1.basis.presentation, card.top1.basis.position_locked is None
+  ///     ('unrecorded', True)
+  #[getter]
+  fn position_locked(&self) -> Option<usize> {
+    match self.inner.presentation? {
+      Presentation::Unrecorded => None,
+      Presentation::Locked { queries } => Some(queries),
+      Presentation::Partial { locked, .. } => Some(locked),
+    }
   }
 
   /// How many readings the fit saw, or None when nothing was fitted.

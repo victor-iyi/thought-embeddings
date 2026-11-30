@@ -280,7 +280,7 @@ def test_a_combination_a_container_cannot_hold_is_refused_before_anything_is_wri
     target.parent.mkdir()
 
     for run in (trained.run, 'no-such-run'):
-        with pytest.raises(weights.WeightsError, match=f'^{format}: '):
+        with pytest.raises(weights.WeightsError, match=f'^cannot export as {format}: '):
             weights.export(trained.store, run, target, format=format, naming=naming, state=state)
 
     assert list(target.parent.iterdir()) == []

@@ -50,6 +50,6 @@ pub(crate) fn to_py_view(error: Error) -> PyErr {
     // The store's own class, as before the view had a variant of its own for it.
     Error::Cancelled => to_py(the::store::StoreError::Cancelled),
     Error::Ir(error) => to_py_ir(error),
-    other => PyErr::new::<ViewError, _>(other.to_string()),
+    other => PyErr::new::<ViewError, _>(crate::error::with_causes(&other)),
   }
 }

@@ -31,10 +31,11 @@ Example:
     (64, 8)
 """
 
-from typing import Final, Literal, TypedDict, cast
+from typing import Final, Literal, NotRequired, TypedDict, cast
 
 from .._native import ir as _native_ir
 from .._native import view as _native
+from ..ir.layout import RecordingEntryRecord, RecordingIdRecord, StreamSummaryRecord
 from .batches import Batches
 
 Containment = _native.Containment
@@ -52,85 +53,9 @@ Anchor = _native_ir.EventKind
 
 EventKind = _native_ir.EventKind
 
-# The records below are what the views' `spec`, `report`, `reports`, `folds` and `recordings` return: the dict each
-# Rust record serialises to, keys sorted. An enum with data crosses as `{variant: {field: value}}`, one without as its
-# name.
-
-
-class StreamSummaryRecord(TypedDict):
-    """One stream of a recording, as a dataset index lists it.
-
-    Attributes:
-        name (str): The stream's name.
-        kind (StreamKind): What it records.
-        rate_hz (float): Its sample rate in Hz.
-        channels (int): Its channels.
-        rows (int): Its samples per channel.
-
-    Example:
-        >>> record: StreamSummaryRecord = {'name': 'eeg', 'kind': 'neural', 'rate_hz': 1e3, 'channels': 64, 'rows': 9}
-        >>> record['kind']
-        'neural'
-    """
-
-    name: str
-    kind: StreamKind
-    rate_hz: float
-    channels: int
-    rows: int
-
-
-class RecordingIdRecord(TypedDict):
-    """Who recorded what: a recording's identity in its dataset.
-
-    Attributes:
-        dataset (str): The dataset's id.
-        subject (str): The subject's id.
-        session (str | None): The session, where the dataset has sessions.
-        task (str): The task's id.
-        run (str | None): The run, where the dataset has runs.
-        aggregate (bool): Whether the recording aggregates several (an average over subjects, say).
-
-    Example:
-        >>> record: RecordingIdRecord = {
-        ...     'dataset': 'trials', 'subject': 'P01', 'session': None, 'task': 'cued', 'run': None, 'aggregate': False
-        ... }
-        >>> record['subject']
-        'P01'
-    """
-
-    dataset: str
-    subject: str
-    session: str | None
-    task: str
-    run: str | None
-    aggregate: bool
-
-
-class RecordingEntryRecord(TypedDict):
-    """One recording of a dataset index, as `View.recordings` lists it.
-
-    Attributes:
-        key (str): The recording artifact's key, as 64 hex digits.
-        id (RecordingIdRecord): Who recorded what.
-        streams (list[StreamSummaryRecord]): Its streams.
-        events (dict[str, int]): Its event count per event kind's name.
-
-    Example:
-        >>> import tempfile
-        >>> from thought_embeddings import Store, view
-        >>> store = Store(tempfile.mkdtemp())
-        >>> _ = view.synthetic(store, 'trial_cohort', 'trials')
-        >>> record: RecordingEntryRecord = view.View(store, 'trials').recordings[0]
-        >>> record['id']['subject'], record['events'], record['streams'][0]['kind']
-        ('P01', {'trial': 12}, 'neural')
-    """
-
-    key: str
-    id: RecordingIdRecord
-    streams: list[StreamSummaryRecord]
-    # Keyed by event kind name, but only the kinds the recording has: a total map would claim kinds it lacks.
-    events: dict[str, int]
+# The records below are what the views' `spec`, `report`, `reports` and `folds` return: the dict each Rust record
+# serialises to, keys sorted; `recordings` returns the dataset index's own `RecordingEntryRecord`, re-exported here.
+# An enum with data crosses as `{variant: {field: value}}`, one without as its name.
 
 
 class OnsetWindowSpan(TypedDict):
@@ -344,8 +269,43 @@ class EnrollmentProtocolRecord(TypedDict):
     enrollment: ProtocolPercent
 
 
-type SplitProtocolRecord = Literal['loso', 'transfer_task'] | LosoStimulusProtocolRecord | EnrollmentProtocolRecord
-"""A split spec's protocol: its name, or for the protocols with a share, `{name: {'percent': P}}`.
+class ProtocolGroups(TypedDict):
+    """How many disjoint groups a protocol holds out.
+
+    Attributes:
+        groups (int): The number of groups, at least 2.
+
+    Example:
+        >>> groups: ProtocolGroups = {'groups': 2}
+        >>> groups['groups']
+        2
+    """
+
+    groups: int
+
+
+class HoldOutGroupsProtocolRecord(TypedDict):
+    """Hold out disjoint groups of subjects, one model per group, as a split spec stores it.
+
+    Attributes:
+        hold_out_groups (ProtocolGroups): How many groups.
+
+    Example:
+        >>> record: HoldOutGroupsProtocolRecord = {'hold_out_groups': {'groups': 2}}
+        >>> record['hold_out_groups']['groups']
+        2
+    """
+
+    hold_out_groups: ProtocolGroups
+
+
+type SplitProtocolRecord = (
+    Literal['loso', 'transfer_task']
+    | LosoStimulusProtocolRecord
+    | EnrollmentProtocolRecord
+    | HoldOutGroupsProtocolRecord
+)
+"""A split spec's protocol: its name, or `{name: {'percent': P}}` for a share, or `{name: {'groups': G}}` for groups.
 
 Example:
     >>> protocol: SplitProtocolRecord = {'loso_stimulus': {'percent': 20}}
@@ -402,7 +362,8 @@ class FoldRecord(TypedDict):
     """One fold of a split, as `Splits.folds` lists it and `splits[fold]` returns it.
 
     Attributes:
-        held_out (str): The held-out subject.
+        held_out (str): The held-out subject, or for `hold_out_groups` the group's subjects joined by `+`.
+        group (NotRequired[list[str]]): For `hold_out_groups`, the group's subjects, sorted; absent otherwise.
         task (str | None): The training task, for `transfer_task`; else None.
         validation (list[str]): The training subjects that validate.
         train (list[str]): The subjects that train.
@@ -423,6 +384,7 @@ class FoldRecord(TypedDict):
     """
 
     held_out: str
+    group: NotRequired[list[str]]
     task: str | None
     validation: list[str]
     train: list[str]
@@ -438,7 +400,7 @@ class SkippedFoldRecord(TypedDict):
     """A fold the protocol asks for that could not be built, as `Splits.skipped` lists it.
 
     Attributes:
-        held_out (str): The held-out subject.
+        held_out (str): The held-out subject, or a held-out group's subjects joined by `+`.
         task (str | None): The training task, for `transfer_task`; else None.
         reason (str): Why the fold could not be built.
 
@@ -722,6 +684,8 @@ __all__ = [
     'BandReportRecord',
     'BandsRecord',
     'EnrollmentProtocolRecord',
+    'HoldOutGroupsProtocolRecord',
+    'ProtocolGroups',
     'EpochReportRecord',
     'EpochSpecRecord',
     'EpochWindowRecord',

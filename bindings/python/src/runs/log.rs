@@ -45,7 +45,7 @@ impl PyRunLog {
 ///
 /// `ValueError` when it is not a scalar a run writes.
 pub(super) fn scalar(name: &str) -> PyResult<ScalarName> {
-  ScalarName::new(name).map_err(|error| PyValueError::new_err(error.to_string()))
+  ScalarName::new(name).map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))
 }
 
 /// Each name's series in `reader`'s lines, by name.

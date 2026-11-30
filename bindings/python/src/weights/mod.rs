@@ -69,8 +69,10 @@ native_error! {
 }
 
 /// Maps a container error to its Python exception.
-pub(crate) fn to_py_weights(error: impl std::fmt::Display) -> PyErr {
-  PyErr::new::<WeightsError, _>(error.to_string())
+pub(crate) fn to_py_weights(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> PyErr {
+  let error = error.into();
+
+  PyErr::new::<WeightsError, _>(crate::error::with_causes(&*error))
 }
 
 /// A message as a `WeightsError`.

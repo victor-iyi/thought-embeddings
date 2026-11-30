@@ -343,6 +343,7 @@ async def prepare(  # noqa: PLR0913
     protocol: Protocol = 'loso',
     seed: SupportsIndex = 0,
     percent: SupportsIndex = 20,
+    groups: SupportsIndex = 2,
     reference: str = 'native',
     rate: SupportsFloat | SupportsIndex | None = None,
     fold: SupportsIndex | None = None,
@@ -370,6 +371,7 @@ async def prepare(  # noqa: PLR0913
         protocol (Protocol): How the split holds subjects, stimuli or tasks out; `'loso'` by default.
         seed (SupportsIndex): The seed of every choice the protocol makes.
         percent (SupportsIndex): The share of stimuli held out or used to calibrate, 1 to 99.
+        groups (SupportsIndex): How many disjoint held-out groups, for `hold_out_groups`; 2 by default.
         reference (str): `'native'`, `'average'`, or a kept channel's name.
         rate (SupportsFloat | SupportsIndex | None): The rate in Hz to resample every recording to, or the
             recordings' own.
@@ -406,6 +408,7 @@ async def prepare(  # noqa: PLR0913
         protocol=protocol,
         seed=seed,
         percent=percent,
+        groups=groups,
         reference=reference,
         rate=rate,
         fold=fold,
@@ -426,6 +429,7 @@ async def splits(  # noqa: PLR0913
     *,
     seed: SupportsIndex = 0,
     percent: SupportsIndex = 20,
+    groups: SupportsIndex = 2,
     cancel: Cancel | None = None,
 ) -> Splits:
     """Awaits `the.view.View.splits`: the same arguments and result.
@@ -435,11 +439,13 @@ async def splits(  # noqa: PLR0913
     Args:
         view (View): The `View` whose `splits` this awaits.
         protocol (Protocol): Leave one subject out; the same on held-out stimuli; train on one task and test on
-            another; or calibrate on some of the held-out subject's stimuli and test on the rest.
+            another; calibrate on some of the held-out subject's stimuli and test on the rest; or hold out disjoint
+            groups of subjects, one model per group.
         unit (EventKind): The unit event kind a fold assigns roles to.
         seed (SupportsIndex): The seed of every choice the protocol makes.
         percent (SupportsIndex): The share of stimuli held out (`loso_stimulus`) or used to calibrate
             (`enrollment`), 1 to 99.
+        groups (SupportsIndex): How many disjoint held-out groups (`hold_out_groups`), at least 2.
         cancel (Cancel | None): Stops the build when fired; Ctrl-C fires only the call's own child of it.
 
     Returns:
@@ -451,7 +457,7 @@ async def splits(  # noqa: PLR0913
         >>> inspect.iscoroutinefunction(the.aio.view.splits)
         True
     """
-    return await started(view.start_splits, protocol, unit, seed=seed, percent=percent, cancel=cancel)
+    return await started(view.start_splits, protocol, unit, seed=seed, percent=percent, groups=groups, cancel=cancel)
 
 
 __all__ = ['band_power', 'epochs', 'fit', 'fold', 'folds', 'frame', 'masks', 'nan', 'prepare', 'splits']

@@ -50,11 +50,11 @@ use crate::store::PyStore;
 use crate::task::PyTask;
 
 // Each report and spec crosses as the dict its Rust record serialises to, typed by the `TypedDict` of
-// `thought_embeddings.view` that mirrors that record.
+// `thought_embeddings.view` that mirrors that record; a recording entry by the dataset index's own.
 record_hint!(
   RecordingEntryHint,
   RecordingEntriesHint,
-  "thought_embeddings.view",
+  "thought_embeddings.ir.layout",
   "RecordingEntryRecord"
 );
 record_hint!(EpochSpecHint, "thought_embeddings.view", "EpochSpecRecord");
@@ -463,11 +463,13 @@ impl PyView {
   /// The split a protocol makes of a unit kind: which units train, validate, test or calibrate in each fold.
   ///
   /// Args:
-  ///     protocol: Leave one subject out; the same on held-out stimuli; train on one task and test on another; or
-  ///         calibrate on some of the held-out subject's stimuli and test on the rest.
+  ///     protocol: Leave one subject out; the same on held-out stimuli; train on one task and test on another;
+  ///         calibrate on some of the held-out subject's stimuli and test on the rest; or hold out disjoint groups of
+  ///         subjects, one model per group.
   ///     unit: The unit event kind a fold assigns roles to.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out (`loso_stimulus`) or used to calibrate (`enrollment`), 1 to 99.
+  ///     groups: How many disjoint held-out groups (`hold_out_groups`), at least 2.
   ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///
   /// Returns:
@@ -483,8 +485,10 @@ impl PyView {
     *,
     seed = 0,
     percent = 20,
+    groups = 2,
     cancel = None,
   ) -> "Splits")]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
   fn splits(
     &self,
     py: Python<'_>,
@@ -492,9 +496,10 @@ impl PyView {
     unit: Choice<EventKind>,
     seed: u64,
     percent: u8,
+    groups: u8,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PySplits> {
-    let spec = split_spec(protocol, unit, seed, percent);
+    let spec = split_spec(protocol, unit, seed, percent, groups);
     let splits = build(py, &self.inner, cancel, move |view| view.splits(&spec))?;
 
     Ok(PySplits {
@@ -509,6 +514,7 @@ impl PyView {
   ///     unit: The unit event kind a fold assigns roles to.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out or used to calibrate, 1 to 99.
+  ///     groups: How many disjoint held-out groups, for `hold_out_groups`.
   ///     cancel: Stops the build when fired.
   ///
   /// Returns:
@@ -516,7 +522,8 @@ impl PyView {
   ///
   /// Raises:
   ///     RuntimeError: No event loop is running in this thread.
-  #[pyo3(signature = (protocol, unit, *, seed = 0, percent = 20, cancel = None))]
+  #[pyo3(signature = (protocol, unit, *, seed = 0, percent = 20, groups = 2, cancel = None))]
+  #[expect(clippy::too_many_arguments, reason = "the keyword-only options of the Python call")]
   fn start_splits(
     &self,
     py: Python<'_>,
@@ -524,9 +531,10 @@ impl PyView {
     unit: Choice<EventKind>,
     seed: u64,
     percent: u8,
+    groups: u8,
     cancel: Option<&Bound<'_, PyCancel>>,
   ) -> PyResult<PyTask> {
-    let spec = split_spec(protocol, unit, seed, percent);
+    let spec = split_spec(protocol, unit, seed, percent, groups);
 
     start(
       py,
@@ -631,6 +639,7 @@ impl PyView {
   ///     protocol: How the split holds subjects, stimuli or tasks out; `'loso'` by default.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out or used to calibrate, 1 to 99.
+  ///     groups: How many disjoint held-out groups, for `hold_out_groups`; 2 by default.
   ///     reference: `'native'`, `'average'`, or a kept channel's name.
   ///     rate: The rate in Hz to resample every recording to, or the recordings' own.
   ///     fold: The one fold to put the frame in.
@@ -663,6 +672,7 @@ impl PyView {
     protocol = Choice(ProtocolName::Loso),
     seed = 0,
     percent = 20,
+    groups = 2,
     reference = "native",
     rate = None,
     fold = None,
@@ -686,6 +696,7 @@ impl PyView {
     protocol: Choice<ProtocolName>,
     seed: u64,
     percent: u8,
+    groups: u8,
     reference: &str,
     rate: Option<f64>,
     fold: Option<usize>,
@@ -706,6 +717,7 @@ impl PyView {
       protocol,
       seed,
       percent,
+      groups,
       reference,
       rate,
       fold,
@@ -736,6 +748,7 @@ impl PyView {
   ///     protocol: How the split holds subjects, stimuli or tasks out; `'loso'` by default.
   ///     seed: The seed of every choice the protocol makes.
   ///     percent: The share of stimuli held out or used to calibrate.
+  ///     groups: How many disjoint held-out groups, for `hold_out_groups`.
   ///     reference: `'native'`, `'average'`, or a kept channel's name.
   ///     rate: The rate in Hz to resample every recording to, or the recordings' own.
   ///     fold: The one fold to put the frame in.
@@ -762,6 +775,7 @@ impl PyView {
     protocol = Choice(ProtocolName::Loso),
     seed = 0,
     percent = 20,
+    groups = 2,
     reference = "native",
     rate = None,
     fold = None,
@@ -785,6 +799,7 @@ impl PyView {
     protocol: Choice<ProtocolName>,
     seed: u64,
     percent: u8,
+    groups: u8,
     reference: &str,
     rate: Option<f64>,
     fold: Option<usize>,
@@ -805,6 +820,7 @@ impl PyView {
       protocol,
       seed,
       percent,
+      groups,
       reference,
       rate,
       fold,

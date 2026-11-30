@@ -37,7 +37,7 @@ pub(super) fn follow_run(
   let mut reader = match RunFollower::open_taken(store, run, cancel, taking) {
     Ok(Some(reader)) => reader,
     Ok(None) => return queue.finish(Ok(())),
-    Err(error) => return queue.finish(Err(error.to_string())),
+    Err(error) => return queue.finish(Err(crate::error::with_causes(&error))),
   };
 
   loop {
@@ -47,7 +47,7 @@ pub(super) fn follow_run(
 
     let followed = match reader.wait_taken(WAIT, cancel, taking) {
       Ok(followed) => followed,
-      Err(error) => return queue.finish(Err(error.to_string())),
+      Err(error) => return queue.finish(Err(crate::error::with_causes(&error))),
     };
 
     let mut batch = Vec::with_capacity(followed.lines.len());

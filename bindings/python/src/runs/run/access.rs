@@ -224,7 +224,7 @@ pub(super) fn recorded(reader: &RunReader) -> PyResult<Option<Recipe>> {
 
   Recipe::from_value(recipe)
     .map(Some)
-    .map_err(|error| crate::train::refuse(error.to_string()))
+    .map_err(|error| crate::train::refuse(crate::error::with_causes(&error)))
 }
 
 /// A card as Verdict wrote it, read back into its scorecard.

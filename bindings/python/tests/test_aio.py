@@ -438,6 +438,64 @@ def comparable(function: Callable[..., object], *, receiver: bool) -> list[tuple
     return rows
 
 
+def stub_defaults(module: str, sync: str) -> dict[str, object]:
+    """The defaults the generated stub gives the native function or method `sync` of an area, by parameter.
+
+    Note:
+        PyO3 spells only a literal default at run time; a typed one (`device = DeviceName::AUTO`) reads `...` there,
+        while the stub carries its Python value, which the rendered awaitable copies.
+
+    Args:
+        module (str): The area, `''` for the native module itself.
+        sync (str): The function, or `Class.method`.
+
+    Returns:
+        dict[str, object]: Each parameter with a literal default in the stub, and that default.
+
+    Example:
+        >>> stub_defaults('compute', 'resolve')
+        {'device': 'auto'}
+    """
+    import ast  # noqa: PLC0415 -- only this helper parses stubs
+
+    stub = Path(thought_embeddings._native.__file__).parent / '_native' / f'{module or "__init__"}.pyi'
+    owner, _, name = sync.rpartition('.')
+    scope: list[ast.stmt] = ast.parse(stub.read_text()).body
+
+    if owner:
+        scope = next(node.body for node in scope if isinstance(node, ast.ClassDef) and node.name == owner)
+
+    function = next(node for node in scope if isinstance(node, ast.FunctionDef) and node.name == name)
+    arguments = function.args
+    positional = arguments.posonlyargs + arguments.args
+    pairs = list(zip(positional[len(positional) - len(arguments.defaults) :], arguments.defaults, strict=True))
+    pairs += [(a, d) for a, d in zip(arguments.kwonlyargs, arguments.kw_defaults, strict=True) if d is not None]
+
+    return {argument.arg: default.value for argument, default in pairs if isinstance(default, ast.Constant)}
+
+
+def with_stub_defaults(
+    rows: list[tuple[str, object, object]], module: str, sync: str
+) -> list[tuple[str, object, object]]:
+    """`rows` of a native signature with each `...` default replaced by the value the stub gives it.
+
+    Args:
+        rows (list[tuple[str, object, object]]): The signature, as `comparable` reads it.
+        module (str): The area.
+        sync (str): The native function, or `Class.method`.
+
+    Returns:
+        list[tuple[str, object, object]]: The rows, each elided default spelled out.
+
+    Example:
+        >>> with_stub_defaults([('device', 'KEYWORD_ONLY', ...)], 'compute', 'resolve')
+        [('device', 'KEYWORD_ONLY', 'auto')]
+    """
+    defaults = stub_defaults(module, sync)
+
+    return [(name, kind, defaults.get(name, default) if default is ... else default) for name, kind, default in rows]
+
+
 @pytest.mark.parametrize('entry', entries(), ids=lambda entry: f'{entry[0]}.{entry[1]}')
 def test_every_aio_function_has_the_signature_of_its_sync_name(entry: tuple[str, str, str, str, str]) -> None:
     """A `the.aio` function takes its sync name's parameters, a method's receiver first; Python ones in full."""
@@ -450,7 +508,9 @@ def test_every_aio_function_has_the_signature_of_its_sync_name(entry: tuple[str,
     if owner:
         sync_function = getattr(getattr(public_of(module), owner), method)
 
-        assert comparable(awaitable, receiver=True) == comparable(sync_function, receiver=True)
+        native = with_stub_defaults(comparable(sync_function, receiver=True), module, sync)
+
+        assert comparable(awaitable, receiver=True) == native
 
         return
 
@@ -463,7 +523,9 @@ def test_every_aio_function_has_the_signature_of_its_sync_name(entry: tuple[str,
             sync_function, annotation_format=strings
         )
     else:
-        assert comparable(awaitable, receiver=False) == comparable(sync_function, receiver=False)
+        native = with_stub_defaults(comparable(sync_function, receiver=False), module, sync)
+
+        assert comparable(awaitable, receiver=False) == native
 
 
 @pytest.mark.parametrize('entry', entries(), ids=lambda entry: f'{entry[0]}.{entry[1]}')

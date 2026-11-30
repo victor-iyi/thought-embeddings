@@ -162,7 +162,7 @@ impl PyEmbeddings {
     text_ids: Option<&Bound<'_, PyAny>>,
     text_vectors: Option<&Bound<'_, PyAny>>,
   ) -> PyResult<Self> {
-    let bad = |error: the::verdict::VerdictError| PyValueError::new_err(error.to_string());
+    let bad = |error: the::verdict::VerdictError| PyValueError::new_err(crate::error::with_causes(&error));
 
     let (values, rows, dim) = matrix(py, "vectors", vectors)?;
 

@@ -41,13 +41,22 @@ FeedMode = _native.FeedMode
 Keep = _native.Keep
 Slot = _native.Slot
 
-type Masks = Literal['host', 'device']
-"""Where dropout masks are drawn.
+type Masks = Literal['auto', 'host', 'device']
+"""Where dropout masks are drawn: `auto` is the device on a GPU and the host on Flex; the bits are the same.
 
 Example:
     >>> from typing import get_args
     >>> get_args(Masks.__value__)
-    ('host', 'device')
+    ('auto', 'host', 'device')
+"""
+
+type Slots = int | Literal['auto']
+"""Runs a device trains at once: a count, or `auto`, one until the first run's peak shows how many fit.
+
+Example:
+    >>> from typing import get_args
+    >>> get_args(Slots.__value__)
+    (<class 'int'>, typing.Literal['auto'])
 """
 
 type Autotune = Literal['minimal', 'balanced']
@@ -203,7 +212,7 @@ ExecChanges = TypedDict(
         'exec.log_every': int,
         'exec.autotune': Autotune,
         'exec.tier_every': int,
-        'exec.slots': int,
+        'exec.slots': Slots,
         'exec.eval_device': EvalDevice,
     },
     total=False,
@@ -322,13 +331,13 @@ class Exec:
         feed: How batches reach the device.
         feed_threads: Threads that pack batches; 0 is max(2, cores / 4).
         prefetch: Batches packed ahead of the device.
-        masks: Where dropout masks are drawn: `host` or `device`.
+        masks: Where dropout masks are drawn: `auto` (the device on a GPU, the host on Flex), `host` or `device`.
         checkpoint_secs: Seconds between two states.
         keep: Which checkpoints the run keeps.
         log_every: Updates between two logged lines.
         autotune: How hard kernels are tuned: `minimal` or `balanced`.
         tier_every: 0: only stop, pause and end states reach a tier; N: also every N-th cadence state.
-        slots: Runs a device trains at once.
+        slots: Runs a device trains at once: a count, or `auto`, sized from the device's memory and a run's peak.
         eval_device: Where a run is evaluated: `same` or `flex`.
     """
 
@@ -342,7 +351,7 @@ class Exec:
     log_every: int | None = None
     autotune: Autotune | None = None
     tier_every: int | None = None
-    slots: int | None = None
+    slots: Slots | None = None
     eval_device: EvalDevice | None = None
 
     def changes(self) -> ExecChanges:
@@ -422,7 +431,7 @@ def matrix(  # noqa: PLR0913 - the matrix's options, all keyword-only
     plan: Plan,
     *,
     devices: Sequence[DeviceName] = ('auto',),
-    slots: int = 1,
+    slots: int | None = None,
     remote: bool = False,
     exec: Exec | None = None,
     wait: bool = True,
@@ -437,7 +446,7 @@ def matrix(  # noqa: PLR0913 - the matrix's options, all keyword-only
         store (Store): The store the plan lives in; with `remote`, opened with its tier.
         plan (Plan): The plan.
         devices (Sequence[DeviceName]): The devices, one worker each.
-        slots (int): Runs each worker trains at once.
+        slots (int | None): Runs each worker trains at once; None follows the recipe's `exec.slots` (`auto`).
         remote (bool): Whether the workers work through the store's tier.
         exec (Exec | None): Changes to how the runs execute; none moves a key.
         wait (bool): Whether to wait for every worker to end.
@@ -489,6 +498,7 @@ __all__ = [
     'RecipeDiffRecord',
     'RunSpec',
     'Slot',
+    'Slots',
     'TrainError',
     'catalog',
     'matrix',

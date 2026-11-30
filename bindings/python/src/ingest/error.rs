@@ -45,6 +45,6 @@ pub(crate) fn to_py_ingest(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
     Error::Ir(error) => crate::ir::to_py_ir(error),
-    other => PyErr::new::<IngestError, _>(other.to_string()),
+    other => PyErr::new::<IngestError, _>(crate::error::with_causes(&other)),
   }
 }

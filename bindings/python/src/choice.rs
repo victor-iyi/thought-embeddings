@@ -267,6 +267,7 @@ choices! {
     Positives = the::verdict::Positives,
     FitKind = crate::verdict::FitKind,
     ModelFitKind = crate::verdict::ModelFitKind,
+    PresentationOrder = crate::verdict::PresentationOrder,
   }
   ir {
     EventKind = the::ir::EventKind,

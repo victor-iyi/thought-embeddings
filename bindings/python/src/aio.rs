@@ -145,6 +145,6 @@ pub(crate) const EXPORTED: [Exported; AWAITABLES.len()] = {
 pub(crate) fn to_py_io(error: IoError) -> PyErr {
   match error {
     IoError::Cancelled => crate::store::to_py(StoreError::Cancelled),
-    other => PyRuntimeError::new_err(other.to_string()),
+    other => PyRuntimeError::new_err(crate::error::with_causes(&other)),
   }
 }

@@ -59,7 +59,7 @@ native_error! {
 pub(crate) fn to_py_compute(error: Error) -> PyErr {
   match error {
     Error::Store(error) => to_py(error),
-    other => PyErr::new::<ComputeError, _>(other.to_string()),
+    other => PyErr::new::<ComputeError, _>(crate::error::with_causes(&other)),
   }
 }
 

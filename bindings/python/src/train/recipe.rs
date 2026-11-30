@@ -21,7 +21,7 @@ record_hint!(PartRefHint, PartRefsHint, "thought_embeddings.train", "PartRefReco
 
 /// A recipe error as a `TrainError`.
 fn to_py_recipe(error: &RecipeError) -> PyErr {
-  refuse(error.to_string())
+  refuse(crate::error::with_causes(error))
 }
 
 /// A Python value as JSON, through the `json` module: what a recipe field or a dict of fields holds.
@@ -44,7 +44,7 @@ pub(crate) fn json_of(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Valu
     })?
     .extract()?;
 
-  serde_json::from_str(&text).map_err(|error| PyValueError::new_err(error.to_string()))
+  serde_json::from_str(&text).map_err(|error| PyValueError::new_err(crate::error::with_causes(&error)))
 }
 
 /// A recipe: one part per slot, the keyed plain fields, and `exec`, which is never part of a key.

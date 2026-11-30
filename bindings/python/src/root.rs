@@ -32,7 +32,7 @@ record_hint!(DemoHint, "thought_embeddings", "DemoWorkspaceRecord");
 pub(crate) fn dotenv_values() -> PyResult<Vec<(String, String)>> {
   anchor_workspace();
 
-  the::dotenv::values().map_err(|error| pyo3::exceptions::PyOSError::new_err(error.to_string()))
+  the::dotenv::values().map_err(|error| pyo3::exceptions::PyOSError::new_err(crate::error::with_causes(&error)))
 }
 
 /// Maps a demo workspace error to its Python exception: the layers below keep their own classes.

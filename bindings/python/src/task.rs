@@ -214,7 +214,7 @@ pub(crate) fn start_thread<F>(py: Python<'_>, what: &'static str, cancel: Cancel
 where
   F: FnOnce(&Cancel) -> PyResult<Deliver> + Send + 'static,
 {
-  let runtime = the::io::try_runtime().map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+  let runtime = the::io::try_runtime().map_err(|error| PyRuntimeError::new_err(crate::error::with_causes(&error)))?;
   let (process, task) = begin(py, what, &cancel)?;
   let (slot, body): (u64, Body) = (task.slot, Box::new(body));
 
@@ -268,7 +268,7 @@ where
   W: FnOnce(Cancel) -> Fut + Send + 'static,
   Fut: Future<Output = PyResult<Deliver>> + Send + 'static,
 {
-  let runtime = the::io::try_runtime().map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+  let runtime = the::io::try_runtime().map_err(|error| PyRuntimeError::new_err(crate::error::with_causes(&error)))?;
   let (process, task) = begin(py, what, &cancel)?;
   let slot = task.slot;
 
