@@ -8,6 +8,7 @@ use the_store::Cancel;
 use super::fixture::Cohort;
 use super::sources;
 use super::*;
+use crate::rank::KS;
 use crate::stats::as_f64;
 use crate::{GallerySpec, ReadingColumns, Readings, ScoreSource};
 
@@ -304,8 +305,10 @@ fn defaults_add_signatures_and_features_when_given() -> Result<(), VerdictError>
     features: vec![gaze(None)],
   });
 
-  assert_eq!(untargeted.len(), 3 + 3 + 1);
-  assert_eq!(untargeted[6..], [FloorSpec::Features { name: "gaze".into() }]);
+  // Three lengths, the position, three signatures, then the feature floors.
+  assert_eq!(untargeted.len(), 3 + 1 + 3 + 1);
+  assert_eq!(untargeted[3], FloorSpec::Position);
+  assert_eq!(untargeted[7..], [FloorSpec::Features { name: "gaze".into() }]);
 
   let floors = FloorSpec::defaults(&FloorInputs {
     pieces: Some(&pieces),
@@ -317,9 +320,9 @@ fn defaults_add_signatures_and_features_when_given() -> Result<(), VerdictError>
 
   // With them, each feature set gives its features floor and its features-to-text floor; `defaults_for` keeps the one
   // that runs on a gallery.
-  assert_eq!(floors.len(), 3 + 3 + 2);
+  assert_eq!(floors.len(), 3 + 1 + 3 + 2);
   assert_eq!(
-    floors[6..],
+    floors[7..],
     [
       FloorSpec::Features { name: "gaze".into() },
       FloorSpec::FeaturesToText {
@@ -477,7 +480,7 @@ fn every_floor_name_and_signature_kind_keeps_its_stored_spelling() -> Result<(),
 
   assert_eq!(
     "signature:bag".parse::<FloorSpec>().map_err(|error| error.to_string()),
-    Err(r#"floor "signature:bag": unknown signature "bag"; use total, multiset or profile"#.to_owned())
+    Err(r#"floor "signature:bag" has an unknown signature "bag"; choose one of total, multiset, profile"#.to_owned())
   );
   assert!(matches!(
     "length:x".parse::<FloorSpec>(),

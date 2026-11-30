@@ -22,17 +22,26 @@ export function metricName(name) {
 /** The sign a tolerance is printed with. */
 const PLUS_MINUS = '\u00B1';
 
+/** A length band's bins in Verdict's words: fixed bins of `2 tol + 1` words, or the exact length at `tol` 0. */
+function binWords(tol) {
+  if (!Number.isInteger(tol) || tol < 0) {
+    return 'length bins unknown';
+  }
+
+  return tol === 0 ? 'exact length' : `length bins of ${2 * tol + 1} words`;
+}
+
 /** The gallery in Verdict's words: `GallerySpec`'s `Display`. */
 function galleryWords(gallery) {
   switch (gallery?.kind) {
     case 'cross_reader':
       return 'cross-reader';
     case 'cross_reader_length_band':
-      return `cross-reader, length band ${PLUS_MINUS}${gallery.tol}`;
+      return `cross-reader, ${binWords(gallery.tol)}`;
     case 'text':
       return 'text';
     case 'text_length_band':
-      return `text, length band ${PLUS_MINUS}${gallery.tol}`;
+      return `text, ${binWords(gallery.tol)}`;
     default:
       return gallery?.kind === undefined ? 'gallery unknown' : `gallery ${gallery.kind}`;
   }
@@ -66,6 +75,8 @@ export function floorWords(floor) {
   switch (floor?.floor) {
     case 'length':
       return `length ${PLUS_MINUS}${floor.tol}`;
+    case 'position':
+      return 'presentation position';
     case 'signature':
       return `piece signature (${signatureWords(floor.kind)})`;
     case 'features':
@@ -141,7 +152,36 @@ export function basisDetail(basis) {
     lines.push(`trained on: ${basis.model.trained_on.join(', ')}`);
   }
 
+  const presentation = presentationWords(basis?.presentation);
+
+  if (presentation !== null) {
+    lines.push(presentation);
+  }
+
   return lines.join('\n');
+}
+
+/** The badge words for a stimulus-and-position-locked basis, and their one-line tooltip. */
+export const LOCKED = {
+  words: 'stimulus-and-position-locked',
+  title: 'every subject met each stimulus at the same place in the session, so presentation position alone could rank this score',
+};
+
+/**
+ * What the presentation order allows, in Verdict's words: `Presentation`'s `Display`, shortened; `null` when the basis
+ * records none (a text gallery, or a card written before Verdict recorded it).
+ */
+export function presentationWords(presentation) {
+  switch (presentation?.order) {
+    case 'unrecorded':
+      return 'presentation order: not recorded';
+    case 'stimulus_and_position_locked':
+      return `presentation order: ${LOCKED.words} (all ${count(presentation.queries)} queries)`;
+    case 'partial':
+      return `presentation order: ${count(presentation.locked)} of ${count(presentation.queries)} queries position-locked`;
+    default:
+      return null;
+  }
 }
 
 /** Verdict's own words when nothing declares what the model was trained on. */

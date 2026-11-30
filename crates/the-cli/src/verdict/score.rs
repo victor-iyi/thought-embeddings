@@ -7,8 +7,8 @@ use color_eyre::eyre::{Result, eyre};
 use serde::Serialize;
 use the::store::{Cancel, Store};
 use the::verdict::{
-  Cosine, FloorInputs, FloorSpec, GallerySpec, LosoSummary, ModelFit, Normalised, Npz, NpzReadings, Readings,
-  Scorecard, ScorecardRequest, ScoringContext, cached_scorecard, column_readings,
+  Cosine, FLOOR_FORMS, FloorInputs, FloorSpec, GallerySpec, LosoSummary, ModelFit, Normalised, Npz, NpzReadings,
+  Readings, Scorecard, ScorecardRequest, ScoringContext, cached_scorecard, column_readings,
 };
 
 use super::{Sampling, galleries, print, spec};
@@ -29,9 +29,8 @@ pub struct Args {
   /// Score each subject's readings in turn, then summarise the folds.
   #[arg(long)]
   loso: bool,
-  /// The floors, comma-separated: length:TOL or signature:total|multiset|profile [default: length at 0, 1 and 2, and
-  /// each signature when the archive has `word_pieces`].
-  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..")]
+  /// The floors, comma-separated; the help text is [`floors_help`], built from [`FLOOR_FORMS`].
+  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..", help = floors_help())]
   floors: Vec<FloorSpec>,
   /// The subjects the encoder that made the archive was trained on, comma-separated; scoring a query of one of them is
   /// refused. Without this or `--trained-on-all-but-holdout` the model fit is printed as undeclared.
@@ -49,6 +48,19 @@ pub struct Args {
   /// How intervals are resampled.
   #[command(flatten)]
   sampling: Sampling,
+}
+
+/// The help of `--floors` for `the verdict score` and `the verdict floors`: the forms [`FloorSpec`] reads, taken
+/// from [`FLOOR_FORMS`], and the defaults.
+///
+/// # Examples
+///
+/// Private to the binary; `the_floors_help_names_every_form_and_the_position_default` in this file's tests shows it.
+pub(super) fn floors_help() -> String {
+  format!(
+    "The floors, comma-separated: {FLOOR_FORMS} [default: length at 0, 1 and 2, position, and each signature when the \
+     word pieces are known (an archive's `word_pieces`), leaving out any that a banded or text gallery makes vacuous]"
+  )
 }
 
 /// One scoring, as `--json` prints it.

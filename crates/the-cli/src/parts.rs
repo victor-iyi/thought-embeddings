@@ -126,10 +126,7 @@ fn show(json: bool, name: &str) -> Result<ExitCode> {
   let Some(part) = PARTS.iter().find(|part| part.slot == slot && part.kind == kind) else {
     let known: Vec<&str> = the::train::parts::of_slot(slot).iter().map(|part| part.kind).collect();
 
-    bail!(
-      "{slot}: no part is called `{kind}` (the parts are {})",
-      known.join(", ")
-    );
+    bail!("{slot}: no part is called `{kind}`; choose one of {}", known.join(", "));
   };
 
   if json {

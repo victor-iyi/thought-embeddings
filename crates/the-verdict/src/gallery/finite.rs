@@ -66,6 +66,7 @@ fn finite_side(side: &Side, vectors: &Embeddings) -> Result<(Side, usize), Verdi
       side.subject[index],
       side.stimulus[index],
       side.length[index],
+      side.place[index],
     );
   }
 

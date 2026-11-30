@@ -270,3 +270,37 @@ fn parse_hex(text: &str) -> f64 {
 
   if negative { -value } else { value }
 }
+
+#[test]
+fn the_kl_lower_bound_inverts_the_chernoff_tail() {
+  use super::binomial::{kl_bernoulli, kl_lower};
+
+  // KL in nats: 0 at equal means, ln 2 from a fair coin to a certain one.
+  assert_eq!(kl_bernoulli(0.3, 0.3), 0.0);
+  assert!((kl_bernoulli(0.5, 0.25) - (0.5 * 2.0_f64.ln() + 0.5 * (2.0_f64 / 3.0).ln())).abs() < 1e-15);
+  assert!(kl_bernoulli(0.5, 0.0).is_infinite());
+
+  // The bound sits on the level set from below: units KL(mean || bound) is at the level, never past it.
+  for (mean, units, delta) in [(0.4, 10_usize, 0.01), (0.9, 6, 0.05 / 5.0), (0.05, 1000, 0.05)] {
+    let bound = kl_lower(mean, units, delta);
+    let level = (1.0 / delta).ln();
+
+    assert!(bound < mean && bound > 0.0, "{mean} {units} {delta}: {bound}");
+    assert!(
+      as_f64(units) * kl_bernoulli(mean, bound) >= level - 1e-9,
+      "{bound} is outside the set"
+    );
+    assert!(
+      as_f64(units) * kl_bernoulli(mean, bound + 1e-9) <= level,
+      "{bound} is the set's edge"
+    );
+  }
+
+  // Nothing to bound: no mean, no units, no confidence.
+  assert_eq!(kl_lower(0.0, 10, 0.05), 0.0);
+  assert_eq!(kl_lower(0.5, 0, 0.05), 0.0);
+  assert_eq!(kl_lower(0.5, 10, 1.0), 0.0);
+
+  // More units, a tighter bound.
+  assert!(kl_lower(0.5, 1000, 0.05) > kl_lower(0.5, 10, 0.05));
+}

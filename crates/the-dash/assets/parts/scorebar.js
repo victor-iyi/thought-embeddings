@@ -6,7 +6,7 @@
 
 import { badge, provenanceChip, roleChip, sourceKey } from './chips.js';
 import { count, el, ensureDefs, fixed, icon, isNumber, refuse, signed, svg } from './dom.js';
-import { UNDECLARED, basisDetail, basisWords, floorWords, metricName } from './words.js';
+import { LOCKED, UNDECLARED, basisDetail, basisWords, floorWords, metricName } from './words.js';
 
 export { basisWords, floorWords, metricName } from './words.js';
 
@@ -88,6 +88,10 @@ function badges(metric, options, full) {
 
   if (metric.floors.length === 0) {
     found.push(badge('floors_missing', null, 'no brain-free floor was computed for this score'));
+  }
+
+  if (basis?.presentation?.order === 'stimulus_and_position_locked') {
+    found.push(badge('position_locked', LOCKED.words, LOCKED.title));
   }
 
   if (nonFinite > 0) {

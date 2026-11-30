@@ -46,6 +46,7 @@ const BADGES = {
   scratch: 'scratch recipe',
   stale: 'stale',
   floors_missing: 'floors missing',
+  position_locked: 'stimulus-and-position-locked',
   undeclared: 'model fit undeclared',
   warning: 'warning',
 };

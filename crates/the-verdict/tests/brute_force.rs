@@ -15,7 +15,10 @@ mod kernel;
 
 use archive::{Archive, CASES, Tally, TestResult, cosine, percentile, rank_query, within};
 use block::{Block, EXACT_MAX, block_of, by_binomials, by_enumeration, by_survival, real_usize, survival};
-use galleries::{READER_GALLERIES, TEXT_GALLERIES, brute_bootstrap, floor_queries, signature, text_query};
+use galleries::{
+  READER_GALLERIES, TEXT_GALLERIES, brute_bootstrap, exchangeable, floor_queries, same_bin, signature, stimulus_median,
+  text_query,
+};
 use kernel::{compare_kernel, hand_cases, realise};
 use the_store::Cancel;
 use the_verdict::{
@@ -251,6 +254,9 @@ fn every_holdout_of_both_cases_ranks_as_a_brute_force_count_says() -> TestResult
     let case = Archive::open(name)?;
     let readings = &case.read.readings;
     let mut tally = Tally::default();
+    let medians: Vec<f64> = (0..case.len())
+      .map(|row| stimulus_median(&case, case.content_id[row]))
+      .collect();
 
     for subject in case.subjects() {
       let rows = case.rows_of(&subject);
@@ -267,21 +273,27 @@ fn every_holdout_of_both_cases_ranks_as_a_brute_force_count_says() -> TestResult
 
         for &query in &rows {
           let (mut scores, mut positives) = (Vec::new(), Vec::new());
+          let (mut subjects, mut stimuli) = (Vec::new(), Vec::new());
 
           for candidate in 0..case.len() {
             let other = case.subject[candidate] != subject;
-            let in_band = spec
+            let in_bin = spec
               .band()
-              .is_none_or(|tol| within(case.length(query), case.length(candidate), tol));
+              .is_none_or(|tol| same_bin(medians[query], medians[candidate], tol));
 
-            if other && in_band {
+            if other && in_bin {
               scores.push(cosine(&case.embeddings[query], &case.embeddings[candidate]));
               positives.push(case.content_id[candidate] == case.content_id[query]);
+              subjects.push(case.subject[candidate].as_str());
+              stimuli.push(case.content_id[candidate]);
             }
           }
 
           match rank_query(query, &scores, &positives, 1, &KS) {
-            Some(ranked) => queries.push(ranked),
+            Some(mut ranked) => {
+              ranked.chance = exchangeable(&subjects, &stimuli, &scores, case.content_id[query]);
+              queries.push(ranked);
+            }
             None => excluded += 1,
           }
         }

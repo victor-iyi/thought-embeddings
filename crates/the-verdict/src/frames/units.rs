@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 use the_view::{Frame, Role, View};
 
-use super::{check_dataset, count_words, task_names, task_row, to_u32};
+use super::{check_dataset, count_words, presentations, task_names, task_row, to_u32};
+use crate::readings::UNKNOWN_POSITION;
 use crate::{ReadingColumns, Readings, VerdictError};
 
 /// The readings of a frame's units: reading `i` is unit `units[i]` of the units table, and `roles[i]` its role in the
@@ -94,7 +95,7 @@ impl UnitReadings {
 }
 
 /// One unit's reading before the columns are built: its unit and first member rows, subject, recording position and
-/// task name, stimulus and word count.
+/// task name, stimulus, word count and presentation position.
 struct Found<'a> {
   /// The unit row.
   unit: u32,
@@ -110,6 +111,8 @@ struct Found<'a> {
   stimulus: u64,
   /// The unit's word count as written; 0 for a trial.
   length: u32,
+  /// The unit's presentation position in its recording, [`UNKNOWN_POSITION`] when unknown.
+  presented: u32,
 }
 
 impl Readings {
@@ -151,6 +154,7 @@ pub(crate) fn unit_readings_of(
 
   count_words(frame, cancel)?;
 
+  let presented = presentations(frame, cancel)?;
   let epochs = frame.epochs();
 
   // Each unit's values are a few lookups at its first member; the units are many, so they are split over the pool
@@ -169,10 +173,14 @@ pub(crate) fn unit_readings_of(
         return Ok(None);
       };
 
-      let (recording, _) = epochs.at_row(first as usize).ok_or_else(|| {
+      let (recording, epoch) = epochs.at_row(first as usize).ok_or_else(|| {
         VerdictError::Readings(format!("epoch row {first} of unit {unit} is not in the frame's epochs"))
       })?;
       let position = recording.position();
+      let shown = presented
+        .get(&position)
+        .and_then(|positions| positions.get(epoch).copied().flatten())
+        .unwrap_or(UNKNOWN_POSITION);
 
       Ok(Some(Found {
         unit,
@@ -182,6 +190,7 @@ pub(crate) fn unit_readings_of(
         task: index.recordings[position].id.task.as_str(),
         stimulus: frame.unit_text(first).unwrap_or(0),
         length: frame.unit_words(first),
+        presented: shown,
       }))
     })
     .collect::<Result<_, VerdictError>>()?;
@@ -195,6 +204,7 @@ pub(crate) fn unit_readings_of(
   let mut units = Vec::with_capacity(found.len());
   let mut roles = Vec::with_capacity(found.len());
   let mut firsts = Vec::with_capacity(found.len());
+  let mut positions = Vec::with_capacity(found.len());
 
   for found in found.into_iter().flatten() {
     let task = task_row(&columns.tasks, found.task)?;
@@ -208,13 +218,14 @@ pub(crate) fn unit_readings_of(
       recordings.push(found.position);
     }
 
+    positions.push(found.presented);
     units.push(found.unit);
     roles.push(frame.role_of(found.first));
     firsts.push(found.first);
   }
 
   let readings = UnitReadings {
-    readings: Readings::new(columns)?,
+    readings: Readings::new(columns)?.with_positions(positions)?,
     units,
     roles,
   };

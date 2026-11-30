@@ -111,6 +111,7 @@ impl Cohort {
     // One noise stream across every reading in order, so a reading's noise depends on where it sits in the cohort.
     let mut values = Vec::with_capacity(shape.readings() * shape.dim);
     let mut noise = Stream::new(3, 0);
+    let mut positions = Vec::with_capacity(shape.readings());
 
     for subject in 0..shape.subjects {
       for (text, direction) in (1..=shape.texts).zip(directions.chunks_exact(shape.dim)) {
@@ -119,12 +120,15 @@ impl Cohort {
         columns.stimulus.push(text);
         columns.length.push(words(text));
 
+        // Every subject reads the texts in one order, as a fixed-order dataset does.
+        positions.push(u32::try_from(text - 1).unwrap_or(u32::MAX));
+
         values.extend(direction.iter().map(|x| x + 0.8 * (noise.unit() - 0.5)));
       }
     }
 
     Ok(Self {
-      readings: Readings::new(columns)?,
+      readings: Readings::new(columns)?.with_positions(positions)?,
       embeddings: Embeddings::new(values, shape.dim)?,
       pieces,
       directions: Embeddings::new(directions, shape.dim)?,

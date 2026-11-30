@@ -14,7 +14,7 @@ use the_runs::testing::{Attempt, Synthetic};
 use the_store::{Key, Store};
 use tokio::sync::mpsc::Receiver;
 
-use super::{Tail, Tailer, plan_tails, poll_tail};
+use super::{Tail, Tailer, plan_tails, poll_tail, poll_tails};
 use crate::api::{Columns, RunColumns};
 use crate::http::Shared;
 use crate::stream::hub::{Hub, Message};
@@ -45,17 +45,44 @@ fn live(seed: u64) -> Result<(tempfile::TempDir, Store, Attempt), Failure> {
   Ok((root, local, attempt))
 }
 
-/// Every message queued for `receiver` now, as (`seq`, text, source) of its lines.
+/// Every message queued for `receiver` now, as (`seq`, text, source) of its lines, read back from each line's body.
 fn drained(receiver: &mut Receiver<Message>) -> Vec<(u64, Arc<str>, reader::Source)> {
   let mut lines = Vec::new();
 
   while let Ok(message) = receiver.try_recv() {
-    if let Message::Line { seq, text, source, .. } = message {
+    if let Message::Line { seq, body, .. } = message
+      && let Some((text, source)) = parts(&body)
+    {
       lines.push((seq, text, source));
     }
   }
 
   lines
+}
+
+/// A line's text and where it was read, from its `line` message's body: `event: line`, then one `data:` field.
+fn parts(body: &[u8]) -> Option<(Arc<str>, reader::Source)> {
+  /// The fields of a `line` message's data that the tests read.
+  #[derive(serde::Deserialize)]
+  struct Data<'a> {
+    /// Where the line was read.
+    source: serde_json::Value,
+    /// The line, as the journal wrote it.
+    #[serde(borrow)]
+    line: &'a serde_json::value::RawValue,
+  }
+
+  let data = std::str::from_utf8(body)
+    .ok()?
+    .strip_prefix("event: line\ndata: ")?
+    .strip_suffix("\n\n")?;
+  let data: Data<'_> = serde_json::from_str(data).ok()?;
+  let source = match data.source["artifact"].as_str() {
+    Some(key) => reader::Source::Artifact(key.parse().ok()?),
+    None => reader::Source::Journal,
+  };
+
+  Some((Arc::from(data.line.get()), source))
 }
 
 /// The non-lost lines of `run`'s reader now, by `seq`.
@@ -161,6 +188,74 @@ fn a_follower_tail_sends_the_open_stretch_then_each_new_line_once() -> Checked {
     sent.iter().any(|(seq, _, _)| raw.contains_key(seq)),
     "lines were compared"
   );
+
+  Ok(())
+}
+
+#[test]
+fn tails_polled_side_by_side_send_what_one_after_another_sends() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let mut attempts = [1821, 1822, 1823].map(|seed| {
+    Attempt::start(
+      &store,
+      &Synthetic {
+        seed,
+        ..Synthetic::default()
+      },
+    )
+  });
+  let local = store.without_tier();
+  let runs: Vec<Key> = attempts
+    .iter()
+    .map(|attempt| attempt.as_ref().map(Attempt::run).map_err(ToString::to_string))
+    .collect::<Result<_, _>>()?;
+
+  // Two of everything: one side polled at once, the other one run after another.
+  let sides = [(), ()].map(|()| {
+    let hub = Hub::new(1 << 12);
+    let receivers: Vec<_> = runs
+      .iter()
+      .filter_map(|run| hub.subscribe(BTreeSet::from([*run])).map(|(_, receiver)| receiver))
+      .collect();
+
+    (
+      Mutex::new(Columns::new(4, usize::MAX)),
+      hub,
+      receivers,
+      HashMap::<Key, Tail>::new(),
+    )
+  });
+  let [
+    (columns, hub, mut together, mut tails),
+    (alone_columns, alone_hub, mut apart, mut alone),
+  ] = sides;
+
+  for tick in 0..3_u64 {
+    for attempt in attempts.iter_mut().flatten() {
+      attempt.work(2 + tick)?;
+    }
+
+    for run in &runs {
+      tails.entry(*run).or_default();
+      alone.entry(*run).or_default();
+    }
+
+    poll_tails(&local, &columns, &hub, &mut tails, tick == 0);
+
+    for run in &runs {
+      if let Some(tail) = alone.get_mut(run) {
+        poll_tail(&local, &alone_columns, &alone_hub, run, tail, tick == 0);
+      }
+    }
+  }
+
+  for (side, other) in together.iter_mut().zip(&mut apart) {
+    let (side, other) = (drained(side), drained(other));
+
+    assert!(!side.is_empty(), "lines were sent");
+    assert_eq!(side, other, "the same lines, bytes and sources, in the same order");
+  }
 
   Ok(())
 }

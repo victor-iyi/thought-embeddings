@@ -203,6 +203,10 @@
       const flagged = metric(0.66, 0.61, 0.7, [], {
         basis: basis({ model: { kind: 'undeclared' }, queries: { total: 790, scored: 760, excluded_no_positive: 19, unlabelled: 0, non_finite: 11 }, non_finite_candidates: 2 }),
       });
+      const locked = metric(0.97, 0.95, 0.99, [floor(1, 0.71, 0.21, 0.31), { floor: { floor: 'position' }, value: 1, difference: { low: -0.05, high: -0.01, level: 0.95 }, cleared: false, fit: { kind: 'none' } }], {
+        chance: 0.5,
+        basis: basis({ gallery: { kind: 'cross_reader_length_band', tol: 1 }, positives: 'other_readers', presentation: { order: 'stimulus_and_position_locked', queries: 771 } }),
+      });
       const nearEnd = metric(0.945, 0.908, 0.978, [floor(0, 0.949, -0.04, 0.03)], { chance: 0.822 });
       const source = { artifact: CARD };
 
@@ -230,7 +234,7 @@
         'Each state is a glyph and a word; colour comes third. Role chips: train, validation (filled), held out (outlined, with a lock).',
         line('states', Object.keys(STATES).map(stateChip)),
         line('roles', roleChip('train', '9 subjects'), roleChip('validation', 'S01, S02'), roleChip('held_out', 'S12')),
-        line('badges', badge('unverified'), badge('scratch'), badge('stale'), badge('floors_missing'), badge('undeclared'), badge('warning', '13 non-finite rows')),
+        line('badges', badge('unverified'), badge('scratch'), badge('stale'), badge('floors_missing'), badge('position_locked'), badge('undeclared'), badge('warning', '13 non-finite rows')),
         line('provenance', provenanceChip(CARD, () => {}), provenanceChip(null)),
         line('live pill', livePill(Date.now() - 2000), livePill(Date.now() - 25000), livePill(Date.now() - 125000), livePill(null)),
       );
@@ -246,6 +250,7 @@
           el('div', { class: 'panel' }, scoreBar(topK, { source, role: 'validation' })),
           el('div', { class: 'panel' }, scoreBar(unknown, { source, role: 'validation', label: 'value, interval and chance written as null' })),
           el('div', { class: 'panel' }, scoreBar(flagged, { source, role: 'validation', scratch: true, unverified: true })),
+          el('div', { class: 'panel' }, scoreBar(locked, { source, role: 'validation', label: 'one presentation order: position alone ranks it' })),
           el(
             'div',
             { class: 'grid' },
@@ -272,6 +277,7 @@
         ['top-5', topK, { source }],
         ['unknown', unknown, { source }],
         ['flagged', flagged, { source, scratch: true }],
+        ['position-locked', locked, { source }],
         ['no basis', { ...cleared, basis: undefined }, { source }],
         ['no source', cleared, {}],
       ];

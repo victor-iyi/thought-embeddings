@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Bytes;
 use the_runs::list::RunSummary;
 use the_runs::reader;
 use the_store::{Cancel, Key};
@@ -12,7 +13,8 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::oneshot;
 
-use crate::api::Now;
+use super::render::line_body;
+use crate::api::{Now, Source};
 
 // Far above the requests a page makes at once; a request past it lists the store itself, as with no scan.
 /// The most requests that wait at once for the scan to catch up.
@@ -21,24 +23,37 @@ const ASKS: usize = 256;
 /// A request's wait for the scan to catch up: answered with what that pass saw.
 pub(crate) type Ask = oneshot::Sender<Arc<Scanned>>;
 
-/// One message for a stream.
+/// One message for a stream; cloned once per stream that carries it, which costs a count, never a copy.
 #[derive(Clone, Debug)]
 pub(crate) enum Message {
-  /// A whole line of a run's journal, as it was written.
+  /// A whole line of a run's journal, as it was written, rendered once for every stream.
   Line {
     /// The run.
     run: Key,
     /// The line's `seq`.
     seq: u64,
-    /// The line, without its newline.
-    text: Arc<str>,
-    /// Where the tail read it: the live folder, or a segment sealed before the tail saw the line there.
-    source: reader::Source,
+    /// Its `line` message but the `id:` field each stream writes for itself: what every stream sends alike.
+    body: Bytes,
   },
   /// What changed in the run list: `{"changed": [...], "removed": [...]}`.
   Runs(Arc<str>),
   /// The counts, the heartbeat and the home page's panels.
   Now(Arc<str>),
+}
+
+impl Message {
+  /// The `line` message of line `seq` of `run`, `text` as the journal wrote it without its newline, read from
+  /// `source` (the live folder, or a segment sealed before the tail saw the line there). Shown by the `#[cfg(test)]`
+  /// test `two_streams_of_one_run_get_the_same_bytes_of_each_line`.
+  pub(crate) fn line(run: Key, seq: u64, source: reader::Source, text: &str) -> Self {
+    let source = Source::of_line(&run, source, seq);
+
+    Self::Line {
+      run,
+      seq,
+      body: line_body(run, seq, &source, text),
+    }
+  }
 }
 
 /// What the newest scan of the run list saw, in [`the_runs::list()`]'s order.

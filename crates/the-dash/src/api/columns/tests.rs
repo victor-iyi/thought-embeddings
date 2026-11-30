@@ -231,3 +231,31 @@ fn an_axis_is_named_in_a_request_and_a_reply_as_the_page_spells_it() -> Checked 
 
   Ok(())
 }
+
+#[test]
+fn a_shared_series_stays_as_taken_while_the_view_grows() -> Checked {
+  let loss = ScalarName::new("loss/total")?;
+  let mut view = RunColumns::default();
+  view.push(&scalars(&loss, 0), false, None);
+  view.push(&scalars(&loss, 1), false, None);
+
+  // A request takes the series under the lock and reduces it after; the tail grows the view meanwhile.
+  let taken = view.shared_series("loss/total").ok_or("the series is held")?;
+  let before = view.bytes();
+  view.push(&scalars(&loss, 2), false, None);
+
+  assert_eq!(taken.len(), 2, "what was taken does not move");
+  assert_eq!(view.series("loss/total").len(), 3, "the view grows");
+  assert!(
+    view.bytes() >= before,
+    "and counts the copy it holds now, never less than before"
+  );
+  assert!(view.shared_series("counter/none").is_none());
+
+  // Once nothing else holds it, the series grows in place again.
+  drop(taken);
+  let unshared = view.shared_series("loss/total").ok_or("held")?;
+  assert_eq!(std::sync::Arc::strong_count(&unshared), 2, "the view's and this one");
+
+  Ok(())
+}

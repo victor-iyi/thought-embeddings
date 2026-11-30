@@ -344,17 +344,17 @@ fn unit_readings_are_stored_once_and_every_fold_reads_its_own_roles() -> TestRes
   Ok(())
 }
 
-// Taken from the epoch path before unit readings were added beside it: the blake3 of each fixture's `FrameReadings`
-// as JSON.
+// Taken from the epoch path before unit readings were added beside it, and re-taken when readings gained their
+// presentation positions: the blake3 of each fixture's `FrameReadings` as JSON.
 /// The digests `Readings::from_frame` must keep on the trial cohort and the readers.
 const FRAME_DIGESTS: [(&str, &str); 2] = [
   (
     "trials",
-    "a0b3f7ef6a4bfdc51496eb70bf8bae16dac0bfe02b0ac0a4b536727e3c1d840f",
+    "06f3583cdec215b8de8a9f6882161c2d7cb82aad77b2d002028e8819fe9adfa7",
   ),
   (
     "readers",
-    "3e311cf226564d4762495197f52793ab80bce0642b9f6f49c975385790a1953d",
+    "25698ce2c93ec11eb0077a5daa347ff72b40822af3f50c23dec651cb3e53776f",
   ),
 ];
 

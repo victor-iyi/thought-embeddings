@@ -53,23 +53,52 @@ pub struct ReadingColumns {
 /// # Ok::<(), the_verdict::VerdictError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "ReadingColumns", into = "ReadingColumns")]
+#[serde(try_from = "Written", into = "Written")]
 pub struct Readings {
   /// The validated columns.
   columns: ReadingColumns,
+  /// Each reading's presentation position in its recording, [`UNKNOWN_POSITION`] where unknown; `None` when the
+  /// source records no order at all.
+  positions: Option<Vec<u32>>,
 }
 
-impl TryFrom<ReadingColumns> for Readings {
+/// A position [`Readings::with_positions`] stores for a reading whose presentation position is unknown.
+pub(crate) const UNKNOWN_POSITION: u32 = u32::MAX;
+
+/// A place [`Readings::place`] gives no reading: the presentation place is unknown.
+pub(crate) const UNKNOWN_PLACE: u64 = u64::MAX;
+
+/// The written form of [`Readings`]: its columns, and the positions beside them only when there are any, so readings
+/// without an order keep the bytes they had.
+#[derive(Serialize, Deserialize)]
+struct Written {
+  /// The columns.
+  #[serde(flatten)]
+  columns: ReadingColumns,
+  /// The positions, when recorded.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  positions: Option<Vec<u32>>,
+}
+
+impl TryFrom<Written> for Readings {
   type Error = VerdictError;
 
-  fn try_from(columns: ReadingColumns) -> Result<Self, Self::Error> {
-    Self::new(columns)
+  fn try_from(written: Written) -> Result<Self, Self::Error> {
+    let readings = Self::new(written.columns)?;
+
+    match written.positions {
+      Some(positions) => readings.with_positions(positions),
+      None => Ok(readings),
+    }
   }
 }
 
-impl From<Readings> for ReadingColumns {
+impl From<Readings> for Written {
   fn from(readings: Readings) -> Self {
-    readings.columns
+    Self {
+      columns: readings.columns,
+      positions: readings.positions,
+    }
   }
 }
 
@@ -106,7 +135,55 @@ impl Readings {
     check_indexes("subject", &columns.subject, columns.subjects.len())?;
     check_indexes("task", &columns.task, columns.tasks.len())?;
 
-    Ok(Self { columns })
+    Ok(Self {
+      columns,
+      positions: None,
+    })
+  }
+
+  /// The same readings with each one's presentation position in its recording: `positions[i]` for reading `i`,
+  /// `u32::MAX` where it is unknown.
+  ///
+  /// Two readings share a presentation place ([`Readings::place`]) when they share a task and a position: subjects
+  /// who saw the stimuli in one order meet each stimulus at one place.
+  ///
+  /// # Errors
+  ///
+  /// [`VerdictError::Readings`] when `positions` does not hold one entry per reading.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["read".into()],
+  ///   subject: vec![0, 0, 1, 1],
+  ///   task: vec![0; 4],
+  ///   stimulus: vec![11, 12, 11, 12],
+  ///   length: vec![5, 7, 5, 7],
+  ///   recording: None,
+  /// })?
+  /// .with_positions(vec![0, 1, 0, u32::MAX])?;
+  ///
+  /// assert_eq!(readings.position(1), Some(1));
+  /// assert_eq!(readings.position(3), None, "u32::MAX means unknown");
+  /// assert_eq!(readings.place(0), readings.place(2), "both subjects saw text 11 first");
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn with_positions(mut self, positions: Vec<u32>) -> Result<Self, VerdictError> {
+    if positions.len() != self.len() {
+      return Err(VerdictError::Readings(format!(
+        "{} positions for {} readings",
+        positions.len(),
+        self.len()
+      )));
+    }
+
+    self.positions = Some(positions);
+
+    Ok(self)
   }
 
   /// The number of readings.
@@ -197,6 +274,67 @@ impl Readings {
   #[must_use]
   pub fn recording(&self, row: usize) -> Option<u32> {
     self.columns.recording.as_ref().map(|recording| recording[row])
+  }
+
+  /// The presentation position of reading `row` in its recording, or `None` when it is unknown.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  ///
+  /// # Examples
+  ///
+  /// See [`Readings::with_positions`].
+  #[must_use]
+  pub fn position(&self, row: usize) -> Option<u32> {
+    let positions = self.positions.as_ref()?;
+
+    Some(positions[row]).filter(|&position| position != UNKNOWN_POSITION)
+  }
+
+  /// Whether any reading has a known presentation position.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into()],
+  ///   tasks: vec!["t".into()],
+  ///   subject: vec![0],
+  ///   task: vec![0],
+  ///   stimulus: vec![1],
+  ///   length: vec![3],
+  ///   recording: None,
+  /// })?;
+  ///
+  /// assert!(!readings.has_positions());
+  /// assert!(readings.with_positions(vec![4])?.has_positions());
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  #[must_use]
+  pub fn has_positions(&self) -> bool {
+    self
+      .positions
+      .as_ref()
+      .is_some_and(|positions| positions.iter().any(|&position| position != UNKNOWN_POSITION))
+  }
+
+  /// Where reading `row` was presented: its task and its position, one number, `None` when the position is unknown.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  ///
+  /// # Examples
+  ///
+  /// See [`Readings::with_positions`].
+  #[must_use]
+  pub fn place(&self, row: usize) -> Option<u64> {
+    self
+      .position(row)
+      .map(|position| (u64::from(self.columns.task[row]) << 32) | u64::from(position))
   }
 
   /// The row of `name` in [`Readings::subjects`].
@@ -321,6 +459,26 @@ mod tests {
 
     assert_eq!(lengths.get(&1), Some(&4.5), "the median of 4 and 5");
     assert_eq!(lengths.get(&2), Some(&6.0), "the unknown length is left out");
+
+    Ok(())
+  }
+
+  #[test]
+  fn positions_travel_with_the_readings_and_readings_without_them_keep_their_bytes()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let plain = Readings::new(columns())?;
+    let ordered = plain.clone().with_positions(vec![0, 1, 1, 0])?;
+
+    assert_eq!(serde_json::to_string(&plain)?, serde_json::to_string(&columns())?);
+    assert_eq!(
+      serde_json::from_str::<Readings>(&serde_json::to_string(&ordered)?)?,
+      ordered
+    );
+    assert!(
+      plain.clone().with_positions(vec![0]).is_err(),
+      "one position per reading"
+    );
+    assert_eq!(ordered.place(1), Some(1), "task 0, position 1");
 
     Ok(())
   }

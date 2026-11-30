@@ -2,6 +2,7 @@
 //! to at most two points per pixel.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Serialize;
 use the_runs::probe::SystemSample;
@@ -65,8 +66,21 @@ impl SeriesRoute {
   }
 }
 
+/// What a series request takes of a view under the column store's lock: the series it asked for, shared, and every
+/// name; the reduction runs once the lock is let go.
+pub(crate) struct Taken {
+  /// The axis.
+  axis: Axis,
+  /// The width.
+  px: usize,
+  /// Each series asked for, in the order asked; `None` for one the run does not have.
+  series: Vec<(String, Option<Arc<Vec<Point>>>)>,
+  /// Every series name the run has.
+  names: Vec<String>,
+}
+
 impl ViewRoute for SeriesRoute {
-  type Picked = SeriesReply;
+  type Picked = Taken;
 
   fn needs(&self) -> Needs {
     Needs::Series
@@ -76,36 +90,60 @@ impl ViewRoute for SeriesRoute {
     vec![self.id.clone()]
   }
 
-  fn pick(&self, _: &Shared, run: &Key, view: &RunColumns) -> Result<SeriesReply, DashError> {
-    let axis = self.axis.clone().map_err(ApiError::BadRequest)?;
-    let px = self.px.clone().map_err(ApiError::BadRequest)?;
-    let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-
-    Ok(reply(*run, axis, px, &names, view))
+  fn computes(&self) -> bool {
+    true
   }
 
-  fn answer(&self, _: &Shared, picked: Vec<(Key, SeriesReply)>) -> Result<Response, DashError> {
-    let (_, reply) = picked
+  fn pick(&self, _: &Shared, _: &Key, view: &RunColumns) -> Result<Taken, DashError> {
+    let axis = self.axis.clone().map_err(ApiError::BadRequest)?;
+    let px = self.px.clone().map_err(ApiError::BadRequest)?;
+
+    Ok(Taken {
+      axis,
+      px,
+      series: self
+        .names
+        .iter()
+        .map(|name| (name.clone(), view.shared_series(name)))
+        .collect(),
+      names: view.names().into_iter().map(str::to_owned).collect(),
+    })
+  }
+
+  fn answer(&self, _: &Shared, picked: Vec<(Key, Taken)>) -> Result<Response, DashError> {
+    let (run, taken) = picked
       .into_iter()
       .next()
       .ok_or_else(|| ApiError::NotFound(self.id.clone()))?;
 
-    Ok(Response::json(200, &reply))
+    Ok(Response::json(200, &reply(run, taken)))
   }
 }
 
-/// The reply for `names` of `columns`.
-fn reply(run: Key, axis: Axis, px: usize, names: &[&str], columns: &RunColumns) -> SeriesReply {
-  let series = names
-    .iter()
-    .map(|name| ((*name).to_owned(), reduce(&run, columns.series(name), axis, px)))
+/// The reply of `run` from what was `taken` of its view: each series reduced.
+fn reply(run: Key, taken: Taken) -> SeriesReply {
+  let Taken {
+    axis,
+    px,
+    series,
+    names,
+  } = taken;
+
+  // A name asked for twice is reduced twice and kept once, the last, as a map keeps it.
+  let series = series
+    .into_iter()
+    .map(|(name, points)| {
+      let reduced = reduce(&run, points.as_deref().map_or(&[][..], Vec::as_slice), axis, px);
+
+      (name, reduced)
+    })
     .collect();
 
   SeriesReply {
     run,
     x: axis,
     px,
-    names: columns.names().into_iter().map(str::to_owned).collect(),
+    names,
     series,
   }
 }

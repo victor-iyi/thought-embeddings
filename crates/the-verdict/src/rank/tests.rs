@@ -189,3 +189,12 @@ fn a_cancelled_rank_many_stops_before_scoring() {
   assert!(matches!(stopped, Err(VerdictError::Cancelled)), "{stopped:?}");
   assert_eq!((spy.fills.into_inner(), passes.into_inner()), (0, 0));
 }
+
+#[test]
+fn the_ranked_cut_offs_are_the_metrics_and_the_bits_cuts_rising() {
+  let mut union: Vec<u32> = KS.iter().chain(crate::BITS_CUTS.iter()).copied().collect();
+  union.sort_unstable();
+  union.dedup();
+
+  assert_eq!(union, super::RANKED);
+}

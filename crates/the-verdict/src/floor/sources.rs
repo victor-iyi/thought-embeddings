@@ -53,6 +53,44 @@ impl ScoreSource for Length {
   }
 }
 
+/// Scores 1 when a candidate was presented at the query's own place, both known.
+pub(super) struct Position {
+  /// Each query's presentation place.
+  queries: Vec<Option<u64>>,
+  /// Each universe entry's place; `None` for every text.
+  universe: Vec<Option<u64>>,
+}
+
+impl Position {
+  /// The position floor of `gallery`.
+  pub(super) fn new(gallery: &Gallery) -> Self {
+    Self {
+      queries: (0..gallery.query_count())
+        .map(|query| gallery.query_place(query))
+        .collect(),
+      universe: (0..gallery.universe_len())
+        .map(|candidate| gallery.universe_place(candidate))
+        .collect(),
+    }
+  }
+}
+
+impl ScoreSource for Position {
+  fn fill(&self, queries: Range<usize>, out: &mut [f64]) {
+    for (query, row) in queries.zip(out.chunks_exact_mut(self.universe.len())) {
+      let own = self.queries[query];
+
+      for (score, &place) in row.iter_mut().zip(&self.universe) {
+        *score = f64::from(u8::from(own.is_some() && place == own));
+      }
+    }
+  }
+
+  fn shape(&self) -> (usize, usize) {
+    (self.queries.len(), self.universe.len())
+  }
+}
+
 /// Scores 1 when two stimuli share a piece signature, both known.
 pub(super) struct Signature {
   /// Each query's signature class, `None` when its stimulus has no counts.

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use the_io::IoError;
-use the_runs::event::Event;
+use the_runs::event::{Event, Line};
 use the_runs::list::{RunSummary, State};
 use the_runs::reader::ReadLine;
 use the_store::io::Lane;
@@ -128,51 +128,61 @@ pub(crate) fn attention_of(store: &Store, summaries: &[RunSummary]) -> Vec<Atten
 }
 
 /// What a run's own events say needs attention, read from its view: its warnings by code, a resume whose tuning
-/// digest changed, a score with no floor, and for a run that died, the units it did since its last state.
+/// digest changed, a score with no floor, and for a run that died, the units it did since its last state. Only the
+/// lines the view noted as they came are read.
 pub(crate) fn attention_in_view(view: &RunColumns, summary: &RunSummary) -> Vec<Attention> {
-  attention_in_lines(view.lines().iter().map(|line| &line.line), summary)
+  let (last_unit, last_state_unit) = view.last_units();
+
+  attention_of_noted(
+    view.attention_lines().map(|line| &line.line),
+    last_unit,
+    last_state_unit,
+    summary,
+  )
 }
 
 /// What `lines` say needs attention for `summary`'s run, in their order.
-fn attention_in_lines<'a>(lines: impl Iterator<Item = &'a ReadLine>, summary: &RunSummary) -> Vec<Attention> {
-  let run = summary.key;
-  let mut found = Vec::new();
-  let mut last_state_unit = 0;
-  let mut last_unit = 0;
+#[cfg(test)]
+fn attention_in_lines<'a>(lines: impl Iterator<Item = &'a ReadLine> + Clone, summary: &RunSummary) -> Vec<Attention> {
+  let kept = lines.filter(|line| !line.lost);
+  let last_unit = kept.clone().map(|line| line.line.u).max().unwrap_or(0);
+  let last_state_unit = kept
+    .clone()
+    .filter_map(|line| match &line.line.event {
+      Event::State { unit, .. } => Some(*unit),
+      _ => None,
+    })
+    .max()
+    .unwrap_or(0);
 
-  for line in lines.filter(|line| !line.lost) {
-    let source = Source::of_line(&run, line.source, line.line.seq);
-    let mut add = |code: &str, text: String, count: Option<u64>| {
-      found.push(Attention {
+  attention_of_noted(kept, last_unit, last_state_unit, summary)
+}
+
+/// What the lines that are not lost say needs attention for `summary`'s run, in their order (a line that says
+/// nothing is passed over), then for a run that died the units between `last_state_unit` and `last_unit`.
+fn attention_of_noted<'a>(
+  lines: impl Iterator<Item = &'a ReadLine>,
+  last_unit: u64,
+  last_state_unit: u64,
+  summary: &RunSummary,
+) -> Vec<Attention> {
+  let run = summary.key;
+  let mut found: Vec<Attention> = lines
+    .filter_map(|line| {
+      let (code, text) = noted(&line.line)?;
+
+      Some(Attention {
         run,
         name: summary.name.clone(),
         state: summary.state,
         code: code.to_owned(),
-        text,
-        count,
+        text: text.to_owned(),
+        count: None,
         command: None,
-        source,
-      });
-    };
-
-    last_unit = last_unit.max(line.line.u);
-
-    match &line.line.event {
-      Event::Warn { code, text } => add(code, text.clone(), None),
-      Event::Resume { same, .. } if !same.tuning => {
-        add(
-          "tuning_changed",
-          "resumed with a different tuning digest".to_owned(),
-          None,
-        );
-      }
-      Event::Score { card, .. } if no_floor(card.get()) => {
-        add("floors_missing", "a score was computed with no floor".to_owned(), None);
-      }
-      Event::State { unit, .. } => last_state_unit = last_state_unit.max(*unit),
-      _ => {}
-    }
-  }
+        source: Source::of_line(&run, line.source, line.line.seq),
+      })
+    })
+    .collect();
 
   if matches!(summary.state, State::Failed | State::Stale) {
     found.push(Attention {
@@ -191,6 +201,24 @@ fn attention_in_lines<'a>(lines: impl Iterator<Item = &'a ReadLine>, summary: &R
   }
 
   found
+}
+
+/// What `line` says needs attention, as a code and its words: a warning, a resume whose tuning digest changed, or a
+/// score with no floor; `None` for a line that says nothing. Shown through [`attention_in_view`] by the `#[cfg(test)]`
+/// test `now_equals_todays_reply_but_trails`.
+pub(crate) fn noted(line: &Line) -> Option<(&str, &str)> {
+  match &line.event {
+    Event::Warn { code, text } => Some((code, text)),
+    Event::Resume { same, .. } if !same.tuning => Some(("tuning_changed", "resumed with a different tuning digest")),
+    Event::Score { card, .. } if no_floor(card.get()) => Some(("floors_missing", "a score was computed with no floor")),
+    _ => None,
+  }
+}
+
+/// Whether a trail shows `line`: a line of one of [`TRAIL_KINDS`]. Shown through `/api/now` by the `#[cfg(test)]`
+/// test `now_carries_each_live_runs_trail_as_the_events_reply_would`.
+pub(crate) fn in_trail(line: &Line) -> bool {
+  TRAIL_KINDS.contains(&line.event.kind().name())
 }
 
 /// What a run's own events say needs attention, from a reader of its own: the answer before views, which the tests
@@ -318,7 +346,7 @@ fn trail_of(run: &Key, view: &RunColumns) -> Trail {
 
   Trail {
     run: *run,
-    lines: route.page_up_to(run, view.lines().iter(), usize::MAX).0,
+    lines: route.page_up_to(run, view.trail_lines(), usize::MAX).0,
   }
 }
 

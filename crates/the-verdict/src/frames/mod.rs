@@ -4,7 +4,7 @@
 mod gaze;
 mod units;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
@@ -14,6 +14,7 @@ pub use gaze::{GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, gaze_features, gaze_feature
 pub use units::UnitReadings;
 pub(crate) use units::unit_readings_of;
 
+use crate::readings::UNKNOWN_POSITION;
 use crate::{ReadingColumns, Readings, VerdictError};
 
 /// The readings of a frame, with the epoch row each came from and the role its fold gave it.
@@ -72,8 +73,11 @@ pub struct Selection {
 impl Readings {
   /// The readings of `frame`, over the recordings `view` selects.
   ///
-  /// The stimulus of an epoch is the content id of its group event's text (0 when it has none), and its length the
-  /// word count of that sentence (0, unknown, for a trial or any group that is not a sentence).
+  /// The stimulus of an epoch is the content id of its group event's text (0 when it has none), its length the word
+  /// count of that sentence (0, unknown, for a trial or any group that is not a sentence), and its presentation
+  /// position the ordinal of its outermost event ([`RecordingEpochs::presentation`]).
+  ///
+  /// [`RecordingEpochs::presentation`]: the_view::RecordingEpochs::presentation
   ///
   /// # Errors
   ///
@@ -99,13 +103,15 @@ impl Readings {
 
     let mut rows = Vec::new();
     let mut roles = Vec::new();
+    let mut positions = Vec::new();
 
-    // One recording at a time: the work per epoch is a few lookups, and each recording's word-count pass is
-    // already parallel on the caller's pool.
+    // One recording at a time: the work per epoch is a few lookups, and each recording's word-count and position
+    // passes are already parallel on the caller's pool.
     for recording in &recordings {
       cancel.check()?;
 
       let counts = recording.word_counts()?;
+      let presented = recording.presentation()?;
       let task = &index.recordings[recording.position()].id.task;
       let position = to_u32(recording.position(), "a recording position")?;
 
@@ -127,13 +133,14 @@ impl Readings {
           recordings.push(position);
         }
 
+        positions.push(presented.get(epoch).copied().flatten().unwrap_or(UNKNOWN_POSITION));
         rows.push(row);
         roles.push(frame.role_of(row));
       }
     }
 
     Ok(FrameReadings {
-      readings: Readings::new(columns)?,
+      readings: Readings::new(columns)?.with_positions(positions)?,
       rows,
       roles,
     })
@@ -186,6 +193,22 @@ fn count_words(frame: &Frame, cancel: &Cancel) -> Result<(), VerdictError> {
   }
 
   Ok(())
+}
+
+/// Each recording's epoch positions ([`RecordingEpochs::presentation`]), by the recording's position in the dataset
+/// index, one recording at a time (each pass is parallel on its own).
+///
+/// [`RecordingEpochs::presentation`]: the_view::RecordingEpochs::presentation
+fn presentations(frame: &Frame, cancel: &Cancel) -> Result<HashMap<usize, Vec<Option<u32>>>, VerdictError> {
+  let recordings = frame.epochs().recordings();
+  let mut found = HashMap::with_capacity(recordings.len());
+
+  for recording in recordings {
+    cancel.check()?;
+    found.insert(recording.position(), recording.presentation()?);
+  }
+
+  Ok(found)
 }
 
 /// The row of `task` in the sorted `tasks`.

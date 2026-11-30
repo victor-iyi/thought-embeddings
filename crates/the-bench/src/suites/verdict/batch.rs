@@ -1,5 +1,5 @@
-//! The rows that time a view's floors fold by fold through `floors_over`: every fold of the view suite's dataset into
-//! an empty store, the next fold prepared while the current one ranks, and the same one fold at a time.
+//! The rows that time a view's floors through `floors_over`: every fold of the view suite's dataset into an empty
+//! store, a few folds side by side, and the same one fold at a time.
 
 use the::ir::EventKind;
 use the::store::Cancel;
@@ -13,9 +13,9 @@ use crate::suites::view::dataset::{Readers, Shape};
 /// The stream the view suite's dataset records.
 const STREAM: &str = "eeg";
 
-/// Every fold's floors of a fresh copy of the view suite's dataset, with or without the lookahead, and the printed
+/// Every fold's floors of a fresh copy of the view suite's dataset, side by side or one at a time, and the printed
 /// sweep: what the two rows compare.
-fn sweep(readers: &Readers, lookahead: bool) -> Result<String, BenchError> {
+fn sweep(readers: &Readers, side_by_side: bool) -> Result<String, BenchError> {
   let view = readers.opened()?;
   let epochs = view.epochs(&Epoch::new(EventKind::Sentence, STREAM))?;
   let masks = view.masks(&epochs, EventKind::Sentence)?;
@@ -34,7 +34,7 @@ fn sweep(readers: &Readers, lookahead: bool) -> Result<String, BenchError> {
     gallery: GallerySpec::CrossReader,
     floors: &floors,
     context: &context,
-    lookahead,
+    lookahead: side_by_side,
   };
   let folds: Vec<usize> = (0..splits.folds().len()).collect();
 
@@ -52,7 +52,7 @@ fn sweep(readers: &Readers, lookahead: bool) -> Result<String, BenchError> {
   Ok(format!("{:?}", (&found.folds, &found.spreads)))
 }
 
-/// The benchmarks `floors/loso/lookahead` and `floors/loso/serial`.
+/// The benchmarks `floors/loso/serial` and `floors/loso/side-by-side`.
 ///
 /// # Errors
 ///
@@ -61,10 +61,10 @@ fn sweep(readers: &Readers, lookahead: bool) -> Result<String, BenchError> {
 pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
   let shape = suite.sized(Shape::FULL, Shape::QUICK);
 
-  // Checked once: the serial sweep's cards are the lookahead's, bit for bit.
+  // Checked once: the serial sweep's cards are the side-by-side sweep's, bit for bit.
   let mut serial: Option<String> = None;
 
-  for (name, lookahead) in [("floors/loso/serial", false), ("floors/loso/lookahead", true)] {
+  for (name, side_by_side) in [("floors/loso/serial", false), ("floors/loso/side-by-side", true)] {
     suite.bench(name, |b| {
       let scratch = b.scratch();
 
@@ -74,10 +74,10 @@ pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
       b.try_iter_with_setup(
         || Readers::write(scratch, shape),
         |readers| {
-          let printed = sweep(&readers, lookahead)?;
+          let printed = sweep(&readers, side_by_side)?;
 
           match &serial {
-            Some(want) => check(*want == printed, "the lookahead's cards equal the serial loop's")?,
+            Some(want) => check(*want == printed, "the side-by-side cards equal the serial loop's")?,
             None => serial = Some(printed),
           }
 

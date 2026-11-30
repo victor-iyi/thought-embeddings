@@ -1,8 +1,8 @@
 //! The scan thread: one plain thread that, four times a second, polls a follower of each journal some stream carries
-//! or whose run, still without a record, has its columns kept; once a second while a stream is open, and at once when
-//! a request asks for it, it scans the run list, re-summarising only what changed, and sends what changed as `runs`
-//! and `now` messages; and it starts the tier's claims listing as a job of its own, so a slow mount never holds up a
-//! line.
+//! or whose run, still without a record, has its columns kept (side by side on the store's call lane, each line encoded
+//! and rendered once); once a second while a stream is open, and at once when a request asks for it, it scans the run
+//! list, re-summarising only what changed, and sends what changed as `runs` and `now` messages; and it starts the
+//! tier's claims listing as a job of its own, so a slow mount never holds up a line.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use serde_json::value::RawValue;
 use the_runs::list::RunSummary;
 use the_runs::reader::{Following, ReadLine, RunFollower};
 use the_runs::{ReadOptions, reader};
@@ -168,10 +169,7 @@ fn run(shared: &Weak<Shared>, cancel: &Cancel, tick: Duration) {
       // The live journals are local: a slow mount never holds up a tail.
       let local = strong.store.without_tier();
 
-      // One run after another: each poll reads only what its run wrote since, and this thread serves them all.
-      for (run, tail) in &mut tails {
-        poll_tail(&local, &strong.columns, &strong.hub, run, tail, scanning);
-      }
+      poll_tails(&local, &strong.columns, &strong.hub, &mut tails, scanning);
 
       // Answered once the tails were polled, so the views hold every line written before the request asked; after a
       // failed pass the asks are dropped, and each request reads the store itself.
@@ -244,18 +242,70 @@ fn plan_tails(tails: &mut HashMap<Key, Tail>, streamed: BTreeSet<Key>, columns: 
   }
 }
 
+/// What one poll of a tail read, before the columns and the streams are given it.
+#[derive(Debug)]
+struct Polled {
+  /// The follower's first batch, which holds the whole run.
+  first: bool,
+  /// The lines that are not lost, in order.
+  lines: Vec<ReadLine>,
+  /// Each line's encoding where one was made: for every line a stream is sent, so it is encoded once for both.
+  texts: Vec<Option<Box<RawValue>>>,
+  /// The `line` messages for the streams that carry the run, each rendered once for all of them.
+  messages: Vec<Message>,
+}
+
+/// Polls every tail once, side by side on the store's call lane (as many at once as it has threads; a lone tail on
+/// this thread), then gives each run's lines to its kept columns and its streams, one run after another in key order.
+/// What a run's lines give does not depend on how the polls were spread.
+fn poll_tails(local: &Store, columns: &Mutex<Columns>, hub: &Hub, tails: &mut HashMap<Key, Tail>, scanning: bool) {
+  let mut order: Vec<(&Key, &mut Tail)> = tails.iter_mut().collect();
+  order.sort_unstable_by_key(|(run, _)| **run);
+
+  let mut polled: Vec<Option<Polled>> = std::iter::repeat_with(|| None).take(order.len()).collect();
+  let pool = the_store::io::try_pool(Lane::Call).ok().filter(|_| order.len() > 1);
+
+  match pool {
+    Some(pool) => pool.scope(|scope| {
+      for ((run, tail), slot) in order.iter_mut().zip(&mut polled) {
+        let (run, tail) = (*run, &mut **tail);
+
+        scope.spawn(move |_| *slot = read_tail(local, run, tail, scanning));
+      }
+    }),
+    None => {
+      for ((run, tail), slot) in order.iter_mut().zip(&mut polled) {
+        *slot = read_tail(local, run, tail, scanning);
+      }
+    }
+  }
+
+  for ((run, tail), polled) in order.into_iter().zip(polled) {
+    if let Some(polled) = polled {
+      give(local, columns, hub, run, tail, &polled);
+    }
+  }
+}
+
 /// Polls `run`'s follower once, opening it first when needed: adds each line to the run's kept columns and sends it to
 /// the streams that carry the run. A new follower's first batch is the whole run: the columns take all of it, and the
 /// streams the open stretch alone (its live folder's lines), which they drop by `seq` where they sent it already.
 /// `scanning` says this tick scans: a tail that failed is tried again then, and an ended run is looked at.
+#[cfg(test)]
 fn poll_tail(local: &Store, columns: &Mutex<Columns>, hub: &Hub, run: &Key, tail: &mut Tail, scanning: bool) {
+  if let Some(polled) = read_tail(local, run, tail, scanning) {
+    give(local, columns, hub, run, tail, &polled);
+  }
+}
+
+/// The reading half of a tail's poll: the follower polled, opened first when needed, and the lines a stream is sent
+/// encoded and rendered; `None` when it did not open or its read failed. Takes no lock.
+fn read_tail(local: &Store, run: &Key, tail: &mut Tail, scanning: bool) -> Option<Polled> {
   if tail.follower.is_none() && !open_tail(local, run, tail, scanning) {
-    return;
+    return None;
   }
 
-  let Some(journal) = tail.follower.as_mut() else {
-    return;
-  };
+  let journal = tail.follower.as_mut()?;
 
   let followed = match journal.poll() {
     Ok(followed) => followed,
@@ -267,7 +317,7 @@ fn poll_tail(local: &Store, columns: &Mutex<Columns>, hub: &Hub, run: &Key, tail
       tail.follower = None;
       tail.failed = true;
 
-      return;
+      return None;
     }
   };
 
@@ -279,15 +329,37 @@ fn poll_tail(local: &Store, columns: &Mutex<Columns>, hub: &Hub, run: &Key, tail
     tail.ended = true;
   }
 
-  extend_columns(local, columns, run, tail, &lines, first);
-
-  let messages: Vec<Message> = lines
+  // A line that does not encode is sent to no stream, and the columns try it again, as they would any line.
+  let texts: Vec<Option<Box<RawValue>>> = lines
     .iter()
-    .filter(|line| !first || line.source == reader::Source::Journal)
-    .filter_map(|line| message_of(run, line))
+    .map(|line| {
+      let sent = !first || line.source == reader::Source::Journal;
+
+      sent.then(|| crate::api::encoded(&line.line).ok()).flatten()
+    })
+    .collect();
+  let messages = lines
+    .iter()
+    .zip(&texts)
+    .filter_map(|(line, text)| {
+      let text = text.as_ref()?;
+
+      Some(Message::line(*run, line.line.seq, line.source, text.get()))
+    })
     .collect();
 
-  hub.send_batch(Some(run), &messages);
+  Some(Polled {
+    first,
+    lines,
+    texts,
+    messages,
+  })
+}
+
+/// The giving half of a tail's poll: `polled`'s lines to `run`'s kept columns, then its messages to the streams.
+fn give(local: &Store, columns: &Mutex<Columns>, hub: &Hub, run: &Key, tail: &mut Tail, polled: &Polled) {
+  extend_columns(local, columns, run, tail, polled);
+  hub.send_batch(Some(run), &polled.messages);
 }
 
 /// Opens `run`'s follower when it may open now: once for a new tail, at a scan for one that failed, and at a scan for
@@ -305,7 +377,7 @@ fn open_tail(local: &Store, run: &Key, tail: &mut Tail, scanning: bool) -> bool 
     }
   }
 
-  match RunFollower::open(local, run) {
+  match RunFollower::open_with(local, run, ReadOptions { system: false }) {
     Ok(follower) => {
       tail.follower = Some(follower);
       tail.first = true;
@@ -326,17 +398,15 @@ fn open_tail(local: &Store, run: &Key, tail: &mut Tail, scanning: bool) -> bool 
   }
 }
 
-/// Adds `lines` to `run`'s kept columns under one lock, when kept; the columns drop by `seq` what they hold. Columns
-/// kept by an insert this tail has not caught up with were built while it read on: one read of the run, with no lock
-/// held, gives them what they may lack first. A tail's `first` batch is the whole run, and is that read.
-fn extend_columns(
-  local: &Store,
-  columns: &Mutex<Columns>,
-  run: &Key,
-  tail: &mut Tail,
-  lines: &[ReadLine],
-  first: bool,
-) {
+/// Adds `polled`'s lines to `run`'s kept columns under one lock, when kept, each with the encoding the poll made where
+/// it made one; the columns drop by `seq` what they hold. Columns kept by an insert this tail has not caught up with
+/// were built while it read on: one read of the run, with no lock held, gives them what they may lack first. A tail's
+/// first batch is the whole run, and is that read.
+fn extend_columns(local: &Store, columns: &Mutex<Columns>, run: &Key, tail: &mut Tail, polled: &Polled) {
+  let Polled {
+    first, lines, texts, ..
+  } = polled;
+
   let behind = {
     let mut kept = crate::locked(columns);
 
@@ -348,9 +418,12 @@ fn extend_columns(
         tail.generation = None;
         return;
       }
-      Some(generation) if first || tail.generation == Some(generation) => {
-        for line in lines {
-          kept.extend_kept(run, generation, &line.line);
+      Some(generation) if *first || tail.generation == Some(generation) => {
+        for (line, text) in lines.iter().zip(texts) {
+          match text {
+            Some(text) => kept.extend_encoded(run, generation, &line.line, text),
+            None => kept.extend_kept(run, generation, &line.line),
+          }
         }
 
         tail.generation = Some(generation);
@@ -379,23 +452,18 @@ fn extend_columns(
     return;
   }
 
-  for line in reader.lines().iter().chain(lines).filter(|line| !line.lost) {
+  for line in reader.lines().iter().filter(|line| !line.lost) {
     kept.extend_kept(run, behind, &line.line);
   }
 
+  for (line, text) in lines.iter().zip(texts) {
+    match text {
+      Some(text) => kept.extend_encoded(run, behind, &line.line, text),
+      None => kept.extend_kept(run, behind, &line.line),
+    }
+  }
+
   tail.generation = Some(behind);
-}
-
-/// The `line` message of `run`'s `line`, as the journal wrote it; `None` for a line that does not encode.
-fn message_of(run: &Key, line: &ReadLine) -> Option<Message> {
-  let text = crate::api::encoded(&line.line).ok()?;
-
-  Some(Message::Line {
-    run: *run,
-    seq: line.line.seq,
-    text: Arc::from(text.get()),
-    source: line.source,
-  })
 }
 
 #[cfg(test)]

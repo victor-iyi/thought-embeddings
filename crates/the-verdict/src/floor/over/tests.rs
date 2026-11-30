@@ -1,6 +1,6 @@
-//! Tests of [`floors_over`]: the same cards, outcomes, readings and spreads as the command line's fold loop, with or
-//! without the lookahead, on the synthetic trial and reading fixtures; at most one fold prepared ahead, and none
-//! inside a store producer.
+//! Tests of [`floors_over`]: the same cards, outcomes, readings and spreads as the command line's fold loop, at any
+//! window and thread count, on the synthetic trial and reading fixtures; at most a window of folds in flight, and one
+//! fold at a time inside a store producer.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -229,28 +229,86 @@ fn floors_over_equals_the_serial_fold_loop() -> TestResult {
   Ok(())
 }
 
+/// [`floors_over_in`] with `in_flight` folds side by side, and each fold's place in the count of folds started when
+/// it was reported.
+fn counted(setup: &Setup, request: &FloorsOver<'_>, in_flight: usize) -> Result<Vec<(usize, usize)>, VerdictError> {
+  let window = Window {
+    in_flight,
+    started: AtomicUsize::new(0),
+  };
+  let mut counts = Vec::new();
+
+  floors_over_in(
+    &setup.store,
+    request,
+    &setup.folds(),
+    &Cancel::new(),
+    &mut |fold| counts.push((fold.fold, window.started.load(Ordering::SeqCst))),
+    &window,
+  )?;
+
+  Ok(counts)
+}
+
 #[test]
-fn floors_over_prepares_at_most_one_fold_ahead() -> TestResult {
+fn floors_over_runs_its_folds_in_windows_of_the_bound() -> TestResult {
   let setup = Fixture::Trials.setup()?;
   let (floors, context) = floors_and_context(setup.gallery);
   let request = setup.request(&floors, &context, true);
   let folds = setup.folds();
-  let prepared = AtomicUsize::new(0);
-  let mut counts = Vec::new();
 
-  floors_over_counted(
-    &setup.store,
-    &request,
-    &folds,
-    &Cancel::new(),
-    &mut |fold| counts.push((fold.fold, prepared.load(Ordering::SeqCst))),
-    &prepared,
-  )?;
+  assert!(folds.len() > 2, "the fixture fills more than one window");
 
-  // At fold k's report, folds 0 to k are done and fold k + 1 is prepared: never more.
-  let want: Vec<(usize, usize)> = folds.iter().map(|&fold| (fold, (fold + 2).min(folds.len()))).collect();
+  for in_flight in [1, FOLDS_IN_FLIGHT, 3] {
+    let counts = counted(&setup, &request, in_flight)?;
 
-  assert_eq!(counts, want);
+    // At fold k's report, its whole window has started and no fold past it: never more than the bound in flight.
+    let want: Vec<(usize, usize)> = folds
+      .iter()
+      .map(|&fold| (fold, ((fold / in_flight + 1) * in_flight).min(folds.len())))
+      .collect();
+
+    assert_eq!(counts, want, "{in_flight} in flight");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn every_window_and_thread_count_gives_the_bytes_of_one_fold_after_another() -> TestResult {
+  for fixture in [Fixture::Trials, Fixture::Readings] {
+    let reference = fixture.setup()?;
+    let (floors, context) = floors_and_context(reference.gallery);
+    let want = printed(&serial_loop(&reference, &floors, &context)?);
+
+    for threads in [1, 8] {
+      for in_flight in [1, 3, usize::MAX] {
+        let setup = fixture.setup()?;
+        let request = setup.request(&floors, &context, true);
+        let window = Window {
+          in_flight,
+          started: AtomicUsize::new(0),
+        };
+
+        let found = on_threads(threads, || {
+          floors_over_in(
+            &setup.store,
+            &request,
+            &setup.folds(),
+            &Cancel::new(),
+            &mut |_| {},
+            &window,
+          )
+        })?;
+
+        assert_eq!(
+          printed(&found),
+          want,
+          "{fixture:?}, {threads} threads, {in_flight} in flight"
+        );
+      }
+    }
+  }
 
   Ok(())
 }
@@ -305,26 +363,13 @@ fn a_failing_fold_is_reported_after_the_folds_before_it() -> TestResult {
 }
 
 #[test]
-fn inside_apart_floors_over_does_not_look_ahead() -> TestResult {
+fn inside_apart_floors_over_takes_one_fold_at_a_time() -> TestResult {
   let setup = Fixture::Trials.setup()?;
   let (floors, context) = floors_and_context(setup.gallery);
   let request = setup.request(&floors, &context, true);
-  let folds = setup.folds();
-  let prepared = AtomicUsize::new(0);
-  let mut counts = Vec::new();
 
-  the_store::apart(|| {
-    floors_over_counted(
-      &setup.store,
-      &request,
-      &folds,
-      &Cancel::new(),
-      &mut |fold| counts.push((fold.fold, prepared.load(Ordering::SeqCst))),
-      &prepared,
-    )
-  })??;
-
-  let want: Vec<(usize, usize)> = folds.iter().map(|&fold| (fold, fold + 1)).collect();
+  let counts = the_store::apart(|| counted(&setup, &request, FOLDS_IN_FLIGHT))??;
+  let want: Vec<(usize, usize)> = setup.folds().iter().map(|&fold| (fold, fold + 1)).collect();
 
   assert_eq!(counts, want);
 

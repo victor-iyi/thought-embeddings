@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rayon::prelude::*;
 use the_store::Cancel;
 
+use super::chance::ChanceScratch;
 use super::{BLOCK_ROWS, Ranking, SCORE_BUDGET_BYTES, Scored, assemble};
 use crate::kernel::{first_hit_into, tied_block};
 use crate::{Gallery, ScoreSource, VerdictError};
 
 /// Buffers reused across the queries of one task.
-#[derive(Default)]
 struct Scratch {
   /// Candidate universe indexes.
   candidates: Vec<u32>,
@@ -20,10 +20,24 @@ struct Scratch {
   scores: Vec<f64>,
   /// Whether each is positive: listed once per query, read by every source.
   positives: Vec<bool>,
+  /// The buffers of a reader query's chance level.
+  chance: ChanceScratch,
+}
+
+impl Scratch {
+  /// Scratch whose per-candidate buffers already hold a whole universe of `universe` entries, so no query of the
+  /// gallery grows them.
+  fn for_universe(universe: usize) -> Self {
+    Self {
+      candidates: Vec::with_capacity(universe),
+      scores: Vec::with_capacity(universe),
+      positives: Vec::with_capacity(universe),
+      chance: ChanceScratch::default(),
+    }
+  }
 }
 
 /// One task's working memory: one slab of universe scores per source and the per-query scratch.
-#[derive(Default)]
 struct Workspace {
   /// `sources x rows x universe` scores of one block, one slab of `rows x universe` per source.
   block: Vec<f64>,
@@ -37,6 +51,8 @@ struct Workspaces {
   idle: Mutex<Vec<Workspace>>,
   /// Scores per block over every source (`sources x rows x universe`).
   scores: usize,
+  /// The gallery's universe, which bounds every query's candidates.
+  universe: usize,
 }
 
 impl Workspaces {
@@ -46,7 +62,7 @@ impl Workspaces {
 
     idle.unwrap_or_else(|| Workspace {
       block: vec![0.0; self.scores],
-      scratch: Scratch::default(),
+      scratch: Scratch::for_universe(self.universe),
     })
   }
 
@@ -166,6 +182,7 @@ pub(crate) fn rank_many_counted(
     let workspaces = Workspaces {
       idle: Mutex::new(Vec::new()),
       scores: sources.len() * slab,
+      universe,
     };
     let starts: Vec<usize> = (0..queries).step_by(rows).collect();
 
@@ -278,6 +295,20 @@ fn list_candidates(gallery: &Gallery, query: usize, scratch: &mut Scratch, passe
       .map(|&candidate| gallery.is_positive(query, candidate as usize)),
   );
 
+  // A reader query's exchangeable stimuli depend on the gallery alone: grouped once, read by every source.
+  if !gallery.spec().is_text() {
+    let stimuli = scratch.candidates.iter().map(|&candidate| {
+      let candidate = candidate as usize;
+
+      (
+        gallery.universe_stimulus(candidate),
+        gallery.universe_subject(candidate),
+      )
+    });
+
+    scratch.chance.prepare(gallery.query_stimulus(query), stimuli);
+  }
+
   true
 }
 
@@ -295,8 +326,14 @@ fn score_listed(gallery: &Gallery, query: usize, scores: &[f64], ks: &[u32], scr
   let mut hits = vec![0.0; ks.len()];
   let (rank, reciprocal) = first_hit_into(&scratch.scores, &scratch.positives, ks, &mut hits)?;
 
+  // A text gallery has one candidate per text, where a uniformly random ranking is the exact chance; a reader
+  // gallery has one per reading, so its chance is the exchangeable stimuli's mean under these scores.
   let mut chance_hits = vec![0.0; ks.len()];
-  let (_, chance_reciprocal) = tied_block(0, n, positives, ks, &mut chance_hits);
+  let (chance_rank, chance_reciprocal) = if gallery.spec().is_text() {
+    tied_block(0, n, positives, ks, &mut chance_hits)
+  } else {
+    scratch.chance.chance(&scratch.scores, ks, &mut chance_hits)
+  };
 
   // Query and universe counts are capped at u32::MAX when the gallery is built.
   let to_u32 = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
@@ -310,6 +347,7 @@ fn score_listed(gallery: &Gallery, query: usize, scores: &[f64], ks: &[u32], scr
     reciprocal,
     hits,
     chance_hits,
+    chance_rank,
     chance_reciprocal,
   })
 }

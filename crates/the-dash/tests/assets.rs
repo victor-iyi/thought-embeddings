@@ -258,9 +258,10 @@ fn rank(value: &Tagged) -> usize {
   match value {
     Tagged::Floor(floor) => match floor {
       FloorSpec::Length { .. } => 0,
-      FloorSpec::Signature { .. } => 1,
-      FloorSpec::Features { .. } => 2,
-      FloorSpec::FeaturesToText { .. } => 3,
+      FloorSpec::Position => 1,
+      FloorSpec::Signature { .. } => 2,
+      FloorSpec::Features { .. } => 3,
+      FloorSpec::FeaturesToText { .. } => 4,
     },
     Tagged::Signature(kind) => match kind {
       SignatureKind::Total => 0,
@@ -325,6 +326,7 @@ fn every_tag_verdict_writes_for_a_floor_gallery_or_fit_has_its_words_in_the_scor
   let lists: [Vec<Tagged>; 5] = [
     vec![
       Tagged::Floor(FloorSpec::Length { tol: 0 }),
+      Tagged::Floor(FloorSpec::Position),
       Tagged::Floor(FloorSpec::Signature {
         kind: SignatureKind::Total,
       }),

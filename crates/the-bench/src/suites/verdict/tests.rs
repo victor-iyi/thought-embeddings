@@ -6,7 +6,7 @@ use crate::run::Home;
 use crate::testing::TestResult;
 
 /// Every benchmark of the suite, in the order it runs them.
-const NAMES: [&str; 19] = [
+const NAMES: [&str; 22] = [
   "scoring/cross-reader/fold",
   "scoring/loso/fresh",
   "scoring/loso/shared",
@@ -15,17 +15,20 @@ const NAMES: [&str; 19] = [
   "scoring/cross-reader/plain-parallel",
   "scoring/kernel/ties",
   "floors/length/fold",
+  "floors/position/fold",
   "floors/signature/fold",
   "floors/cache/hit",
   "stats/bootstrap/2000",
   "stats/bootstrap/paired/2000",
   "scorecard/fold",
+  "bits/lower-bound/all",
+  "flip/exact/16-subjects",
   "floors/fold/cold",
   "rank/model+6-floors",
   "rank/model+6-floors/one-pass",
   "npz/open/64MiB",
   "floors/loso/serial",
-  "floors/loso/lookahead",
+  "floors/loso/side-by-side",
 ];
 
 #[test]

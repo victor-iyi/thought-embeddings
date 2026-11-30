@@ -144,8 +144,16 @@ pub struct SourcedMetric {
   pub metric: Box<RawValue>,
 }
 
+impl PartialEq for SourcedMetric {
+  /// The same source and the same metric, byte for byte. Shown by the `#[cfg(test)]` test
+  /// `an_unchanged_row_keeps_the_json_sent_and_a_changed_one_is_written_again`.
+  fn eq(&self, other: &Self) -> bool {
+    self.source == other.source && self.metric.get() == other.metric.get()
+  }
+}
+
 /// One run as a reply shows it: its summary, its source, and its score fields each with its own.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
   /// The run's key.
   pub key: Key,

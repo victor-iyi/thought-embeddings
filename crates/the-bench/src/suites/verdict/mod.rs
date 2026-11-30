@@ -8,6 +8,7 @@
 //! | `scoring/cross-reader/plain-parallel` | the plain loop with the queries spread over all cores | queries |
 //! | `scoring/kernel/ties` | one query of 8,000 candidates through the kernel, with a block of about 900 tied | candidates |
 //! | `floors/length/fold` | ranks the fold by the length floor, tolerance 1 | queries |
+//! | `floors/position/fold` | ranks the fold by the presentation-position floor (every subject read in one order) | queries |
 //! | `floors/signature/fold` | ranks the fold by the total piece-count signature | queries |
 //! | `floors/cache/hit` | asks the store for a length floor it already holds | queries |
 //! | `stats/bootstrap/2000` | a percentile interval of one metric over the fold's queries, 2,000 resamples | resamples |
@@ -17,13 +18,16 @@
 //! | `rank/model+6-floors/one-pass` | ranks the fold by the model and by six length scores at tolerances 0 to 5, in one `rank_many` pass | queries |
 //! | `npz/open/64MiB` | opens an archive of 64 MiB of arrays and reads every array | bytes |
 //! | `scorecard/fold` | the scorecard of the fold with three length floors: five metrics, each with its interval and three paired intervals | metrics |
+//! | `bits/lower-bound/all` | the bits lower bound over every reading as a query, its subjects the clusters: per-cluster means at every cut, Chernoff-KL bounds and the concave majorant | queries |
+//! | `flip/exact/16-subjects` | the whole-subject sign flip of 16 subjects x 64 stimuli x 32 dims: the residual blocks, their Gram, and all `2^15` patterns | patterns |
 //! | `floors/loso/serial` | every fold of the view suite's dataset through `floors_over`, one fold at a time, into an empty store | folds |
-//! | `floors/loso/lookahead` | the same, the next fold prepared while the current one ranks | folds |
+//! | `floors/loso/side-by-side` | the same, a few folds side by side on the pool | folds |
 //!
 //! # The cohort
 //!
-//! Twelve subjects each read the same 700 texts (8,400 readings of 384 dimensions), so a query's positives are the
-//! eleven other readings of its text among about 7,700 candidates. Embeddings are a direction per text plus noise.
+//! Twelve subjects each read the same 700 texts in one order (8,400 readings of 384 dimensions), so a query's
+//! positives are the eleven other readings of its text among about 7,700 candidates. Embeddings are a direction per
+//! text plus noise.
 //! A note under the table says how large the cohort was.
 //!
 //! # Against a plain loop

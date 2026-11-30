@@ -1,10 +1,10 @@
 //! The galleries and floors of the brute force: which galleries are ranked, a text query's candidates, a text's piece
 //! signature, the floor queries and the bootstrap, each from its definition.
 
-use the_verdict::{Bootstrap, GallerySpec, KS, SignatureKind, Stream};
+use the_verdict::{Bootstrap, GallerySpec, KS, RANKED, SignatureKind, Stream};
 
-use crate::archive::{Archive, Query, expect_block, rank_query, within};
-use crate::block::{Block, floor_block, real_usize, signatures};
+use crate::archive::{Archive, Query, expect_block, rank_query};
+use crate::block::{Block, Expected, block_of, floor_block, real_usize, signatures};
 
 /// The reader galleries every holdout is ranked in.
 pub const READER_GALLERIES: [GallerySpec; 4] = [
@@ -22,7 +22,93 @@ pub const TEXT_GALLERIES: [GallerySpec; 4] = [
   GallerySpec::TextLengthBand { tol: 2 },
 ];
 
-/// The brute-force ranking of one text-gallery query: candidates are every text whose gallery length is in the band
+/// Whether two lengths, both known, fall in one length bin: equal at `tol` 0, else the same `floor(length / (2 tol +
+/// 1))`.
+pub fn same_bin(a: f64, b: f64, tol: u32) -> bool {
+  if !a.is_finite() || !b.is_finite() {
+    return false;
+  }
+
+  if tol == 0 {
+    return a.to_bits() == b.to_bits();
+  }
+
+  let width = f64::from(2 * tol + 1);
+
+  (a / width).floor().to_bits() == (b / width).floor().to_bits()
+}
+
+/// The median word count of stimulus `content` over its readings of known length, by sorting; NaN when none is known
+/// and for no stimulus (id 0).
+pub fn stimulus_median(case: &Archive, content: u64) -> f64 {
+  if content == 0 {
+    return f64::NAN;
+  }
+
+  let mut counts: Vec<f64> = (0..case.len())
+    .filter(|&row| case.content_id[row] == content)
+    .map(|row| case.length(row))
+    .filter(|length| length.is_finite())
+    .collect();
+  counts.sort_by(f64::total_cmp);
+
+  let middle = counts.len() / 2;
+
+  match counts.len() {
+    0 => f64::NAN,
+    n if n % 2 == 1 => counts[middle],
+    _ => f64::midpoint(counts[middle - 1], counts[middle]),
+  }
+}
+
+/// A reader query's chance from its definition: for every candidate stimulus (never id 0) read by the same multiset
+/// of candidate subjects as the query's own, the expectation of its block under these scores, averaged.
+pub fn exchangeable(subjects: &[&str], stimuli: &[u64], scores: &[f64], own: u64) -> Expected {
+  let readers = |stimulus: u64| {
+    let mut names: Vec<&str> = (0..stimuli.len())
+      .filter(|&at| stimuli[at] == stimulus)
+      .map(|at| subjects[at])
+      .collect();
+    names.sort_unstable();
+
+    names
+  };
+  let mut distinct: Vec<u64> = stimuli.iter().copied().filter(|&stimulus| stimulus != 0).collect();
+  distinct.sort_unstable();
+  distinct.dedup();
+
+  let wanted = readers(own);
+  let mut total = Expected {
+    rank: 0.0,
+    reciprocal: 0.0,
+    hits: vec![0.0; KS.len()],
+  };
+  let mut class = 0;
+
+  for stimulus in distinct.into_iter().filter(|&stimulus| readers(stimulus) == wanted) {
+    let positives: Vec<bool> = stimuli.iter().map(|&other| other == stimulus).collect();
+    let block = block_of(scores, &positives).unwrap_or_else(|| panic!("stimulus {stimulus} has a reading"));
+    let expected = expect_block(block, &KS);
+
+    total.rank += expected.rank;
+    total.reciprocal += expected.reciprocal;
+
+    for (sum, hit) in total.hits.iter_mut().zip(expected.hits) {
+      *sum += hit;
+    }
+
+    class += 1;
+  }
+
+  let size = real_usize(class);
+  total.rank /= size;
+  total.reciprocal /= size;
+  total.hits.iter_mut().for_each(|hit| *hit /= size);
+
+  total
+}
+
+/// The brute-force ranking of one text-gallery query: candidates are every text whose gallery length is in the bin
 /// of the query's (its own text's gallery length, or its word count when that is unknown), scored by `score`.
 pub fn text_query(
   case: &Archive,
@@ -41,7 +127,7 @@ pub fn text_query(
   let (mut scores, mut positives) = (Vec::new(), Vec::new());
 
   for (text, &length) in lengths.iter().enumerate() {
-    if band.is_none_or(|tol| within(own, length, tol)) {
+    if band.is_none_or(|tol| same_bin(own, length, tol)) {
       scores.push(score(text));
       positives.push(case.text_ids[text] == case.content_id[query]);
     }
@@ -86,14 +172,15 @@ pub fn floor_queries(case: &Archive, is_match: &dyn Fn(usize, usize) -> bool) ->
         candidates: texts,
         positives: positives.iter().filter(|&&positive| positive).count(),
         block,
-        expected: expect_block(block, &KS),
+        // A floor ranks at every cut a scorecard's bits bound reads, not only the top-K ones.
+        expected: expect_block(block, &RANKED),
         chance: expect_block(
           Block {
             ahead: 0,
             tied: texts,
             positives: 1,
           },
-          &KS,
+          &RANKED,
         ),
       }),
       None => excluded += 1,

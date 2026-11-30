@@ -414,9 +414,11 @@ fn unknown_interval_card() -> Result<Scorecard, Box<dyn Error>> {
   )?)
 }
 
-// The blake3 of `unknown_interval_card` as JSON, printed by the code before NaN fields could be read back.
+// The blake3 of `unknown_interval_card` as JSON, first printed by the code before NaN fields could be read back, and
+// re-taken when reader chance became the exchangeable stimuli's mean and the basis gained its presentation, and when
+// every ranking gained the bits bound's cuts and the card its bound.
 /// The bytes the card was written as before this crate could read them.
-const UNKNOWN_INTERVAL_CARD: &str = "1d61267e300e973a54b45260c59ab96dc9f70e4c42a0b021a8b04d4710437663";
+const UNKNOWN_INTERVAL_CARD: &str = "a3f440da09e6a78e9156839b1a292e023aa5bd14a5fa75370b3ee5acf2d09828";
 
 #[test]
 fn a_scorecard_with_an_unknown_interval_reads_back() -> TestResult {
@@ -444,6 +446,9 @@ fn a_scorecard_with_an_unknown_interval_reads_back() -> TestResult {
 #[test]
 fn a_scorecard_written_before_this_change_reads_back_byte_identical_when_rewritten() -> TestResult {
   let json = serde_json::to_string(&unknown_interval_card()?)?;
+
+  // Printed so a change of the bytes can be committed as the new digest (run with `--nocapture`).
+  println!("unknown interval card: {}", blake3::hash(json.as_bytes()).to_hex());
 
   assert_eq!(
     blake3::hash(json.as_bytes()).to_hex().as_str(),

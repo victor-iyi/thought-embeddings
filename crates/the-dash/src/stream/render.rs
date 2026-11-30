@@ -1,4 +1,7 @@
-//! A stream's messages rendered as the event-stream format writes them, into frames cut only between messages.
+//! A stream's messages rendered as the event-stream format writes them, into frames cut only between messages. A line
+//! the tail read is rendered once for every stream that carries its run; each stream adds only its own `id:` field.
+
+use std::io::Write as _;
 
 use axum::body::Bytes;
 use the_store::Key;
@@ -41,6 +44,7 @@ impl Batch {
 }
 
 /// The id of a stream's message: each run's short id and the newest `seq` sent of it.
+#[cfg(test)]
 pub(super) fn event_id(positions: &Positions) -> String {
   positions
     .iter()
@@ -51,10 +55,52 @@ pub(super) fn event_id(positions: &Positions) -> String {
 
 /// Renders one line of `run` as a `line` message.
 pub(super) fn write_line(buffer: &mut Vec<u8>, positions: &Positions, run: Key, seq: u64, source: &Source, text: &str) {
+  write_id(buffer, positions);
+  write_line_body(buffer, run, seq, source, text);
+}
+
+/// What every stream sends alike of one line of `run`: its `line` message but the `id:` field, rendered once for all
+/// the streams that carry `run`.
+pub(super) fn line_body(run: Key, seq: u64, source: &Source, text: &str) -> Bytes {
+  let mut body = Vec::new();
+  write_line_body(&mut body, run, seq, source, text);
+
+  Bytes::from(body)
+}
+
+/// Renders one line's `line` message from `body`, its [`line_body`]: the stream's own `id:` field, then the bytes
+/// every stream shares.
+pub(super) fn write_shared_line(buffer: &mut Vec<u8>, positions: &Positions, body: &[u8]) {
+  write_id(buffer, positions);
+  buffer.extend_from_slice(body);
+}
+
+/// Renders the `id:` field of a stream's message: [`event_id`], written straight into `buffer`.
+fn write_id(buffer: &mut Vec<u8>, positions: &Positions) {
+  buffer.extend_from_slice(b"id: ");
+
+  for (at, (run, seq)) in positions
+    .iter()
+    .filter_map(|(run, at)| at.map(|seq| (run, seq)))
+    .enumerate()
+  {
+    if at > 0 {
+      buffer.push(b',');
+    }
+
+    // Writing into a vector cannot fail.
+    let _ = write!(buffer, "{}:{seq}", the_runs::pins::id(run));
+  }
+
+  buffer.push(b'\n');
+}
+
+/// Renders what follows a `line` message's `id:` field.
+fn write_line_body(buffer: &mut Vec<u8>, run: Key, seq: u64, source: &Source, text: &str) {
   let source = serde_json::to_string(source).unwrap_or_else(|_| "null".to_owned());
   let data = format!(r#"{{"run":"{run}","seq":{seq},"source":{source},"line":{text}}}"#);
 
-  buffer.extend_from_slice(format!("id: {}\nevent: line\n", event_id(positions)).as_bytes());
+  buffer.extend_from_slice(b"event: line\n");
   write_data(buffer, &data);
 }
 

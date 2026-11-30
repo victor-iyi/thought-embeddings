@@ -16,20 +16,25 @@ use the_verdict::{
 #[test]
 fn a_card_scored_without_features_has_the_floors_it_had() {
   let length = |tols: &[u32]| -> Vec<FloorSpec> { tols.iter().map(|&tol| FloorSpec::Length { tol }).collect() };
+  let and_position = |mut floors: Vec<FloorSpec>| {
+    floors.push(FloorSpec::Position);
+    floors
+  };
   let none = FloorInputs::default();
 
+  // Reader galleries add the presentation position; a bin of 2 tol + 1 words leaves the length floors below 2 tol.
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::CrossReader, &none),
-    length(&[0, 1, 2])
+    and_position(length(&[0, 1, 2]))
   );
   assert_eq!(FloorSpec::defaults_for(GallerySpec::Text, &none), length(&[0, 1, 2]));
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::CrossReaderLengthBand { tol: 1 }, &none),
-    length(&[0])
+    and_position(length(&[0, 1]))
   );
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::TextLengthBand { tol: 2 }, &none),
-    length(&[0, 1])
+    length(&[0, 1, 2])
   );
 
   let pieces = PieceCounts::default();
@@ -40,8 +45,8 @@ fn a_card_scored_without_features_has_the_floors_it_had() {
 
   assert_eq!(
     FloorSpec::defaults(&signatures).len(),
-    6,
-    "length 0 to 2 and three signatures"
+    7,
+    "length 0 to 2, the position and three signatures"
   );
 }
 

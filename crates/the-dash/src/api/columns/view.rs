@@ -1,8 +1,9 @@
 //! One run's view: its series by name, and while it holds them, every line its reader read (each encoded once, as a
-//! reply sends it), its chain and its record. The tailer extends both; a seal or an end lets the lines and the chain
-//! go, since their sources move, and keeps the series.
+//! reply sends it), its chain, its record and what `/api/now` reads of its lines. The tailer extends both; a seal or an
+//! end lets the lines and the chain go, since their sources move, and keeps the series.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::value::RawValue;
 use the_runs::RunReader;
@@ -12,6 +13,7 @@ use the_runs::segment::chain::Chain;
 use the_store::Key;
 
 use super::Point;
+use crate::api::now::{in_trail, noted};
 use crate::error::DashError;
 
 /// One line of a view: as the reader read it, and as a reply sends it.
@@ -27,7 +29,7 @@ pub(crate) struct ViewLine {
 /// parsed line it came from.
 const LINE_BYTES: usize = size_of::<ViewLine>();
 
-/// What a reader read beside the series: the lines, the chain and the record.
+/// What a reader read beside the series: the lines, the chain, the record, and the notes `/api/now` reads.
 #[derive(Debug)]
 struct Held {
   /// Every line, in the reader's order.
@@ -36,13 +38,53 @@ struct Held {
   chain: Chain,
   /// The record, once the run is finished.
   record: Option<Key>,
+  /// The lines `/api/now` reads, kept as lines come.
+  notes: Notes,
+}
+
+// Not counted in a view's bytes: at most two indexes a line, beside a line's own bytes, which are counted.
+/// What `/api/now` reads of a view's lines, kept as each line comes, so a request walks only the lines it shows.
+#[derive(Debug, Default)]
+struct Notes {
+  /// The lines a trail shows (score, selection and state; lost ones too), as indexes into the lines.
+  trail: Vec<usize>,
+  /// The lines that are not lost and say something needs attention, as indexes into the lines.
+  attention: Vec<usize>,
+  /// The largest unit of a line that is not lost.
+  last_unit: u64,
+  /// The largest unit a `state` line that is not lost names.
+  last_state_unit: u64,
+}
+
+impl Notes {
+  /// Notes line `at`, `line`, as it comes after every line before it.
+  fn note(&mut self, at: usize, line: &ReadLine) {
+    if in_trail(&line.line) {
+      self.trail.push(at);
+    }
+
+    if line.lost {
+      return;
+    }
+
+    self.last_unit = self.last_unit.max(line.line.u);
+
+    if let Event::State { unit, .. } = &line.line.event {
+      self.last_state_unit = self.last_state_unit.max(*unit);
+    }
+
+    if noted(&line.line).is_some() {
+      self.attention.push(at);
+    }
+  }
 }
 
 /// One run's view.
 #[derive(Debug, Default)]
 pub struct RunColumns {
-  /// Each series by name, in sequence order.
-  series: BTreeMap<String, Vec<Point>>,
+  /// Each series by name, in sequence order; shared, so a request takes a series under the column store's lock and
+  /// reduces it once the lock is let go.
+  series: BTreeMap<String, Arc<Vec<Point>>>,
   /// The lines, the chain and the record; `None` for series alone, or once a seal or an end let them go.
   held: Option<Held>,
   /// The newest sequence number held.
@@ -99,12 +141,19 @@ impl RunColumns {
       })
       .collect::<Result<Vec<_>, DashError>>()?;
 
+    let mut notes = Notes::default();
+
+    for (at, line) in lines.iter().enumerate() {
+      notes.note(at, &line.line);
+    }
+
     columns.bytes += lines.iter().map(line_bytes).sum::<usize>();
     columns.sealed = reader.record().is_some();
     columns.held = Some(Held {
       lines,
       chain: reader.chain().clone(),
       record: reader.record().copied(),
+      notes,
     });
 
     Ok(columns)
@@ -136,6 +185,8 @@ impl RunColumns {
     let mut bytes = 0;
 
     for (name, points) in &mut self.series {
+      // Unique while the view is built: nothing is copied.
+      let points = Arc::make_mut(points);
       points.shrink_to_fit();
       bytes += SERIES_BYTES + name.len() + points.capacity() * POINT_BYTES;
     }
@@ -154,9 +205,10 @@ impl RunColumns {
   }
 
   /// Adds a line the tailer read from the journal: to the series, and to the lines while they are held, as a fresh
-  /// reader gives it (the view's newest attempt, not lost, from the journal). A `sealed` or `end` line lets the lines,
-  /// the chain and the record go: their sources moved.
-  pub(super) fn push_tailed(&mut self, line: &Line) {
+  /// reader gives it (the view's newest attempt, not lost, from the journal), with `text` its encoding when the
+  /// caller has it, else encoded here. A `sealed` or `end` line lets the lines, the chain and the record go: their
+  /// sources moved.
+  pub(super) fn push_tailed(&mut self, line: &Line, text: Option<&RawValue>) {
     self.push_attempt(line, false, None, self.attempt);
 
     // The lines a seal moved into its segment are read from there now: their points say so, as a fresh read's do.
@@ -167,10 +219,17 @@ impl RunColumns {
     };
 
     if let Some((upto, artifact)) = moved {
+      let shifted = |point: &Point| point.artifact.is_none() && point.seq <= upto;
+
       for points in self.series.values_mut() {
-        for point in points
+        // A series a request still reduces is copied only when one of its points moves.
+        if !points.iter().any(shifted) {
+          continue;
+        }
+
+        for point in unique(points, &mut self.bytes)
           .iter_mut()
-          .filter(|point| point.artifact.is_none() && point.seq <= upto)
+          .filter(|point| shifted(point))
         {
           point.artifact = Some(artifact);
         }
@@ -188,8 +247,12 @@ impl RunColumns {
     let Some(held) = &mut self.held else {
       return;
     };
-    let Ok(text) = crate::api::encoded(line) else {
-      return;
+    let text = match text {
+      Some(text) => text.to_owned(),
+      None => match crate::api::encoded(line) {
+        Ok(text) => text,
+        Err(_) => return,
+      },
     };
     let line = ViewLine {
       line: ReadLine {
@@ -202,6 +265,7 @@ impl RunColumns {
     };
 
     self.bytes += line_bytes(&line);
+    held.notes.note(held.lines.len(), &line.line);
     held.lines.push(line);
   }
 
@@ -223,12 +287,13 @@ impl RunColumns {
       // The name is allocated only for a series not held yet.
       if !self.series.contains_key(name) {
         self.bytes += SERIES_BYTES + name.len();
-        self.series.insert(name.to_owned(), Vec::new());
+        self.series.insert(name.to_owned(), Arc::default());
       }
 
       let Some(points) = self.series.get_mut(name) else {
         return;
       };
+      let points = unique(points, &mut self.bytes);
       let before = points.capacity();
       points.push(point);
       self.bytes += (points.capacity() - before) * POINT_BYTES;
@@ -285,9 +350,17 @@ impl RunColumns {
   }
 
   /// The points of series `name`.
+  #[cfg(test)]
   #[must_use]
   pub fn series(&self, name: &str) -> &[Point] {
-    self.series.get(name).map_or(&[], Vec::as_slice)
+    self.series.get(name).map_or(&[], |points| points.as_slice())
+  }
+
+  /// The points of series `name`, shared: taken under the column store's lock in constant time and read once the
+  /// lock is let go; `None` for a series the view does not hold. Shown by the `#[cfg(test)]` test
+  /// `a_shared_series_stays_as_taken_while_the_view_grows`.
+  pub(crate) fn shared_series(&self, name: &str) -> Option<Arc<Vec<Point>>> {
+    self.series.get(name).map(Arc::clone)
   }
 
   /// Whether the view holds the lines, the chain and the record, which the line routes read.
@@ -309,6 +382,47 @@ impl RunColumns {
   pub(crate) fn record(&self) -> Option<&Key> {
     self.held.as_ref().and_then(|held| held.record.as_ref())
   }
+
+  /// The lines a trail shows (score, selection and state, lost ones too), in the reader's order; none when the lines
+  /// are not held.
+  pub(crate) fn trail_lines(&self) -> impl Iterator<Item = &ViewLine> {
+    self.noted_lines(|notes| &notes.trail)
+  }
+
+  /// The lines that are not lost and say something needs attention, in the reader's order; none when the lines are
+  /// not held.
+  pub(crate) fn attention_lines(&self) -> impl Iterator<Item = &ViewLine> {
+    self.noted_lines(|notes| &notes.attention)
+  }
+
+  /// The largest unit of a line that is not lost, and the largest a `state` line that is not lost names; zeros when
+  /// the lines are not held.
+  pub(crate) fn last_units(&self) -> (u64, u64) {
+    self
+      .held
+      .as_ref()
+      .map_or((0, 0), |held| (held.notes.last_unit, held.notes.last_state_unit))
+  }
+
+  /// The lines at the indexes `of` picks from the notes.
+  fn noted_lines(&self, of: impl FnOnce(&Notes) -> &Vec<usize>) -> impl Iterator<Item = &ViewLine> {
+    let (lines, at): (&[ViewLine], &[usize]) = match &self.held {
+      Some(held) => (&held.lines, of(&held.notes)),
+      None => (&[], &[]),
+    };
+
+    at.iter().filter_map(|at| lines.get(*at))
+  }
+}
+
+/// `points`, made unique to this view (copied when a request still reduces the shared series), with `bytes` kept
+/// equal to what the view holds.
+fn unique<'a>(points: &'a mut Arc<Vec<Point>>, bytes: &mut usize) -> &'a mut Vec<Point> {
+  let before = points.capacity();
+  let points = Arc::make_mut(points);
+  *bytes = *bytes - before * POINT_BYTES + points.capacity() * POINT_BYTES;
+
+  points
 }
 
 /// The bytes `line` counts in a view.

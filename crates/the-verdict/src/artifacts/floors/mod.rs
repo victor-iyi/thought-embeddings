@@ -206,12 +206,12 @@ pub(super) fn gallery_extras(gallery: &Gallery) -> (usize, usize, usize) {
 
 /// A digest of what `spec` reads besides the gallery: the piece counts of the gallery's stimuli for a signature, the
 /// feature table for a feature floor, the feature table with each reading's stimulus and every text vector for a
-/// features-to-text floor, nothing for a length.
+/// features-to-text floor, nothing for a length or a position (the gallery's key covers every place).
 pub(super) fn inputs_digest(spec: &FloorSpec, gallery: &Gallery, inputs: &FloorInputs<'_>) -> Option<String> {
   let mut hasher = blake3::Hasher::new();
 
   match spec {
-    FloorSpec::Length { .. } => return None,
+    FloorSpec::Length { .. } | FloorSpec::Position => return None,
     FloorSpec::Signature { .. } => {
       let pieces = inputs.pieces?;
       let stimuli: BTreeSet<u64> = (0..gallery.query_count())

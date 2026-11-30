@@ -46,16 +46,17 @@ fn a_cross_reader_gallery_holds_only_other_subjects_and_drops_unlabelled_queries
 }
 
 #[test]
-fn a_length_band_keeps_candidates_within_the_tolerance() -> Result<(), VerdictError> {
+fn a_length_bin_keeps_the_candidates_of_the_querys_stimulus_bin() -> Result<(), VerdictError> {
   let readings = readings();
   let spec = GallerySpec::CrossReaderLengthBand { tol: 1 };
   let gallery = Gallery::cross_reader(spec, &readings, &readings.rows_of(0), &readings.all_rows())?;
 
-  assert_eq!(candidates_of(&gallery, 0), vec![3], "length 4 against 4 and 9");
+  // Stimulus lengths are medians: text 1 is 4 words (bin 3..=5), text 2 is 7.5 (bin 6..=8).
+  assert_eq!(candidates_of(&gallery, 0), vec![3], "text 1 against texts 1 and 2");
   assert_eq!(
     candidates_of(&gallery, 1),
-    Vec::<u32>::new(),
-    "length 6 against 4 and 9: nothing in the band"
+    vec![4],
+    "B's longer reading of text 2 is still text 2's length"
   );
 
   Ok(())

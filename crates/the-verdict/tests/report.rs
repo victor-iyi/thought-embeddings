@@ -359,14 +359,15 @@ fn plan_summary_equals_a_loso_summary_built_by_hand() -> TestResult {
   Ok(())
 }
 
-// Printed by the code before this change for `reader_card` (a cross-reader card with every existing floor: length,
-// the three signatures and a features floor fitted on a train split) and for that features floor's ranking: the
-// blake3 of each as JSON.
+// Printed for `reader_card` (a cross-reader card with every existing floor: length, the position, the three
+// signatures and a features floor fitted on a train split) and for that features floor's ranking: the blake3 of each
+// as JSON, re-taken when reader chance became the exchangeable stimuli's mean and the basis gained its presentation,
+// and again when every ranking gained the bits bound's cuts and the card its bound.
 /// The bytes a card and a floor must keep.
-const READER_CARD: &str = "785be1d3e781bce93db3df08bbd38faa507d9b4e16ad68e87c3aaea78e845516";
+const READER_CARD: &str = "7a91e935efde15a9ec51cb07850a7e13237d5510227ea68debc3e5a3110909c6";
 
 /// The bytes the features floor's ranking must keep.
-const FEATURES_FLOOR: &str = "42c01d3f1debdd08a0c06ca0d282e10625c339866005ae6619879f7fe237b976";
+const FEATURES_FLOOR: &str = "6b25cb43d573f32c0d574ee626ceb215fddee029f99bfe6e545acc5db6889539";
 
 #[test]
 fn no_existing_cards_bytes_change() -> TestResult {
@@ -432,9 +433,16 @@ fn no_existing_cards_bytes_change() -> TestResult {
   )?;
 
   let digest = |json: String| blake3::hash(json.as_bytes()).to_hex().to_string();
+  let (card, floor) = (
+    digest(serde_json::to_string(&card)?),
+    digest(serde_json::to_string(&floor)?),
+  );
 
-  assert_eq!(digest(serde_json::to_string(&card)?), READER_CARD);
-  assert_eq!(digest(serde_json::to_string(&floor)?), FEATURES_FLOOR);
+  // Printed so a change of the bytes can be committed as the new digests (run with `--nocapture`).
+  println!("reader card: {card}\nfeatures floor: {floor}");
+
+  assert_eq!(card, READER_CARD);
+  assert_eq!(floor, FEATURES_FLOOR);
 
   Ok(())
 }

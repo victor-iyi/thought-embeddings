@@ -11,6 +11,7 @@ use the::verdict::{
 };
 use the::view::{Epoch, Protocol, Signal, Split, View};
 
+use super::score::floors_help;
 use super::{Sampling, print, spec};
 use crate::closed::one_of;
 use crate::output::emit;
@@ -51,9 +52,8 @@ pub struct Args {
   /// The gallery: cross-reader, cross-reader-band:TOL, text or text-band:TOL.
   #[arg(long, value_parser = spec::gallery, default_value = "cross-reader", value_name = "GALLERY")]
   gallery: GallerySpec,
-  /// The floors, comma-separated: length:TOL or signature:total|multiset|profile [default: length at 0, 1 and 2,
-  /// leaving out any that every candidate of a banded gallery already passes].
-  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..")]
+  /// The floors, comma-separated; the help text is [`floors_help`], shared with `the verdict score`.
+  #[arg(long, value_parser = spec::floor, value_delimiter = ',', value_name = "FLOOR,..", help = floors_help())]
   floors: Vec<FloorSpec>,
   /// Only this fold (a row of the dataset's leave-one-subject-out folds, from 0).
   #[arg(long, conflicts_with = "loso", value_name = "N")]

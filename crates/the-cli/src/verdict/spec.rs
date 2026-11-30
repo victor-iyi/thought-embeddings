@@ -25,7 +25,7 @@ pub(super) fn gallery(text: &str) -> Result<GallerySpec, String> {
   })
 }
 
-/// The floor of the command line's name: `length:TOL` or `signature:total|multiset|profile`.
+/// The floor of the command line's name: `length:TOL`, `position` or `signature:total|multiset|profile`.
 ///
 /// # Errors
 ///

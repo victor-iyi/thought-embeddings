@@ -3,11 +3,11 @@
 //! reply on the call lane.
 //! The same routes answer through [`super::get`] too, for a caller that may not wait on the runtime.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use the_io::IoError;
-use the_store::Key;
 use the_store::io::Lane;
+use the_store::{Cancel, Key};
 
 use super::columns::RunColumns;
 use super::view::{Needs, io_failure, view, view_here};
@@ -25,6 +25,12 @@ pub(crate) trait ViewRoute: Send + Sync + 'static {
 
   /// What it reads of a view.
   fn needs(&self) -> Needs;
+
+  /// Whether its reply is computed from what it took and reads no file (a reduction), so it is made under a heavy
+  /// permit on the global rayon pool rather than on the call lane.
+  fn computes(&self) -> bool {
+    false
+  }
 
   /// The runs it reads, as the request names them.
   fn ids(&self) -> Vec<String>;
@@ -117,6 +123,10 @@ pub(crate) async fn served<R: ViewRoute>(
   })
   .await?;
 
+  if route.computes() {
+    return computed(shared, route, picked, &cancel).await;
+  }
+
   let shared = Arc::clone(shared);
 
   the_io::blocking(Lane::Call, &cancel, move |_| route.answer(&shared, picked))
@@ -124,8 +134,35 @@ pub(crate) async fn served<R: ViewRoute>(
     .map_err(io_failure)?
 }
 
+/// The reply of `route` from `picked`, made under one of the server's heavy permits on the global rayon pool, or in a
+/// forked child, where that pool is refused, on the call lane.
+///
+/// # Errors
+///
+/// The route's refusal, and [`DashError::Cancelled`] once the server stops.
+async fn computed<R: ViewRoute>(
+  shared: &Arc<Shared>,
+  route: Arc<R>,
+  picked: Vec<(Key, R::Picked)>,
+  cancel: &Cancel,
+) -> Result<Response, DashError> {
+  // The pool refuses before it starts a job, so exactly one of the two tries takes what was picked.
+  let slot = Arc::new(Mutex::new(Some(picked)));
+  let work = || {
+    let (shared, route, slot) = (Arc::clone(shared), Arc::clone(&route), Arc::clone(&slot));
+
+    move |_: &Cancel| {
+      let picked = crate::locked(&slot).take().unwrap_or_default();
+
+      route.answer(&shared, picked)
+    }
+  };
+
+  crate::http::heavy_then(shared, cancel, work, |error| Err(io_failure(error))).await
+}
+
 /// The run `id` names, resolved on the call lane.
-async fn resolve(shared: &Shared, id: String, cancel: &the_store::Cancel) -> Result<Key, Failed> {
+async fn resolve(shared: &Shared, id: String, cancel: &Cancel) -> Result<Key, Failed> {
   let store = shared.store.clone();
   let resolved = the_io::blocking(Lane::Call, cancel, move |_| the_runs::list::resolve(&store, &id)).await?;
 
@@ -165,7 +202,7 @@ pub(crate) async fn get_async(shared: Arc<Shared>, path: Vec<String>, request: R
       let read = {
         let (shared, path) = (Arc::clone(&shared), path.clone());
 
-        move |_: &the_store::Cancel| super::get(&shared, &parts_of(&path), &request)
+        move |_: &Cancel| super::get(&shared, &parts_of(&path), &request)
       };
 
       return the_io::blocking(Lane::Call, &shared.cancel, read)

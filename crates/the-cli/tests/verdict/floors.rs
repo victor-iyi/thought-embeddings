@@ -81,8 +81,8 @@ fn a_reading_cohorts_loso_floors_are_made_once_and_every_rerun_finds_them() -> T
   assert_eq!(folds.len(), 5, "a fold per subject");
   assert_eq!(
     first["spreads"].as_array().map(Vec::len),
-    Some(1),
-    "length at 0 only: in a band of 1, a floor at 1 or 2 passes every candidate and equals chance"
+    Some(3),
+    "length at 0 and 1, and position: in bins of 3 words, a length floor at 2 passes every candidate and equals chance"
   );
 
   let cache = |document: &Value| -> Vec<String> {
@@ -95,7 +95,7 @@ fn a_reading_cohorts_loso_floors_are_made_once_and_every_rerun_finds_them() -> T
       .collect()
   };
 
-  assert_eq!(cache(&first).len(), 5);
+  assert_eq!(cache(&first).len(), 5 * 3, "three floors in each of five folds");
   assert!(cache(&first).iter().all(|outcome| outcome == "made"));
 
   let second = json(&the(&store, &args)?)?;
@@ -152,7 +152,7 @@ fn the_text_form_prints_a_basis_a_table_a_chance_row_and_a_spread() -> TestResul
   );
   assert!(out.contains("length +-1"), "{out}");
   assert!(out.contains("chance"), "{out}");
-  assert!(out.contains("floors: 0 found in the store, 3 made"), "{out}");
+  assert!(out.contains("floors: 0 found in the store, 4 made"), "{out}");
   assert!(
     out.contains("5 folds of cohort (sentence readings) on a cross-reader gallery"),
     "{out}"

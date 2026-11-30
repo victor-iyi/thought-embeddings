@@ -1,7 +1,7 @@
 //! Tests of the query sets `the verdict score` builds: the pooled set has no name, so no subject can be mistaken for it.
 
 use clap::{Args as _, FromArgMatches as _};
-use the::verdict::{ReadingColumns, Readings};
+use the::verdict::{FLOOR_FORMS, ReadingColumns, Readings};
 
 use super::{Args, model_fit, scopes};
 use crate::tests::TestResult;
@@ -61,6 +61,21 @@ fn loso_names_every_subject_including_one_called_all() -> TestResult {
   let names: Vec<_> = scopes(&readings()?, &loso)?.into_iter().map(|(name, _)| name).collect();
 
   assert_eq!(names, [Some("all".to_owned()), Some("B".to_owned())]);
+
+  Ok(())
+}
+
+#[test]
+fn the_floors_help_names_every_form_and_the_position_default() -> TestResult {
+  let command = Args::augment_args(clap::Command::new("score"));
+  let floors = command
+    .get_arguments()
+    .find(|argument| argument.get_id() == "floors")
+    .ok_or("no --floors")?;
+  let help = floors.get_help().map(ToString::to_string).ok_or("no help")?;
+
+  assert!(help.contains(FLOOR_FORMS), "{help}");
+  assert!(help.contains("position, and each signature"), "{help}");
 
   Ok(())
 }

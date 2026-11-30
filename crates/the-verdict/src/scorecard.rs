@@ -5,12 +5,13 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
+use crate::bits::{BITS_ALPHA, card_bits};
 use crate::metric::{nan_f64_lists, nan_f64s, pooled};
-use crate::rank::{KS, Ranking, rank};
+use crate::rank::{KS, RANKED, Ranking, rank};
 use crate::stats::binomial::rate_tail;
 use crate::stats::interval_table;
 use crate::{
-  Basis, Bootstrap, Fit, FitBasis, FloorInputs, FloorOutcome, FloorSpec, Gallery, Metric, MetricName, ModelFit,
+  Basis, Bits, Bootstrap, Fit, FitBasis, FloorInputs, FloorOutcome, FloorSpec, Gallery, Metric, MetricName, ModelFit,
   Queries, Readings, ScoreSource, Summary, VerdictError, floor_ranking,
 };
 
@@ -47,14 +48,19 @@ pub struct PerQuery {
   pub hit_at: Vec<Vec<f64>>,
 }
 
-/// The metrics of one scoring (top-1, top-5, top-10, MRR, rank percentile), each with its basis and floors, and the
-/// per-query values behind them.
+/// The metrics of one scoring (top-1, top-5, top-10, MRR, rank percentile), each with its basis and floors, the
+/// per-query values behind them, and the bits bound of its held-out subjects or the refusal that says why there is
+/// none.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scorecard {
   /// The metrics, in the order top-1, top-5, top-10, MRR, rank percentile.
   pub metrics: Vec<Metric>,
   /// The per-query values.
   pub per_query: PerQuery,
+  /// [`MetricName::BitsLowerBound`] over the scored subjects as clusters, at [`BITS_ALPHA`],
+  /// with every floor's bound beside it; refused for one subject, an undeclared model or a gallery size that varies.
+  #[serde(default)]
+  pub bits: Bits,
 }
 
 impl Scorecard {
@@ -75,7 +81,11 @@ impl fmt::Display for Scorecard {
       write!(f, "{metric}")?;
     }
 
-    Ok(())
+    if !self.metrics.is_empty() {
+      writeln!(f)?;
+    }
+
+    write!(f, "{}", self.bits)
   }
 }
 
@@ -97,10 +107,16 @@ fn columns_of(ranking: &Ranking, name: MetricName) -> Result<(&[f64], &[f64]), V
       .ok_or_else(|| VerdictError::Shape(format!("the ranking has no cut-off {k}"))),
     MetricName::Mrr => Ok((&ranking.reciprocal, &ranking.chance.reciprocal)),
     MetricName::RankPercentile => Ok((&ranking.rank_percentile, &ranking.chance.rank_percentile)),
+    MetricName::BitsLowerBound => Err(VerdictError::Shape(
+      "the bits lower bound has no per-query column: it is the scorecard's `bits`".into(),
+    )),
   }
 }
 
 /// Builds the scorecard of `ranking` on `gallery`, comparing it with each floor's ranking on the same queries.
+///
+/// Its bits bound ([`Bits`]) clusters the scored queries by subject and needs a declared model fit, one gallery size
+/// and the cuts of [`RANKED`] in the rankings; otherwise the card carries the refusal.
 ///
 /// Each value is the mean over scored queries, its interval a percentile bootstrap over queries, its chance the mean
 /// of per-query chance levels. A top-K metric carries the exact binomial tail of its rounded hit count at its chance
@@ -152,6 +168,7 @@ pub fn scorecard(
     fit: context.fit.basis(),
     model: context.model.clone(),
     non_finite_candidates: gallery.non_finite_candidates(),
+    presentation: gallery.presentation(&ranking.queries),
   };
 
   // Columns in metric order, each metric's model column followed by its floors' columns.
@@ -182,7 +199,7 @@ pub fn scorecard(
     let chance = pooled(chances[index]);
     let p = match name {
       MetricName::Top(_) => Some(rate_tail(value, ranking.scored(), chance)),
-      MetricName::Mrr | MetricName::RankPercentile => None,
+      MetricName::Mrr | MetricName::RankPercentile | MetricName::BitsLowerBound => None,
     };
 
     let outcomes = floors
@@ -221,7 +238,13 @@ pub fn scorecard(
     hit_at: ranking.hit_at.clone(),
   };
 
-  Ok(Scorecard { metrics, per_query })
+  let bits = card_bits(gallery, readings, ranking, floors, &context.model, BITS_ALPHA);
+
+  Ok(Scorecard {
+    metrics,
+    per_query,
+    bits,
+  })
 }
 
 /// What floor `spec` was fitted on when its ranking was made with `fit`: a features floor is standardised on a
@@ -233,7 +256,7 @@ fn floor_fit(spec: &FloorSpec, fit: &Fit) -> Result<FitBasis, VerdictError> {
       floor: spec.to_string(),
       reason: "a features floor is standardised on a train split, and the scoring's fit is not one".into(),
     }),
-    (FloorSpec::Length { .. } | FloorSpec::Signature { .. }, _) => Ok(FitBasis::None),
+    (FloorSpec::Length { .. } | FloorSpec::Position | FloorSpec::Signature { .. }, _) => Ok(FitBasis::None),
   }
 }
 
@@ -346,7 +369,7 @@ pub fn evaluate(
   context: &ScoringContext,
   cancel: &Cancel,
 ) -> Result<Scorecard, VerdictError> {
-  let ranking = rank(gallery, source, &KS, cancel)?;
+  let ranking = rank(gallery, source, &RANKED, cancel)?;
   let mut floor_rankings = Vec::with_capacity(floors.len());
 
   for spec in floors {

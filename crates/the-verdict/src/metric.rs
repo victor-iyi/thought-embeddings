@@ -10,7 +10,7 @@ use the_store::Key;
 
 use crate::gallery::short_key;
 use crate::stats::as_f64;
-use crate::{FitBasis, FloorSpec, GallerySpec, Interval, ModelFit, Positives};
+use crate::{FitBasis, FloorSpec, GallerySpec, Interval, ModelFit, Positives, Presentation};
 
 /// Which retrieval metric.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -22,12 +22,16 @@ pub enum MetricName {
   Mrr,
   /// The mean rank percentile of the first positive (1 first, 0 last).
   RankPercentile,
+  /// A lower confidence bound on the bits the first positive's rank carries, `log2 N - H(R)`, over held-out clusters
+  /// scored by one model ([`Bits`](crate::Bits)); a scorecard holds it beside its metrics, not among them.
+  BitsLowerBound,
 }
 
 impl MetricName {
-  /// The name a caller looks the metric up by: `top-K`, `mrr` or `rank_percentile`; [`FromStr`] reads it back.
+  /// The name a caller looks the metric up by: `top-K`, `mrr`, `rank_percentile` or `bits_lower_bound`;
+  /// [`FromStr`] reads it back.
   ///
-  /// [`Display`](fmt::Display) is the prose form (`MRR`, `rank percentile`).
+  /// [`Display`](fmt::Display) is the prose form (`MRR`, `rank percentile`, `bits lower bound`).
   ///
   /// # Examples
   ///
@@ -36,6 +40,7 @@ impl MetricName {
   ///
   /// assert_eq!(MetricName::Top(5).name(), "top-5");
   /// assert_eq!("rank_percentile".parse(), Ok(MetricName::RankPercentile));
+  /// assert_eq!(MetricName::BitsLowerBound.name(), "bits_lower_bound");
   /// assert!("MRR".parse::<MetricName>().is_err());
   /// ```
   #[must_use]
@@ -44,13 +49,24 @@ impl MetricName {
       Self::Top(k) => Cow::Owned(format!("top-{k}")),
       Self::Mrr => Cow::Borrowed("mrr"),
       Self::RankPercentile => Cow::Borrowed("rank_percentile"),
+      Self::BitsLowerBound => Cow::Borrowed("bits_lower_bound"),
     }
   }
 }
 
 /// A metric name [`MetricName::name`] did not write.
+///
+/// # Examples
+///
+/// ```
+/// let error = "accuracy".parse::<the_verdict::MetricName>().unwrap_err();
+/// assert_eq!(
+///   error.to_string(),
+///   r#"unknown metric "accuracy"; choose one of top-K, mrr, rank_percentile, bits_lower_bound"#
+/// );
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("unknown metric {0:?}; use top-K, mrr or rank_percentile")]
+#[error("unknown metric {0:?}; choose one of top-K, mrr, rank_percentile, bits_lower_bound")]
 pub struct UnknownMetric(pub String);
 
 impl FromStr for MetricName {
@@ -60,6 +76,7 @@ impl FromStr for MetricName {
     match text {
       "mrr" => Ok(Self::Mrr),
       "rank_percentile" => Ok(Self::RankPercentile),
+      "bits_lower_bound" => Ok(Self::BitsLowerBound),
       other => other
         .strip_prefix("top-")
         .and_then(|k| k.parse().ok())
@@ -75,6 +92,7 @@ impl fmt::Display for MetricName {
       Self::Top(k) => write!(f, "top-{k}"),
       Self::Mrr => f.write_str("MRR"),
       Self::RankPercentile => f.write_str("rank percentile"),
+      Self::BitsLowerBound => f.write_str("bits lower bound"),
     }
   }
 }
@@ -162,6 +180,12 @@ pub struct Basis {
   /// Candidates dropped, by explicit opt-in, because their embedding held NaN or infinity.
   #[serde(default)]
   pub non_finite_candidates: usize,
+  /// What the presentation order lets a reader gallery's number mean ([`Gallery::presentation`]); `None` on a text
+  /// gallery.
+  ///
+  /// [`Gallery::presentation`]: crate::Gallery::presentation
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub presentation: Option<Presentation>,
 }
 
 impl fmt::Display for Basis {
@@ -185,6 +209,10 @@ impl fmt::Display for Basis {
       self.fit,
       self.model
     )?;
+
+    if let Some(presentation) = self.presentation {
+      write!(f, "; {presentation}")?;
+    }
 
     if queries.non_finite > 0 || self.non_finite_candidates > 0 {
       write!(
@@ -368,6 +396,11 @@ mod tests {
         MetricName::RankPercentile,
         r#"{"metric":"rank_percentile"}"#,
         "rank_percentile",
+      ),
+      (
+        MetricName::BitsLowerBound,
+        r#"{"metric":"bits_lower_bound"}"#,
+        "bits_lower_bound",
       ),
     ];
 

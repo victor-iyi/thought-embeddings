@@ -84,8 +84,8 @@ fn a_holdout_scores_what_the_library_computes_with_its_basis_and_floors() -> Tes
   );
   assert_eq!(
     top1["floors"].as_array().map(Vec::len),
-    Some(6),
-    "length at 0, 1, 2 and each signature"
+    Some(7),
+    "length at 0, 1, 2, position and each signature"
   );
 
   Ok(())
@@ -321,25 +321,26 @@ fn the_default_floors_leave_out_the_ones_a_band_makes_vacuous() -> TestResult {
     .ok_or("floors")?
     .clone();
 
+  // Bins of 3 words: length 2 matches every candidate of a bin and equals chance; length 1 still tells 4 from 6.
   assert_eq!(
     floors.len(),
-    4,
-    "length 0 and the three signatures: length 1 and 2 equal chance in a band of 1"
+    6,
+    "length 0 and 1, position and the three signatures: length 2 equals chance in a bin of 3 words"
   );
 
   let words = run_case(&["--gallery", "cross-reader-band:1"])?;
   let out = text(&words.stdout);
 
   assert!(
-    out.contains("length +-1: left out") && out.contains("length +-2: left out"),
+    out.contains("length +-2: left out") && !out.contains("length +-1: left out"),
     "{out}"
   );
 
   // Asked for by name, a vacuous floor still runs, and the output says what it is.
-  let asked = run_case(&["--gallery", "cross-reader-band:1", "--floors", "length:1"])?;
+  let asked = run_case(&["--gallery", "cross-reader-band:1", "--floors", "length:2"])?;
 
   assert!(
-    text(&asked.stdout).contains("length +-1: kept as asked"),
+    text(&asked.stdout).contains("length +-2: kept as asked"),
     "{}",
     text(&asked.stdout)
   );

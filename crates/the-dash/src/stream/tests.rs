@@ -14,7 +14,8 @@ use the_runs::reader;
 use the_runs::testing::{self, Synthetic};
 use the_store::{Cancel, Key, Store};
 
-use super::{BATCH_BYTES, Batch, Frames, Message, Positions, Source, counts, serve_stream};
+use super::{BATCH_BYTES, Batch, Frames, Message, Positions, counts, serve_stream};
+use crate::api::Source;
 use crate::http::request::from_parts;
 use crate::http::{DashOptions, Limits, Shared};
 use support::{Checked, Events, Failure, PATIENCE, in_child, options, serve};
@@ -223,7 +224,8 @@ mod message_by_message {
   use the_store::Key;
 
   use super::super::render::event_id;
-  use super::super::{Message, Positions, Source};
+  use super::super::{Message, Positions};
+  use crate::api::Source;
 
   /// Writes one line of `run` as a `line` message.
   pub(super) fn write_line(
@@ -333,6 +335,67 @@ fn batched_bytes_equal_message_by_message_bytes() -> Checked {
 }
 
 #[test]
+fn two_streams_of_one_run_get_the_same_bytes_of_each_line() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let run = testing::run(
+    &store,
+    &Synthetic {
+      seed: 1731,
+      units: 20,
+      ..Synthetic::default()
+    },
+  )?;
+  let reader = the_runs::open(&store, &run.to_hex())?;
+  let lines: Vec<_> = reader.lines().iter().filter(|line| !line.lost).collect();
+  let shared = shared_over(&store, options().limits)?;
+  let short = &run.to_hex()[..16];
+
+  // Two streams of the run, each past its opening.
+  let mut bodies = Vec::new();
+
+  for _ in 0..2 {
+    let (status, frames) = open(&shared, &format!("/api/stream?runs={short}"), None)?;
+    assert_eq!(status, 200);
+    let (_, frames) = next_frame(frames.ok_or("a body")?, PATIENCE)?;
+    bodies.push(frames);
+  }
+
+  // Each line is rendered once, and both streams are sent the same message.
+  let mut messages = Vec::new();
+  let mut expected = Vec::new();
+  let mut positions = Positions::from([(run, None)]);
+
+  for line in &lines {
+    let (seq, text) = (line.line.seq, crate::api::encoded(&line.line)?);
+    messages.push(Message::line(run, seq, line.source, text.get()));
+
+    positions.insert(run, Some(seq));
+    let source = Source::of_line(&run, line.source, seq);
+    message_by_message::write_line(&mut expected, &positions, run, seq, &source, text.get())?;
+  }
+
+  shared.hub.send_batch(Some(&run), &messages);
+
+  let mut sent = Vec::new();
+
+  for frames in bodies {
+    let (frame, _) = next_frame(frames, PATIENCE)?;
+    sent.push(frame.ok_or("a frame")?);
+  }
+
+  assert_eq!(sent[0], sent[1], "the same bytes to both streams");
+  assert_eq!(
+    String::from_utf8_lossy(&sent[0]),
+    String::from_utf8_lossy(&expected),
+    "today's bytes, line by line"
+  );
+  assert_eq!(line_seqs(&String::from_utf8_lossy(&sent[0])).len(), lines.len());
+
+  Ok(())
+}
+
+#[test]
 fn a_full_queue_drops_the_stream_and_its_client_resumes_from_last_event_id() -> Checked {
   /// Messages one stream holds before it is dropped.
   const QUEUE: usize = 4;
@@ -353,12 +416,7 @@ fn a_full_queue_drops_the_stream_and_its_client_resumes_from_last_event_id() -> 
     .filter(|line| !line.lost)
     .map(|line| -> Result<_, Failure> {
       let text = crate::api::encoded(&line.line)?;
-      let message = Message::Line {
-        run,
-        seq: line.line.seq,
-        text: Arc::from(text.get()),
-        source: line.source,
-      };
+      let message = Message::line(run, line.line.seq, line.source, text.get());
 
       Ok((line.line.seq, message))
     })

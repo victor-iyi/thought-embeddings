@@ -11,6 +11,7 @@ mod view;
 use std::collections::HashMap;
 
 use serde::Serialize;
+use serde_json::value::RawValue;
 use the_runs::event::{Event, Line};
 use the_store::{Closed, Key};
 
@@ -218,18 +219,24 @@ impl Columns {
   /// a run that then passes the byte bound lets the least recently read others go, or goes itself.
   #[cfg(test)]
   pub fn extend(&mut self, run: &Key, line: &Line) {
-    self.grow(run, None, line);
+    self.grow(run, None, line, None);
   }
 
   /// Adds a line the tailer read from `run`'s journal, as a tail caught up with the columns of insert `generation`.
   /// Columns kept by a later insert are left alone: the tail may have read past lines they lack, and it adds lines only
   /// once it has caught up.
   pub(crate) fn extend_kept(&mut self, run: &Key, generation: u64, line: &Line) {
-    self.grow(run, Some(generation), line);
+    self.grow(run, Some(generation), line, None);
   }
 
-  /// Adds `line` to `run`'s kept columns, when kept under `generation` (any, for `None`) and newer than they hold.
-  fn grow(&mut self, run: &Key, generation: Option<u64>, line: &Line) {
+  /// [`Columns::extend_kept`] for a line the tail encoded already, as `text`: it is not encoded again.
+  pub(crate) fn extend_encoded(&mut self, run: &Key, generation: u64, line: &Line, text: &RawValue) {
+    self.grow(run, Some(generation), line, Some(text));
+  }
+
+  /// Adds `line` to `run`'s kept columns, when kept under `generation` (any, for `None`) and newer than they hold;
+  /// `text` is its encoding, when the caller has it.
+  fn grow(&mut self, run: &Key, generation: Option<u64>, line: &Line, text: Option<&RawValue>) {
     let Some(columns) = self.runs.get_mut(run) else {
       return;
     };
@@ -252,7 +259,7 @@ impl Columns {
     }
 
     let before = columns.bytes;
-    columns.push_tailed(line);
+    columns.push_tailed(line, text);
     self.total = self.total + columns.bytes - before;
 
     if self.total > self.max_bytes {

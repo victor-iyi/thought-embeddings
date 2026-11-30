@@ -433,6 +433,9 @@ fn column(card: &Scorecard, name: MetricName) -> Result<&[f64], DashError> {
   match name {
     MetricName::RankPercentile => Ok(&per_query.rank_percentile),
     MetricName::Mrr => Ok(&per_query.reciprocal),
+    MetricName::BitsLowerBound => {
+      Err(ApiError::NotFound("the bits lower bound is a bound over clusters, with no per-query column".into()).into())
+    }
     MetricName::Top(k) => per_query
       .ks
       .iter()

@@ -9,7 +9,7 @@ use the_store::{Cancel, Outcome, Recipe, Store};
 use super::{CachedFloors, FILE, recipe};
 use crate::artifacts::{produce, read_json, to_json, write_bytes};
 use crate::floor::source;
-use crate::rank::{KS, SCORE_BUDGET_BYTES, rank_many_counted};
+use crate::rank::{RANKED, SCORE_BUDGET_BYTES, rank_many_counted};
 use crate::{Fit, FloorInputs, FloorSpec, Gallery, Ranking, ScoreSource, VerdictError};
 
 /// What a batch did, counted: candidate passes, sources ranked, floors published and the most publishes in flight.
@@ -181,7 +181,7 @@ pub(in crate::artifacts) fn batch<T: Send>(
   let mut rankings = if all.is_empty() {
     Vec::new()
   } else {
-    rank_many_counted(gallery, &all, &KS, cancel, SCORE_BUDGET_BYTES, &meter.passes)?
+    rank_many_counted(gallery, &all, &RANKED, cancel, SCORE_BUDGET_BYTES, &meter.passes)?
   };
 
   // Every source is dropped here: only the rankings are held from now on.

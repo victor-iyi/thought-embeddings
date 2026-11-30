@@ -211,7 +211,7 @@ fn the_digest_names_the_vectors_the_archive_was_given() -> TestResult {
 }
 
 #[test]
-fn a_length_floor_at_the_gallery_band_ties_everything_and_equals_chance() -> TestResult {
+fn a_length_floor_spanning_the_gallery_bin_ties_everything_and_equals_chance() -> TestResult {
   let cohort = reading_cohort(4, 40, 0.4)?;
   let readings = &cohort.readings;
   let band = GallerySpec::CrossReaderLengthBand { tol: 1 };
@@ -226,27 +226,48 @@ fn a_length_floor_at_the_gallery_band_ties_everything_and_equals_chance() -> Tes
     )
   };
 
-  for tol in [1, 2] {
+  // Bins of 3 words: a tolerance of 2 or more matches every candidate of a bin.
+  for tol in [2, 3] {
     let ranking = floor(tol)?;
 
+    // A reader query's chance is a mean over its exchangeable stimuli, equal to its value up to rounding.
+    let pairs = ranking
+      .rank_percentile
+      .iter()
+      .zip(&ranking.chance.rank_percentile)
+      .chain(
+        ranking
+          .hits(1)
+          .unwrap_or(&[])
+          .iter()
+          .zip(ranking.chance_hits(1).unwrap_or(&[])),
+      );
+
     assert!(FloorSpec::Length { tol }.is_vacuous_on(band));
-    assert_eq!(
-      ranking.rank_percentile, ranking.chance.rank_percentile,
-      "tolerance {tol}"
-    );
-    assert_eq!(ranking.hits(1), ranking.chance_hits(1), "tolerance {tol}");
+
+    for (value, chance) in pairs {
+      assert!(
+        (value - chance).abs() < 1e-12,
+        "tolerance {tol}: {value} against {chance}"
+      );
+    }
   }
 
   let tight = floor(0)?;
 
   assert!(!FloorSpec::Length { tol: 0 }.is_vacuous_on(band));
+  assert!(!FloorSpec::Length { tol: 1 }.is_vacuous_on(band));
   assert_ne!(
     tight.rank_percentile, tight.chance.rank_percentile,
     "a tighter floor is informative"
   );
   assert_eq!(
     FloorSpec::defaults_for(band, &FloorInputs::default()),
-    vec![FloorSpec::Length { tol: 0 }]
+    vec![
+      FloorSpec::Length { tol: 0 },
+      FloorSpec::Length { tol: 1 },
+      FloorSpec::Position
+    ]
   );
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::CrossReader, &FloorInputs::default()),

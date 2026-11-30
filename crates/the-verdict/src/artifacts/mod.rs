@@ -25,10 +25,10 @@ use the_store::{Artifact, BoxError, Determinism, Outcome, Recipe, Store, StoreEr
 use crate::VerdictError;
 
 /// The version of the readings artifact's producer, bumped when it writes other bytes for the same inputs.
-pub const READINGS_VERSION: u32 = 2;
+pub const READINGS_VERSION: u32 = 3;
 
 /// The version of the floor artifact's producer, bumped when a floor ranks other values for the same inputs.
-pub const FLOOR_VERSION: u32 = 2;
+pub const FLOOR_VERSION: u32 = 4;
 
 /// The artifact of `recipe`, found in `store` or made by `build` into an empty staging directory.
 ///

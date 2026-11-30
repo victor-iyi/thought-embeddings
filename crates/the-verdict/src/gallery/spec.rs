@@ -10,9 +10,12 @@ use serde::{Deserialize, Serialize};
 /// | Spec | Candidates of query `i` | Positives |
 /// | --- | --- | --- |
 /// | [`CrossReader`](Self::CrossReader) | every gallery reading of another subject | readings of the same stimulus |
-/// | [`CrossReaderLengthBand`](Self::CrossReaderLengthBand) | the same, word counts within `tol` | the same |
+/// | [`CrossReaderLengthBand`](Self::CrossReaderLengthBand) | the same, whose stimulus is in the query's length bin | the same |
 /// | [`Text`](Self::Text) | every text | the text of the query's stimulus |
-/// | [`TextLengthBand`](Self::TextLengthBand) | texts whose gallery length is within `tol` | the same |
+/// | [`TextLengthBand`](Self::TextLengthBand) | texts whose gallery length is in the query's length bin | the same |
+///
+/// A length bin ([`GallerySpec::length_bin`]) is one cell of a fixed partition of lengths into bins of `2 tol + 1`
+/// words, so a bin holds as many lengths as a window of `+-tol` would, but is not centred on the query.
 ///
 /// # Examples
 ///
@@ -23,7 +26,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// assert_eq!(spec.positives(), Positives::OneText);
 /// assert_eq!(spec.band(), Some(1));
-/// assert_eq!(spec.to_string(), "text, length band +-1");
+/// assert_eq!(spec.to_string(), "text, length bins of 3 words");
 /// assert_eq!(spec.label(), "text_length_band:1");
 /// assert_eq!("text_length_band:1".parse(), Ok(spec));
 /// ```
@@ -32,16 +35,16 @@ use serde::{Deserialize, Serialize};
 pub enum GallerySpec {
   /// Other subjects' readings; positives are their readings of the query's stimulus.
   CrossReader,
-  /// Other subjects' readings whose word count is within `tol` of the query's.
+  /// Other subjects' readings whose stimulus length is in the query's stimulus's length bin.
   CrossReaderLengthBand {
-    /// The largest word-count difference a candidate may have.
+    /// The half-width of a bin: bins are `2 tol + 1` words wide.
     tol: u32,
   },
   /// Distinct texts, one vector each; the positive is the query's own text.
   Text,
-  /// Texts whose gallery length (the median word count of their readings) is within `tol` of the query's.
+  /// Texts whose gallery length (the median word count of their readings) is in the query's length bin.
   TextLengthBand {
-    /// The largest word-count difference a candidate may have.
+    /// The half-width of a bin: bins are `2 tol + 1` words wide.
     tol: u32,
   },
 }
@@ -56,13 +59,47 @@ impl GallerySpec {
     }
   }
 
-  /// The word-count tolerance of a length band, `None` for a full gallery.
+  /// The bin half-width of a banded gallery, `None` for a full gallery.
   #[must_use]
   pub const fn band(self) -> Option<u32> {
     match self {
       Self::CrossReaderLengthBand { tol } | Self::TextLengthBand { tol } => Some(tol),
       Self::CrossReader | Self::Text => None,
     }
+  }
+
+  /// The stratum a length falls in on a banded gallery: the length itself at `tol` 0, otherwise
+  /// `floor(length / (2 tol + 1))`; `None` for an unknown (NaN) length and on a full gallery, which has no strata.
+  ///
+  /// A query's candidates are the entries of its own stratum, so the reported chance is the exact chance of a scorer
+  /// that knows the gallery but not the query's place in its bin.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::GallerySpec;
+  ///
+  /// let spec = GallerySpec::TextLengthBand { tol: 1 };
+  ///
+  /// assert_eq!(spec.length_bin(5.0), Some(1.0), "3, 4 and 5 words");
+  /// assert_eq!(spec.length_bin(6.0), Some(2.0), "6, 7 and 8 words");
+  /// assert_eq!(GallerySpec::TextLengthBand { tol: 0 }.length_bin(4.5), Some(4.5), "exact at tol 0");
+  /// assert_eq!(spec.length_bin(f64::NAN), None);
+  /// assert_eq!(GallerySpec::Text.length_bin(5.0), None);
+  /// ```
+  #[must_use]
+  pub fn length_bin(self, length: f64) -> Option<f64> {
+    let tol = self.band()?;
+
+    if !length.is_finite() {
+      return None;
+    }
+
+    if tol == 0 {
+      return Some(length);
+    }
+
+    Some((length / f64::from(2 * tol + 1)).floor())
   }
 
   /// Whether the candidates are texts rather than readings.
@@ -118,8 +155,19 @@ impl GallerySpec {
 }
 
 /// A gallery label [`GallerySpec::label`] did not write.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::GallerySpec;
+///
+/// let error = "everyone".parse::<GallerySpec>().unwrap_err();
+/// assert!(error.to_string().starts_with(r#"unknown gallery label "everyone"; choose one of cross_reader"#));
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("unknown gallery label {0:?}; use cross_reader, cross_reader_length_band:TOL, text or text_length_band:TOL")]
+#[error(
+  "unknown gallery label {0:?}; choose one of cross_reader, cross_reader_length_band:TOL, text, text_length_band:TOL"
+)]
 pub struct UnknownGallery(pub String);
 
 impl FromStr for GallerySpec {
@@ -178,11 +226,11 @@ pub enum GalleryKind {
 pub enum GalleryName {
   /// Every other subject's reading of every stimulus.
   CrossReader,
-  /// The same, narrowed to readings within a length band.
+  /// The same, narrowed to readings of the query's length bin.
   CrossReaderBand,
   /// One candidate per stimulus text.
   Text,
-  /// The same, narrowed to texts within a length band.
+  /// The same, narrowed to texts of the query's length bin.
   TextBand,
 }
 
@@ -211,6 +259,18 @@ impl GalleryName {
 }
 
 /// A gallery name and a tolerance that do not go together; each front end adds how its users write a tolerance.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::GalleryName;
+///
+/// let missing = GalleryName::TextBand.spec(None).unwrap_err();
+/// assert_eq!(missing.to_string(), "the gallery `text-band` needs a tolerance");
+///
+/// let extra = GalleryName::Text.spec(Some(2)).unwrap_err();
+/// assert_eq!(extra.to_string(), "the gallery `text` has no length band, so it takes no tolerance");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BandMismatch {
   /// A banded gallery was named without its tolerance.
@@ -226,7 +286,8 @@ impl fmt::Display for GallerySpec {
     let name = if self.is_text() { "text" } else { "cross-reader" };
 
     match self.band() {
-      Some(tol) => write!(f, "{name}, length band +-{tol}"),
+      Some(0) => write!(f, "{name}, exact length"),
+      Some(tol) => write!(f, "{name}, length bins of {} words", 2 * tol + 1),
       None => f.write_str(name),
     }
   }

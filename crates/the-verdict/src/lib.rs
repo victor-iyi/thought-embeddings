@@ -5,10 +5,13 @@
 //!
 //! - [`Readings`]: the queries and candidates, one row per reading or trial (subject, task, stimulus, length).
 //! - [`Gallery`]: what each query is ranked against ([`GallerySpec`]: other readers of the same stimulus, or the
-//!   texts, either whole or in a word-count band), with a key that digests everything it ranks.
+//!   texts, either whole or in a fixed word-count bin), with a key that digests everything it ranks, and the
+//!   [`Presentation`] its reader queries were shown in.
 //! - [`rank`]: every query through [`first_hit_under_ties`], which breaks ties uniformly in expectation, with scores
 //!   from a [`ScoreSource`] ([`Cosine`] in blocks of f64 products, or a [`Precomputed`] matrix). A query without a
-//!   positive is excluded and counted, never scored zero. [`rank_many`] ranks several sources of one gallery in one
+//!   positive is excluded and counted, never scored zero. Its [`Chance`] is a uniformly random ranking on a text
+//!   gallery, and on a reader gallery the mean over the stimuli the same other subjects read, so a scorer that tells
+//!   subjects apart but knows no stimulus scores at it. [`rank_many`] ranks several sources of one gallery in one
 //!   pass, each query's candidates listed once, each ranking the same as [`rank`]'s.
 //! - [`Metric`]: a value that travels with its interval, chance level, binomial tail, [`Basis`] (dataset, gallery,
 //!   positives, denominator, query counts, candidates, fit) and floors; printing it prints all of them.
@@ -81,8 +84,10 @@
 //! ```
 
 pub mod artifacts;
+mod bits;
 mod error;
 mod fit;
+mod flip;
 mod floor;
 mod frames;
 mod gallery;
@@ -102,8 +107,17 @@ pub use artifacts::{
   SCORECARD_VERSION, ScorecardRequest, StoredGaze, StoredReadings, StoredUnitReadings, cached_scorecard,
   column_readings, frame_readings, stored_gaze, unit_readings,
 };
+pub use bits::{
+  BITS_ALPHA, BITS_CUTS, Bits, BitsBasis, BitsBound, BitsFloor, BitsForm, BitsRefusal, BitsRefusalKind, ClusterKey,
+  ClusteredHits, POOLED_LABEL, bits_lower_bound,
+};
 pub use error::{EmbeddingSide, NpzError, VerdictError};
 pub use fit::{Fit, FitBasis, ModelFit};
+pub use flip::{
+  EXACT_SUBJECTS, FLIP_CLAIM, FLIP_DRAWS, FlipOptions, FlipReading, FlipRefusal, FlipRefusalKind, Residual,
+  ResidualBasis, SharedMean, SharedMeanReport, SharedMeanRequest, SubjectBlocks, SubjectFlip, shared_mean_test,
+  subject_sign_flip,
+};
 pub use floor::{
   DEFAULT_RIDGE, FLOOR_FORMS, FloorInputs, FloorNameError, FloorSpec, FloorSweep, FloorsOver, FoldFloors,
   NamedFeatures, PieceCounts, SignatureKind, TextTargets, TooFewTexts, features_to_text_rows, floor_ranking,
@@ -113,7 +127,9 @@ pub use frames::{
   FrameReadings, GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, Selection, UnitReadings, gaze_features, gaze_features_from,
   has_gaze_route,
 };
-pub use gallery::{BandMismatch, Gallery, GalleryKind, GalleryName, GallerySpec, Positives, UnknownGallery};
+pub use gallery::{
+  BandMismatch, Gallery, GalleryKind, GalleryName, GallerySpec, Positives, Presentation, UnknownGallery,
+};
 pub use kernel::{FirstHit, TIE_TOLERANCE, chance_rank_percentile, first_hit_under_ties, rank_percentile};
 pub use loso::{
   FOLD_ALPHA, FoldBasis, LosoSummary, MissingCell, MissingReason, PlanCell, PlanGroup, PlanSummary, Spread, plan_card,
@@ -122,7 +138,7 @@ pub use loso::{
 pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Summary, UnknownMetric};
 pub use npz::{NpyArray, NpyData, Npz, NpzReadings, NpzWriter, TextVectors};
 pub use probe::{PROBE_RIDGE, PROBE_SEED, ProbeResult, ProbeTarget, length_probe};
-pub use rank::{Chance, KS, Ranking, rank, rank_many, rank_many_with_budget, rank_with_budget};
+pub use rank::{Chance, KS, RANKED, Ranking, rank, rank_many, rank_many_with_budget, rank_with_budget};
 pub use readings::{ReadingColumns, Readings};
 pub use score::{Cosine, Embeddings, NORM_EPSILON, Normalised, Precomputed, ScoreSource};
 pub use scorecard::{PerQuery, Scorecard, ScoringContext, evaluate, floor_scorecards, scorecard};

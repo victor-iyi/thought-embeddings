@@ -1,6 +1,7 @@
 //! [`rank`]: every query of a gallery through the kernel, in blocks, with the exclusion rule and chance per query;
 //! [`rank_many`]: several score sources of one gallery in that same pass.
 
+mod chance;
 mod many;
 
 #[cfg(test)]
@@ -20,6 +21,10 @@ use crate::{Gallery, ScoreSource, VerdictError};
 /// The top-K cut-offs a scorecard reports.
 pub const KS: [u32; 3] = [1, 5, 10];
 
+/// The cut-offs a scorecard's rankings hold: [`KS`] and every cut of [`BITS_CUTS`](crate::BITS_CUTS), rising, so a
+/// scorecard's bits bound and its floors' read the same rankings as its metrics.
+pub const RANKED: [u32; 13] = [1, 4, 5, 10, 16, 64, 256, 1024, 4096, 16_384, 65_536, 262_144, 1_048_576];
+
 /// The most queries scored per task: one dense product of this many rows against the universe.
 const BLOCK_ROWS: usize = 32;
 
@@ -27,14 +32,19 @@ const BLOCK_ROWS: usize = 32;
 /// universe is large enough that [`BLOCK_ROWS`] of them would not fit its share.
 pub(crate) const SCORE_BUDGET_BYTES: usize = 64 << 20;
 
-/// The chance level of each scored query: what a uniformly random ranking of its candidates expects.
+/// The chance level of each scored query: what a scorer that knows nothing of the query's stimulus expects.
+///
+/// On a text gallery (one candidate per text) that is a uniformly random ranking of the candidates. On a reader
+/// gallery (one candidate per reading, blocks of uneven size) it is the mean of the query's own first-hit
+/// expectations over the candidate stimuli read by the same candidate subjects as its own, so a scorer that tells
+/// subjects apart but knows no stimulus scores at it on average.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Chance {
   /// Per K (in [`Ranking::ks`] order), the probability that the first positive is within the top K.
   pub hit_at: Vec<Vec<f64>>,
   /// The expected reciprocal rank.
   pub reciprocal: Vec<f64>,
-  /// The expected rank percentile, `chance_rank_percentile(n, k)`.
+  /// The expected rank percentile: `chance_rank_percentile(n, k)` on a text gallery.
   pub rank_percentile: Vec<f64>,
 }
 
@@ -132,6 +142,8 @@ struct Scored {
   hits: Vec<f64>,
   /// Chance hit probabilities per K.
   chance_hits: Vec<f64>,
+  /// Chance rank.
+  chance_rank: f64,
   /// Chance reciprocal rank.
   chance_reciprocal: f64,
 }
@@ -276,7 +288,7 @@ fn assemble(scored: Vec<Scored>, ks: &[u32], total: usize, excluded: usize, unla
     ranking
       .chance
       .rank_percentile
-      .push(crate::chance_rank_percentile(candidates, query.positives as usize));
+      .push(rank_percentile(query.chance_rank, candidates));
 
     for (column, hit) in ranking.hit_at.iter_mut().zip(query.hits) {
       column.push(hit);

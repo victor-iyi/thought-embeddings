@@ -1,7 +1,12 @@
 //! What a number must not hide: the model's declared training set, non-finite embeddings, a floor's own fit, folds
-//! averaged across bases, and the intervals a scorecard draws in one pass.
+//! averaged across bases, the intervals a scorecard draws in one pass, a chance a scorer without stimulus content
+//! cannot beat, and a presentation order every subject shared.
 
 mod common;
+#[path = "honesty/presentation.rs"]
+mod presentation;
+#[path = "honesty/strata.rs"]
+mod strata;
 
 use common::fold::TestResult;
 use common::{reading_cohort, trial_cohort};

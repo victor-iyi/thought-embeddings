@@ -1,15 +1,20 @@
 //! [`Gallery`]: the queries of a scoring and, for each, the candidates it is ranked against.
 
 mod finite;
+mod presentation;
 mod spec;
 
 #[cfg(test)]
 mod tests;
 
+pub use presentation::Presentation;
 pub use spec::{BandMismatch, GalleryKind, GalleryName, GallerySpec, Positives, UnknownGallery};
+
+use std::collections::BTreeMap;
 
 use the_store::{Hex, Key};
 
+use crate::readings::UNKNOWN_PLACE;
 use crate::{Readings, VerdictError};
 
 /// The subject recorded for a text candidate, which no reader matches.
@@ -23,8 +28,9 @@ pub(crate) fn short_key(key: &Key) -> Hex<6> {
   Hex::from_bytes(head)
 }
 
-/// The derive-key context of gallery keys; a change to what a key covers changes it.
-const KEY_CONTEXT: &str = "thought-embeddings the-verdict gallery v1";
+/// The derive-key context of gallery keys; a change to what a key covers, or to which candidates a key's spec
+/// admits, changes it.
+const KEY_CONTEXT: &str = "thought-embeddings the-verdict gallery v2";
 
 /// One side of a gallery (its queries, or its candidate universe) in columns.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,15 +43,18 @@ struct Side {
   stimulus: Vec<u64>,
   /// Word counts in the gallery's unit, NaN when unknown.
   length: Vec<f64>,
+  /// Presentation places ([`Readings::place`]), [`UNKNOWN_PLACE`] when unknown or for a text.
+  place: Vec<u64>,
 }
 
 impl Side {
   /// Appends one entry.
-  fn push(&mut self, row: u32, subject: u32, stimulus: u64, length: f64) {
+  fn push(&mut self, row: u32, subject: u32, stimulus: u64, length: f64, place: u64) {
     self.rows.push(row);
     self.subject.push(subject);
     self.stimulus.push(stimulus);
     self.length.push(length);
+    self.place.push(place);
   }
 
   /// Feeds every column into a key.
@@ -57,6 +66,7 @@ impl Side {
       hasher.update(&self.subject[index].to_le_bytes());
       hasher.update(&self.stimulus[index].to_le_bytes());
       hasher.update(&self.length[index].to_bits().to_le_bytes());
+      hasher.update(&self.place[index].to_le_bytes());
     }
   }
 }
@@ -65,8 +75,8 @@ impl Side {
 ///
 /// A query's candidates are computed when it is ranked ([`Gallery::candidates`]), so a gallery holds two columns'
 /// worth of rows, never a query-by-candidate table. Query rows without a stimulus are dropped and counted
-/// ([`Gallery::unlabelled`]). The key is a digest of the spec and of every row, subject, stimulus and length it
-/// ranks, so two galleries with one key rank the same queries against the same candidates.
+/// ([`Gallery::unlabelled`]). The key is a digest of the spec and of every row, subject, stimulus, length and
+/// presentation place it ranks, so two galleries with one key rank the same queries against the same candidates.
 ///
 /// # Examples
 ///
@@ -114,8 +124,12 @@ pub struct Gallery {
 }
 
 impl Gallery {
-  /// A reader gallery ([`GallerySpec::CrossReader`] or its length band): `queries` ranked against the readings of
+  /// A reader gallery ([`GallerySpec::CrossReader`] or its length bins): `queries` ranked against the readings of
   /// `gallery` (rows of `readings`) by other subjects.
+  ///
+  /// Every reading's length is its stimulus's length ([`Readings::stimulus_lengths`]), on queries and candidates
+  /// alike, so the length bins stratify stimuli: two readings of one text that a source segmented differently share
+  /// a bin, and a positive is never dropped for a word count of its own.
   ///
   /// # Errors
   ///
@@ -132,7 +146,8 @@ impl Gallery {
       )));
     }
 
-    let (query_side, unlabelled) = query_side(readings, queries, |row| reading_length(readings, row))?;
+    let medians = readings.stimulus_lengths();
+    let (query_side, unlabelled) = query_side(readings, queries, |row| stimulus_length(readings, &medians, row))?;
     let mut universe = Side::default();
 
     for &row in gallery {
@@ -141,18 +156,19 @@ impl Gallery {
         index,
         readings.subject(row),
         readings.stimulus(row),
-        reading_length(readings, row),
+        stimulus_length(readings, &medians, row),
+        place(readings, row),
       );
     }
 
     Ok(Self::finish(spec, query_side, universe, unlabelled))
   }
 
-  /// A text gallery ([`GallerySpec::Text`] or its length band): `queries` ranked against `texts`, one candidate
+  /// A text gallery ([`GallerySpec::Text`] or its length bins): `queries` ranked against `texts`, one candidate
   /// per text, whose gallery lengths are `text_lengths` (NaN when unknown; see [`Gallery::text_lengths`]).
   ///
   /// A query's length is its stimulus's gallery length, or its own word count when its stimulus is not a text of
-  /// the gallery, so both sides of a band are in one unit.
+  /// the gallery, so both sides of a bin are in one unit.
   ///
   /// # Errors
   ///
@@ -190,7 +206,7 @@ impl Gallery {
       }
 
       let index = u32::try_from(index).map_err(|_| VerdictError::Gallery("more than u32::MAX texts".into()))?;
-      universe.push(index, NO_SUBJECT, text, length);
+      universe.push(index, NO_SUBJECT, text, length, UNKNOWN_PLACE);
     }
 
     let (query_side, unlabelled) = query_side(readings, queries, |row| {
@@ -269,6 +285,26 @@ impl Gallery {
   #[must_use]
   pub fn query_stimulus(&self, query: usize) -> u64 {
     self.queries.stimulus[query]
+  }
+
+  /// The presentation place ([`Readings::place`]) of query `query`, `None` when unknown.
+  ///
+  /// # Panics
+  ///
+  /// When `query` is not below [`Gallery::query_count`].
+  #[must_use]
+  pub fn query_place(&self, query: usize) -> Option<u64> {
+    Some(self.queries.place[query]).filter(|&place| place != UNKNOWN_PLACE)
+  }
+
+  /// The presentation place of universe entry `candidate`, `None` when unknown and for every text.
+  ///
+  /// # Panics
+  ///
+  /// When `candidate` is not below [`Gallery::universe_len`].
+  #[must_use]
+  pub fn universe_place(&self, candidate: usize) -> Option<u64> {
+    Some(self.universe.place[candidate]).filter(|&place| place != UNKNOWN_PLACE)
   }
 
   /// The length of query `query` in the gallery's unit, `None` when unknown.
@@ -353,16 +389,52 @@ impl Gallery {
 
   /// Fills `out` with the universe indexes of query `query`'s candidates, in universe order.
   ///
+  /// A banded gallery keeps the candidates in the query's length bin ([`GallerySpec::length_bin`]): a fixed
+  /// partition of lengths, never a window centred on the query, so the candidate set says nothing about where in its
+  /// bin the query's length lies, and its chance level is exact for a scorer that knows only the gallery.
+  ///
   /// # Panics
   ///
   /// When `query` is not below [`Gallery::query_count`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{Gallery, GallerySpec, ReadingColumns, Readings};
+  ///
+  /// // One reader of texts of 3, 4, 5 and 6 words; bins of width 3 are 3..=5 and 6..=8.
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into()],
+  ///   tasks: vec!["read".into()],
+  ///   subject: vec![0; 4],
+  ///   task: vec![0; 4],
+  ///   stimulus: vec![1, 2, 3, 4],
+  ///   length: vec![3, 4, 5, 6],
+  ///   recording: None,
+  /// })?;
+  /// let texts = [1, 2, 3, 4];
+  /// let lengths = Gallery::text_lengths(&readings, &texts);
+  /// let gallery = Gallery::text(GallerySpec::TextLengthBand { tol: 1 }, &readings, &[2], &texts, &lengths)?;
+  ///
+  /// let mut candidates = Vec::new();
+  /// gallery.candidates(0, &mut candidates);
+  ///
+  /// // A window centred on 5 would hold 4, 5 and 6; the bin holds 3, 4 and 5.
+  /// assert_eq!(candidates, vec![0, 1, 2]);
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
   pub fn candidates(&self, query: usize, out: &mut Vec<u32>) {
     out.clear();
 
     let subject = self.queries.subject[query];
-    let length = self.queries.length[query];
-    let band = self.spec.band();
+    let spec = self.spec;
+    let bin = spec.length_bin(self.queries.length[query]);
     let universe = &self.universe;
+
+    // A banded query of unknown length has no bin, so no candidate.
+    if spec.band().is_some() && bin.is_none() {
+      return;
+    }
 
     // Construction caps the universe at u32::MAX entries.
     let size = u32::try_from(universe.rows.len()).unwrap_or(u32::MAX);
@@ -370,9 +442,9 @@ impl Gallery {
     for candidate in 0..size {
       let index = candidate as usize;
       let other_reader = universe.subject[index] != subject;
-      let in_band = band.is_none_or(|tol| within(length, universe.length[index], tol));
+      let same_bin = spec.band().is_none() || spec.length_bin(universe.length[index]) == bin;
 
-      if other_reader && in_band {
+      if other_reader && same_bin {
         out.push(candidate);
       }
     }
@@ -397,6 +469,17 @@ pub(crate) fn within(a: f64, b: f64, tol: u32) -> bool {
 /// A reading's own word count as a gallery length, NaN when unknown.
 fn reading_length(readings: &Readings, row: usize) -> f64 {
   readings.length(row).map_or(f64::NAN, f64::from)
+}
+
+/// A reading's stimulus length (`medians`, from [`Readings::stimulus_lengths`]) as a gallery length, NaN when its
+/// stimulus has no reading of known length.
+fn stimulus_length(readings: &Readings, medians: &BTreeMap<u64, f64>, row: usize) -> f64 {
+  medians.get(&readings.stimulus(row)).copied().unwrap_or(f64::NAN)
+}
+
+/// A reading's presentation place, [`UNKNOWN_PLACE`] when unknown.
+fn place(readings: &Readings, row: usize) -> u64 {
+  readings.place(row).unwrap_or(UNKNOWN_PLACE)
 }
 
 /// `row` as a u32, refused when it is past `readings`.
@@ -429,7 +512,13 @@ fn query_side(
       continue;
     }
 
-    side.push(index, readings.subject(row), readings.stimulus(row), length(row));
+    side.push(
+      index,
+      readings.subject(row),
+      readings.stimulus(row),
+      length(row),
+      place(readings, row),
+    );
   }
 
   Ok((side, unlabelled))

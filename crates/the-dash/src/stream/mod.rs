@@ -33,11 +33,11 @@ use the_store::Key;
 use the_store::io::Lane;
 use tokio::sync::mpsc::Receiver;
 
-use crate::api::{Sent, Source};
+use crate::api::Sent;
 use crate::http::Shared;
 use crate::http::request::Request;
 use crate::http::response::Response;
-use render::{Batch, write_line, write_message};
+use render::{Batch, write_line, write_message, write_shared_line};
 
 /// The errors of the `stream` module.
 ///
@@ -352,8 +352,8 @@ impl Pump {
   /// off the runtime from where they are now (a segment, after a seal removed the stretch they were in). `false` when
   /// the server stopped during that read.
   async fn render(&mut self, message: Message, batch: &mut Batch) -> bool {
-    let (run, seq, text, source) = match message {
-      Message::Line { run, seq, text, source } => (run, seq, text, source),
+    let (run, seq, body) = match message {
+      Message::Line { run, seq, body } => (run, seq, body),
       other => {
         batch.push(|buffer| write_message(buffer, &other));
         return true;
@@ -380,9 +380,7 @@ impl Pump {
     }
 
     self.positions.insert(run, Some(seq));
-
-    let source = Source::of_line(&run, source, seq);
-    batch.push(|buffer| write_line(buffer, &self.positions, run, seq, &source, &text));
+    batch.push(|buffer| write_shared_line(buffer, &self.positions, &body));
 
     true
   }
