@@ -7,9 +7,10 @@ use the_runs::claims::Claimer;
 
 use super::tail::{Ended, Entry, TailJob, Trained};
 use super::{Pick, SlotParts, SlotState, Worker};
+use crate::contrastive::Inputs;
 use crate::contrastive::run_planned;
 use crate::error::TrainError;
-use crate::evaluate::{HeldOutLeg, embed_leg};
+use crate::evaluate::{HeldOutLeg, embed_leg_on};
 use crate::lifecycle::{FinishedRun, OpenUploads, Outcome};
 use crate::matrix::inputs::Checked;
 use crate::plan::PlannedRun;
@@ -27,7 +28,7 @@ thread_local! {
 
 impl<'w> Worker<'w> {
   /// Checks a picked run's inputs and trains it, embeds its held-out readings when the options ask, gives the device
-  /// up, and hands the rest to the slot's tail.
+  /// up, hands the rest to the slot's tail, and starts the slots `auto` adds once the run's peak is known.
   ///
   /// # Errors
   ///
@@ -41,6 +42,8 @@ impl<'w> Worker<'w> {
   ) -> Result<(), TrainError> {
     let Pick { index, run, claimer } = pick;
     let (ended, uploads, error) = self.attempt(index, run, claimer, slot, scope);
+    // Measured before `idle` may clean the allocator up: what it reserves then is the run's peak.
+    let added = self.measured(&ended);
 
     self.idle(run);
 
@@ -51,6 +54,10 @@ impl<'w> Worker<'w> {
       ended,
       uploads,
     });
+
+    for index in added {
+      scope.spawn(move || self.slot(scope, index));
+    }
 
     error.map_or(Ok(()), Err)
   }
@@ -126,7 +133,7 @@ impl<'w> Worker<'w> {
       Ok((Outcome::Finished(done), uploads)) => {
         tracing::info!(run = %run.name, "run finished");
 
-        let held = self.held(&done, slot);
+        let held = self.held(&done, *inputs, slot);
 
         (
           Ended::Finished(Box::new(Trained {
@@ -139,7 +146,7 @@ impl<'w> Worker<'w> {
         )
       }
       Ok((Outcome::Hit(done), uploads)) => {
-        let held = self.held(&done, slot);
+        let held = self.held(&done, *inputs, slot);
 
         (
           Ended::Finished(Box::new(Trained {
@@ -181,15 +188,30 @@ impl<'w> Worker<'w> {
     }
   }
 
-  /// The device leg of `done`'s held-out evaluation, when the options ask for one; the slot's next pick is taken,
-  /// and its run built, while the embedding's last read is queued, when the slot builds ahead.
-  fn held<'s>(&'s self, done: &FinishedRun, slot: &mut SlotState<'s, 'w>) -> Option<Result<HeldOutLeg, TrainError>> {
+  /// The device leg of `done`'s held-out evaluation, when the options ask for one, on `inputs`, the fold's inputs the
+  /// run trained on (rebuilt only when they do not make its key); the slot's next pick is taken, and its run built,
+  /// while the embedding's last read is queued, when the slot builds ahead.
+  fn held<'s>(
+    &'s self,
+    done: &FinishedRun,
+    inputs: Inputs,
+    slot: &mut SlotState<'s, 'w>,
+  ) -> Option<Result<HeldOutLeg, TrainError>> {
     if !self.options.evaluate {
       return None;
     }
 
+    let given = Some(inputs);
+
     if !self.builds_ahead(slot) {
-      return Some(embed_leg(&self.reading, done, self.compute, self.cancel, None));
+      return Some(embed_leg_on(
+        &self.reading,
+        done,
+        given,
+        self.compute,
+        self.cancel,
+        None,
+      ));
     }
 
     let mut step = || -> Result<(), TrainError> {
@@ -198,9 +220,10 @@ impl<'w> Worker<'w> {
       Ok(())
     };
 
-    Some(embed_leg(
+    Some(embed_leg_on(
       &self.reading,
       done,
+      given,
       self.compute,
       self.cancel,
       Some(&mut step),

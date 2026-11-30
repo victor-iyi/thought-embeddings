@@ -1,6 +1,7 @@
-//! The worker's overlaps change nothing it reports: the tail, the run prepared ahead, the slot's one feed pool and
-//! the allocator's cleanup on a fold change. Each overlap on and off gives the same outcome, reports and scorecards;
-//! a run's record and every segment reach the tier before its claim is given back; no key is pushed twice.
+//! The worker's overlaps change nothing it reports: the tail, the run prepared ahead, the slot's one feed pool, the
+//! allocator's cleanup on a fold change and the slots `auto` adds. Each overlap on and off, and every slot count, gives
+//! the same outcome, reports and scorecards; a run's record and every segment reach the tier before its claim is given
+//! back; no key is pushed twice.
 
 use std::error::Error;
 use std::fs::File;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use the_compute::NUMERICS_EPOCH;
+use the_compute::{Compute, NUMERICS_EPOCH};
 use the_runs::artifacts::{SEGMENT_KIND, report_recipe};
 use the_runs::claims::LIFETIME;
 use the_store::{Cancel, Key, Store};
@@ -18,14 +19,17 @@ use super::early::{BUILT_AHEAD, room};
 use super::options::Steering;
 use super::prepare::Ahead;
 use super::run::{CLEANUPS, above};
+use super::slots::Sizing;
 use super::tail::Tail;
 use super::{Overlap, SlotState, Steer, WorkOptions, WorkOutcome, Worker, work_overlapped, work_with};
 use crate::catalog::Catalog;
+use crate::error::TrainError;
 use crate::evaluate::{HeldOutLeg, embed_leg, score_leg};
 use crate::lifecycle::{Lifecycle, Point, find_finished};
 use crate::matrix::inputs::{Checked, check};
 use crate::matrix::logged::{Event, Logged, pools_seen};
 use crate::plan::{Plan, plan};
+use crate::recipe::Slots;
 use crate::testing::{HashedText, demo_catalogue, demo_plan_options, test_compute};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -174,12 +178,27 @@ fn worked(root: &Path, overlap: Overlap, folds: usize) -> Result<Worked, Box<dyn
 
 /// [`worked`] under the worker options `options`.
 fn worked_with(root: &Path, overlap: Overlap, folds: usize, options: &WorkOptions) -> Result<Worked, Box<dyn Error>> {
+  worked_by(root, folds, |store, plan, compute, cancel| {
+    work_overlapped(store, plan, compute, options, &HashedText, cancel, overlap)
+  })
+}
+
+/// The plan of `folds` folds through the tier under `root`, worked by `work`.
+///
+/// # Examples
+///
+/// [`worked_with`] is one call of it; `raised` hands it a worker whose device is faked.
+fn worked_by(
+  root: &Path,
+  folds: usize,
+  work: impl FnOnce(&Store, &Plan, &Compute, &Cancel) -> Result<WorkOutcome, TrainError>,
+) -> Result<Worked, Box<dyn Error>> {
   let (store, plan, tier) = planned(root, folds, false)?;
   let compute = test_compute()?;
   let cancel = Cancel::new();
 
   let _earlier = pools_seen();
-  let outcome = work_overlapped(&store, &plan, &compute, options, &HashedText, &cancel, overlap)?;
+  let outcome = work(&store, &plan, &compute, &cancel)?;
   let pools = pools_seen();
 
   let claims_left = tier.claims_now()?.len();
@@ -284,6 +303,32 @@ fn serial() -> Result<&'static Worked, Box<dyn Error>> {
   static CELL: OnceLock<Result<Worked, String>> = OnceLock::new();
 
   fixture(&CELL, "serial", |root| worked(root, Overlap::none(), 2))
+}
+
+/// The peak the device faked by [`raised`] reports after a run: a third of its memory.
+const FAKE_PEAK: u64 = 1 << 30;
+
+/// Two folds of two seeds, the default overlap, with the recipe's `auto` slots on a device faked to report three
+/// times [`FAKE_PEAK`]: one slot until the first run finishes, then the two its peak leaves room for.
+fn raised() -> Result<&'static Worked, Box<dyn Error>> {
+  /// The fixture.
+  static CELL: OnceLock<Result<Worked, String>> = OnceLock::new();
+
+  fixture(&CELL, "raised", |root| {
+    let options = through_tier();
+
+    worked_by(root, 2, |store, plan, compute, cancel| {
+      let steering = Steering {
+        lifetime: LIFETIME,
+        configure: None,
+        overlap: Overlap::default(),
+      };
+      let mut worker = Worker::new(store, plan, compute, &options, &HashedText, cancel, steering)?;
+      worker.sizing = Sizing::faked(Slots::Auto, Some(3 * FAKE_PEAK), 0, |_| Some(FAKE_PEAK));
+
+      worker.work()
+    })
+  })
 }
 
 /// Two folds of two seeds, the default overlap.
@@ -1002,6 +1047,40 @@ fn uploads_run_only_with_one_slot() -> TestResult {
       slot.tail.close(Vec::new());
     });
   }
+
+  Ok(())
+}
+
+#[test]
+fn auto_slots_raised_after_the_first_run_give_the_same_runs_reports_and_journals_as_one_slot() -> TestResult {
+  let one = serial()?;
+  let raised = raised()?;
+
+  assert_eq!(one.outcome.slots, 1, "{:?}", one.outcome);
+  assert_eq!(
+    raised.outcome.slots, 2,
+    "the first run's peak leaves room for two: {:?}",
+    raised.outcome
+  );
+
+  let sorted = |keys: &[Key]| {
+    let mut keys = keys.to_vec();
+    keys.sort();
+
+    keys
+  };
+
+  assert_eq!(
+    sorted(&raised.outcome.finished),
+    sorted(&one.outcome.finished),
+    "every run, trained once"
+  );
+  assert_eq!(raised.reports, one.reports, "the same weights, reports and scorecards");
+  assert_eq!(
+    raised.journals, one.journals,
+    "the same states, selections and scalars, bit for bit"
+  );
+  assert_eq!(raised.claims_left, 0, "every claim was given back");
 
   Ok(())
 }

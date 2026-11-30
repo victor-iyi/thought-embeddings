@@ -8,6 +8,7 @@ use super::device::roles_allowed;
 use super::masks::{HostMaskBuffers, MaskSites};
 use super::plan::StepPlan;
 use super::side::SideTable;
+use super::windowed::WindowedHost;
 use super::{FeedError, to_usize};
 use crate::error::TrainError;
 use crate::guard::TrainFrame;
@@ -65,6 +66,8 @@ pub(crate) struct HostStep {
   pub(crate) chunks: Vec<HostChunk>,
   /// Chunks in use this step; 0 when the step is not cut.
   pub(crate) used: usize,
+  /// The windowed model's fixed windows of the step, when the feed lays them out.
+  pub(crate) windowed: WindowedHost,
   /// The packing buffer.
   batch: Batch,
 }
@@ -75,11 +78,12 @@ impl HostStep {
     Self { id, ..Self::default() }
   }
 
-  /// Bytes the slot's buffers hold: its tile and mask lists, its side table, its chunks' plans and tile lists, and
-  /// whatever tile or mask bytes it still holds (none once a step was uploaded: they moved into the device batch).
-  /// The packing buffer's are not readable.
+  /// Bytes the slot's buffers hold: its tile and mask lists, its side table, its chunks' plans and tile lists, its
+  /// windowed layout's buffers, and whatever tile, window or mask bytes it still holds (none once a step was
+  /// uploaded: they moved into the device batch). The packing buffers' are not readable.
   pub(crate) fn capacity(&self) -> usize {
     tiles_capacity(self.tiles.capacity(), &self.tiles)
+      + self.windowed.capacity()
       + self.masks.capacity()
       + self.side.capacity()
       + self.chunks.capacity() * size_of::<HostChunk>()

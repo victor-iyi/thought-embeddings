@@ -1,4 +1,5 @@
-//! Kept buffers stop growing, host masks equal device masks, and `auto` follows the memory rule.
+//! Kept buffers stop growing, `auto` masks are the host on Flex and host masks equal device masks, and `auto` follows
+//! the memory rule.
 
 use std::sync::Arc;
 
@@ -72,22 +73,29 @@ fn kept_buffers_stop_growing_once_every_batch_was_seen() -> Result<()> {
 }
 
 #[test]
-fn host_masks_are_the_default_and_equal_device_masks() -> Result<()> {
-  assert_eq!(FeedOptions::default().masks, MaskSource::Host);
-  assert_eq!(the_train::recipe::Exec::default().masks, MaskSource::Host);
+fn auto_masks_are_the_host_on_flex_and_host_masks_equal_the_devices() -> Result<()> {
+  let flex = flex_compute()?;
+
+  assert_eq!(
+    FeedOptions::default().masks,
+    MaskSource::Auto,
+    "a bare feed follows the recipe's rule"
+  );
+  assert_eq!(the_train::recipe::Exec::default().masks, MaskSource::Auto);
+  assert!(FeedOptions::default().host_masks(flex), "auto is the host on Flex");
 
   let sites = sites();
   let folded = folded(Fixture::Reading, None)?;
   let sampler = bands(&folded.train)?;
 
-  for mode in [MaskSource::Host, MaskSource::Device] {
+  for mode in [MaskSource::Auto, MaskSource::Host, MaskSource::Device] {
     let source = FeedSource::new(Arc::clone(&folded.train), None)?;
     let mut feed = Feed::start(
       source,
       Arc::clone(&sampler),
       (2, 1),
       &options(FeedMode::Stream, mode),
-      flex_compute()?,
+      flex,
     )?;
 
     for (batch, plan) in epoch(&mut feed)?.into_iter().take(3) {

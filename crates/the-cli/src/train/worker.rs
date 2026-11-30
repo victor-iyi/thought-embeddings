@@ -33,9 +33,9 @@ pub struct Args {
   /// The device, as `the devices ls` names it [default: `THE_DEVICE`, else the first that answers].
   #[arg(long, value_parser = device::<DeviceSpec>())]
   device: Option<DeviceSpec>,
-  /// Runs trained at once.
-  #[arg(long, value_name = "N", default_value_t = 1)]
-  slots: usize,
+  /// Runs trained at once, in place of the recipe's `exec.slots` [default: the recipe's (auto)].
+  #[arg(long, value_name = "N", value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
+  slots: Option<usize>,
   /// The worker's name on the tier [default: `<host>-0-<device>`].
   #[arg(long, value_name = "OWNER")]
   name: Option<String>,
@@ -94,7 +94,7 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
 
   let exec = plan.runs.first().map_or_default(|run| run.spec.recipe.exec.clone());
   let options = WorkOptions {
-    slots: args.slots,
+    slots: args.slots.unwrap_or(0),
     remote: cli.remote_asked,
     exec,
     evaluate: args.evaluate,

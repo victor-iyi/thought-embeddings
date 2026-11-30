@@ -2,6 +2,7 @@
 //! as the tiles. [`WindowedHost`] states what each slot holds.
 
 use burn::tensor::{Tensor, TensorData};
+use rayon::prelude::*;
 use the_compute::Compute;
 use the_nn::dropout::{MaskSource, upload_keys};
 use the_nn::windowed::WindowedBatch;
@@ -13,7 +14,7 @@ use super::ladder::Ladder;
 use super::plan::StepPlan;
 use super::{FeedError, FeedSource, to_usize};
 use crate::error::TrainError;
-use crate::guard::GuardError;
+use crate::guard::{GuardError, TrainFrame};
 
 /// One step in the windowed layout, on the host, in buffers kept from step to step (the samples and their validity
 /// move to the device).
@@ -22,6 +23,11 @@ use crate::guard::GuardError;
 /// reading (a longer epoch cut, a shorter one padded with zeros), a zero window for a word that was not fixated and
 /// for every slot past the sentence's end. Nothing masks time, so each epoch's length reaches the model (under a view
 /// of each fixation's own length, its gaze duration); `valid` only keeps the zeros zero through the fit.
+///
+/// # Examples
+///
+/// The test `the_fixed_window_layout_holds_one_window_per_word_slot` in `tests/feed/layout.rs` builds one from a
+/// plan and checks every slot against the packed epoch it holds.
 #[derive(Clone, Debug, Default)]
 pub struct WindowedHost {
   /// `[B * L, window, C]` samples, the fit not applied.
@@ -46,6 +52,27 @@ pub struct WindowedHost {
   pub channels: usize,
   /// The packing buffer.
   batch: Batch,
+  /// `[B * L]`: each slot's epoch row, [`UNSET`] for none; scratch kept from step to step.
+  chosen: Vec<u32>,
+  /// The epochs packed, in slot order; scratch kept from step to step.
+  packed: Vec<u32>,
+  /// `[B * L]`: each slot's place among the packed epochs, [`UNSET`] for a zero window; scratch.
+  at: Vec<u32>,
+  /// What the layout was last built from: the plan's units and update, and the word step.
+  built: Built,
+  /// Whether a layout is built and waits for its upload.
+  ready: bool,
+}
+
+/// What a [`WindowedHost`] was laid out from: enough to tell that a plan's layout would be the same bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Built {
+  /// The plan's units, in order.
+  units: Vec<u32>,
+  /// The plan's update.
+  update: u64,
+  /// The ladder's word step, which rounds the word axis.
+  word_step: u32,
 }
 
 impl WindowedHost {
@@ -56,6 +83,11 @@ impl WindowedHost {
   /// [`FeedError::Windowed`] for a reading without words (a trial: the layout is tied to words) or an epoch with no
   /// word index; [`GuardError::Role`] for a unit that is not a training or validation unit; [`FeedError::Role`] for
   /// a packed epoch outside those roles; the errors of [`Frame::pack`](the_view::Frame::pack).
+  ///
+  /// # Examples
+  ///
+  /// The test `the_fixed_window_layout_holds_one_window_per_word_slot` in `tests/feed/layout.rs` lays out every
+  /// batch of an epoch and checks each slot; `trials are refused by the windowed layout` in the same test.
   pub fn build(
     &mut self,
     source: &FeedSource,
@@ -63,10 +95,36 @@ impl WindowedHost {
     window: usize,
     ladder: &Ladder,
   ) -> Result<(), TrainError> {
-    let frame = source.frame();
+    self.lay_out(source.frame(), &source.class_of, plan, window, ladder)
+  }
+
+  /// [`build`](Self::build) from the frame and the class of each epoch row, as a feed's worker or pool job holds them.
+  ///
+  /// The windows are filled in parallel on the current rayon pool, each from its own epoch, so the bytes do not
+  /// depend on the thread count.
+  ///
+  /// # Errors
+  ///
+  /// As [`build`](Self::build).
+  ///
+  /// # Examples
+  ///
+  /// [`build`](Self::build) runs it; the test `a_windowed_step_laid_out_ahead_is_the_step_laid_out_here` in
+  /// `feed::tests::windowed` runs it on the feed's worker and compares the bytes.
+  pub(crate) fn lay_out(
+    &mut self,
+    frame: &TrainFrame,
+    class_of: &[u16],
+    plan: &StepPlan,
+    window: usize,
+    ladder: &Ladder,
+  ) -> Result<(), TrainError> {
+    let class = |row: u32| class_of.get(row as usize).copied().unwrap_or(0);
     let view = frame.frame();
     let channels = frame.channels().len();
     let mut longest = 0_u32;
+
+    self.ready = false;
 
     // Each real reading's sentence length, checked before anything is packed.
     for &unit in plan.units.iter().filter(|&&unit| unit != UNSET) {
@@ -87,7 +145,8 @@ impl WindowedHost {
     let (rows, words) = (plan.rows(), ladder.words(longest) as usize);
 
     // Each slot's epoch: the first member of the reading on that word.
-    let mut chosen: Vec<u32> = vec![UNSET; rows * words];
+    self.chosen.clear();
+    self.chosen.resize(rows * words, UNSET);
 
     for (reading, &unit) in plan.units.iter().enumerate().filter(|(_, unit)| **unit != UNSET) {
       for &row in frame.members(unit) {
@@ -97,14 +156,26 @@ impl WindowedHost {
           ))
         })? as usize;
 
-        if slot < words && chosen[reading * words + slot] == UNSET {
-          chosen[reading * words + slot] = row;
+        if slot < words && self.chosen[reading * words + slot] == UNSET {
+          self.chosen[reading * words + slot] = row;
         }
       }
     }
 
-    let packed: Vec<u32> = chosen.iter().copied().filter(|&row| row != UNSET).collect();
-    view.pack(&packed, None, &mut self.batch)?;
+    // Each slot's place among the packed epochs, in slot order.
+    self.packed.clear();
+    self.at.clear();
+
+    for &row in &self.chosen {
+      if row == UNSET {
+        self.at.push(UNSET);
+      } else {
+        self.at.push(u32::try_from(self.packed.len()).unwrap_or(UNSET));
+        self.packed.push(row);
+      }
+    }
+
+    view.pack(&self.packed, None, &mut self.batch)?;
 
     if !roles_allowed(frame, &self.batch) {
       return Err(FeedError::Role.into());
@@ -117,41 +188,41 @@ impl WindowedHost {
     self.slots.clear();
     self.fixated.clear();
 
-    let mut at = 0;
-
     for (reading, &unit) in plan.units.iter().enumerate() {
       let sentence = frame.unit(unit).map_or(0, |info| info.words as usize);
-      let first = frame.members(unit).first().map_or(0, |&row| source.class(row));
+      let first = frame.members(unit).first().map_or(0, |&row| class(row));
 
       for slot in 0..words {
-        let row = chosen[reading * words + slot];
-        let target = reading * words + slot;
+        let row = self.chosen[reading * words + slot];
 
         self.slots.push(u8::from(slot < sentence));
         self.fixated.push(u8::from(row != UNSET));
         self.window_keys.push(row);
-
-        if row == UNSET {
-          self.class.push(first);
-          continue;
-        }
-
-        let offsets = self.batch.offsets();
-        let (start, end) = (to_usize(offsets[at]), to_usize(offsets[at + 1]));
-        let kept = (end - start).min(window);
-
-        self.samples[target * window * channels..(target * window + kept) * channels]
-          .copy_from_slice(&self.batch.epoch(at)[..kept * channels]);
-        for (flag, &packed) in self.valid[target * window..target * window + kept]
-          .iter_mut()
-          .zip(&self.batch.valid()[start..start + kept])
-        {
-          *flag = packed != 0;
-        }
-
-        self.class.push(source.class(row));
-        at += 1;
+        self.class.push(if row == UNSET { first } else { class(row) });
       }
+    }
+
+    // Each window is its own epoch's first samples: disjoint copies, so the bytes are the same on any pool.
+    let (batch, at) = (&self.batch, &self.at);
+    let offsets = batch.offsets();
+
+    if window > 0 && channels > 0 {
+      self
+        .samples
+        .par_chunks_mut(window * channels)
+        .zip(self.valid.par_chunks_mut(window))
+        .zip(at.par_iter())
+        .filter(|(_, at)| **at != UNSET)
+        .for_each(|((samples, valid), &at)| {
+          let at = at as usize;
+          let (start, end) = (to_usize(offsets[at]), to_usize(offsets[at + 1]));
+          let kept = (end - start).min(window);
+
+          samples[..kept * channels].copy_from_slice(&batch.epoch(at)[..kept * channels]);
+          for (flag, &packed) in valid[..kept].iter_mut().zip(&batch.valid()[start..start + kept]) {
+            *flag = packed != 0;
+          }
+        });
     }
 
     self.rows = rows;
@@ -159,17 +230,68 @@ impl WindowedHost {
     self.window = window;
     self.channels = channels;
 
+    self.built.units.clone_from(&plan.units);
+    self.built.update = plan.update;
+    self.built.word_step = ladder.word_step;
+    self.ready = true;
+
     Ok(())
   }
 
-  /// The layout as the windowed model's device batch, on the device of `compute`; its dropout masks are built on the device.
+  /// Whether this layout, built and not yet uploaded, is the one [`build`](Self::build) would make of `plan` with
+  /// `window` and `ladder` over the same source.
   ///
-  /// The samples and their validity move into the batch without a copy, so [`samples`](Self::samples) and
-  /// [`valid`](Self::valid) are empty afterwards until the next [`build`](Self::build).
+  /// # Examples
+  ///
+  /// [`Feed::laid_out`](super::Feed::laid_out) asks it before it hands out a step laid out on the worker; the test
+  /// `a_windowed_step_laid_out_ahead_is_the_step_laid_out_here` in `feed::tests::windowed` shows a match.
+  pub(crate) fn holds(&self, plan: &StepPlan, window: usize, ladder: &Ladder) -> bool {
+    self.window == window && self.built.word_step == ladder.word_step && self.is_of(plan)
+  }
+
+  /// Whether this layout, built and not yet uploaded, was laid out for `plan` (its units, at its update).
+  pub(crate) fn is_of(&self, plan: &StepPlan) -> bool {
+    self.ready && self.built.update == plan.update && self.built.units == plan.units
+  }
+
+  /// Whether a layout is built and waits for its upload.
+  pub(crate) const fn is_built(&self) -> bool {
+    self.ready
+  }
+
+  /// Bytes the buffers hold: the samples and validity not yet uploaded, the tables and the scratch. The packing
+  /// buffer's are not readable.
+  pub(crate) fn capacity(&self) -> usize {
+    self.samples.capacity() * size_of::<f32>()
+      + self.valid.capacity()
+      + self.class.capacity() * size_of::<u16>()
+      + (self.window_keys.capacity()
+        + self.chosen.capacity()
+        + self.packed.capacity()
+        + self.at.capacity()
+        + self.built.units.capacity())
+        * size_of::<u32>()
+      + self.slots.capacity()
+      + self.fixated.capacity()
+  }
+
+  /// The layout as the windowed model's device batch, on the device of `compute`; its dropout masks are built on the
+  /// device.
+  ///
+  /// The samples and their validity move into the batch without a copy, as the tensors' storage, so
+  /// [`samples`](Self::samples) and [`valid`](Self::valid) are empty afterwards until the next
+  /// [`build`](Self::build); every other buffer is kept for it.
+  ///
+  /// # Examples
+  ///
+  /// The test `the_fixed_window_layout_holds_one_window_per_word_slot` in `tests/feed/layout.rs` uploads a layout and
+  /// checks the batch's shapes.
   #[must_use]
   pub fn upload(&mut self, plan: &StepPlan, seed: u64, compute: &Compute) -> WindowedBatch {
     let device = compute.device();
     let windows = self.rows * self.words;
+
+    self.ready = false;
 
     WindowedBatch {
       samples: Tensor::from_data(

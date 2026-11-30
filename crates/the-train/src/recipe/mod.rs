@@ -37,7 +37,10 @@ use the_compute::Precision;
 use the_ir::Requirement;
 use the_runs::diff::Difference;
 
-pub use exec::{Budget, Checkpoint, DeviceName, EvalDevice, Exec, FeedMode, Keep, Ladder, MaskSource, WindowSteps};
+pub use exec::{
+  Budget, Checkpoint, DeviceName, EvalDevice, Exec, FeedMode, Keep, Ladder, MAX_AUTO_SLOTS, MaskSource,
+  SLOT_MEMORY_PERCENT, SlotReport, Slots, WindowSteps,
+};
 pub use text::toml_text;
 
 use crate::parts::{

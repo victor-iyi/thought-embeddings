@@ -66,6 +66,7 @@ pub fn loso() -> Protocol {
     validation: 2,
     split_seed: 0,
     percent: None,
+    groups: None,
   }
 }
 

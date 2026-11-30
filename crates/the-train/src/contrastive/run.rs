@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use burn::tensor::{Tensor, TensorData};
 use rayon::ThreadPool;
+use rayon::prelude::*;
 use the_compute::Compute;
 use the_runs::artifacts::publish_inputs;
 use the_runs::live::host_name;
@@ -382,19 +383,43 @@ pub fn stopped_spec(store: &Store, run: &Key) -> Result<Option<RunSpec>, TrainEr
   Ok(crate::host::resumable(store, run)?.map(|resumable| resumable.spec))
 }
 
+/// Rows of the text table one rayon task copies at the least: a row is one memory copy, so a task of fewer would cost
+/// more to hand out than to do.
+const TEXT_ROWS_PER_TASK: usize = 64;
+
 /// The text targets on the device, `[stimuli, d_e]`: row `i` the vector of the splits' stimulus row `i`, zero for a
 /// stimulus no training or validation reading reads.
+///
+/// Each row is copied as stored, f32, from the mapped targets ([`Scorer::stored_vectors`]): the same bits as the
+/// scoring copy narrowed back, with no conversion. The unit test `the_text_table_holds_the_stored_rows_bit_for_bit`
+/// shows it on a demo fold.
 ///
 /// # Errors
 ///
 /// [`ContrastiveError::Text`] for a training or validation reading whose text has no vector, or a width that is not
-/// the provider's.
+/// the provider's; the store's error for targets that do not map.
 pub(crate) fn text_table(
   inputs: &Inputs,
   frame: &TrainFrame,
   scorer: &Scorer,
   compute: &Compute,
 ) -> Result<Tensor<2>, TrainError> {
+  let values = text_values(inputs, frame, scorer)?;
+  let rows = inputs.splits.stimuli().len().max(1);
+  let dim = values.len() / rows;
+
+  Ok(Tensor::from_data(
+    TensorData::new(values, [rows, dim]),
+    compute.device(),
+  ))
+}
+
+/// The host values of [`text_table`], `[stimuli.max(1), d_e]` row-major.
+///
+/// # Errors
+///
+/// As [`text_table`].
+fn text_values(inputs: &Inputs, frame: &TrainFrame, scorer: &Scorer) -> Result<Vec<f32>, TrainError> {
   let stimuli = inputs.splits.stimuli();
   let dim = scorer.vectors.vectors.dim();
 
@@ -419,26 +444,29 @@ pub(crate) fn text_table(
     }
   }
 
-  let mut values = vec![0.0_f32; stimuli.len().max(1) * dim];
-
-  for (row, (&id, &needed)) in stimuli.iter().zip(&needed).enumerate() {
-    match scorer.text_row(id) {
-      Ok(at) => {
-        #[expect(clippy::cast_possible_truncation, reason = "text vectors are stored as f32")]
-        for (into, &value) in values[row * dim..(row + 1) * dim]
-          .iter_mut()
-          .zip(scorer.vectors.vectors.row(at))
-        {
-          *into = value as f32;
-        }
-      }
-      Err(error) if needed => return Err(error),
-      Err(_) => {}
-    }
+  // A needed text without a vector is an error, the first in row order; any other is a zero row.
+  for (&id, _) in stimuli.iter().zip(&needed).filter(|(_, needed)| **needed) {
+    scorer.text_row(id)?;
   }
 
-  Ok(Tensor::from_data(
-    TensorData::new(values, [stimuli.len().max(1), dim]),
-    compute.device(),
-  ))
+  let file = scorer.stored_vectors()?;
+  let stored = file.as_slice::<f32>()?;
+  let ids = &scorer.vectors.ids;
+  let mut values = vec![0.0_f32; stimuli.len().max(1) * dim];
+
+  // Each row is its own copy, so the table is the same at any thread count.
+  values
+    .par_chunks_mut(dim)
+    .zip(stimuli)
+    .with_min_len(TEXT_ROWS_PER_TASK)
+    .for_each(|(into, id)| {
+      if let Ok(at) = ids.binary_search(id) {
+        into.copy_from_slice(&stored[at * dim..(at + 1) * dim]);
+      }
+    });
+
+  Ok(values)
 }
+
+#[cfg(all(test, feature = "testing"))]
+mod tests;

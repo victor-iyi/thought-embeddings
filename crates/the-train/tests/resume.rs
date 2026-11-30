@@ -32,7 +32,7 @@ use the_train::error::TrainError;
 use the_train::host::{Resumable, resumable};
 use the_train::keys::RunSpec;
 use the_train::lifecycle::{Outcome, Point};
-use the_train::recipe::{Exec, Recipe};
+use the_train::recipe::{Exec, MaskSource, Recipe};
 use the_train::testing::{DEMO_RECIPE, HashedText, scratch_spec, test_compute};
 use the_view::testing;
 
@@ -355,6 +355,38 @@ fn a_resumed_run_is_evaluated_on_its_held_out_subject_only_when_its_start_asked(
       evaluate,
       "evaluated on resume only when the start asked"
     );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_runs_open_line_records_where_its_masks_are_drawn_resolved_for_its_backend() -> TestResult {
+  let (_root, store, compute, spec) = setup(Variant { chunk: 0, threads: 0 }).map_err(|error| error.to_string())?;
+  let exec = exec(Variant { chunk: 0, threads: 0 });
+  let backend = compute.identity().id.backend;
+  let run = the_train::contrastive::run_key(&store, &spec, &HashedText, &Cancel::new())?;
+
+  assert_eq!(exec.masks, MaskSource::Auto, "the run is started with `auto`");
+
+  let Outcome::Stopped { .. } = call(&store, &spec, &compute, &exec, Some(1))? else {
+    return Err("the run was stopped".into());
+  };
+
+  let reader = RunReader::open(&store, &run, NUMERICS_EPOCH)?;
+  let masks = reader
+    .lines()
+    .iter()
+    .find_map(|read| match &read.line.event {
+      Event::Open(open) => Some(open.numerics["masks"].clone()),
+      _ => None,
+    })
+    .ok_or("the log has an open line")?;
+
+  assert_eq!(masks, MaskSource::Auto.on(backend).name(), "on {backend:?}");
+
+  if backend == Backend::Flex {
+    assert_eq!(masks, "host", "a Flex run draws its masks on the host");
   }
 
   Ok(())

@@ -503,7 +503,12 @@ fn a_fold_too_small_to_map_gaze_to_texts_trains_and_says_so() -> TestResult {
 #[test]
 fn a_run_fitted_by_enrollment_on_fixated_words_asks_for_no_gaze_floor_and_says_why() -> TestResult {
   let (_root, store) = reading_store(1)?;
-  let recipe = word_recipe()?.with("fit.kind", serde_json::json!("euclidean"))?;
+  // The held-out subject's one tested sentence is two words long, alone in the fixed bin of 0 to 2 words, so a text
+  // gallery of length bins has no candidate to rank it against and scores nothing; the whole galleries do.
+  let recipe = word_recipe()?.with("fit.kind", serde_json::json!("euclidean"))?.with(
+    "eval.galleries",
+    serde_json::json!([{ "kind": "text" }, { "kind": "cross_reader" }]),
+  )?;
   let protocol = Protocol {
     name: the_train::catalog::ProtocolName::Enrollment,
     scope: Scope::Within,
@@ -513,6 +518,7 @@ fn a_run_fitted_by_enrollment_on_fixated_words_asks_for_no_gaze_floor_and_says_w
     validation: 2,
     split_seed: 0,
     percent: Some(34),
+    groups: None,
   };
   let splits = View::open(&store, "reading")?
     .tasks(&["read"])?

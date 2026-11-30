@@ -20,6 +20,9 @@
 //! | `seal/flex` | one cadence seal of a trained contrastive program: its full state read once through the program and published with its cursor; set-up makes the update before it | states |
 //! | `evaluate/reads-hidden` | the held-out evaluation of a finished run, which embeds every reading of its fold | none: time |
 //! | `start/cold` | a run from its spec to its first finished update, then stopped | none: time |
+//! | `start/program` | a run's program built on inputs prepared before the clock: its scorer, text table and model | none: time |
+//! | `plan/16-runs/warm` | a plan of one fold's sixteen seeds, made again on a store that holds every input | runs |
+//! | `plan/16-runs/slow-tier/remote` | the same plan pushed to a slow tier and asked what the tier lacks; its count is the tier calls | runs |
 //! | `matrix/2-runs/slots-1` | a worker call over two planned runs on one slot | runs |
 //! | `matrix/2-runs/slots-1/evaluated` | the same call over two other runs, each evaluated, the worker's default overlap (tail and prepare); a note gives the device's idle share between runs | runs |
 //! | `matrix/2-runs/slots-1/serial` | the same evaluated call with every overlap off: each step of a run after the one before | runs |

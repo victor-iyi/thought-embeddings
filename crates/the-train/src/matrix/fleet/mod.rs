@@ -24,7 +24,8 @@ use crate::recipe::Exec;
 pub struct Fleet {
   /// The devices, one worker each, as `the devices` names them (`cuda:0`, `metal`, `flex`); a device may repeat.
   pub devices: Vec<String>,
-  /// Runs each worker trains at once.
+  /// Runs each worker trains at once, handed to it as `--slots N`; 0 hands none, so each follows the recipe's
+  /// `exec.slots`.
   pub slots: usize,
   /// Whether the workers work through the store's tier.
   pub remote: bool,
@@ -70,7 +71,7 @@ pub struct MatrixOutcome {
 ///
 /// The runs whose record this store or its tier holds are hits, and a plan with nothing pending starts no worker. The
 /// disk bound of the pending runs (one attempt each, under `exec`'s checkpoint interval) must fit
-/// [`Fleet::free_bytes`] unless [`Fleet::force`]. Each child is `EXE train worker --plan KEY --device D --slots N
+/// [`Fleet::free_bytes`] unless [`Fleet::force`]. Each child is `EXE train worker --plan KEY --device D [--slots N]
 /// --name OWNER --store ROOT [--remote [DIR]]`, on this store's root, with `RAYON_NUM_THREADS` set to its share of the
 /// host's cores, its stdout discarded and its stderr this process's. The first interrupt (`cancel`) is forwarded to
 /// every child once; the launcher then waits for them.
@@ -186,13 +187,16 @@ fn launch(store: &Store, plan: &Plan, fleet: &Fleet, cancel: &Cancel) -> Result<
     command
       .args(["train", "worker", "--plan", &plan.key.to_hex()])
       .args(["--device", device.as_str()])
-      .args(["--slots", &fleet.slots.max(1).to_string()])
       .args(["--name", owner.as_str()])
       .arg("--store")
       .arg(&root)
       .env("RAYON_NUM_THREADS", threads.to_string())
       .stdin(Stdio::null())
       .stdout(Stdio::null());
+
+    if fleet.slots > 0 {
+      command.args(["--slots", &fleet.slots.to_string()]);
+    }
 
     // The bare flag after the subcommand names the worker's default tier.
     if fleet.remote {

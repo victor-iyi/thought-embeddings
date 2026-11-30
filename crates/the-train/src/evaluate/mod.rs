@@ -23,7 +23,7 @@ pub(crate) use embed::{HeldOut, Next, subset};
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
-use crate::contrastive::{Ask, Scorer};
+use crate::contrastive::{Ask, Inputs, Scorer};
 use crate::error::TrainError;
 use crate::lifecycle::FinishedRun;
 use crate::parts::Probe;
@@ -197,6 +197,26 @@ pub(crate) fn embed_leg(
   cancel: &Cancel,
   next: Option<Next<'_>>,
 ) -> Result<HeldOutLeg, TrainError> {
+  embed_leg_on(store, run, None, compute, cancel, next)
+}
+
+/// [`embed_leg`] on `given`, the inputs the caller trained `run` on, when it holds them: they are used, not rebuilt,
+/// when they make the run's key (else the record's are rebuilt, as [`embed_leg`] does).
+///
+/// [`evaluate`] shows the leg from the outside; the unit test `held_out_inputs_handed_in_embed_as_rebuilt_ones`
+/// shows `given`.
+///
+/// # Errors
+///
+/// As [`embed_leg`].
+pub(crate) fn embed_leg_on(
+  store: &Store,
+  run: &FinishedRun,
+  given: Option<Inputs>,
+  compute: &Compute,
+  cancel: &Cancel,
+  next: Option<Next<'_>>,
+) -> Result<HeldOutLeg, TrainError> {
   let recipe = report_recipe(&run.key(), NUMERICS_EPOCH)?;
 
   if let Some(found) = store.get(&recipe.key())? {
@@ -210,7 +230,7 @@ pub(crate) fn embed_leg(
   }
 
   Ok(HeldOutLeg::Embedded(Box::new(embed::held_out(
-    store, run, compute, cancel, next,
+    store, run, given, compute, cancel, next,
   )?)))
 }
 

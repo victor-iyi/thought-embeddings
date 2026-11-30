@@ -7,7 +7,7 @@ use the_verdict::artifacts::{StoredUnitReadings, unit_readings};
 use the_verdict::{ReadingColumns, Readings, UnitReadings};
 use the_view::Role;
 
-use crate::contrastive::{Inputs, LoadedModel, Weights, rebuilt};
+use crate::contrastive::{Inputs, LoadedModel, Weights, card_spec, rebuilt};
 use crate::error::TrainError;
 use crate::lifecycle::FinishedRun;
 use crate::recipe::EvalDevice;
@@ -115,7 +115,7 @@ pub fn embed_with_readings(
 ) -> Result<Embedded, TrainError> {
   let HeldOut {
     readings, embeddings, ..
-  } = held_out(store, run, compute, cancel, None)?;
+  } = held_out(store, run, None, compute, cancel, None)?;
   let all = embeddings;
   let keep: Vec<usize> = (0..all.units.len())
     .filter(|&row| all.roles[row].is_some_and(|role| roles.contains(&role)))
@@ -161,8 +161,11 @@ pub(crate) fn subset(all: &UnitReadings, keep: &[usize]) -> Result<UnitReadings,
   })
 }
 
-/// `run`'s inputs rebuilt from its record, and every reading of its fold embedded. `next` runs once, while the last
-/// read of the embedding is queued on the device, or after the stored embedding was found.
+/// `run`'s inputs (`given`, when they are its own, else rebuilt from its record), and every reading of its fold
+/// embedded: the stored `train.embeddings`, looked up by its key first, or made and stored. `next` runs once, while
+/// the last read of the embedding is queued on the device, or after the stored embedding was found.
+///
+/// [`embed`] shows it from the outside; the unit test `held_out_inputs_handed_in_embed_as_rebuilt_ones` shows `given`.
 ///
 /// # Errors
 ///
@@ -170,15 +173,17 @@ pub(crate) fn subset(all: &UnitReadings, keep: &[usize]) -> Result<UnitReadings,
 pub(super) fn held_out(
   store: &Store,
   run: &FinishedRun,
+  given: Option<Inputs>,
   compute: &Compute,
   cancel: &Cancel,
   next: Option<Next<'_>>,
 ) -> Result<HeldOut, TrainError> {
-  let inputs = rebuilt(store, run, cancel)?;
-  let readings = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
   let recipe = embeddings_recipe(&run.key(), NUMERICS_EPOCH)?;
+  let found = store.get(&recipe.key())?;
+  let inputs = inputs_of(store, run, given, cancel)?;
+  let readings = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
 
-  if let Some(found) = store.get(&recipe.key())? {
+  if let Some(found) = found {
     let embeddings = stored_embeddings(&found)?;
     readings.readings.check_order(&embeddings.units)?;
 
@@ -201,6 +206,33 @@ pub(super) fn held_out(
     readings,
     embeddings,
   })
+}
+
+// A worker holds the inputs it trained the run on: they make the run's key, so their frame, fit and bill are the ones a
+// rebuild would find. The spec and the text handle are still read from the record's card, since its `[exec]` (the
+// evaluation device among it) and the text card are the run's own, and neither moves the key.
+/// `given` with the spec and text handle `run`'s record names, when `given` makes the run's key and reads the same
+/// text targets; else the inputs rebuilt from the record.
+///
+/// [`held_out`]'s unit test `held_out_inputs_handed_in_embed_as_rebuilt_ones` shows both branches.
+///
+/// # Errors
+///
+/// As [`rebuilt`], and [`ContrastiveError::Record`](crate::contrastive::ContrastiveError::Record) for a card that
+/// does not read.
+fn inputs_of(store: &Store, run: &FinishedRun, given: Option<Inputs>, cancel: &Cancel) -> Result<Inputs, TrainError> {
+  let Some(given) = given else {
+    return rebuilt(store, run, cancel);
+  };
+
+  let (spec, text) = card_spec(run)?;
+  let same_text = given.text.targets == text.targets && given.text.vectors == text.vectors;
+
+  if given.key != run.key() || !same_text {
+    return rebuilt(store, run, cancel);
+  }
+
+  Ok(Inputs { spec, text, ..given })
 }
 
 /// Embeds every reading of `inputs`' fold by `run`'s selected weights and publishes them as `train.embeddings`, one

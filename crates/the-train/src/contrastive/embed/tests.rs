@@ -1,13 +1,18 @@
 //! Overlapped evaluation reads give the serial rows, bit for bit, and wait for a group only once the next is queued;
-//! a batch packed ahead is the batch of its units.
+//! a batch packed ahead is the batch of its units; the windowed model's windows laid out ahead give the rows and the
+//! updates they give laid out on the step thread.
 
 use burn::module::Module;
-use the_store::Cancel;
-use the_view::Role;
+use the_nn::weights::to_bpk_with_digest;
+use the_store::{Cancel, Store};
+use the_verdict::artifacts::unit_readings;
+use the_view::{Role, testing};
 
 use super::{Layout, embed_units, queue_units, serially};
-use crate::contrastive::ContrastiveFit;
 use crate::contrastive::state::tests::{RUNS, Result, built};
+use crate::contrastive::{ContrastiveFit, Scorer, Text, prepare};
+use crate::recipe::Exec;
+use crate::testing::{HashedText, scratch_spec, test_compute, windowed_recipe};
 
 /// Units of the fold's training and validation readings: what a batch may hold.
 fn readable(program: &ContrastiveFit) -> Vec<u32> {
@@ -205,6 +210,74 @@ fn a_batch_packed_ahead_is_the_batch_of_its_units() -> Result<()> {
   feed.forget_ahead()?;
 
   assert!(feed.take_ahead().is_err(), "a forgotten batch is gone");
+
+  Ok(())
+}
+
+/// A fresh program training the windowed model on the reading cohort's fixated words, run under `exec`, with the
+/// store's folder it reads kept alive.
+fn windowed(exec: &Exec) -> Result<(tempfile::TempDir, ContrastiveFit)> {
+  let root = testing::tempdir()?;
+  let store = Store::open(root.path().join("store"))?;
+  testing::cap_reading_cohort(&store, "reading", 1)?;
+
+  let cancel = Cancel::new();
+  let recipe = windowed_recipe(&store, "reading")?;
+  let spec = scratch_spec(&store, "reading", &["read"], recipe, 0, 1)?;
+  let inputs = prepare(&store, &spec, Text::Provider(&HashedText), &cancel)?;
+  let stored = unit_readings(&store, &inputs.view, &inputs.frame, &cancel)?;
+  let scorer = Scorer::load(&store, &inputs, stored, &cancel)?;
+  let program = ContrastiveFit::new(&inputs, scorer, exec, &test_compute()?)?;
+
+  Ok((root, program))
+}
+
+#[test]
+fn windowed_rows_laid_out_ahead_equal_the_rows_laid_out_here() -> Result<()> {
+  let (_root, mut program) = windowed(&Exec::default())?;
+  let units = readable(&program);
+  let batch = program.sampler.batch_size() as usize;
+
+  assert!(program.windowed.is_some(), "the program trains the windowed model");
+  assert!(units.len() > batch, "{} readable units", units.len());
+
+  let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+
+  for rows in [1, 3, batch] {
+    for count in [1, rows + 1, units.len()] {
+      let units = &units[..count.min(units.len())];
+      let ahead = embedded(&mut program, units, rows, false)?;
+      let here = embedded(&mut program, units, rows, true)?;
+
+      assert!(!ahead.is_empty(), "{count} units embedded");
+      assert_eq!(bits(&ahead), bits(&here), "{count} units, {rows} a batch");
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_windowed_run_steps_alike_with_its_windows_laid_out_ahead_or_here() -> Result<()> {
+  let cancel = Cancel::new();
+  let mut weights = Vec::new();
+
+  // Prefetch 0 builds nothing ahead, so every step is laid out on the step thread.
+  for prefetch in [2, 0] {
+    let (_root, mut program) = windowed(&Exec {
+      prefetch,
+      ..Exec::default()
+    })?;
+
+    for _ in 0..3 {
+      program.update(&cancel)?;
+    }
+
+    let (model, _) = program.modules()?;
+    weights.push(to_bpk_with_digest(model)?.1);
+  }
+
+  assert_eq!(weights[0], weights[1], "the same weights after three updates");
 
   Ok(())
 }

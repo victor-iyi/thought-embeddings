@@ -6,7 +6,7 @@
 mod bands;
 mod uniform;
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use the_compute::counter::{draw, stream};
 use the_store::Key;
@@ -272,23 +272,55 @@ fn shuffled(seed: u64, epoch: u64, batches: Vec<Vec<u32>>) -> Vec<Vec<u32>> {
   keyed.into_iter().map(|(_, _, batch)| batch).collect()
 }
 
-/// The last plan asked for, kept so a step's batch does not plan its epoch again.
+/// The plans asked for and not yet replaced, so a step's batch does not plan its epoch again: one single flight per
+/// epoch, built outside the lock.
+///
+/// The lock guards only the list of flights; a plan is built inside its flight's [`OnceLock`], so callers of the same
+/// epoch wait for the one build, and a caller of another epoch is never held behind it. Once a plan of another epoch
+/// is asked for, the finished flights are dropped: what stays is that new flight and any build still running, at most
+/// one a caller.
+///
+/// # Examples
+///
+/// [`UniformSampler::plan`](Sampler::plan) and [`LengthBandsSampler::plan`](Sampler::plan) read through one; the
+/// tests `concurrent_callers_of_one_epoch_share_one_build` and `a_caller_of_another_epoch_is_not_held_behind_a_build`
+/// in `sampler::tests` show both promises.
 #[derive(Debug, Default)]
-struct Memo(Mutex<Option<Arc<EpochPlan>>>);
+struct Memo(Mutex<Vec<Arc<Flight>>>);
+
+/// One epoch's plan, built once by the first caller and shared with every caller of that epoch.
+#[derive(Debug)]
+struct Flight {
+  /// The epoch.
+  epoch: u64,
+  /// The plan, once built.
+  plan: OnceLock<Arc<EpochPlan>>,
+}
 
 impl Memo {
-  /// Epoch `epoch`'s plan: the one kept, or `build`'s, which is then kept.
+  /// Epoch `epoch`'s plan: the one kept or being built, or `build`'s, run here with no lock held.
   fn get(&self, epoch: u64, build: impl FnOnce() -> EpochPlan) -> Arc<EpochPlan> {
-    let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let flight = {
+      let mut flights = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
-    if let Some(plan) = kept.as_ref().filter(|plan| plan.epoch == epoch) {
-      return Arc::clone(plan);
-    }
+      if let Some(flight) = flights.iter().find(|flight| flight.epoch == epoch) {
+        Arc::clone(flight)
+      } else {
+        // A finished plan of another epoch is not asked for again soon; a build still running is kept for its
+        // waiters.
+        flights.retain(|flight| flight.plan.get().is_none());
 
-    let plan = Arc::new(build());
-    *kept = Some(Arc::clone(&plan));
+        let flight = Arc::new(Flight {
+          epoch,
+          plan: OnceLock::new(),
+        });
+        flights.push(Arc::clone(&flight));
 
-    plan
+        flight
+      }
+    };
+
+    Arc::clone(flight.plan.get_or_init(|| Arc::new(build())))
   }
 }
 
@@ -296,3 +328,6 @@ impl Memo {
 fn invalid(message: String) -> TrainError {
   SamplerError::Invalid(message).into()
 }
+
+#[cfg(test)]
+mod tests;

@@ -17,7 +17,8 @@ use crate::recipe::Exec;
 /// How one worker works.
 #[derive(Clone, Debug)]
 pub struct WorkOptions {
-  /// Runs trained at once, each on its own thread; 0 is taken as 1.
+  /// Runs trained at once, each on its own thread, in place of `exec.slots`; 0 follows `exec.slots`, whose `auto`
+  /// starts at one run and adds slots once the first run trained here has shown its peak on the device.
   pub slots: usize,
   /// Whether the worker works through the tier its store was opened with ([`Store::remote`]): finished runs and
   /// inputs are looked for there, runs are claimed there, and segments, states and records are pushed there.
@@ -34,11 +35,23 @@ pub struct WorkOptions {
 }
 
 impl WorkOptions {
-  /// One slot, the local store only, the default exec settings, no evaluation, working as `owner`.
+  /// The recipe's slots, the local store only, the default exec settings, no evaluation, working as `owner`.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::matrix::WorkOptions;
+  /// use the_train::recipe::Slots;
+  ///
+  /// let options = WorkOptions::new("this-machine");
+  ///
+  /// assert_eq!(options.slots, 0, "no count in place of the recipe's");
+  /// assert_eq!(options.exec.slots, Slots::Auto);
+  /// ```
   #[must_use]
   pub fn new(owner: impl Into<String>) -> Self {
     Self {
-      slots: 1,
+      slots: 0,
       remote: false,
       owner: owner.into(),
       exec: Exec::default(),
@@ -71,6 +84,9 @@ pub struct WorkOutcome {
   /// How the runs' resident arenas were had: built, shared between runs of one fold, or built for one run alone.
   #[serde(default)]
   pub arenas: ArenaTally,
+  /// The most runs it trained at once: its slots at the end, after `auto` raised them.
+  #[serde(default)]
+  pub slots: usize,
 }
 
 /// How a worker overlaps the runs it trains; never part of a key, and every setting gives the same results.

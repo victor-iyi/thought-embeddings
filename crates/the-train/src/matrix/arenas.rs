@@ -1,5 +1,6 @@
 //! [`Arenas`]: the resident arenas one worker shares between the runs it trains, at most one per slot.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -83,8 +84,8 @@ pub struct ArenaTally {
 /// through its thread-safe memory manager, which the slots already share.
 #[derive(Debug)]
 pub struct Arenas {
-  /// The most arenas held at once.
-  bound: usize,
+  /// The most arenas held at once: raised with the worker's slots, never lowered.
+  bound: AtomicUsize,
   /// The pooled arenas, at most `bound`.
   held: Mutex<Vec<Entry>>,
   /// What happened so far.
@@ -98,11 +99,42 @@ impl Arenas {
   #[must_use]
   pub fn new(bound: usize) -> Self {
     Self {
-      bound: bound.max(1),
+      bound: AtomicUsize::new(bound.max(1)),
       held: Mutex::new(Vec::new()),
       tally: Mutex::new(ArenaTally::default()),
       pause: Duration::ZERO,
     }
+  }
+
+  /// The most arenas the pool holds at once.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::matrix::Arenas;
+  ///
+  /// assert_eq!(Arenas::new(0).bound(), 1, "0 is taken as 1");
+  /// ```
+  #[must_use]
+  pub fn bound(&self) -> usize {
+    self.bound.load(Ordering::Acquire)
+  }
+
+  /// Lets the pool hold `bound` arenas, one per slot of a worker that just added slots; a lower bound changes nothing.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::matrix::Arenas;
+  ///
+  /// let arenas = Arenas::new(1);
+  ///
+  /// arenas.raise(3);
+  /// arenas.raise(2);
+  /// assert_eq!(arenas.bound(), 3, "raised, never lowered");
+  /// ```
+  pub fn raise(&self, bound: usize) {
+    self.bound.fetch_max(bound, Ordering::AcqRel);
   }
 
   /// The same pool, whose every build first waits `pause`: so a test can start two runs inside one build.
@@ -137,7 +169,7 @@ impl Arenas {
 
     let Place::Pooled(cell, evicted) = self.place(&id) else {
       tracing::info!(
-        bound = self.bound,
+        bound = self.bound(),
         "every pooled arena is in use: this run builds its own"
       );
 
@@ -193,7 +225,7 @@ impl Arenas {
       return Place::Pooled(Arc::clone(&entry.cell), None);
     }
 
-    let evicted = if held.len() >= self.bound {
+    let evicted = if held.len() >= self.bound() {
       let Some(at) = held.iter().position(|entry| !entry.in_use()) else {
         return Place::Unshared;
       };

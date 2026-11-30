@@ -74,7 +74,7 @@ impl Worker<'_> {
   /// Starts preparing the run the walk gives next, while the slot trains the one it just picked: with one slot, the
   /// prepare overlap on, off a rayon worker, and nothing prepared already.
   pub(super) fn prepare_next<'s>(&'s self, slot: &mut SlotState<'s, '_>, scope: &'s Scope<'s, '_>) {
-    if self.options.slots.max(1) != 1
+    if self.running() != 1
       || !self.steering.overlap.prepare
       || slot.ahead.is_some()
       || rayon::current_thread_index().is_some()

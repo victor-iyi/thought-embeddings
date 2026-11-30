@@ -81,7 +81,11 @@ pub(super) fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exe
       memory_bytes: 0,
     },
     device: device.clone(),
-    numerics: json!({ "precision": spec.recipe.precision, "masks": exec.masks, "feed": exec.feed }),
+    numerics: json!({
+      "precision": spec.recipe.precision,
+      "masks": exec.masks.on(compute.identity().id.backend),
+      "feed": exec.feed,
+    }),
     text: inputs.text.card.clone(),
     refused: BTreeMap::new(),
     pid: 0,

@@ -1,10 +1,10 @@
 //! Scoring a run's embeddings through Verdict: one gallery, its default floors (the gaze floor among them when the
 //! frame has a gaze route), the run's model fit, as a stored `verdict.scorecard` with its key.
 
-use the_store::{Cancel, Key, Store};
+use the_store::{Artifact, Cancel, Key, Npy, Store};
 use the_verdict::artifacts::StoredUnitReadings;
 use the_verdict::artifacts::report::GazeNote;
-use the_verdict::artifacts::text::{read_pieces, read_text_vectors};
+use the_verdict::artifacts::text::{TEXT_VECTORS, read_pieces, read_text_vectors};
 use the_verdict::{
   Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, GAZE_WIDTH, Gallery, GallerySpec,
   GazeFeatures, ModelFit, NamedFeatures, Normalised, PieceCounts, ScorecardRequest, ScoringContext, TextTargets,
@@ -30,8 +30,10 @@ pub(crate) struct Scorer {
   pub readings: UnitReadings,
   /// The stored readings' key.
   pub readings_key: Key,
-  /// The text vectors, by content id.
+  /// The text vectors, by content id, widened to f64 for Verdict's scoring.
   pub vectors: TextVectors,
+  /// The stored text targets the vectors were read from: training reads their f32 rows from the file as stored.
+  pub targets: Artifact,
   /// The piece counts, when there are any.
   pub pieces: Option<PieceCounts>,
   /// The gaze features, when the frame has a gaze route.
@@ -106,13 +108,14 @@ impl Scorer {
 
     // The three reads are independent; their errors are taken in the order they were read one after another.
     let (vectors, (pieces, gaze)) = rayon::join(
-      || -> Result<TextVectors, TrainError> {
+      || -> Result<(TextVectors, Artifact), TrainError> {
         let targets = store.get(&handle.targets)?.ok_or(ContrastiveError::Missing {
           what: "text targets",
           key: handle.targets,
         })?;
+        let vectors = read_text_vectors(&targets)?;
 
-        Ok(read_text_vectors(&targets)?)
+        Ok((vectors, targets))
       },
       || {
         rayon::join(
@@ -139,7 +142,7 @@ impl Scorer {
         )
       },
     );
-    let (vectors, pieces, gaze) = (vectors?, pieces?, gaze?);
+    let ((vectors, targets), pieces, gaze) = (vectors?, pieces?, gaze?);
 
     let readings = stored.readings;
     let rows = |role: Role| readings.with_role(role);
@@ -164,6 +167,7 @@ impl Scorer {
       readings,
       readings_key: stored.key,
       vectors,
+      targets,
       pieces,
       gaze,
       unfloored,
@@ -333,6 +337,34 @@ impl Scorer {
       .collect::<Result<Vec<usize>, _>>()?;
 
     Ok(self.vectors.vectors.gather(rows)?)
+  }
+
+  // Verdict scores in f64, so the scoring copy stays widened; training reads f32, and the stored rows are those exact
+  // values, so it maps them rather than narrowing the f64 copy back.
+  /// The text vectors as stored, f32 and row-major, mapped from the targets' file: row `i` is text `vectors.ids[i]`.
+  ///
+  /// [`text_table`](super::text_table) reads its rows from here; its unit test
+  /// `the_text_table_holds_the_stored_rows_bit_for_bit` shows they are the scoring copy's values narrowed back.
+  ///
+  /// # Errors
+  ///
+  /// The store's error for a file that does not map or is not f32, and [`ContrastiveError::Text`] for a file whose
+  /// length is not the scoring copy's.
+  pub(crate) fn stored_vectors(&self) -> Result<Npy, TrainError> {
+    let file = self.targets.npy(TEXT_VECTORS)?;
+    let values = file.as_slice::<f32>()?.len();
+    let expected = self.vectors.ids.len() * self.vectors.vectors.dim();
+
+    if values != expected {
+      return Err(
+        ContrastiveError::Text(format!(
+          "the stored text vectors hold {values} values; the scoring copy holds {expected}"
+        ))
+        .into(),
+      );
+    }
+
+    Ok(file)
   }
 
   /// The row of text `id` in the text vectors.

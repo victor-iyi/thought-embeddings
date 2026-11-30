@@ -92,6 +92,8 @@ pub(super) struct Job {
   pub(super) chunk: usize,
   /// Whether the step's loss masks are built here.
   pub(super) step_masks: bool,
+  /// The windowed model's window, when a feed that only plans lays each step's fixed windows out here.
+  pub(super) window: Option<usize>,
   /// The run's seed.
   pub(super) seed: u64,
   /// The run's cancel token, polled between tiles.
@@ -161,11 +163,11 @@ impl Job {
 
   /// Fills `slot` for `plan`, the step at `at`: its loss masks' tables, then its batch (packed, its dropout masks
   /// drawn, its tables written) or each of its `GradCache` chunks (planned at the step's position, packed, its tables
-  /// written).
+  /// written); for a feed that only plans, the windowed model's fixed windows when it lays them out.
   ///
   /// # Errors
   ///
-  /// The errors of the loss masks, of planning a chunk and of packing.
+  /// The errors of the loss masks, of planning a chunk, of packing and of the windowed layout.
   fn build(
     &self,
     slot: &mut HostStep,
@@ -182,6 +184,15 @@ impl Job {
     }
 
     if !self.batches {
+      // The windowed model reads no tile: its fixed windows are the step's only samples.
+      if let Some(window) = self.window {
+        let planner = &self.planner;
+
+        slot
+          .windowed
+          .lay_out(&planner.frame, &planner.class_of, plan, window, &planner.ladder)?;
+      }
+
       return Ok(());
     }
 

@@ -1,5 +1,6 @@
 //! [`Feed`]: the worker thread that plans and packs steps ahead, and the device-thread side that uploads them.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
@@ -17,12 +18,13 @@ use super::job::{Hold, Job, Message};
 use super::masks::MaskSites;
 use super::plan::{PlanScratch, Planner, StepPlan};
 use super::thread::{StepThread, feed_side};
-use super::{FeedError, FeedMode, FeedOptions, FeedSource, FeedUploads, MaskSource, resolved_mode};
+use super::{FeedError, FeedMode, FeedOptions, FeedSource, FeedUploads, resolved_mode};
 use crate::error::TrainError;
 use crate::sampler::Sampler;
 
 mod ahead;
 mod fed;
+mod laid;
 mod oneoff;
 
 pub use fed::FedStep;
@@ -100,6 +102,9 @@ pub struct Feed {
   ahead: Option<ahead::Ahead>,
   /// The thread that started the feed: every upload of its steps runs here, on its device stream.
   owner: StepThread,
+  /// The ring slot of the last plan handed out, while the windowed layout the worker made of it waits to be taken
+  /// ([`laid_out`](Self::laid_out)); behind a cell because the step thread takes it through a shared borrow.
+  laid: RefCell<Option<Box<HostStep>>>,
 }
 
 impl Feed {
@@ -223,7 +228,7 @@ impl Feed {
       }
       (FeedMode::Auto | FeedMode::Stream, _) => None,
     };
-    let host_masks = options.masks == MaskSource::Host;
+    let host_masks = options.host_masks(compute);
     let planner = Planner {
       frame: Arc::clone(&source.frame),
       ladder: options.ladder.clone(),
@@ -259,6 +264,11 @@ impl Feed {
       batches: !options.plan_only,
       chunk,
       step_masks: options.step_masks,
+      // With nothing built ahead there is nothing to overlap: such a feed (an embedding's) lays out no step.
+      window: options
+        .windowed
+        .filter(|_| options.plan_only && options.prefetch > 0)
+        .map(|window| window as usize),
       seed: options.seed,
       cancel: options.cancel.clone(),
       stop: stop.clone(),
@@ -296,6 +306,7 @@ impl Feed {
       ln_table: None,
       ahead: None,
       owner,
+      laid: RefCell::new(None),
     })
   }
 
@@ -357,7 +368,17 @@ impl Feed {
           *bytes = slot.capacity();
         }
 
-        let _ = channels.free.try_send(slot);
+        // A slot whose windows were laid out waits for the step thread to take them; the one before it, never
+        // taken, goes back to the ring.
+        let back = if slot.windowed.is_built() {
+          self.laid.get_mut().replace(slot)
+        } else {
+          Some(slot)
+        };
+
+        if let Some(back) = back {
+          let _ = channels.free.try_send(back);
+        }
 
         Ok(Some(Arc::new(*plan)))
       }
@@ -375,6 +396,17 @@ impl Feed {
   /// Gives a plan back once its step is done, so its buffers are reused: by the next one-off batch while none is
   /// kept for it, else by the worker.
   pub fn recycle(&mut self, plan: Arc<StepPlan>) {
+    // The step is done: windows laid out for it and never taken go back to the worker.
+    if self
+      .laid
+      .get_mut()
+      .as_ref()
+      .is_some_and(|slot| slot.windowed.is_of(&plan))
+      && let (Some(slot), Some(channels)) = (self.laid.get_mut().take(), self.channels.as_ref())
+    {
+      let _ = channels.free.try_send(slot);
+    }
+
     let Ok(plan) = Arc::try_unwrap(plan) else {
       return;
     };

@@ -32,9 +32,9 @@ pub struct Args {
   /// the first that answers].
   #[arg(long, value_delimiter = ',', value_name = "DEVICE,..", value_parser = device::<DeviceName>())]
   devices: Option<Vec<DeviceName>>,
-  /// Runs each worker trains at once.
-  #[arg(long, value_name = "N", default_value_t = 1)]
-  slots: usize,
+  /// Runs each worker trains at once, in place of the recipe's `exec.slots` [default: the recipe's (auto)].
+  #[arg(long, value_name = "N", value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
+  slots: Option<usize>,
   /// Start although the disk bound of the pending runs does not fit the store's disk.
   #[arg(long)]
   force: bool,
@@ -135,7 +135,7 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
 
   let fleet = Fleet {
     devices,
-    slots: args.slots,
+    slots: args.slots.unwrap_or(0),
     remote: cli.remote_asked,
     tier: tier(cli)?,
     exe: std::env::current_exe().wrap_err("cannot find this executable to start the workers")?,

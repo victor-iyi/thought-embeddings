@@ -12,6 +12,7 @@
 //! | `step/masks-device` | the same, masks drawn on the device | steps |
 //! | `side-table/uploads-per-step` | one epoch of steps as the step thread receives them, each step's integer tables in one side table | none: uploads a step |
 //! | `gradcache/pack-on-worker` | one epoch of chunked steps, the chunks packed on the feed's worker; the step thread's share | none: time |
+//! | `windowed/step-thread` | one epoch of the windowed model's steps on fixated words from a fresh feed: each plan and its fixed windows, laid out on the worker, uploaded; the step thread's share | steps |
 //!
 //! A step is the feed's next batch, the encoder forward from it, a backward pass from the sum of the sentence
 //! vectors and a wait for the device: the work between two optimiser updates, without the update.
@@ -33,11 +34,14 @@
 //! fold of a leave-one-subject-out split. Its windows are short and all of one token class, so only the window count
 //! of a tile moves between steps; real lengths come from a built dataset, which the `nn` suite reads with
 //! `--corpus`. A quick run uses a handful of short sentences and the demo recipe's tiny encoder on Flex.
+//! `windowed/*` reads fixated words instead: the reading cohort of the view's test fixtures, under the windowed recipe
+//! of the training crate's test helpers.
 
 mod pairs;
 mod planning;
 pub(crate) mod rig;
 mod side;
+mod windowed;
 
 use crate::error::BenchError;
 use crate::suite::Suite;
@@ -73,6 +77,7 @@ pub fn feed(suite: &mut Suite) -> Result<(), BenchError> {
   pairs::benchmarks(suite, &mut lazy)?;
   pairs::waste(suite, lazy.built())?;
   side::benchmarks(suite, &mut lazy)?;
+  windowed::benchmarks(suite)?;
 
   if let Some(rig) = lazy.built() {
     if !suite.options().corpus.is_empty() {

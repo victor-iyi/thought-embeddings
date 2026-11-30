@@ -29,11 +29,17 @@ pub(crate) struct Layout<'a> {
 }
 
 /// The sentence vectors `[B, d_e]` of one step in `mode`: `batch` itself for the encoder, the step's fixed windows for
-/// the windowed model, which lays them out from the plan alone and reads no batch.
+/// the windowed model, which reads no batch: the windows the feed's worker laid out for `plan` when it did, else laid
+/// out here from the plan, the same bytes either way.
 ///
 /// # Errors
 ///
 /// [`FeedError::Batch`] for the encoder with no batch; the errors of the windowed layout.
+///
+/// # Examples
+///
+/// The test `a_windowed_run_steps_alike_with_its_windows_laid_out_ahead_or_here` in `contrastive::embed::tests`
+/// trains through it both ways and compares the weights.
 pub(crate) fn encode(
   model: &Model,
   feed: &Feed,
@@ -49,8 +55,13 @@ pub(crate) fn encode(
       Ok(model.encode(batch, fit, mode))
     }
     Some((window, host)) => {
-      host.build(feed.source(), plan, *window, layout.ladder)?;
-      let fixed = host.upload(plan, layout.seed, layout.compute);
+      let fixed = if let Some(fixed) = feed.laid_out(plan, *window, layout.ladder, layout.seed) {
+        fixed
+      } else {
+        host.build(feed.source(), plan, *window, layout.ladder)?;
+
+        host.upload(plan, layout.seed, layout.compute)
+      };
 
       Ok(model.encode(&fixed, fit, mode))
     }
@@ -97,9 +108,9 @@ pub(crate) fn queue_units(
     total: units.len(),
   };
 
-  // The windowed model lays its fixed windows out itself: its readings are planned, never packed into tiles or
-  // uploaded, so only the encoder's batches are packed ahead.
-  let ahead = layout.windowed.is_none() && !serial();
+  // Each batch is made on the feed's pool while the one before it is encoded: the encoder's packed in tiles, the
+  // windowed model's laid out in its fixed windows.
+  let ahead = !serial();
   let queued_all = queue_batches(model, feed, fit, layout, units, rows, ahead, cancel, &mut queued);
 
   // Every pack job is joined before the feed's pool goes back to the caller, whatever the loop's outcome.
@@ -113,11 +124,17 @@ pub(crate) fn queue_units(
 }
 
 /// Queues every batch of `units` into `queued`, `rows` readings a batch, issuing each group's read once its last
-/// batch is queued; with `ahead`, each batch is packed on the feed's pool while the one before it is encoded.
+/// batch is queued; with `ahead`, each batch is packed (or laid out in windows) on the feed's pool while the one
+/// before it is encoded, and uploaded on this thread.
 ///
 /// # Errors
 ///
 /// As [`embed_units`].
+///
+/// # Examples
+///
+/// [`queue_units`] runs it; the test `windowed_rows_laid_out_ahead_equal_the_rows_laid_out_here` in
+/// `contrastive::embed::tests` holds its windowed rows to the serial ones.
 #[expect(
   clippy::too_many_arguments,
   reason = "the loop of `queue_units`, which owns the outcome of its pack jobs"
@@ -137,9 +154,11 @@ fn queue_batches(
   let mut parts = Vec::with_capacity(READ_EVERY);
   let mut pending = 0;
   let mut chunks = units.chunks(rows).peekable();
+  let window = layout.windowed.as_ref().map(|windowed| windowed.0);
+  let ladder = layout.ladder;
 
   if ahead && let Some(first) = chunks.peek() {
-    feed.pack_ahead(first)?;
+    start_ahead(feed, first, window, ladder)?;
   }
 
   // In order on the one device thread: each batch queues device work and its rows follow the units' order. Rows stay
@@ -149,23 +168,38 @@ fn queue_batches(
   while let Some(chunk) = chunks.next() {
     cancel.check().map_err(|_| TrainError::Cancelled)?;
 
-    let (batch, plan) = if layout.windowed.is_some() {
-      (None, feed.plan_of(chunk)?)
-    } else if ahead {
-      let (batch, plan) = feed.take_ahead()?;
+    let (z, plan) = if ahead && window.is_some() {
+      let (fixed, plan) = feed.take_windows_ahead(layout.seed)?;
 
-      // The next batch is planned and packed on the pool while this one is encoded; its upload waits for its turn.
+      // The next batch is laid out on the pool while this one is encoded; its upload waits for its turn.
       if let Some(next) = chunks.peek() {
-        feed.pack_ahead(next)?;
+        start_ahead(feed, next, window, ladder)?;
       }
 
-      (Some(batch), plan)
+      (model.encode(&fixed, fit, Mode::Evaluate), plan)
     } else {
-      let (batch, plan) = feed.batch_of(chunk)?;
+      let (batch, plan) = if ahead {
+        let (batch, plan) = feed.take_ahead()?;
 
-      (Some(batch), plan)
+        // The next batch is planned and packed on the pool while this one is encoded; its upload waits for its turn.
+        if let Some(next) = chunks.peek() {
+          start_ahead(feed, next, window, ladder)?;
+        }
+
+        (Some(batch), plan)
+      } else if layout.windowed.is_some() {
+        (None, feed.plan_of(chunk)?)
+      } else {
+        let (batch, plan) = feed.batch_of(chunk)?;
+
+        (Some(batch), plan)
+      };
+
+      (
+        encode(model, feed, (batch.as_ref(), &plan), fit, layout, Mode::Evaluate)?,
+        plan,
+      )
     };
-    let z = encode(model, feed, (batch.as_ref(), &plan), fit, layout, Mode::Evaluate)?;
     let [padded, dim] = z.dims();
 
     parts.push(if padded == chunk.len() {
@@ -186,6 +220,19 @@ fn queue_batches(
   queued.issue(&mut parts, pending);
 
   Ok(())
+}
+
+/// Starts making the batch of `units` on the feed's pool: laid out in fixed windows of `window` samples (the word axis
+/// rounded by `ladder`) for the windowed model, packed in tiles for the encoder.
+///
+/// # Errors
+///
+/// As [`Feed::pack_ahead`].
+fn start_ahead(feed: &mut Feed, units: &[u32], window: Option<usize>, ladder: &Ladder) -> Result<(), TrainError> {
+  match window {
+    Some(window) => feed.pack_windows_ahead(units, window, ladder),
+    None => feed.pack_ahead(units),
+  }
 }
 
 /// Batches whose rows are read back to the host together: one group.

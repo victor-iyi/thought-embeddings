@@ -121,7 +121,11 @@ fn a_worker_started_by_the_matrix() -> TestResult {
   let store = Store::open(root)?;
   let key: Key = argument(&args, "--plan")?.parse()?;
   let owner = argument(&args, "--name")?.to_owned();
-  let slots: usize = argument(&args, "--slots")?.parse()?;
+  // No `--slots` is the launcher leaving the count to the recipe's `exec.slots`.
+  let slots: usize = match argument(&args, "--slots") {
+    Ok(slots) => slots.parse()?,
+    Err(_) => 0,
+  };
   assert_eq!(argument(&args, "--device")?, "flex");
 
   let plan = Plan::read(&store, &key)?;
@@ -148,9 +152,10 @@ fn two_flex_workers_finish_a_four_run_plan_with_no_run_trained_twice_and_a_secon
   let (store, plan) = planned(&root.path().join("store"), 2, &[1, 2])?;
   assert_eq!(plan.runs.len(), 4, "two folds and two seeds of one arm");
 
+  // No count: each worker follows the recipe's `auto`, one slot on Flex.
   let fleet = Fleet {
     devices: vec!["flex".to_owned(), "flex".to_owned()],
-    slots: 1,
+    slots: 0,
     remote: false,
     tier: None,
     exe: stand_in(root.path(), store.root(), &out)?,
@@ -173,6 +178,10 @@ fn two_flex_workers_finish_a_four_run_plan_with_no_run_trained_twice_and_a_secon
   let planned: BTreeSet<Key> = plan.runs.iter().map(|run| run.key).collect();
 
   assert_eq!(written.len(), 2, "both workers wrote their outcome");
+  assert!(
+    written.iter().all(|outcome| outcome.slots == 1),
+    "auto trains one run at a time on Flex: {written:?}"
+  );
   assert_eq!(trained.len(), distinct.len(), "no run was trained twice: {written:?}");
   assert_eq!(distinct, planned, "every run was trained by one of them");
   assert!(

@@ -44,7 +44,7 @@ impl<'w> Worker<'w> {
   /// run prepared ahead, off a rayon worker.
   pub(super) fn builds_ahead(&self, slot: &SlotState<'_, '_>) -> bool {
     self.steering.overlap.uploads
-      && self.options.slots.max(1) == 1
+      && self.running() == 1
       && slot.ahead.is_some()
       && rayon::current_thread_index().is_none()
   }

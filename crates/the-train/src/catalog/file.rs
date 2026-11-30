@@ -34,6 +34,8 @@ pub enum ProtocolName {
   TransferTask,
   /// The held-out subject's own readings of some stimuli fit a transform before the rest are scored.
   Enrollment,
+  /// The subjects are dealt into disjoint groups; one model per group, trained on none of its subjects, scores them.
+  HoldOutGroups,
 }
 
 /// What an experiment is to the others.
@@ -79,6 +81,9 @@ pub struct Protocol {
   /// The share of stimuli held out, in percent, for `loso_stimulus` and `enrollment`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub percent: Option<u8>,
+  /// How many disjoint held-out groups, for `hold_out_groups`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub groups: Option<u8>,
 }
 
 impl Protocol {
@@ -86,7 +91,7 @@ impl Protocol {
   ///
   /// # Errors
   ///
-  /// [`CatalogError::Invalid`] for a `percent` missing where one is needed or given where none is.
+  /// [`CatalogError::Invalid`] for a `percent` or `groups` missing where one is needed or given where none is.
   pub fn view_protocol(&self) -> Result<the_view::Protocol, CatalogError> {
     let invalid = |reason: &str| CatalogError::Invalid {
       at: format!("protocol {}", self.name),
@@ -103,11 +108,21 @@ impl Protocol {
       None => Ok(()),
     };
 
+    if self.groups.is_some() && self.name != ProtocolName::HoldOutGroups {
+      return Err(invalid("takes no `groups`"));
+    }
+
     match self.name {
       ProtocolName::Loso => none().map(|()| the_view::Protocol::Loso),
       ProtocolName::TransferTask => none().map(|()| the_view::Protocol::TransferTask),
       ProtocolName::LosoStimulus => percent().map(|percent| the_view::Protocol::LosoStimulus { percent }),
       ProtocolName::Enrollment => percent().map(|percent| the_view::Protocol::Enrollment { percent }),
+      ProtocolName::HoldOutGroups => none().and_then(|()| {
+        self
+          .groups
+          .map(|groups| the_view::Protocol::HoldOutGroups { groups })
+          .ok_or_else(|| invalid("needs a number of `groups`"))
+      }),
     }
   }
 

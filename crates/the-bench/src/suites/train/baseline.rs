@@ -4,9 +4,10 @@
 use std::cell::Cell;
 
 use the::compute::Backend;
-use the::store::testing::tier::Probe;
+use the::store::testing::tier::{Probe, SlowTier};
 use the::store::{Cancel, DirTier, Store};
-use the::train::contrastive::run_with;
+use the::train::catalog::PlanOptions;
+use the::train::contrastive::{prepare_run, program, run_with};
 use the::train::feed::FeedMode;
 use the::train::lifecycle::Point;
 use the::train::matrix::{WorkOptions, work};
@@ -19,8 +20,9 @@ use super::direct::Direct;
 use super::workers::{MATRIX_SEEDS, PRESCAN_SEEDS, catalog, plan_for, worker};
 use crate::error::{BenchError, check};
 use crate::suite::Suite;
-use crate::suites::feed::rig::SEED;
+use crate::suites::feed::rig::{Rig, SEED};
 use crate::suites::slow::{TIER_LATENCY, with_slow_tier};
+use crate::suites::view::dataset::DATASET;
 
 /// Updates `step/flex` takes before the clock, so the first step's allocations and compiles are behind it.
 const WARM_UPDATES: u64 = 3;
@@ -40,17 +42,16 @@ const PRESCAN_RUNS: u64 = PRESCAN_SEEDS.end - PRESCAN_SEEDS.start;
 /// The same in a quick run.
 const QUICK_PRESCAN_RUNS: u64 = 4;
 
-/// The benchmarks of the training step, its drain, an evaluation, a start and the matrix.
+/// The rows of one training step and of the scalar drain, on the shared rig.
 ///
 /// # Errors
 ///
-/// [`BenchError::Benchmark`] if a run fails, does not finish, or a worker call does not train or find what a row
-/// says it does.
-pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), BenchError> {
-  let drain = suite.sized(DRAIN_UPDATES, QUICK_DRAIN_UPDATES);
-  let prescan = suite.sized(PRESCAN_RUNS, QUICK_PRESCAN_RUNS);
-  let latency = suite.sized(TIER_LATENCY, std::time::Duration::ZERO);
-
+/// [`BenchError::Benchmark`] if a run fails or a row does not measure what it says.
+///
+/// # Examples
+///
+/// Shown in use by [`benchmarks`], which runs it first.
+fn step_rows(suite: &mut Suite, shared: &mut Shared, drain: u64) -> Result<(), BenchError> {
   suite.bench("step/flex", |b| {
     let rig = shared.rig.get(b.scratch())?;
     let mut run = Direct::new(rig, SEED, FeedMode::Stream)?;
@@ -99,6 +100,22 @@ pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), B
       run.settle()
     })
   })?;
+
+  Ok(())
+}
+
+/// The benchmarks of the training step, its drain, an evaluation, a start and the matrix.
+///
+/// # Errors
+///
+/// [`BenchError::Benchmark`] if a run fails, does not finish, or a worker call does not train or find what a row
+/// says it does.
+pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), BenchError> {
+  let drain = suite.sized(DRAIN_UPDATES, QUICK_DRAIN_UPDATES);
+  let prescan = suite.sized(PRESCAN_RUNS, QUICK_PRESCAN_RUNS);
+  let latency = suite.sized(TIER_LATENCY, std::time::Duration::ZERO);
+
+  step_rows(suite, shared, drain)?;
 
   let counter = Cell::new(0_u64);
 
@@ -177,7 +194,90 @@ pub(super) fn benchmarks(suite: &mut Suite, shared: &mut Shared) -> Result<(), B
     })
   })?;
 
+  suite.bench("start/program", |b| {
+    let rig = shared.rig.get(b.scratch())?;
+    let spec = composed::spec(rig, SEED, "program")?;
+    let prepared = prepare_run(rig.store(), &spec, &HashedText, &Cancel::new()).map_err(BenchError::other)?;
+
+    b.samples(3);
+
+    // The program as a run builds it before its first update: the scorer, the text table, the model on the device.
+    b.try_iter(|| program(rig.store(), &prepared, rig.compute, &exec(), &Cancel::new()).map_err(BenchError::other))
+  })?;
+
+  plans(suite, shared, prescan, latency)?;
   matrix(suite, shared, prescan, latency)
+}
+
+/// `plan/16-runs/warm` and `plan/16-runs/slow-tier/remote`: a plan of one fold's sixteen seeds whose inputs the store
+/// holds, made again; and the same plan pushed to a slow tier, which is asked what it lacks.
+fn plans(suite: &mut Suite, shared: &mut Shared, prescan: u64, latency: std::time::Duration) -> Result<(), BenchError> {
+  let seeds: Vec<u64> = (PRESCAN_SEEDS.start..PRESCAN_SEEDS.start + prescan).collect();
+
+  suite.bench("plan/16-runs/warm", |b| {
+    let rig = shared.rig.get(b.scratch())?;
+    let dir = b.scratch_dir()?;
+    let catalog = catalog(rig, dir.path())?;
+
+    // Planned once before the clock: every input is then in the store.
+    plan_for(rig, &catalog, &seeds)?;
+
+    b.throughput_items(prescan);
+    b.try_iter(|| plan_for(rig, &catalog, &seeds))
+  })?;
+
+  suite.bench("plan/16-runs/slow-tier/remote", |b| {
+    let rig = shared.rig.get(b.scratch())?;
+    let scratch = b.scratch();
+    let dir = scratch.dir()?;
+    let drive = scratch.dir()?;
+    let catalog = catalog(rig, dir.path())?;
+    let probe = Probe::new(latency);
+    let reader = probe.clone();
+    let store = Store::clone(rig.store()).with_remote(SlowTier::new(DirTier::open(drive.path())?, probe.clone()));
+    let options = PlanOptions {
+      remote: true,
+      ..plan_options(rig, &seeds)?
+    };
+
+    b.throughput_items(prescan);
+    b.ops("tier calls", move || reader.total());
+
+    // Each time the plan and its bills are on the tier already, and every input is still asked about.
+    b.try_iter(|| {
+      the::train::plan(
+        &store,
+        &catalog,
+        "bench",
+        DATASET,
+        &options,
+        &HashedText,
+        &Cancel::new(),
+      )
+      .map_err(BenchError::other)
+    })
+  })
+}
+
+/// The options of [`plan_for`]'s plan: the rig's first fold over `seeds`, arm `base`.
+///
+/// # Errors
+///
+/// [`BenchError::Other`] for a split with no fold.
+fn plan_options(rig: &Rig, seeds: &[u64]) -> Result<PlanOptions, BenchError> {
+  let held_out = rig
+    .splits
+    .folds()
+    .first()
+    .map(|fold| fold.held_out.clone())
+    .ok_or_else(|| BenchError::other("the split has no fold"))?;
+
+  Ok(PlanOptions {
+    arms: Some(vec!["base".to_owned()]),
+    folds: Some(vec![held_out]),
+    seeds: Some(seeds.to_vec()),
+    ..PlanOptions::default()
+  })
 }
 
 /// `matrix/2-runs/slots-1` and `matrix/prescan/16-runs/slow-tier`: a worker call that trains, and one that only looks;

@@ -1,7 +1,7 @@
 //! [`work`]: one long-lived worker on one device. It walks a published plan once, skips the runs that are finished
 //! here or on the tier, claims the next free one on the tier, checks its inputs against the plan's bill and trains
-//! it; `slots` runs at a time, each on its own thread, with the device's allocator cleaned up once no slot is busy
-//! and its fold ends. It opens the plan's dataset once per task set and shares each fold's resident arena between the
+//! it; `slots` runs at a time (with `auto`, one until the first run's peak shows how many fit), each on its own
+//! thread, with the device's allocator cleaned up once no slot is busy and its fold ends. It opens the plan's dataset once per task set and shares each fold's resident arena between the
 //! runs it starts. Each slot hands a trained run's scoring, uploads and claim to a tail thread of its own
 //! ([`Overlap`]), and with one slot prepares the next run's host work while one trains.
 
@@ -11,6 +11,7 @@ mod pick;
 mod prepare;
 mod run;
 mod settle;
+mod slots;
 mod tail;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
@@ -40,10 +41,18 @@ use crate::plan::{Plan, PlannedRun};
 use early::{Early, Ready};
 use options::Steering;
 use prepare::Ahead;
+use slots::Sizing;
 use tail::{Entry, Tail};
 
 /// One worker: walks `plan` once and trains every run that is neither finished nor taken, on `compute`, `slots` at a
 /// time, until the walk ends or `cancel` stops it.
+///
+/// The slots are [`WorkOptions::slots`] when above 0, else the recipe's `exec.slots`. Its `auto` starts with one
+/// slot; once the first run this worker trains has finished, the reserved device memory is read before any cleanup,
+/// and the slots are raised to as many runs of that peak as the device's free memory holds
+/// ([`Slots::count`](crate::recipe::Slots::count)), never past [`MAX_AUTO_SLOTS`](crate::recipe::MAX_AUTO_SLOTS). A
+/// device that reports no memory (Flex) keeps one slot. Each run trains alone on its slot, so every count gives the
+/// same results; [`WorkOutcome::slots`] says how many it reached.
 ///
 /// `plan` is the one published under its key ([`Plan::read`]), never one planned again here: every machine names a
 /// run by the planner's key. The dataset is opened by the plan's index key, so the worker needs no locally built
@@ -172,6 +181,10 @@ struct Shared {
   error: Option<TrainError>,
   /// Slots training a run now: the device's allocator is cleaned up only when none is.
   busy: usize,
+  /// Slots started so far: the sizing's first count, raised once by `auto`.
+  slots: usize,
+  /// The peak of the first run this worker trained, once `auto` has measured it.
+  peak: Option<u64>,
 }
 
 /// One worker's call: what it reads and what its slots share.
@@ -198,6 +211,8 @@ struct Worker<'w> {
   arenas: Arc<Arenas>,
   /// The plan's dataset, opened once for each set of tasks a run reads.
   views: Mutex<Vec<(Vec<String>, ViewCell)>>,
+  /// How many slots it trains at once.
+  sizing: Sizing,
 }
 
 /// The plan's dataset on one task set: empty until a run opens it, and locked while it opens, so two slots never open
@@ -271,6 +286,9 @@ impl<'w> Worker<'w> {
 
     pin(store, plan)?;
 
+    let sizing = Sizing::new(options.slots, options.exec.slots, compute);
+    let slots = sizing.first();
+
     Ok(Self {
       reading,
       plan,
@@ -286,9 +304,12 @@ impl<'w> Worker<'w> {
         ended: false,
         error: None,
         busy: 0,
+        slots,
+        peak: None,
       }),
-      arenas: Arc::new(Arenas::new(options.slots.max(1))),
+      arenas: Arc::new(Arenas::new(slots)),
       views: Mutex::new(Vec::new()),
+      sizing,
     })
   }
 
@@ -298,7 +319,7 @@ impl<'w> Worker<'w> {
   ///
   /// The first error that ended the walk.
   fn work(self) -> Result<WorkOutcome, TrainError> {
-    let slots = self.options.slots.max(1);
+    let slots = self.shared().slots;
 
     tracing::info!(
       plan = %self.plan.key,
@@ -309,8 +330,8 @@ impl<'w> Worker<'w> {
       "worker started"
     );
 
-    // One slot runs on the caller's thread, on the caller's pool; more each get a thread of their own. A slot's tail
-    // and its prepared run live in the same scope, so none outlives the call.
+    // One slot runs on the caller's thread, on the caller's pool; more each get a thread of their own, as do the
+    // slots `auto` adds later. A slot's tail and its prepared run live in the same scope, so none outlives the call.
     std::thread::scope(|scope| {
       if slots == 1 {
         self.slot(scope, 0);
@@ -335,12 +356,14 @@ impl<'w> Worker<'w> {
     let arenas = self.arenas.tally();
     let mut shared = self.shared.into_inner().unwrap_or_else(PoisonError::into_inner);
     shared.outcome.arenas = arenas;
+    shared.outcome.slots = shared.slots;
 
     tracing::info!(
       built = arenas.built,
       shared = arenas.shared,
       unshared = arenas.unshared,
       most_held = arenas.most_held,
+      slots = shared.slots,
       "worker ended"
     );
 
@@ -353,6 +376,11 @@ impl<'w> Worker<'w> {
   /// The shared state, whoever panicked while holding it.
   fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
     self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// The slots started so far: whether the one-slot overlaps (the run prepared ahead, its build) still apply.
+  fn running(&self) -> usize {
+    self.shared().slots
   }
 
   /// The plan's dataset on `tasks`, opened by its index key the first time a run reads those tasks.

@@ -8,10 +8,11 @@
 //!   resident:  nothing to pack: each window's (start, length)      host integers
 //!   both:      dropout masks on the host, unless the device builds them
 //!   both:      every integer table of the step, its loss masks' too, packed into one side table
+//!   windowed:  a feed that only plans lays each step's fixed windows out (one per word slot)     host f32
 //!   GradCache: the step cut into chunks, each planned, packed and tabled as a step is
 //!   -> bounded channel of `prefetch` steps, a ring of `prefetch + 2` reused buffers
 //! device thread: Feed::next_fed uploads the side table once and cuts it, uploads the samples (or gathers them from
-//!   the arena), and makes the DeviceBatch (or the chunks) and the StepMasks
+//!   the arena), and makes the DeviceBatch (or the chunks) and the StepMasks; Feed::laid_out uploads the windows
 //! ```
 //!
 //! Samples are packed without the fit; [`FitOp`](the_nn::batch::FitOp) applies it on the device from the tables
@@ -191,7 +192,7 @@ pub struct FeedOptions {
   pub prefetch: u32,
   /// The tile shapes.
   pub ladder: Ladder,
-  /// Where dropout masks are built.
+  /// Where dropout masks are built; `auto` resolves on the feed's device when it starts ([`FeedOptions::host_masks`]).
   pub masks: MaskSource,
   /// The model's dropout sites, for host masks; `None` leaves every mask to the device.
   pub sites: Option<MaskSites>,
@@ -212,6 +213,10 @@ pub struct FeedOptions {
   /// A pool the worker runs on, shared with other feeds (a matrix slot's, for every run it trains); `None` builds
   /// one of [`pool_threads`](Self::pool_threads) threads for this feed alone.
   pub pool: Option<Arc<rayon::ThreadPool>>,
+  /// The windowed model's window, in samples: a feed that only plans then lays each step's fixed windows out on its
+  /// worker too, for the step thread to take with [`Feed::laid_out`]; unless it builds nothing ahead (`prefetch` 0).
+  /// `None` for the encoder.
+  pub windowed: Option<u32>,
 }
 
 impl Default for FeedOptions {
@@ -221,7 +226,7 @@ impl Default for FeedOptions {
       threads: 0,
       prefetch: 2,
       ladder: Ladder::default(),
-      masks: MaskSource::Host,
+      masks: MaskSource::Auto,
       sites: None,
       loss: LossMasks::default(),
       seed: 0,
@@ -230,19 +235,35 @@ impl Default for FeedOptions {
       chunk: 0,
       step_masks: false,
       pool: None,
+      windowed: None,
     }
   }
 }
 
 impl FeedOptions {
   /// The options `recipe` gives a run under `seed`: its `[exec]` feed settings, its model's dropout sites, window
-  /// bound and stem, and its loss's band rules.
+  /// bound and stem, its loss's band rules, and the windowed model's window.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::feed::FeedOptions;
+  /// use the_train::recipe::Recipe;
+  /// use the_train::testing::DEMO_RECIPE;
+  ///
+  /// let recipe = Recipe::parse(DEMO_RECIPE)?;
+  /// let options = FeedOptions::from_recipe(&recipe, 7);
+  ///
+  /// assert_eq!(options.seed, 7);
+  /// assert_eq!(options.windowed, None, "the demo trains the encoder, which lays out no fixed windows");
+  /// # Ok::<(), Box<dyn std::error::Error>>(())
+  /// ```
   #[must_use]
   pub fn from_recipe(recipe: &Recipe, seed: u64) -> Self {
     let config = recipe.model.config();
-    let max_tokens = match &config {
-      ModelConfig::Encoder(encoder) => encoder.max_tokens,
-      ModelConfig::Windowed(_) => Ladder::default().max_tokens,
+    let (max_tokens, windowed) = match &config {
+      ModelConfig::Encoder(encoder) => (encoder.max_tokens, None),
+      ModelConfig::Windowed(windowed) => (Ladder::default().max_tokens, Some(windowed.window)),
     };
     let LossPart::InfoNce(loss) = &recipe.loss;
 
@@ -264,7 +285,29 @@ impl FeedOptions {
       chunk: 0,
       step_masks: false,
       pool: None,
+      windowed,
     }
+  }
+
+  /// Whether the feed's worker draws the dropout masks on the host for a feed on `compute`: [`MaskSource::on`] its
+  /// backend, so `auto` is the host on Flex and the device on a GPU.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::feed::{FeedOptions, MaskSource};
+  /// use the_train::testing::test_compute;
+  ///
+  /// let flex = test_compute()?;
+  /// let device = FeedOptions { masks: MaskSource::Device, ..FeedOptions::default() };
+  ///
+  /// assert!(FeedOptions::default().host_masks(&flex), "auto draws on the host on Flex");
+  /// assert!(!device.host_masks(&flex), "an explicit choice is kept");
+  /// # Ok::<(), Box<dyn std::error::Error>>(())
+  /// ```
+  #[must_use]
+  pub fn host_masks(&self, compute: &Compute) -> bool {
+    self.masks.on(compute.identity().id.backend) == MaskSource::Host
   }
 
   /// Threads of the worker's pool: the setting, or `max(2, cores / 4)` for 0.
