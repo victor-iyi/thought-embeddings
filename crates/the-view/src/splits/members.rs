@@ -106,6 +106,8 @@ impl Members {
 /// | [`PLANS`] | `(folds, 4)` i64 | held-out subject, training task (-1 for none), the two validators |
 /// | [`CHOSEN`] | `(chosen,)` u32 | the held-out or calibration stimuli, as rows of [`STIMULI`], fold after fold |
 /// | [`CHOSEN_OFFSETS`] | `(folds + 1,)` i64 | fold `f`'s stimuli are `CHOSEN[offsets[f]..offsets[f + 1]]` |
+/// | [`GROUPS`] | `(subjects,)` u32 | held-out groups only: each fold's group, as subject indexes, fold after fold |
+/// | [`GROUP_OFFSETS`] | `(folds + 1,)` i64 | held-out groups only: fold `f`'s group is `GROUPS[offsets[f]..offsets[f + 1]]` |
 /// | [`FOLDS`] | JSON | one [`Fold`] per fold: who is held out and validates, counts, exclusions, overlaps |
 /// | [`SKIPPED`] | JSON | one [`Skipped`] per fold that could not be built, with why |
 ///
@@ -131,6 +133,8 @@ impl Members {
 /// [`PLANS`]: crate::PLANS
 /// [`CHOSEN_OFFSETS`]: crate::CHOSEN_OFFSETS
 /// [`CHOSEN`]: crate::CHOSEN
+/// [`GROUPS`]: crate::GROUPS
+/// [`GROUP_OFFSETS`]: crate::GROUP_OFFSETS
 #[derive(Debug)]
 pub struct Splits {
   /// The spec.

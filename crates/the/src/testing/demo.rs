@@ -59,10 +59,19 @@ pub struct DemoWorkspace {
 }
 
 /// The errors of [`demo_workspace`].
+///
+/// # Examples
+///
+/// ```
+/// use the::testing::DemoError;
+///
+/// let error = DemoError::Io { path: "demo/datasets".into(), source: std::io::Error::other("disk full") };
+/// assert_eq!(error.to_string(), "cannot write demo/datasets");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum DemoError {
   /// A file or folder of the workspace could not be written.
-  #[error("{path}: {source}")]
+  #[error("cannot write {path}")]
   Io {
     /// The file or folder.
     path: PathBuf,

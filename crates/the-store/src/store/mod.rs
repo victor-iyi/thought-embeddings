@@ -1,8 +1,8 @@
 //! The local store: content-addressed artifacts on disk, verified on read, produced at most once.
 //!
 //! [`Store`] is the entry point: [`Store::get_or_create`] (and its prehashed and keyed-after variants) for producers,
-//! [`Store::get`], [`Store::verify`] and [`Store::verify_feeding`] for readers, and pins, [`Store::verify_many`], [`Store::gc`],
-//! [`Store::push`] and [`Store::sweep_staging`] for maintenance, [`Store::push_one`] and [`Store::set_aside`] for
+//! [`Store::get`], [`Store::verify`] and [`Store::verify_feeding`] for readers, and pins, [`Store::verify_many`],
+//! [`Store::gc`], [`Store::push`] and [`Store::sweep_staging`] for maintenance, [`Store::push_one`] and [`Store::set_aside`] for
 //! sharing with other machines ([`Store::prefetch`], [`Store::push_many`] and [`Store::tier_manifests`] for many keys
 //! at once), and [`Store::local`] for machine-local state. An [`Artifact`] is what a read hands back.
 
@@ -40,7 +40,7 @@ use crate::apart::apart;
 use crate::cancel::Cancel;
 pub(crate) use crate::clock::now_unix_ms;
 use crate::durable::sync_staging;
-use crate::error::{StoreError, io};
+use crate::error::{StoreError, WithCauses, io};
 use crate::key::Key;
 use crate::manifest::{self, MANIFEST, Manifest};
 use crate::sources::SOURCES;
@@ -391,7 +391,7 @@ impl Store {
       Ok(Some(text)) => text,
       Ok(None) => return Ok(Lookup::Missing),
       Err(error) => {
-        tracing::warn!(%key, %error, "remote manifest could not be read; treating as a miss");
+        tracing::warn!(%key, error = %WithCauses(&error), "remote manifest could not be read; treating as a miss");
         return Ok(Lookup::Missing);
       }
     };
@@ -401,13 +401,13 @@ impl Store {
     let manifest = match manifest::parse_tier_copy(&text, path, key) {
       Ok(manifest) => manifest,
       Err(error) => {
-        tracing::warn!(%key, %error, "remote copy could not be fetched; treating as a miss");
+        tracing::warn!(%key, error = %WithCauses(&error), "remote copy could not be fetched; treating as a miss");
         return Ok(Lookup::Missing);
       }
     };
 
     if let Err(error) = manifest.validate(key) {
-      tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
+      tracing::warn!(%key, error = %WithCauses(&error), "remote copy failed verification; treating as a miss");
       return Ok(Lookup::CorruptOnTier);
     }
 
@@ -418,11 +418,11 @@ impl Store {
       Ok(false) => return Ok(Lookup::Missing),
       Err(StoreError::Cancelled) => return Err(StoreError::Cancelled),
       Err(error @ StoreError::Corrupt { .. }) => {
-        tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
+        tracing::warn!(%key, error = %WithCauses(&error), "remote copy failed verification; treating as a miss");
         return Ok(Lookup::CorruptOnTier);
       }
       Err(error) => {
-        tracing::warn!(%key, %error, "remote copy could not be fetched; treating as a miss");
+        tracing::warn!(%key, error = %WithCauses(&error), "remote copy could not be fetched; treating as a miss");
         return Ok(Lookup::Missing);
       }
     }
@@ -435,7 +435,7 @@ impl Store {
     match Self::check_listing(&manifest, &staging) {
       Ok(_) => {}
       Err(error @ StoreError::Corrupt { .. }) => {
-        tracing::warn!(%key, %error, "remote copy failed verification; treating as a miss");
+        tracing::warn!(%key, error = %WithCauses(&error), "remote copy failed verification; treating as a miss");
         return Ok(Lookup::CorruptOnTier);
       }
       Err(error) => return Err(error),

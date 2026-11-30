@@ -167,3 +167,52 @@ fn hash_files_keeps_the_order_it_was_given_and_names_a_missing_file() -> TestRes
 
   Ok(())
 }
+
+#[test]
+fn a_source_hashed_and_remembered_reports_each_step_and_stops_at_a_cancellation() -> TestResult {
+  let dir = tempfile::tempdir()?;
+  let store = Store::open(dir.path().join("store"))?;
+  let path = dir.path().join("source.bin");
+
+  for len in [
+    0,
+    1,
+    SOURCE_STEP - 1,
+    SOURCE_STEP,
+    SOURCE_STEP + 1,
+    3 * SOURCE_STEP + 17,
+  ] {
+    let bytes = bytes(len);
+    fs::write(&path, &bytes)?;
+
+    let mut steps = Vec::new();
+    let (key, size) = store.hash_and_remember(&path, &Cancel::new(), |step| steps.push(step))?;
+
+    assert_eq!(
+      (key, size),
+      (Key::from(blake3::hash(&bytes)), len as u64),
+      "{len} bytes"
+    );
+    assert_eq!(
+      steps.iter().sum::<u64>(),
+      len as u64,
+      "{len} bytes: every byte told once"
+    );
+    assert!(
+      steps.iter().all(|&step| step <= SOURCE_STEP as u64),
+      "{len} bytes: {steps:?}"
+    );
+    assert_eq!(store.cached_fingerprint(&path)?, Some(key), "{len} bytes: remembered");
+  }
+
+  let cancel = Cancel::new();
+  cancel.cancel();
+
+  let mut told = 0;
+  let stopped = store.hash_and_remember(&path, &cancel, |step| told += step);
+
+  assert!(matches!(stopped, Err(StoreError::Cancelled)), "{stopped:?}");
+  assert_eq!(told, 0, "nothing was read");
+
+  Ok(())
+}

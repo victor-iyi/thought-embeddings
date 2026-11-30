@@ -5,7 +5,7 @@ use std::fs;
 use super::Store;
 use super::staging::{unique_suffix, write_aside};
 use crate::durable::sync_dir;
-use crate::error::{StoreError, io};
+use crate::error::{StoreError, WithCauses, io};
 use crate::key::Key;
 use crate::manifest;
 
@@ -231,7 +231,9 @@ impl Store {
             path.display()
           )));
         }
-        Err(error) => tracing::warn!(path = %path.display(), %error, "skipping a pin that holds no key"),
+        Err(error) => {
+          tracing::warn!(path = %path.display(), error = %WithCauses(&error), "skipping a pin that holds no key")
+        }
       }
     }
 

@@ -138,7 +138,10 @@ mod tests {
   fn every_message_names_where_it_happened() {
     let io = IrError::io("x/recording.json", std::io::Error::other("disk on fire"));
     assert_eq!(io.to_string(), "cannot read or write x/recording.json");
-    assert_eq!(the_store::WithCauses(&io).to_string(), "cannot read or write x/recording.json: disk on fire");
+    assert_eq!(
+      the_store::WithCauses(&io).to_string(),
+      "cannot read or write x/recording.json: disk on fire"
+    );
     assert!(io.source().is_some(), "the cause stays reachable");
 
     let version = IrError::Version {

@@ -86,7 +86,11 @@ fn a_producer_error_keeps_its_cause_and_a_store_error_inside_stays_typed() -> Te
     format!("cannot make artifact {key}")
   );
   assert_eq!(
-    WithCauses(&StoreError::Producer { key, source: StoreError::InvalidKey("inner".into()).into() }).to_string(),
+    WithCauses(&StoreError::Producer {
+      key,
+      source: StoreError::InvalidKey("inner".into()).into()
+    })
+    .to_string(),
     format!(r#"cannot make artifact {key}: "inner" is not a valid key: a key is 64 lowercase hex characters"#)
   );
 

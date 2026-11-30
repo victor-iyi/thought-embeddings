@@ -18,6 +18,101 @@ fn io_and_json_errors_name_their_path_and_keep_their_source() {
   assert!(error.source().is_some());
 }
 
+/// A link of an error chain with a message of its own and the link under it.
+#[derive(Debug)]
+struct Link {
+  /// What this link says.
+  message: &'static str,
+  /// The link under it.
+  cause: Option<Box<Link>>,
+}
+
+impl std::fmt::Display for Link {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(self.message)
+  }
+}
+
+impl std::error::Error for Link {
+  fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+    self.cause.as_deref().map(|cause| cause as _)
+  }
+}
+
+/// A chain of links, outermost first.
+fn chain(messages: &[&'static str]) -> Link {
+  let mut links = messages.iter().rev();
+  let mut chain = Link {
+    message: links.next().copied().unwrap_or_default(),
+    cause: None,
+  };
+
+  for &message in links {
+    chain = Link {
+      message,
+      cause: Some(Box::new(chain)),
+    };
+  }
+
+  chain
+}
+
+#[test]
+fn two_causes_are_each_shown_once_in_order() {
+  let error = chain(&["cannot score x.npz", "cannot read x.npz", "no such file"]);
+
+  assert_eq!(
+    WithCauses(&error).lines().collect::<Vec<_>>(),
+    ["cannot score x.npz", "cannot read x.npz", "no such file"]
+  );
+  assert_eq!(
+    WithCauses(&error).to_string(),
+    "cannot score x.npz: cannot read x.npz: no such file"
+  );
+}
+
+#[test]
+fn a_cause_the_line_before_ends_with_is_skipped_and_one_inside_it_is_kept() {
+  let repeated = chain(&["cannot read x.npz: no such file", "no such file"]);
+
+  assert_eq!(WithCauses(&repeated).to_string(), "cannot read x.npz: no such file");
+
+  // `denied` is a substring of the line before, but not its whole tail: it is a reason of its own.
+  let inside = chain(&["the folder denied/ holds no store", "denied"]);
+
+  assert_eq!(
+    WithCauses(&inside).lines().collect::<Vec<_>>(),
+    ["the folder denied/ holds no store", "denied"]
+  );
+
+  // A tail that is only the end of a word is not the whole cause.
+  let partial = chain(&["the disk is not ready", "ready"]);
+
+  assert_eq!(WithCauses(&partial).to_string(), "the disk is not ready: ready");
+}
+
+#[test]
+fn three_causes_skip_the_repeated_and_the_empty_and_keep_the_rest() {
+  let error = chain(&[
+    "cannot publish a: cannot copy b: disk full",
+    "cannot copy b: disk full",
+    "",
+    "disk full",
+  ]);
+
+  assert_eq!(
+    WithCauses(&error).lines().collect::<Vec<_>>(),
+    ["cannot publish a: cannot copy b: disk full"]
+  );
+
+  let error = chain(&["cannot publish a", "", "cannot copy b", "cannot copy b", "disk full"]);
+
+  assert_eq!(
+    WithCauses(&error).to_string(),
+    "cannot publish a: cannot copy b: disk full"
+  );
+}
+
 /// A path that counts how often it is looked at.
 struct Watched<'a>(&'a std::cell::Cell<usize>);
 

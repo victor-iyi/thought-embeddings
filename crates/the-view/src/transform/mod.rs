@@ -11,6 +11,7 @@
 
 mod build;
 mod eigen;
+mod gram;
 mod moments;
 mod partial;
 
@@ -41,9 +42,16 @@ pub const FIT_MATRIX: &str = "matrix.npy";
 pub const FIT_REPORT: &str = "fit.json";
 
 // Closures hash no source code, so a change to what a fit computes for the same frame and spec must bump this; the
-// tests pin each transform against an f64 reference.
+// tests pin each transform against an f64 reference. 4: a pooled alignment merges its subjects' stored partials
+// instead of summing the pool's epochs again, which moves its last bits within a pinned tolerance.
 /// The fit producer's version.
-pub const FIT_VERSION: u32 = 3;
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(the_view::FIT_VERSION, 4);
+/// ```
+pub const FIT_VERSION: u32 = 4;
 
 /// What a fit computes from the samples it sees.
 ///

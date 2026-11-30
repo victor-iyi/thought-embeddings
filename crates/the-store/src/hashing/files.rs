@@ -14,6 +14,7 @@ use crate::error::{StoreError, io as io_error};
 use crate::io::Permits;
 use crate::key::Key;
 use crate::manifest::FileEntry;
+use crate::store::Store;
 
 // The size is the number of bytes hashed, not a separate `stat`, so size and hash always describe the same bytes.
 /// Hashes one store file, memory-mapped, on every core; returns the number of bytes hashed and their BLAKE3.
@@ -66,11 +67,9 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 
 // A source file belongs to someone else (a sync client may rewrite or truncate it at any moment), so it is read, not
 // mapped: a truncation then ends the read early instead of raising SIGBUS, and the caller's change check reports it.
-// Every step is filled whole before it is hashed, however little one `read` returns, and it is hashed on every core
-// while the next step is read into the other buffer.
 /// Hashes an open file the store does not own from its current position to its end, with buffered reads.
 ///
-/// Returns the number of bytes read and hashed.
+/// Returns the number of bytes read and hashed. It is [`hash_steps`] with no cancellation and no progress.
 ///
 /// # Arguments
 ///
@@ -85,6 +84,10 @@ fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 /// # Errors
 ///
 /// [`StoreError::Io`] if a read fails (other than by interruption, which is retried).
+///
+/// # Examples
+///
+/// Crate-private; `the_rest_of_a_file_extends_a_hasher_that_holds_its_start` in this module's tests shows it.
 pub(crate) fn hash_rest(
   file: &mut (impl Read + Send),
   path: &Path,
@@ -92,6 +95,36 @@ pub(crate) fn hash_rest(
   expected: u64,
   hasher: &mut blake3::Hasher,
 ) -> Result<u64, StoreError> {
+  hash_steps(file, path, from, expected, hasher, None, &mut |_| {})
+}
+
+// Every step is filled whole before it is hashed, however little one `read` returns, and it is hashed on every core
+// while the next step is read into the other buffer, so the disk and the cores both stay busy.
+/// The double-buffered loop behind [`hash_rest`] and [`Store::hash_and_remember`]: reads `file` from `from` to its
+/// end a step at a time, telling `progress` the bytes of each step and looking at `cancel` before each read.
+///
+/// Returns the number of bytes read and hashed. The arguments are those of [`hash_rest`].
+///
+/// # Errors
+///
+/// [`StoreError::Cancelled`] once `cancel` is set, and [`StoreError::Io`] if a read fails (other than by
+/// interruption, which is retried).
+///
+/// # Examples
+///
+/// Crate-private; `hashing_a_source_and_mapping_a_store_file_agree_across_step_boundaries` in this module's tests
+/// runs it through [`hash_rest`], and `a_source_hashed_and_remembered_reports_each_step_and_stops_at_a_cancellation`
+/// through [`Store::hash_and_remember`].
+fn hash_steps(
+  file: &mut (impl Read + Send),
+  path: &Path,
+  from: u64,
+  expected: u64,
+  hasher: &mut blake3::Hasher,
+  cancel: Option<&Cancel>,
+  progress: &mut impl FnMut(u64),
+) -> Result<u64, StoreError> {
+  let check = || cancel.map_or(Ok(()), Cancel::check);
   let remaining = usize::try_from(expected.saturating_sub(from)).unwrap_or(usize::MAX);
   // One byte more than what is expected: a file of the expected size then ends in a short read, and the second
   // buffer is never made.
@@ -101,11 +134,15 @@ pub(crate) fn hash_rest(
   let mut want = (SOURCE_STEP - into_step).min(size);
   let mut filling = vec![0_u8; size];
   let mut hashing = Vec::new();
+
+  check()?;
+
   let mut filled = fill(file, &mut filling[..want]).map_err(io_error(path))?;
   let mut total = 0_u64;
 
   loop {
     total += filled as u64;
+    progress(filled as u64);
 
     if filled < want {
       hash_into(hasher, &filling[..filled]);
@@ -119,10 +156,83 @@ pub(crate) fn hash_rest(
       filling = vec![0_u8; size];
     }
 
+    check()?;
+
     let ((), read) = rayon::join(|| hash_into(hasher, &hashing[..filled]), || fill(file, &mut filling));
 
     filled = read.map_err(io_error(path))?;
     want = size;
+  }
+}
+
+impl Store {
+  /// Bytes a source is read and hashed in per step by [`Store::hash_and_remember`] (1 MiB): a cancellation is seen,
+  /// and progress told, within one step.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// assert_eq!(the_store::Store::SOURCE_STEP, 1 << 20);
+  /// ```
+  pub const SOURCE_STEP: usize = SOURCE_STEP;
+
+  // The store's own `fingerprint` reads a file to its end without a look at any flag; this one stops within a step of
+  // a cancellation, and a progress bar moves as it goes. It trusts no cached fingerprint: it is for a caller that
+  // already found none.
+  /// Hashes the source at `path` and remembers its fingerprint; returns the fingerprint and the file's size.
+  ///
+  /// Two buffers of at most [`Store::SOURCE_STEP`] take turns: one is hashed on every core while the next step is
+  /// read into the other. `progress` is told the bytes of each step as it is read, on the calling thread, and `cancel`
+  /// is looked at before each read.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Cancelled`] once `cancel` is set, [`StoreError::Io`] if the file cannot be opened or read, and
+  /// [`StoreError::SourceChanged`] if it changed while it was hashed, or the errors of
+  /// [`Store::remember_fingerprint`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = the_store::Store::open(root.path().join("store"))?;
+  /// let source = root.path().join("subject.bin");
+  /// std::fs::write(&source, vec![7_u8; the_store::Store::SOURCE_STEP + 10])?;
+  ///
+  /// let mut steps = Vec::new();
+  /// let (key, bytes) = store.hash_and_remember(&source, &the_store::Cancel::new(), |step| steps.push(step))?;
+  ///
+  /// assert_eq!(bytes, the_store::Store::SOURCE_STEP as u64 + 10);
+  /// assert_eq!(steps, [the_store::Store::SOURCE_STEP as u64, 10]);
+  /// assert_eq!(store.cached_fingerprint(&source)?, Some(key));
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn hash_and_remember(
+    &self,
+    path: impl AsRef<Path>,
+    cancel: &Cancel,
+    mut progress: impl FnMut(u64),
+  ) -> Result<(Key, u64), StoreError> {
+    let path = path.as_ref();
+    tracing::trace!(target: crate::READS, path = %path.display(), "hashing a source");
+
+    let mut file = File::open(path).map_err(io_error(path))?;
+    let before = file.metadata().map_err(io_error(path))?;
+    let bytes = before.len();
+    let mut hasher = blake3::Hasher::new();
+
+    let total = hash_steps(&mut file, path, 0, bytes, &mut hasher, Some(cancel), &mut progress)?;
+
+    if total != bytes {
+      return Err(StoreError::SourceChanged(path.to_path_buf()));
+    }
+
+    let blake3 = Key::from(hasher.finalize());
+    self.remember_fingerprint(path, &before, blake3)?;
+
+    Ok((blake3, bytes))
   }
 }
 

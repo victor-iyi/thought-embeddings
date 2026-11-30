@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use super::verify::unreadable;
 use super::{Artifact, Store};
-use crate::error::StoreError;
+use crate::error::{StoreError, WithCauses};
 use crate::io::{Lane, pool};
 use crate::key::Key;
 use crate::manifest::Manifest;
@@ -54,7 +54,7 @@ impl Store {
 
     if let Err(error) = published {
       // The local copy is complete and verified; a failed upload is retried by `the store push`.
-      tracing::warn!(key = %artifact.manifest.key, %error, "publishing to the remote tier failed");
+      tracing::warn!(key = %artifact.manifest.key, error = %WithCauses(&error), "publishing to the remote tier failed");
     }
   }
 
@@ -211,7 +211,7 @@ impl Store {
       Ok(None) => remote.publish_absent(&artifact.manifest, &artifact.dir)?,
       // A copy whose manifest does not read is not complete: the upload replaces it.
       Err(error) if unreadable(&error) => {
-        tracing::warn!(%key, %error, "replacing an unreadable copy on the tier");
+        tracing::warn!(%key, error = %WithCauses(&error), "replacing an unreadable copy on the tier");
         remote.publish(&artifact.manifest, &artifact.dir)?;
       }
       Err(error) => return Err(error),

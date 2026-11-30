@@ -69,6 +69,16 @@ pub use {
 };
 
 /// Why [`open_store`] could not open the workspace's store.
+///
+/// # Examples
+///
+/// ```
+/// use the::OpenError;
+/// use the::store::StoreError;
+///
+/// let error = OpenError::from(StoreError::NoDefaultRoot);
+/// assert!(error.to_string().starts_with("no store folder given"));
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
   /// The workspace's `.env` could not be found or read.

@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use super::transfer::TierCopy;
 use super::{Artifact, Store};
 use crate::cancel::Cancel;
-use crate::error::StoreError;
+use crate::error::{StoreError, WithCauses};
 use crate::key::Key;
 use crate::manifest::Manifest;
 use crate::tier::Tier;
@@ -154,7 +154,7 @@ impl Job {
 
     if let Err(error) = &published {
       // The local copy is complete and verified; a failed upload is retried by `the store push`.
-      tracing::warn!(key = %self.manifest.key, %error, "publishing to the remote tier failed");
+      tracing::warn!(key = %self.manifest.key, error = %WithCauses(&error), "publishing to the remote tier failed");
     }
 
     published
@@ -351,6 +351,8 @@ impl Uploads {
     let Err(error) = started else { return };
 
     if !self.shared.warned.swap(true, Ordering::Relaxed) {
+      let error = WithCauses(&error);
+
       tracing::warn!(%error, "a publisher thread could not start; uploading on the caller's thread");
     }
 

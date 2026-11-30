@@ -39,20 +39,30 @@ impl Default for Options {
 }
 
 /// Why telemetry could not be installed.
+///
+/// # Examples
+///
+/// ```
+/// use the::telemetry::TelemetryError;
+///
+/// let error = TelemetryError::Open { path: "/logs/run.log".into(), source: std::io::Error::other("read-only") };
+/// assert_eq!(error.to_string(), "cannot open the log file /logs/run.log");
+/// assert_eq!(TelemetryError::AlreadyInitialised.to_string(), "telemetry is already set up in this process");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum TelemetryError {
   /// A global subscriber is already installed in this process; the first one stays.
-  #[error("telemetry is already initialised in this process")]
+  #[error("telemetry is already set up in this process")]
   AlreadyInitialised,
   /// `THE_LOG` holds directives `EnvFilter` cannot parse.
-  #[error("{LOG_ENV} is not a valid filter: {source}")]
+  #[error("{LOG_ENV} is not a valid filter; write log directives such as `info` or `the_train=debug`")]
   Filter {
     /// The parse failure.
     #[from]
     source: tracing_subscriber::filter::ParseError,
   },
   /// A log or trace file could not be opened.
-  #[error("cannot open {path}: {source}")]
+  #[error("cannot open the log file {path}")]
   Open {
     /// The file.
     path: PathBuf,
@@ -60,6 +70,6 @@ pub enum TelemetryError {
     source: io::Error,
   },
   /// The progress bar template is malformed.
-  #[error("progress template: {0}")]
+  #[error("the progress bar's template is malformed")]
   Template(#[from] tracing_indicatif::style::TemplateError),
 }

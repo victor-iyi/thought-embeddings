@@ -1,9 +1,8 @@
 //! A unit's artifact from its source files, each read once: looked up by fingerprint when the store knows it, hashed
 //! in the pass that reads it when not.
 
-use std::io::Read as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use rayon::prelude::*;
 use the_adapter::{IngestError, Job, Source, Unit};
@@ -13,6 +12,10 @@ use tracing::info;
 use super::TARGET;
 use crate::index::SourceRecord;
 use crate::util::box_error;
+
+use self::hashing::hash;
+#[cfg(test)]
+use self::hashing::HASH_PIECE;
 
 /// What the store's fingerprint cache says of one file of a unit, from one look at the file's metadata.
 enum Seen {
@@ -305,51 +308,6 @@ fn rehash_unchanged(
   hashed.into_iter().collect::<Result<Vec<_>, _>>().map(Some)
 }
 
-// One buffer of this size per file being hashed, and several units hash at once: a small piece keeps that sum small.
-// It is also the size the store hashes on every core, and a cancellation is seen within one piece.
-/// Bytes hashed between two looks at the cancellation flag (1 MiB): the most one hash holds.
-const HASH_PIECE: usize = 1 << 20;
-
-// The store's own `fingerprint` reads a file to its end without a look at any flag. Read here a piece at a time,
-// the hash stops within one piece of a cancellation, and the progress bar moves as it goes.
-/// The fingerprint and the size of the source at `path`, hashed a piece at a time and recorded in the store's cache.
-///
-/// Each piece is added to `done`, the bytes the unit's hashes read so far, which `job` is told.
-///
-/// # Errors
-///
-/// [`IngestError::Cancelled`] if `job` is cancelled, [`IngestError::Io`] if the file cannot be read, and
-/// [`IngestError::Store`] if it cannot be opened or its fingerprint recorded, or it changed while it was hashed.
-fn hash(store: &Store, path: &Path, job: &Job<'_>, done: &AtomicU64) -> Result<(Key, u64), IngestError> {
-  let mut source = store.open_source(path)?;
-  let bytes = source.len();
-
-  // No larger than the file: a short file gets a short buffer.
-  let mut buffer = vec![0_u8; piece_len(bytes)];
-
-  loop {
-    job.check()?;
-
-    let read = match source.read(&mut buffer) {
-      Ok(0) => break,
-      Ok(read) => read,
-      Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-      Err(error) => return Err(IngestError::io(path, error)),
-    };
-
-    let total = done.fetch_add(read as u64, Ordering::Relaxed) + read as u64;
-    job.progress(total);
-  }
-
-  Ok((source.finish()?, bytes))
-}
-
-/// The length of the buffer a file of `bytes` bytes is hashed through: one piece, or the whole file if it is shorter
-/// (and never empty, so a file that grew is still read to its end).
-fn piece_len(bytes: u64) -> usize {
-  usize::try_from(bytes).map_or(HASH_PIECE, |bytes| bytes.clamp(1, HASH_PIECE))
-}
-
 // The parse reads every source plain, by address, while the unknown ones are hashed side by side on the unit's lent
 // pool: each file is read once by the hash and once (in part) by the parse, where a hash in the parse's pass reads
 // the gaps in order and the parse much of the file again. A plain read checks nothing, so a file rewritten while the
@@ -486,5 +444,6 @@ fn open_sources(
     .collect()
 }
 
+mod hashing;
 #[cfg(test)]
 mod tests;

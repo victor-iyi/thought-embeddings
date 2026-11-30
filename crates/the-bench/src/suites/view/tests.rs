@@ -53,6 +53,11 @@ const COHORT: &[&str] = &[
   "fit/loso-12-folds/cold",
   "prefetch/36-recordings/slow-tier",
   "fit/loso-12-folds/cold/zscore-subject",
+  "fit/loso-12-folds/cold/zscore-pool",
+  "fit/loso-12-folds/cold/euclidean-pool",
+  "fit/loso-12-folds/cold/zscore-pool/105-channels",
+  "fit/loso-12-folds/cold/euclidean-pool/105-channels",
+  "fit/euclidean/build/128-channels",
 ];
 
 /// The same without the feature: none.

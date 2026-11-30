@@ -24,7 +24,7 @@ pub enum IoError {
   #[error("cancelled")]
   Cancelled,
   /// The work panicked.
-  #[error("the work stopped with a panic: {what}")]
+  #[error("the work panicked: {what}")]
   Panicked {
     /// The panic's message.
     what: String,

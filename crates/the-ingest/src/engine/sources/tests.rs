@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use the_adapter::{IngestError, Job, Unit};
 use the_store::{Cancel, Determinism, Key, Recipe, Store, producer};
 
-use super::{HASH_PIECE, Seen, hash, piece_len, rehash_unchanged, seen};
+use super::{HASH_PIECE, Seen, hash, rehash_unchanged, seen};
 use crate::index::SourceRecord;
 use crate::test_support::{TestResult, bytes};
 
@@ -88,21 +88,8 @@ fn a_hash_that_stands_in_for_a_parse_stops_at_a_cancellation_and_reports_its_pro
 }
 
 #[test]
-fn a_hash_holds_one_piece_at_most_and_less_for_a_short_file() -> TestResult {
-  assert_eq!(
-    piece_len(0),
-    1,
-    "an empty file still gets a buffer, so one that grew is read to its end"
-  );
-  assert_eq!(piece_len(13), 13);
-  assert_eq!(piece_len(HASH_PIECE as u64), HASH_PIECE);
-  assert_eq!(
-    piece_len(64 * HASH_PIECE as u64),
-    HASH_PIECE,
-    "never more than one piece"
-  );
-  assert_eq!(piece_len(u64::MAX), HASH_PIECE);
-  assert_eq!(HASH_PIECE, 1 << 20, "ten units hashing at once hold ten of these");
+fn a_hash_steps_one_piece_at_a_time_and_reports_every_byte_of_a_file_of_any_size() -> TestResult {
+  assert_eq!(HASH_PIECE, 1 << 20, "ten units hashing at once hold two of these each");
 
   // Whatever the buffer, the fingerprint is the file's: empty, shorter than a piece, a piece, and several pieces
   // with a short one last.
@@ -125,6 +112,52 @@ fn a_hash_holds_one_piece_at_most_and_less_for_a_short_file() -> TestResult {
       "{len} bytes"
     );
     assert_eq!(done.load(Ordering::Relaxed), len as u64, "{len} bytes");
+  }
+
+  Ok(())
+}
+
+// The hash reads one piece while it hashes the one before; the store's reader hashes each read as it passes. The two
+// must agree on every size: under a piece, at one, a byte either side of it, and several with a short one last.
+#[test]
+fn a_hash_gives_the_files_digest_whatever_its_size_against_the_stores_own_reader() -> TestResult {
+  let work = tempfile::tempdir()?;
+  let cancel = Cancel::new();
+  let job = Job::new(&cancel, &|_| {});
+
+  for len in [
+    0,
+    1,
+    HASH_PIECE - 1,
+    HASH_PIECE,
+    HASH_PIECE + 1,
+    2 * HASH_PIECE,
+    3 * HASH_PIECE + 17,
+  ] {
+    let bytes = bytes(len);
+    let path = work.path().join(format!("{len}.bin"));
+    fs::write(&path, &bytes)?;
+
+    // A store each, so neither finds the other's cached fingerprint.
+    let ours = Store::open(work.path().join(format!("ours-{len}")))?;
+    let theirs = Store::open(work.path().join(format!("theirs-{len}")))?;
+
+    let done = AtomicU64::new(0);
+    let (key, size) = hash(&ours, &path, &job, &done)?;
+    let read_through = theirs.open_source(&path)?.finish()?;
+
+    assert_eq!((key, size), (read_through, len as u64), "{len} bytes");
+    assert_eq!(key, Key::from(blake3::hash(&bytes)), "{len} bytes");
+    assert_eq!(
+      ours.cached_fingerprint(&path)?,
+      Some(key),
+      "{len} bytes: the fingerprint is cached"
+    );
+    assert_eq!(
+      done.load(Ordering::Relaxed),
+      len as u64,
+      "{len} bytes: every byte reported once"
+    );
   }
 
   Ok(())

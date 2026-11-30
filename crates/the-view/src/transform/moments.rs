@@ -5,6 +5,7 @@ use rayon::prelude::*;
 
 use super::Transform;
 use super::eigen::inverse_sqrt;
+use super::gram::add_upper;
 use crate::error::ViewError;
 use crate::frame::Frame;
 use crate::table::code;
@@ -98,6 +99,19 @@ impl Partial {
   }
 }
 
+// Taking the first partial as it is, rather than merging it into an empty one, keeps a pool of one subject the bits of
+// that subject's own partial: Chan's rule from zero scales each mean by `n / n`, which can move its last bit.
+/// Adds `next`, which sums later epochs than `total`, to it: `next` as it is when nothing came before, merged by
+/// Chan's rule otherwise.
+///
+/// Shown by the test `transform::tests::a_pooled_fit_merged_from_its_subjects_is_within_the_tolerance_of_one_pass`.
+pub(super) fn fold_into(total: &mut Option<Partial>, next: Partial, transform: Transform) {
+  match total {
+    Some(total) => total.merge(&next, transform),
+    None => *total = Some(next),
+  }
+}
+
 /// Buffers one worker reuses from epoch to epoch.
 #[derive(Debug, Default)]
 struct Scratch {
@@ -172,21 +186,13 @@ fn add_epoch(partial: &mut Partial, scratch: &mut Scratch, good: &[bool], transf
       }
     }
     Transform::Euclidean { .. } => {
-      // The upper triangle of the epoch's rows' outer products, summed in f64 and divided by their count.
+      // The upper triangle of the epoch's `X^T X` in f64, divided by the rows' count. Each entry adds its products in
+      // row order from zero, exactly as a row-by-row loop would, so the bits do not move.
       let sums = &mut scratch.sums;
       sums.clear();
       sums.resize(width * width, 0.0);
 
-      for row in rows {
-        for i in 0..width {
-          let xi = f64::from(row[i]);
-          let upper = &mut sums[i * width + i..(i + 1) * width];
-
-          for (sum, &xj) in upper.iter_mut().zip(&row[i..]) {
-            *sum += xi * f64::from(xj);
-          }
-        }
-      }
+      add_upper(rows, width, sums);
 
       let n = valid as f64;
 

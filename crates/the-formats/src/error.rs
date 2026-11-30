@@ -4,10 +4,22 @@ use std::io;
 use std::path::PathBuf;
 
 /// The errors of the weight-container readers and writers.
+///
+/// # Examples
+///
+/// ```
+/// use the_formats::FormatsError;
+///
+/// let error = FormatsError::Truncated { format: "safetensors", needed: 64, have: 8 };
+/// assert_eq!(error.to_string(), "the safetensors file is cut short: it needs 64 bytes from the start, and has 8");
+///
+/// let error = FormatsError::UnknownFormat { path: "weights.bin".into() };
+/// assert_eq!(error.to_string(), "weights.bin is not a safetensors, PyTorch, ONNX or burnpack file");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum FormatsError {
   /// A file could not be opened or read.
-  #[error("cannot read {}: {source}", path.display())]
+  #[error("cannot read {}", path.display())]
   Read {
     /// The file.
     path: PathBuf,
@@ -16,7 +28,7 @@ pub enum FormatsError {
   },
 
   /// The sink a writer was given failed.
-  #[error("cannot write the {format} file: {source}")]
+  #[error("cannot write the {format} file")]
   Write {
     /// The container being written.
     format: &'static str,
@@ -25,7 +37,7 @@ pub enum FormatsError {
   },
 
   /// The bytes end before a part the header promises; reading `needed` bytes from the start would hold it.
-  #[error("{format}: truncated: {needed} bytes needed from the start, {have} present")]
+  #[error("the {format} file is cut short: it needs {needed} bytes from the start, and has {have}")]
   Truncated {
     /// The container.
     format: &'static str,
@@ -36,7 +48,7 @@ pub enum FormatsError {
   },
 
   /// The bytes are not a valid file of the container.
-  #[error("{format}: malformed: {reason}")]
+  #[error("the {format} file is malformed: {reason}")]
   Malformed {
     /// The container.
     format: &'static str,
@@ -45,7 +57,7 @@ pub enum FormatsError {
   },
 
   /// A size is above a limit this crate or the container sets.
-  #[error("{format}: {what} is {size} bytes, above the limit of {limit} ({why})")]
+  #[error("the {format} file's {what} is {size} bytes, above the limit of {limit} ({why})")]
   TooLarge {
     /// The container.
     format: &'static str,
@@ -60,7 +72,7 @@ pub enum FormatsError {
   },
 
   /// The file stores big-endian data, and this crate reads and writes little-endian only.
-  #[error("{format}: the {what} is big-endian; only little-endian data is supported")]
+  #[error("the {format} file's {what} is big-endian; only little-endian data is supported")]
   BigEndian {
     /// The container.
     format: &'static str,
@@ -69,7 +81,7 @@ pub enum FormatsError {
   },
 
   /// A tensor handed to a writer, or described by a file, is inconsistent.
-  #[error("tensor `{name}`: {reason}")]
+  #[error("tensor `{name}` cannot be used: {reason}")]
   Tensor {
     /// The tensor's path.
     name: String,
@@ -78,14 +90,14 @@ pub enum FormatsError {
   },
 
   /// The file starts with no magic bytes this crate knows.
-  #[error("{}: not a safetensors, PyTorch, ONNX or burnpack file", path.display())]
+  #[error("{} is not a safetensors, PyTorch, ONNX or burnpack file", path.display())]
   UnknownFormat {
     /// The file.
     path: PathBuf,
   },
 
   /// An ONNX node, or a graph output, reads a value nothing defines before it.
-  #[error("onnx: {reader} reads `{value}`, which no input, initializer or earlier node defines")]
+  #[error("in the ONNX graph, {reader} reads `{value}`, which no input, initializer or earlier node defines")]
   UndefinedValue {
     /// Which node read it, or `graph output`.
     reader: String,
@@ -94,7 +106,7 @@ pub enum FormatsError {
   },
 
   /// An ONNX node uses an operator outside the set this crate infers shapes for.
-  #[error("onnx: node `{node}` uses operator `{op}`, which is not in the supported set")]
+  #[error("ONNX node `{node}` uses operator `{op}`, which this reader does not support")]
   UnknownOperator {
     /// The node's name.
     node: String,
@@ -103,7 +115,7 @@ pub enum FormatsError {
   },
 
   /// An ONNX graph breaks a rule of its structure, its types or its shapes.
-  #[error("onnx: {at}: {reason}")]
+  #[error("the ONNX graph is not valid at {at}: {reason}")]
   Graph {
     /// Where: a node (`node `name` (Op)`), an input, an initializer or an output.
     at: String,

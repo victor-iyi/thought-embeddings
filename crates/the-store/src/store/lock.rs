@@ -131,8 +131,8 @@ impl Store {
   /// staging, for the moment it takes).
   ///
   /// Used for a provisional key, before its staging is created: any number of producers may share it, and an
-  /// exclusive [`Store::try_lock_unfanned`] (which `sweep_staging` and `gc` take before removing an entry) fails while one
-  /// does.
+  /// exclusive [`Store::try_lock_unfanned`] (which `sweep_staging` and `gc` take before removing an entry) fails
+  /// while one does.
   ///
   /// # Errors
   ///

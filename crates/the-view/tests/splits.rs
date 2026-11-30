@@ -613,6 +613,7 @@ fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
           Protocol::LosoStimulus { percent: 50 },
           Protocol::TransferTask,
           Protocol::Enrollment { percent: 50 },
+          Protocol::HoldOutGroups { groups: 2 },
         ];
 
         let all: Vec<Splits> = protocols
@@ -643,4 +644,179 @@ fn splits_and_members_asked_for_from_parallel_loops_finish() -> TestResult {
 
     Ok(())
   })
+}
+
+/// The subjects of every group of `splits`, each as its fold names them, checked to be a partition of `everyone`.
+fn partition(splits: &Splits, everyone: &BTreeSet<String>) -> Vec<BTreeSet<String>> {
+  let groups: Vec<BTreeSet<String>> = splits
+    .folds()
+    .iter()
+    .map(|fold| fold.held_out_subjects().iter().cloned().collect())
+    .chain(
+      splits
+        .skipped()
+        .iter()
+        .map(|skipped| skipped.held_out.split('+').map(str::to_owned).collect()),
+    )
+    .collect();
+
+  let mut union = BTreeSet::new();
+
+  for group in &groups {
+    assert!(group.is_disjoint(&union), "groups overlap: {groups:?}");
+    union.extend(group.iter().cloned());
+  }
+
+  assert_eq!(&union, everyone, "every subject is in a group");
+
+  groups
+}
+
+#[test]
+fn held_out_groups_partition_the_subjects_and_no_group_trains_or_validates_its_own_model() -> TestResult {
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
+  let everyone: BTreeSet<String> = (1..=6).map(|s| format!("S{s}")).collect();
+
+  for (groups, size) in [(2_u8, 3), (3, 2)] {
+    let split = Split::new(Protocol::HoldOutGroups { groups }, EventKind::Sentence).seed(5);
+    let splits = view.splits(&split)?;
+
+    assert_eq!((splits.folds().len(), splits.skipped().len()), (usize::from(groups), 0));
+    partition(&splits, &everyone);
+
+    for (f, fold) in splits.folds().iter().enumerate() {
+      let group: BTreeSet<String> = fold.group.iter().cloned().collect();
+      let seen = seen(&view, &splits, f)?;
+
+      assert_eq!(group.len(), size, "sizes differ by at most one");
+      assert_eq!(
+        fold.held_out,
+        fold.group.join(the_view::GROUP_JOIN),
+        "a group is named by its subjects"
+      );
+      assert_eq!(subjects(&seen, Role::Test), group, "one model scores the whole group");
+      assert!(
+        subjects(&seen, Role::Train).is_disjoint(&group),
+        "fold {f} trains on its group"
+      );
+      assert!(
+        subjects(&seen, Role::Validation).is_disjoint(&group),
+        "fold {f} selects on its group"
+      );
+      assert_eq!(fold.validation.len(), 2);
+      assert_eq!(
+        subjects(&seen, Role::Validation),
+        fold.validation.iter().cloned().collect()
+      );
+
+      let outside: BTreeSet<String> = everyone
+        .difference(&group)
+        .filter(|s| !fold.validation.contains(s))
+        .cloned()
+        .collect();
+
+      assert_eq!(subjects(&seen, Role::Train), outside, "everyone else trains");
+      assert_eq!(fold.train.iter().cloned().collect::<BTreeSet<_>>(), outside);
+
+      // Every sentence of the group's subjects with EEG is tested: 8 each, S1 one more.
+      let tested = 8 * size + usize::from(group.contains("S1"));
+      assert_eq!(splits.members(f).role(Role::Test).len(), tested);
+    }
+
+    // The split's seed alone decides the groups and validators.
+    let again = view.splits(&split)?;
+    assert_eq!((again.outcome(), again.folds()), (Outcome::Hit, splits.folds()));
+  }
+
+  let groups_of = |seed: u64| -> Result<Vec<Vec<String>>, ViewError> {
+    let split = Split::new(Protocol::HoldOutGroups { groups: 2 }, EventKind::Sentence).seed(seed);
+
+    Ok(
+      view
+        .splits(&split)?
+        .folds()
+        .iter()
+        .map(|fold| fold.group.clone())
+        .collect(),
+    )
+  };
+
+  let first = groups_of(0)?;
+  let others: Vec<_> = (1..6).map(groups_of).collect::<Result<_, _>>()?;
+  assert!(
+    others.iter().any(|groups| *groups != first),
+    "another seed deals other groups"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn held_out_groups_split_class_label_trials_and_skip_a_group_with_too_few_subjects_outside() -> TestResult {
+  // The KaraOne-shaped cohort: five subjects of cued trials with class labels, no gaze, 1 kHz.
+  let (_root, store) = scratch(&[("cohort", testing::trial_cohort)])?;
+  let view = View::open(&store, "cohort")?;
+  let everyone: BTreeSet<String> = (1..=5).map(|s| format!("P0{s}")).collect();
+
+  // Groups of 3 and 2: the group of 3 leaves 2 subjects outside, too few to validate and train.
+  let two = view.splits(&Split::new(Protocol::HoldOutGroups { groups: 2 }, EventKind::Trial))?;
+
+  assert_eq!((two.folds().len(), two.skipped().len()), (1, 1));
+  assert!(
+    two.skipped()[0].reason.contains("at least three are needed"),
+    "{:?}",
+    two.skipped()
+  );
+  assert_eq!(two.folds()[0].group.len(), 2);
+  partition(&two, &everyone);
+
+  // Groups of 2, 2 and 1: every fold leaves at least three outside.
+  let three = view.splits(&Split::new(Protocol::HoldOutGroups { groups: 3 }, EventKind::Trial))?;
+
+  assert_eq!((three.folds().len(), three.skipped().len()), (3, 0));
+  partition(&three, &everyone);
+
+  for (f, fold) in three.folds().iter().enumerate() {
+    let seen = seen(&view, &three, f)?;
+    let group: BTreeSet<String> = fold.group.iter().cloned().collect();
+
+    assert_eq!(subjects(&seen, Role::Test), group);
+    assert_eq!(
+      seen.units.get(&Role::Test).copied(),
+      Some(11 * group.len()),
+      "11 trials with samples each"
+    );
+    assert_eq!(stimuli(&seen, Role::Test).len(), 4, "every label is tested");
+    assert!(
+      subjects(&seen, Role::Train)
+        .union(&subjects(&seen, Role::Validation))
+        .all(|s| !group.contains(s))
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn held_out_groups_fewer_than_two_or_more_than_the_subjects_are_refused() -> TestResult {
+  let (_root, store) = store()?;
+  let before = store.keys()?.len();
+  let readers = View::open(&store, "readers")?;
+
+  for groups in [0, 1] {
+    let refused = readers.splits(&Split::new(Protocol::HoldOutGroups { groups }, EventKind::Sentence));
+    assert!(matches!(refused, Err(ViewError::Request(_))), "{groups} groups");
+  }
+
+  assert_eq!(store.keys()?.len(), before, "refused before any work");
+
+  let many = readers.splits(&Split::new(Protocol::HoldOutGroups { groups: 7 }, EventKind::Sentence));
+  assert!(
+    many.is_err() && format!("{many:?}").contains("held-out groups"),
+    "seven groups of six subjects: {many:?}"
+  );
+
+  Ok(())
 }

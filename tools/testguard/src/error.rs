@@ -4,10 +4,22 @@ use std::fmt::Display;
 use std::io;
 
 /// Everything that can stop the guard before a verdict.
+///
+/// # Examples
+///
+/// ```
+/// use testguard::GuardError;
+///
+/// let error = GuardError::Spawn { command: "cargo".into(), source: std::io::Error::other("not found") };
+/// assert_eq!(error.to_string(), "cannot start `cargo`");
+///
+/// let error = GuardError::Example { spec: "demo".into(), reason: "no package".into() };
+/// assert_eq!(error.to_string(), "the example `demo` is not `PACKAGE:NAME [ARG ...]`: no package");
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum GuardError {
   /// A file or folder could not be read or written.
-  #[error("cannot access {path}: {source}")]
+  #[error("cannot read or write {path}")]
   Io {
     /// What was being accessed.
     path: String,
@@ -15,7 +27,7 @@ pub enum GuardError {
     source: io::Error,
   },
   /// A program could not be started.
-  #[error("cannot start `{command}`: {source}")]
+  #[error("cannot start `{command}`")]
   Spawn {
     /// The program, as typed.
     command: String,
@@ -45,7 +57,7 @@ pub enum GuardError {
     binaries: Vec<String>,
   },
   /// An `--example` spec is not `PACKAGE:NAME [ARG ...]`.
-  #[error("bad example `{spec}`: {reason}")]
+  #[error("the example `{spec}` is not `PACKAGE:NAME [ARG ...]`: {reason}")]
   Example {
     /// The spec, as typed.
     spec: String,

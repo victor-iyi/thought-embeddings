@@ -12,7 +12,7 @@ use super::sweep::is_older;
 use super::verify::unreadable;
 use super::{GcOptions, Store};
 use crate::cancel::Cancel;
-use crate::error::{StoreError, io};
+use crate::error::{StoreError, WithCauses, io};
 use crate::key::Key;
 use crate::manifest::{MANIFEST, Manifest};
 
@@ -171,7 +171,9 @@ impl Store {
     keep: impl Fn(Manifest) -> T + Sync,
   ) -> Result<(Vec<T>, Vec<Key>), StoreError> {
     let keys = self.keys()?;
-    tracing::trace!(target: crate::READS, root = %self.root.display(), manifests = keys.len(), "reading every manifest");
+    let root = self.root.display();
+
+    tracing::trace!(target: crate::READS, %root, manifests = keys.len(), "reading every manifest");
 
     let read: Vec<Result<T, StoreError>> = keys
       .par_iter()
@@ -185,11 +187,15 @@ impl Store {
       match read {
         Ok(value) => kept.push(value),
         Err(error) if unreadable(&error) => {
+          let error = WithCauses(&error);
+
           tracing::warn!(%key, %error, "unreadable manifest; `the store verify` quarantines it");
           bad.push(key);
         }
         // Another build's artifact: listed with the unreadable ones, so nothing is collected past it, and kept.
         Err(error @ StoreError::ManifestFormat { .. }) => {
+          let error = WithCauses(&error);
+
           tracing::warn!(%key, %error, "a manifest this build cannot read; the artifact is left alone");
           bad.push(key);
         }

@@ -115,8 +115,16 @@ fn lower_polling(
 ) -> Result<(RecordingMeta, Vec<FileEntry>), IngestError> {
   let precision = l2.precision();
   let sentence_rows = l2.sentences();
-  let fields = read_fields(l2, sentence_rows.len(), polls.scan)?;
   let plan = Plan::of(l2.segments());
+
+  // Both only read the mapped L2, so they run side by side; the fields' error is the one reported when both fail,
+  // as when the fields were read first.
+  let (fields, gaze) = rayon::join(
+    || read_fields(l2, sentence_rows.len(), polls.scan),
+    || scan_gaze(l2, &plan),
+  );
+
+  let (fields, gaze) = (fields?, gaze?);
 
   let has_raw = |s: usize| {
     sentence_rows
@@ -130,8 +138,6 @@ fn lower_polling(
       .and_then(|s| fields.sentences.get(s))
       .is_some_and(|sentence| usize::try_from(w).is_ok_and(|w| w < sentence.words.len()))
   });
-
-  let gaze = scan_gaze(l2, &plan)?;
 
   let mut omissions = omissions(
     &fields,

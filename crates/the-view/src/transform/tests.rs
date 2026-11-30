@@ -7,12 +7,12 @@ use rayon::prelude::*;
 use the_ir::{EventKind, IrError};
 use the_store::{Cancel, Key, NpyWriter, Outcome, Recipe, Store, producer};
 
-use super::build::digest;
-use super::moments::{prepared, sum_groups};
+use super::build::{digest, merges_partials};
+use super::moments::{Partial, fold_into, parameters, prepared, sum_groups};
 use super::partial::{Moments, PARTIAL_COUNT, PARTIAL_MEAN, PARTIAL_REPORT, PARTIAL_SECOND, read_log, read_partial};
 use super::*;
 use crate::testing::{self, CohortSize};
-use crate::{Epoch, Frame, Masks, Protocol, Signal, Split, Splits, View, ViewError};
+use crate::{Epoch, Frame, Masks, Protocol, Signal, Split, Splits, UNSET, View, ViewError};
 
 /// Any error, sendable between threads.
 type Failure = Box<dyn Error + Send + Sync>;
@@ -215,10 +215,36 @@ fn from_samples(frame: &Frame, fit: &Fit) -> Result<(Key, Files), Failure> {
     .key();
 
   let scratch = testing::tempdir()?;
-  let totals = sum_groups(frame, fit.transform(), &groups)?;
+  let totals = match fit.per() {
+    Per::Pool if merges_partials(fit.transform()) => vec![pooled_from_samples(frame, fit.transform(), &rows)?],
+    Per::Pool | Per::Subject => sum_groups(frame, fit.transform(), &groups)?,
+  };
   frame.write_parameters(fit, basis, &groups, &totals, scratch.path())?;
 
   Ok((key, files_in(scratch.path())?))
+}
+
+/// A pool's sums over `rows`, each subject summed from its samples and merged in subject order, then the rows no
+/// subject holds: what a pooled fit merges from its subjects' stored partials.
+fn pooled_from_samples(frame: &Frame, transform: Transform, rows: &[u32]) -> Result<Partial, Failure> {
+  let mut groups = frame.groups(rows, Per::Subject);
+  let orphans: Vec<u32> = rows
+    .iter()
+    .copied()
+    .filter(|&row| frame.subject(row).is_none())
+    .collect();
+
+  if !orphans.is_empty() {
+    groups.push((UNSET, orphans));
+  }
+
+  let mut total = None;
+
+  for partial in sum_groups(frame, transform, &groups)? {
+    fold_into(&mut total, partial, transform);
+  }
+
+  Ok(total.ok_or("the pool sees an epoch")?)
 }
 
 /// The subjects of `frame`'s test epochs: the fold's held-out subject.
@@ -475,7 +501,7 @@ fn an_enrollment_fit_reads_the_held_out_subjects_own_partial_as_it_reads_its_epo
 }
 
 #[test]
-fn two_shrinkages_share_their_partials_and_a_pooled_fit_makes_none() -> TestResult {
+fn two_shrinkages_and_a_pooled_alignment_share_the_per_subject_partials() -> TestResult {
   let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
   let frame = sweep.fold(0)?;
 
@@ -490,14 +516,29 @@ fn two_shrinkages_share_their_partials_and_a_pooled_fit_makes_none() -> TestResu
   assert_eq!(shrunk.outcome(), Outcome::Created);
   assert_eq!(sweep.partials()?, partials);
 
-  let pooled = frame.fit(&Fit::zscore())?;
+  // A pooled alignment over the same roles merges those partials and sums nothing.
+  let summed = sweep.prepared();
+  let aligned = Fit::new(
+    Transform::Euclidean { shrinkage: 0.1 },
+    &[Role::Train, Role::Validation],
+    Per::Pool,
+  );
+  let pooled = frame.fit(&aligned)?;
+
+  assert_eq!(pooled.outcome(), Outcome::Created);
+  assert_eq!((&sweep.partials()?, sweep.prepared()), (&partials, summed));
+
+  // A pooled z-score sums its pool in one pass and stores no partial.
+  let zscore = frame.fit(&Fit::zscore())?;
 
   assert_eq!(sweep.partials()?, partials);
 
-  let (key, expected) = from_samples(&frame, &Fit::zscore())?;
+  for (fitted, fit) in [(&pooled, &aligned), (&zscore, &Fit::zscore())] {
+    let (key, expected) = from_samples(&frame, fit)?;
 
-  assert_eq!(pooled.key(), key);
-  assert_eq!(published(&sweep.store, &pooled)?, expected);
+    assert_eq!(fitted.key(), key, "{fit:?}");
+    assert_eq!(published(&sweep.store, fitted)?, expected, "{fit:?}");
+  }
 
   Ok(())
 }
@@ -604,6 +645,7 @@ fn fits_and_partials_are_the_same_bytes_on_one_thread_as_on_many() -> TestResult
     train_split(Transform::Euclidean { shrinkage: 0.1 }),
     Fit::euclidean(0.0),
     Fit::zscore(),
+    Fit::new(Transform::Euclidean { shrinkage: 0.1 }, &[Role::Train], Per::Pool),
   ];
 
   let [one, many] = in_both_pools(|| -> Result<Vec<(Key, Key)>, Failure> {
@@ -638,6 +680,182 @@ fn fits_and_partials_are_the_same_bytes_on_one_thread_as_on_many() -> TestResult
 
   assert_ne!(one.len(), 0);
   assert_eq!(one, many);
+
+  Ok(())
+}
+
+#[test]
+fn a_pooled_alignment_sweep_sums_each_subjects_epochs_once() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let fit = Fit::new(Transform::Euclidean { shrinkage: 0.1 }, &[Role::Train], Per::Pool);
+
+  for fold in 0..sweep.folds() {
+    assert_eq!(sweep.fold(fold)?.fit(&fit)?.outcome(), Outcome::Created);
+  }
+
+  // Each training epoch summed once, where a pass over the pool in every fold would sum it in each fold it trains in.
+  let (distinct, per_fold) = seen(&sweep, &fit)?;
+
+  assert_eq!((distinct, per_fold), (576, 5184));
+  assert_eq!(sweep.prepared(), distinct);
+
+  // The per-subject alignment over the same roles finds every subject's sums stored.
+  let partials = sweep.partials()?.len();
+
+  for fold in 0..sweep.folds() {
+    sweep.fold(fold)?.fit(&fit.clone().per_of(Per::Subject))?;
+  }
+
+  assert_eq!((sweep.prepared(), sweep.partials()?.len()), (distinct, partials));
+
+  Ok(())
+}
+
+#[test]
+fn a_pooled_zscore_is_one_pass_over_the_pool_and_stores_no_partial() -> TestResult {
+  let sweep = Sweep::new(TWELVE, Protocol::Loso)?;
+  let fit = Fit::zscore();
+  let mut summed = 0;
+
+  for fold in 0..sweep.folds() {
+    let frame = sweep.fold(fold)?;
+
+    let before = sweep.prepared();
+    let fitted = frame.fit(&fit)?;
+    summed += sweep.prepared() - before;
+
+    // The reference sums the pool again, so it is left out of the count.
+    let (key, expected) = from_samples(&frame, &fit)?;
+
+    assert_eq!(fitted.key(), key, "fold {fold}");
+    assert_eq!(published(&sweep.store, &fitted)?, expected, "fold {fold}");
+  }
+
+  // Every fold sums its own pool: each epoch once for every fold it trains in.
+  let (_, per_fold) = seen(&sweep, &fit)?;
+
+  assert_eq!(summed, per_fold);
+  assert_eq!(sweep.partials()?, []);
+
+  Ok(())
+}
+
+// A pooled alignment's sums are merged from its subjects' partials, so their bits differ from one pass over its epochs in
+// chunk order; this bounds by how much, relative to the largest magnitude of each set of sums or parameters.
+/// How far a pooled fit merged from its subjects' partials may be from one pass over its epochs.
+const POOLED_TOLERANCE: f64 = 1e-12;
+
+/// Twelve readers of 24 channels: wide enough that an alignment's covariance mixes many sums.
+fn wide(store: &Store, id: &str) -> Result<Key, IrError> {
+  testing::cohort(
+    store,
+    id,
+    CohortSize {
+      subjects: 12,
+      channels: 24,
+      ..CohortSize::SMALL
+    },
+  )
+}
+
+/// Fixations of twelve readers on 24 channels.
+const WIDE: Shape = Shape {
+  name: "wide",
+  build: wide,
+  anchor: EventKind::Fixation,
+  unit: EventKind::Sentence,
+};
+
+/// The largest difference between `found` and `expected`, relative to the largest magnitude in `expected`.
+fn relative(found: &[f64], expected: &[f64]) -> f64 {
+  let scale = expected.iter().fold(0.0_f64, |most, value| most.max(value.abs()));
+  let worst = found
+    .iter()
+    .zip(expected)
+    .fold(0.0_f64, |most, (a, b)| most.max((a - b).abs()));
+
+  if scale == 0.0 { worst } else { worst / scale }
+}
+
+#[test]
+fn a_pooled_fit_merged_from_its_subjects_is_within_the_tolerance_of_one_pass() -> TestResult {
+  let fits = [
+    Fit::new(Transform::Euclidean { shrinkage: 0.3 }, &Role::ALL, Per::Pool),
+    Fit::new(
+      Transform::Euclidean { shrinkage: 0.0 },
+      &[Role::Train, Role::Validation],
+      Per::Pool,
+    ),
+    Fit::new(Transform::Euclidean { shrinkage: 0.1 }, &[Role::Train], Per::Pool),
+  ];
+
+  let mut worst = 0.0_f64;
+
+  for shape in [TRIALS, TWELVE, WIDE] {
+    let sweep = Sweep::new(shape, Protocol::Loso)?;
+
+    for fold in 0..sweep.folds() {
+      let frame = sweep.fold(fold)?;
+
+      for fit in &fits {
+        let (rows, _) = frame.fitted_rows(fit);
+        let width = frame.channels().len();
+        let one_pass = sum_groups(&frame, fit.transform(), &[(UNSET, rows.clone())])?;
+        let merged = pooled_from_samples(&frame, fit.transform(), &rows)?;
+
+        let (mean, matrix) = parameters(&one_pass[0], fit.transform(), width);
+        let (found_mean, found_matrix) = parameters(&merged, fit.transform(), width);
+
+        // What the pool counted is exact either way: only the order of the additions moved.
+        assert_eq!(
+          (merged.epochs, merged.rows, merged.skipped, &merged.count),
+          (
+            one_pass[0].epochs,
+            one_pass[0].rows,
+            one_pass[0].skipped,
+            &one_pass[0].count
+          ),
+          "{} fold {fold} {fit:?}",
+          shape.name
+        );
+
+        // The sums, for every fit.
+        for (found, expected) in [(&merged.mean, &one_pass[0].mean), (&merged.second, &one_pass[0].second)] {
+          let off = relative(found, expected);
+
+          assert!(
+            off <= POOLED_TOLERANCE,
+            "{} fold {fold} {fit:?}: sums off by {off:e}",
+            shape.name
+          );
+          worst = worst.max(off);
+        }
+
+        // The parameters, wherever they are well conditioned. An alignment without shrinkage inverts the trials'
+        // covariance, whose channels agree to seven digits, so its inverse root amplifies a last-bit difference of
+        // the sums above about 1e11: that is the fixture's conditioning, not the merge.
+        if fit.transform() == (Transform::Euclidean { shrinkage: 0.0 }) {
+          continue;
+        }
+
+        for (found, expected) in [(&found_mean, &mean), (&found_matrix, &matrix)] {
+          let off = relative(found, expected);
+
+          assert!(
+            off <= POOLED_TOLERANCE,
+            "{} fold {fold} {fit:?}: parameters off by {off:e}",
+            shape.name
+          );
+          worst = worst.max(off);
+        }
+      }
+    }
+  }
+
+  assert!(
+    worst > 0.0,
+    "the bits did move: the tolerance is what keeps the change honest"
+  );
 
   Ok(())
 }

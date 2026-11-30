@@ -76,11 +76,12 @@ impl Exclusion {
 
 /// A within-dataset protocol: how each fold gives its units a role.
 ///
-/// Every protocol holds one subject out per fold. Two named training subjects validate, never the held-out one.
+/// Every protocol but [`HoldOutGroups`](Self::HoldOutGroups) holds one subject out per fold; that one holds out a
+/// whole group of subjects. Two named training subjects validate, never a held-out one.
 ///
 /// What each fold promises, checked from the data as it is built:
 ///
-/// - No subject is in two of train, validation and test. The held-out subject is only in test and calibration.
+/// - No subject is in two of train, validation and test. A held-out subject is only in test and calibration.
 /// - The validators are drawn among subjects that keep units, and both have validation units.
 /// - Train, validation and test are not empty, nor is calibration under [`Enrollment`](Self::Enrollment). A fold
 ///   that cannot keep this promise or the one above is skipped, and the reason kept (see [`Skipped`]).
@@ -88,8 +89,12 @@ impl Exclusion {
 ///   an equal canonical text, nor a near-duplicate of one.
 /// - Under [`Enrollment`](Self::Enrollment), the same holds between calibration and test.
 ///
-/// Under [`Loso`](Self::Loso), [`TransferTask`](Self::TransferTask) and [`Enrollment`](Self::Enrollment) a test
-/// stimulus is also read by training subjects, by design: those protocols hold out a subject, not a stimulus.
+/// - Under [`HoldOutGroups`](Self::HoldOutGroups), the groups are disjoint, every subject with qualifying units is
+///   in exactly one, and no subject of a fold's group trains or validates in it.
+///
+/// Under [`Loso`](Self::Loso), [`TransferTask`](Self::TransferTask), [`Enrollment`](Self::Enrollment) and
+/// [`HoldOutGroups`](Self::HoldOutGroups) a test stimulus is also read by training subjects, by design: those
+/// protocols hold out subjects, not stimuli.
 ///
 /// # Examples
 ///
@@ -98,6 +103,9 @@ impl Exclusion {
 ///
 /// let json = serde_json::to_string(&Protocol::LosoStimulus { percent: 20 })?;
 /// assert_eq!(json, r#"{"loso_stimulus":{"percent":20}}"#);
+///
+/// let groups = serde_json::to_string(&Protocol::HoldOutGroups { groups: 2 })?;
+/// assert_eq!(groups, r#"{"hold_out_groups":{"groups":2}}"#);
 /// # Ok::<(), serde_json::Error>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -122,6 +130,16 @@ pub enum Protocol {
   Enrollment {
     /// The share of the held-out subject's stimuli for calibration, in percent (1 to 99).
     percent: u8,
+  },
+  /// Held-out groups: the subjects with qualifying units are dealt, in an order the split's seed shuffles, into
+  /// `groups` disjoint groups whose sizes differ by at most one, and a fold per group tests on every unit of the
+  /// group's subjects. Its model trains on none of them, and its two validators are drawn among the other subjects.
+  ///
+  /// One model then scores several subjects it never saw, which is what a statistic over held-out subjects as
+  /// independent clusters needs; under [`Loso`](Self::Loso) each held-out subject has its own model.
+  HoldOutGroups {
+    /// How many groups, at least 2; a fold needs three subjects outside its group.
+    groups: u8,
   },
 }
 
@@ -206,10 +224,26 @@ pub struct Overlap {
 
 /// One fold: who is held out and who validates, what each role holds, and what was left out and why. Counts cover
 /// every recording of the dataset.
+///
+/// # Examples
+///
+/// ```
+/// use the_view::Fold;
+///
+/// // A fold of held-out groups names the group by its subjects; the others leave `group` empty.
+/// let fold = Fold { held_out: "S2+S5".into(), group: vec!["S2".into(), "S5".into()], ..Fold::default() };
+/// assert_eq!(fold.held_out_subjects(), ["S2", "S5"]);
+///
+/// let loso = Fold { held_out: "S1".into(), ..Fold::default() };
+/// assert_eq!(loso.held_out_subjects(), ["S1"]);
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fold {
-  /// The held-out subject.
+  /// The held-out subject, or for [`Protocol::HoldOutGroups`] the group's subjects joined by [`GROUP_JOIN`].
   pub held_out: String,
+  /// For [`Protocol::HoldOutGroups`], the group's subjects, sorted; empty for the protocols that hold one out.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub group: Vec<String>,
   /// The training task, for [`Protocol::TransferTask`].
   pub task: Option<String>,
   /// The two named training subjects that validate.
@@ -230,11 +264,30 @@ pub struct Fold {
   pub overlap: BTreeMap<String, Overlap>,
 }
 
+impl Fold {
+  /// Every subject the fold holds out: the group's, or the one held-out subject.
+  ///
+  /// # Examples
+  ///
+  /// See [`Fold`].
+  #[must_use]
+  pub fn held_out_subjects(&self) -> &[String] {
+    if self.group.is_empty() {
+      std::slice::from_ref(&self.held_out)
+    } else {
+      &self.group
+    }
+  }
+}
+
+/// What joins a held-out group's subjects into the name [`Fold::held_out`] gives it.
+pub const GROUP_JOIN: &str = "+";
+
 /// A fold the protocol asks for that could not be built, and why: one per (subject, training task) cell, in subject
 /// order, as the folds are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skipped {
-  /// The held-out subject.
+  /// The held-out subject, or a held-out group's name (see [`Fold::held_out`]).
   pub held_out: String,
   /// The training task, for [`Protocol::TransferTask`].
   pub task: Option<String>,

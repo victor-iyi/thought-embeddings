@@ -13,7 +13,7 @@ use super::spec::EpochReport;
 use super::tables::Tables;
 use super::{epoch, recording, segment};
 use crate::error::ViewError;
-use crate::lineage::ancestor;
+use crate::lineage::{ancestor, root};
 use crate::table::{at, code};
 
 /// One recording's epochs: its rows of the dataset's tables and the recording, open for its samples.
@@ -357,6 +357,54 @@ impl<'a> RecordingEpochs<'a> {
   /// As [`word_counts`](Self::word_counts).
   pub fn word_count(&self, epoch: usize) -> Result<u32, ViewError> {
     Ok(self.word_counts()?.get(epoch).copied().unwrap_or(0))
+  }
+
+  /// Each epoch's presentation position in the recording: the ordinal of the outermost event at or above its group
+  /// event (its sentence, or its trial or block of trials), as the adapter wrote it; `None` where the group event is
+  /// missing or its ordinal does not fit.
+  ///
+  /// An ordinal counts siblings of one kind and parent in presentation order, so two subjects shown a stimulus at one
+  /// position of one task share this value. The positions are a new vector each call, computed on all cores.
+  ///
+  /// # Errors
+  ///
+  /// [`ViewError::Ir`] if the recording's events do not read.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_view::{Epoch, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::reading(&store, "reading")?;
+  ///
+  /// // A fixation epoch takes its sentence's ordinal; the fixture writes none, so every sentence is at position 0.
+  /// let epochs = View::open(&store, "reading")?.epochs(&Epoch::new(EventKind::Fixation, "eeg"))?;
+  /// let recording = epochs.recording(0).ok_or("a recording")?;
+  /// let positions = recording.presentation()?;
+  ///
+  /// assert_eq!(positions.len(), recording.len());
+  /// assert!(positions.iter().all(|&position| position == Some(0)));
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn presentation(&self) -> Result<Vec<Option<u32>>, ViewError> {
+    let events = self.recording.events()?;
+
+    Ok(
+      self
+        .epochs
+        .par_iter()
+        .map(|row| {
+          let found = root(events, row[epoch::GROUP])?;
+
+          u32::try_from(events[found][event::ORDINAL]).ok()
+        })
+        .collect(),
+    )
   }
 
   // A per-epoch value from THE-IR's features; computed values (band power) will join as a source of their own.

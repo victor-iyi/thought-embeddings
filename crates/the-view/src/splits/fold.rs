@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rayon::prelude::*;
 
-use super::spec::{Exclusion, Fold, Overlap, Protocol, Role, Skipped, Split};
+use super::spec::{Exclusion, Fold, GROUP_JOIN, Overlap, Protocol, Role, Skipped, Split};
 use super::unit_column::{self, NONE};
 use super::units::{Names, UnitTable};
 use crate::error::ViewError;
@@ -13,8 +13,10 @@ use crate::error::ViewError;
 /// What one fold's roles come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Plan {
-  /// The held-out subject's index.
+  /// The held-out subject's index: the first of the group under [`Protocol::HoldOutGroups`].
   pub(super) held_out: u32,
+  /// Every held-out subject's index, sorted: `[held_out]`, or the group under [`Protocol::HoldOutGroups`].
+  pub(super) group: Vec<u32>,
   /// The training task's index, or [`NONE`].
   pub(super) task: u32,
   /// The two validation subjects' indexes.
@@ -77,6 +79,33 @@ impl Marks {
   }
 }
 
+impl Plan {
+  /// Whether subject `s` is held out.
+  pub(super) fn holds_out(&self, s: u32) -> bool {
+    self.group.binary_search(&s).is_ok()
+  }
+
+  /// The name of what the fold holds out: the subject, or the group's subjects joined by [`GROUP_JOIN`].
+  pub(super) fn name(&self, names: &Names) -> String {
+    let subjects: Vec<&str> = self
+      .group
+      .iter()
+      .map(|&s| names.subjects[s as usize].as_str())
+      .collect();
+
+    subjects.join(GROUP_JOIN)
+  }
+
+  /// The held-out group's subject names under [`Protocol::HoldOutGroups`]; empty for the other protocols.
+  fn group_names(&self, protocol: Protocol, names: &Names) -> Vec<String> {
+    if matches!(protocol, Protocol::HoldOutGroups { .. }) {
+      self.group.iter().map(|&s| names.subjects[s as usize].clone()).collect()
+    } else {
+      Vec::new()
+    }
+  }
+}
+
 /// The role in the fold `plan` describes of the qualifying unit whose columns are `columns`, or why it has none.
 pub(super) fn role(
   columns: &[u32; unit_column::WIDTH],
@@ -86,7 +115,7 @@ pub(super) fn role(
 ) -> Result<Role, Exclusion> {
   let (subject, stimulus) = (columns[unit_column::SUBJECT], columns[unit_column::STIMULUS]);
 
-  if subject == plan.held_out {
+  if plan.holds_out(subject) {
     return match protocol {
       Protocol::LosoStimulus { .. } if !marks.chosen(stimulus) => Err(Exclusion::HeldOutOtherStimulus),
       Protocol::Enrollment { .. } if marks.chosen(stimulus) => Ok(Role::Calibration),
@@ -178,7 +207,7 @@ pub(super) fn fold(
 
   if let Some(reason) = unusable(split.protocol, plan, &units, &subject_roles, names) {
     return Ok(Err(Skipped {
-      held_out: name(plan.held_out),
+      held_out: plan.name(names),
       task,
       reason,
     }));
@@ -192,7 +221,7 @@ pub(super) fn fold(
   );
 
   let crossed = subject_roles.iter().enumerate().any(|(s, &roles)| {
-    let held_out = s == plan.held_out as usize;
+    let held_out = u32::try_from(s).is_ok_and(|s| plan.holds_out(s));
 
     (roles & (train | validation | test)).count_ones() > 1
       || (held_out && roles & (train | validation) != 0)
@@ -209,14 +238,14 @@ pub(super) fn fold(
   let near = match split.protocol {
     Protocol::LosoStimulus { .. } => near_across(table, &stimulus_roles, test, train | validation),
     Protocol::Enrollment { .. } => near_across(table, &stimulus_roles, calibration, test),
-    Protocol::Loso | Protocol::TransferTask => false,
+    Protocol::Loso | Protocol::TransferTask | Protocol::HoldOutGroups { .. } => false,
   };
 
   if crossed || leaked || mixed || near {
     return Err(ViewError::Request(format!(
       "fold of {} breaks its protocol: subjects crossed {crossed}, test stimuli seen in training {leaked}, calibration \
        and test share stimuli {mixed}, a near-duplicate or an equal text across the divide {near}",
-      name(plan.held_out)
+      plan.name(names)
     )));
   }
 
@@ -227,7 +256,8 @@ pub(super) fn fold(
   };
 
   Ok(Ok(Fold {
-    held_out: name(plan.held_out),
+    held_out: plan.name(names),
+    group: plan.group_names(split.protocol, names),
     task,
     validation: plan.validation.iter().map(|&s| name(s)).collect(),
     train: (0..names.subjects.len())

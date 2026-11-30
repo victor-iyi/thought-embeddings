@@ -82,7 +82,7 @@ pub use digest::{DIGEST_SPEC, EMPTY_DIMS, digest};
 pub use l2::L2File;
 pub use layout::{EtKind, LAYOUT_VERSION, SegmentKind, Source};
 pub use lower::lower_file;
-pub use placement::{Bits, Placement, place};
+pub use placement::{Bits, Placement, RowIndex, place, place_indexed};
 pub use report::{BlockCounts, FieldCounts, FileReport, SampleCounts, SegmentCounts};
 pub use writer::{L2Writer, Written};
 

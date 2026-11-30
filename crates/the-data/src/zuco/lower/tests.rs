@@ -1,7 +1,7 @@
 //! Unit tests of the lowering as a whole, on a two-sentence file parsed into L2 as each corpus stores it.
 //!
 //! They cover its three cancellation points, the bound on a word struct's size, texts that are no stimulus, the gaze
-//! scan on any pool, and how it reads a segment row's counts.
+//! scan on any pool, a lowering that writes the same bytes on any pool, and how it reads a segment row's counts.
 
 use std::path::Path;
 
@@ -316,6 +316,27 @@ fn the_gaze_scan_gives_the_rate_and_rounding_loss_of_one_pass_over_the_times_on_
     );
 
     assert_eq!(scan.time_loss, expected_loss, "{threads} threads");
+  }
+
+  Ok(())
+}
+
+// The fields read and the gaze scan run side by side; on a pool of one they run one after the other.
+#[test]
+fn a_lowering_writes_the_same_files_on_a_pool_of_one_as_on_a_pool_of_four() -> TestResult {
+  for corpus in [&ZUCO1, &ZUCO2] {
+    let work = tempfile::tempdir()?;
+    let l2 = two_sentence_l2(corpus, work.path())?;
+    let unit = unit("resultsZAB_NR.mat");
+
+    let lowered = |threads: usize| -> Result<_, Box<dyn std::error::Error>> {
+      let dir = work.path().join(format!("on-{threads}"));
+      let (meta, entries) = pool(threads)?.install(|| lower_file(corpus, &l2, &unit, &dir, &Cancel::new()))?;
+
+      Ok((serde_json::to_string(&meta)?, entries))
+    };
+
+    assert_eq!(lowered(1)?, lowered(4)?, "{}", corpus.dataset);
   }
 
   Ok(())

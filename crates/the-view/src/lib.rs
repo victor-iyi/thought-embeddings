@@ -109,9 +109,9 @@ pub use pack::{Batch, NO_ROLE};
 pub use resample::{RESAMPLED_SAMPLES, RESAMPLED_SPANS, RESAMPLED_VERSION, resampled_span};
 pub use signal::{Reference, Signal};
 pub use splits::{
-  CHOSEN, CHOSEN_OFFSETS, CLASSES, FOLDS, Fold, MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS, Members, NAMES, NEAR,
-  NEAR_DUPLICATE, NEAR_OFFSETS, Overlap, PLANS, Protocol, Role, SKIPPED, SPLIT_UNITS_VERSION, SPLITS_VERSION, STIMULI,
-  Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row,
+  CHOSEN, CHOSEN_OFFSETS, CLASSES, FOLDS, Fold, GROUP_JOIN, GROUP_OFFSETS, GROUPS, MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS,
+  Members, NAMES, NEAR, NEAR_DUPLICATE, NEAR_OFFSETS, Overlap, PLANS, Protocol, Role, SKIPPED, SPLIT_UNITS_VERSION,
+  SPLITS_VERSION, STIMULI, Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row,
 };
 pub use transform::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,

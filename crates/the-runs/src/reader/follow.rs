@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use the_store::{Cancel, Key, Store};
 
 use super::wake::{self, Signal};
-use super::{ReadLine, RunReader};
+use super::{ReadLine, ReadOptions, RunReader};
 use crate::error::RunsError;
 use crate::live::State;
 
@@ -89,8 +89,36 @@ impl RunFollower {
   /// [`RunsError::NoEpoch`] when nothing here says under which numerics epoch the run was keyed, and the errors of
   /// [`RunReader::open`].
   pub fn open(store: &Store, run: &Key) -> Result<Self, RunsError> {
+    Self::open_with(store, run, ReadOptions::default())
+  }
+
+  /// Opens `run` to follow it as [`open`](Self::open) does, reading only what `options` asks for.
+  ///
+  /// A follower that never shows system samples passes `ReadOptions { system: false }`, so no poll parses them.
+  ///
+  /// # Errors
+  ///
+  /// As [`open`](Self::open), with [`RunReader::open_with`] in place of [`RunReader::open`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_runs::ReadOptions;
+  /// use the_runs::reader::RunFollower;
+  /// use the_store::{Key, Store};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = tempfile::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// let run: Key = "0".repeat(64).parse()?;
+  ///
+  /// assert!(RunFollower::open_with(&store, &run, ReadOptions { system: false }).is_err(), "no run is in an empty store");
+  /// # Ok(())
+  /// # }
+  /// ```
+  pub fn open_with(store: &Store, run: &Key, options: ReadOptions) -> Result<Self, RunsError> {
     let epoch = crate::list::epoch(store, run)?;
-    let reader = RunReader::open(store, run, &epoch)?;
+    let reader = RunReader::open_with(store, run, &epoch, options)?;
 
     Ok(Self {
       store: store.clone(),

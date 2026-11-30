@@ -14,9 +14,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use the_ir::IrError;
-use the_store::{Npy, NpyWriter, Outcome, Recipe, producer};
+use the_store::{FileEntry, Npy, NpyWriter, Outcome, Recipe, producer};
 
 use super::Transform;
+use super::build::digest;
 use super::moments::{Partial, sum_groups};
 use crate::error::ViewError;
 use crate::frame::Frame;
@@ -87,6 +88,47 @@ struct PartialReport {
 }
 
 impl Frame {
+  /// The recipe of `subject`'s partial of `moments` over the rows whose digest is `digest`.
+  fn partial_recipe(&self, moments: Moments, subject: u32, digest: &str) -> Result<Recipe, ViewError> {
+    Ok(
+      Recipe::new(
+        "view.fit_partial",
+        producer!("the-view/fit-partial", FIT_PARTIAL_VERSION),
+      )
+      .input(self.base_id())
+      .input(self.epochs().key())
+      .params(&(moments, subject, digest))?,
+    )
+  }
+
+  /// Writes `total`, `subject`'s sums of `moments`, into `dir` as a partial's files.
+  fn write_partial(
+    &self,
+    dir: &Path,
+    moments: Moments,
+    subject: u32,
+    total: &Partial,
+  ) -> Result<Vec<FileEntry>, ViewError> {
+    let entries = vec![
+      NpyWriter::write_vec(dir, PARTIAL_COUNT, &total.count)?,
+      NpyWriter::write_vec(dir, PARTIAL_MEAN, &total.mean)?,
+      NpyWriter::write_vec(dir, PARTIAL_SECOND, &total.second)?,
+    ];
+
+    let report = PartialReport {
+      subject: self.subjects().get(subject as usize).cloned(),
+      moments,
+      channels: self.channels().len(),
+      epochs: total.epochs,
+      rows: total.rows,
+      skipped: total.skipped,
+    };
+
+    write_json(dir, PARTIAL_REPORT, &report)?;
+
+    Ok(entries)
+  }
+
   /// One subject's sums over `rows` (rising), found in the store or summed once and stored; `digest` is the digest
   /// of `rows` the fit's key already holds.
   ///
@@ -101,13 +143,7 @@ impl Frame {
     rows: &[u32],
     digest: &str,
   ) -> Result<Partial, ViewError> {
-    let recipe = Recipe::new(
-      "view.fit_partial",
-      producer!("the-view/fit-partial", FIT_PARTIAL_VERSION),
-    )
-    .input(self.base_id())
-    .input(self.epochs().key())
-    .params(&(moments, subject, digest))?;
+    let recipe = self.partial_recipe(moments, subject, digest)?;
 
     // The sums just written, handed back as they are instead of read again from the files.
     let mut made = None;
@@ -120,22 +156,7 @@ impl Frame {
         .next()
         .ok_or_else(|| ViewError::Request("no group was summed".into()))?;
 
-      let entries = vec![
-        NpyWriter::write_vec(dir, PARTIAL_COUNT, &total.count)?,
-        NpyWriter::write_vec(dir, PARTIAL_MEAN, &total.mean)?,
-        NpyWriter::write_vec(dir, PARTIAL_SECOND, &total.second)?,
-      ];
-
-      let report = PartialReport {
-        subject: self.subjects().get(subject as usize).cloned(),
-        moments,
-        channels: self.channels().len(),
-        epochs: total.epochs,
-        rows: total.rows,
-        skipped: total.skipped,
-      };
-
-      write_json(dir, PARTIAL_REPORT, &report)?;
+      let entries = self.write_partial(dir, moments, subject, &total)?;
       made = Some(total);
 
       Ok(entries)
@@ -150,6 +171,63 @@ impl Frame {
     read_log::record(self, subject);
 
     Ok(partial)
+  }
+
+  // A subject's partial summed alone or beside others is the same bits (`sum_groups` never lets a chunk cross groups),
+  // so summing the missing subjects in one pass changes no bit of what is stored.
+  /// Each subject's sums over its rows, in group order: the stored partials read, every missing one summed in a single
+  /// pass with all its chunks side by side, then stored.
+  ///
+  /// Two cold callers at once may each sum a subject neither found; both get the same bits, and the store keeps one.
+  ///
+  /// # Errors
+  ///
+  /// As the store and [`Frame::prepare`] fail, [`ViewError::Cancelled`] once the frame's token fires, and
+  /// [`ViewError::Ir`] if a stored partial does not hold the frame's channels.
+  pub(super) fn partials(&self, moments: Moments, groups: &[(u32, Vec<u32>)]) -> Result<Vec<Partial>, ViewError> {
+    let width = self.channels().len();
+
+    let recipes = groups
+      .iter()
+      .map(|(subject, rows)| self.partial_recipe(moments, *subject, &digest(rows)))
+      .collect::<Result<Vec<_>, _>>()?;
+
+    let mut found = Vec::with_capacity(groups.len());
+
+    for recipe in &recipes {
+      self.cancel().check()?;
+
+      found.push(match self.store().get(&recipe.key())? {
+        Some(artifact) => Some(read_partial(&artifact.dir, moments, width)?),
+        None => None,
+      });
+    }
+
+    let missing: Vec<usize> = (0..groups.len()).filter(|&index| found[index].is_none()).collect();
+    let summed = sum_groups(
+      self,
+      moments.transform(),
+      &missing.iter().map(|&index| groups[index].clone()).collect::<Vec<_>>(),
+    )?;
+
+    for (&index, total) in missing.iter().zip(summed) {
+      self.cancel().check()?;
+
+      let subject = groups[index].0;
+      // Found instead when another caller stored it first, with the same bits.
+      produce(self.store(), &recipes[index], |dir| {
+        self.write_partial(dir, moments, subject, &total)
+      })?;
+
+      found[index] = Some(total);
+    }
+
+    #[cfg(test)]
+    for (subject, _) in groups {
+      read_log::record(self, *subject);
+    }
+
+    Ok(found.into_iter().flatten().collect())
   }
 }
 

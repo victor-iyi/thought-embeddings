@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Store, unique_name, write_aside};
 use crate::cancel::Cancel;
-use crate::error::{StoreError, io, json};
+use crate::error::{StoreError, WithCauses, io, json};
 use crate::hashing::hash_files;
 use crate::key::Key;
 use crate::manifest::{self, MANIFEST, Manifest, safe_path};
@@ -350,7 +350,7 @@ impl Store {
       // A manifest in another format is left alone on a plain read, and moved aside only when asked to by `force`:
       // otherwise a single flipped digit would keep the key from ever being produced and every gc refused.
       Err(error) if unreadable(&error) || (force && matches!(error, StoreError::ManifestFormat { .. })) => {
-        tracing::warn!(%key, %error, "unreadable manifest");
+        tracing::warn!(%key, error = %WithCauses(&error), "unreadable manifest");
         self.quarantine(key, &blake3::hash(&text).into())?;
 
         Err(StoreError::Corrupt {

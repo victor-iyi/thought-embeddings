@@ -25,6 +25,9 @@
 //! | `open/narrowed` | a view narrowed to one task: epochs, masks and a split, built cold | none: recording opens |
 //! | `fit/loso-12-folds/cold` | a per-subject fit in each of twelve folds, into a store with no fits | folds |
 //! | `fit/loso-12-folds/cold/zscore-subject` | the per-subject z-score of `fit/loso-12-folds/cold`, each subject's sums stored once and shared by the folds | distinct training epochs |
+//! | `fit/loso-12-folds/cold/<transform>-pool` | a z-score or an alignment pooled over the training epochs of each of the twelve folds | folds |
+//! | `fit/loso-12-folds/cold/<transform>-pool/105-channels` | the same over twelve readers of 40 sentences each, on 105 channels | folds |
+//! | `fit/euclidean/build/128-channels` | a per-subject alignment in one fold of a four-subject cohort 128 channels wide, cold | subjects |
 //! | `prefetch/36-recordings/slow-tier` | fetches 36 recordings that only the tier holds with `View::prefetch`, then opens them one by one | recordings |
 //! | `legs/serial/process` | `legs/serial` in a process of its own, for its CPU time and largest resident size (only in the bench target) | recordings |
 //! | `prepare/cold` | the same legs through `View::prepare`, in a process of its own (only in the bench target) | recordings |
@@ -70,6 +73,8 @@
 mod baseline;
 pub(crate) mod dataset;
 mod epochs;
+#[cfg(feature = "fixtures")]
+mod fit_pool;
 #[cfg(feature = "fixtures")]
 mod fit_subject;
 mod frames;
@@ -120,6 +125,9 @@ pub fn view(suite: &mut Suite) -> Result<(), BenchError> {
 
   #[cfg(feature = "fixtures")]
   fit_subject::benchmarks(suite)?;
+
+  #[cfg(feature = "fixtures")]
+  fit_pool::benchmarks(suite)?;
 
   #[cfg(all(feature = "fixtures", not(test)))]
   prepare::benchmarks(suite)?;

@@ -6,6 +6,7 @@
 //! shared by every protocol, seed and share, and one small artifact per (spec, units).
 
 mod fold;
+mod groups;
 mod members;
 mod near;
 mod open;
@@ -18,7 +19,7 @@ mod units;
 
 pub use members::{Members, Splits};
 pub use near::{MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS, NEAR_DUPLICATE};
-pub use spec::{Fold, Overlap, Protocol, Role, Skipped, Split};
+pub use spec::{Fold, GROUP_JOIN, Overlap, Protocol, Role, Skipped, Split};
 pub(crate) use units::UnitTable;
 
 /// The units table's file name.
@@ -50,6 +51,12 @@ pub const CHOSEN: &str = "chosen.npy";
 
 /// The chosen stimuli's offsets' file name.
 pub const CHOSEN_OFFSETS: &str = "chosen_offsets.npy";
+
+/// The held-out groups' file name: every group's subjects, fold after fold (held-out groups only).
+pub const GROUPS: &str = "groups.npy";
+
+/// The held-out groups' offsets' file name: fold `f`'s group is `GROUPS[offsets[f]..offsets[f + 1]]`.
+pub const GROUP_OFFSETS: &str = "group_offsets.npy";
 
 /// The folds' file name.
 pub const FOLDS: &str = "folds.json";

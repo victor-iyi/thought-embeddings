@@ -1,12 +1,13 @@
 //! [`Frame::fit`]: which epochs a fit sees, grouped by subject or pooled, and the parameters computed from them in
-//! f64 over fixed chunks of epochs folded in order, so a fit is the same bytes on one thread as on many.
+//! f64 over fixed chunks of epochs folded in order, so a fit is the same bytes on one thread as on many. A pooled
+//! alignment merges its subjects' stored sums, so no fold sums a subject's covariances again.
 
 use std::path::Path;
 
 use rayon::prelude::*;
 use the_store::{FileEntry, NpyWriter, Recipe, producer};
 
-use super::moments::{Partial, parameters, sum_groups};
+use super::moments::{Partial, fold_into, parameters, sum_groups};
 use super::partial::Moments;
 use super::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
@@ -26,8 +27,10 @@ impl Frame {
   /// It is one store artifact per (frame, spec), computed on all cores the first time and read after. Rows with a
   /// non-finite value in a good channel are skipped and counted; bad channels are left out of every statistic.
   ///
-  /// A per-subject fit takes each subject's sums from a stored partial, keyed on that subject's epochs, so a
-  /// subject's epochs are summed once however many folds train on it.
+  /// A per-subject fit, and a pooled alignment, take each subject's sums from a stored partial, keyed on that subject's
+  /// epochs, so a subject's epochs are summed once however many folds train on it: a per-subject fit uses each as its
+  /// group's total, a pooled alignment merges them in subject order. A pooled z-score sums its pool in one pass, which
+  /// costs less than storing a partial per subject.
   ///
   /// # Errors
   ///
@@ -91,10 +94,14 @@ impl Frame {
       .params(&(fit, basis, &digests))?;
 
     let (artifact, outcome) = produce(self.store(), &recipe, |dir| {
+      // One subject at a time: this runs under the fit's lock, apart, where producers side by side could each hold a
+      // key's lock on a thread the other's jobs reach. Each partial still sums its chunks on every core.
       let totals = match fit.per() {
+        Per::Pool if merges_partials(fit.transform()) => groups
+          .iter()
+          .map(|(_, rows)| self.pooled(fit.transform(), rows))
+          .collect::<Result<Vec<_>, ViewError>>()?,
         Per::Pool => sum_groups(self, fit.transform(), &groups)?,
-        // One subject at a time: this runs under the fit's lock, apart, where producers side by side could each
-        // hold a key's lock on a thread the other's jobs reach. Each partial still sums its chunks on every core.
         Per::Subject => {
           let moments = Moments::of(fit.transform());
 
@@ -114,6 +121,43 @@ impl Frame {
     })?;
 
     Fitted::open(&artifact.dir, artifact.key(), outcome, self.id())
+  }
+
+  /// The pooled sums over `rows` (rising): each subject's partial in subject order (stored ones read, missing ones
+  /// summed side by side and stored), then the rows no subject holds, folded by Chan's rule; so a subject's epochs are
+  /// summed once however many folds pool them.
+  ///
+  /// The partials are the ones a per-subject fit over the same roles reads, so either fit finds the other's sums.
+  ///
+  /// # Errors
+  ///
+  /// As [`Frame::partials`] and [`Frame::prepare`] fail, and [`ViewError::Cancelled`] once the frame's token fires.
+  ///
+  /// # Examples
+  ///
+  /// Reached through [`Frame::fit`] with [`Per::Pool`]; the test
+  /// `transform::tests::a_pooled_loso_sweep_sums_each_subjects_epochs_once` shows it.
+  fn pooled(&self, transform: Transform, rows: &[u32]) -> Result<Partial, ViewError> {
+    let subjects = self.groups(rows, Per::Subject);
+    let mut total = None;
+
+    for partial in self.partials(Moments::of(transform), &subjects)? {
+      fold_into(&mut total, partial, transform);
+    }
+
+    let orphans: Vec<u32> = rows
+      .iter()
+      .copied()
+      .filter(|&row| self.subject(row).is_none())
+      .collect();
+
+    if !orphans.is_empty() {
+      for partial in sum_groups(self, transform, &[(UNSET, orphans)])? {
+        fold_into(&mut total, partial, transform);
+      }
+    }
+
+    Ok(total.unwrap_or_else(|| Partial::empty(transform, self.channels().len())))
   }
 
   /// The epochs `fit` sees, rising, and the basis that makes: every epoch outside a fold; its roles' epochs inside.
@@ -222,6 +266,17 @@ impl Frame {
 
     Ok(entries)
   }
+}
+
+// The transform is in the fit's key, so which path a pool takes, and with it every bit, is fixed by the key. A
+// z-score's sums cost one pass of `rows x channels` and summing them again is cheaper than storing a partial per
+// subject; an alignment's cost `rows x channels^2`, where reusing each subject's stored sums wins.
+/// Whether a pooled fit of `transform` merges its subjects' stored partials rather than summing the pool in one pass.
+///
+/// Shown by the tests `transform::tests::a_pooled_alignment_sweep_sums_each_subjects_epochs_once` and
+/// `transform::tests::a_pooled_zscore_is_one_pass_over_the_pool_and_stores_no_partial`.
+pub(super) fn merges_partials(transform: Transform) -> bool {
+  matches!(transform, Transform::Euclidean { .. })
 }
 
 /// A digest of a group's epoch rows: equal row sets, and only those, give equal digests.

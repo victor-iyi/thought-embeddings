@@ -102,7 +102,10 @@ pub enum RunsError {
     reason: String,
   },
   /// A control request was sent to a run that no process holds.
-  #[error("run {} is not live on this machine: no process holds its lock", crate::pins::id(run))]
+  #[error(
+    "run {} is not live on this machine: no process holds its lock",
+    crate::pins::id(run)
+  )]
   NotLive {
     /// The run's key.
     run: Key,
