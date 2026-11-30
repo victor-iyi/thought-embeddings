@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::value::RawValue;
 use the_runs::AttemptId;
-use the_runs::event::{Event, EventKind, Line, Same, ScalarName};
+use the_runs::event::{Event, EventKind, Line, Purpose, Same, ScalarName, ScoreRole};
 use the_runs::testing::{self, Synthetic};
 use the_store::{Key, Store};
 
 use super::{Axis, Columns, Point, RunColumns, reduce};
+use crate::api::now::Note;
 
 /// What a test returns.
 type Checked = Result<(), Box<dyn std::error::Error>>;
@@ -256,6 +258,62 @@ fn a_shared_series_stays_as_taken_while_the_view_grows() -> Checked {
   drop(taken);
   let unshared = view.shared_series("loss/total").ok_or("held")?;
   assert_eq!(std::sync::Arc::strong_count(&unshared), 2, "the view's and this one");
+
+  Ok(())
+}
+
+/// A monitor `score` line at `seq` whose card is `card`.
+fn score(seq: u64, card: &str) -> Result<Line, serde_json::Error> {
+  Ok(Line {
+    seq,
+    t: 0.0,
+    u: seq,
+    event: Event::Score {
+      role: ScoreRole::Validation,
+      purpose: Purpose::Monitor,
+      label: "probe".to_owned(),
+      scorecard: Key::from_bytes([9; 32]),
+      card: RawValue::from_string(card.to_owned())?,
+    },
+  })
+}
+
+#[test]
+fn a_tailed_score_with_no_floor_needs_attention_once_noted() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let run = testing::run(&store, &Synthetic::default())?;
+  let view = RunColumns::from_reader(&the_runs::open(&store, &run.to_hex())?)?;
+  let before = view.attention_lines().count();
+  let next = view.last_seq.map_or(0, |seq| seq + 1);
+
+  let mut columns = Columns::new(4, usize::MAX);
+  let _ = columns.insert(run, view);
+  columns.extend(
+    &run,
+    &score(next, r#"{"metrics":[{"floors":[{"floor":"length"}]},{"floors":[]}]}"#)?,
+  );
+  columns.extend(&run, &score(next + 1, testing::card())?);
+
+  let kept = columns.read(&run).ok_or("the run's view is kept")?;
+  let noted: Vec<(u64, Note)> = kept
+    .attention_lines()
+    .skip(before)
+    .map(|(line, note)| (line.line.line.seq, note))
+    .collect();
+
+  assert_eq!(
+    noted,
+    [(next, Note::FloorsMissing)],
+    "only the card with a metric of no floor"
+  );
+  assert_eq!(
+    kept
+      .attention_lines()
+      .nth(before)
+      .and_then(|(line, note)| note.words(&line.line.line)),
+    Some(("floors_missing", "a score was computed with no floor"))
+  );
 
   Ok(())
 }

@@ -519,6 +519,7 @@ fn a_run_fitted_by_enrollment_on_fixated_words_asks_for_no_gaze_floor_and_says_w
     split_seed: 0,
     percent: Some(34),
     groups: None,
+    default: false,
   };
   let splits = View::open(&store, "reading")?
     .tasks(&["read"])?

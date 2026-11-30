@@ -8,7 +8,8 @@ use rayon::prelude::*;
 use the_store::Cancel;
 
 use super::chance::ChanceScratch;
-use super::{BLOCK_ROWS, Ranking, SCORE_BUDGET_BYTES, Scored, assemble};
+use super::sums::{Summer, pass_cuts};
+use super::{BLOCK_ROWS, Ranking, SCORE_BUDGET_BYTES, Scored, Shape, assemble};
 use crate::kernel::{first_hit_into, tied_block};
 use crate::{Gallery, ScoreSource, VerdictError};
 
@@ -145,14 +146,16 @@ pub fn rank_many_with_budget(
   cancel: &Cancel,
   budget: usize,
 ) -> Result<Vec<Ranking>, VerdictError> {
-  rank_many_counted(gallery, sources, ks, cancel, budget, &AtomicUsize::new(0))
+  rank_many_counted(gallery, sources, ks, false, cancel, budget, &AtomicUsize::new(0))
 }
 
-/// [`rank_many_with_budget`], adding one to `passes` for each query whose candidates it lists.
+/// [`rank_many_with_budget`], adding one to `passes` for each query whose candidates it lists, and with `sums` each
+/// ranking's hits at the bits cuts summed per subject ([`rank_for_card`](crate::rank_for_card)).
 pub(crate) fn rank_many_counted(
   gallery: &Gallery,
   sources: &[&dyn ScoreSource],
   ks: &[u32],
+  sums: bool,
   cancel: &Cancel,
   budget: usize,
   passes: &AtomicUsize,
@@ -168,6 +171,7 @@ pub(crate) fn rank_many_counted(
 
   let queries = gallery.query_count();
   let universe = gallery.universe_len();
+  let cuts = pass_cuts(ks, universe, sums);
 
   if cancel.is_cancelled() {
     return Err(VerdictError::Cancelled);
@@ -207,7 +211,7 @@ pub(crate) fn rank_many_counted(
           first..last,
           &workspace.block,
           slab,
-          ks,
+          &cuts,
           &mut workspace.scratch,
           passes,
         );
@@ -237,7 +241,16 @@ pub(crate) fn rank_many_counted(
         });
       }
 
-      Ok(assemble(scored, ks, queries, excluded, gallery.unlabelled()))
+      let shape = Shape {
+        ks,
+        cuts: &cuts,
+        total: queries,
+        excluded,
+        unlabelled: gallery.unlabelled(),
+      };
+      let summer = sums.then(|| Summer::new(gallery, &cuts, universe));
+
+      Ok(assemble(scored, &shape, summer))
     })
     .collect()
 }
@@ -340,6 +353,7 @@ fn score_listed(gallery: &Gallery, query: usize, scores: &[f64], ks: &[u32], scr
 
   Some(Scored {
     query: to_u32(query),
+    subject: gallery.query_subject(query),
     row: gallery.query_rows()[query],
     candidates: to_u32(n),
     positives: to_u32(positives),

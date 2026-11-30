@@ -8,7 +8,7 @@ use the_nn::batch::DeviceBatch;
 use super::Feed;
 use crate::error::TrainError;
 use crate::feed::FeedError;
-use crate::feed::device::{Samples, assemble};
+use crate::feed::assemble::{Samples, assemble};
 use crate::feed::host::HostStep;
 use crate::feed::plan::StepPlan;
 use crate::feed::side::real_units;

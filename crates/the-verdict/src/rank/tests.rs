@@ -9,7 +9,7 @@ use the_store::Cancel;
 use super::*;
 use crate::floor::fixture::{Cohort, on_threads, ranking_bits};
 use crate::floor::source;
-use crate::{Cosine, Fit, FloorSpec, GallerySpec, Precomputed, SignatureKind};
+use crate::{Cosine, Fit, FloorSpec, GallerySpec, ModelFit, Precomputed, SignatureKind};
 
 /// A source that scores every candidate 0 and counts the blocks it fills.
 struct Spy {
@@ -109,12 +109,20 @@ fn rank_many_lists_each_querys_candidates_once() -> Result<(), VerdictError> {
   let queries = gallery.query_count();
 
   let together = AtomicUsize::new(0);
-  rank_many_counted(&gallery, &sources, &KS, &Cancel::new(), SCORE_BUDGET_BYTES, &together)?;
+  rank_many_counted(
+    &gallery,
+    &sources,
+    &KS,
+    false,
+    &Cancel::new(),
+    SCORE_BUDGET_BYTES,
+    &together,
+  )?;
 
   let apart = AtomicUsize::new(0);
 
   for &source in &sources {
-    rank_counted(&gallery, source, &KS, &Cancel::new(), SCORE_BUDGET_BYTES, &apart)?;
+    rank_counted(&gallery, source, &KS, false, &Cancel::new(), SCORE_BUDGET_BYTES, &apart)?;
   }
 
   let (together, apart) = (together.into_inner(), apart.into_inner());
@@ -184,17 +192,71 @@ fn a_cancelled_rank_many_stops_before_scoring() {
 
   cancel.cancel();
 
-  let stopped = rank_many_counted(&gallery, &[&spy, &spy], &KS, &cancel, SCORE_BUDGET_BYTES, &passes);
+  let stopped = rank_many_counted(&gallery, &[&spy, &spy], &KS, true, &cancel, SCORE_BUDGET_BYTES, &passes);
 
   assert!(matches!(stopped, Err(VerdictError::Cancelled)), "{stopped:?}");
   assert_eq!((spy.fills.into_inner(), passes.into_inner()), (0, 0));
 }
 
 #[test]
-fn the_ranked_cut_offs_are_the_metrics_and_the_bits_cuts_rising() {
-  let mut union: Vec<u32> = KS.iter().chain(crate::BITS_CUTS.iter()).copied().collect();
-  union.sort_unstable();
-  union.dedup();
+fn a_card_ranking_keeps_the_plain_columns_and_its_sums_bound_as_the_per_query_columns_do() -> Result<(), VerdictError> {
+  let cohort = Cohort::of(5, 40);
+  let rows = cohort.readings.all_rows();
+  let gallery = Gallery::cross_reader(GallerySpec::CrossReader, &cohort.readings, &rows, &rows)?;
+  let cosine = Cosine::from_normalised(&gallery, &cohort.vectors, &cohort.vectors)?;
+  let cancel = Cancel::new();
 
-  assert_eq!(union, super::RANKED);
+  let card = rank_for_card(&gallery, &cosine, &cancel)?;
+  let plain = rank(&gallery, &cosine, &KS, &cancel)?;
+  let columns = rank(&gallery, &cosine, &crate::BITS_CUTS, &cancel)?;
+
+  // Per query the card holds the plain ranking at the metrics' cut-offs, bit for bit, and only adds its sums.
+  assert_eq!(ranking_bits(&card), ranking_bits(&plain));
+  assert_eq!(
+    Ranking {
+      sums: None,
+      ..card.clone()
+    },
+    plain
+  );
+
+  let sums = card.sums.as_ref().ok_or(VerdictError::Shape("no sums".into()))?;
+
+  assert_eq!(sums.cuts, vec![1, 4, 16, 64], "the bits cuts below a universe of 200");
+  assert_eq!(sums.subjects, vec![0, 1, 2, 3, 4]);
+  assert_eq!(sums.sizes, vec![40; 5]);
+
+  // The card's bound, read from the sums, is the bound of the per-query columns at every bits cut.
+  let model = ModelFit::declared(["elsewhere"]);
+  let summed = crate::bits::card_bits(&gallery, &card, &[], &model, crate::BITS_ALPHA);
+  let cluster: Vec<u32> = columns
+    .rows
+    .iter()
+    .map(|&row| cohort.readings.subject(row as usize))
+    .collect();
+  let models = vec!["trained on elsewhere"; cohort.readings.subjects().len()];
+  let mut direct = crate::bits_lower_bound(
+    &crate::ClusteredHits {
+      key: crate::ClusterKey::Subject,
+      cluster: &cluster,
+      models: &models,
+      candidates: &columns.candidates,
+      ks: &columns.ks,
+      hit_at: &columns.hit_at,
+      chance: Some(&columns.chance.hit_at),
+    },
+    crate::BITS_ALPHA,
+  );
+
+  if let crate::Bits::Bound(bound) = &mut direct {
+    bound.basis.gallery_key = Some(gallery.key());
+  }
+
+  assert!(summed.bound().is_some(), "{summed}");
+  assert_eq!(
+    serde_json::to_string(&summed).map_err(|error| VerdictError::Shape(error.to_string()))?,
+    serde_json::to_string(&direct).map_err(|error| VerdictError::Shape(error.to_string()))?
+  );
+
+  Ok(())
 }

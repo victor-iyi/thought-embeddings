@@ -123,7 +123,10 @@ fn watch(
     };
 
     if let Err(error) = &on_interrupt {
-      tracing::warn!(%error, "no thread watches for an interrupt; the workers get none forwarded");
+      tracing::warn!(
+        error = %the_store::WithCauses(error),
+        "no thread watches for an interrupt; the workers get none forwarded"
+      );
     }
 
     if now {
@@ -139,7 +142,11 @@ fn watch(
           exit.code = status.code();
         }
         Err(error) => {
-          tracing::warn!(device = %watched[index].device, %error, "a worker could not be waited for; stopping the others");
+          tracing::warn!(
+            device = %watched[index].device,
+            error = %the_store::WithCauses(&error),
+            "a worker could not be waited for; stopping the others"
+          );
           failed.push((index, error));
           interrupt();
         }

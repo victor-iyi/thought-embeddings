@@ -9,6 +9,7 @@
 #   scores the whole group). `min_subjects` is the fewest subjects a dataset needs: 4 for the one-subject protocols
 #   (one held out, two validating, one training); for `hold_out_groups`, every group must leave three subjects outside
 #   it, and a group needs 6 subjects for a whole-subject sign-flip p-value to reach 0.05, so 12 with `groups = 2`.
+#   `default = true` marks the protocol a run uses when it names none; at most one protocol carries it.
 # - `[[experiment]]`: a recipe (`name`, `honours`, `change`, `role`, `status`, `requires`, `protocols`, `datasets`),
 #   never a dataset. `requires` lists `the_ir::Capability` names (`a|b` means either). `recipe` names a file under
 #   `experiments/`; `tasks` maps each scheduled dataset to the task names it runs on; `seeds` lists the training
@@ -29,6 +30,17 @@ requires = ["subjects.multi"]
 min_subjects = 4
 validation = 2                 # named training subjects that validate
 split_seed = 0                 # the seed of the split's own choices; never the training seed
+default = true                 # what a run that names no protocol uses
+
+[[protocol]]
+name = "hold_out_groups"
+scope = "within"
+description = "Hold out disjoint groups of subjects: one model per group, trained on none of its subjects, scores the whole group"
+requires = ["subjects.multi"]
+min_subjects = 12              # two groups of six, each leaving at least three subjects outside it
+validation = 2                 # named training subjects that validate
+split_seed = 0                 # the seed of the split's own choices; never the training seed
+groups = 2                     # disjoint held-out groups the split seed deals
 
 [[experiment]]
 name = "berger"

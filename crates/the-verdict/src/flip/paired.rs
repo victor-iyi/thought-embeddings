@@ -6,10 +6,22 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use the_store::{Cancel, Closed};
 
-use super::{FLIP_CLAIM, FlipOptions, Residual, SubjectBlocks, SubjectFlip, subject_sign_flip};
+use super::residual::orthonormal;
+use super::{FLIP_CLAIM, FlipOptions, Residual, SubjectBlocks, SubjectFlip, checked, flip_with};
 use crate::{ModelFit, VerdictError};
 
+// A floor that does not reject says little unless it could have: with `2^(S-1)` patterns its smallest p is
+// `2^-(S-1)`, and a floor whose smallest p sits just under alpha rejects only when no flip but the identity reaches
+// its sum. A tenth of alpha means it rejects at alpha with at least ten patterns reaching, a moderate effect: at
+// alpha 0.05 it takes S >= 9 subjects exactly, or 199 draws or more.
+/// The share of alpha a floor's smallest attainable p must reach before its silence is read: at most
+/// `alpha * FLOOR_RESOLUTION`.
+pub const FLOOR_RESOLUTION: f64 = 0.1;
+
 /// What a sign-flip result may be read as, once the brain-free floor has run through the same pipeline.
+///
+/// No reading says the shared mean is about brain responses: a floor that does not reject is necessary for that,
+/// never sufficient, since it rules out only the structure that floor carries.
 ///
 /// # Examples
 ///
@@ -17,8 +29,12 @@ use crate::{ModelFit, VerdictError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum FlipReading {
-  /// The embeddings reject and the floor does not: the shared mean is about brain responses (within the claim).
-  AboutBrains,
+  /// The embeddings reject, and the floor, fine enough to reject ([`FLOOR_RESOLUTION`]), does not: the shared mean is
+  /// not explained by what that floor carries.
+  NotFromFloor,
+  /// The embeddings reject and the floor does not, but the floor's smallest attainable p is above
+  /// `alpha * FLOOR_RESOLUTION`: its silence is too coarse to read.
+  FloorTooCoarse,
   /// Both reject: the rejection may come from structure the design shares across subjects, not from brains.
   DesignShared,
   /// The embeddings do not reject.
@@ -31,20 +47,37 @@ impl FlipReading {
   /// # Examples
   ///
   /// ```
-  /// assert!(the_verdict::FlipReading::DesignShared.sentence().contains("design-shared"));
+  /// use the_verdict::FlipReading;
+  ///
+  /// assert!(FlipReading::DesignShared.sentence().contains("design-shared"));
+  /// assert!(FlipReading::NotFromFloor.sentence().contains("necessary, not sufficient"));
   /// ```
   #[must_use]
   pub const fn sentence(self) -> &'static str {
     match self {
-      Self::AboutBrains => {
-        "about brains: the embeddings share a mean that the brain-free floor, run through the same pipeline, does \
-         not show"
+      Self::NotFromFloor => {
+        "not from this floor: the embeddings share a mean that the brain-free floor, run through the same pipeline \
+         and fine enough to reject, does not show; necessary, not sufficient, for it to be about brain responses"
+      }
+      Self::FloorTooCoarse => {
+        "unread: the brain-free floor does not reject, but its smallest attainable p is above a tenth of alpha, so \
+         its silence rules out little"
       }
       Self::DesignShared => {
         "not about brains: the brain-free floor rejects too, so the rejection may come from design-shared structure \
          (epoch lengths, positions) rather than brain responses"
       }
       Self::NoRejection => "no rejection: nothing shows a shared mean of the embeddings",
+    }
+  }
+
+  /// The reading of the embeddings' test `brain` beside the floor's test `floor`, at `alpha`.
+  fn of(brain: &SubjectFlip, floor: &SubjectFlip, alpha: f64) -> Self {
+    match (brain.p <= alpha, floor.p <= alpha) {
+      (false, _) => Self::NoRejection,
+      (true, true) => Self::DesignShared,
+      (true, false) if floor.min_p <= alpha * FLOOR_RESOLUTION => Self::NotFromFloor,
+      (true, false) => Self::FloorTooCoarse,
     }
   }
 }
@@ -183,11 +216,13 @@ pub struct SharedMeanRequest<'a> {
 /// through the same pipeline, read only as far as [`FLIP_CLAIM`] allows.
 ///
 /// It is refused unless one declared encoder, trained on none of the group, embedded every subject, and the floor
-/// holds the same subjects and stimuli. A rejection reads as about brains only when the floor does not reject.
+/// holds the same subjects and stimuli. A rejection the floor does not share reads [`FlipReading::NotFromFloor`]
+/// only when the floor's smallest attainable p is at most `alpha * FLOOR_RESOLUTION`, and even then it is necessary,
+/// not sufficient, for the shared mean to be about brain responses. The two tests share one design basis.
 ///
 /// # Errors
 ///
-/// As [`subject_sign_flip`], for either test.
+/// As [`subject_sign_flip`](super::subject_sign_flip), for either test.
 ///
 /// # Examples
 ///
@@ -197,28 +232,38 @@ pub struct SharedMeanRequest<'a> {
 ///   FlipOptions, FlipReading, ModelFit, Residual, SharedMean, SharedMeanRequest, SubjectBlocks, shared_mean_test,
 /// };
 ///
-/// // Six subjects share a pattern over four stimuli; the floor shows it reversed in half of them, so shares no mean.
-/// let subjects: Vec<String> = (1..=6).map(|s| format!("S{s}")).collect();
+/// // Ten subjects share a pattern over four stimuli; the floor shows it reversed in half of them, so shares no mean.
+/// let subjects: Vec<String> = (1..=10).map(|s| format!("S{s}")).collect();
 /// let pattern = [1.0, -1.0, 2.0, -2.0];
-/// let brain: Vec<f64> = (0..6).flat_map(|s| pattern.map(|v| v + 0.01 * f64::from(s))).collect();
-/// let floor: Vec<f64> = (0..6).flat_map(|s| pattern.map(|v| if s % 2 == 0 { v } else { -v })).collect();
+/// let brain: Vec<f64> = (0..10).flat_map(|s| pattern.map(|v| v + 0.01 * f64::from(s))).collect();
+/// let floor: Vec<f64> = (0..10).flat_map(|s| pattern.map(|v| if s % 2 == 0 { v } else { -v })).collect();
 ///
 /// let request = SharedMeanRequest {
 ///   brain: SubjectBlocks { subjects: &subjects, stimuli: 4, dim: 1, values: &brain },
 ///   floor: SubjectBlocks { subjects: &subjects, stimuli: 4, dim: 1, values: &floor },
 ///   floor_name: "reversed in half",
-///   encoders: &["group-1 encoder"; 6],
-///   trained_on: &ModelFit::declared(["S7", "S8", "S9"]),
+///   encoders: &["group-1 encoder"; 10],
+///   trained_on: &ModelFit::declared(["T1", "T2", "T3"]),
 ///   residual: &Residual::Mean,
 ///   options: FlipOptions::default(),
 /// };
 ///
 /// let SharedMean::Tested(report) = shared_mean_test(&request, &Cancel::new())? else { panic!("one encoder") };
-/// assert_eq!(report.brain.p, 1.0 / 32.0);
-/// assert_eq!(report.reading, FlipReading::AboutBrains, "the floor shares no mean: {}", report.floor);
+/// assert_eq!(report.brain.p, 1.0 / 512.0);
+/// assert_eq!(report.reading, FlipReading::NotFromFloor, "the floor shares no mean: {}", report.floor);
+///
+/// // Six subjects: the floor's smallest p, 1/32, is above a tenth of alpha, so its silence is not read.
+/// let small = SharedMeanRequest {
+///   brain: SubjectBlocks { subjects: &subjects[..6], stimuli: 4, dim: 1, values: &brain[..24] },
+///   floor: SubjectBlocks { subjects: &subjects[..6], stimuli: 4, dim: 1, values: &floor[..24] },
+///   encoders: &["group-1 encoder"; 6],
+///   ..request
+/// };
+/// let SharedMean::Tested(report) = shared_mean_test(&small, &Cancel::new())? else { panic!("one encoder") };
+/// assert_eq!(report.reading, FlipReading::FloorTooCoarse);
 ///
 /// // One encoder per subject, as leave-one-subject-out folds give: refused.
-/// let folds = SharedMeanRequest { encoders: &["f1", "f2", "f3", "f4", "f5", "f6"], ..request };
+/// let folds = SharedMeanRequest { encoders: &["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"], ..request };
 /// assert!(matches!(shared_mean_test(&folds, &Cancel::new())?, SharedMean::Refused(_)));
 /// # Ok::<(), the_verdict::VerdictError>(())
 /// ```
@@ -264,17 +309,20 @@ pub fn shared_mean_test(request: &SharedMeanRequest<'_>, cancel: &Cancel) -> Res
   }
 
   let options = &request.options;
+
+  // Both blocks are checked before the basis is built, so a misshapen block is refused as it is alone; the basis
+  // depends on the design alone and is built once for both tests.
+  checked(&request.brain)?;
+  checked(floor)?;
+  cancel.check()?;
+
+  let basis = orthonormal(request.residual, floor.stimuli)?;
   let (brain, floor) = rayon::join(
-    || subject_sign_flip(&request.brain, request.residual, options, cancel),
-    || subject_sign_flip(floor, request.residual, options, cancel),
+    || flip_with(&request.brain, request.residual, &basis, options, cancel),
+    || flip_with(floor, request.residual, &basis, options, cancel),
   );
   let (brain, floor) = (brain?, floor?);
-
-  let reading = match (brain.p <= options.alpha, floor.p <= options.alpha) {
-    (false, _) => FlipReading::NoRejection,
-    (true, false) => FlipReading::AboutBrains,
-    (true, true) => FlipReading::DesignShared,
-  };
+  let reading = FlipReading::of(&brain, &floor, options.alpha);
 
   Ok(SharedMean::Tested(Box::new(SharedMeanReport {
     brain,

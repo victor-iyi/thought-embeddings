@@ -179,7 +179,11 @@ impl<'w> Worker<'w> {
         (Ended::Nothing, None, None)
       }
       Err(error) => {
-        tracing::warn!(run = %run.name, %error, "run failed; this worker does not start it again");
+        tracing::warn!(
+          run = %run.name,
+          error = %the_store::WithCauses(&error),
+          "run failed; this worker does not start it again"
+        );
 
         let reason = the_store::WithCauses(&error).to_string();
 

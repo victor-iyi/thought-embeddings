@@ -100,9 +100,32 @@ pub enum TrainError {
   #[error(transparent)]
   Runs(#[from] the_runs::error::RunsError),
 
+  /// A wait on the async runtime gave no value (a cancelled wait is [`TrainError::Cancelled`] instead).
+  #[error(transparent)]
+  Io(the_io::IoError),
+
   /// The run was cancelled before it finished.
   #[error("cancelled")]
   Cancelled,
+}
+
+impl From<the_io::IoError> for TrainError {
+  /// A cancelled wait is [`TrainError::Cancelled`], so a caller asking [`TrainError::is_cancelled`] sees it as one.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::error::TrainError;
+  ///
+  /// assert!(TrainError::from(the_io::IoError::Cancelled).is_cancelled());
+  /// assert!(!TrainError::from(the_io::IoError::Closed).is_cancelled());
+  /// ```
+  fn from(error: the_io::IoError) -> Self {
+    match error {
+      the_io::IoError::Cancelled => Self::Cancelled,
+      other => Self::Io(other),
+    }
+  }
 }
 
 impl TrainError {

@@ -185,12 +185,12 @@ impl RunSpec {
 
 impl Catalog {
   /// The protocol a run outside the catalogue's experiments (a recipe file) runs under: the one `named`, or, with
-  /// no name, the catalogue's only one.
+  /// no name, the catalogue's only one, else the one it marks `default = true`.
   ///
   /// # Errors
   ///
   /// [`CatalogError::Unknown`] for a name the catalogue does not list; [`CatalogError::Invalid`] when none is named
-  /// and the catalogue lists several, or none at all.
+  /// and the catalogue lists several with no default (or more than one), or none at all.
   ///
   /// # Examples
   ///
@@ -214,9 +214,25 @@ impl Catalog {
       (None, [only]) => Ok(only),
       (None, []) => Err(invalid("lists no protocol".to_owned()).into()),
       (None, several) => {
-        let listed: Vec<&str> = several.iter().map(|protocol| protocol.name.name()).collect();
+        let mut defaults = several.iter().filter(|protocol| protocol.default);
 
-        Err(invalid(format!("several protocols apply ({}): name one", listed.join(", "))).into())
+        match (defaults.next(), defaults.next()) {
+          (Some(chosen), None) => Ok(chosen),
+          (Some(_), Some(_)) => {
+            Err(invalid("marks more than one protocol `default = true`: mark one".to_owned()).into())
+          }
+          (None, _) => {
+            let listed: Vec<&str> = several.iter().map(|protocol| protocol.name.name()).collect();
+
+            Err(
+              invalid(format!(
+                "several protocols apply ({}): name one, or mark one `default = true`",
+                listed.join(", ")
+              ))
+              .into(),
+            )
+          }
+        }
       }
     }
   }

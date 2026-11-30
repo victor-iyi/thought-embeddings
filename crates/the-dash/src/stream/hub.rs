@@ -266,27 +266,78 @@ impl Hub {
       super::counts::locked_for(run, 0, 1);
     }
 
-    crate::locked(&self.inner).subscribers.retain(|subscriber| {
-      if run.is_some_and(|run| !subscriber.runs.contains(run)) {
-        return true;
-      }
-
-      for message in messages {
-        match subscriber.queue.try_send(message.clone()) {
-          Ok(()) => {}
-          Err(TrySendError::Full(_)) => {
-            tracing::info!(
-              stream = subscriber.id,
-              "a slow stream was dropped; its client reconnects"
-            );
-
-            return false;
-          }
-          Err(TrySendError::Closed(_)) => return false,
-        }
-      }
-
-      true
-    });
+    deliver(&mut crate::locked(&self.inner).subscribers, run, messages);
   }
+
+  /// [`Hub::send_batch`] for `run`'s lines: `rendered` when the caller rendered them, else what `render` gives,
+  /// called under the lock and only when some stream carries the run. Whether a stream carries it.
+  ///
+  /// A stream that opens after this lock reads the run's view itself, which the lines reached first; so a caller
+  /// that renders only for the runs it knew were streamed misses no stream.
+  ///
+  /// # Examples
+  ///
+  /// Shown by the `#[cfg(test)]` test `a_tail_renders_for_a_stream_that_opened_since_it_was_planned`.
+  pub(crate) fn send_run(
+    &self,
+    run: &Key,
+    rendered: Option<&[Message]>,
+    render: impl FnOnce() -> Vec<Message>,
+  ) -> bool {
+    if rendered.is_some_and(<[Message]>::is_empty) {
+      return false;
+    }
+
+    #[cfg(test)]
+    super::counts::locked_for(run, 0, 1);
+
+    let mut inner = crate::locked(&self.inner);
+
+    if !inner.subscribers.iter().any(|subscriber| subscriber.runs.contains(run)) {
+      return false;
+    }
+
+    let made;
+    let messages = if let Some(messages) = rendered {
+      messages
+    } else {
+      made = render();
+      &made
+    };
+
+    deliver(&mut inner.subscribers, Some(run), messages);
+
+    true
+  }
+}
+
+/// Sends `messages`, in order, to each of `subscribers` that carries `run` (every one for `None`), as
+/// [`Hub::send_batch`] says.
+///
+/// # Examples
+///
+/// Shown through [`Hub::send_batch`] by the `#[cfg(test)]` test `a_batch_takes_each_lock_once`.
+fn deliver(subscribers: &mut Vec<Subscriber>, run: Option<&Key>, messages: &[Message]) {
+  subscribers.retain(|subscriber| {
+    if run.is_some_and(|run| !subscriber.runs.contains(run)) {
+      return true;
+    }
+
+    for message in messages {
+      match subscriber.queue.try_send(message.clone()) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => {
+          tracing::info!(
+            stream = subscriber.id,
+            "a slow stream was dropped; its client reconnects"
+          );
+
+          return false;
+        }
+        Err(TrySendError::Closed(_)) => return false,
+      }
+    }
+
+    true
+  });
 }

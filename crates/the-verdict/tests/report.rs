@@ -362,12 +362,13 @@ fn plan_summary_equals_a_loso_summary_built_by_hand() -> TestResult {
 // Printed for `reader_card` (a cross-reader card with every existing floor: length, the position, the three
 // signatures and a features floor fitted on a train split) and for that features floor's ranking: the blake3 of each
 // as JSON, re-taken when reader chance became the exchangeable stimuli's mean and the basis gained its presentation,
-// and again when every ranking gained the bits bound's cuts and the card its bound.
+// again when the card gained its bits bound, and last when the per-query columns went back to the metrics' cut-offs
+// with the bits cuts summed per subject beside them.
 /// The bytes a card and a floor must keep.
-const READER_CARD: &str = "7a91e935efde15a9ec51cb07850a7e13237d5510227ea68debc3e5a3110909c6";
+const READER_CARD: &str = "c466ae5988fb75f9ee1b1a302c13ff00aa470736055702cce70bc09b79aacf52";
 
 /// The bytes the features floor's ranking must keep.
-const FEATURES_FLOOR: &str = "6b25cb43d573f32c0d574ee626ceb215fddee029f99bfe6e545acc5db6889539";
+const FEATURES_FLOOR: &str = "166d292a93a7edade632bf9e6fcbe707433b40a390fc3e5d7bec525c5eddefdc";
 
 #[test]
 fn no_existing_cards_bytes_change() -> TestResult {

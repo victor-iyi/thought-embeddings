@@ -6,7 +6,7 @@
 use std::error::Error;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use the_compute::{Compute, NUMERICS_EPOCH};
@@ -305,11 +305,15 @@ fn serial() -> Result<&'static Worked, Box<dyn Error>> {
   fixture(&CELL, "serial", |root| worked(root, Overlap::none(), 2))
 }
 
-/// The peak the device faked by [`raised`] reports after a run: a third of its memory.
+/// The peak the device faked by [`raised`] reports after a run.
 const FAKE_PEAK: u64 = 1 << 30;
 
-/// Two folds of two seeds, the default overlap, with the recipe's `auto` slots on a device faked to report three
-/// times [`FAKE_PEAK`]: one slot until the first run finishes, then the two its peak leaves room for.
+/// The memory of the device faked by [`raised`]: the run measured, the reserve, and twice its peak free, which holds
+/// one more run at its peak and headroom but not two.
+const FAKE_MEMORY: u64 = FAKE_PEAK + crate::recipe::SLOT_RESERVE_BYTES + 2 * FAKE_PEAK;
+
+/// Two folds of two seeds, the default overlap, with the recipe's `auto` slots on a device faked to have
+/// [`FAKE_MEMORY`]: one slot until the first run finishes, then the two its reading leaves room for.
 fn raised() -> Result<&'static Worked, Box<dyn Error>> {
   /// The fixture.
   static CELL: OnceLock<Result<Worked, String>> = OnceLock::new();
@@ -324,12 +328,18 @@ fn raised() -> Result<&'static Worked, Box<dyn Error>> {
         overlap: Overlap::default(),
       };
       let mut worker = Worker::new(store, plan, compute, &options, &HashedText, cancel, steering)?;
-      worker.sizing = Sizing::faked(Slots::Auto, Some(3 * FAKE_PEAK), 0, |_| Some(FAKE_PEAK));
+      worker.sizing = Sizing::faked(Slots::Auto, Some(FAKE_MEMORY), 0, |_| Some(FAKE_PEAK));
+      let arenas = Arc::clone(&worker.arenas);
+      let outcome = worker.work();
+      let _ = RAISED_HOST.set(arenas.host_peak());
 
-      worker.work()
+      outcome
     })
   })
 }
+
+/// The most host bytes a run's feed noted in the worker [`raised`] ran.
+static RAISED_HOST: OnceLock<u64> = OnceLock::new();
 
 /// Two folds of two seeds, the default overlap.
 fn overlapped() -> Result<&'static Worked, Box<dyn Error>> {
@@ -1052,6 +1062,20 @@ fn uploads_run_only_with_one_slot() -> TestResult {
 }
 
 #[test]
+fn a_trained_runs_host_bytes_reach_the_workers_pool() -> TestResult {
+  raised()?;
+
+  let host = RAISED_HOST.get().copied().ok_or("the raised worker ran")?;
+
+  assert!(
+    host > 0,
+    "each run's feed notes its ring and one-off buffers as its program ends"
+  );
+
+  Ok(())
+}
+
+#[test]
 fn auto_slots_raised_after_the_first_run_give_the_same_runs_reports_and_journals_as_one_slot() -> TestResult {
   let one = serial()?;
   let raised = raised()?;
@@ -1059,7 +1083,7 @@ fn auto_slots_raised_after_the_first_run_give_the_same_runs_reports_and_journals
   assert_eq!(one.outcome.slots, 1, "{:?}", one.outcome);
   assert_eq!(
     raised.outcome.slots, 2,
-    "the first run's peak leaves room for two: {:?}",
+    "the first run's reading leaves room for two: {:?}",
     raised.outcome
   );
 

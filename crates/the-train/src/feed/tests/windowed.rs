@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use the_nn::windowed::WindowedBatch;
 use the_store::Store;
-use the_view::{Protocol, Split, View, testing};
+use the_view::{Batch, Protocol, Split, UNSET, View, testing};
 
 use super::support::{Result, SEED, same};
 use crate::feed::windowed::WindowedHost;
@@ -157,6 +157,7 @@ fn a_step_laid_out_for_another_layout_or_never_taken_is_not_handed_out() -> Resu
     &compute,
   )?;
   let mut steps = 0;
+  let mut stale: Option<Arc<StepPlan>> = None;
 
   // Several epochs, no step taken: each goes back to the worker's ring, which never runs dry.
   for _ in 0..EPOCHS {
@@ -165,9 +166,23 @@ fn a_step_laid_out_for_another_layout_or_never_taken_is_not_handed_out() -> Resu
         feed.laid_out(&plan, window + 1, &options.ladder, SEED).is_none(),
         "another window"
       );
-      feed.recycle(plan);
+
+      // The step before, never taken, asked for with its own window once the next one arrived.
+      if let Some(before) = stale.take() {
+        assert!(
+          feed.laid_out(&before, window, &options.ladder, SEED).is_none(),
+          "a step never taken is not handed out after the next"
+        );
+        feed.recycle(before);
+      }
+
+      stale = Some(plan);
       steps += 1;
     }
+  }
+
+  if let Some(before) = stale {
+    feed.recycle(before);
   }
 
   assert!(steps > 3, "more steps than slots went through a ring of three");
@@ -227,6 +242,66 @@ fn a_windowed_batch_packed_ahead_is_the_batch_laid_out_here() -> Result<()> {
   feed.pack_windows_ahead(&units[..1], window, &options.ladder)?;
   feed.forget_ahead()?;
   assert!(feed.take_windows_ahead(SEED).is_err(), "a forgotten batch is gone");
+
+  Ok(())
+}
+
+/// Bytes of the samples and validity a pack of the epochs `host` copied its windows from holds, packed here.
+fn packed_bytes(source: &FeedSource, host: &WindowedHost) -> Result<usize> {
+  let rows: Vec<u32> = host.window_keys.iter().copied().filter(|&row| row != UNSET).collect();
+  let mut batch = Batch::default();
+
+  source.frame().frame().pack(&rows, None, &mut batch)?;
+
+  Ok(size_of_val(batch.samples()) + batch.valid().len())
+}
+
+#[test]
+fn the_windowed_ring_counts_its_packing_buffers() -> Result<()> {
+  let words = words()?;
+  let compute = test_compute()?;
+  let window = WINDOWED_WINDOW as usize;
+  let options = planning(&words.recipe, 1, 2);
+  let mut feed = Feed::start(
+    words.source.clone(),
+    Arc::clone(&words.sampler),
+    (0, 0),
+    &options,
+    &compute,
+  )?;
+  let mut host = WindowedHost::default();
+  let mut steps = 0;
+
+  for _ in 0..EPOCHS {
+    while let Some(plan) = feed.next_plan()? {
+      host.build(&words.source, &plan, window, &options.ladder)?;
+
+      let packed = packed_bytes(&words.source, &host)?;
+      let windows = size_of_val(host.samples.as_slice()) + host.valid.len();
+
+      // The slot just received holds this step's windows, and the whole epochs they were copied from.
+      assert!(
+        feed.ring_bytes() >= packed + windows,
+        "step {steps}: the ring counts {} bytes, under the {packed} packed and {windows} laid out",
+        feed.ring_bytes()
+      );
+
+      drop(host.upload(&plan, SEED, &compute));
+      drop(feed.laid_out(&plan, window, &options.ladder, SEED));
+
+      // Uploaded, the windows are gone; the packing buffer stays for the next step.
+      assert!(
+        host.capacity() >= packed,
+        "step {steps}: {} bytes counted after the upload, under the {packed} the packing buffer holds",
+        host.capacity()
+      );
+
+      feed.recycle(plan);
+      steps += 1;
+    }
+  }
+
+  assert!(steps > 3, "more steps than slots went through the ring");
 
   Ok(())
 }

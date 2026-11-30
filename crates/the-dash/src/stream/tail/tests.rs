@@ -1,5 +1,6 @@
 //! The tails' promises: which journals are tailed, what a stream gets of a run (its open stretch, then each new line
-//! once, a torn line only once whole), that kept columns miss no line, that a batch takes each lock once, and that
+//! once, a torn line only once whole), that kept columns miss no line, that a batch takes each lock once, that a tail
+//! renders messages only for a run a stream carries (and for one that opened since it was planned), and that
 //! the scan thread is its own and stops at once.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,7 +15,7 @@ use the_runs::testing::{Attempt, Synthetic};
 use the_store::{Key, Store};
 use tokio::sync::mpsc::Receiver;
 
-use super::{Tail, Tailer, plan_tails, poll_tail, poll_tails};
+use super::{Tail, Tailer, plan_tails, poll_tail, poll_tails, read_tail};
 use crate::api::{Columns, RunColumns};
 use crate::http::Shared;
 use crate::stream::hub::{Hub, Message};
@@ -330,7 +331,7 @@ fn a_stream_tail_starts_at_the_open_stretch_and_a_kept_columns_tail_at_their_gen
     ),
     (gone, Tail::default()),
   ]);
-  plan_tails(&mut tails, BTreeSet::from([streamed]), &columns);
+  plan_tails(&mut tails, &BTreeSet::from([streamed]), &columns);
 
   let mut planned: Vec<Key> = tails.keys().copied().collect();
   planned.sort();
@@ -477,6 +478,66 @@ fn a_batch_takes_each_lock_once() -> Checked {
     counts::locks_of(&run),
     (1, 1),
     "one columns lock and one hub lock for the batch"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_tail_that_only_keeps_columns_renders_no_message() -> Checked {
+  let (_root, store, mut attempt) = live(1851)?;
+  let run = attempt.run();
+  attempt.work(5)?;
+
+  let columns = Mutex::new(Columns::new(4, usize::MAX));
+  let _ = crate::locked(&columns).insert(run, RunColumns::default().with_sealed(false));
+  let mut tails = HashMap::new();
+
+  plan_tails(&mut tails, &BTreeSet::new(), &crate::locked(&columns));
+  let tail = tails.get_mut(&run).ok_or("the kept run is tailed")?;
+  let polled = read_tail(&store, &run, tail, true).ok_or("polled")?;
+
+  assert!(!polled.lines.is_empty(), "the batch holds the run's lines");
+  assert!(
+    polled.messages.is_none(),
+    "no stream carried the run, so no line was rendered"
+  );
+  assert_eq!(
+    polled.notes.len(),
+    polled.lines.len(),
+    "every line was noted off the lock"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn a_tail_renders_for_a_stream_that_opened_since_it_was_planned() -> Checked {
+  let (_root, store, mut attempt) = live(1861)?;
+  let run = attempt.run();
+  let columns = Mutex::new(Columns::new(4, usize::MAX));
+  let _ = crate::locked(&columns).insert(run, RunColumns::default().with_sealed(false));
+  let hub = Hub::new(1 << 12);
+  let mut tails = HashMap::new();
+
+  plan_tails(&mut tails, &BTreeSet::new(), &crate::locked(&columns));
+  let tail = tails.get_mut(&run).ok_or("the kept run is tailed")?;
+  poll_tail(&store, &columns, &hub, &run, tail, true);
+
+  // A stream opens between two scans: the next poll renders its lines under the hub's lock, and the one after it
+  // renders them off the lock.
+  let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
+  attempt.work(3)?;
+  poll_tail(&store, &columns, &hub, &run, tail, false);
+  let late = drained(&mut receiver);
+
+  attempt.work(2)?;
+  let ahead = read_tail(&store, &run, tail, false).ok_or("polled")?;
+
+  assert!(!late.is_empty(), "the stream is sent the lines written after it opened");
+  assert!(
+    ahead.messages.is_some_and(|messages| !messages.is_empty()),
+    "rendered off the lock from then on"
   );
 
   Ok(())

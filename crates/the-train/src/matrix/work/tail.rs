@@ -36,7 +36,7 @@ pub(super) enum Entry {
 impl Entry {
   /// The failed held-out evaluation of `done`, in the words the outcome has always used.
   pub(super) fn evaluation(done: &FinishedRun, error: &TrainError) -> Self {
-    tracing::warn!(run = %done.key(), %error, "the held-out evaluation failed");
+    tracing::warn!(run = %done.key(), error = %the_store::WithCauses(error), "the held-out evaluation failed");
 
     Self::Failed(done.key(), format!("evaluation: {}", the_store::WithCauses(error)))
   }
@@ -144,7 +144,10 @@ impl<'s, 'w> Tail<'s, 'w> {
         thread: Some(thread),
       },
       Err(error) => {
-        tracing::warn!(%error, "the tail thread could not be started; the slot finishes its runs itself");
+        tracing::warn!(
+          error = %the_store::WithCauses(&error),
+          "the tail thread could not be started; the slot finishes its runs itself"
+        );
         inline
       }
     }
@@ -219,13 +222,21 @@ impl Worker<'_> {
 
     // `settle` already checked the record on the tier; a flush that fails holds nothing back.
     if let Err(error) = self.reading.flush_uploads(self.cancel) {
-      tracing::warn!(run = %run.name, %error, "the store's uploads were not all flushed before the claim's release");
+      tracing::warn!(
+        run = %run.name,
+        error = %the_store::WithCauses(&error),
+        "the store's uploads were not all flushed before the claim's release"
+      );
     }
 
     if let Some(claimer) = claimer
       && let Err(error) = claimer.release()
     {
-      tracing::warn!(run = %run.name, %error, "the claim could not be given back; it lapses by itself");
+      tracing::warn!(
+        run = %run.name,
+        error = %the_store::WithCauses(&error),
+        "the claim could not be given back; it lapses by itself"
+      );
     }
 
     self.record(entries);

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 384" width="960" height="384" role="img" aria-labelledby="guide-tests-title guide-tests-desc">
   <title id="guide-tests-title">testguard: every test binary runs under its own memory and time budget, and a cache skips the unchanged ones</title>
-  <desc id="guide-tests-desc">An animated loop of twelve seconds. On the left, the budgets file ci/budgets.toml shows one entry, the-store:lib as measured on macOS, with rss_mib 150 and wall_secs 190, and the rule: memory past 1.25 times rss_mib plus 64 MiB fails, time past wall_secs warns. Below it the result cache holds the key of the-verdict:lib, which passed before. On the right four test binaries run in lanes. Each lane has a memory bar with an orange budget line, a dial for time and a result. The cached binary, the-verdict:lib, is answered from the cache at once: its key lights up, a dot moves to its lane, and it reads cached and its memory bar stays empty. the-store:lib and the-view:lib fill their bars below the budget while their dials turn, read passed, and a dot files each key in the cache. A binary that grew fills past its budget line, the part over it turns red, and it reads OVER MEMORY BUDGET; its key is not filed. In a still frame every lane shows its final result and the cache holds three keys. The result cache is the folder given with --cache.</desc>
+  <desc id="guide-tests-desc">An animated loop of twelve seconds. On the left, the budgets file ci/budgets.toml shows one entry, the-store:lib as measured on macOS, with its measured rss_mib and wall_secs, and the rules: an entry measured on this system fails when its memory passes 1.25 times rss_mib plus 64 MiB, any other entry fails past 2 times rss_mib plus 128 MiB, and time past wall_secs only warns. Below it the result cache holds the key of the-verdict:lib, which passed before. On the right four test binaries run in lanes. Each lane has a memory bar with an orange budget line, a dial for time and a result. The cached binary, the-verdict:lib, is answered from the cache at once: its key lights up, a dot moves to its lane, and it reads cached and its memory bar stays empty. the-store:lib and the-view:lib fill their bars below the budget while their dials turn, read passed, and a dot files each key in the cache. A binary that grew fills past its budget line, the part over it turns red, and it reads OVER MEMORY BUDGET; its key is not filed. In a still frame every lane shows its final result and the cache holds three keys. The result cache is the folder given with --cache.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -130,14 +130,16 @@
 
   <rect class="frame" x="0.5" y="0.5" width="959" height="383" rx="14"/>
   <g transform="translate(0 -28)">
-  <rect class="sheet" x="24" y="52" width="262" height="134" rx="10"/>
+  <rect class="sheet" x="24" y="52" width="262" height="160" rx="10"/>
   <path class="faint-line" d="M24 76 H286"/>
   <text class="ink mono crate bold" x="38" y="69">ci/budgets.toml</text>
   <text class="arch-tag mono crate" x="38" y="98">[macos.binary."the-store:lib"]</text>
-  <text class="ink mono crate" x="38" y="116">rss_mib = 150</text>
-  <text class="ink mono crate" x="38" y="134">wall_secs = 190</text>
-  <text class="alert-tag sans small" x="38" y="160">memory past 1.25 × rss_mib + 64 MiB: fails</text>
-  <text class="sub sans small" x="38" y="176">time past wall_secs: warns</text>
+  <text class="ink mono crate" x="38" y="116">rss_mib = &lt;measured MiB&gt;</text>
+  <text class="ink mono crate" x="38" y="132">wall_secs = &lt;measured s&gt;</text>
+  <text class="alert-tag sans small" x="38" y="154">memory past 1.25 × rss_mib + 64 MiB: fails</text>
+  <text class="sub sans tag" x="38" y="167">for an entry measured on this system</text>
+  <text class="alert-tag sans small" x="38" y="186">any other: past 2 × rss_mib + 128 MiB: fails</text>
+  <text class="sub sans small" x="38" y="202">time past wall_secs: warns</text>
   <rect class="cabinet" x="24" y="222" width="262" height="154" rx="10"/>
   <text class="ink mono crate bold" x="38" y="242">result cache</text>
   <rect class="drawer" x="36" y="254" width="238" height="24" rx="5"/><circle class="key" cx="56" cy="266" r="5"/><path class="key-line" d="M61 266 H82 M76 266 v4 M80 266 v4"/><text class="ink mono crate" x="96" y="270">the-verdict:lib</text>

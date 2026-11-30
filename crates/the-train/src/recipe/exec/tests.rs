@@ -1,9 +1,9 @@
 //! An `[exec]` device keeps its spelling, every closed choice is listed once, auto masks resolve per backend, and
-//! `slots = "auto"` never fills more memory than the device has free and gives one count per device report.
+//! `slots` reads a count or `auto`.
 
 use the_compute::{Backend, DeviceId, DeviceSpec};
 
-use super::{DeviceName, Exec, FeedMode, Keep, MAX_AUTO_SLOTS, MaskSource, SLOT_MEMORY_PERCENT, SlotReport, Slots};
+use super::{DeviceName, Exec, FeedMode, Keep, MaskSource, Slots};
 
 #[test]
 fn a_device_keeps_the_spelling_a_card_holds_and_names_its_spec() -> Result<(), Box<dyn std::error::Error>> {
@@ -137,76 +137,4 @@ fn slots_read_a_count_or_auto_and_write_them_back_as_read() -> Result<(), Box<dy
   );
 
   Ok(())
-}
-
-/// Device memories from none to past the bound, what the allocator already holds, and peaks from none to the device.
-fn reports() -> Vec<SlotReport> {
-  const GIB: u64 = 1 << 30;
-
-  let memories = [
-    None,
-    Some(0),
-    Some(GIB),
-    Some(8 * GIB),
-    Some(24 * GIB),
-    Some(80 * GIB),
-    Some(u64::MAX),
-  ];
-  let reserved = [0, GIB / 2, 3 * GIB];
-  let peaks = [
-    None,
-    Some(0),
-    Some(1),
-    Some(GIB / 3),
-    Some(GIB),
-    Some(5 * GIB),
-    Some(100 * GIB),
-  ];
-
-  memories
-    .into_iter()
-    .flat_map(|memory| reserved.into_iter().map(move |held| (memory, held)))
-    .flat_map(|(memory, held)| peaks.into_iter().map(move |peak| SlotReport::new(memory, held, peak)))
-    .collect()
-}
-
-#[test]
-fn auto_slots_never_fill_more_than_the_free_memory_allows() {
-  for report in reports() {
-    let count = Slots::Auto.count(&report);
-
-    assert!((1..=MAX_AUTO_SLOTS).contains(&count), "{report:?}: {count}");
-
-    // One slot is the floor: a worker always trains. Past one, every slot's peak fits the usable share of free.
-    if count > 1 {
-      let (Some(free), Some(peak)) = (report.free_bytes(), report.run_peak_bytes) else {
-        panic!("{report:?}: more than one slot without a memory and a peak");
-      };
-
-      assert!(
-        u128::from(count) * u128::from(peak) * 100 <= u128::from(free) * u128::from(SLOT_MEMORY_PERCENT),
-        "{report:?}: {count} slots"
-      );
-    }
-  }
-}
-
-#[test]
-fn auto_slots_are_one_count_per_report_and_one_where_memory_is_not_reported() {
-  let first: Vec<u32> = reports().iter().map(|report| Slots::Auto.count(report)).collect();
-  let again: Vec<u32> = reports().iter().map(|report| Slots::Auto.count(report)).collect();
-
-  assert_eq!(first, again, "the same report gives the same count");
-
-  let flex = SlotReport::new(None, 0, Some(1));
-  let unmeasured = SlotReport::new(Some(80 << 30), 0, None);
-
-  assert_eq!(
-    Slots::Auto.count(&flex),
-    1,
-    "a device that reports no memory, as Flex, trains one run"
-  );
-  assert_eq!(Slots::Auto.count(&unmeasured), 1, "no peak measured yet: one run");
-  assert_eq!(Slots::Fixed(3).count(&flex), 3, "a count is kept as written");
-  assert_eq!(Slots::Fixed(0).count(&flex), 1, "0 means 1");
 }

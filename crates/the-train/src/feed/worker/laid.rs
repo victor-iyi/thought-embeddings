@@ -1,16 +1,66 @@
-//! The windowed model's steps a [`Feed`]'s worker laid out ahead, handed to the step thread and uploaded there.
+//! A [`Feed`] that only plans: its plans handed out, the windowed model's steps its worker laid out ahead handed to
+//! the step thread and uploaded there, and its plans given back.
+
+use std::sync::Arc;
 
 use the_nn::windowed::WindowedBatch;
 
 use super::Feed;
+use crate::error::TrainError;
+use crate::feed::FeedError;
+use crate::feed::job::Message;
 use crate::feed::ladder::Ladder;
 use crate::feed::plan::StepPlan;
 
 impl Feed {
+  /// The next step's plan alone, or `None` at the end of the epoch, from a feed started with
+  /// [`FeedOptions::plan_only`](crate::feed::FeedOptions::plan_only): the caller packs the step itself (as
+  /// [`batch_padded`](Self::batch_padded) does, a piece at a time). Called on the device thread.
+  ///
+  /// # Errors
+  ///
+  /// [`FeedError::Batch`] for a feed that packs its steps; as [`next`](Self::next) otherwise.
+  pub fn next_plan(&mut self) -> Result<Option<Arc<StepPlan>>, TrainError> {
+    if !self.plan_only {
+      return Err(FeedError::Batch("a feed that packs its steps hands them out with `next`".to_owned()).into());
+    }
+
+    let channels = self.channels.as_ref().ok_or(FeedError::Stopped)?;
+    let message = channels.ready.recv().map_err(|_| FeedError::Stopped)?;
+
+    match message {
+      Message::Step(slot, plan, scratch_bytes) => {
+        self.refused += u64::from(plan.refused);
+        self.scratch_bytes = scratch_bytes;
+
+        if let Some(bytes) = self.slots.get_mut(slot.id) {
+          *bytes = slot.capacity();
+        }
+
+        // A slot whose windows were laid out waits for the step thread to take them; the one before it, never
+        // taken, goes back to the ring.
+        let back = if slot.windowed.is_built() {
+          self.laid.get_mut().replace(slot)
+        } else {
+          Some(slot)
+        };
+
+        if let Some(back) = back {
+          let _ = channels.free.try_send(back);
+        }
+
+        Ok(Some(Arc::new(*plan)))
+      }
+      Message::End => Ok(None),
+      Message::Failed(error) => Err(error),
+    }
+  }
+
   /// The windowed model's batch of `plan`, the last plan [`next_plan`](Self::next_plan) handed out, as the feed's
   /// worker laid it out with `window` samples a window, uploaded here on the step thread; `None` when the worker laid
-  /// out no such layout (a feed without [`FeedOptions::windowed`](crate::feed::FeedOptions::windowed), one that builds nothing ahead, another plan,
-  /// window or ladder), and the caller lays the step out itself. A layout is handed out once.
+  /// out no such layout (a feed without [`FeedOptions::windowed`](crate::feed::FeedOptions::windowed), one that
+  /// builds nothing ahead, another plan, window or ladder), and the caller lays the step out itself. A layout is
+  /// handed out once.
   ///
   /// The bytes are those [`WindowedHost::build`](crate::feed::windowed::WindowedHost::build) makes of `plan` with
   /// `window` and `ladder` over this feed's source.
@@ -80,5 +130,30 @@ impl Feed {
     }
 
     Some(fixed)
+  }
+
+  /// Gives a plan back once its step is done, so its buffers are reused: by the next one-off batch while none is
+  /// kept for it, else by the worker.
+  pub fn recycle(&mut self, plan: Arc<StepPlan>) {
+    // The step is done: windows laid out for it and never taken go back to the worker.
+    if self
+      .laid
+      .get_mut()
+      .as_ref()
+      .is_some_and(|slot| slot.windowed.is_of(&plan))
+      && let (Some(slot), Some(channels)) = (self.laid.get_mut().take(), self.channels.as_ref())
+    {
+      let _ = channels.free.try_send(slot);
+    }
+
+    let Ok(plan) = Arc::try_unwrap(plan) else {
+      return;
+    };
+
+    if self.spare.is_none() {
+      self.spare = Some(plan);
+    } else if let Some(channels) = self.channels.as_ref() {
+      let _ = channels.plans.try_send(plan);
+    }
   }
 }

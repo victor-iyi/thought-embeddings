@@ -10,7 +10,7 @@ use the_store::{Cancel, Outcome, Store};
 use super::*;
 use crate::artifacts::{cached_scorecard_metered, column_readings};
 use crate::floor::fixture::{Cohort, on_threads, ranking_bits};
-use crate::rank::{RANKED, rank};
+use crate::rank::rank_for_card;
 use crate::{
   Cosine, Embeddings, GallerySpec, NamedFeatures, ScoreSource, ScorecardRequest, ScoringContext, SignatureKind,
   floor_ranking, scorecard,
@@ -208,7 +208,7 @@ fn a_scorecard_ranks_its_model_and_missing_floors_in_one_pass() -> TestResult {
 
   // The card from its parts, one ranking at a time.
   let cosine = Cosine::from_normalised(&gallery, &cohort.vectors, &cohort.vectors)?;
-  let model = rank(&gallery, &cosine, &RANKED, &cancel)?;
+  let model = rank_for_card(&gallery, &cosine, &cancel)?;
   let ranked: Vec<(FloorSpec, Ranking)> = floors
     .iter()
     .map(|spec| {

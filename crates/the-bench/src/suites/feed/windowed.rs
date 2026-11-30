@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use the::train::feed::windowed::WindowedHost;
 use the::train::feed::{Feed, FeedMode, FeedOptions, FeedSource, Ladder};
 use the::train::guard::TrainFrame;
 use the::train::recipe::Recipe;
@@ -104,7 +103,9 @@ impl Words {
 ///
 /// # Errors
 ///
-/// [`BenchError::Benchmark`] if the dataset cannot be made, a feed fails, or an epoch holds no step.
+/// [`BenchError::Benchmark`] if the dataset cannot be made, a feed fails, an epoch holds no step, or a step was not
+/// laid out on the feed's worker: the row times only the step thread's share, so a fallback to laying the windows
+/// out here would time something else under the same name.
 pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
   let compute = device::shared(suite)?;
   let repeats = suite.sized(REPEATS, QUICK_REPEATS);
@@ -112,26 +113,21 @@ pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
   suite.bench("windowed/step-thread", |b| {
     let words = Words::new(b.scratch_store()?, repeats)?;
     let (window, ladder) = words.layout()?;
-    let mut host = WindowedHost::default();
 
     // One epoch as a windowed run takes it on its step thread: each plan and its windows, uploaded.
-    let mut epoch = || -> Result<u64, BenchError> {
+    let epoch = || -> Result<u64, BenchError> {
       let mut feed = words.feed(compute)?;
       let mut steps = 0;
 
       while let Some(plan) = feed.next_plan().map_err(BenchError::other)? {
-        // The windows the worker laid out ahead, or, when it laid none out, laid out here.
-        let fixed = if let Some(fixed) = feed.laid_out(&plan, window, &ladder, SEED) {
-          fixed
-        } else {
-          host
-            .build(feed.source(), &plan, window, &ladder)
-            .map_err(BenchError::other)?;
+        // The windows the worker laid out ahead; a step it did not lay out fails the row.
+        let fixed = feed.laid_out(&plan, window, &ladder, SEED);
 
-          host.upload(&plan, SEED, compute)
-        };
-
-        check(fixed.rows == plan.rows(), "one reading a row")?;
+        check(fixed.is_some(), "every step's windows laid out on the feed's worker")?;
+        check(
+          fixed.is_some_and(|fixed| fixed.rows == plan.rows()),
+          "one reading a row",
+        )?;
         steps += 1;
         feed.recycle(plan);
       }

@@ -6,18 +6,21 @@ use rayon::prelude::*;
 use the_compute::Compute;
 use the_nn::dropout::{MaskSource, upload_keys};
 use the_nn::windowed::WindowedBatch;
-use the_view::{Batch, UNSET};
+use the_view::UNSET;
 
-use super::device::{bools, roles_allowed};
-use super::host::zeroed;
+use super::assemble::{bools, roles_allowed};
+use super::host::{PackBuffer, zeroed};
 use super::ladder::Ladder;
 use super::plan::StepPlan;
 use super::{FeedError, FeedSource, to_usize};
 use crate::error::TrainError;
 use crate::guard::{GuardError, TrainFrame};
 
-/// One step in the windowed layout, on the host, in buffers kept from step to step (the samples and their validity
-/// move to the device).
+/// One step in the windowed layout, on the host: the tables and the packing buffer kept from step to step, the
+/// samples and their validity made afresh each step (they move to the device).
+///
+/// Each window is copied out of its packed epoch: the packing buffer holds every chosen epoch whole, so a
+/// ring slot keeps at least as many bytes there as in its windows, and `capacity` counts both.
 ///
 /// Slot `j` of reading `b` is window `b * L + j`: the first `window` samples of the first epoch of word `j` in the
 /// reading (a longer epoch cut, a shorter one padded with zeros), a zero window for a word that was not fixated and
@@ -50,8 +53,8 @@ pub struct WindowedHost {
   pub window: usize,
   /// Channels, `C`.
   pub channels: usize,
-  /// The packing buffer.
-  batch: Batch,
+  /// The packing buffer the windows are copied from.
+  batch: PackBuffer,
   /// `[B * L]`: each slot's epoch row, [`UNSET`] for none; scratch kept from step to step.
   chosen: Vec<u32>,
   /// The epochs packed, in slot order; scratch kept from step to step.
@@ -175,9 +178,7 @@ impl WindowedHost {
       }
     }
 
-    view.pack(&self.packed, None, &mut self.batch)?;
-
-    if !roles_allowed(frame, &self.batch) {
+    if !roles_allowed(frame, self.batch.pack(view, &self.packed)?) {
       return Err(FeedError::Role.into());
     }
 
@@ -203,7 +204,7 @@ impl WindowedHost {
     }
 
     // Each window is its own epoch's first samples: disjoint copies, so the bytes are the same on any pool.
-    let (batch, at) = (&self.batch, &self.at);
+    let (batch, at) = (self.batch.packed(), &self.at);
     let offsets = batch.offsets();
 
     if window > 0 && channels > 0 {
@@ -259,10 +260,11 @@ impl WindowedHost {
     self.ready
   }
 
-  /// Bytes the buffers hold: the samples and validity not yet uploaded, the tables and the scratch. The packing
-  /// buffer's are not readable.
+  /// Bytes the buffers hold: the samples and validity not yet uploaded, the tables, the scratch, and the packing
+  /// buffer's high-water mark ([`PackBuffer`]).
   pub(crate) fn capacity(&self) -> usize {
-    self.samples.capacity() * size_of::<f32>()
+    self.batch.capacity()
+      + self.samples.capacity() * size_of::<f32>()
       + self.valid.capacity()
       + self.class.capacity() * size_of::<u16>()
       + (self.window_keys.capacity()
@@ -275,12 +277,26 @@ impl WindowedHost {
       + self.fixated.capacity()
   }
 
+  /// [`upload`](Self::upload) of the layout when it was built for `plan` and waits for its upload; `None` (nothing
+  /// uploaded) otherwise: a layout never built, one already uploaded, or one of another plan.
+  ///
+  /// # Examples
+  ///
+  /// [`Feed::take_windows_ahead`](super::Feed::take_windows_ahead) uploads a one-off batch through it; the test
+  /// `a_windowed_batch_packed_ahead_is_the_batch_laid_out_here` in `feed::tests::windowed` shows a batch packed in
+  /// tiles refused.
+  pub(crate) fn upload_built(&mut self, plan: &StepPlan, seed: u64, compute: &Compute) -> Option<WindowedBatch> {
+    self.is_of(plan).then(|| self.upload(plan, seed, compute))
+  }
+
   /// The layout as the windowed model's device batch, on the device of `compute`; its dropout masks are built on the
   /// device.
   ///
   /// The samples and their validity move into the batch without a copy, as the tensors' storage, so
-  /// [`samples`](Self::samples) and [`valid`](Self::valid) are empty afterwards until the next
-  /// [`build`](Self::build); every other buffer is kept for it.
+  /// [`samples`](Self::samples) and [`valid`](Self::valid) are empty afterwards and the next
+  /// [`build`](Self::build) allocates them again (zeroed by the allocator, not by a pass); the classes are widened
+  /// into a new `i32` buffer each step. A tensor takes its data by value and, on Flex, keeps it as its storage, so
+  /// neither can be handed back for reuse. Every other buffer is kept for the next build.
   ///
   /// # Examples
   ///

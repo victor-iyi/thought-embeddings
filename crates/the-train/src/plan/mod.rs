@@ -164,28 +164,17 @@ pub fn plan(
     .collect();
   let specs = catalog.specs(experiment, dataset, &folds, options)?;
 
-  let primed = primed(store, &specs, provider, cancel)?;
-  let mut runs = Vec::with_capacity(specs.len());
-  let mut texts = Vec::new();
-
-  for (spec, Primed { bill, published, key }) in specs.into_iter().zip(primed) {
-    texts.extend(
-      bill
-        .reads
-        .iter()
-        .filter(|line| line.role == InputRole::Text)
-        .map(|line| line.key),
-    );
-    runs.push((
-      PlannedRun {
-        name: spec.name(),
-        key,
-        bill: published,
-        spec,
-      },
-      bill.reads.iter().map(|line| line.key).collect::<Vec<Key>>(),
-    ));
-  }
+  let prepared = primed(store, &specs, provider, cancel)?;
+  let runs: Vec<PlannedRun> = specs
+    .into_iter()
+    .zip(prepared.specs)
+    .map(|(spec, Primed { published, key })| PlannedRun {
+      name: spec.name(),
+      key,
+      bill: published,
+      spec,
+    })
+    .collect();
 
   let file = PlanFile {
     schema: PLAN_SCHEMA.to_owned(),
@@ -196,7 +185,7 @@ pub fn plan(
     index: view.key(),
     runs: runs
       .iter()
-      .map(|(run, _)| {
+      .map(|run| {
         Ok(the_runs::plan::PlannedRun {
           name: run.name.clone(),
           key: run.key,
@@ -212,12 +201,19 @@ pub fn plan(
   let (artifact, _) = publish(&store.without_tier(), &file)?;
 
   let missing = if options.remote && store.has_remote() {
+    // Every fold's reads once: the inputs the tier must hold, and the text targets among them.
+    let reads = prepared.folds.iter().flat_map(|fold| &fold.bill.reads);
+    let texts: Vec<Key> = reads
+      .clone()
+      .filter(|line| line.role == InputRole::Text)
+      .map(|line| line.key)
+      .collect();
+
     remote(
       store,
-      artifact.key(),
-      view.key(),
-      &runs,
-      &texts,
+      (artifact.key(), view.key()),
+      runs.iter().map(|run| run.bill),
+      (reads.map(|line| line.key).collect(), &texts),
       (options.push_inputs, cancel),
     )?
   } else {
@@ -229,7 +225,7 @@ pub fn plan(
     dataset: dataset.to_owned(),
     protocol: protocol.name,
     index: view.key(),
-    runs: runs.into_iter().map(|(run, _)| run).collect(),
+    runs,
     key: artifact.key(),
     missing,
   })

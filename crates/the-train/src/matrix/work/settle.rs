@@ -23,7 +23,14 @@ pub(super) fn settle(store: &Store, run: &Key) -> bool {
   for tried in 1..=PUSH_TRIES {
     match push(store, run) {
       Ok(on_tier) => return on_tier,
-      Err(error) => tracing::warn!(%run, tried, %error, "the finished run's record did not reach the tier"),
+      Err(error) => {
+        tracing::warn!(
+          %run,
+          tried,
+          error = %the_store::WithCauses(&error),
+          "the finished run's record did not reach the tier"
+        );
+      }
     }
 
     if tried < PUSH_TRIES {

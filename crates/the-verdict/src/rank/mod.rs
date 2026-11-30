@@ -3,6 +3,7 @@
 
 mod chance;
 mod many;
+mod sums;
 
 #[cfg(test)]
 mod tests;
@@ -14,16 +15,13 @@ use the_store::Cancel;
 
 pub(crate) use many::rank_many_counted;
 pub use many::{rank_many, rank_many_with_budget};
+pub use sums::CutSums;
 
 use crate::kernel::rank_percentile;
 use crate::{Gallery, ScoreSource, VerdictError};
 
-/// The top-K cut-offs a scorecard reports.
+/// The top-K cut-offs a scorecard reports, and the per-query columns every ranking a scorecard reads holds.
 pub const KS: [u32; 3] = [1, 5, 10];
-
-/// The cut-offs a scorecard's rankings hold: [`KS`] and every cut of [`BITS_CUTS`](crate::BITS_CUTS), rising, so a
-/// scorecard's bits bound and its floors' read the same rankings as its metrics.
-pub const RANKED: [u32; 13] = [1, 4, 5, 10, 16, 64, 256, 1024, 4096, 16_384, 65_536, 262_144, 1_048_576];
 
 /// The most queries scored per task: one dense product of this many rows against the universe.
 const BLOCK_ROWS: usize = 32;
@@ -75,6 +73,10 @@ pub struct Ranking {
   pub hit_at: Vec<Vec<f64>>,
   /// Each scored query's chance level.
   pub chance: Chance,
+  /// The hits at the bits cuts, summed per held-out subject, when the ranking was made for a scorecard
+  /// ([`rank_for_card`]); `None` otherwise.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sums: Option<CutSums>,
   /// The labelled queries offered.
   pub total: usize,
   /// The labelled queries excluded for lacking a positive or enough candidates.
@@ -128,6 +130,8 @@ impl Ranking {
 struct Scored {
   /// The gallery query index.
   query: u32,
+  /// The query's subject.
+  subject: u32,
   /// The reading row.
   row: u32,
   /// Candidates.
@@ -138,9 +142,9 @@ struct Scored {
   rank: f64,
   /// Expected reciprocal rank.
   reciprocal: f64,
-  /// Hit probabilities per K.
+  /// Hit probabilities per cut-off of the pass.
   hits: Vec<f64>,
-  /// Chance hit probabilities per K.
+  /// Chance hit probabilities per cut-off of the pass.
   chance_hits: Vec<f64>,
   /// Chance rank.
   chance_rank: f64,
@@ -231,29 +235,85 @@ pub fn rank_with_budget(
   cancel: &Cancel,
   budget: usize,
 ) -> Result<Ranking, VerdictError> {
-  rank_counted(gallery, source, ks, cancel, budget, &AtomicUsize::new(0))
+  rank_counted(gallery, source, ks, false, cancel, budget, &AtomicUsize::new(0))
 }
 
-/// [`rank_with_budget`], adding one to `passes` for each query whose candidates it lists.
+/// Ranks every query of `gallery` with scores from `source` as a scorecard reads it: per query at [`KS`], with the
+/// hits at every bits cut below the universe summed per held-out subject ([`Ranking::sums`]) for its bits bound.
+///
+/// The per-query columns are [`rank`]'s at [`KS`], bit for bit; the bits cuts cost a comparison each per tied
+/// position in the pass, and a few numbers per subject in the ranking.
+///
+/// # Errors
+///
+/// As [`rank`].
+///
+/// # Examples
+///
+/// See [`CutSums`].
+pub fn rank_for_card(gallery: &Gallery, source: &dyn ScoreSource, cancel: &Cancel) -> Result<Ranking, VerdictError> {
+  rank_counted(
+    gallery,
+    source,
+    &KS,
+    true,
+    cancel,
+    SCORE_BUDGET_BYTES,
+    &AtomicUsize::new(0),
+  )
+}
+
+/// [`rank_with_budget`], adding one to `passes` for each query whose candidates it lists, and with `sums` the hits at
+/// the bits cuts summed per subject ([`rank_for_card`]).
 pub(crate) fn rank_counted(
   gallery: &Gallery,
   source: &dyn ScoreSource,
   ks: &[u32],
+  sums: bool,
   cancel: &Cancel,
   budget: usize,
   passes: &AtomicUsize,
 ) -> Result<Ranking, VerdictError> {
   // One source through the pass every ranking takes: the same blocks, the same order, the same bits.
-  let mut rankings = many::rank_many_counted(gallery, &[source], ks, cancel, budget, passes)?;
+  let mut rankings = many::rank_many_counted(gallery, &[source], ks, sums, cancel, budget, passes)?;
 
   rankings
     .pop()
     .ok_or_else(|| VerdictError::Shape("one source ranked into no ranking".into()))
 }
 
-/// Turns the scored queries into columns.
-fn assemble(scored: Vec<Scored>, ks: &[u32], total: usize, excluded: usize, unlabelled: usize) -> Ranking {
+/// What [`assemble`] turns into a ranking besides the scored queries: the cut-offs and the gallery's counts.
+struct Shape<'a> {
+  /// The per-query cut-offs.
+  ks: &'a [u32],
+  /// The cut-offs the pass ranked at: `ks` and, with sums, the bits cuts.
+  cuts: &'a [u32],
+  /// The labelled queries offered.
+  total: usize,
+  /// Those excluded.
+  excluded: usize,
+  /// Query rows without a stimulus.
+  unlabelled: usize,
+}
+
+/// Turns the scored queries into columns at `shape.ks`, and into `summer`'s sums when given.
+fn assemble(scored: Vec<Scored>, shape: &Shape<'_>, mut summer: Option<sums::Summer>) -> Ranking {
   let n = scored.len();
+  let ks = shape.ks;
+
+  // Where each per-query cut-off sits among the pass's cuts: in place when the pass ranked at `ks` alone.
+  let at: Vec<usize> = ks
+    .iter()
+    .enumerate()
+    .map(|(index, k)| {
+      if shape.cuts == ks {
+        index
+      } else {
+        shape.cuts.iter().position(|cut| cut == k).unwrap_or(index)
+      }
+    })
+    .collect();
+
   let mut ranking = Ranking {
     ks: ks.to_vec(),
     queries: Vec::with_capacity(n),
@@ -269,9 +329,10 @@ fn assemble(scored: Vec<Scored>, ks: &[u32], total: usize, excluded: usize, unla
       reciprocal: Vec::with_capacity(n),
       rank_percentile: Vec::with_capacity(n),
     },
-    total,
-    excluded_no_positive: excluded,
-    unlabelled,
+    sums: None,
+    total: shape.total,
+    excluded_no_positive: shape.excluded,
+    unlabelled: shape.unlabelled,
   };
 
   for query in scored {
@@ -290,14 +351,20 @@ fn assemble(scored: Vec<Scored>, ks: &[u32], total: usize, excluded: usize, unla
       .rank_percentile
       .push(rank_percentile(query.chance_rank, candidates));
 
-    for (column, hit) in ranking.hit_at.iter_mut().zip(query.hits) {
-      column.push(hit);
+    for (column, &cut) in ranking.hit_at.iter_mut().zip(&at) {
+      column.push(query.hits[cut]);
     }
 
-    for (column, hit) in ranking.chance.hit_at.iter_mut().zip(query.chance_hits) {
-      column.push(hit);
+    for (column, &cut) in ranking.chance.hit_at.iter_mut().zip(&at) {
+      column.push(query.chance_hits[cut]);
+    }
+
+    if let Some(summer) = &mut summer {
+      summer.add(query.subject, &query.hits, &query.chance_hits);
     }
   }
+
+  ranking.sums = summer.map(sums::Summer::finish);
 
   ranking
 }

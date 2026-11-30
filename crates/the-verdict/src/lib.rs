@@ -109,14 +109,14 @@ pub use artifacts::{
 };
 pub use bits::{
   BITS_ALPHA, BITS_CUTS, Bits, BitsBasis, BitsBound, BitsFloor, BitsForm, BitsRefusal, BitsRefusalKind, ClusterKey,
-  ClusteredHits, POOLED_LABEL, bits_lower_bound,
+  ClusteredHits, bits_lower_bound,
 };
 pub use error::{EmbeddingSide, NpzError, VerdictError};
 pub use fit::{Fit, FitBasis, ModelFit};
 pub use flip::{
-  EXACT_SUBJECTS, FLIP_CLAIM, FLIP_DRAWS, FlipOptions, FlipReading, FlipRefusal, FlipRefusalKind, Residual,
-  ResidualBasis, SharedMean, SharedMeanReport, SharedMeanRequest, SubjectBlocks, SubjectFlip, shared_mean_test,
-  subject_sign_flip,
+  EXACT_SUBJECTS, FLIP_CLAIM, FLIP_DRAWS, FLOOR_RESOLUTION, FlipOptions, FlipReading, FlipRefusal, FlipRefusalKind,
+  Residual, ResidualBasis, SharedMean, SharedMeanReport, SharedMeanRequest, SubjectBlocks, SubjectFlip,
+  shared_mean_test, subject_sign_flip,
 };
 pub use floor::{
   DEFAULT_RIDGE, FLOOR_FORMS, FloorInputs, FloorNameError, FloorSpec, FloorSweep, FloorsOver, FoldFloors,
@@ -138,7 +138,7 @@ pub use loso::{
 pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Summary, UnknownMetric};
 pub use npz::{NpyArray, NpyData, Npz, NpzReadings, NpzWriter, TextVectors};
 pub use probe::{PROBE_RIDGE, PROBE_SEED, ProbeResult, ProbeTarget, length_probe};
-pub use rank::{Chance, KS, RANKED, Ranking, rank, rank_many, rank_many_with_budget, rank_with_budget};
+pub use rank::{Chance, CutSums, KS, Ranking, rank, rank_for_card, rank_many, rank_many_with_budget, rank_with_budget};
 pub use readings::{ReadingColumns, Readings};
 pub use score::{Cosine, Embeddings, NORM_EPSILON, Normalised, Precomputed, ScoreSource};
 pub use scorecard::{PerQuery, Scorecard, ScoringContext, evaluate, floor_scorecards, scorecard};

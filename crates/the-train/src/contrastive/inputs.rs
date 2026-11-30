@@ -94,9 +94,7 @@ pub(crate) fn prepare_in(
   let Folded { splits, frame, fitted } = folded(&view, spec)?;
 
   let handle = match text {
-    Text::Provider(provider) => provider
-      .resolve(store, &view, spec.recipe.text.model(), spec.recipe.text_level(), cancel)
-      .map_err(|error| ContrastiveError::Text(error.to_string()))?,
+    Text::Provider(provider) => resolve(store, &view, spec, provider, cancel)?,
     Text::Handle(handle) => checked(store, handle)?,
   };
 
@@ -113,6 +111,37 @@ pub(crate) fn prepare_in(
     bill,
     key,
   })
+}
+
+/// The text targets `provider` resolves for `spec` on `view`, the spec's dataset on its tasks ([`on_tasks`]): what
+/// every fold of the spec's text ask reads.
+///
+/// # Errors
+///
+/// [`ContrastiveError::Resolve`], the provider's error its source.
+///
+/// # Examples
+///
+/// [`prepare`] resolves through it; the unit test `a_plan_prepared_side_by_side_is_the_plan_prepared_spec_by_spec`
+/// plans folds that read one resolve's handle.
+pub(crate) fn resolve(
+  store: &Store,
+  view: &View,
+  spec: &RunSpec,
+  provider: &dyn TextProvider,
+  cancel: &Cancel,
+) -> Result<TextHandle, TrainError> {
+  let model = spec.recipe.text.model();
+
+  provider
+    .resolve(store, view, model, spec.recipe.text_level(), cancel)
+    .map_err(|source| {
+      ContrastiveError::Resolve {
+        model: model.to_owned(),
+        source,
+      }
+      .into()
+    })
 }
 
 /// A run's fold of a dataset: the protocol's splits, the frame folded on the held-out subject, and the fit.

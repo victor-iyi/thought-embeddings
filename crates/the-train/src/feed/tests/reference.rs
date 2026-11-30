@@ -7,7 +7,7 @@ use the_nn::batch::{DeviceBatch, Tile};
 use the_nn::dropout::{HostMasks, MaskSource, upload_keys};
 
 use crate::error::TrainError;
-use crate::feed::device::Samples;
+use crate::feed::assemble::Samples;
 use crate::feed::masks::HostMaskBuffers;
 use crate::feed::plan::StepPlan;
 

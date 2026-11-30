@@ -1,6 +1,7 @@
 //! Brain-free floors: retrievers that know only a length, a sub-word signature, a brain-free feature or the
 //! presentation position, ranked on the same gallery, positives and queries as the score they bound.
 
+mod name;
 mod over;
 mod pieces;
 mod ridge;
@@ -11,20 +12,19 @@ pub(crate) mod fixture;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
-use std::str::FromStr;
 use std::sync::atomic::AtomicUsize;
 
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
+pub use name::{FLOOR_FORMS, FloorNameError};
 pub use over::{FloorSweep, FloorsOver, FoldFloors, floors_over};
 pub use pieces::{PieceCounts, SignatureKind};
 pub use ridge::ridge_map;
 pub(crate) use ridge::{ridge_solve, transposed};
 pub(crate) use sources::Standard;
 
-use crate::rank::{RANKED, Ranking, SCORE_BUDGET_BYTES, rank_counted};
+use crate::rank::{KS, Ranking, SCORE_BUDGET_BYTES, rank_counted};
 use crate::{Embeddings, Fit, Gallery, GallerySpec, Readings, ScoreSource, TextVectors, VerdictError};
 
 // Thousandths, so a spec stays `Eq` and `Hash`: 1000 is a ridge of 1 on standardised features.
@@ -130,9 +130,14 @@ impl FloorSpec {
   /// ```
   /// use the_verdict::{FloorInputs, FloorSpec, GallerySpec};
   ///
-  /// // Bins of 3 words: a length floor of tolerance 2 or more matches every candidate of a bin.
+  /// // Bins of 3 words: only a tolerance of 3 or more matches every candidate of a bin, so all three are kept.
   /// let floors = FloorSpec::defaults_for(GallerySpec::CrossReaderLengthBand { tol: 1 }, &FloorInputs::default());
-  /// assert_eq!(floors, vec![FloorSpec::Length { tol: 0 }, FloorSpec::Length { tol: 1 }, FloorSpec::Position]);
+  /// let lengths = [0, 1, 2].map(|tol| FloorSpec::Length { tol });
+  /// assert_eq!(floors, [lengths.as_slice(), &[FloorSpec::Position]].concat());
+  ///
+  /// // Bins of one length: no length floor can tell their candidates apart.
+  /// let exact = FloorSpec::defaults_for(GallerySpec::CrossReaderLengthBand { tol: 0 }, &FloorInputs::default());
+  /// assert_eq!(exact, vec![FloorSpec::Position]);
   ///
   /// // Texts were never presented in an order of their own.
   /// assert!(!FloorSpec::defaults_for(GallerySpec::Text, &FloorInputs::default()).contains(&FloorSpec::Position));
@@ -146,132 +151,32 @@ impl FloorSpec {
     floors
   }
 
-  /// Whether this floor cannot tell candidates apart on `gallery`: a length floor whose tolerance spans the
-  /// gallery's length bin (`2 band` words) scores every candidate of the bin 1, so it ties them all and equals
-  /// chance. A features or position floor on a text gallery (its candidates are texts, not readings) and a
-  /// features-to-text floor on a reader gallery (its candidates are readings, not texts) have no candidate to score.
-  #[must_use]
-  pub fn is_vacuous_on(&self, gallery: GallerySpec) -> bool {
-    match (self, gallery.band()) {
-      (Self::Length { tol }, Some(band)) => *tol >= 2 * band,
-      (Self::Features { .. } | Self::Position, _) => gallery.is_text(),
-      (Self::FeaturesToText { .. }, _) => !gallery.is_text(),
-      _ => false,
-    }
-  }
-}
-
-/// The floors [`FloorSpec`]'s [`FromStr`] reads; a tolerance or a signature kind follows the colon.
-pub const FLOOR_FORMS: &str = "length:TOL, position or signature:total|multiset|profile";
-
-impl FloorSpec {
-  /// The floor's name: `length:TOL`, `position`, `signature:KIND`, `features:NAME` or
-  /// `features_to_text:NAME:RIDGE`.
-  ///
-  /// [`FromStr`] reads back the length, position and signature forms, the floors a caller can ask for by name.
+  /// Whether this floor cannot tell candidates apart on `gallery`, whatever its lengths: a length floor whose
+  /// tolerance reaches the width of the gallery's length bin (`2 band + 1`, or any tolerance at band 0, whose bin is
+  /// one length) scores every candidate of the bin 1, so it ties them all and equals chance. A narrower tolerance can
+  /// still separate a bin's lengths, which are medians and so may end in .5 (3 and 5.5 share the bin `[3, 6)`). A
+  /// features or position floor on a text gallery (its candidates are texts, not readings) and a features-to-text
+  /// floor on a reader gallery (its candidates are readings, not texts) have no candidate to score.
   ///
   /// # Examples
   ///
   /// ```
-  /// use the_verdict::{FloorSpec, SignatureKind};
+  /// use the_verdict::{FloorSpec, GallerySpec};
   ///
-  /// let floor = FloorSpec::Signature { kind: SignatureKind::Multiset };
+  /// let band = GallerySpec::TextLengthBand { tol: 1 };
   ///
-  /// assert_eq!(floor.name(), "signature:multiset");
-  /// assert_eq!(floor.name().parse(), Ok(floor));
-  /// assert_eq!("length:2".parse(), Ok(FloorSpec::Length { tol: 2 }));
-  /// assert_eq!("position".parse(), Ok(FloorSpec::Position));
+  /// assert!(FloorSpec::Length { tol: 3 }.is_vacuous_on(band), "3 words reach across the bin [3k, 3k + 3)");
+  /// assert!(!FloorSpec::Length { tol: 2 }.is_vacuous_on(band), "3 and 5.5 share a bin and are 2.5 apart");
+  /// assert!(FloorSpec::Length { tol: 0 }.is_vacuous_on(GallerySpec::TextLengthBand { tol: 0 }));
   /// ```
   #[must_use]
-  pub fn name(&self) -> String {
-    match self {
-      Self::Length { tol } => format!("length:{tol}"),
-      Self::Position => "position".to_owned(),
-      Self::Signature { kind } => format!("signature:{kind}"),
-      Self::Features { name } => format!("features:{name}"),
-      Self::FeaturesToText { name, ridge } => format!("features_to_text:{name}:{ridge}"),
-    }
-  }
-}
-
-/// A floor name [`FloorSpec`]'s [`FromStr`] cannot read.
-///
-/// # Examples
-///
-/// ```
-/// use the_verdict::FloorSpec;
-///
-/// let error = "signature:bag".parse::<FloorSpec>().unwrap_err();
-/// assert_eq!(
-///   error.to_string(),
-///   r#"floor "signature:bag" has an unknown signature "bag"; choose one of total, multiset, profile"#
-/// );
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum FloorNameError {
-  /// Not one of [`FLOOR_FORMS`].
-  #[error("unknown floor {0:?}; use {FLOOR_FORMS}")]
-  Unknown(String),
-  /// A length floor whose tolerance is not a whole number.
-  #[error("floor {text:?} needs a whole number of words as its tolerance, not {tol:?}")]
-  Tolerance {
-    /// The floor's name.
-    text: String,
-    /// What stood for the tolerance.
-    tol: String,
-  },
-  /// A signature floor of an unknown kind.
-  #[error("floor {text:?} has an unknown signature {kind:?}; choose one of total, multiset, profile")]
-  Signature {
-    /// The floor's name.
-    text: String,
-    /// What stood for the kind.
-    kind: String,
-  },
-}
-
-impl FromStr for FloorSpec {
-  type Err = FloorNameError;
-
-  fn from_str(text: &str) -> Result<Self, Self::Err> {
-    if text == "position" {
-      return Ok(Self::Position);
-    }
-
-    match text.split_once(':') {
-      Some(("length", tol)) => tol
-        .parse()
-        .map(|tol| Self::Length { tol })
-        .map_err(|_| FloorNameError::Tolerance {
-          text: text.to_owned(),
-          tol: tol.to_owned(),
-        }),
-      Some(("signature", kind)) => SignatureKind::from_name(kind)
-        .map(|kind| Self::Signature { kind })
-        .ok_or_else(|| FloorNameError::Signature {
-          text: text.to_owned(),
-          kind: kind.to_owned(),
-        }),
-      _ => Err(FloorNameError::Unknown(text.to_owned())),
-    }
-  }
-}
-
-impl fmt::Display for FloorSpec {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Length { tol } => write!(f, "length +-{tol}"),
-      Self::Position => f.write_str("presentation position"),
-      Self::Signature { kind } => write!(f, "piece signature ({kind})"),
-      Self::Features { name } => write!(f, "features `{name}`"),
-      Self::FeaturesToText { name, ridge } => {
-        write!(
-          f,
-          "features `{name}` mapped to text (ridge {}.{:03})",
-          ridge / 1000,
-          ridge % 1000
-        )
-      }
+  pub fn is_vacuous_on(&self, gallery: GallerySpec) -> bool {
+    match (self, gallery.band()) {
+      // Lengths in `[k w, (k + 1) w)` are less than `w` apart, so a tolerance of `w` or more matches them all.
+      (Self::Length { tol }, Some(band)) => band == 0 || *tol > 2 * band,
+      (Self::Features { .. } | Self::Position, _) => gallery.is_text(),
+      (Self::FeaturesToText { .. }, _) => !gallery.is_text(),
+      _ => false,
     }
   }
 }
@@ -352,7 +257,9 @@ pub struct FloorInputs<'a> {
   pub features: Vec<NamedFeatures<'a>>,
 }
 
-/// Ranks `gallery` by the floor `spec`, at the scorecard's cut-offs.
+/// Ranks `gallery` by the floor `spec` as a scorecard reads it: per query at [`KS`], with the hits at the
+/// bits cuts summed per subject ([`rank_for_card`](crate::rank_for_card)) so the card's bits bound has the floor's
+/// beside it.
 ///
 /// # Errors
 ///
@@ -409,7 +316,8 @@ pub(crate) fn floor_ranking_counted(
   rank_counted(
     gallery,
     &*source(spec, gallery, inputs, fit)?,
-    &RANKED,
+    &KS,
+    true,
     cancel,
     SCORE_BUDGET_BYTES,
     passes,

@@ -3,9 +3,9 @@
 
 use the::store::Cancel;
 use the::verdict::{
-  BITS_ALPHA, Bits, Bootstrap, ClusterKey, ClusteredHits, Cosine, FlipOptions, FloorSpec, Gallery, GallerySpec, KS,
-  RANKED, Ranking, Residual, ScoringContext, SubjectBlocks, bits_lower_bound, bootstrap_interval, floor_ranking,
-  paired_bootstrap_interval, rank, scorecard, subject_sign_flip,
+  BITS_ALPHA, BITS_CUTS, Bits, Bootstrap, ClusterKey, ClusteredHits, Cosine, FlipOptions, FloorSpec, Gallery,
+  GallerySpec, KS, Ranking, Residual, ScoringContext, SubjectBlocks, bits_lower_bound, bootstrap_interval,
+  floor_ranking, paired_bootstrap_interval, rank, scorecard, subject_sign_flip,
 };
 
 use super::data::{Cohort, Shape};
@@ -114,7 +114,7 @@ pub(super) fn benchmarks(suite: &mut Suite, shape: Shape, cohort: &mut Option<Co
     let rows = readings.all_rows();
     let gallery = Gallery::cross_reader(GallerySpec::CrossReader, readings, &rows, &rows)?;
     let cosine = Cosine::new(&gallery, &cohort.embeddings, &cohort.embeddings)?;
-    let ranking = rank(&gallery, &cosine, &RANKED, &cancel)?;
+    let ranking = rank(&gallery, &cosine, &BITS_CUTS, &cancel)?;
     let cluster: Vec<u32> = ranking.rows.iter().map(|&row| readings.subject(row as usize)).collect();
     let models = vec!["one model"; readings.subjects().len()];
 
@@ -135,7 +135,10 @@ pub(super) fn benchmarks(suite: &mut Suite, shape: Shape, cohort: &mut Option<Co
         BITS_ALPHA,
       );
 
-      check(matches!(bits, Bits::Bound(_)), "every subject is a cluster of one model")?;
+      check(
+        matches!(bits, Bits::Bound(_)),
+        "every subject is a cluster of one model",
+      )?;
 
       Ok(bits)
     })
@@ -167,7 +170,10 @@ pub(super) fn benchmarks(suite: &mut Suite, shape: Shape, cohort: &mut Option<Co
     b.try_iter(|| {
       let test = subject_sign_flip(&blocks, &Residual::Mean, &options, &cancel)?;
 
-      check(test.exact && test.patterns == 1 << (subjects - 1), "every pattern enumerated")?;
+      check(
+        test.exact && test.patterns == 1 << (subjects - 1),
+        "every pattern enumerated",
+      )?;
 
       Ok(test)
     })

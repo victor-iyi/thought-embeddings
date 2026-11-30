@@ -28,7 +28,7 @@ use crate::VerdictError;
 pub const READINGS_VERSION: u32 = 3;
 
 /// The version of the floor artifact's producer, bumped when a floor ranks other values for the same inputs.
-pub const FLOOR_VERSION: u32 = 4;
+pub const FLOOR_VERSION: u32 = 5;
 
 /// The artifact of `recipe`, found in `store` or made by `build` into an empty staging directory.
 ///

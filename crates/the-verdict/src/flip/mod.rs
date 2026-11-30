@@ -24,7 +24,8 @@ use crate::VerdictError;
 use crate::score::gemm_abt;
 use enumerate::Gram;
 pub use paired::{
-  FlipReading, FlipRefusal, FlipRefusalKind, SharedMean, SharedMeanReport, SharedMeanRequest, shared_mean_test,
+  FLOOR_RESOLUTION, FlipReading, FlipRefusal, FlipRefusalKind, SharedMean, SharedMeanReport, SharedMeanRequest,
+  shared_mean_test,
 };
 use residual::{orthonormal, project_out};
 
@@ -42,7 +43,9 @@ const TIE_SHARE: f64 = 1e-9;
 pub const FLIP_CLAIM: &str = "under H0_L and F, P(p <= alpha) <= alpha for no shared mean of the embeddings; F: \
                               independent, sign-symmetric subject blocks from one encoder that saw none of the group, \
                               with a common L and a common stimulus set; a rejection can also come from a skewed shared \
-                              pattern or from dependence across subjects";
+                              pattern or from dependence across subjects; it says nothing about brain responses unless \
+                              the same statistic, run on a brain-free floor through the same pipeline, does not reject, \
+                              and that is necessary, not sufficient";
 
 /// Held-out subjects' embeddings of one stimulus set: `subjects x stimuli x dim` values, subject-major, each subject's
 /// rows in the same stimulus order.
@@ -226,6 +229,17 @@ pub fn subject_sign_flip(
   options: &FlipOptions,
   cancel: &Cancel,
 ) -> Result<SubjectFlip, VerdictError> {
+  checked(blocks)?;
+  cancel.check()?;
+
+  let basis = orthonormal(residual, blocks.stimuli)?;
+
+  flip_with(blocks, residual, &basis, options, cancel)
+}
+
+/// Refuses `blocks` that are not `subjects x stimuli x dim` values, or hold fewer than two subjects or stimuli;
+/// [`subject_sign_flip`]'s errors show it.
+fn checked(blocks: &SubjectBlocks<'_>) -> Result<(), VerdictError> {
   let SubjectBlocks {
     subjects,
     stimuli,
@@ -233,9 +247,8 @@ pub fn subject_sign_flip(
     values,
   } = *blocks;
   let s = subjects.len();
-  let width = stimuli * dim;
 
-  if values.len() != s * width {
+  if values.len() != s * stimuli * dim {
     return Err(VerdictError::Shape(format!(
       "{} values for {s} subjects x {stimuli} stimuli x {dim} dims",
       values.len()
@@ -248,14 +261,33 @@ pub fn subject_sign_flip(
     )));
   }
 
-  cancel.check()?;
+  Ok(())
+}
 
-  let basis = orthonormal(residual, stimuli)?;
+/// The sign-flip test of checked `blocks` under `residual`, whose orthonormal design `basis` is already built;
+/// [`subject_sign_flip`]'s example shows it.
+fn flip_with(
+  blocks: &SubjectBlocks<'_>,
+  residual: &Residual,
+  basis: &[Vec<f64>],
+  options: &FlipOptions,
+  cancel: &Cancel,
+) -> Result<SubjectFlip, VerdictError> {
+  let SubjectBlocks {
+    subjects,
+    stimuli,
+    dim,
+    values,
+  } = *blocks;
+  let s = subjects.len();
+  let width = stimuli * dim;
+
+  // The Gram is one dense product of the mapped blocks, so they are mapped into one copy: the input is borrowed.
   let mut mapped = values.to_vec();
 
   mapped
     .par_chunks_exact_mut(width)
-    .for_each(|block| project_out(block, &basis, stimuli, dim));
+    .for_each(|block| project_out(block, basis, stimuli, dim));
 
   let mut gram = vec![0.0; s * s];
   gemm_abt(&mapped, &mapped, width, &mut gram);

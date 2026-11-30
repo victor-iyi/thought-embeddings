@@ -6,18 +6,20 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use the_io::IoError;
-use the_runs::event::{Event, Line};
+use the_runs::event::Line;
 use the_runs::list::{RunSummary, State};
 use the_runs::reader::ReadLine;
 use the_store::io::Lane;
 use the_store::{Key, Store};
 
 mod disk;
+mod note;
 mod plans;
 
 pub(crate) use self::disk::StoreDisk;
 pub use self::disk::free_bytes;
 use self::disk::{StoreAttention, store_warning};
+pub(crate) use self::note::Note;
 pub(crate) use self::plans::Plans;
 use self::plans::{Matrix, matrices};
 use super::columns::RunColumns;
@@ -129,12 +131,16 @@ pub(crate) fn attention_of(store: &Store, summaries: &[RunSummary]) -> Vec<Atten
 
 /// What a run's own events say needs attention, read from its view: its warnings by code, a resume whose tuning
 /// digest changed, a score with no floor, and for a run that died, the units it did since its last state. Only the
-/// lines the view noted as they came are read.
+/// lines the view noted as they came are read, each with the note found then: no line is parsed again.
+///
+/// # Examples
+///
+/// Shown through `/api/now` by the `#[cfg(test)]` test `now_equals_todays_reply_but_trails`.
 pub(crate) fn attention_in_view(view: &RunColumns, summary: &RunSummary) -> Vec<Attention> {
   let (last_unit, last_state_unit) = view.last_units();
 
   attention_of_noted(
-    view.attention_lines().map(|line| &line.line),
+    view.attention_lines().map(|(line, note)| (&line.line, note)),
     last_unit,
     last_state_unit,
     summary,
@@ -149,27 +155,33 @@ fn attention_in_lines<'a>(lines: impl Iterator<Item = &'a ReadLine> + Clone, sum
   let last_state_unit = kept
     .clone()
     .filter_map(|line| match &line.line.event {
-      Event::State { unit, .. } => Some(*unit),
+      the_runs::event::Event::State { unit, .. } => Some(*unit),
       _ => None,
     })
     .max()
     .unwrap_or(0);
 
-  attention_of_noted(kept, last_unit, last_state_unit, summary)
+  let noted = kept.filter_map(|line| Some((line, Note::of(&line.line)?)));
+
+  attention_of_noted(noted, last_unit, last_state_unit, summary)
 }
 
-/// What the lines that are not lost say needs attention for `summary`'s run, in their order (a line that says
-/// nothing is passed over), then for a run that died the units between `last_state_unit` and `last_unit`.
+/// What the noted lines that are not lost say needs attention for `summary`'s run, in their order, then for a run
+/// that died the units between `last_state_unit` and `last_unit`.
+///
+/// # Examples
+///
+/// Shown through `/api/now` by the `#[cfg(test)]` test `now_equals_todays_reply_but_trails`.
 fn attention_of_noted<'a>(
-  lines: impl Iterator<Item = &'a ReadLine>,
+  lines: impl Iterator<Item = (&'a ReadLine, Note)>,
   last_unit: u64,
   last_state_unit: u64,
   summary: &RunSummary,
 ) -> Vec<Attention> {
   let run = summary.key;
   let mut found: Vec<Attention> = lines
-    .filter_map(|line| {
-      let (code, text) = noted(&line.line)?;
+    .filter_map(|(line, note)| {
+      let (code, text) = note.words(&line.line)?;
 
       Some(Attention {
         run,
@@ -203,18 +215,6 @@ fn attention_of_noted<'a>(
   found
 }
 
-/// What `line` says needs attention, as a code and its words: a warning, a resume whose tuning digest changed, or a
-/// score with no floor; `None` for a line that says nothing. Shown through [`attention_in_view`] by the `#[cfg(test)]`
-/// test `now_equals_todays_reply_but_trails`.
-pub(crate) fn noted(line: &Line) -> Option<(&str, &str)> {
-  match &line.event {
-    Event::Warn { code, text } => Some((code, text)),
-    Event::Resume { same, .. } if !same.tuning => Some(("tuning_changed", "resumed with a different tuning digest")),
-    Event::Score { card, .. } if no_floor(card.get()) => Some(("floors_missing", "a score was computed with no floor")),
-    _ => None,
-  }
-}
-
 /// Whether a trail shows `line`: a line of one of [`TRAIL_KINDS`]. Shown through `/api/now` by the `#[cfg(test)]`
 /// test `now_carries_each_live_runs_trail_as_the_events_reply_would`.
 pub(crate) fn in_trail(line: &Line) -> bool {
@@ -228,17 +228,6 @@ pub(crate) fn attention_in_events(store: &Store, summary: &RunSummary) -> Result
   let reader = the_runs::open(store, &summary.key.to_hex())?;
 
   Ok(attention_in_lines(reader.lines().iter(), summary))
-}
-
-/// Whether a card holds a metric with an empty list of floors.
-fn no_floor(card: &str) -> bool {
-  serde_json::from_str::<serde_json::Value>(card).is_ok_and(|card| {
-    card["metrics"].as_array().is_some_and(|metrics| {
-      metrics
-        .iter()
-        .any(|metric| metric["floors"].as_array().is_some_and(Vec::is_empty))
-    })
-  })
 }
 
 /// The home page's data with no event read: counts, the newest heartbeat, live rows, matrices in motion, what the

@@ -29,7 +29,8 @@ pub enum MetricName {
 
 impl MetricName {
   /// The name a caller looks the metric up by: `top-K`, `mrr`, `rank_percentile` or `bits_lower_bound`;
-  /// [`FromStr`] reads it back.
+  /// [`FromStr`] reads back the first three, the metrics a scorecard holds, and refuses `bits_lower_bound`, which
+  /// names the scorecard's `bits` ([`Bits`](crate::Bits)), a bound with no value among its metrics.
   ///
   /// [`Display`](fmt::Display) is the prose form (`MRR`, `rank percentile`, `bits lower bound`).
   ///
@@ -41,6 +42,7 @@ impl MetricName {
   /// assert_eq!(MetricName::Top(5).name(), "top-5");
   /// assert_eq!("rank_percentile".parse(), Ok(MetricName::RankPercentile));
   /// assert_eq!(MetricName::BitsLowerBound.name(), "bits_lower_bound");
+  /// assert!("bits_lower_bound".parse::<MetricName>().is_err(), "a card's `bits`, never one of its metrics");
   /// assert!("MRR".parse::<MetricName>().is_err());
   /// ```
   #[must_use]
@@ -54,19 +56,20 @@ impl MetricName {
   }
 }
 
-/// A metric name [`MetricName::name`] did not write.
+/// A metric name [`MetricName::name`] did not write, or `bits_lower_bound`, which no scorecard holds among its metrics.
 ///
 /// # Examples
 ///
 /// ```
 /// let error = "accuracy".parse::<the_verdict::MetricName>().unwrap_err();
-/// assert_eq!(
-///   error.to_string(),
-///   r#"unknown metric "accuracy"; choose one of top-K, mrr, rank_percentile, bits_lower_bound"#
-/// );
+/// assert!(error.to_string().starts_with(r#"unknown metric "accuracy"; choose one of top-K, mrr, rank_percentile"#));
+/// assert!(error.to_string().ends_with("(the bits lower bound is a scorecard's `bits`, not one of its metrics)"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("unknown metric {0:?}; choose one of top-K, mrr, rank_percentile, bits_lower_bound")]
+#[error(
+  "unknown metric {0:?}; choose one of top-K, mrr, rank_percentile (the bits lower bound is a scorecard's `bits`, not \
+   one of its metrics)"
+)]
 pub struct UnknownMetric(pub String);
 
 impl FromStr for MetricName {
@@ -76,7 +79,6 @@ impl FromStr for MetricName {
     match text {
       "mrr" => Ok(Self::Mrr),
       "rank_percentile" => Ok(Self::RankPercentile),
-      "bits_lower_bound" => Ok(Self::BitsLowerBound),
       other => other
         .strip_prefix("top-")
         .and_then(|k| k.parse().ok())
@@ -388,7 +390,8 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_metric_keeps_its_stored_form_and_its_lookup_name_reads_back() -> Result<(), serde_json::Error> {
+  fn a_metric_keeps_its_stored_form_and_its_lookup_name_reads_back_but_the_bits_bound_is_refused()
+  -> Result<(), serde_json::Error> {
     let named = [
       (MetricName::Top(5), r#"{"metric":"top","k":5}"#, "top-5"),
       (MetricName::Mrr, r#"{"metric":"mrr"}"#, "mrr"),
@@ -397,11 +400,6 @@ mod tests {
         r#"{"metric":"rank_percentile"}"#,
         "rank_percentile",
       ),
-      (
-        MetricName::BitsLowerBound,
-        r#"{"metric":"bits_lower_bound"}"#,
-        "bits_lower_bound",
-      ),
     ];
 
     for (metric, stored, name) in named {
@@ -409,6 +407,15 @@ mod tests {
       assert_eq!(metric.name(), name);
       assert_eq!(name.parse(), Ok(metric));
     }
+
+    // The bound keeps its stored form, but its name is refused as a lookup: no card holds it among its metrics.
+    let bits = MetricName::BitsLowerBound;
+
+    assert_eq!(serde_json::to_string(&bits)?, r#"{"metric":"bits_lower_bound"}"#);
+    assert_eq!(
+      bits.name().parse::<MetricName>(),
+      Err(UnknownMetric("bits_lower_bound".into()))
+    );
 
     assert_eq!("top-x".parse::<MetricName>(), Err(UnknownMetric("top-x".into())));
 

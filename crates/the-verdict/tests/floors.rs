@@ -22,7 +22,8 @@ fn a_card_scored_without_features_has_the_floors_it_had() {
   };
   let none = FloorInputs::default();
 
-  // Reader galleries add the presentation position; a bin of 2 tol + 1 words leaves the length floors below 2 tol.
+  // Reader galleries add the presentation position; a bin of 2 tol + 1 words drops only the length floors of a
+  // tolerance that reaches across it (2 tol + 1 or more), and a bin of one length drops them all.
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::CrossReader, &none),
     and_position(length(&[0, 1, 2]))
@@ -30,7 +31,11 @@ fn a_card_scored_without_features_has_the_floors_it_had() {
   assert_eq!(FloorSpec::defaults_for(GallerySpec::Text, &none), length(&[0, 1, 2]));
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::CrossReaderLengthBand { tol: 1 }, &none),
-    and_position(length(&[0, 1]))
+    and_position(length(&[0, 1, 2]))
+  );
+  assert_eq!(
+    FloorSpec::defaults_for(GallerySpec::CrossReaderLengthBand { tol: 0 }, &none),
+    and_position(Vec::new())
   );
   assert_eq!(
     FloorSpec::defaults_for(GallerySpec::TextLengthBand { tol: 2 }, &none),

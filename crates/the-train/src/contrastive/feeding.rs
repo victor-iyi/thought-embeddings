@@ -50,6 +50,28 @@ impl ContrastiveFit {
 }
 
 impl ContrastiveFit {
+  /// Notes the host bytes the running feed keeps (its ring and its one-off buffers) with the worker's pool, so a
+  /// worker sizing `slots = "auto"` on unified memory counts them; nothing outside a worker.
+  ///
+  /// # Examples
+  ///
+  /// The test `a_trained_runs_host_bytes_reach_the_workers_pool` in `matrix::work::tests` trains a run in a worker and
+  /// reads what it noted.
+  pub(super) fn note_host(&self) {
+    if let (Some(arenas), Some(feed)) = (&self.arenas, &self.feed) {
+      arenas.note_host(feed.ring_bytes() + feed.eval_bytes());
+    }
+  }
+}
+
+// A program ends by being dropped, whichever way its run ended: the last place its feed's buffers can be read.
+impl Drop for ContrastiveFit {
+  fn drop(&mut self) {
+    self.note_host();
+  }
+}
+
+impl ContrastiveFit {
   /// Leases the resident arena from the worker's pool, once per run, when the feed reads one and a pool is given.
   ///
   /// # Errors

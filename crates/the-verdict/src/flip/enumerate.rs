@@ -51,12 +51,12 @@ impl Gram<'_> {
     let high = free.min(CHUNK_BITS);
     let low = free - high;
 
-    let counts: Vec<Option<u64>> = (0..1_u64 << high)
+    // An integer sum: the same total in any order, so nothing depends on the thread count.
+    (0..1_u64 << high)
       .into_par_iter()
       .map(|chunk| (!cancel.is_cancelled()).then(|| self.chunk_count(chunk, low, observed)))
-      .collect();
-
-    counts.into_iter().sum::<Option<u64>>().ok_or(VerdictError::Cancelled)
+      .try_reduce(|| 0, |a, b| Some(a + b))
+      .ok_or(VerdictError::Cancelled)
   }
 
   /// The patterns of one chunk that reach `observed`: subjects `1..=low` run through a Gray code, the next ones are
@@ -107,22 +107,26 @@ impl Gram<'_> {
   pub(super) fn drawn_count(&self, observed: f64, draws: u32, seed: u64, cancel: &Cancel) -> Result<u64, VerdictError> {
     let threshold = observed - self.tolerance;
 
-    let counts: Vec<Option<u64>> = (0..draws)
+    // One sign buffer per task, refilled for each draw; the counts are an integer sum, the same in any order.
+    (0..draws)
       .into_par_iter()
-      .map(|draw| {
-        if cancel.is_cancelled() {
-          return None;
-        }
+      .map_init(
+        || vec![1.0; self.subjects],
+        |signs, draw| {
+          if cancel.is_cancelled() {
+            return None;
+          }
 
-        let mut stream = Stream::new(seed, u64::from(draw));
-        let signs: Vec<f64> = (0..self.subjects)
-          .map(|s| if s > 0 && stream.coin() { -1.0 } else { 1.0 })
-          .collect();
+          let mut stream = Stream::new(seed, u64::from(draw));
 
-        Some(u64::from(self.statistic(&signs) >= threshold))
-      })
-      .collect();
+          for (s, sign) in signs.iter_mut().enumerate() {
+            *sign = if s > 0 && stream.coin() { -1.0 } else { 1.0 };
+          }
 
-    counts.into_iter().sum::<Option<u64>>().ok_or(VerdictError::Cancelled)
+          Some(u64::from(self.statistic(signs) >= threshold))
+        },
+      )
+      .try_reduce(|| 0, |a, b| Some(a + b))
+      .ok_or(VerdictError::Cancelled)
   }
 }

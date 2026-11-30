@@ -19,6 +19,37 @@ pub use reduce::{Sent, reduce};
 pub use view::RunColumns;
 pub(crate) use view::ViewLine;
 
+use crate::api::now::Note;
+
+/// What the tail made of a line before it took the column store's lock: its encoding, where it made one, and what
+/// [`Note::of`] found on it, so neither is done under the lock.
+///
+/// # Examples
+///
+/// Shown in use by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Tailed<'a> {
+  /// The line as the journal writes it, without its newline; `None` to encode it here.
+  pub(crate) text: Option<&'a RawValue>,
+  /// What the line says needs attention.
+  pub(crate) note: Option<Note>,
+}
+
+impl Tailed<'_> {
+  /// Nothing made beforehand: `line` is noted here, and encoded when it is held.
+  ///
+  /// # Examples
+  ///
+  /// Shown by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
+  #[cfg(test)]
+  fn of(line: &Line) -> Self {
+    Self {
+      text: None,
+      note: Note::of(line),
+    }
+  }
+}
+
 /// One value of a series: where it sits on each axis, the value, and the line it came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -219,24 +250,34 @@ impl Columns {
   /// a run that then passes the byte bound lets the least recently read others go, or goes itself.
   #[cfg(test)]
   pub fn extend(&mut self, run: &Key, line: &Line) {
-    self.grow(run, None, line, None);
+    self.grow(run, None, line, Tailed::of(line));
   }
 
   /// Adds a line the tailer read from `run`'s journal, as a tail caught up with the columns of insert `generation`.
   /// Columns kept by a later insert are left alone: the tail may have read past lines they lack, and it adds lines only
   /// once it has caught up.
+  #[cfg(test)]
   pub(crate) fn extend_kept(&mut self, run: &Key, generation: u64, line: &Line) {
-    self.grow(run, Some(generation), line, None);
+    self.grow(run, Some(generation), line, Tailed::of(line));
   }
 
-  /// [`Columns::extend_kept`] for a line the tail encoded already, as `text`: it is not encoded again.
-  pub(crate) fn extend_encoded(&mut self, run: &Key, generation: u64, line: &Line, text: &RawValue) {
-    self.grow(run, Some(generation), line, Some(text));
+  /// [`Columns::extend_kept`] for a line the tail encoded and noted already, as `tailed` holds it: neither is done
+  /// again under the lock.
+  ///
+  /// # Examples
+  ///
+  /// Shown through the tailer by the `#[cfg(test)]` test `kept_columns_miss_no_line_written_while_they_were_built`.
+  pub(crate) fn extend_tailed(&mut self, run: &Key, generation: u64, line: &Line, tailed: Tailed<'_>) {
+    self.grow(run, Some(generation), line, tailed);
   }
 
-  /// Adds `line` to `run`'s kept columns, when kept under `generation` (any, for `None`) and newer than they hold;
-  /// `text` is its encoding, when the caller has it.
-  fn grow(&mut self, run: &Key, generation: Option<u64>, line: &Line, text: Option<&RawValue>) {
+  /// Adds `line` to `run`'s kept columns, when kept under `generation` (any, for `None`) and newer than they hold,
+  /// with what `tailed` made of it.
+  ///
+  /// # Examples
+  ///
+  /// Shown by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
+  fn grow(&mut self, run: &Key, generation: Option<u64>, line: &Line, tailed: Tailed<'_>) {
     let Some(columns) = self.runs.get_mut(run) else {
       return;
     };
@@ -259,7 +300,7 @@ impl Columns {
     }
 
     let before = columns.bytes;
-    columns.push_tailed(line, text);
+    columns.push_tailed(line, tailed.text, tailed.note);
     self.total = self.total + columns.bytes - before;
 
     if self.total > self.max_bytes {

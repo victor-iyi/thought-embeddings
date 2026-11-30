@@ -13,7 +13,7 @@ use the_runs::segment::chain::Chain;
 use the_store::Key;
 
 use super::Point;
-use crate::api::now::{in_trail, noted};
+use crate::api::now::{Note, in_trail};
 use crate::error::DashError;
 
 /// One line of a view: as the reader read it, and as a reply sends it.
@@ -42,14 +42,19 @@ struct Held {
   notes: Notes,
 }
 
-// Not counted in a view's bytes: at most two indexes a line, beside a line's own bytes, which are counted.
-/// What `/api/now` reads of a view's lines, kept as each line comes, so a request walks only the lines it shows.
+// Not counted in a view's bytes: at most two indexes and a note a line, beside a line's own bytes, which are counted.
+/// What `/api/now` reads of a view's lines, kept as each line comes, so a request walks only the lines it shows and
+/// parses none of them again.
+///
+/// # Examples
+///
+/// Shown by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
 #[derive(Debug, Default)]
 struct Notes {
   /// The lines a trail shows (score, selection and state; lost ones too), as indexes into the lines.
   trail: Vec<usize>,
-  /// The lines that are not lost and say something needs attention, as indexes into the lines.
-  attention: Vec<usize>,
+  /// The lines that are not lost and say something needs attention, as indexes into the lines, each with its note.
+  attention: Vec<(usize, Note)>,
   /// The largest unit of a line that is not lost.
   last_unit: u64,
   /// The largest unit a `state` line that is not lost names.
@@ -57,8 +62,12 @@ struct Notes {
 }
 
 impl Notes {
-  /// Notes line `at`, `line`, as it comes after every line before it.
-  fn note(&mut self, at: usize, line: &ReadLine) {
+  /// Notes line `at`, `line`, as it comes after every line before it; `note` is what [`Note::of`] found on it.
+  ///
+  /// # Examples
+  ///
+  /// Shown by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
+  fn note(&mut self, at: usize, line: &ReadLine, note: Option<Note>) {
     if in_trail(&line.line) {
       self.trail.push(at);
     }
@@ -73,8 +82,8 @@ impl Notes {
       self.last_state_unit = self.last_state_unit.max(*unit);
     }
 
-    if noted(&line.line).is_some() {
-      self.attention.push(at);
+    if let Some(note) = note {
+      self.attention.push((at, note));
     }
   }
 }
@@ -144,7 +153,7 @@ impl RunColumns {
     let mut notes = Notes::default();
 
     for (at, line) in lines.iter().enumerate() {
-      notes.note(at, &line.line);
+      notes.note(at, &line.line, Note::of(&line.line.line));
     }
 
     columns.bytes += lines.iter().map(line_bytes).sum::<usize>();
@@ -206,9 +215,13 @@ impl RunColumns {
 
   /// Adds a line the tailer read from the journal: to the series, and to the lines while they are held, as a fresh
   /// reader gives it (the view's newest attempt, not lost, from the journal), with `text` its encoding when the
-  /// caller has it, else encoded here. A `sealed` or `end` line lets the lines, the chain and the record go: their
-  /// sources moved.
-  pub(super) fn push_tailed(&mut self, line: &Line, text: Option<&RawValue>) {
+  /// caller has it, else encoded here, and `note` what [`Note::of`] found on it. A `sealed` or `end` line lets the
+  /// lines, the chain and the record go: their sources moved.
+  ///
+  /// # Examples
+  ///
+  /// Shown by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
+  pub(super) fn push_tailed(&mut self, line: &Line, text: Option<&RawValue>, note: Option<Note>) {
     self.push_attempt(line, false, None, self.attempt);
 
     // The lines a seal moved into its segment are read from there now: their points say so, as a fresh read's do.
@@ -265,7 +278,7 @@ impl RunColumns {
     };
 
     self.bytes += line_bytes(&line);
-    held.notes.note(held.lines.len(), &line.line);
+    held.notes.note(held.lines.len(), &line.line, note);
     held.lines.push(line);
   }
 
@@ -389,10 +402,19 @@ impl RunColumns {
     self.noted_lines(|notes| &notes.trail)
   }
 
-  /// The lines that are not lost and say something needs attention, in the reader's order; none when the lines are
-  /// not held.
-  pub(crate) fn attention_lines(&self) -> impl Iterator<Item = &ViewLine> {
-    self.noted_lines(|notes| &notes.attention)
+  /// The lines that are not lost and say something needs attention, each with its note, in the reader's order; none
+  /// when the lines are not held.
+  ///
+  /// # Examples
+  ///
+  /// Shown by the `#[cfg(test)]` test `a_tailed_score_with_no_floor_needs_attention_once_noted`.
+  pub(crate) fn attention_lines(&self) -> impl Iterator<Item = (&ViewLine, Note)> {
+    let (lines, at): (&[ViewLine], &[(usize, Note)]) = match &self.held {
+      Some(held) => (&held.lines, &held.notes.attention),
+      None => (&[], &[]),
+    };
+
+    at.iter().filter_map(|(at, note)| Some((lines.get(*at)?, *note)))
   }
 
   /// The largest unit of a line that is not lost, and the largest a `state` line that is not lost names; zeros when

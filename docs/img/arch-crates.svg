@@ -161,5 +161,5 @@
   <line class="ban" x1="420" y1="497.5" x2="446" y2="497.5"/>
   <circle class="ban-bg" cx="433" cy="497.5" r="5.5"/><path class="ban-x" d="M430.3 494.8 L435.7 500.2 M435.7 494.8 L430.3 500.2"/>
   <text class="sub sans note" x="454" y="501">never depends on: a lockfile test checks it</text>
-  <text class="sub sans note" x="30" y="526">Only the-data names a dataset. Every crate also needs the-store; the exact edges are in each Cargo.toml.</text>
+  <text class="sub sans note" x="30" y="526">Only the-data names a dataset. Every crate but the-macros needs the-store; the exact edges are in each Cargo.toml.</text>
 </svg>

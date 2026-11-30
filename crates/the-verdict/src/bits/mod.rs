@@ -25,7 +25,7 @@ pub(crate) use card::card_bits;
 use crate::gallery::short_key;
 use crate::metric::nan_f64;
 use crate::{FloorSpec, MetricName};
-use bound::{cdf_lows, cuts_below, majorant_bits, plug_in_bits};
+use bound::{Cdfs, Units, bound, cuts_below};
 use clusters::{admitted, cluster_mean, cluster_sizes};
 
 /// The miss probability every scorecard's bits bound is made at.
@@ -36,8 +36,9 @@ const CLUSTER_ESTIMAND: &str = "cluster-equal-weighted rank law of clusters like
                                 saw none of them, on a gallery of N = {n}; clusters assumed independent given the \
                                 stimuli";
 
-/// The label of the pooled form: a different estimand, under a different assumption.
-pub const POOLED_LABEL: &str =
+/// The label of the pooled form: a different estimand, under a different assumption; every bound carries it as
+/// [`BitsBound::pooled_label`].
+pub(crate) const POOLED_LABEL: &str =
   "query-weighted; these clusters, this model; queries assumed independent given cluster and position";
 
 /// What a cluster of queries is: the unit the bound treats as independent.
@@ -191,7 +192,7 @@ pub struct BitsForm {
   pub units: usize,
 }
 
-/// A floor's bound on the same clusters, cuts and `alpha`.
+/// A floor's bound on the same clusters, cuts and `alpha`, or why it has none.
 ///
 /// # Examples
 ///
@@ -200,12 +201,15 @@ pub struct BitsForm {
 pub struct BitsFloor {
   /// The floor.
   pub floor: FloorSpec,
-  /// Its cluster form's lower bound.
+  /// Its cluster form's lower bound; NaN when refused.
   #[serde(deserialize_with = "nan_f64")]
   pub lower: f64,
-  /// Its plug-in value.
+  /// Its plug-in value; NaN when refused.
   #[serde(deserialize_with = "nan_f64")]
   pub point: f64,
+  /// Why the floor has no bound on the scorecard's basis, when it has none: it is listed, never dropped.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub refused: Option<BitsRefusal>,
 }
 
 /// A bits bound that was computed, with its basis, the pooled form beside it, its chance level and its floors.
@@ -221,7 +225,7 @@ pub struct BitsBound {
   pub basis: BitsBasis,
   /// The cluster form: the claim.
   pub cluster: BitsForm,
-  /// The pooled form, every query a unit: a different estimand ([`POOLED_LABEL`]).
+  /// The pooled form, every query a unit: a different estimand, named by `pooled_label`.
   pub pooled: BitsForm,
   /// The pooled form's label.
   pub pooled_label: String,
@@ -229,7 +233,8 @@ pub struct BitsBound {
   /// NaN when no chance was given.
   #[serde(deserialize_with = "nan_f64")]
   pub chance: f64,
-  /// The floors' bounds on the same clusters; none outside a scorecard.
+  /// Every floor of the scorecard, each with its bound on the same clusters or its refusal; none outside a
+  /// scorecard.
   pub floors: Vec<BitsFloor>,
 }
 
@@ -364,56 +369,32 @@ pub fn bits_lower_bound(hits: &ClusteredHits<'_>, alpha: f64) -> Bits {
   };
 
   let sizes = cluster_sizes(hits.cluster, hits.models.len());
-  let cluster_cdf: Vec<f64> = columns
-    .iter()
-    .map(|column| cluster_mean(column, hits.cluster, &sizes))
-    .collect();
-  let pooled_cdf: Vec<f64> = columns.iter().map(|column| crate::stats::mean(column)).collect();
-
-  let chance = hits.chance.map_or(f64::NAN, |chance| {
-    let cdf: Option<Vec<f64>> = cuts
+  let cdfs = Cdfs {
+    cluster: columns
       .iter()
-      .map(|cut| {
-        let at = hits.ks.iter().position(|k| k == cut)?;
+      .map(|column| cluster_mean(column, hits.cluster, &sizes))
+      .collect(),
+    pooled: columns.iter().map(|column| crate::stats::mean(column)).collect(),
+    chance: hits.chance.and_then(|chance| {
+      cuts
+        .iter()
+        .map(|cut| {
+          let at = hits.ks.iter().position(|k| k == cut)?;
 
-        Some(cluster_mean(&chance[at], hits.cluster, &sizes))
-      })
-      .collect();
-
-    cdf.map_or(f64::NAN, |cdf| plug_in_bits(&cdf, &cuts, n))
-  });
-
-  let form = |cdf: Vec<f64>, units: usize| {
-    let lows = cdf_lows(&cdf, units, alpha);
-
-    BitsForm {
-      lower: majorant_bits(&lows, &cuts, n),
-      point: plug_in_bits(&cdf, &cuts, n),
-      cdf,
-      lows,
-      units,
-    }
+          Some(cluster_mean(&chance[at], hits.cluster, &sizes))
+        })
+        .collect()
+    }),
+  };
+  let units = Units {
+    clusters,
+    queries,
+    key: hits.key,
+    model,
+    n,
   };
 
-  Bits::Bound(Box::new(BitsBound {
-    name: MetricName::BitsLowerBound,
-    basis: BitsBasis {
-      clusters,
-      key: hits.key,
-      model: model.to_owned(),
-      n,
-      gallery_key: None,
-      cuts: cuts.clone(),
-      alpha,
-      queries,
-      estimand: CLUSTER_ESTIMAND.replace("{n}", &n.to_string()),
-    },
-    cluster: form(cluster_cdf, clusters),
-    pooled: form(pooled_cdf, queries),
-    pooled_label: POOLED_LABEL.to_owned(),
-    chance,
-    floors: Vec::new(),
-  }))
+  bound(cdfs, &units, &cuts, alpha)
 }
 
 impl fmt::Display for Bits {
@@ -461,11 +442,14 @@ impl fmt::Display for Bits {
     )?;
 
     for floor in &bound.floors {
-      write!(
-        f,
-        "\n  floor {}: lower bound {:.4} bits (point {:.4}), same clusters, cuts and alpha",
-        floor.floor, floor.lower, floor.point
-      )?;
+      match &floor.refused {
+        Some(refusal) => write!(f, "\n  floor {}: refused, {refusal}", floor.floor)?,
+        None => write!(
+          f,
+          "\n  floor {}: lower bound {:.4} bits (point {:.4}), same clusters, cuts and alpha",
+          floor.floor, floor.lower, floor.point
+        )?,
+      }
     }
 
     Ok(())

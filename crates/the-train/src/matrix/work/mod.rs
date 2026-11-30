@@ -1,14 +1,16 @@
 //! [`work`]: one long-lived worker on one device. It walks a published plan once, skips the runs that are finished
 //! here or on the tier, claims the next free one on the tier, checks its inputs against the plan's bill and trains
 //! it; `slots` runs at a time (with `auto`, one until the first run's peak shows how many fit), each on its own
-//! thread, with the device's allocator cleaned up once no slot is busy and its fold ends. It opens the plan's dataset once per task set and shares each fold's resident arena between the
-//! runs it starts. Each slot hands a trained run's scoring, uploads and claim to a tail thread of its own
-//! ([`Overlap`]), and with one slot prepares the next run's host work while one trains.
+//! thread, with the device's allocator cleaned up once no slot is busy and its fold ends. It opens the plan's dataset
+//! once per task set and shares each fold's resident arena between the runs it starts. Each slot hands a trained
+//! run's scoring, uploads and claim to a tail thread of its own ([`Overlap`]), and with one slot prepares the next
+//! run's host work while one trains.
 
 mod early;
 mod options;
 mod pick;
 mod prepare;
+mod resources;
 mod run;
 mod settle;
 mod slots;
@@ -19,7 +21,7 @@ mod tests;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Scope;
 
-use rayon::{ThreadPool, ThreadPoolBuilder};
+use rayon::ThreadPool;
 use the_compute::Compute;
 use the_runs::claims::{Claimer, LIFETIME};
 use the_store::{Cancel, Publisher, Store, Tier};
@@ -34,9 +36,7 @@ pub use options::{Configure, Overlap, WorkOptions, WorkOutcome};
 use super::read::pin;
 use super::walk::Walk;
 use super::{Arenas, MatrixError};
-use crate::contrastive::on_tasks;
 use crate::error::TrainError;
-use crate::feed::FeedOptions;
 use crate::plan::{Plan, PlannedRun};
 use early::{Early, Ready};
 use options::Steering;
@@ -49,10 +49,10 @@ use tail::{Entry, Tail};
 ///
 /// The slots are [`WorkOptions::slots`] when above 0, else the recipe's `exec.slots`. Its `auto` starts with one
 /// slot; once the first run this worker trains has finished, the reserved device memory is read before any cleanup,
-/// and the slots are raised to as many runs of that peak as the device's free memory holds
+/// and the slots are raised once, to as many runs of that peak and its headroom as the device's free memory holds
 /// ([`Slots::count`](crate::recipe::Slots::count)), never past [`MAX_AUTO_SLOTS`](crate::recipe::MAX_AUTO_SLOTS). A
 /// device that reports no memory (Flex) keeps one slot. Each run trains alone on its slot, so every count gives the
-/// same results; [`WorkOutcome::slots`] says how many it reached.
+/// same results; [`WorkOutcome::slots`] says how many slots it started.
 ///
 /// `plan` is the one published under its key ([`Plan::read`]), never one planned again here: every machine names a
 /// run by the planner's key. The dataset is opened by the plan's index key, so the worker needs no locally built
@@ -95,7 +95,12 @@ use tail::{Entry, Tail};
 /// use the_verdict::artifacts::text::TextProvider;
 ///
 /// /// Works through the plan published under `key` with one slot.
-/// fn worker(store: &Store, key: &Key, compute: &Compute, provider: &dyn TextProvider) -> Result<(), the_train::error::TrainError> {
+/// fn worker(
+///   store: &Store,
+///   key: &Key,
+///   compute: &Compute,
+///   provider: &dyn TextProvider,
+/// ) -> Result<(), the_train::error::TrainError> {
 ///   let plan = the_train::Plan::read(store, key)?;
 ///   let outcome = work(store, &plan, compute, &WorkOptions::new("this-machine"), provider, &Cancel::new())?;
 ///
@@ -350,7 +355,10 @@ impl<'w> Worker<'w> {
     }
 
     if let Err(error) = self.reading.flush_uploads(self.cancel) {
-      tracing::warn!(%error, "the worker's last uploads did not all reach the tier; `the store push` sends them");
+      tracing::warn!(
+        error = %the_store::WithCauses(&error),
+        "the worker's last uploads did not all reach the tier; `the store push` sends them"
+      );
     }
 
     let arenas = self.arenas.tally();
@@ -381,47 +389,6 @@ impl<'w> Worker<'w> {
   /// The slots started so far: whether the one-slot overlaps (the run prepared ahead, its build) still apply.
   fn running(&self) -> usize {
     self.shared().slots
-  }
-
-  /// The plan's dataset on `tasks`, opened by its index key the first time a run reads those tasks.
-  ///
-  /// # Errors
-  ///
-  /// The view's errors: an index neither side holds or that does not read, a task the dataset does not have.
-  fn view(&self, tasks: &[String]) -> Result<Arc<View>, TrainError> {
-    let mut wanted = tasks.to_vec();
-    wanted.sort();
-    wanted.dedup();
-
-    // The list's lock is held only to find or add the task set's cell; the list is bounded by the plan's task sets.
-    let cell = {
-      let mut views = self.views.lock().unwrap_or_else(PoisonError::into_inner);
-
-      if let Some((_, cell)) = views.iter().find(|(held, _)| *held == wanted) {
-        Arc::clone(cell)
-      } else {
-        let cell = ViewCell::default();
-        views.push((wanted.clone(), Arc::clone(&cell)));
-
-        cell
-      }
-    };
-
-    // Held while this task set's view opens; an open that failed leaves the cell empty, so the next run tries again.
-    let mut slot = cell.lock().unwrap_or_else(PoisonError::into_inner);
-
-    if let Some(view) = slot.as_ref() {
-      return Ok(Arc::clone(view));
-    }
-
-    let view = Arc::new(on_tasks(
-      View::of_index(&self.reading, self.plan.index)?,
-      &wanted,
-      self.cancel,
-    )?);
-    *slot = Some(Arc::clone(&view));
-
-    Ok(view)
   }
 
   /// One slot: picks runs and trains them until the walk ends, its tail joined on every way out.
@@ -478,28 +445,6 @@ impl<'w> Worker<'w> {
     }
 
     slot.tail.close(std::mem::take(&mut slot.pending));
-  }
-
-  /// The feed pool of slot `index`, shared by every run it trains; `None` when it cannot be built (each feed then
-  /// builds its own).
-  fn feed_pool(&self, index: usize) -> Option<Arc<ThreadPool>> {
-    let threads = FeedOptions {
-      threads: self.options.exec.feed_threads,
-      ..FeedOptions::default()
-    }
-    .pool_threads();
-
-    match ThreadPoolBuilder::new()
-      .num_threads(threads)
-      .thread_name(move |thread| format!("feed-{index}-{thread}"))
-      .build()
-    {
-      Ok(pool) => Some(Arc::new(pool)),
-      Err(error) => {
-        tracing::warn!(%error, "the slot's feed pool could not be built; each run's feed builds its own");
-        None
-      }
-    }
   }
 
   /// Ends the walk for every slot, keeping the first error.

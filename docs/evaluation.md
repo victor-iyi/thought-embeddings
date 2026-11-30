@@ -154,9 +154,10 @@ Two statistics need one model that saw none of the subjects it scores, which onl
 | Statistic | What it may claim | Code |
 | --- | --- | --- |
 | [bits lower bound](glossary.md#bits-lower-bound) | at least `L` bits of rank law for clusters like these, under this model, on this gallery of `N` | `crates/the-verdict/src/bits/mod.rs`, `bits_lower_bound` |
-| [whole-subject sign flip](glossary.md#subject-sign-flip) | a shared mean of the embeddings; about brains only when a brain-free floor through the same pipeline does not reject | `crates/the-verdict/src/flip/mod.rs`, `shared_mean_test` |
+| [whole-subject sign flip](glossary.md#subject-sign-flip) | a shared mean of the embeddings; not from a brain-free floor when that floor, through the same pipeline, does not reject and its smallest `p` is at most `alpha / 10`; never more than that about brains | `crates/the-verdict/src/flip/paired.rs`, `shared_mean_test` |
 
-A bits lower bound belongs to its gallery of `N` candidates and is never compared with one on another gallery.
+A bits lower bound belongs to its gallery of `N` candidates and is never compared with one on another gallery. A
+scorecard's bound sits beside every floor's on the same subjects; a floor without one is listed with its refusal.
 
 ## Running it
 

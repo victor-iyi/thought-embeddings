@@ -9,7 +9,7 @@ use the_nn::batch::DeviceBatch;
 use super::Feed;
 use crate::error::TrainError;
 use crate::feed::FeedError;
-use crate::feed::device::{Samples, assemble};
+use crate::feed::assemble::{Samples, assemble};
 use crate::feed::host::HostStep;
 use crate::feed::job::Message;
 use crate::feed::plan::StepPlan;
@@ -24,7 +24,8 @@ pub struct FedStep {
   /// The step's `GradCache` chunks, in order: consecutive readings, each padded to the chunk; empty unless the feed
   /// cuts steps ([`FeedOptions::chunk`](crate::feed::FeedOptions::chunk)).
   pub chunks: Vec<DeviceBatch>,
-  /// The step's loss masks, when the feed builds them ([`FeedOptions::step_masks`](crate::feed::FeedOptions::step_masks)).
+  /// The step's loss masks, when the feed builds them
+  /// ([`FeedOptions::step_masks`](crate::feed::FeedOptions::step_masks)).
   pub masks: Option<StepMasks>,
   /// The step's plan.
   pub plan: Arc<StepPlan>,

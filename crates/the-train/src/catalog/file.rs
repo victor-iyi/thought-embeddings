@@ -84,6 +84,10 @@ pub struct Protocol {
   /// How many disjoint held-out groups, for `hold_out_groups`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub groups: Option<u8>,
+  // Written only when set, so a protocol that is not the default keeps the bytes it had.
+  /// Whether a run that names no protocol uses this one; at most one protocol of a catalogue is the default.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub default: bool,
 }
 
 impl Protocol {

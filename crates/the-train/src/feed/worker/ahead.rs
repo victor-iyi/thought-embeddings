@@ -135,15 +135,11 @@ impl Feed {
 
     self.owner.check("Feed::take_windows_ahead");
 
-    let (step, _) = &mut self.eval;
-
-    if !step.windowed.is_built() {
+    let Some(fixed) = self.eval.0.windowed.upload_built(&plan, seed, &self.compute) else {
       self.spare = Some(plan);
 
       return Err(FeedError::Batch("the batch packed ahead was packed in tiles, not windows".to_owned()).into());
-    }
-
-    let fixed = step.windowed.upload(&plan, seed, &self.compute);
+    };
 
     Ok((fixed, Arc::new(plan)))
   }

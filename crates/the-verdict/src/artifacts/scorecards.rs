@@ -7,12 +7,12 @@ use the_store::{Cancel, Key, Outcome, Recipe, Store, producer};
 
 use super::floors::{Batch, Meter, batch, fit_digest, gallery_extras, inputs_digest};
 use super::{produce, read_json, write_json};
-use crate::rank::RANKED;
+use crate::rank::KS;
 use crate::scorecard::scorecard;
 use crate::{FloorInputs, FloorSpec, Gallery, Ranking, Readings, ScoreSource, Scorecard, ScoringContext, VerdictError};
 
 /// The version of the scorecard artifact's producer, bumped when a scoring yields other numbers for the same inputs.
-pub const SCORECARD_VERSION: u32 = 3;
+pub const SCORECARD_VERSION: u32 = 4;
 
 /// The file of a stored scorecard artifact.
 const FILE: &str = "scorecard.json";
@@ -177,7 +177,7 @@ pub(crate) fn cached_scorecard_metered<S: ScoreSource>(
     &context.dataset,
     &context.model,
     context.bootstrap,
-    RANKED,
+    KS,
   ))?;
 
   // A made scorecard hands its value back, so it is not parsed again from the file just written.

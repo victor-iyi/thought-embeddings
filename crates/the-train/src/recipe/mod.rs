@@ -28,6 +28,7 @@
 mod exec;
 mod lower;
 mod path;
+mod slots;
 mod text;
 
 use serde::de::DeserializeOwned;
@@ -37,9 +38,9 @@ use the_compute::Precision;
 use the_ir::Requirement;
 use the_runs::diff::Difference;
 
-pub use exec::{
-  Budget, Checkpoint, DeviceName, EvalDevice, Exec, FeedMode, Keep, Ladder, MAX_AUTO_SLOTS, MaskSource,
-  SLOT_MEMORY_PERCENT, SlotReport, Slots, WindowSteps,
+pub use exec::{Budget, Checkpoint, DeviceName, EvalDevice, Exec, FeedMode, Keep, Ladder, MaskSource, WindowSteps};
+pub use slots::{
+  MAX_AUTO_SLOTS, RUN_PEAK_HEADROOM_PERCENT, SLOT_MEMORY_PERCENT, SLOT_RESERVE_BYTES, SlotReport, Slots,
 };
 pub use text::toml_text;
 

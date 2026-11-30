@@ -55,7 +55,7 @@ model could score by telling long sentences from short ones.
 A [recipe](glossary.md#training-recipe) is one TOML file read into one typed value
 (`crates/the-train/src/recipe/mod.rs`, `Recipe`). Each [slot](glossary.md#slot-recipe) holds one
 [part](glossary.md#training-part): a `kind` and that kind's fields. A table left out takes its defaults; an unknown
-field is a parse error. A part states the dataset [capabilities](glossary.md#capability) it needs, so a recipe is
+field is a parse error. A kind a slot does not have is refused, and the error lists the kinds it has. A part states the dataset [capabilities](glossary.md#capability) it needs, so a recipe is
 refused before anything trains when the built dataset lacks one.
 
 The `[exec]` table says how to run, never what: `slots` is how many runs a device trains at once. With
@@ -63,7 +63,6 @@ The `[exec]` table says how to run, never what: `slots` is how many runs a devic
 fit, up to `MAX_AUTO_SLOTS` (`crates/the-train/src/recipe/exec.rs`); Flex keeps one. `masks = "auto"` draws dropout
 masks on a GPU, and on the host on Flex: the same bits either way. Each slot hands a trained run to its
 [tail](glossary.md#tail): a thread of its own that the slot does not wait for, or the slot itself when overlap is off.
-A kind a slot does not have is refused, and the error lists the kinds it has.
 
 ![What moves a run key, and what does not](img/training-keys.svg)
 
@@ -89,9 +88,10 @@ The [held-out subject](glossary.md#held-out-subject) is kept out by type, not by
 (`crates/the-train/src/guard/mod.rs`). The sampler, the feed and [model selection](glossary.md#model-selection) take
 a `TrainFrame`: it lists only train and validation units and gives a held-out unit no epochs. The fit is the view's
 and states its own basis (`crates/the-train/src/contrastive/score.rs`): a z-score on the train split, or, with
-`fit = "euclidean"`, enrollment that reads the held-out subject's calibration units. A matrix runs the held-out
-evaluation in the slot's tail, after the record is published. A single run (`the train run`, `resume`) runs it in
-the host, after it finishes.
+`[fit] kind = "euclidean"`, enrollment that reads the held-out subject's calibration units. In a matrix, the held-out
+evaluation starts once the record is published. The slot embeds the held-out readings on its device, and its tail
+scores them (`crates/the-train/src/matrix/work/run.rs`). A single run (`the train run`, `resume`) does both in the
+host, after it finishes.
 
 - **Selection** scores validation subjects (named training subjects) through Verdict. A tie keeps the earlier state.
 - **The held-out report** is made once, after the record, with the selected weights. It is Verdict's own scorecard:

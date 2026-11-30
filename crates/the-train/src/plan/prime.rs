@@ -1,13 +1,17 @@
 //! Each fold's inputs prepared once for every spec that reads them, folds side by side: the bill they make, published,
 //! and each spec's key, in spec order.
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use rayon::prelude::*;
 use the_runs::artifacts::publish_inputs;
 use the_store::{Cancel, Key, Store};
 use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider};
+use the_view::View;
 
 use crate::catalog::Protocol;
-use crate::contrastive::{Inputs, Text, prepare};
+use crate::contrastive::{Inputs, Text, on_tasks, prepare, resolve};
 use crate::error::TrainError;
 use crate::keys::{InputsBill, RunSpec};
 use crate::parts::{FitPart, TextPart, ViewPart};
@@ -65,11 +69,11 @@ impl<'s> FoldAsk<'s> {
 
 /// One fold's inputs, made: the bill they make and the published bill's key; [`primed`] makes one per fold, as the
 /// unit test `a_plan_prepared_side_by_side_is_the_plan_prepared_spec_by_spec` shows.
-struct Made {
+pub(super) struct Made {
   /// The bill.
-  bill: InputsBill,
+  pub(super) bill: InputsBill,
   /// The published `train.inputs` artifact's key.
-  published: Key,
+  pub(super) published: Key,
 }
 
 impl Made {
@@ -93,32 +97,41 @@ impl Made {
 /// [`PlannedRun`](super::PlannedRun), as the unit test
 /// `a_plan_prepared_side_by_side_is_the_plan_prepared_spec_by_spec` shows.
 pub(super) struct Primed {
-  /// The bill of inputs.
-  pub(super) bill: InputsBill,
   /// The published bill's key.
   pub(super) published: Key,
   /// The run's key.
   pub(super) key: Key,
 }
 
-/// Every spec's inputs built or found, each fold's once, with the bill and key each spec makes, in spec order.
+/// Every spec's inputs: each spec's published bill and key, in spec order, and each fold's bill once, in the order
+/// of the fold's first spec.
+pub(super) struct Prepared {
+  /// One per spec.
+  pub(super) specs: Vec<Primed>,
+  /// One per fold.
+  pub(super) folds: Vec<Made>,
+}
+
+/// Every spec's inputs built or found, each fold's once, with the published bill and key each spec makes, in spec
+/// order, and each fold's bill once.
 ///
-/// The first fold of each text ask resolves its targets through `provider`, one after another (a resolve may open a
-/// device); every other fold reads the handle that resolve gave, and up to [`FOLDS_AT_ONCE`] of them are made side by
-/// side. Every value is a store artifact or a function of one, so the result is the same at any thread count, as the
-/// unit test `a_plan_prepared_side_by_side_is_the_plan_prepared_spec_by_spec` checks; [`plan`](super::plan) shows it
-/// from the outside.
+/// Each text ask resolves its targets through `provider` once, one ask after another (a resolve may open a device);
+/// then every fold reads its ask's handle, up to [`FOLDS_AT_ONCE`] of them made side by side, each worker taking the
+/// next fold as soon as its last ends, so a slow fold holds up none of the others. Every value is a
+/// store artifact or a function of one, so the result is the same at any thread count, as the unit test
+/// `a_plan_prepared_side_by_side_is_the_plan_prepared_spec_by_spec` checks; [`plan`](super::plan) shows it from the
+/// outside.
 ///
 /// # Errors
 ///
-/// [`TrainError::Cancelled`] once `cancel` is set, and the errors of preparing the inputs and of the store; of two
-/// folds that fail, a resolving one's error comes first, then the lower fold's.
+/// [`TrainError::Cancelled`] once `cancel` is set, and the errors of preparing the inputs and of the store; a
+/// resolve's error comes before any fold's, and of two folds that fail, the lower fold's comes first.
 pub(super) fn primed(
   store: &Store,
   specs: &[RunSpec],
   provider: &dyn TextProvider,
   cancel: &Cancel,
-) -> Result<Vec<Primed>, TrainError> {
+) -> Result<Prepared, TrainError> {
   // Each fold, by the first spec that reads it; a plan holds a handful, so a list is the map.
   let mut folds: Vec<(FoldAsk<'_>, usize)> = Vec::new();
   let mut fold_of = Vec::with_capacity(specs.len());
@@ -135,49 +148,37 @@ pub(super) fn primed(
     fold_of.push(fold);
   }
 
-  // The provider resolves each text ask once, on the first fold that asks it; the later folds check the store's copy
-  // against that handle.
+  // The provider resolves each text ask once, one ask after another (a resolve may open a device), before any fold
+  // is made; every fold then checks the store's copy against its ask's handle.
   let mut handles: Vec<(TextAsk, TextHandle)> = Vec::new();
-  let mut made: Vec<(usize, Made)> = Vec::with_capacity(folds.len());
-  let mut later: Vec<(usize, usize)> = Vec::new();
+  let mut asked: Vec<(usize, usize)> = Vec::with_capacity(folds.len());
 
   for (fold, &(_, first)) in folds.iter().enumerate() {
     cancel.check().map_err(|_| TrainError::Cancelled)?;
 
     let spec = &specs[first];
     let ask = text_ask(spec);
+    let handle = if let Some(handle) = handles.iter().position(|(held, _)| *held == ask) {
+      handle
+    } else {
+      let view = on_tasks(View::open(store, &spec.dataset)?, &spec.tasks, cancel)?;
+      handles.push((ask, resolve(store, &view, spec, provider, cancel)?));
+      handles.len() - 1
+    };
 
-    if let Some(handle) = handles.iter().position(|(held, _)| *held == ask) {
-      later.push((fold, handle));
-      continue;
-    }
-
-    let inputs = prepare(store, spec, Text::Provider(provider), cancel)?;
-    handles.push((ask, inputs.text.clone()));
-    made.push((fold, Made::of(store, inputs)?));
+    asked.push((fold, handle));
   }
 
-  for window in later.chunks(FOLDS_AT_ONCE) {
-    let rows: Vec<Result<Made, TrainError>> = window
-      .par_iter()
-      .map(|&(fold, handle)| {
-        cancel.check().map_err(|_| TrainError::Cancelled)?;
+  // One entry per fold, in fold order: `asked` holds every fold, in order.
+  let made = side_by_side(&asked, |fold, handle| {
+    cancel.check().map_err(|_| TrainError::Cancelled)?;
 
-        let inputs = prepare(store, &specs[folds[fold].1], Text::Handle(&handles[handle].1), cancel)?;
+    let inputs = prepare(store, &specs[folds[fold].1], Text::Handle(&handles[handle].1), cancel)?;
 
-        Made::of(store, inputs)
-      })
-      .collect();
+    Made::of(store, inputs)
+  })?;
 
-    for (&(fold, _), row) in window.iter().zip(rows) {
-      made.push((fold, row?));
-    }
-  }
-
-  // One entry per fold, in fold order.
-  made.sort_unstable_by_key(|(fold, _)| *fold);
-
-  specs
+  let specs = specs
     .iter()
     .zip(fold_of)
     .map(|(spec, fold)| {
@@ -185,11 +186,68 @@ pub(super) fn primed(
 
       Ok(Primed {
         key: spec.key(bill)?,
-        bill: bill.clone(),
         published: *published,
       })
     })
-    .collect()
+    .collect::<Result<_, TrainError>>()?;
+
+  Ok(Prepared {
+    specs,
+    folds: made.into_iter().map(|(_, made)| made).collect(),
+  })
+}
+
+/// `make` of each `(fold, handle)` of `asked`, at most [`FOLDS_AT_ONCE`] at a time on the caller's pool, each worker
+/// taking the next fold as soon as its last ends; the folds in `asked`'s order.
+///
+/// A failure stops the workers from taking more folds; every fold below it was taken before it and finishes, so the
+/// error is the lowest failing fold's, as one fold after another would give it.
+///
+/// # Errors
+///
+/// The lowest failing fold's error.
+///
+/// # Examples
+///
+/// [`primed`] makes every fold through it; the unit test
+/// `a_plan_prepared_side_by_side_is_the_plan_prepared_spec_by_spec` compares the result with folds made one by one.
+fn side_by_side(
+  asked: &[(usize, usize)],
+  make: impl Fn(usize, usize) -> Result<Made, TrainError> + Sync,
+) -> Result<Vec<(usize, Made)>, TrainError> {
+  let next = AtomicUsize::new(0);
+  let failed = AtomicBool::new(false);
+  let rows: Vec<OnceLock<Result<Made, TrainError>>> = asked.iter().map(|_| OnceLock::new()).collect();
+
+  (0..FOLDS_AT_ONCE.min(asked.len())).into_par_iter().for_each(|_| {
+    while !failed.load(Ordering::Acquire) {
+      let at = next.fetch_add(1, Ordering::AcqRel);
+      let Some(&(fold, handle)) = asked.get(at) else {
+        break;
+      };
+      let row = make(fold, handle);
+
+      if row.is_err() {
+        failed.store(true, Ordering::Release);
+      }
+
+      // Each index is taken once, so its cell is empty.
+      let _ = rows[at].set(row);
+    }
+  });
+
+  // Folds a failure kept from starting are left empty; the first row that is not a fold made is the error.
+  let mut folds = Vec::with_capacity(asked.len());
+
+  for (&(fold, _), row) in asked.iter().zip(rows) {
+    match row.into_inner() {
+      Some(Ok(row)) => folds.push((fold, row)),
+      Some(Err(error)) => return Err(error),
+      None => break,
+    }
+  }
+
+  Ok(folds)
 }
 
 /// The text ask of `spec`: what its provider resolves, once per plan for every fold that asks it; the unit test

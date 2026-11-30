@@ -11,7 +11,7 @@ use the::runs::testing::{EPOCH, run};
 use super::client::{Stream, get};
 use super::{
   CHEAP_REQUESTS, IDLE_SOCKETS, LINES, QUICK_CHEAP_REQUESTS, QUICK_IDLE_SOCKETS, QUICK_LINES, SEGMENTS,
-  SLOW_BYTE_EVERY, id_of, run_of, start,
+  SLOW_BYTE_EVERY, id_of, run_of, start, start_with_room,
 };
 use crate::error::{BenchError, check};
 use crate::suite::Suite;
@@ -24,7 +24,6 @@ use crate::suite::Suite;
 pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
   let lines = suite.sized(LINES, QUICK_LINES);
   let idle = suite.sized(IDLE_SOCKETS, QUICK_IDLE_SOCKETS);
-  let mut status = None;
 
   suite.bench("dash/stream/backfill-5k", |b| {
     let store = b.scratch_store()?;
@@ -59,9 +58,10 @@ pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
 
   suite.bench("dash/cheap/64-idle-sockets", |b| {
     let store = b.scratch_store()?;
-    let dashboard = start(&store)?;
+    // Room for the idle connections and the timed one: past the limit the server refuses at once, which is not what
+    // this row times.
+    let dashboard = start_with_room(&store, idle + 1)?;
     let address = dashboard.address().to_string();
-    let mut answered = None;
 
     b.try_iter_with_setup(
       || {
@@ -73,22 +73,14 @@ pub(super) fn benchmarks(suite: &mut Suite) -> Result<(), BenchError> {
       |sockets| {
         let reply = get(&address, "/api/meta")?;
 
-        answered = Some(reply.status);
+        check(reply.status == 200, "the request behind the idle connections is served")?;
 
         Ok(sockets)
       },
     )?;
 
-    status = answered;
-
     dashboard.stop().map_err(BenchError::other)
   })?;
-
-  if let Some(code) = status {
-    suite.note(format!(
-      "dash: with {idle} idle connections open, GET /api/meta was answered with status {code}"
-    ));
-  }
 
   slow_client(suite)
 }

@@ -1,7 +1,7 @@
 //! The galleries and floors of the brute force: which galleries are ranked, a text query's candidates, a text's piece
 //! signature, the floor queries and the bootstrap, each from its definition.
 
-use the_verdict::{Bootstrap, GallerySpec, KS, RANKED, SignatureKind, Stream};
+use the_verdict::{Bootstrap, GallerySpec, KS, SignatureKind, Stream};
 
 use crate::archive::{Archive, Query, expect_block, rank_query};
 use crate::block::{Block, Expected, block_of, floor_block, real_usize, signatures};
@@ -172,15 +172,14 @@ pub fn floor_queries(case: &Archive, is_match: &dyn Fn(usize, usize) -> bool) ->
         candidates: texts,
         positives: positives.iter().filter(|&&positive| positive).count(),
         block,
-        // A floor ranks at every cut a scorecard's bits bound reads, not only the top-K ones.
-        expected: expect_block(block, &RANKED),
+        expected: expect_block(block, &KS),
         chance: expect_block(
           Block {
             ahead: 0,
             tied: texts,
             positives: 1,
           },
-          &RANKED,
+          &KS,
         ),
       }),
       None => excluded += 1,

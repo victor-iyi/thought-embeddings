@@ -415,10 +415,10 @@ fn unknown_interval_card() -> Result<Scorecard, Box<dyn Error>> {
 }
 
 // The blake3 of `unknown_interval_card` as JSON, first printed by the code before NaN fields could be read back, and
-// re-taken when reader chance became the exchangeable stimuli's mean and the basis gained its presentation, and when
-// every ranking gained the bits bound's cuts and the card its bound.
+// re-taken when reader chance became the exchangeable stimuli's mean and the basis gained its presentation, when the
+// card gained its bits bound, and when the per-query columns went back to the metrics' cut-offs.
 /// The bytes the card was written as before this crate could read them.
-const UNKNOWN_INTERVAL_CARD: &str = "a3f440da09e6a78e9156839b1a292e023aa5bd14a5fa75370b3ee5acf2d09828";
+const UNKNOWN_INTERVAL_CARD: &str = "52c62e510953e002154bb84e528afe6b69a0d376275a16d78c0010a4bccc2de7";
 
 #[test]
 fn a_scorecard_with_an_unknown_interval_reads_back() -> TestResult {

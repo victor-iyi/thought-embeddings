@@ -21,6 +21,7 @@ use super::hub::Hub;
 use super::listing::{Listing, scan_and_send};
 use super::{Message, StreamError};
 use crate::api::Columns;
+use crate::api::{Note, Tailed};
 use crate::error::DashError;
 use crate::http::Shared;
 
@@ -42,6 +43,10 @@ pub(super) fn scan(store: &Store) -> Result<Vec<RunSummary>, DashError> {
 
 /// One tailed run: its follower once opened, and the insert of the run's kept columns it caught up with.
 #[derive(Debug, Default)]
+#[expect(
+  clippy::struct_excessive_bools,
+  reason = "four independent facts about one follower, each read on its own where the tail is polled"
+)]
 struct Tail {
   /// The follower, opened once; `None` before it opens, after it failed, and once the run ended.
   follower: Option<RunFollower>,
@@ -53,6 +58,9 @@ struct Tail {
   ended: bool,
   /// The follower failed to open or read, and said so once: it is tried again at the next scan.
   failed: bool,
+  /// Some stream carried the run when the tails were last planned, or when one was last sent its lines: its lines'
+  /// messages are rendered off the lock, side by side. A tail that only keeps columns renders none.
+  streamed: bool,
 }
 
 /// The scan thread.
@@ -163,7 +171,7 @@ fn run(shared: &Weak<Shared>, cancel: &Cancel, tick: Duration) {
 
         let streamed = strong.hub.wanted();
 
-        plan_tails(&mut tails, streamed, &crate::locked(&strong.columns));
+        plan_tails(&mut tails, &streamed, &crate::locked(&strong.columns));
       }
 
       // The live journals are local: a slow mount never holds up a tail.
@@ -231,14 +239,13 @@ fn list_claims(weak: &Weak<Shared>, shared: &Shared, listing: &Arc<AtomicBool>) 
 
 /// Keeps the tails of the journals a line must reach, a stream that carries its run (`streamed`) or kept `columns` of
 /// a run with no record yet, and adds the missing ones. A tail already running stays as it is.
-fn plan_tails(tails: &mut HashMap<Key, Tail>, streamed: BTreeSet<Key>, columns: &Columns) {
-  let mut wanted = streamed;
-  wanted.extend(columns.growing().map(|(run, _)| *run));
+fn plan_tails(tails: &mut HashMap<Key, Tail>, streamed: &BTreeSet<Key>, columns: &Columns) {
+  let kept: BTreeSet<Key> = columns.growing().map(|(run, _)| *run).collect();
 
-  tails.retain(|run, _| wanted.contains(run));
+  tails.retain(|run, _| streamed.contains(run) || kept.contains(run));
 
-  for run in wanted {
-    tails.entry(run).or_default();
+  for &run in streamed.union(&kept) {
+    tails.entry(run).or_default().streamed = streamed.contains(&run);
   }
 }
 
@@ -251,8 +258,11 @@ struct Polled {
   lines: Vec<ReadLine>,
   /// Each line's encoding where one was made: for every line a stream is sent, so it is encoded once for both.
   texts: Vec<Option<Box<RawValue>>>,
-  /// The `line` messages for the streams that carry the run, each rendered once for all of them.
-  messages: Vec<Message>,
+  /// What each line says needs attention, found here so the columns take it with no parse under their lock.
+  notes: Vec<Option<Note>>,
+  /// The `line` messages for the streams that carry the run, each rendered once for all of them; `None` for a tail
+  /// no stream carried when it was planned, which renders only if one carries the run once its lines are given.
+  messages: Option<Vec<Message>>,
 }
 
 /// Polls every tail once, side by side on the store's call lane (as many at once as it has threads; a lone tail on
@@ -338,28 +348,51 @@ fn read_tail(local: &Store, run: &Key, tail: &mut Tail, scanning: bool) -> Optio
       sent.then(|| crate::api::encoded(&line.line).ok()).flatten()
     })
     .collect();
-  let messages = lines
-    .iter()
-    .zip(&texts)
-    .filter_map(|(line, text)| {
-      let text = text.as_ref()?;
-
-      Some(Message::line(*run, line.line.seq, line.source, text.get()))
-    })
-    .collect();
+  // Every line is noted, kept columns or not: only a score line costs a parse, of its floors alone, done here off the
+  // columns' lock rather than under it.
+  let notes = lines.iter().map(|line| Note::of(&line.line)).collect();
+  let messages = tail.streamed.then(|| messages_of(run, &lines, &texts));
 
   Some(Polled {
     first,
     lines,
     texts,
+    notes,
     messages,
   })
 }
 
-/// The giving half of a tail's poll: `polled`'s lines to `run`'s kept columns, then its messages to the streams.
+/// The `line` messages of `lines` of `run`, one per line `texts` holds an encoding of.
+///
+/// # Examples
+///
+/// Shown by the `#[cfg(test)]` test `a_tail_renders_for_a_stream_that_opened_since_it_was_planned`.
+fn messages_of(run: &Key, lines: &[ReadLine], texts: &[Option<Box<RawValue>>]) -> Vec<Message> {
+  lines
+    .iter()
+    .zip(texts)
+    .filter_map(|(line, text)| {
+      let text = text.as_ref()?;
+
+      Some(Message::line(*run, line.line.seq, line.source, text.get()))
+    })
+    .collect()
+}
+
+/// The giving half of a tail's poll: `polled`'s lines to `run`'s kept columns, then its messages to the streams that
+/// carry the run, rendered now when the poll rendered none and a stream opened since the tails were planned.
+///
+/// # Examples
+///
+/// Shown by the `#[cfg(test)]` test `a_tail_renders_for_a_stream_that_opened_since_it_was_planned`.
 fn give(local: &Store, columns: &Mutex<Columns>, hub: &Hub, run: &Key, tail: &mut Tail, polled: &Polled) {
   extend_columns(local, columns, run, tail, polled);
-  hub.send_batch(Some(run), &polled.messages);
+
+  let render = || messages_of(run, &polled.lines, &polled.texts);
+  let carried = hub.send_run(run, polled.messages.as_deref(), render);
+
+  // Rendered off the lock from the next poll on.
+  tail.streamed |= carried;
 }
 
 /// Opens `run`'s follower when it may open now: once for a new tail, at a scan for one that failed, and at a scan for
@@ -404,7 +437,11 @@ fn open_tail(local: &Store, run: &Key, tail: &mut Tail, scanning: bool) -> bool 
 /// first batch is the whole run, and is that read.
 fn extend_columns(local: &Store, columns: &Mutex<Columns>, run: &Key, tail: &mut Tail, polled: &Polled) {
   let Polled {
-    first, lines, texts, ..
+    first,
+    lines,
+    texts,
+    notes,
+    ..
   } = polled;
 
   let behind = {
@@ -419,11 +456,16 @@ fn extend_columns(local: &Store, columns: &Mutex<Columns>, run: &Key, tail: &mut
         return;
       }
       Some(generation) if *first || tail.generation == Some(generation) => {
-        for (line, text) in lines.iter().zip(texts) {
-          match text {
-            Some(text) => kept.extend_encoded(run, generation, &line.line, text),
-            None => kept.extend_kept(run, generation, &line.line),
-          }
+        for ((line, text), note) in lines.iter().zip(texts).zip(notes) {
+          kept.extend_tailed(
+            run,
+            generation,
+            &line.line,
+            Tailed {
+              text: text.as_deref(),
+              note: *note,
+            },
+          );
         }
 
         tail.generation = Some(generation);
@@ -442,6 +484,14 @@ fn extend_columns(local: &Store, columns: &Mutex<Columns>, run: &Key, tail: &mut
     }
   };
 
+  // Noted before the lock, as the poll's own lines were.
+  let missed: Vec<(&ReadLine, Option<Note>)> = reader
+    .lines()
+    .iter()
+    .filter(|line| !line.lost)
+    .map(|line| (line, Note::of(&line.line)))
+    .collect();
+
   let mut kept = crate::locked(columns);
 
   #[cfg(test)]
@@ -452,15 +502,20 @@ fn extend_columns(local: &Store, columns: &Mutex<Columns>, run: &Key, tail: &mut
     return;
   }
 
-  for line in reader.lines().iter().filter(|line| !line.lost) {
-    kept.extend_kept(run, behind, &line.line);
+  for (line, note) in missed {
+    kept.extend_tailed(run, behind, &line.line, Tailed { text: None, note });
   }
 
-  for (line, text) in lines.iter().zip(texts) {
-    match text {
-      Some(text) => kept.extend_encoded(run, behind, &line.line, text),
-      None => kept.extend_kept(run, behind, &line.line),
-    }
+  for ((line, text), note) in lines.iter().zip(texts).zip(notes) {
+    kept.extend_tailed(
+      run,
+      behind,
+      &line.line,
+      Tailed {
+        text: text.as_deref(),
+        note: *note,
+      },
+    );
   }
 
   tail.generation = Some(behind);

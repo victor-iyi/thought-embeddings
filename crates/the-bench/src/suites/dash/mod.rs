@@ -7,13 +7,14 @@
 //! | `dash/now/10-runs` | asks `GET /api/now` of a server over 10 runs, 3 of them live | read events |
 //! | `dash/snapshot/8-runs` | writes a snapshot of 8 runs into a store that has none | read events |
 //! | `dash/stream/backfill-5k` | opens the stream of a run of 5,000 lines and reads it to the last line | none: time |
-//! | `dash/cheap/64-idle-sockets` | opens 64 connections that say nothing, then asks `GET /api/meta` | none: time |
+//! | `dash/cheap/64-idle-sockets` | opens 64 connections that say nothing, then asks `GET /api/meta`, served | none: time |
 //! | `dash/slow-client` | 100 `GET /api/meta` while one client sends a head a byte every 100 ms | requests refused |
 //!
 //! Every server listens on `127.0.0.1` and every client is a plain socket that sends its requests in the order the
 //! page does. The runs are synthetic. A count of read events is the number of reads the store itself logs under the
 //! row's own folder; the run readers of the dashboard log none today, so those rows report zero and are saved as time.
-//! The status the server gave the request behind the idle sockets is in a note.
+//! The server behind the idle sockets allows one connection more than they hold, and the row fails unless the timed
+//! request is answered 200.
 
 pub(crate) mod client;
 pub(crate) mod pages;
@@ -117,6 +118,22 @@ pub(crate) fn options() -> DashOptions {
 /// [`BenchError::Other`] when the server cannot start.
 pub(crate) fn start(store: &Store) -> Result<Dashboard, BenchError> {
   serve(store, host(), &options()).map_err(BenchError::other)
+}
+
+/// Serves `store` as [`start`] does, allowing `connections` open connections.
+///
+/// # Errors
+///
+/// [`BenchError::Other`] when the server cannot start.
+///
+/// # Examples
+///
+/// Shown in use by the row `dash/cheap/64-idle-sockets`, which opens 64 idle connections on a server that allows 65.
+pub(crate) fn start_with_room(store: &Store, connections: usize) -> Result<Dashboard, BenchError> {
+  let mut options = options();
+  options.limits.connections = connections;
+
+  serve(store, host(), &options).map_err(BenchError::other)
 }
 
 /// A finished synthetic run of `lines` lines in `segments` segments, whose seed is `seed`.

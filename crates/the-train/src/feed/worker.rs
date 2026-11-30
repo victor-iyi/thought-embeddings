@@ -46,7 +46,7 @@ struct Channels {
 /// core built batches, because the device thread and the backend's own threads were starved. A ring of
 /// `prefetch + 2` host slots circulates between the two threads: their tile and mask lists, and the worker's plan
 /// scratch, stop growing once every slot has held the largest step, and each slot keeps its packing buffer for reuse
-/// (its size is not readable, so [`ring_bytes`](Self::ring_bytes) leaves it out). Each step's sample, validity and
+/// ([`ring_bytes`](Self::ring_bytes) counts the most each one held). Each step's sample, validity and
 /// mask bytes are not kept: they are made on the worker and move into the device batch without a copy, as the
 /// tensors' storage.
 pub struct Feed {
@@ -344,78 +344,10 @@ impl Feed {
     Ok(Some((batch, fed.plan)))
   }
 
-  /// The next step's plan alone, or `None` at the end of the epoch, from a feed started with
-  /// [`FeedOptions::plan_only`]: the caller packs the step itself (as [`batch_padded`](Self::batch_padded) does, a
-  /// piece at a time). Called on the device thread.
-  ///
-  /// # Errors
-  ///
-  /// [`FeedError::Batch`] for a feed that packs its steps; as [`next`](Self::next) otherwise.
-  pub fn next_plan(&mut self) -> Result<Option<Arc<StepPlan>>, TrainError> {
-    if !self.plan_only {
-      return Err(FeedError::Batch("a feed that packs its steps hands them out with `next`".to_owned()).into());
-    }
-
-    let channels = self.channels.as_ref().ok_or(FeedError::Stopped)?;
-    let message = channels.ready.recv().map_err(|_| FeedError::Stopped)?;
-
-    match message {
-      Message::Step(slot, plan, scratch_bytes) => {
-        self.refused += u64::from(plan.refused);
-        self.scratch_bytes = scratch_bytes;
-
-        if let Some(bytes) = self.slots.get_mut(slot.id) {
-          *bytes = slot.capacity();
-        }
-
-        // A slot whose windows were laid out waits for the step thread to take them; the one before it, never
-        // taken, goes back to the ring.
-        let back = if slot.windowed.is_built() {
-          self.laid.get_mut().replace(slot)
-        } else {
-          Some(slot)
-        };
-
-        if let Some(back) = back {
-          let _ = channels.free.try_send(back);
-        }
-
-        Ok(Some(Arc::new(*plan)))
-      }
-      Message::End => Ok(None),
-      Message::Failed(error) => Err(error),
-    }
-  }
-
   /// Holds the worker before its next step (`true`), or lets it go on (`false`): a step it is building is finished
   /// first, and one-off batches are not held.
   pub fn hold(&self, on: bool) {
     self.hold.set(on);
-  }
-
-  /// Gives a plan back once its step is done, so its buffers are reused: by the next one-off batch while none is
-  /// kept for it, else by the worker.
-  pub fn recycle(&mut self, plan: Arc<StepPlan>) {
-    // The step is done: windows laid out for it and never taken go back to the worker.
-    if self
-      .laid
-      .get_mut()
-      .as_ref()
-      .is_some_and(|slot| slot.windowed.is_of(&plan))
-      && let (Some(slot), Some(channels)) = (self.laid.get_mut().take(), self.channels.as_ref())
-    {
-      let _ = channels.free.try_send(slot);
-    }
-
-    let Ok(plan) = Arc::try_unwrap(plan) else {
-      return;
-    };
-
-    if self.spare.is_none() {
-      self.spare = Some(plan);
-    } else if let Some(channels) = self.channels.as_ref() {
-      let _ = channels.plans.try_send(plan);
-    }
   }
 
   /// The mode in use: [`FeedMode::Resident`] or [`FeedMode::Stream`].
@@ -449,8 +381,9 @@ impl Feed {
     self.refused
   }
 
-  /// Bytes the ring keeps: every slot as it was last received, and the worker's plan scratch. Not counted: the bytes
-  /// moved into device batches, and the tiles that travel with plans; a slot not yet received counts 0.
+  /// Bytes the ring keeps: every slot as it was last received (its packing buffer at the most it held, and, for a
+  /// feed that only plans, the windows not yet uploaded), and the worker's plan scratch. Not counted: the bytes moved
+  /// into device batches, and the tiles that travel with plans; a slot not yet received counts 0.
   #[must_use]
   pub fn ring_bytes(&self) -> usize {
     self.slots.iter().sum::<usize>() + self.scratch_bytes

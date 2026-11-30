@@ -67,6 +67,7 @@ pub fn loso() -> Protocol {
     split_seed: 0,
     percent: None,
     groups: None,
+    default: false,
   }
 }
 

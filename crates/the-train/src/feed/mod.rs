@@ -19,6 +19,7 @@
 //! [`FeedSource::fit_tables`] gives, so both feeds run the same device arithmetic and give the same bits. For the
 //! same reason a resident [`Arena`] holds no fit, and the feeds of one source can share one ([`Feed::start_with`]).
 
+mod assemble;
 mod device;
 mod fit;
 mod host;

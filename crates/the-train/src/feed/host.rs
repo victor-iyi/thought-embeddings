@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use the_store::Cancel;
 use the_view::Batch;
 
-use super::device::roles_allowed;
+use super::assemble::roles_allowed;
 use super::masks::{HostMaskBuffers, MaskSites};
 use super::plan::StepPlan;
 use super::side::SideTable;
@@ -39,6 +39,58 @@ pub(crate) fn zeroed<T: Clone>(buffer: &mut Vec<T>, len: usize, zero: T) {
   }
 }
 
+/// A packing buffer kept from step to step, with the most bytes it has held: what a ring slot counts for it.
+///
+/// [`Batch`] does not say what its buffers hold, but a pack clears it and keeps every buffer, so each buffer holds at
+/// least the most it was ever filled with. The bytes counted are that high-water mark: a lower bound of what is
+/// resident, and one that never shrinks, so a warm ring's count stops moving.
+///
+/// # Examples
+///
+/// The test `the_windowed_ring_counts_its_packing_buffers_and_stops_growing` in `feed::tests::windowed` checks a
+/// windowed ring's count against the packed bytes of its steps.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PackBuffer {
+  /// The buffer.
+  batch: Batch,
+  /// The most bytes the buffer was filled with.
+  peak: usize,
+}
+
+impl PackBuffer {
+  /// Packs epochs `rows` of `frame`, without the fit, and returns the packed batch.
+  ///
+  /// # Errors
+  ///
+  /// The errors of [`Frame::pack`](the_view::Frame::pack).
+  pub(crate) fn pack(&mut self, frame: &the_view::Frame, rows: &[u32]) -> Result<&Batch, TrainError> {
+    frame.pack(rows, None, &mut self.batch)?;
+    self.peak = self.peak.max(filled_bytes(&self.batch));
+
+    Ok(&self.batch)
+  }
+
+  /// The batch the last [`pack`](Self::pack) filled.
+  pub(crate) const fn packed(&self) -> &Batch {
+    &self.batch
+  }
+
+  /// The most bytes the buffer was filled with.
+  pub(crate) const fn capacity(&self) -> usize {
+    self.peak
+  }
+}
+
+/// Bytes the columns of `batch` hold now: its samples, offsets, validity and every per-epoch column.
+fn filled_bytes(batch: &Batch) -> usize {
+  let rows = batch.len();
+
+  size_of_val(batch.samples())
+    + size_of_val(batch.offsets())
+    + batch.valid().len()
+    + rows * (5 * size_of::<u32>() + size_of::<u64>() + size_of::<u8>())
+}
+
 /// One chunk of a step `GradCache` cuts: its plan, and its tiles packed for the stream feed.
 #[derive(Debug, Default)]
 pub(crate) struct HostChunk {
@@ -68,8 +120,8 @@ pub(crate) struct HostStep {
   pub(crate) used: usize,
   /// The windowed model's fixed windows of the step, when the feed lays them out.
   pub(crate) windowed: WindowedHost,
-  /// The packing buffer.
-  batch: Batch,
+  /// The packing buffer the tiles are copied from.
+  batch: PackBuffer,
 }
 
 impl HostStep {
@@ -79,10 +131,11 @@ impl HostStep {
   }
 
   /// Bytes the slot's buffers hold: its tile and mask lists, its side table, its chunks' plans and tile lists, its
-  /// windowed layout's buffers, and whatever tile, window or mask bytes it still holds (none once a step was
-  /// uploaded: they moved into the device batch). The packing buffers' are not readable.
+  /// windowed layout's buffers, its packing buffer's high-water mark ([`PackBuffer`]), and whatever tile, window or
+  /// mask bytes it still holds (none once a step was uploaded: they moved into the device batch).
   pub(crate) fn capacity(&self) -> usize {
     tiles_capacity(self.tiles.capacity(), &self.tiles)
+      + self.batch.capacity()
       + self.windowed.capacity()
       + self.masks.capacity()
       + self.side.capacity()
@@ -130,8 +183,8 @@ impl HostStep {
   }
 }
 
-/// Packs the tiles of `plan` from `frame` into `tiles` through the packing buffer `batch`, without the fit, each window
-/// after the stem's lead and zero padded; `cancel` is polled before each tile. Runs on the current rayon pool.
+/// Packs the tiles of `plan` from `frame` into `tiles` through the packing buffer `buffer`, without the fit, each
+/// window after the stem's lead and zero padded; `cancel` is polled before each tile. Runs on the current rayon pool.
 ///
 /// # Errors
 ///
@@ -143,7 +196,7 @@ fn pack_tiles(
   plan: &StepPlan,
   cancel: &Cancel,
   tiles: &mut Vec<HostTile>,
-  batch: &mut Batch,
+  buffer: &mut PackBuffer,
 ) -> Result<(), TrainError> {
   let channels = frame.channels().len();
 
@@ -157,7 +210,7 @@ fn pack_tiles(
     let real = tile.epochs.iter().take_while(|&&row| row != the_view::UNSET).count();
     let (length, lead) = (tile.shape.samples(), tile.shape.lead());
 
-    frame.frame().pack(&tile.epochs[..real], None, batch)?;
+    let batch = buffer.pack(frame.frame(), &tile.epochs[..real])?;
 
     if !roles_allowed(frame, batch) {
       return Err(FeedError::Role.into());
@@ -166,7 +219,6 @@ fn pack_tiles(
     zeroed(&mut buffers.samples, tile.windows() * length * channels, 0.0);
     zeroed(&mut buffers.valid, tile.windows() * length, false);
 
-    let batch = &*batch;
     let offsets = batch.offsets();
 
     buffers

@@ -90,6 +90,22 @@ fn the_real_catalogue_parses() -> TestResult {
 }
 
 #[test]
+fn a_run_naming_no_protocol_takes_the_default_and_hold_out_groups_is_listed_with_its_groups() -> TestResult {
+  let catalog = Catalog::load(&workspace()?)?;
+
+  assert_eq!(catalog.choose_protocol(None)?.name, ProtocolName::Loso);
+
+  let groups = catalog.choose_protocol(Some("hold_out_groups"))?;
+
+  assert_eq!(
+    (groups.name, groups.groups, groups.default),
+    (ProtocolName::HoldOutGroups, Some(2), false)
+  );
+
+  Ok(())
+}
+
+#[test]
 fn every_scheduled_triple_of_the_real_catalogue_is_met_by_the_registry() -> TestResult {
   let workspace = workspace()?;
   let catalog = Catalog::load(&workspace)?;

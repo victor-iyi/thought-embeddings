@@ -47,7 +47,7 @@ pub use run::program;
 pub use run::{Prepared, prepare_run, run, run_bill, run_key, run_prepared, run_with, stopped_spec};
 pub use warm::{WarmReport, WarmShape, WarmTile, warm, warm_runs};
 
-pub(crate) use inputs::{Inputs, Text, montage, on_tasks, prepare};
+pub(crate) use inputs::{Inputs, Text, montage, on_tasks, prepare, resolve};
 pub(crate) use load::{model_only, rebuilt};
 pub(crate) use run::{card_field, card_spec, planned_inputs, run_planned, text_table};
 pub(crate) use score::{Ask, Scorer};
@@ -72,6 +72,15 @@ use score::Built;
 /// let error = ContrastiveError::Validators { spec: vec!["s2".into()], fold: vec!["s3".into(), "s4".into()] };
 ///
 /// assert_eq!(error.to_string(), "the run names validators s2, but its fold names s3, s4");
+///
+/// // A provider's error stays the cause, so a chain shows why it could not resolve.
+/// let offline = std::io::Error::new(std::io::ErrorKind::NotConnected, "the model's files are not cached");
+/// let error = ContrastiveError::Resolve { model: "e5-base-v2".into(), source: Box::new(offline) };
+///
+/// assert_eq!(
+///   the_store::WithCauses(&error).to_string(),
+///   "cannot resolve the text targets of e5-base-v2: the model's files are not cached"
+/// );
 /// ```
 #[derive(Debug, thiserror::Error)]
 pub enum ContrastiveError {
@@ -101,6 +110,16 @@ pub enum ContrastiveError {
   /// The text targets cannot be had or read.
   #[error("cannot use the text targets: {0}")]
   Text(String),
+
+  /// The text provider could not resolve the targets of a text model; the provider's error is the source.
+  #[error("cannot resolve the text targets of {model}")]
+  Resolve {
+    /// The text model.
+    model: String,
+    /// The provider's error.
+    #[source]
+    source: the_store::BoxError,
+  },
 
   /// The store's copy of the text targets is not the one the run's bill recorded.
   #[error("text targets {key} hold vectors {found}, but the run's bill recorded {recorded}: this store's copy differs")]

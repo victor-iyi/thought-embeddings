@@ -1,12 +1,11 @@
-//! [`floors_over`]: the floors of a view's folds through the store, a few folds side by side on the caller's pool and
-//! reported in fold order.
+//! [`floors_over`]: the floors of a view's folds through the store, each fold's floors ranked while the next fold is
+//! prepared beside it, and reported in fold order.
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rayon::prelude::*;
 use the_store::{Cancel, Key, Outcome, Store};
 use the_view::{Frame, Masks, Splits, View};
 
@@ -14,12 +13,6 @@ use crate::{
   Fit, FloorCache, FloorInputs, FloorSpec, Gallery, GallerySpec, LosoSummary, Readings, Scorecard, ScoringContext,
   StoredReadings, VerdictError, floor_scorecards, frame_readings,
 };
-
-// Each fold in flight holds its folded frame, its readings, its gallery and its rankings at once, so the bound keeps
-// the peak near a few folds' worth while still filling the cores a single held-out subject's queries leave idle.
-/// The most folds [`floors_over`] runs side by side; the `floors_over_runs_its_folds_in_windows_of_the_bound` test
-/// shows it.
-const FOLDS_IN_FLIGHT: usize = 2;
 
 /// What [`floors_over`] ranks: the folds of `base` over `masks` and `splits`, each fold's held-out readings ranked by
 /// every floor of `floors` in a `gallery`, scored with `context`.
@@ -39,8 +32,8 @@ pub struct FloorsOver<'a> {
   pub floors: &'a [FloorSpec],
   /// The dataset name and bootstrap of every card.
   pub context: &'a ScoringContext,
-  /// Whether folds run side by side, a few at a time on the caller's pool: `true` for a host, `false` for one fold at
-  /// a time. The cards are the same bytes either way.
+  /// Whether the next fold is prepared (folded, its readings read, its gallery built) while this fold's floors are
+  /// ranked: `true` for a host, `false` for one step at a time. The cards are the same bytes either way.
   pub lookahead: bool,
 }
 
@@ -88,10 +81,10 @@ struct Prepared {
 /// ranking found or ranked and kept, then its card.
 ///
 /// `on_fold` is called on the caller's thread with each fold, in fold order, so a host prints as it goes. With
-/// `lookahead`, the folds run in windows of a few folds side by side on the caller's rayon pool (each folded, its
-/// readings read, its gallery built and its floors ranked), and a window is reported in fold order once it is done.
-/// Every fold computes alone, so the cards do not depend on the window or the thread count. Inside a store producer
-/// ([`the_store::is_apart`]) folds are taken one at a time, since two artifacts must not be made side by side there.
+/// `lookahead`, the next fold is prepared (folded, its readings read, its gallery built) beside this fold's floors on
+/// the caller's rayon pool, so one fold's rankings are held at a time. Every fold computes alone, so the cards do not
+/// depend on the lookahead or the thread count. Inside a store producer ([`the_store::is_apart`]) folds are taken one
+/// step at a time, since two artifacts must not be made side by side there.
 ///
 /// # Errors
 ///
@@ -147,60 +140,53 @@ pub fn floors_over(
   cancel: &Cancel,
   on_fold: &mut dyn FnMut(&FoldFloors),
 ) -> Result<FloorSweep, VerdictError> {
-  floors_over_in(store, request, folds, cancel, on_fold, &Window::default())
+  floors_over_in(store, request, folds, cancel, on_fold, &AtomicUsize::new(0))
 }
 
-/// How [`floors_over_in`] runs its folds: how many side by side, and a count of the folds it has started.
-struct Window {
-  /// The most folds side by side when the request looks ahead.
-  in_flight: usize,
-  /// One more for each fold started.
-  started: AtomicUsize,
-}
-
-impl Default for Window {
-  /// [`FOLDS_IN_FLIGHT`] folds side by side, none started.
-  fn default() -> Self {
-    Self {
-      in_flight: FOLDS_IN_FLIGHT,
-      started: AtomicUsize::new(0),
-    }
-  }
-}
-
-/// [`floors_over`] with folds side by side in windows of `window.in_flight`, counting each fold it starts.
+// Folds side by side (each holding its rankings and their score slabs) raised the peak heap far more than they cut
+// the time on the bench's sweep, while preparing a fold is cheap next to ranking its floors. So one fold ranks at a
+// time, and only the next fold's preparation (its readings and gallery, its folded frame dropped) runs beside it:
+// the parallelism the lookahead buys costs one prepared fold of memory, never a second fold's rankings.
+/// [`floors_over`], adding one to `started` for each fold it starts preparing.
 fn floors_over_in(
   store: &Store,
   request: &FloorsOver<'_>,
   folds: &[usize],
   cancel: &Cancel,
   on_fold: &mut dyn FnMut(&FoldFloors),
-  window: &Window,
+  started: &AtomicUsize,
 ) -> Result<FloorSweep, VerdictError> {
-  // On a pool `apart` lent, a fold made beside another would make two artifacts side by side: one at a time there.
-  let in_flight = if request.lookahead && !the_store::is_apart() {
-    window.in_flight.max(1)
-  } else {
-    1
-  };
+  // On a pool `apart` lent, a fold prepared beside another's floors would make two artifacts side by side.
+  let ahead = request.lookahead && !the_store::is_apart();
   let mut done: Vec<FoldFloors> = Vec::with_capacity(folds.len());
+  let start = |fold: usize| {
+    started.fetch_add(1, Ordering::SeqCst);
 
-  for batch in folds.chunks(in_flight) {
-    // Each fold computes alone, and `collect` keeps fold order: the bytes are those of one fold after another.
-    let results: Vec<Result<FoldFloors, VerdictError>> = batch
-      .par_iter()
-      .map(|&fold| {
-        window.started.fetch_add(1, Ordering::Relaxed);
+    prepare(store, request, fold, cancel)
+  };
 
-        let ready = prepare(store, request, fold, cancel)?;
+  if ahead {
+    // The first error in fold order is returned once every fold before it is reported: a preparation's error waits
+    // for the fold before it.
+    let mut next = folds.first().map(|&fold| start(fold));
 
-        finish(store, request, ready, cancel)
-      })
-      .collect();
-
-    // The first error in fold order is returned once every fold before it is reported.
-    for finished in results {
+    for at in 0..folds.len() {
+      let ready = next
+        .take()
+        .ok_or_else(|| VerdictError::Shape("a fold was not prepared".into()))??;
+      let (finished, following) = rayon::join(
+        || finish(store, request, ready, cancel),
+        || folds.get(at + 1).map(|&fold| start(fold)),
+      );
       let finished = finished?;
+
+      on_fold(&finished);
+      done.push(finished);
+      next = following;
+    }
+  } else {
+    for &fold in folds {
+      let finished = finish(store, request, start(fold)?, cancel)?;
 
       on_fold(&finished);
       done.push(finished);

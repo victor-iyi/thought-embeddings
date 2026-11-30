@@ -2,6 +2,7 @@
 
 mod finite;
 mod presentation;
+mod side;
 mod spec;
 
 #[cfg(test)]
@@ -10,12 +11,11 @@ mod tests;
 pub use presentation::Presentation;
 pub use spec::{BandMismatch, GalleryKind, GalleryName, GallerySpec, Positives, UnknownGallery};
 
-use std::collections::BTreeMap;
-
 use the_store::{Hex, Key};
 
 use crate::readings::UNKNOWN_PLACE;
 use crate::{Readings, VerdictError};
+use side::{Side, checked_row, place, query_side, reading_length, stimulus_length};
 
 /// The subject recorded for a text candidate, which no reader matches.
 const NO_SUBJECT: u32 = u32::MAX;
@@ -31,45 +31,6 @@ pub(crate) fn short_key(key: &Key) -> Hex<6> {
 /// The derive-key context of gallery keys; a change to what a key covers, or to which candidates a key's spec
 /// admits, changes it.
 const KEY_CONTEXT: &str = "thought-embeddings the-verdict gallery v2";
-
-/// One side of a gallery (its queries, or its candidate universe) in columns.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Side {
-  /// Reading rows (queries, reader candidates) or text indexes (text candidates).
-  rows: Vec<u32>,
-  /// Subjects, [`NO_SUBJECT`] for texts.
-  subject: Vec<u32>,
-  /// Stimulus content ids.
-  stimulus: Vec<u64>,
-  /// Word counts in the gallery's unit, NaN when unknown.
-  length: Vec<f64>,
-  /// Presentation places ([`Readings::place`]), [`UNKNOWN_PLACE`] when unknown or for a text.
-  place: Vec<u64>,
-}
-
-impl Side {
-  /// Appends one entry.
-  fn push(&mut self, row: u32, subject: u32, stimulus: u64, length: f64, place: u64) {
-    self.rows.push(row);
-    self.subject.push(subject);
-    self.stimulus.push(stimulus);
-    self.length.push(length);
-    self.place.push(place);
-  }
-
-  /// Feeds every column into a key.
-  fn hash(&self, hasher: &mut blake3::Hasher) {
-    hasher.update(&(self.rows.len() as u64).to_le_bytes());
-
-    for index in 0..self.rows.len() {
-      hasher.update(&self.rows[index].to_le_bytes());
-      hasher.update(&self.subject[index].to_le_bytes());
-      hasher.update(&self.stimulus[index].to_le_bytes());
-      hasher.update(&self.length[index].to_bits().to_le_bytes());
-      hasher.update(&self.place[index].to_le_bytes());
-    }
-  }
-}
 
 /// The queries of one scoring and the universe their candidates come from, built from a [`GallerySpec`].
 ///
@@ -426,28 +387,39 @@ impl Gallery {
   pub fn candidates(&self, query: usize, out: &mut Vec<u32>) {
     out.clear();
 
-    let subject = self.queries.subject[query];
-    let spec = self.spec;
-    let bin = spec.length_bin(self.queries.length[query]);
-    let universe = &self.universe;
-
-    // A banded query of unknown length has no bin, so no candidate.
-    if spec.band().is_some() && bin.is_none() {
+    let Some(admits) = self.admits(query) else {
       return;
-    }
+    };
 
     // Construction caps the universe at u32::MAX entries.
-    let size = u32::try_from(universe.rows.len()).unwrap_or(u32::MAX);
+    let size = u32::try_from(self.universe.rows.len()).unwrap_or(u32::MAX);
 
-    for candidate in 0..size {
-      let index = candidate as usize;
-      let other_reader = universe.subject[index] != subject;
-      let same_bin = spec.band().is_none() || spec.length_bin(universe.length[index]) == bin;
+    out.extend((0..size).filter(|&candidate| admits(candidate as usize)));
+  }
 
-      if other_reader && same_bin {
-        out.push(candidate);
-      }
+  /// The test [`Gallery::candidates`] makes of each universe entry for `query`: another subject's entry and, on a
+  /// banded gallery, one in the query's length bin; `None` when a banded query of unknown length has no bin, so no
+  /// candidate. [`Gallery::presentation`] reads candidates through the same test; [`Gallery::candidates`]'s example
+  /// shows it.
+  fn admits(&self, query: usize) -> Option<impl Fn(usize) -> bool + '_> {
+    let spec = self.spec;
+    let bin = spec.length_bin(self.queries.length[query]);
+
+    if spec.band().is_some() && bin.is_none() {
+      return None;
     }
+
+    let subject = self.queries.subject[query];
+    let universe = &self.universe;
+
+    Some(move |index: usize| {
+      universe.subject[index] != subject && (spec.band().is_none() || spec.length_bin(universe.length[index]) == bin)
+    })
+  }
+
+  /// The subject of query `query`; [`CutSums`](crate::CutSums)'s example shows the clusters it gives.
+  pub(crate) fn query_subject(&self, query: usize) -> u32 {
+    self.queries.subject[query]
   }
 
   /// Whether universe entry `candidate` is a positive of query `query`.
@@ -464,62 +436,4 @@ impl Gallery {
 /// Whether two lengths are both known and at most `tol` apart.
 pub(crate) fn within(a: f64, b: f64, tol: u32) -> bool {
   (a - b).abs() <= f64::from(tol)
-}
-
-/// A reading's own word count as a gallery length, NaN when unknown.
-fn reading_length(readings: &Readings, row: usize) -> f64 {
-  readings.length(row).map_or(f64::NAN, f64::from)
-}
-
-/// A reading's stimulus length (`medians`, from [`Readings::stimulus_lengths`]) as a gallery length, NaN when its
-/// stimulus has no reading of known length.
-fn stimulus_length(readings: &Readings, medians: &BTreeMap<u64, f64>, row: usize) -> f64 {
-  medians.get(&readings.stimulus(row)).copied().unwrap_or(f64::NAN)
-}
-
-/// A reading's presentation place, [`UNKNOWN_PLACE`] when unknown.
-fn place(readings: &Readings, row: usize) -> u64 {
-  readings.place(row).unwrap_or(UNKNOWN_PLACE)
-}
-
-/// `row` as a u32, refused when it is past `readings`.
-fn checked_row(readings: &Readings, row: usize) -> Result<u32, VerdictError> {
-  if row >= readings.len() {
-    return Err(VerdictError::Gallery(format!(
-      "row {row} is past the {} readings",
-      readings.len()
-    )));
-  }
-
-  // `Readings::new` caps the reading count at u32::MAX.
-  u32::try_from(row).map_err(|_| VerdictError::Gallery(format!("row {row} does not fit a u32")))
-}
-
-/// The labelled queries of `rows`, with lengths from `length`, and the count of rows without a stimulus.
-fn query_side(
-  readings: &Readings,
-  rows: &[usize],
-  length: impl Fn(usize) -> f64,
-) -> Result<(Side, usize), VerdictError> {
-  let mut side = Side::default();
-  let mut unlabelled = 0;
-
-  for &row in rows {
-    let index = checked_row(readings, row)?;
-
-    if readings.stimulus(row) == 0 {
-      unlabelled += 1;
-      continue;
-    }
-
-    side.push(
-      index,
-      readings.subject(row),
-      readings.stimulus(row),
-      length(row),
-      place(readings, row),
-    );
-  }
-
-  Ok((side, unlabelled))
 }

@@ -238,53 +238,74 @@ fn a_design_residual_removes_a_shared_drift_in_its_span_and_refuses_a_dependent_
   ));
 }
 
+/// The paired test of a shared-pattern group of `subjects` against the floor `values`, the floor named `floor`.
+fn paired(subjects: usize, floor: &str, values: &[f64]) -> SharedMean {
+  let (stimuli, dim) = (20, 3);
+  let names = names(subjects);
+  let brain = blocks(subjects, stimuli, dim, 1.0, 11, 0);
+  let encoders = vec!["group encoder"; subjects];
+  let trained_on = ModelFit::declared(["T1", "T2", "T3"]);
+  let request = SharedMeanRequest {
+    brain: SubjectBlocks {
+      subjects: &names,
+      stimuli,
+      dim,
+      values: &brain,
+    },
+    floor: SubjectBlocks {
+      subjects: &names,
+      stimuli,
+      dim,
+      values,
+    },
+    floor_name: floor,
+    encoders: &encoders,
+    trained_on: &trained_on,
+    residual: &Residual::Mean,
+    options: FlipOptions::default(),
+  };
+
+  shared_mean_test(&request, &Cancel::new()).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// The reading of a paired test, `None` when it was refused.
+fn reading(shared: &SharedMean) -> Option<FlipReading> {
+  match shared {
+    SharedMean::Tested(report) => Some(report.reading),
+    SharedMean::Refused(_) => None,
+  }
+}
+
 #[test]
 fn the_paired_test_reads_a_floor_that_rejects_as_design_shared() {
   let (subjects, stimuli, dim) = (8, 20, 3);
-  let names = names(subjects);
-  let brain = blocks(subjects, stimuli, dim, 1.0, 11, 0);
-  let noise = blocks(subjects, stimuli, dim, 0.0, 12, 0);
   let lengths = blocks(subjects, stimuli, dim, 1.0, 13, 0);
-  let encoders = vec!["group encoder"; subjects];
-  let trained_on = ModelFit::declared(["T1", "T2", "T3"]);
 
-  let request = |floor: &'static str, values: &[f64]| -> Result<SharedMean, VerdictError> {
-    let request = SharedMeanRequest {
-      brain: SubjectBlocks {
-        subjects: &names,
-        stimuli,
-        dim,
-        values: &brain,
-      },
-      floor: SubjectBlocks {
-        subjects: &names,
-        stimuli,
-        dim,
-        values,
-      },
-      floor_name: floor,
-      encoders: &encoders,
-      trained_on: &trained_on,
-      residual: &Residual::Mean,
-      options: FlipOptions::default(),
-    };
+  // An arm that keeps the design's shared structure (epoch lengths) rejects as well.
+  let design = paired(subjects, "noise EEG, word-length epochs", &lengths);
 
-    shared_mean_test(&request, &Cancel::new())
-  };
-
-  let reading = |shared: &SharedMean| match shared {
-    SharedMean::Tested(report) => Some(report.reading),
-    SharedMean::Refused(_) => None,
-  };
-
-  // A noise arm shares nothing; an arm that keeps the design's shared structure (epoch lengths) rejects as well.
-  let about = request("noise EEG", &noise).unwrap_or_else(|error| panic!("{error}"));
-  let design = request("noise EEG, word-length epochs", &lengths).unwrap_or_else(|error| panic!("{error}"));
-
-  assert_eq!(reading(&about), Some(FlipReading::AboutBrains), "{about}");
   assert_eq!(reading(&design), Some(FlipReading::DesignShared), "{design}");
   assert!(design.to_string().contains("design-shared structure"), "{design}");
-  assert!(about.to_string().contains("smallest attainable 7.8125e-3"), "{about}");
+}
+
+#[test]
+fn a_silent_floor_is_read_only_when_it_is_fine_enough_and_never_as_about_brains() {
+  // Eight subjects: the floor's smallest p, 1/128, is above a tenth of alpha, so its silence is not read.
+  let coarse = paired(8, "noise EEG", &blocks(8, 20, 3, 0.0, 12, 0));
+
+  assert_eq!(reading(&coarse), Some(FlipReading::FloorTooCoarse), "{coarse}");
+  assert!(coarse.to_string().contains("smallest attainable 7.8125e-3"), "{coarse}");
+
+  // Ten subjects: 1/512 is within a tenth of alpha, and the silent floor rules out only what it carries.
+  let fine = paired(10, "noise EEG", &blocks(10, 20, 3, 0.0, 12, 0));
+
+  assert_eq!(reading(&fine), Some(FlipReading::NotFromFloor), "{fine}");
+  assert!(fine.to_string().contains("necessary, not sufficient"), "{fine}");
+  assert!(!fine.to_string().contains("about brains:"), "{fine}");
+  assert!(
+    FLIP_CLAIM.contains("brain-free floor"),
+    "the claim carries the floor sentence"
+  );
 }
 
 #[test]

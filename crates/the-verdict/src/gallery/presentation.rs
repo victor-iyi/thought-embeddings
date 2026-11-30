@@ -145,24 +145,16 @@ impl Gallery {
       return false;
     };
 
-    let spec = self.spec;
-    let bin = spec.length_bin(self.queries.length[query]);
-
-    // A banded query of unknown length has no bin, so no candidate.
-    if spec.band().is_some() && bin.is_none() {
+    let Some(admits) = self.admits(query) else {
       return false;
-    }
+    };
 
-    let subject = self.queries.subject[query];
     let universe = &self.universe;
     let mut positive_here = false;
 
-    for index in 0..universe.rows.len() {
-      // `own` is known, so an unknown place never equals it.
-      let here = universe.place[index] == own;
-      let candidate = here
-        && universe.subject[index] != subject
-        && (spec.band().is_none() || spec.length_bin(universe.length[index]) == bin);
+    for (index, &place) in universe.place.iter().enumerate() {
+      // `own` is known, so an unknown place never equals it; an entry at another place is passed over first.
+      let candidate = place == own && admits(index);
 
       if !candidate {
         continue;

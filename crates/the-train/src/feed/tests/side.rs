@@ -9,7 +9,7 @@ use the_store::Cancel;
 
 use super::reference::upload;
 use super::support::{FIXTURES, Fixture, Folded, Result, SEED, epoch, folded, options, same};
-use crate::feed::device::Samples;
+use crate::feed::assemble::Samples;
 use crate::feed::host::HostStep;
 use crate::feed::{Feed, FeedMode, FeedOptions, MaskSource, StepPlan};
 use crate::objective::StepMasks;

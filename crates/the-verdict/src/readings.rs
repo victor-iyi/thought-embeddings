@@ -292,35 +292,6 @@ impl Readings {
     Some(positions[row]).filter(|&position| position != UNKNOWN_POSITION)
   }
 
-  /// Whether any reading has a known presentation position.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use the_verdict::{ReadingColumns, Readings};
-  ///
-  /// let readings = Readings::new(ReadingColumns {
-  ///   subjects: vec!["A".into()],
-  ///   tasks: vec!["t".into()],
-  ///   subject: vec![0],
-  ///   task: vec![0],
-  ///   stimulus: vec![1],
-  ///   length: vec![3],
-  ///   recording: None,
-  /// })?;
-  ///
-  /// assert!(!readings.has_positions());
-  /// assert!(readings.with_positions(vec![4])?.has_positions());
-  /// # Ok::<(), the_verdict::VerdictError>(())
-  /// ```
-  #[must_use]
-  pub fn has_positions(&self) -> bool {
-    self
-      .positions
-      .as_ref()
-      .is_some_and(|positions| positions.iter().any(|&position| position != UNKNOWN_POSITION))
-  }
-
   /// Where reading `row` was presented: its task and its position, one number, `None` when the position is unknown.
   ///
   /// # Panics

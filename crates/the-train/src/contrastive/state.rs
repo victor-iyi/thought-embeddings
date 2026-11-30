@@ -228,6 +228,7 @@ impl ContrastiveFit {
     self.done = cursor.done;
     self.step = cursor.step;
     self.packed = cursor.packed;
+    self.note_host();
     self.feed = None;
 
     Ok(())

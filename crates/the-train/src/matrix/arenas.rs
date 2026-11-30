@@ -1,6 +1,6 @@
 //! [`Arenas`]: the resident arenas one worker shares between the runs it trains, at most one per slot.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -92,6 +92,8 @@ pub struct Arenas {
   tally: Mutex<ArenaTally>,
   /// How long each build waits before it starts: zero, unless a test widens the window two runs can meet in.
   pause: Duration,
+  /// The most host bytes one run's feed held: what `slots = "auto"` counts against unified memory.
+  host_peak: AtomicU64,
 }
 
 impl Arenas {
@@ -103,6 +105,7 @@ impl Arenas {
       held: Mutex::new(Vec::new()),
       tally: Mutex::new(ArenaTally::default()),
       pause: Duration::ZERO,
+      host_peak: AtomicU64::new(0),
     }
   }
 
@@ -258,6 +261,39 @@ impl Arenas {
   #[must_use]
   pub fn in_use(&self) -> usize {
     self.entries().iter().filter(|entry| entry.in_use()).count()
+  }
+
+  /// Notes that a run's feed held `bytes` on the host; the pool keeps the most any run noted.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::matrix::Arenas;
+  ///
+  /// let arenas = Arenas::new(1);
+  /// arenas.note_host(3 << 20);
+  /// arenas.note_host(1 << 20);
+  ///
+  /// assert_eq!(arenas.host_peak(), 3 << 20, "the most, never lowered");
+  /// ```
+  pub fn note_host(&self, bytes: usize) {
+    self
+      .host_peak
+      .fetch_max(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::AcqRel);
+  }
+
+  /// The most host bytes any run's feed noted with [`note_host`](Self::note_host); 0 before one did.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::matrix::Arenas;
+  ///
+  /// assert_eq!(Arenas::new(1).host_peak(), 0);
+  /// ```
+  #[must_use]
+  pub fn host_peak(&self) -> u64 {
+    self.host_peak.load(Ordering::Acquire)
   }
 
   /// What happened so far.

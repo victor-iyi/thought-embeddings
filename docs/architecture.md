@@ -9,7 +9,7 @@ crates, the store and the threads. The path of the data is on the [map](README.m
 Burn, and three edges a test forbids are barred](img/arch-crates.svg)
 
 Read it bottom up. Dashed crates are placeholders. The exact edges are in each crate's `Cargo.toml`; two sit behind a
-feature: `net` for `the-ingest` and `the-hub` -> `the-io`, `testing` for `the-bench` -> `the-adapter` and
+feature: `net` for `the-ingest` and `the-hub` -> `the-io`, `fixtures` for `the-bench` -> `the-adapter` and
 `the-train`. The facade's re-exports live in `crates/the/src/lib.rs`.
 
 The shape is deliberate. Tests in `crates/the-store/src/lockfile/tests/resolved.rs` hold the first, second and fourth

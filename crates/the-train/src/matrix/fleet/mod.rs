@@ -119,7 +119,10 @@ pub fn matrix(
     let found = bound_of(&reading, &rows, &pending, exec);
     let found = match found {
       Err(error) if fleet.force => {
-        tracing::warn!(%error, "the disk bound was not computed; starting anyway, as asked");
+        tracing::warn!(
+          error = %the_store::WithCauses(&error),
+          "the disk bound was not computed; starting anyway, as asked"
+        );
         None
       }
       found => Some(found?),

@@ -57,7 +57,7 @@ pub const EPOCH: &str = "synthetic-epoch";
 pub const UNIT: &str = "update";
 
 /// The selection value the synthetic score feeds: the fixture card's `rank_percentile` value.
-pub const SELECTION_VALUE: f64 = 0.944_802_285_528_092;
+pub const SELECTION_VALUE: f64 = 0.956_521_739_130_434_9;
 
 /// The metric the synthetic selection reads, as Verdict tags it (`{"metric": ...}`).
 pub const SELECTION_METRIC: &str = "rank_percentile";
@@ -364,4 +364,28 @@ pub fn plan(store: &Store, runs: &[Synthetic]) -> Result<Key, RunsError> {
   let (artifact, _) = plan::publish(&local, &file)?;
 
   Ok(artifact.manifest.key)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{CARD, SELECTION_METRIC, SELECTION_VALUE};
+
+  #[test]
+  fn the_selection_value_is_the_fixture_cards_value_of_the_selection_metric() -> Result<(), serde_json::Error> {
+    let card: serde_json::Value = serde_json::from_str(CARD)?;
+    let value = card["metrics"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .find(|metric| metric["name"]["metric"] == SELECTION_METRIC)
+      .and_then(|metric| metric["value"].as_f64());
+
+    assert_eq!(
+      value,
+      Some(SELECTION_VALUE),
+      "regenerate the constant with the fixtures"
+    );
+
+    Ok(())
+  }
 }

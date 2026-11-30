@@ -44,7 +44,10 @@ impl<'s> Ahead<'s> {
     match started {
       Ok(thread) => Some(Self { index, cancel, thread }),
       Err(error) => {
-        tracing::warn!(%error, "the next run could not be prepared ahead; it is checked at its pick");
+        tracing::warn!(
+          error = %the_store::WithCauses(&error),
+          "the next run could not be prepared ahead; it is checked at its pick"
+        );
         None
       }
     }

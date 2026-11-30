@@ -51,7 +51,8 @@ the dash                                                    # open the address i
 | watch runs in a browser | `the dash`, or `the dash snapshot --plan PLAN --out FILE` for one HTML file |
 | see what the store holds, and free space | `the store status`, `the store gc` (reports), `the store gc --apply` |
 
-`the COMMAND --help` lists every flag; `--json` makes any command print JSON. An id or a [key](glossary.md#key) may
+`the COMMAND --help` lists every flag; `--json` makes every built command print JSON (`transfer`, `decode` and
+`lens` are not built yet and only say so). An id or a [key](glossary.md#key) may
 be cut to its first characters.
 
 ## Where things live
@@ -173,6 +174,7 @@ before you hand work over; its flags run one part.
 | `cd bindings/python && uv run python -m pytest -q` | the Python tests |
 
 [testguard](glossary.md#testguard) (`tools/testguard`) runs the Rust tests under the memory and time budgets in
-`ci/budgets.toml`. With `run --cache DIR` (`TESTGUARD_CACHE` for `scripts/check.sh`), a binary that passed is
+`ci/budgets.toml`, whose header states the rule the figure shows (`tools/testguard/src/budgets/mod.rs`,
+`Budgets::render`). With `run --cache DIR` (`TESTGUARD_CACHE` for `scripts/check.sh`), a binary that passed is
 skipped while nothing it reads has changed. A new test binary needs an entry; measure it, never guess:
 `cargo run -q -p the-testguard -- run --update-budgets -- --package the-verdict`.

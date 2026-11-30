@@ -7,12 +7,12 @@ use the_store::Cancel;
 
 use crate::bits::{BITS_ALPHA, card_bits};
 use crate::metric::{nan_f64_lists, nan_f64s, pooled};
-use crate::rank::{KS, RANKED, Ranking, rank};
+use crate::rank::{KS, Ranking, rank_for_card};
 use crate::stats::binomial::rate_tail;
 use crate::stats::interval_table;
 use crate::{
   Basis, Bits, Bootstrap, Fit, FitBasis, FloorInputs, FloorOutcome, FloorSpec, Gallery, Metric, MetricName, ModelFit,
-  Queries, Readings, ScoreSource, Summary, VerdictError, floor_ranking,
+  Presentation, Queries, Readings, ScoreSource, Summary, VerdictError, floor_ranking,
 };
 
 /// The context of one scoring: the dataset the number names, what was fitted, what the model was trained on, and how
@@ -116,7 +116,8 @@ fn columns_of(ranking: &Ranking, name: MetricName) -> Result<(&[f64], &[f64]), V
 /// Builds the scorecard of `ranking` on `gallery`, comparing it with each floor's ranking on the same queries.
 ///
 /// Its bits bound ([`Bits`]) clusters the scored queries by subject and needs a declared model fit, one gallery size
-/// and the cuts of [`RANKED`] in the rankings; otherwise the card carries the refusal.
+/// and rankings made for a card ([`rank_for_card`], [`floor_ranking`]), which hold the hits at the bits cuts summed
+/// per subject; otherwise the card carries the refusal, and a floor without a bound is listed with its own.
 ///
 /// Each value is the mean over scored queries, its interval a percentile bootstrap over queries, its chance the mean
 /// of per-query chance levels. A top-K metric carries the exact binomial tail of its rounded hit count at its chance
@@ -139,6 +140,22 @@ pub fn scorecard(
   ranking: &Ranking,
   floors: &[(FloorSpec, Ranking)],
   context: &ScoringContext,
+  cancel: &Cancel,
+) -> Result<Scorecard, VerdictError> {
+  let presentation = gallery.presentation(&ranking.queries);
+
+  card_with(gallery, readings, ranking, floors, context, presentation, cancel)
+}
+
+/// [`scorecard`] with the presentation of `ranking`'s queries already read, as [`floor_scorecards`] reads it once
+/// for every floor of a gallery; its examples show it.
+fn card_with(
+  gallery: &Gallery,
+  readings: &Readings,
+  ranking: &Ranking,
+  floors: &[(FloorSpec, Ranking)],
+  context: &ScoringContext,
+  presentation: Option<Presentation>,
   cancel: &Cancel,
 ) -> Result<Scorecard, VerdictError> {
   context.fit.check(gallery, readings, &ranking.rows)?;
@@ -168,7 +185,7 @@ pub fn scorecard(
     fit: context.fit.basis(),
     model: context.model.clone(),
     non_finite_candidates: gallery.non_finite_candidates(),
-    presentation: gallery.presentation(&ranking.queries),
+    presentation,
   };
 
   // Columns in metric order, each metric's model column followed by its floors' columns.
@@ -238,7 +255,7 @@ pub fn scorecard(
     hit_at: ranking.hit_at.clone(),
   };
 
-  let bits = card_bits(gallery, readings, ranking, floors, &context.model, BITS_ALPHA);
+  let bits = card_bits(gallery, ranking, floors, &context.model, BITS_ALPHA);
 
   Ok(Scorecard {
     metrics,
@@ -304,12 +321,22 @@ pub fn floor_scorecards(
   context: &ScoringContext,
   cancel: &Cancel,
 ) -> Result<Vec<(FloorSpec, Scorecard)>, VerdictError> {
+  // Every floor of one gallery scores the same queries (exclusion depends on the gallery alone), so their
+  // presentation, a walk of the universe per query, is read once; a floor that scored others reads its own.
+  let first = floors.first().map(|(_, ranking)| ranking);
+  let shared = first.map(|ranking| gallery.presentation(&ranking.queries));
+
   floors
     .iter()
     .map(|(spec, ranking)| {
+      let presentation = match (first, shared) {
+        (Some(first), Some(shared)) if first.queries == ranking.queries => shared,
+        _ => gallery.presentation(&ranking.queries),
+      };
+
       Ok((
         spec.clone(),
-        scorecard(gallery, readings, ranking, &[], context, cancel)?,
+        card_with(gallery, readings, ranking, &[], context, presentation, cancel)?,
       ))
     })
     .collect()
@@ -319,7 +346,7 @@ pub fn floor_scorecards(
 ///
 /// # Errors
 ///
-/// The errors of [`rank`], [`floor_ranking`] and [`scorecard`].
+/// The errors of [`rank_for_card`], [`floor_ranking`] and [`scorecard`].
 ///
 /// # Examples
 ///
@@ -369,7 +396,7 @@ pub fn evaluate(
   context: &ScoringContext,
   cancel: &Cancel,
 ) -> Result<Scorecard, VerdictError> {
-  let ranking = rank(gallery, source, &RANKED, cancel)?;
+  let ranking = rank_for_card(gallery, source, cancel)?;
   let mut floor_rankings = Vec::with_capacity(floors.len());
 
   for spec in floors {

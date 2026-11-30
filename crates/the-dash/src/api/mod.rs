@@ -39,11 +39,11 @@ mod view;
 pub use columns::{Axis, Point, reduce};
 pub use now::free_bytes;
 
-pub(crate) use columns::Columns;
 #[cfg(test)]
 pub(crate) use columns::RunColumns;
+pub(crate) use columns::{Columns, Tailed};
 pub(crate) use compare::ScoreRole;
-pub(crate) use now::{JUST_FINISHED, Now, Plans, StoreDisk, now_message};
+pub(crate) use now::{JUST_FINISHED, Note, Now, Plans, StoreDisk, now_message};
 pub(crate) use route::ApiRoute;
 pub(crate) use runs::{encoded, now_unix_ms, settle};
 pub(crate) use serve::get_async;

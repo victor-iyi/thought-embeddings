@@ -371,6 +371,7 @@ fn the_rank_workload_counts_its_candidate_passes() -> Result<(), VerdictError> {
     &gallery,
     &cosine,
     &KS,
+    true,
     &cancel,
     crate::rank::SCORE_BUDGET_BYTES,
     &passes,

@@ -1,6 +1,8 @@
 //! The arithmetic of the bits bound: the cuts below a gallery size, Chernoff-KL lower bounds on the rank's CDF at
 //! them, and the largest upper entropy those bounds allow, in closed form.
 
+use super::{Bits, BitsBasis, BitsBound, BitsForm, CLUSTER_ESTIMAND, ClusterKey, POOLED_LABEL};
+use crate::MetricName;
 use crate::stats::as_f64;
 use crate::stats::binomial::kl_lower;
 
@@ -11,6 +13,68 @@ pub const BITS_CUTS: [u32; 11] = [1, 4, 16, 64, 256, 1024, 4096, 16_384, 65_536,
 /// The cuts of [`BITS_CUTS`] below `n`, rising.
 pub(super) fn cuts_below(n: u32) -> Vec<u32> {
   BITS_CUTS.iter().copied().filter(|&cut| cut < n).collect()
+}
+
+/// The mean CDFs a bound is read from, at its cuts: over clusters, over queries, and of the chance hits when known.
+pub(super) struct Cdfs {
+  /// The unweighted mean over clusters of each cluster's mean hit probability.
+  pub(super) cluster: Vec<f64>,
+  /// The mean over queries.
+  pub(super) pooled: Vec<f64>,
+  /// The cluster form of the chance hits, when known.
+  pub(super) chance: Option<Vec<f64>>,
+}
+
+/// What a bound's basis counts and names.
+pub(super) struct Units<'a> {
+  /// The clusters that hold queries.
+  pub(super) clusters: usize,
+  /// The scored queries.
+  pub(super) queries: usize,
+  /// What a cluster is.
+  pub(super) key: ClusterKey,
+  /// The one model.
+  pub(super) model: &'a str,
+  /// The one gallery size.
+  pub(super) n: u32,
+}
+
+/// The bound of `cdfs` at `cuts` (those of [`BITS_CUTS`] below `units.n`), at `alpha`.
+pub(super) fn bound(cdfs: Cdfs, units: &Units<'_>, cuts: &[u32], alpha: f64) -> Bits {
+  let n = units.n;
+  let chance = cdfs.chance.map_or(f64::NAN, |cdf| plug_in_bits(&cdf, cuts, n));
+
+  let form = |cdf: Vec<f64>, units: usize| {
+    let lows = cdf_lows(&cdf, units, alpha);
+
+    BitsForm {
+      lower: majorant_bits(&lows, cuts, n),
+      point: plug_in_bits(&cdf, cuts, n),
+      cdf,
+      lows,
+      units,
+    }
+  };
+
+  Bits::Bound(Box::new(BitsBound {
+    name: MetricName::BitsLowerBound,
+    basis: BitsBasis {
+      clusters: units.clusters,
+      key: units.key,
+      model: units.model.to_owned(),
+      n,
+      gallery_key: None,
+      cuts: cuts.to_vec(),
+      alpha,
+      queries: units.queries,
+      estimand: CLUSTER_ESTIMAND.replace("{n}", &n.to_string()),
+    },
+    cluster: form(cdfs.cluster, units.clusters),
+    pooled: form(cdfs.pooled, units.queries),
+    pooled_label: POOLED_LABEL.to_owned(),
+    chance,
+    floors: Vec::new(),
+  }))
 }
 
 /// One-sided lower bounds on the CDF at each cut, from its mean `cdf` over `units` independent units: each at

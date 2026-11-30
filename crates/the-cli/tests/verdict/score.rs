@@ -321,26 +321,20 @@ fn the_default_floors_leave_out_the_ones_a_band_makes_vacuous() -> TestResult {
     .ok_or("floors")?
     .clone();
 
-  // Bins of 3 words: length 2 matches every candidate of a bin and equals chance; length 1 still tells 4 from 6.
-  assert_eq!(
-    floors.len(),
-    6,
-    "length 0 and 1, position and the three signatures: length 2 equals chance in a bin of 3 words"
-  );
+  // Bins of 3 words: only a tolerance of 3 or more matches every candidate of a bin whatever its lengths (a median
+  // may end in .5, so 3 and 5.5 share a bin that length 2 still splits), so every default length floor is kept.
+  assert_eq!(floors.len(), 7, "length 0, 1 and 2, position and the three signatures");
 
   let words = run_case(&["--gallery", "cross-reader-band:1"])?;
   let out = text(&words.stdout);
 
-  assert!(
-    out.contains("length +-2: left out") && !out.contains("length +-1: left out"),
-    "{out}"
-  );
+  assert!(!out.contains("left out"), "{out}");
 
   // Asked for by name, a vacuous floor still runs, and the output says what it is.
-  let asked = run_case(&["--gallery", "cross-reader-band:1", "--floors", "length:2"])?;
+  let asked = run_case(&["--gallery", "cross-reader-band:1", "--floors", "length:3"])?;
 
   assert!(
-    text(&asked.stdout).contains("length +-2: kept as asked"),
+    text(&asked.stdout).contains("length +-3: kept as asked"),
     "{}",
     text(&asked.stdout)
   );
