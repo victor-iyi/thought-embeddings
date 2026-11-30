@@ -5,10 +5,12 @@ crates, the store and the threads. The path of the data is on the [map](README.m
 
 ## The crates
 
-![The crates in eight bands, hosts at the top and the base at the bottom; a crate depends only on its own band or a
-band below](img/arch-crates.svg)
+![The crates on eight bands: a crate needs only its own band or a band below, nothing below the models band reaches
+Burn, and three edges a test forbids are barred](img/arch-crates.svg)
 
-Read it bottom up. Dashed crates are placeholders. The facade's re-exports live in `crates/the/src/lib.rs`.
+Read it bottom up. Dashed crates are placeholders. The exact edges are in each crate's `Cargo.toml`; two sit behind a
+feature: `net` for `the-ingest` and `the-hub` -> `the-io`, `testing` for `the-bench` -> `the-adapter` and
+`the-train`. The facade's re-exports live in `crates/the/src/lib.rs`.
 
 The shape is deliberate. Tests in `crates/the-store/src/lockfile/tests/resolved.rs` hold the first, second and fourth
 rule:
@@ -23,8 +25,8 @@ rule:
 
 ## The store: a recipe becomes a key
 
-![How a recipe becomes a key: kind, producer name, version and closure, canonical parameters, then each input are
-written as length-prefixed fields and hashed with BLAKE3 into a 32-byte key](img/core-key-fields.svg)
+![A recipe's seven fields, each written as its length and then its bytes, fall in order into BLAKE3, which lets out a
+32-byte key](img/core-key-fields.svg)
 
 A [recipe](glossary.md#recipe) is everything that decides a result. Its hash is the [key](glossary.md#key), and the
 key is the artifact's name on disk (`crates/the-store/src/key/mod.rs`, `Recipe::key`).
@@ -36,32 +38,15 @@ key is the artifact's name on disk (`crates/the-store/src/key/mod.rs`, `Recipe::
 | parameters | every setting that changes the output, in one [canonical](glossary.md#canonical-parameters) form | `{"step":50,"window":350}` |
 | [inputs](glossary.md#input) | the keys or hashes it was made from, in order | a recording's key |
 
-Change any part and the key changes. Field order and number spelling do not: `350.0` and `350` give one key.
+Change any part and the key changes. Field order and number spelling do not: `350.0` and `350` give one key. The
+figure hashes the recipe that `the_key_encoding_is_stable` pins (`crates/the-store/src/key/tests.rs`), in derive-key
+mode under the context string `thought-embeddings 2026-11 artifact key v1`. Its params are
+`{"window":350.0,"tasks":["SR","NR"],"lr":0.001}`, 45 bytes in canonical form; the figure shortens the list.
 
 ## The store: a hit and a miss
 
-```mermaid
-sequenceDiagram
-  participant C as caller
-  participant S as Store
-  participant R as remote tier
-  participant P as produce
-  C->>S: get_or_create(recipe, produce)
-  S->>S: checked copy in objects/?
-  alt it is there
-    S-->>C: Hit
-  else the remote tier holds the key
-    S->>S: take the key's lock, look again
-    S->>R: fetch into tmp/
-    S->>S: check, rename into objects/
-    S-->>C: Fetched
-  else nobody has it
-    S->>P: run produce in tmp/
-    P-->>S: files
-    S->>S: hash, write manifest, flush, rename
-    S-->>C: Created
-  end
-```
+![Three callers ask the store at once: one key is a hit, one is fetched from the remote tier and one is produced, each
+miss under its key's lock and published from tmp/ by one rename](img/store-hit-miss.svg)
 
 `Store::get_or_create` is the one way to make anything costly (`crates/the-store/src/store/produce.rs`). It runs
 `produce` only on a miss.
@@ -83,8 +68,8 @@ cargo run -p the-store --example early_cutoff   # a recipe keyed on a group hash
 
 ## The store on disk
 
-![The store's seven folders: a new artifact is staged in tmp and renamed into objects under its shard and key; stamps,
-pins, locks, sources and quarantine sit beside them](img/store-layout.svg)
+![The store as a cabinet of folders, with an artifact staged in tmp/ and the same folder renamed into objects/ under
+its shard and key](img/store-layout.svg)
 
 The store is `$THE_STORE`, else `res/store` in the [workspace](glossary.md#workspace). A published artifact is never
 rewritten, so readers [memory-map](glossary.md#mmap) its files.
@@ -96,8 +81,19 @@ rewritten, so readers [memory-map](glossary.md#mmap) its files.
 | [garbage collection](glossary.md#gc) | removes what no pin reaches, through inputs; reports only, unless `--apply` |
 | [remote tier](glossary.md#tier-remote) | a second folder of whole artifacts (`--remote DIR`, else `THE_STORE_REMOTE`); a miss looks there before it computes |
 
-A new artifact is copied to the tier when one is attached. `stamps/`, `locks/` and `sources/` describe one machine
-and never go there.
+| Folder | Holds |
+| --- | --- |
+| `objects/<shard>/<key>/` | published artifacts; the shard is the key's first two hex digits |
+| `tmp/<key>-<suffix>/` | work in progress, hidden from readers; the manifest is written last |
+| `stamps/<key>.json` | one stamp per verified artifact |
+| `pins/<name>` | one pin per name |
+| `locks/<key>.lock` | one lock file per key: one producer at a time |
+| `sources/<id>.json` | the fingerprint of one source file |
+| `quarantine/` | copies that failed a check |
+| `local/` | machine areas (`downloads`, `compute`, `live`), made on first use |
+
+`Store::open` makes the first seven. A new artifact is copied to the tier when one is attached. `stamps/`, `locks/`,
+`sources/` and `local/` describe one machine and never go there.
 
 ```sh
 the store status    # counts: artifacts, bytes, pins, staging, quarantine, the tier
@@ -106,12 +102,13 @@ the store gc        # what would go; add --apply to remove it
 
 ## Re-keying and closures
 
-![A closure is what one crate alone compiles: the-ingest, the-data and the-view share the store and the IR and differ
-elsewhere, so an upgrade of rustls, behind the net feature, moves none of their keys](img/store-closures.svg)
+![An upgrade of rustls gives a new closure hash only to the facade and the hosts, which turn net on, while the-ingest,
+the-data and the-view keep their keys](img/store-closures.svg)
 
 Work runs again only when a key moves: a [re-key](glossary.md#re-key). A key moves only when a part of its recipe
-does. The closure is the part that tracks dependencies; it lives in `closures.lock`, written by
-`cargo run -p the-testguard -- closures`.
+does. The closure is the part that tracks dependencies: what one crate alone compiles, on every target. A
+dev-dependency and a feature another crate turns on are left out, and a workspace crate counts by name only. The
+closures live in `closures.lock`, written by `cargo run -p the-testguard -- closures`.
 
 | Change | What gets a new key |
 | --- | --- |
@@ -127,12 +124,14 @@ So a refactor should leave `Cargo.lock` alone.
 
 ## Threads and waiting
 
-![Threads, lanes and the waits each may make: plain threads call block_on, the runtime awaits the two file lanes and the
-rayon pool and never blocks, and a blocking call from a runtime thread or a rayon worker is refused](img/concurrency-threads.svg)
+![A task's round trip from a plain thread through the runtime to the compute pool and the file lanes and back, then
+block_on refused on a runtime worker and on a rayon worker](img/concurrency-threads.svg)
 
 Async is for waiting, rayon is for computing. `the-io` holds the one [async runtime](glossary.md#async-runtime)
 (`crates/the-io/src/lib.rs`); the store holds the two [lanes](glossary.md#lane) for blocking file calls
-(`crates/the-store/src/io.rs`).
+(`crates/the-store/src/io.rs`). The call lane runs whole store calls, which may take a key's lock; the leaf lane runs
+single file calls and never takes one, so a locked call can always wait on it. A store call on a runtime thread panics
+in debug builds.
 
 | You are on | Use |
 | --- | --- |

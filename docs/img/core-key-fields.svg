@@ -1,160 +1,258 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="key-title key-desc">
-  <title id="key-title">How a recipe becomes a key</title>
-  <desc id="key-desc">The parts of a recipe are written as length-prefixed fields, in order: kind, producer name, producer version, producer closure, the parameters as canonical JSON, then the input count and each 32-byte input. BLAKE3 in derive-key mode hashes those bytes into the 32-byte key, and the key's first two hex digits name its folder under objects.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-labelledby="core-key-fields-title core-key-fields-desc">
+  <title id="core-key-fields-title">How a recipe becomes a key</title>
+  <desc id="core-key-fields-desc">In a twelve-second loop the seven fields of one recipe (kind, the producer's name, version and closure, the parameters, the input count and one input) light one by one and drop into a strip as an 8-byte length then their bytes, the parameters in canonical form, and the whole strip falls into BLAKE3, whose rotor turns once and lets out a 32-byte key, ee2b9448…7f4e6c28, whose hash chip lands in a drawer of the store.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .muted { fill: #59636e; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
-    .value { fill: #59636e; font-size: 11px; }
-    .cell { fill: #1f2328; font-size: 11px; }
-    .note { fill: #59636e; font-size: 11px; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .len { fill: #eaeef2; stroke: #d1d9e0; }
-    .bytes { fill: #ffffff; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .accent { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .val { font-size: 10.5px; }
+    .cell { font-size: 10px; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .head { fill: #8c959f; }
+    .len { fill: #fbefff; stroke: #c297ff; }
+    .arch-ink { fill: #8250df; }
+    .arch-fill { fill: #8250df; }
+    .arch-line { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .hopper { fill: #fbefff; stroke: #c297ff; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .glow { fill: none; stroke: #8250df; stroke-width: 2.5; opacity: 0; }
+    .token { fill: #8250df; opacity: 0; }
+    .ticks { stroke: #afb8c1; stroke-width: 16; stroke-dasharray: 1.5 2.5; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted, .value, .note { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .len { fill: #262c36; stroke: #3d444d; }
-      .bytes { fill: #0d1117; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .accent { fill: #4493f8; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
       .wire { stroke: #656c76; }
       .head { fill: #656c76; }
+      .len, .hopper { fill: #231a33; stroke: #8957e5; }
+      .arch-ink, .arch-fill, .token { fill: #ab7df8; }
+      .arch-line { stroke: #ab7df8; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .glow { stroke: #ab7df8; }
+      .ticks { stroke: #656c76; }
+    }
+
+    /* One loop of 12 s. Field i lights at 2.5% + 7% x i and drops into the strip; 52% the strip falls into BLAKE3;
+       64% to 78% the key fills in and is filed; 80% to 92% holds the whole picture; then it empties. */
+    .glow, .token { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .glow { animation-name: lit; }
+    .token { animation-name: drop; }
+    @keyframes lit { 0% { opacity: 0; } 1% { opacity: 1; } 6% { opacity: 1; } 7.5% { opacity: 0; } 100% { opacity: 0; } }
+    @keyframes drop {
+      0% { opacity: 0; transform: translateY(0); }
+      1% { opacity: 1; transform: translateY(0); }
+      5% { opacity: 1; transform: translateY(50px); }
+      6% { opacity: 0; transform: translateY(50px); }
+      7%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    .f0 { animation-delay: -11.7s; }
+    .f1 { animation-delay: -10.86s; }
+    .f2 { animation-delay: -10.02s; }
+    .f3 { animation-delay: -9.18s; }
+    .f4 { animation-delay: -8.34s; }
+    .f5 { animation-delay: -7.5s; }
+    .f6 { animation-delay: -6.66s; }
+
+    .seg { animation: 12s linear infinite; }
+    .seg0 { animation-name: seg0; } @keyframes seg0 { 0%, 7.5% { opacity: 0.15; } 9%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+    .seg1 { animation-name: seg1; } @keyframes seg1 { 0%, 14.5% { opacity: 0.15; } 16%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+    .seg2 { animation-name: seg2; } @keyframes seg2 { 0%, 21.5% { opacity: 0.15; } 23%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+    .seg3 { animation-name: seg3; } @keyframes seg3 { 0%, 28.5% { opacity: 0.15; } 30%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+    .seg4 { animation-name: seg4; } @keyframes seg4 { 0%, 35.5% { opacity: 0.15; } 37%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+    .seg5 { animation-name: seg5; } @keyframes seg5 { 0%, 42.5% { opacity: 0.15; } 44%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+    .seg6 { animation-name: seg6; } @keyframes seg6 { 0%, 49.5% { opacity: 0.15; } 51%, 92% { opacity: 1; } 97%, 100% { opacity: 0.15; } }
+
+    .fall { animation: fall 12s ease-in infinite; opacity: 0; }
+    @keyframes fall { 0%, 51% { opacity: 0; transform: translateY(0); } 52% { opacity: 1; transform: translateY(0); } 56% { opacity: 1; transform: translateY(30px); } 57%, 100% { opacity: 0; transform: translateY(0); } }
+
+    .rotor { transform-box: fill-box; transform-origin: center; animation: spin 12s ease-in-out infinite; }
+    /* seamless: spin turns the rotor one whole turn, so 360 degrees looks the same as 0. */
+    @keyframes spin { 0%, 54% { transform: rotate(0deg); } 66%, 100% { transform: rotate(360deg); } }
+
+    .show { animation: 12s linear infinite; }
+    .k0 { animation-name: k0; } @keyframes k0 { 0%, 63% { opacity: 0.12; } 64.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0.12; } }
+    .k1 { animation-name: k1; } @keyframes k1 { 0%, 65% { opacity: 0.12; } 66.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0.12; } }
+    .k2 { animation-name: k2; } @keyframes k2 { 0%, 67% { opacity: 0.12; } 68.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0.12; } }
+    .k3 { animation-name: k3; } @keyframes k3 { 0%, 69% { opacity: 0.12; } 70.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0.12; } }
+    .hx { animation-name: hx; } @keyframes hx { 0%, 71% { opacity: 0.12; } 72.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0.12; } }
+    .dc { animation-name: dc; } @keyframes dc { 0%, 77% { opacity: 0.12; } 78.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0.12; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
+
   <defs>
-    <marker id="key-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    <marker id="core-key-fields-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="443" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="469" rx="14"/>
+  <path class="wire" d="M144 44 V38 H416 V44"/>
+  <text class="sub sans small" x="280" y="32" text-anchor="middle">producer</text>
 
-  <!-- Row names, in the left gutter. -->
-  <g class="sans row" text-anchor="middle">
-    <text x="22" y="80" transform="rotate(-90 22 80)">RECIPE</text>
-    <text x="22" y="200" transform="rotate(-90 22 200)">BYTES</text>
-    <text x="22" y="334" transform="rotate(-90 22 334)">KEY</text>
-  </g>
+  <!-- the seven fields of one recipe, each over the bytes it becomes -->
+  <rect class="sheet" x="32" y="52" width="104" height="52" rx="8"/>
+  <rect class="glow f0" x="32" y="52" width="104" height="52" rx="8"/>
+  <text class="ink sans name" x="84" y="83" text-anchor="middle">kind</text>
+  <circle class="token f0" cx="84" cy="122" r="4.5"/>
+  <rect class="sheet" x="144" y="52" width="100" height="52" rx="8"/>
+  <rect class="glow f1" x="144" y="52" width="100" height="52" rx="8"/>
+  <text class="ink sans name" x="194" y="83" text-anchor="middle">name</text>
+  <circle class="token f1" cx="194" cy="122" r="4.5"/>
+  <rect class="sheet" x="252" y="52" width="64" height="52" rx="8"/>
+  <rect class="glow f2" x="252" y="52" width="64" height="52" rx="8"/>
+  <text class="ink sans name" x="284" y="83" text-anchor="middle">version</text>
+  <circle class="token f2" cx="284" cy="122" r="4.5"/>
+  <rect class="sheet" x="324" y="52" width="92" height="52" rx="8"/>
+  <rect class="glow f3" x="324" y="52" width="92" height="52" rx="8"/>
+  <text class="ink sans name" x="370" y="83" text-anchor="middle">closure</text>
+  <circle class="token f3" cx="370" cy="122" r="4.5"/>
+  <rect class="sheet" x="424" y="52" width="288" height="52" rx="8"/>
+  <rect class="glow f4" x="424" y="52" width="288" height="52" rx="8"/>
+  <text class="ink sans name" x="568" y="73" text-anchor="middle">params</text>
+  <text class="sub mono val" x="568" y="92" text-anchor="middle">{"window":350.0,"tasks":[…],"lr":0.001}</text>
+  <circle class="token f4" cx="568" cy="122" r="4.5"/>
+  <rect class="sheet" x="720" y="52" width="92" height="52" rx="8"/>
+  <rect class="glow f5" x="720" y="52" width="92" height="52" rx="8"/>
+  <text class="ink sans name" x="766" y="83" text-anchor="middle">input count</text>
+  <circle class="token f5" cx="766" cy="122" r="4.5"/>
+  <rect class="sheet" x="820" y="52" width="104" height="52" rx="8"/>
+  <rect class="glow f6" x="820" y="52" width="104" height="52" rx="8"/>
+  <text class="ink sans name" x="872" y="83" text-anchor="middle">input</text>
+  <circle class="token f6" cx="872" cy="122" r="4.5"/>
 
-  <!-- Row 1: the recipe, one chip per part. Each chip sits over the bytes it becomes. -->
-  <text class="sans note" x="290" y="27" text-anchor="middle">producer</text>
-  <path class="wire" d="M148 42 V35 H432 V42"/>
-
-  <g>
-    <rect class="chip" x="40" y="52" width="100" height="56" rx="8"/>
-    <rect class="chip" x="148" y="52" width="96" height="56" rx="8"/>
-    <rect class="chip" x="252" y="52" width="76" height="56" rx="8"/>
-    <rect class="chip" x="336" y="52" width="96" height="56" rx="8"/>
-    <rect class="chip" x="440" y="52" width="304" height="56" rx="8"/>
-    <rect class="chip" x="752" y="52" width="180" height="56" rx="8"/>
+  <!-- the strip: each field is its length, then its bytes -->
+  <g class="seg seg0">
+    <rect class="len" x="32" y="174" width="24" height="34"/>
+    <rect class="sheet" x="56" y="174" width="80" height="34"/>
+    <text class="arch-ink mono cell" x="44" y="195" text-anchor="middle">9</text>
+    <line class="ticks" x1="63" y1="191" x2="129" y2="191"/>
   </g>
-  <g class="sans name" text-anchor="middle">
-    <text x="90" y="75">kind</text>
-    <text x="196" y="75">name</text>
-    <text x="290" y="75">version</text>
-    <text x="384" y="75">closure</text>
-    <text x="592" y="75">params</text>
-    <text x="842" y="75">inputs</text>
+  <g class="seg seg1">
+    <rect class="len" x="144" y="174" width="24" height="34"/>
+    <rect class="sheet" x="168" y="174" width="76" height="34"/>
+    <text class="arch-ink mono cell" x="156" y="195" text-anchor="middle">8</text>
+    <line class="ticks" x1="175" y1="191" x2="237" y2="191"/>
   </g>
-  <g class="mono value" text-anchor="middle">
-    <text x="90" y="95">"test.kind"</text>
-    <text x="196" y="95">"test/key"</text>
-    <text x="290" y="95">"1"</text>
-    <text x="384" y="95">"closure"</text>
-    <text x="592" y="95">{"window":350.0,"tasks":[…],"lr":0.001}</text>
-    <text x="842" y="95">[ 0101…01 ]</text>
+  <g class="seg seg2">
+    <rect class="len" x="252" y="174" width="24" height="34"/>
+    <rect class="sheet" x="276" y="174" width="40" height="34"/>
+    <text class="arch-ink mono cell" x="264" y="195" text-anchor="middle">1</text>
+    <line class="ticks" x1="283" y1="191" x2="309" y2="191"/>
   </g>
-
-  <!-- Each part drops straight down into its field. -->
-  <g class="wire" marker-end="url(#key-arrow)">
-    <path d="M90 108 V175"/>
-    <path d="M196 108 V175"/>
-    <path d="M290 108 V175"/>
-    <path d="M384 108 V175"/>
-    <path d="M592 108 V175"/>
-    <path d="M842 108 V175"/>
+  <g class="seg seg3">
+    <rect class="len" x="324" y="174" width="24" height="34"/>
+    <rect class="sheet" x="348" y="174" width="68" height="34"/>
+    <text class="arch-ink mono cell" x="336" y="195" text-anchor="middle">7</text>
+    <line class="ticks" x1="355" y1="191" x2="409" y2="191"/>
   </g>
-  <text class="sans note" x="602" y="132">canonical JSON: sorted keys, 350.0 → 350</text>
-  <text class="sans note" x="832" y="156" text-anchor="end">the count, then each key in order</text>
-
-  <!-- Row 2: the bytes, in the order they are hashed. A field is a length cell and a bytes cell. -->
-  <g>
-    <rect class="len" x="40" y="178" width="30" height="44"/>
-    <rect class="bytes" x="70" y="178" width="70" height="44"/>
-    <rect class="len" x="148" y="178" width="30" height="44"/>
-    <rect class="bytes" x="178" y="178" width="66" height="44"/>
-    <rect class="len" x="252" y="178" width="30" height="44"/>
-    <rect class="bytes" x="282" y="178" width="46" height="44"/>
-    <rect class="len" x="336" y="178" width="30" height="44"/>
-    <rect class="bytes" x="366" y="178" width="66" height="44"/>
-    <rect class="len" x="440" y="178" width="30" height="44"/>
-    <rect class="bytes" x="470" y="178" width="274" height="44"/>
-    <rect class="len" x="752" y="178" width="30" height="44"/>
-    <rect class="bytes" x="782" y="178" width="30" height="44"/>
-    <rect class="len" x="818" y="178" width="30" height="44"/>
-    <rect class="keybox" x="848" y="178" width="84" height="44"/>
+  <g class="seg seg4">
+    <rect class="len" x="424" y="174" width="24" height="34"/>
+    <rect class="sheet" x="448" y="174" width="264" height="34"/>
+    <text class="arch-ink mono cell" x="436" y="195" text-anchor="middle">45</text>
+    <text class="ink mono cell" x="580" y="195" text-anchor="middle">{"lr":0.001,"tasks":[…],"window":350}</text>
   </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="muted" x="55" y="204">9</text>
-    <text x="105" y="204">test.kind</text>
-    <text class="muted" x="163" y="204">8</text>
-    <text x="211" y="204">test/key</text>
-    <text class="muted" x="267" y="204">1</text>
-    <text x="305" y="204">1</text>
-    <text class="muted" x="351" y="204">7</text>
-    <text x="399" y="204">closure</text>
-    <text class="muted" x="455" y="204">45</text>
-    <text x="607" y="204">{"lr":0.001,"tasks":[…],"window":350}</text>
-    <text class="muted" x="767" y="204">8</text>
-    <text x="797" y="204">1</text>
-    <text class="muted" x="833" y="204">32</text>
-    <text class="accent" x="890" y="204">0101…01</text>
+  <g class="seg seg5">
+    <rect class="len" x="720" y="174" width="24" height="34"/>
+    <rect class="sheet" x="744" y="174" width="68" height="34"/>
+    <text class="arch-ink mono cell" x="732" y="195" text-anchor="middle">8</text>
+    <line class="ticks" x1="751" y1="191" x2="805" y2="191"/>
+  </g>
+  <g class="seg seg6">
+    <rect class="len" x="820" y="174" width="24" height="34"/>
+    <rect class="sheet" x="844" y="174" width="80" height="34"/>
+    <text class="arch-ink mono cell" x="832" y="195" text-anchor="middle">32</text>
+    <line class="ticks" x1="851" y1="191" x2="917" y2="191"/>
   </g>
 
-  <!-- The whole strip is one hash input. -->
-  <path class="wire" d="M40 230 V236 H932 V230"/>
-  <path class="wire" d="M198 236 V301" marker-end="url(#key-arrow)"/>
+  <text class="sub sans small" x="32" y="230">each field: its length in 8 bytes, then its bytes; the parameters in canonical form</text>
 
-  <g>
-    <rect class="len" x="396" y="256" width="16" height="16" rx="3"/>
-    <text class="sans note" x="420" y="268">the field's length: 8 bytes, little-endian</text>
-    <rect class="bytes" x="672" y="256" width="16" height="16" rx="3"/>
-    <text class="sans note" x="696" y="268">the field's bytes</text>
+  <!-- the strip falls into BLAKE3 -->
+  <path class="wire" d="M32 242 V248 H924 V242"/>
+  <line class="wire" x1="140" y1="248" x2="140" y2="274" marker-end="url(#core-key-fields-arrow)"/>
+  <circle class="token fall" cx="140" cy="250" r="4.5"/>
+
+  <rect class="card" x="32" y="308" width="300" height="118" rx="12"/>
+  <path class="hopper" d="M58 280 H222 L172 318 H108 Z"/>
+  <g transform="translate(140 366)">
+    <g class="rotor">
+      <circle class="hopper" cx="0" cy="0" r="30"/>
+      <path class="arch-line" d="M0 -26 V26 M-26 0 H26 M-18.4 -18.4 L18.4 18.4 M-18.4 18.4 L18.4 -18.4"/>
+      <circle class="arch-fill" cx="0" cy="0" r="5"/>
+    </g>
+  </g>
+  <text class="ink sans name" x="192" y="362">BLAKE3</text>
+  <text class="sub sans small" x="192" y="380">derive-key mode</text>
+  <line class="wire" x1="336" y1="364" x2="364" y2="364" marker-end="url(#core-key-fields-arrow)"/>
+
+  <!-- the key: 32 bytes -->
+  <rect class="arch-fill show k0" x="372" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="380.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="389" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="397.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="406" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="414.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="423" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k0" x="431.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="440" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="448.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="457" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="465.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="474" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="482.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="491" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k1" x="499.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="508" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="516.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="525" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="533.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="542" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="550.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="559" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k2" x="567.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="576" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="584.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="593" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="601.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="610" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="618.5" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="627" y="340" width="7" height="22" rx="1.5"/>
+  <rect class="arch-fill show k3" x="635.5" y="340" width="7" height="22" rx="1.5"/>
+  <text class="ink mono show hx" x="372" y="388" font-size="12.5"><tspan class="arch-ink" font-weight="700">ee</tspan>2b9448…7f4e6c28</text>
+  <text class="sub sans small show hx" x="372" y="406">the key: 32 bytes</text>
+  <line class="wire" x1="650" y1="351" x2="694" y2="351" marker-end="url(#core-key-fields-arrow)"/>
+
+  <!-- the key names its drawer in the store -->
+  <rect class="cabinet" x="700" y="316" width="180" height="96" rx="10"/>
+  <rect class="drawer" x="710" y="326" width="160" height="36" rx="6"/>
+  <rect class="drawer" x="710" y="368" width="160" height="36" rx="6"/>
+  <line class="handle" x1="780" y1="356" x2="800" y2="356"/>
+  <line class="handle" x1="780" y1="398" x2="800" y2="398"/>
+  <g class="show dc">
+    <rect class="chip" x="742" y="331" width="96" height="18" rx="4"/>
+    <text class="ink mono val" x="790" y="344" text-anchor="middle">ee2b9448…</text>
   </g>
 
-  <!-- Row 3: hash, key, folder. -->
-  <g>
-    <rect class="chip" x="40" y="304" width="316" height="60" rx="8"/>
-    <rect class="keybox" x="396" y="304" width="236" height="60" rx="8"/>
-    <rect class="chip" x="672" y="304" width="260" height="60" rx="8"/>
-  </g>
-  <g class="wire" marker-end="url(#key-arrow)">
-    <path d="M356 334 H393"/>
-    <path d="M632 334 H669"/>
-  </g>
-  <g text-anchor="middle">
-    <text class="sans name" x="198" y="329">BLAKE3, derive-key mode</text>
-    <text class="mono value" x="198" y="349" font-size="10">"thought-embeddings 2026-11 artifact key v1"</text>
-    <text class="sans name" x="514" y="329">Key: 32 bytes, 64 hex digits</text>
-    <text class="mono accent" x="514" y="349" font-size="12">ee2b9448…7f4e6c28</text>
-    <text class="sans name" x="802" y="329">where the artifact lives</text>
-    <text class="mono value" x="802" y="349" font-size="12">objects/<tspan class="accent" font-weight="700">ee</tspan>/ee2b9448…7f4e6c28/</text>
-  </g>
-
-  <g class="sans note" font-size="12">
-    <text x="40" y="396">Same recipe, same bytes, same key: the store runs each computation once.</text>
-    <text x="40" y="416">The order of the parameters does not change the key. The order of the inputs does.</text>
-  </g>
+  <text class="ink sans small" x="32" y="448">Same recipe, same bytes, same key: the order of the parameters does not change it, the order of the inputs does.</text>
 </svg>

@@ -1,155 +1,132 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 316" width="960" height="316" role="img" aria-labelledby="mat5-comp-title mat5-comp-desc">
-  <title id="mat5-comp-title">A compressed MAT v5 variable, as stored in the file and inflated</title>
-  <desc id="mat5-comp-desc">Two rows of cells, each under its own byte offsets. The top row is the file resultsZAB_NR.mat: a 128-byte header, then the file's one variable, which is a tag and a payload. The tag is a type, miCOMPRESSED, at offset 128 and a length, 666,425,551, at offset 132. The payload is a zlib stream of 666,425,551 bytes that runs from offset 136 to the end of the file at 666,425,687 and is not padded. An arrow from the stream to a bracket over the whole bottom row says the stream inflates to one whole miMATRIX element, tag included. The bottom row is that element, and its offsets count inflated bytes: a tag with the type miMATRIX at 0 and the length 828,146,144 at 4, then a payload of 828,146,144 bytes made of the array flags at 8 (struct), the dimensions at 24 (1 by 300), the name at 40 (sentenceData) and, from 64 to the end of the element at 828,146,152, the fields: the width of a field name, then 22 names, then 300 times 22 values. The zlib stream and the fields carry a break mark, because they are far longer than their cells.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 384" width="960" height="384" role="img" aria-labelledby="fmt-mat-v5-compressed-title fmt-mat-v5-compressed-desc">
+  <title id="fmt-mat-v5-compressed-title">Reading a compressed MAT v5 variable: front to back, inflating as it goes</title>
+  <desc id="fmt-mat-v5-compressed-desc">A still schematic of how a compressed MAT v5 variable is read, drawn on resultsZAB_NR.mat of ZuCo 1.0, cells not to scale, with the reader's path as numbered marks. The top row is the file: 1, a 128-byte header from offset 0; 2, a tag whose type is miCOMPRESSED and whose length is 666,425,551, with an arc to the end of the file at 666,425,687 showing that the length says where the variable ends; 3, the zlib stream. An arrow with two gears, zlib inflate, leads to the bottom row, the inflated bytes, one miMATRIX element of 828,146,152 bytes: 4, its tag (miMATRIX, 828,146,144); 5, its array flags (struct), dimensions (1 by 300), name (sentenceData) and 22 field names; 6, its elements 1 to 300, one per sentence, read one at a time.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .muted { fill: #59636e; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
-    .value { fill: #59636e; font-size: 11px; }
-    .cell { fill: #1f2328; font-size: 11px; }
-    .note { fill: #59636e; font-size: 11px; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .len { fill: #eaeef2; stroke: #d1d9e0; }
-    .bytes { fill: #ffffff; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .accent { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .small { font-size: 10.5px; }
+    .val { font-size: 11px; }
+    .off { font-size: 10px; fill: #59636e; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .zig { fill: none; stroke: #54aeff; stroke-width: 1.1; }
+    .arc { fill: none; stroke: #0969da; stroke-width: 1.3; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .head { fill: #8c959f; }
-    .flow { stroke: #0969da; stroke-width: 1.25; fill: none; }
-    .flowhead { fill: #0969da; }
-    .gap { fill: #ffffff; }
-    .tear { stroke: #8c959f; fill: none; }
-    .keytear { stroke: #54aeff; fill: none; }
+    .arc-head { fill: #0969da; }
+    .label-bg { fill: #ffffff; }
+    .badge { fill: #0969da; }
+    .on-accent { fill: #ffffff; }
+    .tag { font-size: 10px; font-weight: 600; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted, .value, .note { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .len { fill: #262c36; stroke: #3d444d; }
-      .bytes { fill: #0d1117; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .accent { fill: #4493f8; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub, .off { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .zig { stroke: #1f6feb; }
+      .arc { stroke: #4493f8; }
       .wire { stroke: #656c76; }
       .head { fill: #656c76; }
-      .flow { stroke: #4493f8; }
-      .flowhead { fill: #4493f8; }
-      .gap { fill: #0d1117; }
-      .tear { stroke: #656c76; }
-      .keytear { stroke: #1f6feb; }
-    }
+      .arc-head { fill: #4493f8; }
+        .label-bg { fill: #0d1117; }
+      .badge { fill: #4493f8; }
+      .on-accent { fill: #0d1117; }
+      }
   </style>
+
   <defs>
-    <marker id="mat5-comp-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    <marker id="fmt-mat-v5-compressed-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
-    <marker id="mat5-comp-arrow-flow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="flowhead" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    <marker id="fmt-mat-v5-compressed-arc" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arc-head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="315" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="383" rx="14"/>
+  <text class="cap sans" x="40" y="30">THE FILE</text>
+  <text class="sub mono small" x="110" y="30">resultsZAB_NR.mat</text>
 
-  <!-- Row names, in the left gutter. -->
-  <g class="sans row" text-anchor="middle">
-    <text x="22" y="108" transform="rotate(-90 22 108)">FILE</text>
-    <text x="22" y="260" transform="rotate(-90 22 260)">INFLATED</text>
+  <!-- Byte offsets of the file. -->
+  <g class="mono off" text-anchor="middle">
+    <text x="40" y="139" text-anchor="start">0</text>
+    <text x="920" y="139" text-anchor="end">666,425,687</text>
   </g>
 
-  <!-- Everything after the header is one top-level element: the variable. -->
-  <text class="sans note" x="541" y="33" text-anchor="middle">the one variable in <tspan class="mono">resultsZAB_NR.mat</tspan></text>
-  <path class="wire" d="M150 47 V41 H932 V47"/>
+  <!-- The tag's length reaches the end of the file: the reader knows where the variable ends before reading it. -->
+  <path class="arc" d="M285 78 C285 46 880 46 917 75" marker-end="url(#fmt-mat-v5-compressed-arc)"/>
+  <rect class="label-bg" x="486" y="36" width="188" height="14"/>
+  <text class="data-tag sans small" x="580" y="47" text-anchor="middle">the length says where it ends</text>
 
-  <!-- File offsets, one at each cell boundary. The cells are not to scale. -->
-  <g class="mono value" text-anchor="middle">
-    <text class="cell" x="40" y="64" font-weight="600">0</text>
-    <text x="150" y="64">128</text>
-    <text x="260" y="64">132</text>
-    <text x="370" y="64">136</text>
-    <text x="932" y="64" text-anchor="end"><tspan class="sans note">end of file</tspan><tspan class="cell" dx="8" font-weight="600">666,425,687</tspan></text>
-  </g>
-  <path class="wire" d="M40 68 V76 M150 70 V76 M260 70 V76 M370 70 V76 M932 68 V76"/>
+  <!-- Row 1: header, tag, zlib stream. -->
+  <rect class="data-tint" x="330" y="78" width="590" height="46"/>
+  <path class="zig" d="M332 101 L336 91 L340 111 L344 91 L348 111 L352 91 L356 111 L360 91 L364 111 L368 91 L372 111 L376 91 L380 111 L384 91 L388 111 L392 91 L396 111 L400 91 L404 111 L408 91 L412 111 L416 91 L420 111 L424 91 L428 111 L432 91 L436 111 L440 91 L444 111 L448 91 L452 111 L456 91 L460 111 L464 91 L468 111 L472 91 L476 111 L480 91 L484 111 L488 91 L492 111 L496 91 L500 111 L504 91 L508 111 L512 91 L516 111 L520 91 L524 111 L528 91 L532 111 L536 91 L540 111 L544 91 L548 111 L552 91 L556 111 L560 91 L564 111 L568 91 L572 111 L576 91 L580 111 L584 91 L588 111 L592 91 L596 111 L600 91 L604 111 L608 91 L612 111 L616 91 L620 111 L624 91 L628 111 L632 91 L636 111 L640 91 L644 111 L648 91 L652 111 L656 91 L660 111 L664 91 L668 111 L672 91 L676 111 L680 91 L684 111 L688 91 L692 111 L696 91 L700 111 L704 91 L708 111 L712 91 L716 111 L720 91 L724 111 L728 91 L732 111 L736 91 L740 111 L744 91 L748 111 L752 91 L756 111 L760 91 L764 111 L768 91 L772 111 L776 91 L780 111 L784 91 L788 111 L792 91 L796 111 L800 91 L804 111 L808 91 L812 111 L816 91 L820 111 L824 91 L828 111 L832 91 L836 111 L840 91 L844 111 L848 91 L852 111 L856 91 L860 111 L864 91 L868 111 L872 91 L876 111 L880 91 L884 111 L888 91 L892 111 L896 91 L900 111 L904 91 L908 111 L912 91 L916 111"/>
+  <rect class="label-bg" x="560" y="92" width="130" height="18" rx="3"/>
+  <text class="ink sans small" x="625" y="105" text-anchor="middle" font-weight="600">zlib stream</text>
+  <rect class="sheet" x="40" y="78" width="110" height="46"/>
+  <text class="ink mono val" x="95.0" y="106" text-anchor="middle">header, 128 B</text>
+  <rect class="data-tint" x="150" y="78" width="90" height="46"/>
+  <text class="sub sans small" x="195.0" y="97" text-anchor="middle">type</text>
+  <text class="ink mono val" x="195.0" y="114" text-anchor="middle">miCOMPRESSED</text>
+  <rect class="data-tint" x="240" y="78" width="90" height="46"/>
+  <text class="sub sans small" x="285.0" y="97" text-anchor="middle">length</text>
+  <text class="ink mono val" x="285.0" y="114" text-anchor="middle">666,425,551</text>
 
-  <!-- Row 1, the file: the header, then the element's fields over its two parts, tag and payload. -->
-  <g>
-    <rect class="bytes" x="40" y="76" width="110" height="64"/>
-    <rect class="chip" x="150" y="76" width="110" height="44"/>
-    <rect class="chip" x="260" y="76" width="110" height="44"/>
-    <rect class="len" x="150" y="120" width="220" height="20"/>
-    <rect class="keybox" x="370" y="76" width="562" height="44"/>
-    <rect class="keybox" x="370" y="120" width="562" height="20"/>
-  </g>
-  <g class="sans name" text-anchor="middle">
-    <text class="muted" x="95" y="105">header</text>
-    <text x="205" y="95">type</text>
-    <text x="315" y="95">length</text>
-    <text x="634" y="95">zlib stream</text>
-    <text x="260" y="134" font-size="11">tag</text>
-    <text x="634" y="134" font-size="11">payload<tspan class="mono accent" dx="8" font-weight="400">666,425,551 bytes</tspan></text>
-  </g>
-  <g class="mono value" text-anchor="middle">
-    <text x="95" y="121">128 bytes</text>
-    <text x="205" y="111">miCOMPRESSED</text>
-    <text class="accent" x="315" y="111">666,425,551</text>
-    <text class="sans" x="634" y="111">not padded</text>
-  </g>
+  <!-- Inflate: the stream is inflated as it is read, never whole. -->
+  <path class="wire" d="M625 148 V232" marker-end="url(#fmt-mat-v5-compressed-arrow)"/>
+  <path class="data-tint" d="M590.9 174.2 L590.9 177.8 L587.2 178.4 L586.2 180.8 L588.4 183.8 L585.8 186.4 L582.8 184.2 L580.4 185.2 L579.8 188.9 L576.2 188.9 L575.6 185.2 L573.2 184.2 L570.2 186.4 L567.6 183.8 L569.8 180.8 L568.8 178.4 L565.1 177.8 L565.1 174.2 L568.8 173.6 L569.8 171.2 L567.6 168.2 L570.2 165.6 L573.2 167.8 L575.6 166.8 L576.2 163.1 L579.8 163.1 L580.4 166.8 L582.8 167.8 L585.8 165.6 L588.4 168.2 L586.2 171.2 L587.2 173.6 Z"/><circle class="sheet" cx="578" cy="176" r="3.5"/>
+  <path class="data-tint" d="M613.9 194.2 L613.9 197.8 L610.2 198.4 L609.2 200.8 L611.4 203.8 L608.8 206.4 L605.8 204.2 L603.4 205.2 L602.8 208.9 L599.2 208.9 L598.6 205.2 L596.2 204.2 L593.2 206.4 L590.6 203.8 L592.8 200.8 L591.8 198.4 L588.1 197.8 L588.1 194.2 L591.8 193.6 L592.8 191.2 L590.6 188.2 L593.2 185.6 L596.2 187.8 L598.6 186.8 L599.2 183.1 L602.8 183.1 L603.4 186.8 L605.8 187.8 L608.8 185.6 L611.4 188.2 L609.2 191.2 L610.2 193.6 Z"/><circle class="sheet" cx="601" cy="196" r="3.5"/>
+  <text class="ink sans small" x="640" y="182" font-weight="600">zlib inflate</text>
 
-  <!-- The stream is far longer than its cell: a break mark. -->
-  <path class="gap" d="M897 75 V76 L903 92 L897 108 L903 124 L897 140 V141 H903 V140 L909 124 L903 108 L909 92 L903 76 V75 Z"/>
-  <path class="keytear" d="M897 76 L903 92 L897 108 L903 124 L897 140 M903 76 L909 92 L903 108 L909 124 L903 140"/>
+  <!-- Row 2: the inflated bytes, one miMATRIX element. -->
+  <text class="cap sans" x="40" y="214">INFLATED</text>
+  <text class="sub sans small" x="110" y="214">one miMATRIX element, 828,146,152 bytes</text>
+  <path class="wire" d="M500.5 314 V319 H919.5 V314"/>
+  <text class="sub sans small" x="710" y="333" text-anchor="middle">300 elements, one per sentence</text>
+  <rect class="data-tint" x="40" y="262" width="80" height="46"/>
+  <text class="ink mono val" x="80.0" y="290" text-anchor="middle">miMATRIX</text>
+  <rect class="data-tint" x="120" y="262" width="80" height="46"/>
+  <text class="ink mono val" x="160.0" y="290" text-anchor="middle">828,146,144</text>
+  <rect class="sheet" x="200" y="262" width="64" height="46"/>
+  <text class="ink mono val" x="232.0" y="290" text-anchor="middle">struct</text>
+  <rect class="sheet" x="264" y="262" width="64" height="46"/>
+  <text class="ink mono val" x="296.0" y="290" text-anchor="middle">1 × 300</text>
+  <rect class="sheet" x="328" y="262" width="100" height="46"/>
+  <text class="ink mono val" x="378.0" y="290" text-anchor="middle">sentenceData</text>
+  <rect class="sheet" x="428" y="262" width="72" height="46"/>
+  <text class="ink mono val" x="464.0" y="290" text-anchor="middle">22 names</text>
+  <rect class="sheet" x="500" y="262" width="60" height="46"/>
+  <text class="ink mono val" x="530.0" y="290" text-anchor="middle">1</text>
+  <rect class="sheet" x="560" y="262" width="60" height="46"/>
+  <text class="ink mono val" x="590.0" y="290" text-anchor="middle">2</text>
+  <rect class="sheet" x="620" y="262" width="60" height="46"/>
+  <text class="ink mono val" x="650.0" y="290" text-anchor="middle">3</text>
+  <rect class="sheet" x="680" y="262" width="180" height="46"/>
+  <text class="sub mono val" x="770.0" y="290" text-anchor="middle">…</text>
+  <rect class="sheet" x="860" y="262" width="60" height="46"/>
+  <text class="ink mono val" x="890.0" y="290" text-anchor="middle">300</text>
 
-  <!-- Inflating the stream gives the whole of row 2. -->
-  <path class="flow" d="M634 140 V192" marker-end="url(#mat5-comp-arrow-flow)"/>
-  <text class="sans note" x="622" y="170" text-anchor="end"><tspan class="name">inflates</tspan> to one whole <tspan class="mono">miMATRIX</tspan> element, tag included</text>
-  <path class="flow" d="M40 199 V193 H932 V199"/>
+  <!-- The reader's path as numbered marks, front to back along each row. -->
+  <path class="wire" d="M104 136 H600" marker-end="url(#fmt-mat-v5-compressed-arrow)"/>
+  <path class="wire" d="M129 250 H905" marker-end="url(#fmt-mat-v5-compressed-arrow)"/>
+  <circle class="badge" cx="95" cy="136" r="9"/><text class="on-accent mono tag" x="95" y="139.5" text-anchor="middle">1</text>
+  <circle class="badge" cx="240" cy="136" r="9"/><text class="on-accent mono tag" x="240" y="139.5" text-anchor="middle">2</text>
+  <circle class="badge" cx="380" cy="136" r="9"/><text class="on-accent mono tag" x="380" y="139.5" text-anchor="middle">3</text>
+  <circle class="badge" cx="120" cy="250" r="9"/><text class="on-accent mono tag" x="120" y="253.5" text-anchor="middle">4</text>
+  <circle class="badge" cx="364" cy="250" r="9"/><text class="on-accent mono tag" x="364" y="253.5" text-anchor="middle">5</text>
+  <circle class="badge" cx="710" cy="250" r="9"/><text class="on-accent mono tag" x="710" y="253.5" text-anchor="middle">6</text>
 
-  <!-- Offsets in the inflated bytes: they start again at 0. -->
-  <g class="mono value" text-anchor="middle">
-    <text class="cell" x="40" y="216" font-weight="600">0</text>
-    <text x="150" y="216">4</text>
-    <text x="260" y="216">8</text>
-    <text x="370" y="216">24</text>
-    <text x="480" y="216">40</text>
-    <text x="590" y="216">64</text>
-    <text x="932" y="216" text-anchor="end"><tspan class="sans note">end of element</tspan><tspan class="cell" dx="8" font-weight="600">828,146,152</tspan></text>
-  </g>
-  <path class="wire" d="M40 220 V228 M150 222 V228 M260 222 V228 M370 222 V228 M480 222 V228 M590 222 V228 M932 220 V228"/>
-
-  <!-- Row 2, the inflated element: again fields over a tag and a payload. -->
-  <g>
-    <rect class="chip" x="40" y="228" width="110" height="44"/>
-    <rect class="chip" x="150" y="228" width="110" height="44"/>
-    <rect class="chip" x="260" y="228" width="110" height="44"/>
-    <rect class="chip" x="370" y="228" width="110" height="44"/>
-    <rect class="chip" x="480" y="228" width="110" height="44"/>
-    <rect class="chip" x="590" y="228" width="342" height="44"/>
-    <rect class="len" x="40" y="272" width="220" height="20"/>
-    <rect class="len" x="260" y="272" width="672" height="20"/>
-  </g>
-  <g class="sans name" text-anchor="middle">
-    <text x="95" y="247">type</text>
-    <text x="205" y="247">length</text>
-    <text x="315" y="247">array flags</text>
-    <text x="425" y="247">dimensions</text>
-    <text x="535" y="247">name</text>
-    <text x="744" y="247">fields</text>
-    <text x="150" y="286" font-size="11">tag</text>
-    <text x="579" y="286" font-size="11">payload<tspan class="mono cell" dx="8" font-weight="400">828,146,144 bytes</tspan></text>
-  </g>
-  <g class="mono value" text-anchor="middle">
-    <text x="95" y="263">miMATRIX</text>
-    <text class="cell" x="205" y="263">828,146,144</text>
-    <text x="315" y="263">struct</text>
-    <text x="425" y="263">1 × 300</text>
-    <text x="535" y="263">sentenceData</text>
-    <text x="744" y="263">name width, 22 names, 300 × 22 values</text>
-  </g>
-
-  <!-- The fields run on for nearly all of the element: a break mark. -->
-  <path class="gap" d="M897 227 V228 L903 244 L897 260 L903 276 L897 292 V293 H903 V292 L909 276 L903 260 L909 244 L903 228 V227 Z"/>
-  <path class="tear" d="M897 228 L903 244 L897 260 L903 276 L897 292 M903 228 L909 244 L903 260 L909 276 L903 292"/>
+  <text class="ink sans small" x="40" y="364">Read in order 1 to 6: each tag gives a type and a length, so the reader goes front to back and holds one element at a time.</text>
 </svg>

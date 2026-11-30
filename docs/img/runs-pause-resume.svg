@@ -1,97 +1,252 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-labelledby="runs-pause-resume-title runs-pause-resume-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 372" width="960" height="372" role="img" aria-labelledby="runs-pause-resume-title runs-pause-resume-desc">
   <title id="runs-pause-resume-title">A run through a pause, a crash and a resume</title>
-  <desc id="runs-pause-resume-desc">A time line of one run. It runs, then a pause request is answered after the update in flight: a state and a segment are published and the run parks with nothing lost. A resume request continues it. Later the process crashes: the updates since the last state are lost, shown as a faint dashed ghost. The next attempt restores the last state, moves the journal&#x27;s tail into its first segment as lost work, and redoes those updates. The curve the dashboard draws follows the redone work, with the lost work as a ghost behind it.</desc>
+  <desc id="runs-pause-resume-desc">A loss curve with its states as checked disks: attempt 1 pauses without loss, crashes and loses the updates since its last state, and attempt 2 resumes from the newest state that verifies, redoing those updates while the lost ones stay as a faint red ghost, and ends with the record.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .pos { fill: #dafbe1; stroke: #1a7f37; }
-    .posink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
-    .warn { fill: #fff8c5; stroke: #9a6700; }
-    .warnink { fill: #9a6700; font-size: 11px; font-weight: 600; }
-    .bad { fill: #ffebe9; stroke: #cf222e; }
-    .badink { fill: #cf222e; font-size: 11px; font-weight: 600; }
-    .out { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .wiredash { stroke: #8c959f; stroke-width: 1.25; fill: none; stroke-dasharray: 4 3; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .head { fill: #8c959f; }
-    .bar { fill: #54aeff; }
-    .ghost { fill: none; stroke: #cf222e; stroke-width: 1.5; stroke-dasharray: 4 3; }
-    .line { fill: none; stroke: #1a7f37; stroke-width: 2; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .text-line { stroke: #d1d9e0; stroke-width: 2; stroke-linecap: round; }
+    .ink-line { fill: none; stroke: #1f2328; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-line { fill: none; stroke: #bf8700; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .arch-line { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .arch-fill { fill: #8250df; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .alert-line { fill: none; stroke: #cf222e; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .held-line { fill: none; stroke: #bc4c00; stroke-width: 1.8; }
+    .held-tag { fill: #bc4c00; }
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.data { stroke: #0969da; }
+    .glow.eval { stroke: #1a7f37; }
+    .glow.train { stroke: #bf8700; }
+    .glow.arch { stroke: #8250df; }
+    .pulse { fill: #bf8700; opacity: 0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .label-bg { fill: #ffffff; }
+    .on-accent { fill: #ffffff; }
+    .on-accent-line { fill: none; stroke: #ffffff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    .axis { stroke: #d1d9e0; stroke-width: 1.2; }
+    .ghost { fill: none; stroke: #cf222e; stroke-opacity: 0.28; stroke-width: 9; stroke-linecap: round; stroke-dasharray: 2 6; }
+    .redo { fill: #ffebe9; stroke: #cf222e; stroke-opacity: 0.5; stroke-dasharray: 3 3; }
+    .bolt { fill: #cf222e; }
+    .drop { stroke: #d1d9e0; stroke-width: 1; stroke-dasharray: 2 3; }
+    .resume { fill: none; stroke: #1a7f37; stroke-width: 1.8; stroke-dasharray: 4 3; }
+    .pause-bar { fill: #9a6700; }
+
+    /* One loop of 12 s. Attempt 1 trains 0-1.5 s, is paused 1.5-2.7 s, trains on and crashes at 5.1 s; attempt 2
+       finds the newest verified state at 6 s and trains again from it to the record at 9.6 s. Everything holds to
+       11.2 s, then fades out whole and starts again. Each label appears with its event. */
+    .anim { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .whole { animation-name: whole; }
+    @keyframes whole { 0%, 93% { opacity: 1; } 96.5%, 99% { opacity: 0; } 100% { opacity: 1; } }
+    .a1 { stroke-dasharray: 281 281; animation-name: a1; animation-timing-function: linear; }
+    @keyframes a1 { 0% { stroke-dashoffset: 281; } 12.5%, 99% { stroke-dashoffset: 0; } 99.5%, 100% { stroke-dashoffset: 281; } }
+    .a2 { stroke-dasharray: 271 271; animation-name: a2; animation-timing-function: linear; }
+    @keyframes a2 { 0%, 22.5% { stroke-dashoffset: 271; } 37.5%, 99% { stroke-dashoffset: 0; } 99.5%, 100% { stroke-dashoffset: 271; } }
+    .a3 { stroke-dasharray: 91 91; animation-name: a3; animation-timing-function: linear; }
+    @keyframes a3 { 0%, 37.5% { stroke-dashoffset: 91; } 42.5%, 99% { stroke-dashoffset: 0; } 99.5%, 100% { stroke-dashoffset: 91; } }
+    .b1 { stroke-dasharray: 378 378; animation-name: b1; animation-timing-function: linear; }
+    @keyframes b1 { 0%, 56.7% { stroke-dashoffset: 378; } 80%, 99% { stroke-dashoffset: 0; } 99.5%, 100% { stroke-dashoffset: 378; } }
+    .bar1 { transform-box: fill-box; transform-origin: left center; animation-name: bar1; animation-timing-function: linear; }
+    @keyframes bar1 { 0% { transform: scaleX(0.000); } 12.5% { transform: scaleX(0.429); } 22.5% { transform: scaleX(0.429); } 37.5% { transform: scaleX(0.857); } 42.5% { transform: scaleX(1.000); } 99% { transform: scaleX(1.000); } 99.5%, 100% { transform: scaleX(0.000); } }
+    .rv-lab1 { animation-name: rv-lab1; }
+    @keyframes rv-lab1 { 0%, 0.0% { opacity: 0; } 1.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .bar2 { transform-box: fill-box; transform-origin: left center; animation-name: bar2; animation-timing-function: linear; }
+    @keyframes bar2 { 0% { transform: scaleX(0.000); } 56.7% { transform: scaleX(0.000); } 80% { transform: scaleX(1.000); } 99% { transform: scaleX(1.000); } 99.5%, 100% { transform: scaleX(0.000); } }
+    .rv-lab2 { animation-name: rv-lab2; }
+    @keyframes rv-lab2 { 0%, 68.5% { opacity: 0; } 70.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-lost { animation-name: rv-lost; }
+    @keyframes rv-lost { 0%, 44.0% { opacity: 0; } 45.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-st0 { animation-name: rv-st0; }
+    @keyframes rv-st0 { 0%, 5.7% { opacity: 0; } 7.2%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-st1 { animation-name: rv-st1; }
+    @keyframes rv-st1 { 0%, 11.5% { opacity: 0; } 13.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-st2 { animation-name: rv-st2; }
+    @keyframes rv-st2 { 0%, 27.3% { opacity: 0; } 28.8%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-st3 { animation-name: rv-st3; }
+    @keyframes rv-st3 { 0%, 35.7% { opacity: 0; } 37.2%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-st4 { animation-name: rv-st4; }
+    @keyframes rv-st4 { 0%, 64.0% { opacity: 0; } 65.5%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-st5 { animation-name: rv-st5; }
+    @keyframes rv-st5 { 0%, 73.2% { opacity: 0; } 74.7%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .found { transform-box: fill-box; transform-origin: center; animation-name: found; }
+    @keyframes found { 0%, 49% { transform: scale(1); } 52% { transform: scale(1.35); } 55%, 100% { transform: scale(1); } }
+    .rv-rec { animation-name: rv-rec; }
+    @keyframes rv-rec { 0%, 79.5% { opacity: 0; } 81.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-pause { animation-name: rv-pause; }
+    @keyframes rv-pause { 0%, 11.5% { opacity: 0; } 13.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-crash { animation-name: rv-crash; }
+    @keyframes rv-crash { 0%, 41.5% { opacity: 0; } 43.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+    .rv-resume { animation-name: rv-resume; }
+    @keyframes rv-resume { 0%, 47.5% { opacity: 0; } 49.0%, 99% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .pos { fill: #12261e; stroke: #3fb950; }
-      .posink { fill: #3fb950; }
-      .warn { fill: #272115; stroke: #d29922; }
-      .warnink { fill: #d29922; }
-      .bad { fill: #2d1517; stroke: #f85149; }
-      .badink { fill: #f85149; }
-      .out { stroke: #656c76; }
-      .wire, .wiredash { stroke: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
       .head { fill: #656c76; }
-      .bar { fill: #1f6feb; }
-      .ghost { stroke: #f85149; }
-      .line { stroke: #3fb950; }
+      .faint-line { stroke: #3d444d; }
+      .text-line { stroke: #3d444d; }
+      .ink-line { stroke: #f0f6fc; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-line { stroke: #3fb950; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-line { stroke: #d29922; }
+      .train-fill, .pulse { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .arch-line { stroke: #ab7df8; }
+      .arch-fill { fill: #ab7df8; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .alert-line { stroke: #f85149; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .held-line { stroke: #db6d28; }
+      .held-tag { fill: #db6d28; }
+      .glow.data { stroke: #4493f8; }
+      .glow.eval { stroke: #3fb950; }
+      .glow.train { stroke: #d29922; }
+      .glow.arch { stroke: #ab7df8; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .label-bg { fill: #0d1117; }
+      .on-accent { fill: #0d1117; }
+      .on-accent-line { stroke: #0d1117; }
+
+      .axis { stroke: #3d444d; }
+      .ghost { stroke: #f85149; stroke-opacity: 0.32; }
+      .redo { fill: #25171c; stroke: #f85149; }
+      .bolt { fill: #f85149; }
+      .drop { stroke: #3d444d; }
+      .resume { stroke: #3fb950; }
+      .pause-bar { fill: #d29922; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
+
   <defs>
     <marker id="runs-pause-resume-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="runs-pause-resume-arrow-green" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="eval-fill" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="959" height="459" rx="14"/>
-  <text class="row sans" x="40" y="40">STATE OF THE RUN</text>
-  <rect class="pos" x="40" y="52" width="200" height="34" rx="6"/>
-  <text class="name sans" x="50" y="74">running</text>
-  <rect class="warn" x="240" y="52" width="120" height="34" rx="6"/>
-  <text class="name sans" x="250" y="74">paused</text>
-  <rect class="pos" x="360" y="52" width="160" height="34" rx="6"/>
-  <text class="name sans" x="370" y="74">running</text>
-  <rect class="bad" x="520" y="52" width="60" height="34" rx="6"/>
-  <text class="name sans" x="530" y="74">stale</text>
-  <rect class="pos" x="580" y="52" width="320" height="34" rx="6"/>
-  <text class="name sans" x="590" y="74">attempt 2: running</text>
-  <text class="row sans" x="40" y="116">UPDATES DONE</text>
-  <line class="wire" x1="40" y1="130" x2="40" y2="300"/>
-  <line class="wire" x1="40" y1="300" x2="920" y2="300"/>
-  <path class="line" d="M40 300 L240 220"/>
-  <path class="line" d="M240 220 L360 220"/>
-  <path class="line" d="M360 220 L520 150"/>
-  <path class="wiredash" d="M520 150 L520 300"/>
-  <path class="wiredash" d="M580 300 L580 190"/>
-  <path class="line" d="M580 190 L920 135"/>
-  <path class="ghost" d="M580 190 L650 170"/>
-  <path class="ghost" d="M520 150 L580 190"/>
-  <text class="muted sans" x="60" y="320">unit 0</text>
-  <rect class="warn" x="250" y="160" width="100" height="34" rx="8"/>
-  <text class="cell sans" x="260" y="175">pause: state</text>
-  <text class="cell sans" x="260" y="189">and segment</text>
-  <rect class="bad" x="530" y="96" width="170" height="40" rx="8"/>
-  <text class="cell sans" x="540" y="112">crash: the updates since</text>
-  <text class="cell sans" x="540" y="128">the last state are lost</text>
-  <rect class="chip" x="700" y="198" width="210" height="52" rx="8"/>
-  <text class="cell sans" x="710" y="218">redone work: the old lines</text>
-  <text class="cell sans" x="710" y="236">stay as a dashed ghost</text>
-  <text class="row sans" x="40" y="350">WHAT IS KEPT</text>
-  <text class="name sans" x="40" y="376">pause</text>
-  <text class="cell sans" x="180" y="376">Nothing is lost. The process and its device memory stay; resume is immediate.</text>
-  <text class="name sans" x="40" y="400">stop</text>
-  <text class="cell sans" x="180" y="400">Nothing is lost. The device is free; the next start reloads the weights.</text>
-  <text class="name sans" x="40" y="424">crash or kill -9</text>
-  <text class="cell sans" x="180" y="424">At most one checkpoint interval (600 s by default) and the last second of events.</text>
-  <text class="name sans" x="40" y="448">second Ctrl-C</text>
-  <text class="cell sans" x="180" y="448">The same as a crash: every segment and the journal tail are kept.</text>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="371" rx="14"/>
+  <text class="cap sans" x="30" y="32">ONE RUN: A PAUSE, A CRASH, A RESUME</text>
+  <line class="axis" x1="50" y1="212" x2="906" y2="212"/>
+  <text class="sub sans small" x="906" y="228" text-anchor="end">updates →</text>
+  <line class="faint-line" x1="170" y1="262" x2="880" y2="262"/>
+  <text class="sub sans small" x="30" y="266">states</text>
+  <g class="anim whole">
+  <rect class="train-tint anim bar1" x="60" y="300" width="560" height="18" rx="4"/>
+  <text class="train-tag sans tag anim rv-lab1" x="70" y="312.5">ATTEMPT 1</text>
+  <rect class="train-tint anim bar2" x="540" y="324" width="340" height="18" rx="4"/>
+  <text class="train-tag sans tag anim rv-lab2" x="870" y="336.5" text-anchor="end">ATTEMPT 2</text>
+  <g class="anim rv-lost">
+    <path class="ghost" d="M540.0 170.0 L544.0 168.4 L548.0 165.5 L552.0 164.2 L556.0 166.0 L560.0 169.5 L564.0 171.7 L568.0 171.4 L572.0 169.9 L576.0 169.7 L580.0 171.8 L584.0 174.2 L588.0 174.5 L592.0 172.0 L596.0 168.9 L600.0 167.8 L604.0 169.5 L608.0 171.9 L612.0 172.5 L616.0 171.0 L620.0 169.8"/>
+    <rect class="redo" x="540" y="300" width="80" height="42" rx="4"/>
+    <text class="alert-tag sans small" x="630" y="313" font-weight="600">lost work, kept as a ghost</text>
+  </g>
+  <path class="train-line anim a1" d="M60.0 84.7 L64.0 86.7 L68.0 90.6 L72.0 94.8 L76.0 96.5 L80.0 94.8 L84.0 91.6 L88.0 90.1 L92.0 91.5 L96.0 94.3 L100.0 96.0 L104.0 96.0 L108.0 96.4 L112.0 99.3 L116.0 104.7 L120.0 109.9 L124.0 112.2 L128.0 111.4 L132.0 109.8 L136.0 109.8 L140.0 111.5 L144.0 112.7 L148.0 111.7 L152.0 109.2 L156.0 108.2 L160.0 110.5 L164.0 115.3 L168.0 119.7 L172.0 121.6 L176.0 121.6 L180.0 122.2 L184.0 124.7 L188.0 127.8 L192.0 128.8 L196.0 126.6 L200.0 123.2 L204.0 121.6 L208.0 123.1 L212.0 126.1 L216.0 128.0 L220.0 128.1 L224.0 128.0 L228.0 130.0 L232.0 134.3 L236.0 138.5 L240.0 139.9 L244.0 138.2 L248.0 135.7 L252.0 135.1 L256.0 136.5 L260.0 137.9 L264.0 137.2 L268.0 135.1 L272.0 134.1 L276.0 136.3 L280.0 140.7 L284.0 144.7 L288.0 145.9 L292.0 145.0 L296.0 144.5 L300.0 146.0"/>
+  <path class="train-line anim a2" d="M300.0 146.0 L304.0 148.4 L308.0 149.1 L312.0 146.9 L316.0 143.6 L320.0 142.0 L324.0 143.6 L328.0 146.9 L332.0 149.0 L336.0 149.0 L340.0 148.4 L344.0 149.6 L348.0 153.0 L352.0 156.4 L356.0 157.2 L360.0 154.9 L364.0 152.0 L368.0 151.1 L372.0 152.5 L376.0 154.2 L380.0 154.0 L384.0 152.1 L388.0 151.1 L392.0 153.0 L396.0 157.1 L400.0 160.6 L404.0 161.3 L408.0 159.7 L412.0 158.4 L416.0 159.2 L420.0 161.2 L424.0 161.9 L428.0 159.9 L432.0 156.8 L436.0 155.4 L440.0 157.1 L444.0 160.5 L448.0 162.8 L452.0 162.6 L456.0 161.6 L460.0 162.0 L464.0 164.7 L468.0 167.5 L472.0 167.9 L476.0 165.4 L480.0 162.3 L484.0 161.3 L488.0 162.8 L492.0 164.8 L496.0 165.1 L500.0 163.5 L504.0 162.4 L508.0 163.9 L512.0 167.6 L516.0 170.7 L520.0 171.0 L524.0 168.9 L528.0 167.0 L532.0 167.3 L536.0 169.1 L540.0 170.0"/>
+  <path class="train-line anim a3" d="M540.0 170.0 L544.0 168.4 L548.0 165.5 L552.0 164.2 L556.0 166.0 L560.0 169.5 L564.0 171.7 L568.0 171.4 L572.0 169.9 L576.0 169.7 L580.0 171.8 L584.0 174.2 L588.0 174.5 L592.0 172.0 L596.0 168.9 L600.0 167.8 L604.0 169.5 L608.0 171.9 L612.0 172.5 L616.0 171.0 L620.0 169.8"/>
+  <path class="train-line anim b1" d="M540.0 170.0 L544.0 168.4 L548.0 165.5 L552.0 164.2 L556.0 166.0 L560.0 169.5 L564.0 171.7 L568.0 171.4 L572.0 169.9 L576.0 169.7 L580.0 171.8 L584.0 174.2 L588.0 174.5 L592.0 172.0 L596.0 168.9 L600.0 167.8 L604.0 169.5 L608.0 171.9 L612.0 172.5 L616.0 171.0 L620.0 169.8 L624.0 170.9 L628.0 174.2 L632.0 176.9 L636.0 177.0 L640.0 174.5 L644.0 172.3 L648.0 172.3 L652.0 174.1 L656.0 175.3 L660.0 174.0 L664.0 171.4 L668.0 170.2 L672.0 171.9 L676.0 175.3 L680.0 177.6 L684.0 177.1 L688.0 175.2 L692.0 174.5 L696.0 176.0 L700.0 178.3 L704.0 178.6 L708.0 176.2 L712.0 173.2 L716.0 172.2 L720.0 174.0 L724.0 176.6 L728.0 177.5 L732.0 176.1 L736.0 174.6 L740.0 175.3 L744.0 178.2 L748.0 180.7 L752.0 180.6 L756.0 178.0 L760.0 175.5 L764.0 175.3 L768.0 177.2 L772.0 178.7 L776.0 177.9 L780.0 175.5 L784.0 174.2 L788.0 175.8 L792.0 179.1 L796.0 181.3 L800.0 180.7 L804.0 178.4 L808.0 177.3 L812.0 178.5 L816.0 180.6 L820.0 181.1 L824.0 179.0 L828.0 176.0 L832.0 175.1 L836.0 177.0 L840.0 179.8 L844.0 180.8 L848.0 179.5 L852.0 177.8 L856.0 178.1 L860.0 180.5 L864.0 182.9 L868.0 182.7 L872.0 180.1 L876.0 177.5 L880.0 177.3"/>
+  <g class="anim rv-st0">
+    <line class="drop" x1="170" y1="127.0" x2="170" y2="250"/>
+    <circle class="train-fill" cx="170" cy="121.0" r="3"/>
+    <g class=""><circle class="train-tint" cx="170" cy="262" r="11"/><path class="train-line" d="M165 262 l3.5 3.5 l6.5 -7"/></g>
+  </g>
+  <g class="anim rv-st1">
+    <line class="drop" x1="300" y1="152.0" x2="300" y2="250"/>
+    <circle class="train-fill" cx="300" cy="146.0" r="3"/>
+    <g class=""><circle class="train-tint" cx="300" cy="262" r="11"/><path class="train-line" d="M295 262 l3.5 3.5 l6.5 -7"/></g>
+  </g>
+  <g class="anim rv-st2">
+    <line class="drop" x1="420" y1="167.2" x2="420" y2="250"/>
+    <circle class="train-fill" cx="420" cy="161.2" r="3"/>
+    <g class=""><circle class="train-tint" cx="420" cy="262" r="11"/><path class="train-line" d="M415 262 l3.5 3.5 l6.5 -7"/></g>
+  </g>
+  <g class="anim rv-st3">
+    <line class="drop" x1="540" y1="176.0" x2="540" y2="250"/>
+    <circle class="train-fill" cx="540" cy="170.0" r="3"/>
+    <g class="anim found"><circle class="train-tint" cx="540" cy="262" r="11"/><path class="train-line" d="M535 262 l3.5 3.5 l6.5 -7"/></g>
+  </g>
+  <g class="anim rv-st4">
+    <line class="drop" x1="680" y1="183.6" x2="680" y2="250"/>
+    <circle class="train-fill" cx="680" cy="177.6" r="3"/>
+    <g class=""><circle class="train-tint" cx="680" cy="262" r="11"/><path class="train-line" d="M675 262 l3.5 3.5 l6.5 -7"/></g>
+  </g>
+  <g class="anim rv-st5">
+    <line class="drop" x1="800" y1="186.7" x2="800" y2="250"/>
+    <circle class="train-fill" cx="800" cy="180.7" r="3"/>
+    <g class=""><circle class="train-tint" cx="800" cy="262" r="11"/><path class="train-line" d="M795 262 l3.5 3.5 l6.5 -7"/></g>
+  </g>
+  <g class="anim rv-rec">
+    <circle class="eval-fill" cx="880" cy="262" r="12"/><path class="on-accent-line" d="M874.5 262 l4 4 l7 -7.5"/>
+    <text class="eval-tag sans tag" x="880" y="290" text-anchor="middle">record</text>
+  </g>
+  <g class="anim rv-pause">
+    <rect class="pause-bar" x="293" y="106.0" width="5" height="16" rx="1.5"/>
+    <rect class="pause-bar" x="302" y="106.0" width="5" height="16" rx="1.5"/>
+    <text class="ink sans small" x="316" y="118.0">pause: a state, then park; nothing lost</text>
+  </g>
+  <g class="anim rv-crash">
+    <path class="bolt" d="M624 139.8 l-10 16 h7 l-5 14 l13 -18 h-7 l6 -12 Z"/>
+    <text class="alert-tag sans small" x="636" y="157.8" font-weight="600">crash: the lock goes free</text>
+  </g>
+  <g class="anim rv-resume">
+    <path class="resume" d="M620 248 C610 222 550 222 544 247" marker-end="url(#runs-pause-resume-arrow-green)"/>
+    <text class="eval-tag sans small" x="560" y="292" font-weight="600">resume from the newest state that verifies</text>
+  </g>
+  </g>
 </svg>

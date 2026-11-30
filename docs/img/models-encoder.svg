@@ -1,135 +1,238 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-labelledby="models-encoder-title models-encoder-desc">
-  <title id="models-encoder-title">The thought encoder, stage by stage, with the shape after each</title>
-  <desc id="models-encoder-desc">Top row, per tile: raw samples of shape W by 4n plus 21 by C pass through the fit on the device, a montage projection to K filters, a strided stem into tokens of width 64, a temporal stack of rotary blocks, and a word pool that gives one vector of width 256 per window. Bottom row, per step: the word vectors of every tile are joined into a table with one extra zero row, a gather by place gives B readings of L word slots, a word stack of rotary blocks runs over each reading, a sentence pool gives one vector of width 256, and a head maps it into the text encoder's width of 768. The shapes shown are those printed by the encoder shapes example for a tile of 3 windows of 32 tokens on 105 channels and 2 readings of 2 words.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 580" width="960" height="580" role="img" aria-labelledby="models-encoder-title models-encoder-desc">
+  <title id="models-encoder-title">The thought encoder: a window of EEG to a word vector, a reading's words to one sentence vector</title>
+  <desc id="models-encoder-desc">A still schematic in two columns, each read from the bottom up, with tensor shapes in the outer margins. Left, per tile: a slab of EEG windows (W by T by C) is fitted (z-score or alignment), multiplied by spatial filters A made from the spherical harmonics of the electrode positions, drawn as a scalp map (W by T by 32), passed through a strided convolution of kernel 25 and stride 4 with GELU and a norm (W by n by 64), then through two pre-norm rotary blocks, each an attention step and a feed-forward step with a residual sum around each, and pooled into one word vector per window (W by 256). A line carries every tile's word vectors to the right column, per step: a word table with one zero row is gathered into readings (B by L by 256), passed through four rotary blocks whose positions are the word order, pooled into one vector per reading (B by 256), and mapped by a linear layer, GELU and dropout, and a second linear layer into the text model's width (B by 768): the sentence vector z. Learned parts are blue, parts without weights grey.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .tile { fill: #ddf4ff; stroke: #54aeff; }
-    .step { fill: #dafbe1; stroke: #1a7f37; }
-    .table { fill: #fff8c5; stroke: #9a6700; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .head { fill: #8c959f; }
+    .math { font-family: "STIX Two Text", "Cambria Math", "Times New Roman", Times, serif; font-style: italic; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .label { font-size: 12.5px; }
+    .note { font-size: 10.5px; }
+    .shape { font-size: 11px; }
+    .times { font-size: 19px; }
+    .zed { font-size: 26px; }
+
+    .learned { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.3; }
+    .fixed { fill: #eff2f5; stroke: #6e7781; stroke-width: 1.3; }
+    .stack { fill: #f6f8fa; stroke: #6e7781; stroke-width: 1.2; }
+    .slab-front { fill: #f6f8fa; stroke: #6e7781; stroke-width: 1.2; }
+    .slab-top { fill: #eaeef2; stroke: #6e7781; stroke-width: 1.2; }
+    .slab-side { fill: #d0d7de; stroke: #6e7781; stroke-width: 1.2; }
+    .trace { fill: none; stroke: #0969da; stroke-width: 0.9; stroke-linejoin: round; }
+    .cell { fill: #b6e3ff; stroke: #0969da; stroke-width: 0.8; }
+    .zero { fill: #ffffff; stroke: #6e7781; stroke-width: 0.8; stroke-dasharray: 2 2; }
+    .flow { fill: none; stroke: #0969da; stroke-width: 1.5; }
+    .skip { fill: none; stroke: #59636e; stroke-width: 1.2; }
+    .op { fill: #ffffff; stroke: #59636e; stroke-width: 1.2; }
+    .op-mark { fill: none; stroke: #59636e; stroke-width: 1.2; }
+    .head-flow { fill: #0969da; }
+    .head-skip { fill: #59636e; }
+    .dot { fill: #59636e; }
+    .scalp { fill: #ffffff; stroke: #59636e; stroke-width: 1.2; }
+    .pos { stop-color: #cf222e; }
+    .neg { stop-color: #0969da; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .tile { fill: #121d2f; stroke: #1f6feb; }
-      .step { fill: #12261e; stroke: #3fb950; }
-      .table { fill: #272115; stroke: #d29922; }
-      .wire { stroke: #656c76; }
-      .head { fill: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .learned { fill: #121d2f; stroke: #4493f8; }
+      .fixed { fill: #212830; stroke: #8c959f; }
+      .stack { fill: #151b23; stroke: #656c76; }
+      .slab-front { fill: #151b23; stroke: #8c959f; }
+      .slab-top { fill: #212830; stroke: #8c959f; }
+      .slab-side { fill: #2f3742; stroke: #8c959f; }
+      .trace { stroke: #4493f8; }
+      .cell { fill: #1b3a63; stroke: #4493f8; }
+      .zero { fill: #0d1117; stroke: #8c959f; }
+      .flow { stroke: #4493f8; }
+      .skip { stroke: #9198a1; }
+      .op { fill: #0d1117; stroke: #9198a1; }
+      .op-mark { stroke: #9198a1; }
+      .head-flow { fill: #4493f8; }
+      .head-skip { fill: #9198a1; }
+      .dot { fill: #9198a1; }
+      .scalp { fill: #0d1117; stroke: #9198a1; }
+      .pos { stop-color: #f85149; }
+      .neg { stop-color: #4493f8; }
     }
   </style>
+
   <defs>
-    <marker id="models-encoder-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    <marker id="models-encoder-flow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="head-flow" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
+    <marker id="models-encoder-skip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path class="head-skip" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <clipPath id="models-encoder-slab"><rect x="165" y="454" width="170" height="36"/></clipPath>
+    <clipPath id="models-encoder-head"><circle cx="318" cy="378" r="15"/></clipPath>
+    <radialGradient id="models-encoder-pos"><stop class="pos" offset="0" stop-opacity="0.85"/><stop class="pos" offset="1" stop-opacity="0"/></radialGradient>
+    <radialGradient id="models-encoder-neg"><stop class="neg" offset="0" stop-opacity="0.85"/><stop class="neg" offset="1" stop-opacity="0"/></radialGradient>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="459" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="579" rx="14"/>
+  <text class="cap sans" x="30" y="32">PER TILE: A WINDOW TO A WORD VECTOR</text>
+  <text class="cap sans" x="930" y="32" text-anchor="end">PER STEP: A READING TO A SENTENCE VECTOR</text>
 
-  <text class="row sans" x="30" y="34">PER TILE: THE WINDOWS OF ONE LADDER SHAPE</text>
+  <!-- ===== left column, per tile, read bottom up ===== -->
 
-  <!-- Row 1 -->
-  <rect class="tile" x="30" y="48" width="130" height="92" rx="8"/>
-  <text class="name sans" x="42" y="70">raw samples</text>
-  <text class="cell mono" x="42" y="92">[W, 4n+21, C]</text>
-  <text class="muted sans" x="42" y="112">[3, 149, 105]</text>
-  <text class="muted sans" x="42" y="128">fit not applied</text>
+  <!-- the tile: one window of samples per fixated word -->
+  <path class="slab-top" d="M165 454 L177 444 L347 444 L335 454 Z"/>
+  <path class="slab-side" d="M335 454 L347 444 L347 480 L335 490 Z"/>
+  <rect class="slab-front" x="165" y="454" width="170" height="36"/>
+  <g clip-path="url(#models-encoder-slab)">
+    <path class="trace" d="M165 462.7 L168 463.6 L171 463.0 L174 462.3 L177 462.0 L180 462.1 L183 461.1 L186 460.4 L189 461.1 L192 461.8 L195 461.3 L198 459.7 L201 457.7 L204 458.7 L207 458.3 L210 459.1 L213 460.4 L216 461.3 L219 463.3 L222 463.1 L225 462.5 L228 460.9 L231 461.3 L234 462.6 L237 462.5 L240 461.8 L243 462.0 L246 461.5 L249 460.7 L252 458.9 L255 457.3 L258 458.2 L261 459.4 L264 460.7 L267 460.6 L270 460.4 L273 462.1 L276 461.5 L279 461.4 L282 461.3 L285 461.7 L288 463.9 L291 464.2 L294 463.1 L297 461.0 L300 459.8 L303 460.1 L306 459.1 L309 458.6 L312 459.1 L315 460.7 L318 461.4 L321 460.3 L324 459.8 L327 459.8 L330 460.8 L333 462.0 L336 462.5 L339 463.3 L342 464.4 L345 463.9"/>
+    <path class="trace" d="M165 471.6 L168 470.3 L171 469.8 L174 470.1 L177 468.5 L180 468.7 L183 468.4 L186 468.7 L189 469.5 L192 466.9 L195 466.9 L198 466.9 L201 468.7 L204 470.4 L207 469.8 L210 471.2 L213 472.2 L216 471.1 L219 470.3 L222 467.0 L225 466.7 L228 467.3 L231 468.2 L234 468.0 L237 467.3 L240 468.5 L243 469.5 L246 467.9 L249 468.6 L252 468.9 L255 471.5 L258 472.8 L261 471.5 L264 470.1 L267 468.6 L270 468.0 L273 467.6 L276 466.0 L279 466.4 L282 467.8 L285 469.6 L288 469.9 L291 468.7 L294 469.7 L297 469.6 L300 469.7 L303 470.2 L306 469.5 L309 471.0 L312 470.9 L315 468.8 L318 466.9 L321 465.4 L324 467.0 L327 467.3 L330 468.6 L333 470.0 L336 470.8 L339 472.2 L342 470.8 L345 468.9"/>
+    <path class="trace" d="M165 477.5 L168 477.2 L171 476.6 L174 475.4 L177 475.2 L180 476.7 L183 476.4 L186 475.9 L189 475.0 L192 475.6 L195 478.0 L198 478.7 L201 478.7 L204 479.0 L207 478.0 L210 477.3 L213 474.6 L216 473.4 L219 473.9 L222 475.3 L225 478.7 L228 478.9 L231 478.9 L234 479.4 L237 478.1 L240 477.3 L243 475.1 L246 474.8 L249 476.8 L252 476.2 L255 476.4 L258 476.2 L261 476.3 L264 477.3 L267 477.4 L270 477.5 L273 478.1 L276 479.4 L279 479.8 L282 477.0 L285 474.9 L288 473.8 L291 474.1 L294 476.3 L297 476.1 L300 478.3 L303 479.5 L306 479.9 L309 479.8 L312 476.9 L315 476.0 L318 476.0 L321 475.9 L324 476.3 L327 475.2 L330 477.0 L333 477.8 L336 476.8 L339 476.8 L342 476.6 L345 478.2"/>
+    <path class="trace" d="M165 488.4 L168 487.8 L171 486.1 L174 486.9 L177 486.0 L180 485.8 L183 484.2 L186 484.0 L189 485.5 L192 484.6 L195 483.4 L198 482.3 L201 482.3 L204 484.3 L207 484.3 L210 485.6 L213 486.9 L216 487.1 L219 488.6 L222 486.7 L225 485.1 L228 484.9 L231 484.8 L234 485.4 L237 484.7 L240 483.8 L243 484.7 L246 483.9 L249 483.1 L252 481.9 L255 483.6 L258 486.2 L261 486.6 L264 487.4 L267 486.5 L270 487.1 L273 487.2 L276 484.6 L279 484.6 L282 484.4 L285 485.0 L288 485.7 L291 484.0 L294 482.7 L297 482.1 L300 483.5 L303 484.4 L306 483.9 L309 486.2 L312 487.6 L315 488.6 L318 488.2 L321 485.0 L324 484.7 L327 484.9 L330 484.3 L333 484.8 L336 483.5 L339 484.5 L342 484.4 L345 483.5"/>
+  </g>
+  <text class="sub sans note" x="250" y="506" text-anchor="middle">EEG: one window per fixated word</text>
 
-  <rect class="tile" x="180" y="48" width="130" height="92" rx="8"/>
-  <text class="name sans" x="192" y="70">fit</text>
-  <text class="cell sans" x="192" y="90">z-score or Euclid,</text>
-  <text class="cell sans" x="192" y="106">on the device,</text>
-  <text class="cell sans" x="192" y="122">from tables</text>
+  <!-- fit -->
+  <line class="flow" x1="250" y1="443" x2="250" y2="434" marker-end="url(#models-encoder-flow)"/>
+  <rect class="fixed" x="175" y="408" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="250" y="424.5" text-anchor="middle">fit: z-score or alignment</text>
 
-  <rect class="tile" x="330" y="48" width="130" height="92" rx="8"/>
-  <text class="name sans" x="342" y="70">montage</text>
-  <text class="cell sans" x="342" y="86">projection</text>
-  <text class="cell mono" x="342" y="106">x A [C, K]</text>
-  <text class="muted sans" x="342" y="126">[3, 149, 32]</text>
+  <!-- the montage projection: x A, with A made from the electrode positions -->
+  <line class="flow" x1="250" y1="408" x2="250" y2="390" marker-end="url(#models-encoder-flow)"/>
+  <circle class="op" cx="250" cy="378" r="9"/>
+  <path class="op-mark" d="M243.6 371.6 L256.4 384.4 M256.4 371.6 L243.6 384.4"/>
+  <line class="skip" x1="303" y1="378" x2="261" y2="378" marker-end="url(#models-encoder-skip)"/>
+  <circle class="scalp" cx="318" cy="378" r="15"/>
+  <g clip-path="url(#models-encoder-head)">
+    <ellipse cx="318" cy="366" rx="11" ry="8" fill="url(#models-encoder-pos)"/>
+    <ellipse cx="318" cy="390" rx="11" ry="8" fill="url(#models-encoder-pos)"/>
+    <ellipse cx="306" cy="378" rx="8" ry="11" fill="url(#models-encoder-neg)"/>
+    <ellipse cx="330" cy="378" rx="8" ry="11" fill="url(#models-encoder-neg)"/>
+  </g>
+  <circle class="op-mark" cx="318" cy="378" r="15"/>
+  <path class="scalp" d="M314.5 363.6 L318 358.5 L321.5 363.6"/>
+  <text class="ink math label" x="341" y="376">A = (Y diag e<tspan dy="-5" font-size="9">g</tspan><tspan dy="5">) P</tspan></text>
+  <text class="sub sans note" x="341" y="391">Y from electrode positions</text>
 
-  <rect class="tile" x="480" y="48" width="130" height="92" rx="8"/>
-  <text class="name sans" x="492" y="70">stem</text>
-  <text class="cell sans" x="492" y="90">kernel 25, stride 4</text>
-  <text class="cell mono" x="492" y="106">[W, n, 64]</text>
-  <text class="muted sans" x="492" y="126">[3, 32, 64]</text>
+  <!-- the stem -->
+  <line class="flow" x1="250" y1="369" x2="250" y2="350" marker-end="url(#models-encoder-flow)"/>
+  <rect class="learned" x="175" y="324" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="250" y="340.5" text-anchor="middle">conv: kernel 25, stride 4</text>
+  <line class="flow" x1="250" y1="324" x2="250" y2="304" marker-end="url(#models-encoder-flow)"/>
+  <text class="ink sans note" x="244" y="318" text-anchor="end">GELU · LN</text>
 
-  <rect class="tile" x="630" y="48" width="150" height="92" rx="8"/>
-  <text class="name sans" x="642" y="70">temporal stack</text>
-  <text class="cell sans" x="642" y="90">2 rotary blocks,</text>
-  <text class="cell sans" x="642" y="106">8 heads, key mask</text>
-  <text class="muted sans" x="642" y="126">[3, 32, 64]</text>
+  <!-- the temporal stack: two pre-norm rotary blocks -->
+  <rect class="stack" x="173" y="128" width="170" height="166" rx="10"/>
+  <rect class="stack" x="169" y="132" width="170" height="166" rx="10"/>
+  <rect class="stack" x="165" y="136" width="170" height="166" rx="10"/>
+  <text class="ink sans times" x="352" y="146">× 2</text>
+  <text class="sub sans note" x="175" y="153">rotary block</text>
 
-  <rect class="tile" x="800" y="48" width="130" height="92" rx="8"/>
-  <text class="name sans" x="812" y="70">word pool</text>
-  <text class="cell sans" x="812" y="90">attentive pool,</text>
-  <text class="cell mono" x="812" y="106">[W, 256]</text>
-  <text class="muted sans" x="812" y="126">[3, 256]</text>
+  <line class="flow" x1="250" y1="302" x2="250" y2="272" marker-end="url(#models-encoder-flow)"/>
+  <circle class="dot" cx="250" cy="292" r="2"/>
+  <text class="ink sans note" x="243" y="284" text-anchor="end">LN</text>
+  <rect class="learned" x="190" y="248" width="120" height="22" rx="5"/>
+  <text class="ink sans label" x="250" y="263.5" text-anchor="middle">attention</text>
+  <line class="flow" x1="250" y1="248" x2="250" y2="240" marker-end="url(#models-encoder-flow)"/>
+  <circle class="op" cx="250" cy="230" r="8"/>
+  <path class="op-mark" d="M245 230 H255 M250 225 V235"/>
+  <path class="skip" d="M250 292 H322 V230 H260" marker-end="url(#models-encoder-skip)"/>
 
-  <path class="wire" d="M160 94 L178 94" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M310 94 L328 94" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M460 94 L478 94" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M610 94 L628 94" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M780 94 L798 94" marker-end="url(#models-encoder-arrow)"/>
+  <line class="flow" x1="250" y1="222" x2="250" y2="198" marker-end="url(#models-encoder-flow)"/>
+  <circle class="dot" cx="250" cy="214" r="2"/>
+  <text class="ink sans note" x="243" y="208" text-anchor="end">LN</text>
+  <rect class="learned" x="190" y="174" width="120" height="22" rx="5"/>
+  <text class="ink sans label" x="250" y="189.5" text-anchor="middle">feed-forward</text>
+  <line class="flow" x1="250" y1="174" x2="250" y2="166" marker-end="url(#models-encoder-flow)"/>
+  <circle class="op" cx="250" cy="156" r="8"/>
+  <path class="op-mark" d="M245 156 H255 M250 151 V161"/>
+  <path class="skip" d="M250 214 H322 V156 H260" marker-end="url(#models-encoder-skip)"/>
 
-  <!-- Hand over -->
-  <path class="wire" d="M865 140 L865 188 L120 188 L120 214" marker-end="url(#models-encoder-arrow)"/>
-  <text class="muted sans" x="320" y="182">the word vectors of every tile, in order</text>
+  <!-- the word pool -->
+  <line class="flow" x1="250" y1="148" x2="250" y2="122" marker-end="url(#models-encoder-flow)"/>
+  <rect class="learned" x="175" y="96" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="250" y="112.5" text-anchor="middle">attentive pool · linear</text>
 
-  <text class="row sans" x="236" y="206">PER STEP: THE READINGS OF A BATCH</text>
+  <!-- every tile's word vectors to the step -->
+  <path class="flow" d="M250 96 V70 H480 V456 H613" marker-end="url(#models-encoder-flow)"/>
+  <text class="sub sans note" x="365" y="63" text-anchor="middle">every tile's word vectors</text>
 
-  <!-- Row 2 -->
-  <rect class="table" x="30" y="218" width="180" height="92" rx="8"/>
-  <text class="name sans" x="42" y="240">word table</text>
-  <text class="cell mono" x="42" y="260">[N + 1, 256]</text>
-  <text class="muted sans" x="42" y="280">[4, 256]</text>
-  <text class="muted sans" x="42" y="296">last row zero: empty slots</text>
+  <!-- left margin: shapes -->
+  <g class="sub mono shape">
+    <text x="30" y="476">W × T × C</text>
+    <text x="30" y="382">W × T × 32</text>
+    <text x="30" y="340">W × n × 64</text>
+    <text x="30" y="226">W × n × 64</text>
+    <text x="30" y="112">W × 256</text>
+  </g>
 
-  <rect class="step" x="230" y="218" width="130" height="92" rx="8"/>
-  <text class="name sans" x="242" y="240">gather</text>
-  <text class="cell sans" x="242" y="260">by place [B, L]</text>
-  <text class="cell mono" x="242" y="278">[B, L, 256]</text>
-  <text class="muted sans" x="242" y="298">[2, 2, 256]</text>
+  <!-- ===== right column, per step, read bottom up ===== -->
 
-  <rect class="step" x="380" y="218" width="150" height="92" rx="8"/>
-  <text class="name sans" x="392" y="240">word stack</text>
-  <text class="cell sans" x="392" y="260">4 rotary blocks,</text>
-  <text class="cell sans" x="392" y="276">8 heads, word mask</text>
-  <text class="muted sans" x="392" y="298">[2, 2, 256]</text>
+  <!-- the word table and its zero row -->
+  <g>
+    <rect class="cell" x="620" y="436" width="120" height="8"/>
+    <rect class="cell" x="620" y="444" width="120" height="8"/>
+    <rect class="cell" x="620" y="452" width="120" height="8"/>
+    <rect class="cell" x="620" y="460" width="120" height="8"/>
+    <rect class="zero" x="620" y="468" width="120" height="8"/>
+    <path class="op-mark" d="M635 436 V468 M650 436 V468 M665 436 V468 M680 436 V468 M695 436 V468 M710 436 V468 M725 436 V468" stroke-opacity="0.35"/>
+  </g>
+  <text class="sub mono note" x="747" y="475">0</text>
+  <text class="sub sans note" x="680" y="492" text-anchor="middle">word table, one zero row</text>
 
-  <rect class="step" x="550" y="218" width="130" height="92" rx="8"/>
-  <text class="name sans" x="562" y="240">sentence pool</text>
-  <text class="cell sans" x="562" y="260">attentive pool</text>
-  <text class="cell mono" x="562" y="276">[B, 256]</text>
-  <text class="muted sans" x="562" y="298">[2, 256]</text>
+  <!-- gather -->
+  <line class="flow" x1="680" y1="435" x2="680" y2="418" marker-end="url(#models-encoder-flow)"/>
+  <rect class="fixed" x="605" y="392" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="680" y="408.5" text-anchor="middle">gather into readings</text>
 
-  <rect class="step" x="700" y="218" width="230" height="92" rx="8"/>
-  <text class="name sans" x="712" y="240">head</text>
-  <text class="cell sans" x="712" y="260">Linear 256 to 512, GELU,</text>
-  <text class="cell sans" x="712" y="276">dropout, Linear 512 to 768</text>
-  <text class="cell mono" x="712" y="294">[B, d_e]   [2, 768]</text>
+  <!-- the word stack: four rotary blocks, positions in word order -->
+  <line class="flow" x1="680" y1="392" x2="680" y2="364" marker-end="url(#models-encoder-flow)"/>
+  <rect class="stack" x="617" y="290" width="150" height="60" rx="10"/>
+  <rect class="stack" x="613" y="294" width="150" height="60" rx="10"/>
+  <rect class="stack" x="609" y="298" width="150" height="60" rx="10"/>
+  <rect class="stack" x="605" y="302" width="150" height="60" rx="10"/>
+  <rect class="learned" x="625" y="314" width="110" height="22" rx="5"/>
+  <text class="ink sans label" x="680" y="329.5" text-anchor="middle">rotary block</text>
+  <text class="sub sans note" x="680" y="352" text-anchor="middle">positions: word order</text>
+  <text class="ink sans times" x="776" y="306">× 4</text>
 
-  <path class="wire" d="M210 264 L228 264" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M360 264 L378 264" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M530 264 L548 264" marker-end="url(#models-encoder-arrow)"/>
-  <path class="wire" d="M680 264 L698 264" marker-end="url(#models-encoder-arrow)"/>
+  <!-- the sentence pool and the head -->
+  <line class="flow" x1="680" y1="302" x2="680" y2="264" marker-end="url(#models-encoder-flow)"/>
+  <rect class="learned" x="605" y="238" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="680" y="254.5" text-anchor="middle">attentive pool</text>
+  <line class="flow" x1="680" y1="238" x2="680" y2="214" marker-end="url(#models-encoder-flow)"/>
+  <rect class="learned" x="605" y="188" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="680" y="204.5" text-anchor="middle">linear</text>
+  <line class="flow" x1="680" y1="188" x2="680" y2="164" marker-end="url(#models-encoder-flow)"/>
+  <text class="ink sans note" x="674" y="180" text-anchor="end">GELU · dropout</text>
+  <rect class="learned" x="605" y="138" width="150" height="24" rx="5"/>
+  <text class="ink sans label" x="680" y="154.5" text-anchor="middle">linear</text>
+  <line class="flow" x1="680" y1="138" x2="680" y2="114" marker-end="url(#models-encoder-flow)"/>
+  <text class="ink math zed" x="680" y="104" text-anchor="middle">z</text>
+  <text class="sub sans note" x="696" y="98">sentence vector, in the text model's width</text>
 
-  <!-- Notes -->
-  <rect class="chip" x="30" y="340" width="900" height="96" rx="8"/>
-  <text class="name sans" x="46" y="364">What carries the montage</text>
-  <text class="cell sans" x="46" y="386">The filters A are made from where each electrode sits, so the weights after the projection never meet a channel index.</text>
-  <text class="cell sans" x="46" y="404">Time and words have positions of their own: a token sits at t * s * 125 / rate_hz, a word at its packed index 0, 1, 2.</text>
-  <text class="muted sans" x="46" y="424">Padding is masked at every stage, so the shape a tile is rounded to changes how a step is laid out, never what it computes.</text>
+  <!-- right margin: shapes -->
+  <g class="sub mono shape" text-anchor="end">
+    <text x="930" y="460">(N + 1) × 256</text>
+    <text x="930" y="408">B × L × 256</text>
+    <text x="930" y="330">B × L × 256</text>
+    <text x="930" y="254">B × 256</text>
+    <text x="930" y="204">B × 512</text>
+    <text x="930" y="154">B × 768</text>
+  </g>
+
+  <!-- key -->
+  <rect class="learned" x="30" y="530" width="14" height="10" rx="2"/>
+  <text class="sub sans note" x="50" y="539">learned</text>
+  <rect class="fixed" x="110" y="530" width="14" height="10" rx="2"/>
+  <text class="sub sans note" x="130" y="539">no weights</text>
+  <circle class="op" cx="207" cy="535" r="6"/>
+  <path class="op-mark" d="M203 531 L211 539 M211 531 L203 539"/>
+  <text class="sub sans note" x="218" y="539">matrix product</text>
+  <circle class="op" cx="315" cy="535" r="6"/>
+  <path class="op-mark" d="M311 535 H319 M315 531 V539"/>
+  <text class="sub sans note" x="326" y="539">residual sum</text>
+  <text class="sub sans note" x="30" y="560">W windows · T samples · C channels · n tokens · N words · B readings · L word slots. Widths are the defaults; 768 is the text model's.</text>
 </svg>

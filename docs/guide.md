@@ -4,10 +4,9 @@ What to type. New words are in the [glossary](glossary.md).
 
 ## First run
 
-```mermaid
-flowchart LR
-  build["build the binary"] --> demo["make a demo workspace"] --> plan["plan"] --> run["train"] --> look["steer, compare, export"]
-```
+![A terminal types the first-run commands while a folder tree fills: the build makes target/debug/the, the demo
+example writes res/demo with its catalogue, registry and store, the plan adds six pending runs, the run trains S1
+and files its report, and the same command again is a hit](img/guide-first-run.svg)
 
 No data and no download: the [demo workspace](glossary.md#demo-workspace) holds synthetic datasets and a tiny text
 encoder. You need [rustup](https://rustup.rs) (the pinned toolchain installs itself). Start at the root of the
@@ -90,15 +89,8 @@ variable holds an absolute path. Outside a workspace there is no default store: 
 
 ## Python: one package, two names
 
-```mermaid
-flowchart LR
-  a["import the"] --> shim["alias shim"] --> pkg["thought_embeddings<br/>one module object per name"]
-  b["import thought_embeddings"] --> pkg
-  pkg --> rust["the Rust crates<br/>same store, same keys as the binary"]
-  pkg --> sync["the.ingest.build(...)<br/>blocks, interpreter released"]
-  pkg --> start["start_build(...)<br/>returns a Task"]
-  pkg --> aio["await the.aio.ingest.build(...)<br/>holds no thread"]
-```
+![A shim run by import the adds a second name to sys.modules for every loaded module, so the and
+thought_embeddings reach one object that uses the same store and keys as the binary](img/guide-python.svg)
 
 The distribution is `thought-embeddings`, and `the is thought_embeddings`. If another package named `the` is
 installed, write `import thought_embeddings as the`. Install with `cd bindings/python && uv sync`, which builds the
@@ -164,11 +156,9 @@ Ctrl-C once stops a command at its next safe point (a training run first saves i
 
 ## Tests
 
-```mermaid
-flowchart LR
-  check["scripts/check.sh"] --> lint["--rust-lint<br/>rustfmt, clippy, docs"] & test["--rust-test<br/>tests, benchmarks, examples"] & python["--python-only<br/>the Python package"]
-  docs["--docs-only<br/>links, citations, cargo doc"]
-```
+![testguard runs each test binary against its memory and time budgets from ci/budgets.toml: two pass and file
+their keys in the result cache, one is skipped because its key is cached, and one that grows past its memory
+budget fails](img/guide-tests.svg)
 
 One script runs every check: format, clippy, tests, benchmarks once, examples, docs, the Python package. Run it
 before you hand work over; its flags run one part.
@@ -183,5 +173,6 @@ before you hand work over; its flags run one part.
 | `cd bindings/python && uv run python -m pytest -q` | the Python tests |
 
 [testguard](glossary.md#testguard) (`tools/testguard`) runs the Rust tests under the memory and time budgets in
-`ci/budgets.toml`. A new test binary needs an entry; measure it, never guess:
+`ci/budgets.toml`. With `run --cache DIR` (`TESTGUARD_CACHE` for `scripts/check.sh`), a binary that passed is
+skipped while nothing it reads has changed. A new test binary needs an entry; measure it, never guess:
 `cargo run -q -p the-testguard -- run --update-budgets -- --package the-verdict`.

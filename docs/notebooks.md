@@ -12,7 +12,8 @@ have not.
 
 ## A Python session
 
-![One Python notebook session: the host passes each cell to the kernel that runs it](img/notebooks-session.svg)
+![A Python notebook runs cell by cell: host cells go to the host kernel, plain cells go on through the bridge to the
+Python child, and each output comes back under its cell](img/notebooks-session.svg)
 
 Colab cannot run a custom kernel. So a Python notebook opens with the plain `python3` kernel, the
 [host](glossary.md#notebook-host), and the host's [bridge](glossary.md#notebook-bridge) passes each cell to the
@@ -55,8 +56,8 @@ so it is slow; `notebooks/00_preflight.ipynb` times each step.
 
 ## Colab
 
-![Plan where the data is, push the inputs to Drive, train on Colab by plan key; below, what a lost VM loses and what
-Drive keeps](img/notebooks-colab.svg)
+![Your machine pushes a plan to Drive's tier; a Colab VM mounts Drive, fetches the wheel, trains the runs and sends
+every state and bundle to Drive; then the VM goes and Drive keeps it all](img/notebooks-colab.svg)
 
 Colab is a worker: it trains a [plan](glossary.md#plan) that was made where the data lives.
 
@@ -71,17 +72,13 @@ Colab, from the same commit or bundle, open `python/experiments/02_experiment_ma
 
 ## Rust notebooks
 
-```mermaid
-flowchart LR
-  setup["notebooks/kernel/setup.sh<br/>once per machine"] -->|"builds, registers"| kernel["Rust kernel<br/>the-rust"]
-  kernel -->|"runs"| cell["a Rust cell<br/>built on the helper crate"]
-  cell --> store["store<br/>plans, runs, reports"]
-```
+![A Rust notebook sends each Rust cell to the Rust kernel, which compiles it into a small library beside a template
+built once per machine by setup.sh, runs it on the device and shows its last value](img/notebooks-rust.svg)
 
 A Rust notebook holds only Rust cells and runs on the [Rust kernel](glossary.md#rust-kernel), `the-rust`. It has no
 host, no bootstrap cell, no setup cell and no Python. [evcxr](glossary.md#evcxr) runs the cells. They build on the
-[helper crate](glossary.md#helper-crate), named `nb`: it re-exports the [facade](glossary.md#facade) `the`, `polars`
-and `plotly`. The kernel has never run on Colab.
+[helper crate](glossary.md#helper-crate), `the-notebook`, imported as `nb`: it re-exports the
+[facade](glossary.md#facade) `the`, `polars` and `plotly`. The kernel has never run on Colab.
 
 [`notebooks/kernel/README.md`](../notebooks/kernel/README.md) has the set-up, the first cell, what stops a notebook
 and a kernel that refuses to start. [`notebooks/rust/the-notebook/README.md`](../notebooks/rust/the-notebook/README.md)
@@ -89,13 +86,8 @@ has what a cell calls and the rule for the helper crate's own lock.
 
 ## Reading results
 
-```mermaid
-flowchart LR
-  runs["a plan's runs"] -->|"bundle.export"| bundle["results bundle"]
-  bundle --> frames["frames<br/>polars"] --> figures["figures<br/>each with a status strip"]
-  frames --> predicates["predicates"]
-  bundle --> controls["controls<br/>scored again by Verdict"]
-```
+![A results bundle is read into frames; frames feed figures with a status strip and the four predicates; controls
+shuffle a run's vectors and send them back to Verdict](img/notebooks-results.svg)
 
 An experiment notebook exports a [results bundle](glossary.md#results-bundle); an analysis notebook reads one and
 never trains. No cell computes a score: every number is one of Verdict's ([Evaluation](evaluation.md)).
@@ -129,14 +121,8 @@ rows of depth 0.
 
 ## Writing a notebook
 
-```mermaid
-flowchart LR
-  text["NAME.py<br/>percent text"] -->|"nb.py from-text"| nb["NAME.ipynb<br/>stamped"]
-  nb -->|"nb.py check"| ok{"0 findings?"}
-  ok -->|"yes"| run["run it"]
-  ok -->|"no"| text
-  nb -->|"nb.py to-text"| text
-```
+![Edit the percent text; from-text writes the stamped notebook; check reads it and either passes or sends you back
+to the text](img/notebooks-writing.svg)
 
 Edit a Python notebook as [percent text](glossary.md#percent-text), never as JSON. Only `.ipynb` files are
 committed. A Rust notebook is edited as the `.ipynb` itself: `to-text`, `from-text` and `stamp` skip it.

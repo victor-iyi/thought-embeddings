@@ -1,107 +1,106 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="verdict-basis-title verdict-basis-desc">
-  <title id="verdict-basis-title">A score and a floor on the same basis</title>
-  <desc id="verdict-basis-desc">A query, subject ZAB reading sentence 17 of 8 words, is matched against a gallery of other readers' readings within one word of its length. Two of the candidates are positives: the other subjects' readings of sentence 17. ZAB's own readings and readings outside the length band are not candidates. The same query, candidates and positives feed two scorers: the model's cosine score and a brain-free floor that gives 1 to a candidate of the same word count. Each ranks the positives, giving top-1, top-5 and mean reciprocal rank. Per query, the score minus the floor is bootstrapped in pairs; the floor is cleared only when the interval lies above 0.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 292" width="960" height="292" role="img" aria-labelledby="verdict-basis-title verdict-basis-desc">
+  <title id="verdict-basis-title">A score and a floor rank the same candidates</title>
+  <desc id="verdict-basis-desc">A made-up query, reader S3 reading sentence 4 of 8 words, is ranked against its gallery: other readers' readings in its 3-word length bin, 6 to 8 words, where the two readings of sentence 4 are the positives. The model ranks the four candidates by cosine and puts a positive first; a brain-free length floor, 1 for 8 words, ranks the same four and ties the three 8-word readings at the top, where a positive counts at its expected rank.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .pos { fill: #dafbe1; stroke: #1a7f37; }
-    .posink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
-    .warn { fill: #fff8c5; stroke: #9a6700; }
-    .out { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+    .bold { font-weight: 600; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .head { fill: #8c959f; }
+    .dash-box { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .floor-line { fill: none; stroke: #bc4c00; stroke-width: 1.5; }
+    .floor-tag { fill: #bc4c00; }
+    .pos { fill: #dafbe1; stroke: #1a7f37; }
+    .bar { fill: #0969da; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .pos { fill: #12261e; stroke: #3fb950; }
-      .posink { fill: #3fb950; }
-      .warn { fill: #272115; stroke: #d29922; }
-      .out { stroke: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
       .wire { stroke: #656c76; }
       .head { fill: #656c76; }
+      .dash-box { stroke: #656c76; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .floor-line { stroke: #db6d28; }
+      .floor-tag { fill: #db6d28; }
+      .pos { fill: #12261e; stroke: #3fb950; }
+      .bar { fill: #4493f8; }
     }
   </style>
   <defs>
     <marker id="verdict-basis-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="291" rx="14"/>
+  <text class="cap sans" x="30" y="32">ONE QUERY, ONE GALLERY, TWO RANKINGS</text>
 
-  <!-- The query -->
-  <text class="row sans" x="40" y="46">QUERY</text>
-  <rect class="keybox" x="40" y="58" width="200" height="92" rx="8"/>
-  <text class="name sans" x="56" y="84">subject ZAB</text>
-  <text class="cell sans" x="56" y="106">reads sentence 17</text>
-  <text class="muted sans" x="56" y="126">8 words, held-out subject</text>
+  <!-- the query -->
+  <rect class="data-tint" x="30" y="80" width="180" height="104" rx="12"/>
+  <text class="ink sans name" x="46" y="106">S3 reads sentence 4</text>
+  <text class="sub sans small" x="46" y="124">8 words, held out</text>
+  <path class="data-line" d="M46 158 q4 -8 8 0 t8 0 t8 0 t8 0 t8 0"/>
+  <path class="wire" d="M92 158 H104" marker-end="url(#verdict-basis-arrow)"/>
+  <rect class="bar" x="112" y="146" width="8" height="12" rx="1.5"/>
+  <rect class="bar" x="123" y="141" width="8" height="17" rx="1.5"/>
+  <rect class="bar" x="134" y="148" width="8" height="10" rx="1.5"/>
+  <rect class="bar" x="145" y="143" width="8" height="15" rx="1.5"/>
+  <rect class="bar" x="156" y="145" width="8" height="13" rx="1.5"/>
+  <rect class="bar" x="167" y="140" width="8" height="18" rx="1.5"/>
+  <path class="wire" d="M210 132 H238" marker-end="url(#verdict-basis-arrow)"/>
 
-  <!-- The gallery -->
-  <text class="row sans" x="300" y="46">GALLERY: CROSS-READER, LENGTH BAND +-1</text>
-  <rect class="chip" x="300" y="58" width="320" height="238" rx="8"/>
+  <!-- the gallery: other readers in the query's length bin -->
+  <text class="cap sans" x="252" y="66">GALLERY</text>
+  <rect class="eval-tint" x="322" y="54" width="126" height="18" rx="9"/><text class="eval-tag sans tag" x="385" y="66.5" text-anchor="middle">length bin: 6 to 8 words</text>
+  <rect class="card" x="242" y="84" width="216" height="152" rx="10"/>
+  <rect class="pos" x="252" y="96" width="196" height="26" rx="5"/><text class="ink mono small" x="264" y="113">S1  sentence 4  8 words</text>
+  <rect class="pos" x="252" y="130" width="196" height="26" rx="5"/><text class="ink mono small" x="264" y="147">S5  sentence 4  8 words</text>
+  <rect class="sheet" x="252" y="164" width="196" height="26" rx="5"/><text class="ink mono small" x="264" y="181">S1  sentence 9  8 words</text>
+  <rect class="sheet" x="252" y="198" width="196" height="26" rx="5"/><text class="ink mono small" x="264" y="215">S2  sentence 6  7 words</text>
+  <text class="sub sans small" x="252" y="258">not candidates: S3's own, other bins</text>
 
-  <rect class="pos" x="312" y="70" width="296" height="28" rx="5"/>
-  <text class="cell mono" x="324" y="89">ZDM  sentence 17  8 words</text>
-  <text class="posink sans" x="548" y="89">positive</text>
-
-  <rect class="pos" x="312" y="104" width="296" height="28" rx="5"/>
-  <text class="cell mono" x="324" y="123">ZDN  sentence 17  8 words</text>
-  <text class="posink sans" x="548" y="123">positive</text>
-
-  <rect class="card" x="312" y="138" width="296" height="28" rx="5"/>
-  <text class="cell mono" x="324" y="157">ZDM  sentence 52  8 words</text>
-
-  <rect class="card" x="312" y="172" width="296" height="28" rx="5"/>
-  <text class="cell mono" x="324" y="191">ZGW  sentence 9   7 words</text>
-
-  <rect class="card" x="312" y="206" width="296" height="28" rx="5"/>
-  <text class="cell mono" x="324" y="225">ZJM  sentence 41  9 words</text>
-
-  <text class="muted sans" x="324" y="256">and every other reading of 7 to 9 words</text>
-  <text class="muted sans" x="324" y="276">by every subject except ZAB</text>
-
-  <rect class="out" x="300" y="308" width="320" height="52" rx="8"/>
-  <text class="muted sans" x="316" y="330">not candidates: ZAB's own readings,</text>
-  <text class="muted sans" x="316" y="348">and readings of fewer than 7 or more than 9 words</text>
-
-  <!-- From the gallery to the two scorers -->
-  <path class="wire" d="M240 104 H300" marker-end="url(#verdict-basis-arrow)"/>
-  <path class="wire" d="M620 130 H668 V112 H690" marker-end="url(#verdict-basis-arrow)"/>
-  <path class="wire" d="M620 230 H668 V250 H690" marker-end="url(#verdict-basis-arrow)"/>
-
-  <!-- The two scorers -->
-  <text class="row sans" x="700" y="46">SAME QUERIES, SAME CANDIDATES</text>
-  <rect class="keybox" x="690" y="58" width="240" height="106" rx="8"/>
-  <text class="name sans" x="706" y="82">the score</text>
-  <text class="cell sans" x="706" y="102">cosine of the embeddings</text>
-  <text class="muted sans" x="706" y="124">rank the positives:</text>
-  <text class="muted sans" x="706" y="142">top-1, top-5, top-10, MRR</text>
-
-  <rect class="warn" x="690" y="198" width="240" height="106" rx="8"/>
-  <text class="name sans" x="706" y="222">the floor</text>
-  <text class="cell sans" x="706" y="242">1 if the word count matches</text>
-  <text class="muted sans" x="706" y="264">no brain signal; rank the</text>
-  <text class="muted sans" x="706" y="282">same positives the same way</text>
-
-  <!-- The comparison -->
-  <path class="wire" d="M810 304 V374" marker-end="url(#verdict-basis-arrow)"/>
-  <path class="wire" d="M930 111 H944 V400 H920" marker-end="url(#verdict-basis-arrow)"/>
-  <rect class="chip" x="40" y="376" width="880" height="48" rx="8"/>
-  <text class="accent sans" x="56" y="397">Per query: score minus floor.</text>
-  <text class="cell sans" x="236" y="397">A paired bootstrap interval of those differences. The score clears the floor only when the interval lies above 0.</text>
-  <text class="muted sans" x="56" y="415">Both numbers carry the gallery key, the positives, the denominator and the chance level they were measured on.</text>
+  <!-- the same candidates, ranked twice, each column built in place -->
+  <path class="wire" d="M458 162 H486" marker-end="url(#verdict-basis-arrow)"/>
+  <text class="cap sans" x="500" y="66">THE MODEL: COSINE</text>
+  <text class="cap sans" x="740" y="66">A FLOOR: 1 IF 8 WORDS</text>
+  <g>
+    <g><rect class="pos" x="500" y="96" width="196" height="26" rx="5"/><text class="ink mono small" x="512" y="113">S5  sentence 4  8 words</text></g>
+    <g><rect class="sheet" x="500" y="130" width="196" height="26" rx="5"/><text class="ink mono small" x="512" y="147">S2  sentence 6  7 words</text></g>
+    <g><rect class="pos" x="500" y="164" width="196" height="26" rx="5"/><text class="ink mono small" x="512" y="181">S1  sentence 4  8 words</text></g>
+    <g><rect class="sheet" x="500" y="198" width="196" height="26" rx="5"/><text class="ink mono small" x="512" y="215">S1  sentence 9  8 words</text></g>
+    <g><rect class="pos" x="740" y="96" width="196" height="26" rx="5"/><text class="ink mono small" x="752" y="113">S1  sentence 4  8 words</text></g>
+    <g><rect class="pos" x="740" y="130" width="196" height="26" rx="5"/><text class="ink mono small" x="752" y="147">S5  sentence 4  8 words</text></g>
+    <g><rect class="sheet" x="740" y="164" width="196" height="26" rx="5"/><text class="ink mono small" x="752" y="181">S1  sentence 9  8 words</text></g>
+    <g><rect class="sheet" x="740" y="198" width="196" height="26" rx="5"/><text class="ink mono small" x="752" y="215">S2  sentence 6  7 words</text></g>
+    <g><path class="floor-line" d="M734 98 h-6 V188 h6"/><text class="floor-tag sans tag" x="724" y="146" text-anchor="end">tie</text></g>
+    <text class="ink sans small" x="500" y="258">first positive: rank 1</text>
+    <text class="ink sans small" x="740" y="258">in a tie: its expected rank</text>
+  </g>
+  <rect class="pos" x="30" y="247" width="14" height="14" rx="3"/><text class="sub sans small" x="52" y="258">positive: same sentence</text>
 </svg>

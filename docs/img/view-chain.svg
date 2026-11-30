@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-labelledby="view-chain-title view-chain-desc">
+  <title id="view-chain-title">The chain of views: change one step and only what it feeds changes</title>
+  <desc id="view-chain-desc">The chain of views: THE-IR feeds epochs, NaN runs and splits; epochs and NaN runs give masks; epochs give the frame, which gives band power; the frame, masks and splits give the frame in a fold, which gives a fitted transform, and both give a packed batch. Each view is a small table that points into the traces; filed views carry a solid key chip, the two frames a dashed id chip, and the batch none. In a ten-second loop the split's seed changes: the change travels along the arrows out of splits, the split and the fitted transform are rebuilt, the fold gets a new id and the batch is packed anew, while epochs, NaN runs, masks and band power show a hit.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+    .bold { font-weight: 600; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.5; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .on-accent { fill: #ffffff; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .idchip { fill: none; stroke: #8c959f; stroke-dasharray: 3 2; }
+    .ripple { fill: none; stroke: #bf8700; stroke-width: 2.5; stroke-linecap: round; }
+    .changed { fill: none; stroke: #bf8700; stroke-width: 2; }
+    .ptr { fill: none; stroke: #4ac26b; stroke-width: 1.2; stroke-dasharray: 2 3; }
+    .span-mark { fill: #dafbe1; stroke: #4ac26b; fill-opacity: 0.7; }
+    .icon { fill: none; stroke: #59636e; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-fill { fill: #8c959f; }
+    .tick-mark { fill: none; stroke: #ffffff; stroke-width: 1.8; stroke-linecap: round; }
+    .gap { fill: none; stroke: #cf222e; stroke-width: 1.6; stroke-dasharray: 2 2; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .data-line { stroke: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .eval-line { stroke: #3fb950; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .train-fill { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .on-accent { fill: #0d1117; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .idchip { stroke: #656c76; }
+      .ripple { stroke: #d29922; }
+      .changed { stroke: #d29922; }
+      .ptr { stroke: #2ea043; }
+      .span-mark { fill: #12261e; stroke: #2ea043; }
+      .icon { stroke: #9198a1; }
+      .icon-fill { fill: #656c76; }
+      .gap { stroke: #f85149; }
+      .tick-mark { stroke: #0d1117; }
+    }
+
+    /* One loop of 10 s. 4-7%: the split's seed changes. Then the change travels along every arrow out of splits and
+       each step it feeds changes in turn (12%, 26%, 38%, 50%), while the filed views it does not feed show a hit.
+       50-90%: the new state holds. 90-96%: every mark fades out together; the ripples reset while unseen. */
+    .anim { animation-duration: 10s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .badge { animation-name: seedin; }
+    @keyframes seedin { 0%, 4% { opacity: 0; } 7%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .hit { animation-name: hit; }
+    @keyframes hit { 0%, 10% { opacity: 0; } 13%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .new1 { animation-name: new1; }
+    @keyframes new1 { 0%, 10% { opacity: 0; } 12%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .new2 { animation-name: new2; }
+    @keyframes new2 { 0%, 24% { opacity: 0; } 26%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .new3 { animation-name: new3; }
+    @keyframes new3 { 0%, 36% { opacity: 0; } 38%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .new4 { animation-name: new4; }
+    @keyframes new4 { 0%, 48% { opacity: 0; } 50%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .rip2 { animation-name: rip2; }
+    @keyframes rip2 { 0% { stroke-dashoffset: var(--len); opacity: 0; } 14% { stroke-dashoffset: var(--len); opacity: 1; } 25%, 90% { stroke-dashoffset: 0; opacity: 1; } 96% { stroke-dashoffset: 0; opacity: 0; } 100% { stroke-dashoffset: var(--len); opacity: 0; } }
+    .rip3 { animation-name: rip3; }
+    @keyframes rip3 { 0% { stroke-dashoffset: var(--len); opacity: 0; } 26% { stroke-dashoffset: var(--len); opacity: 1; } 37%, 90% { stroke-dashoffset: 0; opacity: 1; } 96% { stroke-dashoffset: 0; opacity: 0; } 100% { stroke-dashoffset: var(--len); opacity: 0; } }
+    .rip4 { animation-name: rip4; }
+    @keyframes rip4 { 0% { stroke-dashoffset: var(--len); opacity: 0; } 38% { stroke-dashoffset: var(--len); opacity: 1; } 49%, 90% { stroke-dashoffset: 0; opacity: 1; } 96% { stroke-dashoffset: 0; opacity: 0; } 100% { stroke-dashoffset: var(--len); opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+  <defs>
+    <marker id="view-chain-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <clipPath id="view-chain-ir"><rect x="40" y="90" width="146" height="214"/></clipPath>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="379" rx="14"/>
+  <text class="cap sans" x="30" y="32">THE CHAIN OF VIEWS</text>
+
+  <!-- THE-IR: channel traces, with three stretches the epochs table points at -->
+  <rect class="card" x="28" y="54" width="170" height="282" rx="12"/>
+  <text class="ink sans name" x="44" y="78">THE-IR</text>
+  <rect class="sheet" x="40" y="90" width="146" height="214" rx="4"/>
+  <rect class="span-mark" x="62" y="92" width="22" height="210" rx="2"/>
+  <rect class="span-mark" x="104" y="92" width="28" height="210" rx="2"/>
+  <rect class="span-mark" x="150" y="92" width="20" height="210" rx="2"/>
+  <g clip-path="url(#view-chain-ir)">
+    <path class="data-line" d="M40 104 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 127 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 150 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 173 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 196 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 219 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0 q3 -3 6 0 q3 3 6 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 242 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0 q5 5 10 0 q5 -5 10 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 265 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0 q3.5 3.5 7 0 q3.5 -3.5 7 0" stroke-width="1.1"/>
+    <path class="data-line" d="M40 288 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0 q4 4 8 0 q4 -4 8 0" stroke-width="1.1"/>
+  </g>
+  <text class="sub sans small" x="44" y="324">never copied</text>
+
+  <!-- arrows; an amber copy of each arrow the change takes draws as it travels -->
+  <path class="wire" d="M198 96 H234" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M198 202 H234" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M198 302 H234" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M352 90 H378" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M352 112 C370 112 360 190 378 190" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M352 214 H378" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M496 90 H666" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M496 112 C564 112 564 124 564 168" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M496 202 H522" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M352 302 H564 V236" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M640 202 H666" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M784 202 H810" marker-end="url(#view-chain-arrow)"/>
+  <path class="wire" d="M620 234 V274 H870 V236" marker-end="url(#view-chain-arrow)"/>
+  <path class="ripple anim rip2" d="M352 302 H564 V236" stroke-dasharray="279 279" style="--len: 279"/>
+  <path class="ripple anim rip3" d="M640 202 H666" stroke-dasharray="27 27" style="--len: 27"/>
+  <path class="ripple anim rip4" d="M784 202 H810" stroke-dasharray="27 27" style="--len: 27"/>
+  <path class="ripple anim rip4" d="M620 234 V274 H870 V236" stroke-dasharray="329 329" style="--len: 329"/>
+
+  <!-- epochs -->
+  <rect class="card" x="236" y="64" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="246" y="86">epochs</text>
+  <g><path class="icon" d="M246 107 q3.75 -6 7.5 0 t7.5 0 t7.5 0 t7.5 0"/><rect class="eval-tint" x="250" y="98" width="8" height="18" rx="2" fill-opacity="0.8"/><rect class="eval-tint" x="264" y="98" width="8" height="18" rx="2" fill-opacity="0.8"/></g>
+  <rect class="chip" x="296" y="101" width="44" height="14" rx="3"/>
+  <g class="anim hit"><circle class="eval-fill" cx="350" cy="66" r="8"/><path class="tick-mark" d="M346 66 l3 3 l5 -6"/></g>
+  <!-- NaN runs -->
+  <rect class="card" x="236" y="170" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="246" y="192">NaN runs</text>
+  <g><path class="icon" d="M246 213 q3.75 -6 7.5 0 t7.5 0"/><path class="gap" d="M261 213 H269"/><path class="icon" d="M269 213 q3.5 6 7 0"/></g>
+  <rect class="chip" x="296" y="207" width="44" height="14" rx="3"/>
+  <g class="anim hit"><circle class="eval-fill" cx="350" cy="172" r="8"/><path class="tick-mark" d="M346 172 l3 3 l5 -6"/></g>
+  <!-- splits -->
+  <rect class="card" x="236" y="270" width="116" height="64" rx="10"/>
+  <rect class="changed" x="236" y="270" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="246" y="292">splits</text>
+  <g><rect class="eval-tint" x="249" y="302.0" width="7" height="6" rx="1.2"/><rect class="eval-tint" x="258" y="302.0" width="7" height="6" rx="1.2"/><rect class="data-tint" x="267" y="302.0" width="7" height="6" rx="1.2"/><rect class="eval-tint" x="249" y="309.5" width="7" height="6" rx="1.2"/><rect class="alert-tint" x="258" y="309.5" width="7" height="6" rx="1.2"/><rect class="eval-tint" x="267" y="309.5" width="7" height="6" rx="1.2"/><rect class="data-tint" x="249" y="317.0" width="7" height="6" rx="1.2"/><rect class="eval-tint" x="258" y="317.0" width="7" height="6" rx="1.2"/><rect class="eval-tint" x="267" y="317.0" width="7" height="6" rx="1.2"/></g>
+  <rect class="chip" x="296" y="307" width="44" height="14" rx="3"/>
+  <g class="anim new1"><rect class="train-fill" x="296" y="307" width="44" height="14" rx="3"/><rect class="train-tint" x="300" y="262" width="56" height="16" rx="8"/><text class="train-tag sans tag" x="328.0" y="273.5" text-anchor="middle">rebuilt</text></g>
+  <!-- frame -->
+  <rect class="card" x="380" y="64" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="390" y="86">frame</text>
+  <g><path class="icon" d="M390 107 q3.75 -6 7.5 0 t7.5 0 t7.5 0 t7.5 0"/><path class="icon" d="M390 114 H420"/><path class="icon" d="M390 112 V116"/><path class="icon" d="M395 112 V116"/><path class="icon" d="M400 112 V116"/><path class="icon" d="M405 112 V116"/><path class="icon" d="M410 112 V116"/><path class="icon" d="M415 112 V116"/><path class="icon" d="M420 112 V116"/></g>
+  <rect class="idchip" x="440" y="101" width="44" height="14" rx="3"/>
+  <!-- masks -->
+  <rect class="card" x="380" y="170" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="390" y="192">masks</text>
+  <g><rect class="eval-tint" x="390" y="208" width="4" height="10" rx="1"/><rect class="eval-tint" x="395" y="208" width="4" height="10" rx="1"/><rect class="sheet" x="400" y="208" width="4" height="10" rx="1"/><rect class="eval-tint" x="405" y="208" width="4" height="10" rx="1"/><rect class="eval-tint" x="410" y="208" width="4" height="10" rx="1"/><rect class="sheet" x="415" y="208" width="4" height="10" rx="1"/></g>
+  <rect class="chip" x="440" y="207" width="44" height="14" rx="3"/>
+  <g class="anim hit"><circle class="eval-fill" cx="494" cy="172" r="8"/><path class="tick-mark" d="M490 172 l3 3 l5 -6"/></g>
+  <!-- band power -->
+  <rect class="card" x="668" y="64" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="678" y="86">band power</text>
+  <g><rect class="icon-fill" x="680" y="100" width="4.5" height="18" rx="1"/><rect class="icon-fill" x="686" y="106" width="4.5" height="12" rx="1"/><rect class="icon-fill" x="692" y="110" width="4.5" height="8" rx="1"/><rect class="icon-fill" x="698" y="104" width="4.5" height="14" rx="1"/><rect class="icon-fill" x="704" y="112" width="4.5" height="6" rx="1"/></g>
+  <rect class="chip" x="728" y="101" width="44" height="14" rx="3"/>
+  <g class="anim hit"><circle class="eval-fill" cx="782" cy="66" r="8"/><path class="tick-mark" d="M778 66 l3 3 l5 -6"/></g>
+  <!-- frame in a fold -->
+  <rect class="card" x="524" y="170" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="534" y="192">frame in a fold</text>
+  <g><path class="icon" d="M534 213 q3.75 -6 7.5 0 t7.5 0 t7.5 0 t7.5 0"/><rect class="eval-tint" x="537" y="218" width="7" height="6" rx="1.2"/><rect class="data-tint" x="546" y="218" width="7" height="6" rx="1.2"/><rect class="alert-tint" x="555" y="218" width="7" height="6" rx="1.2"/></g>
+  <rect class="idchip" x="584" y="207" width="44" height="14" rx="3"/>
+  <g class="anim new2"><rect class="changed" x="584" y="207" width="44" height="14" rx="3" stroke-dasharray="3 2"/><rect class="train-tint" x="594" y="162" width="50" height="16" rx="8"/><text class="train-tag sans tag" x="619.0" y="173.5" text-anchor="middle">new id</text></g>
+  <!-- fitted transform -->
+  <rect class="card" x="668" y="170" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="678" y="192">fitted transform</text>
+  <g><path class="icon" d="M678 222 C687 222 688 204 693 204 C698 204 699 222 708 222"/><path class="icon" d="M693 204 V223"/></g>
+  <rect class="chip" x="728" y="207" width="44" height="14" rx="3"/>
+  <g class="anim new3"><rect class="train-fill" x="728" y="207" width="44" height="14" rx="3"/><rect class="train-tint" x="732" y="162" width="56" height="16" rx="8"/><text class="train-tag sans tag" x="760.0" y="173.5" text-anchor="middle">rebuilt</text></g>
+  <!-- packed batch -->
+  <rect class="card" x="812" y="170" width="116" height="64" rx="10"/>
+  <text class="ink sans name" x="822" y="192">packed batch</text>
+  <g><rect class="eval-tint" x="822" y="209" width="10" height="8" rx="1.5"/><rect class="data-tint" x="833" y="209" width="7" height="8" rx="1.5"/><rect class="eval-tint" x="841" y="209" width="11" height="8" rx="1.5"/></g>
+  <g class="anim new4"><rect class="train-tint" x="856" y="162" width="76" height="16" rx="8"/><text class="train-tag sans tag" x="894.0" y="173.5" text-anchor="middle">packed anew</text></g>
+  <path class="ptr" d="M248 98 C226 84 103 70 73 90"/>
+  <path class="ptr" d="M257 98 C226 78 148 76 118 90"/>
+  <path class="ptr" d="M266 98 C226 72 190 82 160 90"/>
+  <g class="anim badge"><rect class="train-fill" x="250" y="344" width="88" height="20" rx="10"/><text class="on-accent mono small" x="294" y="358" text-anchor="middle">seed 0 → 1</text></g>
+  <rect class="chip" x="524" y="338" width="30" height="14" rx="3"/><text class="sub sans small" x="562" y="349">filed in the store</text>
+  <rect class="idchip" x="694" y="338" width="30" height="14" rx="3"/><text class="sub sans small" x="732" y="349">an id only, not filed</text>
+</svg>

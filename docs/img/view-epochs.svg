@@ -1,274 +1,204 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 674" width="960" height="674" role="img" aria-labelledby="view-epochs-title view-epochs-desc">
-  <title id="view-epochs-title">What an epoch keeps: policy, window and containment</title>
-  <desc id="view-epochs-desc">Two timelines of EEG rows at 500 Hz from the synthetic reading dataset, drawn at the same scale. Top: in the sentence "a dog ran far away", whose samples are span 1, the word "far" has three fixations of 40, 50 and 50 rows, starting at rows 1300, 1360 and 1420. Policy all keeps each fixation as its own epoch, first keeps the 40-row one, largest keeps the first of the two 50-row ones, and concat keeps all three as one epoch of 140 rows. Bottom: the word "sat" ends the sentence "the cat sat", whose samples are span 0, which ends at row 650. Window extent keeps each fixation's own 40 and 50 rows. An onset window from 100 ms before to 300 ms after is 200 rows: the first fixation's window, rows 400 to 600, is kept; the second's would end at row 660, past the end of span 0, so it is refused. One fixation of the word "birds" has its rows, 660 to 700, in span 1, while its own sentence, "birds sing", is span 2: containment exclude leaves it out, and keep keeps it and lists it in outside.npy.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 516" width="960" height="516" role="img" aria-labelledby="view-epochs-title view-epochs-desc">
+  <title id="view-epochs-title">What an epoch keeps: policy and window</title>
+  <desc id="view-epochs-desc">Two strips of EEG traces at 500 Hz from the synthetic reading dataset. Top, policy: the word "far" has three fixations of 40, 50 and 50 rows; all keeps three epochs, first keeps the 40-row one, largest the first of the two 50-row ones, and concat one epoch of three segments. Bottom, window: in span 0, "the cat sat", extent keeps each fixation's own rows; a 200-row onset window from 100 ms before to 300 ms after is kept around the first fixation of "sat", and around the second it would pass the end of span 0, so it is refused, not trimmed: its overflow past the span's end is marked red. In a twelve-second loop the four policy rows fill one after another, each with its result; then extent's rows fill, the first onset window opens and is kept, and the second opens into the end of span 0, its overflow flashes red and it is refused. The full figure rests, then fades out and the loop repeats; the still frame is that full figure.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .muted { fill: #59636e; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
-    .value { fill: #59636e; font-size: 11px; }
-    .cell { fill: #1f2328; font-size: 11px; }
-    .note { fill: #59636e; font-size: 11px; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .len { fill: #eaeef2; stroke: #d1d9e0; }
-    .bytes { fill: #ffffff; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .accent { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+    .bold { font-weight: 600; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .card-fill { fill: #f6f8fa; }
     .head { fill: #8c959f; }
-    .drop { fill: none; stroke: #8c959f; stroke-dasharray: 4 3; }
-    .guide { stroke: #d1d9e0; stroke-dasharray: 2 4; fill: none; }
-    .edge { stroke: #1f2328; stroke-width: 1.5; fill: none; }
-    .join { stroke: #54aeff; stroke-width: 2; fill: none; }
-    .warn { fill: #fff8c5; stroke: #9a6700; }
-    .refused { fill: none; stroke: #9a6700; stroke-dasharray: 5 3; }
-    .amberline { stroke: #9a6700; stroke-width: 2; fill: none; }
-    .amber { fill: #9a6700; }
-    .cardin { stop-color: #ffffff; stop-opacity: 1; }
-    .cardout { stop-color: #ffffff; stop-opacity: 0; }
-    .fadel { fill: url(#view-epochs-fade-l); }
-    .fader { fill: url(#view-epochs-fade-r); }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .dash-box { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.5; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-fill { fill: #bf8700; }
+    .train-tag { fill: #9a6700; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .alert-line { fill: none; stroke: #cf222e; stroke-width: 1.5; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .trace { fill: none; stroke: #8c959f; stroke-width: 1.1; stroke-linejoin: round; opacity: 0.8; }
+    .fix { fill: #ddf4ff; stroke: #54aeff; fill-opacity: 0.85; }
+    .slab-wave { fill: none; stroke: #1a7f37; stroke-width: 1; opacity: 0.55; }
+    .wall { stroke: #1f2328; stroke-width: 2; }
+    .tick { stroke: #8c959f; stroke-width: 1; }
+    .join { stroke: #4ac26b; stroke-width: 2.5; }
+    .refused { fill: #ffebe9; fill-opacity: 0.6; stroke: #cf222e; stroke-width: 1.3; stroke-dasharray: 5 3; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted, .value, .note { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .len { fill: #262c36; stroke: #3d444d; }
-      .bytes { fill: #0d1117; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .accent { fill: #4493f8; }
-      .wire { stroke: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .card-fill { fill: #151b23; }
       .head { fill: #656c76; }
-      .drop { stroke: #656c76; }
-      .guide { stroke: #3d444d; }
-      .edge { stroke: #f0f6fc; }
-      .join { stroke: #1f6feb; }
-      .warn { fill: #272115; stroke: #d29922; }
-      .refused { stroke: #d29922; }
-      .amberline { stroke: #d29922; }
-      .amber { fill: #d29922; }
-      .cardin, .cardout { stop-color: #0d1117; }
+      .faint-line { stroke: #3d444d; }
+      .dash-box { stroke: #656c76; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-line { stroke: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-fill { fill: #d29922; }
+      .train-tag { fill: #d29922; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .alert-line { stroke: #f85149; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .trace { stroke: #656c76; }
+      .fix { fill: #121d2f; stroke: #1f6feb; }
+      .slab-wave { stroke: #3fb950; }
+      .wall { stroke: #f0f6fc; }
+      .tick { stroke: #656c76; }
+      .join { stroke: #2ea043; }
+      .refused { fill: #25171c; stroke: #f85149; }
+    }
+
+    /* One loop of 12 s. 3-27%: the policy rows fill in turn, each with its result. 33%: extent's rows. 42-50%:
+       the onset window opens around the first fixation of "sat" and is kept. 58-66%: the second opens into the
+       end of span 0, its overflow flashes red (66-71%) and it is refused. 72-90%: a rest on the full figure.
+       90-96%: every group fades out together; the windows close again while unseen. */
+    .step, .open, .flash { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-out; }
+    .p0 { animation-name: p0; }
+    @keyframes p0 { 0%, 3% { opacity: 0; } 6%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .p1 { animation-name: p1; }
+    @keyframes p1 { 0%, 10% { opacity: 0; } 13%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .p2 { animation-name: p2; }
+    @keyframes p2 { 0%, 17% { opacity: 0; } 20%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .p3 { animation-name: p3; }
+    @keyframes p3 { 0%, 24% { opacity: 0; } 27%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .ext { animation-name: ext; }
+    @keyframes ext { 0%, 33% { opacity: 0; } 36%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .kept { animation-name: kept; }
+    @keyframes kept { 0%, 50% { opacity: 0; } 53%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .refusal { animation-name: refusal; }
+    @keyframes refusal { 0%, 70% { opacity: 0; } 73%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    .open-k { animation-name: open-k; transform-box: view-box; transform-origin: 320px 0; }
+    @keyframes open-k { 0%, 42% { opacity: 0; transform: scaleX(0.02); } 43% { opacity: 1; transform: scaleX(0.02); } 50%, 90% { opacity: 1; transform: scaleX(1); } 96% { opacity: 0; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(0.02); } }
+    .open-r { animation-name: open-r; transform-box: view-box; transform-origin: 404px 0; }
+    @keyframes open-r { 0%, 58% { opacity: 0; transform: scaleX(0.02); } 59% { opacity: 1; transform: scaleX(0.02); } 66%, 90% { opacity: 1; transform: scaleX(1); } 96% { opacity: 0; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(0.02); } }
+    .flash { animation-name: flash; }
+    @keyframes flash { 0%, 66% { opacity: 0; } 67.5% { opacity: 1; } 69% { opacity: 0.25; } 70.5%, 90% { opacity: 1; } 96%, 100% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
   <defs>
-    <marker id="view-epochs-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
-    </marker>
-    <linearGradient id="view-epochs-fade-l" x1="0" x2="1" y1="0" y2="0">
-      <stop class="cardin" offset="0.1"/>
-      <stop class="cardout" offset="1"/>
-    </linearGradient>
-    <linearGradient id="view-epochs-fade-r" x1="0" x2="1" y1="0" y2="0">
-      <stop class="cardout" offset="0"/>
-      <stop class="cardin" offset="0.9"/>
-    </linearGradient>
+    <pattern id="view-epochs-wave" x="0" y="0" width="16" height="16" patternUnits="userSpaceOnUse">
+      <path class="slab-wave" d="M0 8 q4 -5 8 0 t8 0"/>
+    </pattern>
+    <clipPath id="view-epochs-top"><rect x="250" y="80" width="470" height="56"/></clipPath>
+    <clipPath id="view-epochs-s0"><rect x="244" y="316" width="356" height="56"/></clipPath>
+    <clipPath id="view-epochs-s1"><rect x="604" y="316" width="112" height="56"/></clipPath>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="673" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="515" rx="14"/>
+  <text class="cap sans" x="30" y="32">EPOCHS: THE ROWS OF ONE STREAM THAT ONE EVENT GIVES</text>
 
-  <!-- Row names, in the left gutter: the three choices an Epoch spec makes. -->
-  <g class="sans row" text-anchor="middle">
-    <text x="22" y="181" transform="rotate(-90 22 181)">POLICY</text>
-    <text x="22" y="440" transform="rotate(-90 22 440)">WINDOW</text>
-    <text x="22" y="548" transform="rotate(-90 22 548)">CONTAINMENT</text>
+  <!-- policy: x = 300 + 2.2 (row - 1300) -->
+  <rect class="card" x="20" y="46" width="920" height="222" rx="12"/>
+  <text class="cap sans" x="40" y="70">POLICY</text>
+  <text class="sub sans small" x="250" y="70">eeg at 500 Hz, sentence <tspan class="ink mono">"a dog ran far away"</tspan></text>
+  <rect class="sheet" x="250" y="78" width="470" height="60" rx="6"/>
+  <g clip-path="url(#view-epochs-top)">
+    <path class="trace" d="M250 94 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0"/>
+    <path class="trace" d="M250 108 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0"/>
+    <path class="trace" d="M250 122 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0"/>
+  </g>
+  <rect class="fix" x="300" y="80" width="88" height="56" rx="3"/>
+  <text class="data-tag mono small" x="344" y="132" text-anchor="middle">40 rows</text>
+  <rect class="fix" x="432" y="80" width="110" height="56" rx="3"/>
+  <text class="data-tag mono small" x="487" y="132" text-anchor="middle">50 rows</text>
+  <rect class="fix" x="564" y="80" width="110" height="56" rx="3"/>
+  <text class="data-tag mono small" x="619" y="132" text-anchor="middle">50 rows</text>
+  <text class="ink sans small bold" x="487" y="152" text-anchor="middle">word <tspan class="mono">"far"</tspan>: 3 fixations</text>
+  <text class="ink mono name" x="40" y="178">all</text>
+  <line class="faint-line" x1="250" y1="174" x2="720" y2="174" stroke-dasharray="2 4"/>
+  <g class="step p0">
+    <rect class="eval-tint" x="300.0" y="166" width="88.0" height="16" rx="4"/><rect x="300.0" y="166" width="88.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <rect class="eval-tint" x="432.0" y="166" width="110.0" height="16" rx="4"/><rect x="432.0" y="166" width="110.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <rect class="eval-tint" x="564.0" y="166" width="110.0" height="16" rx="4"/><rect x="564.0" y="166" width="110.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <text class="ink sans small" x="740" y="178">3 epochs</text>
+  </g>
+  <text class="ink mono name" x="40" y="202">first</text>
+  <line class="faint-line" x1="250" y1="198" x2="720" y2="198" stroke-dasharray="2 4"/>
+  <g class="step p1">
+    <rect class="eval-tint" x="300.0" y="190" width="88.0" height="16" rx="4"/><rect x="300.0" y="190" width="88.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <rect class="dash-box" x="433" y="191" width="108" height="14" rx="4"/>
+    <rect class="dash-box" x="565" y="191" width="108" height="14" rx="4"/>
+    <text class="ink sans small" x="740" y="202">1 epoch</text>
+  </g>
+  <text class="ink mono name" x="40" y="226">largest</text>
+  <line class="faint-line" x1="250" y1="222" x2="720" y2="222" stroke-dasharray="2 4"/>
+  <g class="step p2">
+    <rect class="dash-box" x="301" y="215" width="86" height="14" rx="4"/>
+    <rect class="eval-tint" x="432.0" y="214" width="110.0" height="16" rx="4"/><rect x="432.0" y="214" width="110.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <rect class="dash-box" x="565" y="215" width="108" height="14" rx="4"/>
+    <text class="ink sans small" x="740" y="226">1 epoch, the first of a tie</text>
+  </g>
+  <text class="ink mono name" x="40" y="250">concat</text>
+  <line class="faint-line" x1="250" y1="246" x2="720" y2="246" stroke-dasharray="2 4"/>
+  <g class="step p3">
+    <line class="join" x1="388" y1="246" x2="432" y2="246"/><line class="join" x1="542" y1="246" x2="564" y2="246"/>
+    <rect class="eval-tint" x="300.0" y="238" width="88.0" height="16" rx="4"/><rect x="300.0" y="238" width="88.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <rect class="eval-tint" x="432.0" y="238" width="110.0" height="16" rx="4"/><rect x="432.0" y="238" width="110.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <rect class="eval-tint" x="564.0" y="238" width="110.0" height="16" rx="4"/><rect x="564.0" y="238" width="110.0" height="16" rx="4" fill="url(#view-epochs-wave)"/>
+    <text class="ink sans small" x="740" y="250">1 epoch, 3 segments</text>
   </g>
 
-  <!-- Both timelines: 2 px per row. Top: x = 272 + 2 (row - 1300). Bottom: x = 272 + 2 (row - 450). -->
-
-  <!-- Top timeline. The recording: one sentence's span, and the three fixations of one word in it. -->
-  <text class="sans name" x="40" y="77">recorded</text>
-  <text class="mono value" x="40" y="95">eeg, 500 Hz</text>
-  <text class="sans note" x="160" y="38">sentence <tspan class="mono">"a dog ran far away"</tspan></text>
-
-  <rect class="chip" x="160" y="48" width="624" height="64"/>
-  <rect class="fadel" x="159" y="47" width="26" height="66"/>
-  <rect class="fader" x="759" y="47" width="26" height="66"/>
-  <text class="sans note" x="192" y="66">span 1</text>
-
-  <text class="sans note" x="442" y="66" text-anchor="middle">word <tspan class="mono">"far"</tspan> · 3 fixations</text>
-  <path class="wire" d="M272 81 V75 H612 V81"/>
-  <g>
-    <rect class="bytes" x="272" y="84" width="80" height="22" rx="4"/>
-    <rect class="bytes" x="392" y="84" width="100" height="22" rx="4"/>
-    <rect class="bytes" x="512" y="84" width="100" height="22" rx="4"/>
+  <!-- window and containment: x = 320 + 1.4 (row - 450) -->
+  <rect class="card" x="20" y="282" width="920" height="216" rx="12"/>
+  <text class="cap sans" x="40" y="306">WINDOW</text>
+  <text class="sub sans small" x="250" y="306">span 0, sentence <tspan class="ink mono">"the cat sat"</tspan></text>
+  <text class="sub sans small" x="606" y="306">span 1</text>
+  <rect class="sheet" x="244" y="314" width="356" height="60" rx="6"/>
+  <rect class="sheet" x="604" y="314" width="112" height="60" rx="6"/>
+  <g clip-path="url(#view-epochs-s0)">
+    <path class="trace" d="M244 332 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0"/>
+    <path class="trace" d="M244 346 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0"/>
+    <path class="trace" d="M244 360 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0"/>
   </g>
-  <g class="mono cell" text-anchor="middle">
-    <text x="312" y="99">40 rows</text>
-    <text x="442" y="99">50 rows</text>
-    <text x="562" y="99">50 rows</text>
+  <g clip-path="url(#view-epochs-s1)">
+    <path class="trace" d="M604 332 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0 q4.5 -4 9 0 q4.5 4 9 0"/>
+    <path class="trace" d="M604 346 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0 q3.5 3 7 0 q3.5 -3 7 0"/>
+    <path class="trace" d="M604 360 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0 q5.5 -5 11 0 q5.5 5 11 0"/>
   </g>
-
-  <path class="guide" d="M272 112 V248 M392 112 V248 M512 112 V248"/>
-
-  <!-- What each policy keeps of the word's fixations: kept solid, left out hollow. -->
-  <g class="mono name">
-    <text x="40" y="140">all</text>
-    <text x="40" y="170">first</text>
-    <text x="40" y="200">largest</text>
-    <text x="40" y="230">concat</text>
+  <rect class="fix" x="320" y="316" width="56" height="56" rx="3"/>
+  <rect class="fix" x="404" y="316" width="70" height="56" rx="3"/>
+  <text class="ink sans small bold" x="390" y="390" text-anchor="middle">word <tspan class="mono">"sat"</tspan>: 2 fixations</text>
+  <line class="wall" x1="600" y1="310" x2="600" y2="474"/>
+  <text class="ink sans small bold" x="596" y="486" text-anchor="end">end of span 0</text>
+  <text class="ink mono name" x="40" y="416">extent</text>
+  <g class="step ext"><rect class="eval-tint" x="320.0" y="404" width="56.0" height="16" rx="4"/><rect x="320.0" y="404" width="56.0" height="16" rx="4" fill="url(#view-epochs-wave)"/><rect class="eval-tint" x="404.0" y="404" width="70.0" height="16" rx="4"/><rect x="404.0" y="404" width="70.0" height="16" rx="4" fill="url(#view-epochs-wave)"/><text class="ink sans small" x="740" y="416">its own rows</text></g>
+  <text class="ink mono name" x="40" y="440">onset</text><text class="sub sans small" x="92" y="440">-100 to +300 ms</text>
+  <g class="open open-k">
+    <rect class="eval-tint" x="250.0" y="428" width="280.0" height="16" rx="4"/><rect x="250.0" y="428" width="280.0" height="16" rx="4" fill="url(#view-epochs-wave)"/><line class="wall" x1="320" y1="426" x2="320" y2="446" stroke-width="1.5"/>
   </g>
-  <text class="sans note" x="70" y="140">default</text>
-
-  <g>
-    <rect class="keybox" x="272" y="127" width="80" height="18" rx="4"/>
-    <rect class="keybox" x="392" y="127" width="100" height="18" rx="4"/>
-    <rect class="keybox" x="512" y="127" width="100" height="18" rx="4"/>
-
-    <rect class="keybox" x="272" y="157" width="80" height="18" rx="4"/>
-    <rect class="drop" x="392" y="157" width="100" height="18" rx="4"/>
-    <rect class="drop" x="512" y="157" width="100" height="18" rx="4"/>
-
-    <rect class="drop" x="272" y="187" width="80" height="18" rx="4"/>
-    <rect class="keybox" x="392" y="187" width="100" height="18" rx="4"/>
-    <rect class="drop" x="512" y="187" width="100" height="18" rx="4"/>
-
-    <path class="join" d="M352 226 H392 M492 226 H512"/>
-    <rect class="keybox" x="272" y="217" width="80" height="18" rx="4"/>
-    <rect class="keybox" x="392" y="217" width="100" height="18" rx="4"/>
-    <rect class="keybox" x="512" y="217" width="100" height="18" rx="4"/>
+  <text class="eval-tag sans small bold step kept" x="740" y="440">200 rows, kept</text>
+  <g class="open open-r">
+    <rect class="refused" x="334" y="452" width="280" height="16" rx="4"/><line class="wall" x1="404" y1="450" x2="404" y2="470" stroke-width="1.5"/>
   </g>
-  <g class="sans note">
-    <text x="626" y="200">on a tie, the first</text>
-    <text x="626" y="230">3 segments, in order</text>
-  </g>
-  <g class="sans cell">
-    <text x="800" y="140">3 epochs</text>
-    <text x="800" y="170">1 epoch · 40 rows</text>
-    <text x="800" y="200">1 epoch · 50 rows</text>
-    <text x="800" y="230">1 epoch · 140 rows</text>
-  </g>
-
-  <path class="wire" d="M160 248 H784" marker-end="url(#view-epochs-arrow)"/>
-  <path class="wire" d="M272 248 V253 M392 248 V253 M512 248 V253"/>
-  <g class="mono value" text-anchor="middle">
-    <text x="272" y="267">1300</text>
-    <text x="392" y="267">1360</text>
-    <text x="512" y="267">1420</text>
-  </g>
-  <text class="sans note" x="800" y="267">row in the part</text>
-
-  <!-- Bottom timeline. The recording: the end of span 0, the start of span 1, and span 2 far off. -->
-  <text class="sans name" x="40" y="351">recorded</text>
-  <text class="mono value" x="40" y="369">eeg, 500 Hz</text>
-  <g class="sans note">
-    <text x="160" y="312">sentence <tspan class="mono">"the cat sat"</tspan></text>
-    <text class="mono" x="676" y="312">"a dog ran far away"</text>
-    <text class="mono" x="834" y="312">"birds sing"</text>
-  </g>
-
-  <path class="chip" d="M160 322 H661 a8 8 0 0 1 8 8 V378 a8 8 0 0 1 -8 8 H160 Z"/>
-  <rect class="fadel" x="159" y="321" width="26" height="66"/>
-  <path class="chip" d="M800 322 H683 a8 8 0 0 0 -8 8 V378 a8 8 0 0 0 8 8 H800 Z"/>
-  <rect class="fader" x="779" y="321" width="22" height="66"/>
-  <path class="chip" d="M932 322 H842 a8 8 0 0 0 -8 8 V378 a8 8 0 0 0 8 8 H932 Z"/>
-  <rect class="fader" x="922" y="321" width="11" height="66"/>
-  <g class="muted">
-    <circle cx="809" cy="369" r="1.5"/>
-    <circle cx="817" cy="369" r="1.5"/>
-    <circle cx="825" cy="369" r="1.5"/>
-  </g>
-
-  <!-- Each band is one span. A word is a group of fixations, with no rows of its own. -->
-  <g class="sans note">
-    <text x="192" y="340">span 0</text>
-    <text x="382" y="340" text-anchor="middle">word <tspan class="mono">"sat"</tspan> · 2 fixations</text>
-    <text x="687" y="340">span 1</text>
-    <text x="801" y="340" text-anchor="middle">its word</text>
-    <text x="878" y="351" text-anchor="middle">word <tspan class="mono">"birds"</tspan></text>
-    <text x="878" y="369" text-anchor="middle">span 2</text>
-  </g>
-  <path class="wire" d="M272 355 V349 H492 V355"/>
-  <path class="wire" d="M692 355 V349 H772 V355"/>
-  <path class="wire" d="M772 349 H830" marker-end="url(#view-epochs-arrow)"/>
-  <g>
-    <rect class="bytes" x="272" y="358" width="80" height="22" rx="4"/>
-    <rect class="bytes" x="392" y="358" width="100" height="22" rx="4"/>
-    <rect class="bytes" x="692" y="358" width="80" height="22" rx="4"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text x="312" y="373">40 rows</text>
-    <text x="442" y="373">50 rows</text>
-    <text x="732" y="373">40 rows</text>
-  </g>
-
-  <path class="guide" d="M272 386 V600 M392 386 V600 M692 386 V600"/>
-
-  <!-- The bottom timeline's rows: two windows, then two containments. -->
-  <g class="mono name">
-    <text x="40" y="414">extent</text>
-    <text x="40" y="452">onset</text>
-    <text x="40" y="532">exclude</text>
-    <text x="40" y="572">keep</text>
-  </g>
-  <g class="sans note">
-    <text x="93" y="414">default</text>
-    <text x="101" y="532">default</text>
-  </g>
-  <text class="mono value" x="40" y="468">−100..+300 ms</text>
-
-  <!-- Window: each fixation's own rows, or a fixed window around its first row; the second one crosses the span's end. -->
-  <rect class="keybox" x="272" y="401" width="80" height="18" rx="4"/>
-  <rect class="keybox" x="392" y="401" width="100" height="18" rx="4"/>
-
-  <rect class="keybox" x="172" y="431" width="400" height="18" rx="4"/>
-  <path class="join" d="M272 431 V449"/>
-  <g class="mono cell" text-anchor="middle">
-    <text class="accent" x="222" y="444">50 rows</text>
-    <text class="accent" x="422" y="444">150 rows</text>
-  </g>
-
-  <rect class="refused" x="292" y="461" width="400" height="18" rx="4"/>
-  <path class="warn" d="M672 461 H688 a4 4 0 0 1 4 4 V475 a4 4 0 0 1 -4 4 H672 Z"/>
-  <path class="amberline" d="M392 461 V479"/>
-  <text class="sans note amber" x="532" y="474" text-anchor="middle">would end at row 660</text>
-
-  <!-- The end of span 0: no window may cross it. It stops above the containment rows, which it does not decide. -->
-  <path class="edge" d="M672 390 V500"/>
-  <text class="sans note" x="665" y="497" text-anchor="end">span 0 ends at row 650</text>
-
-  <!-- Containment: a fixation whose rows lie in another sentence's span, left out or kept and flagged. -->
-  <path class="guide" d="M160 528 H684 M160 568 H684"/>
-  <text class="sans note" x="682" y="552" text-anchor="end">rows in span 1 · its sentence is span 2</text>
-  <rect class="drop" x="692" y="519" width="80" height="18" rx="4"/>
-  <rect class="keybox" x="692" y="559" width="80" height="18" rx="4"/>
-  <path class="amber" d="M759 559 H768 a4 4 0 0 1 4 4 V572 Z"/>
-
-  <g class="sans cell">
-    <text x="800" y="414">40 and 50 rows</text>
-    <text x="800" y="444">200 rows</text>
-    <text class="amber" x="800" y="474" font-weight="600">refused</text>
-    <text x="800" y="532">left out</text>
-    <text x="800" y="572">flagged in <tspan class="mono amber">outside.npy</tspan></text>
-  </g>
-
-  <path class="wire" d="M160 600 H784" marker-end="url(#view-epochs-arrow)"/>
-  <path class="wire" d="M172 600 V605 M272 600 V605 M392 600 V605 M572 600 V605 M692 600 V605"/>
-  <g class="mono value" text-anchor="middle">
-    <text x="172" y="619">400</text>
-    <text x="272" y="619">450</text>
-    <text x="392" y="619">510</text>
-    <text x="572" y="619">600</text>
-    <text x="692" y="619">660</text>
-  </g>
-  <text class="sans note" x="800" y="619">row in the part</text>
-
-  <!-- Legend: one swatch for each mark in the rows above. -->
-  <g>
-    <rect class="keybox" x="160" y="640" width="18" height="12" rx="3"/>
-    <rect class="drop" x="236" y="640" width="18" height="12" rx="3"/>
-    <rect class="refused" x="325" y="640" width="26" height="12" rx="3"/>
-    <path class="warn" d="M343 640 H348 a3 3 0 0 1 3 3 V649 a3 3 0 0 1 -3 3 H343 Z"/>
-    <rect class="keybox" x="425" y="640" width="18" height="12" rx="3"/>
-    <path class="amber" d="M434 640 H440 a3 3 0 0 1 3 3 V649 Z"/>
-  </g>
-  <g class="sans note">
-    <text x="186" y="650">kept</text>
-    <text x="262" y="650">left out</text>
-    <text x="359" y="650">refused</text>
-    <text x="451" y="650">flagged</text>
-  </g>
+  <rect class="alert-fill flash" x="600" y="452" width="14" height="16" rx="2"/>
+  <text class="alert-tag sans small bold step refusal" x="740" y="464">refused, never trimmed</text>
 </svg>

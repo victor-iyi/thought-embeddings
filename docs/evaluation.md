@@ -7,25 +7,12 @@ dataset. The crates are `crates/the-view` and `crates/the-verdict`.
 
 ## The chain of views
 
-```mermaid
-flowchart LR
-  ir[("THE-IR<br/>mapped samples")] --> epochs["epochs"]
-  ir --> nan["NaN runs"]
-  ir --> splits["splits"]
-  epochs --> masks["masks"]
-  nan --> masks
-  epochs --> frame["frame"]
-  masks --> frame
-  splits --> frame
-  frame --> fit["fitted transform"]
-  frame --> band["band power"]
-  frame --> batch["packed batch"]
-  fit --> batch
-```
+![The chain of views, with a change to the split rippling only into the steps it feeds.](img/view-chain.svg)
 
 A view copies no sample. It writes small tables of row numbers that point into the recordings, as one
 [artifact](glossary.md#artifact) in the store. Each artifact's key holds the keys of the ones before it. Asking again
-is a [hit](glossary.md#hit); changing a step rebuilds only what follows it.
+is a [hit](glossary.md#hit); changing a step rebuilds only what follows it. A frame is not filed: it has an id, made
+from the same keys, and a batch lives in memory.
 
 | Step | Answers |
 | --- | --- |
@@ -47,10 +34,7 @@ rest.
 
 ## Epochs
 
-![Two timelines of EEG rows from the synthetic reading dataset. Top: the four policies on a word with three
-fixations. Bottom: an `extent` window, an `onset` window that is refused because it would pass the end of its span,
-and a fixation whose rows lie in another sentence's span, left out by `exclude` and flagged by
-`keep`.](img/view-epochs.svg)
+![The four policies on a word with three fixations, and an onset window kept in one place and refused at the end of a span.](img/view-epochs.svg)
 
 An epoch is the rows of one stream that belong to one event. Its spec has five fields
 (`crates/the-view/src/epochs/spec.rs`, `Epoch`):
@@ -59,8 +43,8 @@ An epoch is the rows of one stream that belong to one event. Its spec has five f
 | --- | --- | --- |
 | [anchor](glossary.md#anchor-epoch) | the event kind that makes the epochs | such as `fixation`, `sentence` or `trial` |
 | stream | where the samples come from | ask the view for its neural stream; do not write `eeg` |
-| [window](glossary.md#window) | which rows an anchor gives | `extent` (its own rows) or `onset` (a fixed window) |
-| [policy](glossary.md#policy) | what to keep when anchors share a parent | `all`, `first`, `largest`, `concat` |
+| [window](glossary.md#window) | which rows an anchor gives | `extent` (its own rows, default) or `onset` (a fixed window) |
+| [policy](glossary.md#policy) | what to keep when anchors share a parent | `all` (default), `first`, `largest` (the first on a tie), `concat` |
 | [containment](glossary.md#containment) | what to do with rows that lie in another event's samples | `exclude` (default), `keep` and flag |
 
 A window never crosses the end of its [span](glossary.md#span): that epoch is refused and counted, never trimmed.
@@ -79,13 +63,12 @@ ask about NaN. The masks keep three facts apart and never merge them (`crates/th
 
 ## Splits
 
-![Four grids of six subjects by eight sentence units, one per split protocol, each cell coloured by its role (train,
-validation, test, calibration or excluded) in that protocol's fold that holds subject S4
-out.](img/view-protocols.svg)
+![Role grids of six subjects by eight units: the held-out subject rotating under `loso`, and fold S4 under `loso_stimulus`.](img/view-protocols.svg)
 
 A split gives every [reading unit](glossary.md#reading-unit) a [role](glossary.md#role-fold) in each
-[fold](glossary.md#fold). Every fold holds one subject out. The figure draws the synthetic `readers` dataset. The
-four [protocols](glossary.md#protocol) are in `crates/the-view/src/splits/spec.rs`, `Protocol`:
+[fold](glossary.md#fold). Every fold holds one subject out, or one group of subjects. The figure draws the
+synthetic `readers` dataset. The five [protocols](glossary.md#protocol) are in `crates/the-view/src/splits/spec.rs`,
+`Protocol`:
 
 | Protocol | Scored (test) | Trains and validates |
 | --- | --- | --- |
@@ -93,6 +76,7 @@ four [protocols](glossary.md#protocol) are in `crates/the-view/src/splits/spec.r
 | [`loso_stimulus`](glossary.md#loso-stimulus) | the held-out subject's units of a seeded share of its stimuli | the others' units of the other stimuli |
 | [`transfer_task`](glossary.md#transfer-task) | the held-out subject's units of every task | the others' units of one training task |
 | [`enrollment`](glossary.md#enrollment) | the held-out subject's units outside the calibration share | all of the other subjects' units |
+| [`hold_out_groups`](glossary.md#hold-out-groups) | every unit of a seeded group of subjects, one model per group | all of the other subjects' units |
 
 **Model selection never sees the held-out subject.** Validation units come from two named training subjects, drawn
 from the seed. The [held-out subject](glossary.md#held-out-subject) is only ever in test and
@@ -121,9 +105,7 @@ made in another frame. So a fit from one fold is never applied in another.
 
 ## Verdict: a number never travels alone
 
-![One query, subject ZAB reading sentence 17, and its gallery of other readers' readings within one word of its
-length; two are positives. The model's score and a length floor rank the same positives. The floor is cleared only
-when the paired interval of their per-query difference lies above 0.](img/verdict-basis.svg)
+![A made-up query ranked against its 3-word length bin by the model and by a length floor, on the same candidates.](img/verdict-basis.svg)
 
 A rate means nothing without the size of the gallery it was ranked in. So a
 [`Metric`](glossary.md#metric-with-basis) carries everything its value depends on
@@ -138,23 +120,19 @@ A rate means nothing without the size of the gallery it was ranked in. So a
 
 - **The gallery is built per query.** A query with no positive among its candidates is left out and counted, never
   scored as zero.
+- **Chance holds against a scorer with no brain in it**: exactly on text galleries, whose bands are fixed
+  [length bins](glossary.md#length-bin), and on reader galleries when each subject's readings are exchangeable across
+  stimuli, unless the basis says [stimulus-and-position-locked](glossary.md#position-locked).
 - **A [floor](glossary.md#floor) is a score with no brain in it.** It ranks the same queries, candidates and
-  positives as the model: by word count, by word pieces, or by gaze features.
+  positives as the model: by word count, by word pieces, by gaze features, or by the place a reading was
+  presented at (its task and position).
 - **[Clearing a floor](glossary.md#clears-a-floor) is paired.** Score minus floor, per query, must lie above 0. An
   unmet floor is shown, not hidden.
 - **[Fit honesty](glossary.md#fit-honesty).** A scoring is refused when anything it fitted saw a query.
 
 ## Statistics and the scorecard
 
-```mermaid
-flowchart LR
-  rank["rank each query<br/>ties get the expected rank"] --> card["scorecard<br/>top-1, top-5, top-10, MRR, percentile"]
-  floor["rank each floor<br/>same gallery"] --> card
-  card --> boot["one bootstrap pass<br/>intervals, paired differences"]
-  card --> tail["binomial tail<br/>at the chance level"]
-  boot --> sweep["LOSO summary<br/>folds on one basis only"]
-  tail --> sweep
-```
+![One bootstrap draw lights the same queries for score and floor, and the paired interval of their difference lies above 0.](img/verdict-scorecard.svg)
 
 A [scorecard](glossary.md#scorecard) is the metrics of one scoring, with each query's own numbers kept so a floor can
 be compared query by query (`crates/the-verdict/src/scorecard.rs`, `Scorecard`).
@@ -169,6 +147,16 @@ be compared query by query (`crates/the-verdict/src/scorecard.rs`, `Scorecard`).
 
 The code is under `crates/the-verdict/src/stats`. Folds scored on different bases are refused
 (`VerdictError::MixedFolds`). Floors and scorecards are store artifacts, so a stopped sweep keeps its finished folds.
+
+Two statistics need one model that saw none of the subjects it scores, which only
+[`hold_out_groups`](glossary.md#hold-out-groups) gives; under `loso` each subject has its own model, and both refuse.
+
+| Statistic | What it may claim | Code |
+| --- | --- | --- |
+| [bits lower bound](glossary.md#bits-lower-bound) | at least `L` bits of rank law for clusters like these, under this model, on this gallery of `N` | `crates/the-verdict/src/bits/mod.rs`, `bits_lower_bound` |
+| [whole-subject sign flip](glossary.md#subject-sign-flip) | a shared mean of the embeddings; about brains only when a brain-free floor through the same pipeline does not reject | `crates/the-verdict/src/flip/mod.rs`, `shared_mean_test` |
+
+A bits lower bound belongs to its gallery of `N` candidates and is never compared with one on another gallery.
 
 ## Running it
 

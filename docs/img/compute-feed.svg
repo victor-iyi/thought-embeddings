@@ -1,126 +1,289 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="compute-feed-title compute-feed-desc">
-  <title id="compute-feed-title">How a batch reaches the device</title>
-  <desc id="compute-feed-desc">On the host, a sampler gives a step plan of integers only. A worker thread with its own pool turns the plan into a step in one of two ways: in stream mode it packs zero-padded f32 tiles, in resident mode it keeps only each window's first row and length. Finished steps wait in a bounded ring of prefetch plus two reusable slots. On the device thread, Feed next uploads a streamed step, or gathers a resident step from the arena that holds every training and validation sample once, into one device batch. The device applies the fit from small tables, so both modes give the same bits.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 316" width="960" height="316" role="img" aria-labelledby="compute-feed-title compute-feed-desc">
+  <title id="compute-feed-title">How a batch reaches the device: plan, worker, ring, device thread</title>
+  <desc id="compute-feed-desc">A sampler hands integer step plans to a feed worker that packs f32 tiles into a ring of four reused slots; the device thread uploads the front slot into a GPU chip, and when every slot is full the worker waits.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .host { fill: #ddf4ff; stroke: #54aeff; }
-    .dev { fill: #dafbe1; stroke: #1a7f37; }
-    .ring { fill: #fff8c5; stroke: #9a6700; }
-    .zone { fill: none; stroke: #8c959f; stroke-dasharray: 4 4; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .head { fill: #8c959f; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .text-line { stroke: #d1d9e0; stroke-width: 2; stroke-linecap: round; }
+    .ink-line { fill: none; stroke: #1f2328; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-line { fill: none; stroke: #bf8700; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .arch-line { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .arch-fill { fill: #8250df; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .alert-line { fill: none; stroke: #cf222e; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .held-line { fill: none; stroke: #bc4c00; stroke-width: 1.8; }
+    .held-tag { fill: #bc4c00; }
+
+    .glow { fill: none; stroke-width: 2.5; opacity: 0; }
+    .glow.data { stroke: #0969da; }
+    .glow.eval { stroke: #1a7f37; }
+    .glow.train { stroke: #bf8700; }
+    .glow.arch { stroke: #8250df; }
+    .pulse { fill: #bf8700; opacity: 0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .label-bg { fill: #ffffff; }
+    .on-accent { fill: #ffffff; }
+    .on-accent-line { fill: none; stroke: #ffffff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    .zone { fill: none; stroke: #d1d9e0; stroke-width: 1.2; stroke-dasharray: 5 4; }
+    .track { fill: none; stroke: #d1d9e0; stroke-width: 10; stroke-linejoin: round; }
+    .slot { fill: #ffffff; stroke: #d4a72c; stroke-width: 1.5; }
+    .cell { fill: #bf8700; }
+    .lane { stroke: #d1d9e0; stroke-width: 1.5; }
+    .chip-body { fill: #fbefff; stroke: #8250df; stroke-width: 1.5; }
+    .chip-core { fill: #8250df; }
+    .chip-pin { stroke: #8250df; stroke-width: 2; }
+    .bracket { fill: none; stroke: #9a6700; stroke-width: 1.2; }
+    .wait { fill: #ffebe9; stroke: #cf222e; }
+
+    /* One loop of 12 s: four steps of 3 s. Each step starts with a hop of every slot to the next place (0.8 s).
+       The worker packs the empty slot that came back, then waits: every slot is full and the device is still busy
+       with the batch before. Then the device thread uploads the front slot, which comes back empty on the next hop. */
+    .anim { animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .mv { animation-duration: 12s; }
+    .m0 { animation-name: m0; } .m1 { animation-name: m1; } .m2 { animation-name: m2; } .m3 { animation-name: m3; }
+    .fill { animation-name: fill; animation-duration: 12s; animation-timing-function: linear; }
+    .f0 { animation-delay: -3s; } .f1 { animation-delay: -6s; } .f2 { animation-delay: -9s; } .f3 { animation-delay: 0s; }
+    @keyframes fill { 0%, 7.5% { fill-opacity: 0.12; } 11.7%, 93.3% { fill-opacity: 1; } 98.3%, 100% { fill-opacity: 0.12; } }
+    .empty { fill-opacity: 0.12; }
+
+    .waits { animation-name: waits; animation-duration: 3s; }
+    @keyframes waits { 0%, 47% { opacity: 0; } 50%, 72% { opacity: 1; } 76%, 100% { opacity: 0; } }
+    .pack { animation-name: pack; animation-duration: 3s; animation-timing-function: linear; }
+    @keyframes pack { 0%, 28% { opacity: 0; transform: translateX(0); } 30% { opacity: 1; transform: translateX(0); } 45% { opacity: 1; transform: translateX(52px); } 47%, 100% { opacity: 0; transform: translateX(0); } }
+    .fly { opacity: 0; animation-name: fly; animation-duration: 3s; }
+    @keyframes fly { 0%, 72% { opacity: 0; transform: translateX(0); } 74% { opacity: 1; transform: translateX(0); } 92% { opacity: 1; transform: translateX(132px); } 94%, 100% { opacity: 0; transform: translateX(0); } }
+    .busy { animation-name: busy; animation-duration: 3s; }
+    @keyframes busy { 0%, 66% { opacity: 1; } 70%, 92% { opacity: 0; } 96%, 100% { opacity: 1; } }
+    .plan { opacity: 0; animation-name: plan; animation-duration: 3s; }
+    @keyframes plan { 0%, 20% { opacity: 0; transform: translateX(0); } 23% { opacity: 1; transform: translateX(0); } 32% { opacity: 1; transform: translateX(40px); } 35%, 100% { opacity: 0; transform: translateX(0); } }
+    @keyframes m0 { 0% { transform: translate(0px, 0px); } 6.67%, 25.00% { transform: translate(66px, 0px); } 31.67%, 50.00% { transform: translate(132px, 0px); } 56.67%, 75.00% { transform: translate(198px, 0px); } 77.22% { transform: translate(198px, 92px); } 79.44% { transform: translate(0px, 92px); } 81.67%, 100% { transform: translate(0px, 0px); } }
+    @keyframes m1 { 0% { transform: translate(0px, 0px); } 6.67%, 25.00% { transform: translate(66px, 0px); } 31.67%, 50.00% { transform: translate(132px, 0px); } 52.22% { transform: translate(132px, 92px); } 54.44% { transform: translate(-66px, 92px); } 56.67%, 75.00% { transform: translate(-66px, 0px); } 81.67%, 100% { transform: translate(0px, 0px); } }
+    @keyframes m2 { 0% { transform: translate(0px, 0px); } 6.67%, 25.00% { transform: translate(66px, 0px); } 27.22% { transform: translate(66px, 92px); } 29.44% { transform: translate(-132px, 92px); } 31.67%, 50.00% { transform: translate(-132px, 0px); } 56.67%, 75.00% { transform: translate(-66px, 0px); } 81.67%, 100% { transform: translate(0px, 0px); } }
+    @keyframes m3 { 0% { transform: translate(0px, 0px); } 2.22% { transform: translate(0px, 92px); } 4.44% { transform: translate(-198px, 92px); } 6.67%, 25.00% { transform: translate(-198px, 0px); } 31.67%, 50.00% { transform: translate(-132px, 0px); } 56.67%, 75.00% { transform: translate(-66px, 0px); } 81.67%, 100% { transform: translate(0px, 0px); } }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .host { fill: #121d2f; stroke: #1f6feb; }
-      .dev { fill: #12261e; stroke: #3fb950; }
-      .ring { fill: #272115; stroke: #d29922; }
-      .zone { stroke: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
       .wire { stroke: #656c76; }
       .head { fill: #656c76; }
+      .faint-line { stroke: #3d444d; }
+      .text-line { stroke: #3d444d; }
+      .ink-line { stroke: #f0f6fc; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-line { stroke: #3fb950; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-line { stroke: #d29922; }
+      .train-fill, .pulse { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .arch-line { stroke: #ab7df8; }
+      .arch-fill { fill: #ab7df8; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .alert-line { stroke: #f85149; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .held-line { stroke: #db6d28; }
+      .held-tag { fill: #db6d28; }
+      .glow.data { stroke: #4493f8; }
+      .glow.eval { stroke: #3fb950; }
+      .glow.train { stroke: #d29922; }
+      .glow.arch { stroke: #ab7df8; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .label-bg { fill: #0d1117; }
+      .on-accent { fill: #0d1117; }
+      .on-accent-line { stroke: #0d1117; }
+
+      .zone { stroke: #3d444d; }
+      .track { stroke: #3d444d; }
+      .slot { fill: #0d1117; stroke: #9e6a03; }
+      .cell { fill: #d29922; }
+      .lane { stroke: #3d444d; }
+      .chip-body { fill: #231a33; stroke: #ab7df8; }
+      .chip-core { fill: #ab7df8; }
+      .chip-pin { stroke: #ab7df8; }
+      .bracket { stroke: #d29922; }
+      .wait { fill: #25171c; stroke: #f85149; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
+
   <defs>
     <marker id="compute-feed-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="315" rx="14"/>
+  <rect class="zone" x="20" y="44" width="582" height="214" rx="12"/>
+  <text class="cap sans" x="36" y="66">HOST</text>
+  <rect class="zone" x="620" y="44" width="320" height="214" rx="12"/>
+  <text class="cap sans" x="636" y="66">DEVICE THREAD</text>
 
-  <!-- Zones -->
-  <rect class="zone" x="20" y="36" width="610" height="384" rx="10"/>
-  <text class="row sans" x="34" y="30">HOST: INTEGERS FIRST, BYTES ON THE WORKER</text>
-  <rect class="zone" x="650" y="36" width="290" height="384" rx="10"/>
-  <text class="row sans" x="664" y="30">DEVICE THREAD</text>
+  <!-- the sampler: integers only -->
+  <rect class="chip" x="40" y="88" width="54" height="18" rx="4"/>
+  <text class="ink mono tag" x="67" y="100.5" text-anchor="middle">seed</text>
+  <rect class="chip" x="40" y="112" width="54" height="18" rx="4"/>
+  <text class="ink mono tag" x="67" y="124.5" text-anchor="middle">epoch</text>
+  <line class="wire" x1="98" y1="109" x2="112" y2="109" marker-end="url(#compute-feed-arrow)"/>
+  <rect class="sheet" x="118" y="80" width="56" height="60" rx="3"/>
+  <line class="text-line" x1="126" y1="94" x2="164" y2="94"/>
+  <line class="text-line" x1="126" y1="104" x2="158" y2="104"/>
+  <line class="text-line" x1="126" y1="114" x2="164" y2="114"/>
+  <line class="text-line" x1="126" y1="124" x2="154" y2="124"/>
+  <g class="anim plan"><rect class="sheet" x="150" y="96" width="22" height="26" rx="2"/><line class="text-line" x1="154" y1="104" x2="168" y2="104"/><line class="text-line" x1="154" y1="112" x2="166" y2="112"/></g>
+  <text class="ink sans name" x="107" y="172" text-anchor="middle">sampler</text>
+  <text class="sub sans small" x="107" y="190" text-anchor="middle">integers only</text>
 
-  <!-- Sampler and plan -->
-  <rect class="host" x="38" y="60" width="170" height="78" rx="8"/>
-  <text class="name sans" x="52" y="84">sampler</text>
-  <text class="cell sans" x="52" y="104">a pure function of</text>
-  <text class="cell sans" x="52" y="120">(seed, epoch)</text>
+  <!-- the feed worker: its own thread and pool, packing tiles -->
+  <line class="wire" x1="178" y1="109" x2="196" y2="109" marker-end="url(#compute-feed-arrow)"/>
+  <rect class="card" x="200" y="80" width="112" height="60" rx="8"/>
+  <line class="lane" x1="212" y1="96" x2="300" y2="96"/>
+  <line class="lane" x1="212" y1="110" x2="300" y2="110"/>
+  <line class="lane" x1="212" y1="124" x2="300" y2="124"/>
+  <g class="anim pack">
+    <rect class="cell" x="214" y="92" width="8" height="8" rx="1.5"/>
+    <rect class="cell" x="226" y="106" width="8" height="8" rx="1.5"/>
+    <rect class="cell" x="218" y="120" width="8" height="8" rx="1.5"/>
+  </g>
+  <text class="ink sans name" x="256" y="172" text-anchor="middle">feed worker</text>
+  <text class="sub sans small" x="256" y="190" text-anchor="middle">packs f32 tiles</text>
+  <g class="anim waits">
+    <rect class="wait" x="206" y="214" width="100" height="22" rx="11"/>
+    <text class="alert-tag sans tag" x="256" y="229" text-anchor="middle">waits: ring full</text>
+  </g>
 
-  <rect class="host" x="38" y="170" width="170" height="108" rx="8"/>
-  <text class="name sans" x="52" y="194">StepPlan</text>
-  <text class="cell sans" x="52" y="214">reading rows</text>
-  <text class="cell sans" x="52" y="230">tiles by ladder shape</text>
-  <text class="cell sans" x="52" y="246">word places</text>
-  <text class="cell sans" x="52" y="262">loss masks</text>
+  <!-- the ring: prefetch + 2 slots that go round and are reused -->
+  <rect class="track" x="362" y="104" width="198" height="92" rx="16"/>
+  <path class="bracket" d="M402 74 v-6 H520 v6"/>
+  <text class="train-tag sans tag" x="461.0" y="62" text-anchor="middle">READY: AT MOST PREFETCH (2)</text>
+  <text class="ink sans small" x="461.0" y="154" text-anchor="middle">a ring of prefetch + 2 reused slots</text>
+  <path class="wire" d="M514 196 H408" marker-end="url(#compute-feed-arrow)"/>
+  <g class="anim mv m0">
+    <rect class="slot" x="336" y="84" width="52" height="40" rx="6"/>
+    <rect class="cell anim fill f0" x="344" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f0" x="357" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f0" x="370" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f0" x="344" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f0" x="357" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f0" x="370" y="105" width="10" height="10" rx="1.5"/>
+  </g>
+  <g class="anim mv m1">
+    <rect class="slot" x="402" y="84" width="52" height="40" rx="6"/>
+    <rect class="cell anim fill f1" x="410" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f1" x="423" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f1" x="436" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f1" x="410" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f1" x="423" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f1" x="436" y="105" width="10" height="10" rx="1.5"/>
+  </g>
+  <g class="anim mv m2">
+    <rect class="slot" x="468" y="84" width="52" height="40" rx="6"/>
+    <rect class="cell anim fill f2" x="476" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f2" x="489" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f2" x="502" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f2" x="476" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f2" x="489" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f2" x="502" y="105" width="10" height="10" rx="1.5"/>
+  </g>
+  <g class="anim mv m3">
+    <rect class="slot" x="534" y="84" width="52" height="40" rx="6"/>
+    <rect class="cell anim fill f3" x="542" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f3" x="555" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f3" x="568" y="92" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f3" x="542" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f3" x="555" y="105" width="10" height="10" rx="1.5"/>
+    <rect class="cell anim fill f3" x="568" y="105" width="10" height="10" rx="1.5"/>
+  </g>
 
-  <path class="wire" d="M123 138 L123 168" marker-end="url(#compute-feed-arrow)"/>
+  <!-- the device thread takes the slot in front, uploads it, and computes -->
+  <line class="wire" x1="590" y1="104" x2="694" y2="104" marker-end="url(#compute-feed-arrow)"/>
+  <text class="ink mono small" x="632" y="124">Feed::next</text>
+  <g class="anim fly">
+    <rect class="cell" x="544" y="99" width="10" height="10" rx="1.5"/>
+    <rect class="cell" x="557" y="99" width="10" height="10" rx="1.5"/>
+  </g>
+  <rect class="chip-body" x="702" y="74" width="60" height="60" rx="8"/>
+  <line class="chip-pin" x1="708" y1="68" x2="708" y2="74"/><line class="chip-pin" x1="708" y1="134" x2="708" y2="140"/>
+  <line class="chip-pin" x1="724" y1="68" x2="724" y2="74"/><line class="chip-pin" x1="724" y1="134" x2="724" y2="140"/>
+  <line class="chip-pin" x1="740" y1="68" x2="740" y2="74"/><line class="chip-pin" x1="740" y1="134" x2="740" y2="140"/>
+  <line class="chip-pin" x1="756" y1="68" x2="756" y2="74"/><line class="chip-pin" x1="756" y1="134" x2="756" y2="140"/>
+  <rect class="chip-core" x="717" y="89" width="30" height="30" rx="4"/>
+  <rect class="glow arch anim busy" x="698" y="70" width="68" height="68" rx="10"/>
+  <line class="wire" x1="766" y1="104" x2="786" y2="104" marker-end="url(#compute-feed-arrow)"/>
+  <rect class="arch-tint" x="794" y="82" width="56" height="36" rx="4"/>
+  <rect class="arch-tint" x="800" y="88" width="56" height="36" rx="4"/>
+  <rect class="arch-tint" x="806" y="94" width="56" height="36" rx="4"/>
+  <text class="ink sans name" x="850" y="156" text-anchor="middle">DeviceBatch</text>
+  <text class="sub sans small" x="850" y="173" text-anchor="middle">the fit is applied here</text>
 
-  <!-- Worker -->
-  <rect class="chip" x="248" y="60" width="200" height="330" rx="8"/>
-  <text class="name sans" x="262" y="84">feed worker</text>
-  <text class="muted sans" x="262" y="102">one thread, its own</text>
-  <text class="muted sans" x="262" y="116">bounded rayon pool</text>
+  <!-- resident mode: the samples already live on the device -->
+  <rect class="arch-tint" x="640" y="214" width="280" height="22" rx="5"/>
+  <line class="faint-line" x1="660" y1="216" x2="660" y2="234"/>
+  <line class="faint-line" x1="680" y1="216" x2="680" y2="234"/>
+  <line class="faint-line" x1="700" y1="216" x2="700" y2="234"/>
+  <line class="faint-line" x1="720" y1="216" x2="720" y2="234"/>
+  <line class="faint-line" x1="740" y1="216" x2="740" y2="234"/>
+  <line class="faint-line" x1="760" y1="216" x2="760" y2="234"/>
+  <line class="faint-line" x1="780" y1="216" x2="780" y2="234"/>
+  <line class="faint-line" x1="800" y1="216" x2="800" y2="234"/>
+  <line class="faint-line" x1="820" y1="216" x2="820" y2="234"/>
+  <line class="faint-line" x1="840" y1="216" x2="840" y2="234"/>
+  <line class="faint-line" x1="860" y1="216" x2="860" y2="234"/>
+  <line class="faint-line" x1="880" y1="216" x2="880" y2="234"/>
+  <line class="faint-line" x1="900" y1="216" x2="900" y2="234"/>
+  <text class="arch-tag sans tag" x="780" y="229" text-anchor="middle" font-weight="600">ARENA (RESIDENT MODE)</text>
+  <path class="wire" d="M732 212 V144" stroke-dasharray="3 3" marker-end="url(#compute-feed-arrow)"/>
+  <text class="sub sans small" x="740" y="200">gather</text>
 
-  <rect class="host" x="262" y="136" width="172" height="96" rx="6"/>
-  <text class="accent sans" x="274" y="158">stream</text>
-  <text class="cell sans" x="274" y="178">pack each tile on the host</text>
-  <text class="cell sans" x="274" y="194">f32, zero padded</text>
-  <text class="cell sans" x="274" y="210">no fit applied</text>
-
-  <rect class="host" x="262" y="246" width="172" height="76" rx="6"/>
-  <text class="accent sans" x="274" y="268">resident</text>
-  <text class="cell sans" x="274" y="288">keep integers only:</text>
-  <text class="cell sans" x="274" y="304">each window's start, length</text>
-
-  <rect class="chip" x="262" y="336" width="172" height="40" rx="6"/>
-  <text class="cell sans" x="274" y="352">dropout masks on the host</text>
-  <text class="muted sans" x="274" y="368">unless the device builds them</text>
-
-  <path class="wire" d="M208 224 L246 224" marker-end="url(#compute-feed-arrow)"/>
-
-  <!-- Ring -->
-  <text class="row sans" x="478" y="76">THE RING</text>
-  <rect class="ring" x="478" y="90" width="132" height="34" rx="6"/>
-  <rect class="ring" x="478" y="130" width="132" height="34" rx="6"/>
-  <rect class="ring" x="478" y="170" width="132" height="34" rx="6"/>
-  <rect class="ring" x="478" y="210" width="132" height="34" rx="6"/>
-  <text class="cell mono" x="494" y="112">slot: tiles, masks</text>
-  <text class="cell mono" x="494" y="152">slot: tiles, masks</text>
-  <text class="cell mono" x="494" y="192">slot: tiles, masks</text>
-  <text class="cell mono" x="494" y="232">slot: tiles, masks</text>
-  <text class="muted sans" x="478" y="270">prefetch + 2 reusable slots;</text>
-  <text class="muted sans" x="478" y="286">a bounded channel holds</text>
-  <text class="muted sans" x="478" y="302">prefetch (default 2) steps</text>
-
-  <path class="wire" d="M434 160 L476 160" marker-end="url(#compute-feed-arrow)"/>
-  <path class="wire" d="M610 160 L668 160" marker-end="url(#compute-feed-arrow)"/>
-
-  <!-- Device -->
-  <rect class="dev" x="668" y="60" width="254" height="96" rx="8"/>
-  <text class="name sans" x="684" y="84">Feed::next</text>
-  <text class="cell sans" x="684" y="104">stream: upload the step's tiles</text>
-  <text class="cell sans" x="684" y="120">resident: gather from the arena</text>
-  <text class="cell sans" x="684" y="136">through each window's rows</text>
-
-  <rect class="dev" x="668" y="186" width="254" height="90" rx="8"/>
-  <text class="name sans" x="684" y="210">arena (resident only)</text>
-  <text class="cell mono" x="684" y="230">samples [R + 1, C] f32</text>
-  <text class="cell mono" x="684" y="246">valid   [R + 1]</text>
-  <text class="muted sans" x="684" y="264">last row zero: every padding target</text>
-
-  <path class="wire" d="M795 186 L795 158" marker-end="url(#compute-feed-arrow)"/>
-
-  <rect class="dev" x="668" y="306" width="254" height="86" rx="8"/>
-  <text class="name sans" x="684" y="330">DeviceBatch</text>
-  <text class="cell sans" x="684" y="350">tiles, place, word mask, keys</text>
-  <text class="muted sans" x="684" y="370">FitOp applies the fit from tables</text>
-
-  <path class="wire" d="M922 108 C 940 108 940 349 924 349" marker-end="url(#compute-feed-arrow)"/>
+  <text class="ink sans small" x="30" y="294">When the device is slower, the ring fills and the worker waits, so the host holds at most prefetch + 2 steps.</text>
 </svg>

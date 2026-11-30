@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 486" width="960" height="486" role="img" aria-labelledby="store-hit-miss-title store-hit-miss-desc">
+  <title id="store-hit-miss-title">A hit, a fetch and a miss: three callers ask one store at once</title>
+  <desc id="store-hit-miss-desc">In a fourteen-second loop three callers ask one store at once: key 7a1e is already in its objects/ drawer and returns Hit; key c40b takes its padlock, which shuts, is fetched from the remote tier into tmp/, checked and renamed into its drawer before the padlock opens and the caller gets Fetched; key 19fd takes its padlock, finds no remote copy, is produced into tmp/ with the manifest written last and renamed into its drawer, and the caller gets Created.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .tag { font-size: 10px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #afb8c1; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
+    .head { fill: #8c959f; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .tray { fill: #ffffff; stroke: #d1d9e0; stroke-dasharray: 5 4; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .lock-body { fill: #8250df; opacity: 0; }
+    .lock-open { fill: #fbefff; stroke: #8250df; stroke-width: 1.5; }
+    .keyhole { fill: #8c959f; }
+    .shackle { fill: none; stroke: #8250df; stroke-width: 2.6; }
+    .arch-ink { fill: #8250df; }
+    .gear { fill: #fbefff; stroke: #c297ff; }
+
+    .hit-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .hit-ink, .hit-dot { fill: #1a7f37; }
+    .hit-glow { fill: none; stroke: #1a7f37; stroke-width: 2.5; }
+    .fetch-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .fetch-ink, .fetch-dot { fill: #0969da; }
+    .make-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .make-ink { fill: #9a6700; }
+    .make-dot { fill: #bf8700; }
+    .miss { fill: #bc4c00; font-size: 10.5px; font-weight: 600; }
+    .tick { fill: none; stroke: #1a7f37; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+    @media (prefers-color-scheme: dark) {
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #656c76; }
+      .wire { stroke: #656c76; }
+      .head { fill: #656c76; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .drawer, .tray { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .lock-body, .arch-ink { fill: #ab7df8; }
+      .lock-open { fill: #231a33; stroke: #ab7df8; }
+      .keyhole { fill: #656c76; }
+      .shackle { stroke: #ab7df8; }
+      .gear { fill: #231a33; stroke: #8957e5; }
+      .hit-tint { fill: #12261e; stroke: #2ea043; }
+      .hit-ink, .hit-dot { fill: #3fb950; }
+      .hit-glow { stroke: #3fb950; }
+      .fetch-tint { fill: #121d2f; stroke: #1f6feb; }
+      .fetch-ink, .fetch-dot { fill: #4493f8; }
+      .make-tint { fill: #272115; stroke: #9e6a03; }
+      .make-ink, .make-dot { fill: #d29922; }
+      .miss { fill: #db6d28; }
+      .tick { stroke: #3fb950; }
+    }
+
+    /* One loop of 14 s. All three requests leave at 2%. The hit returns by 16%, the fetch by 55%, the new artifact
+       by 78%; 80% to 92% holds the filed store; then it resets. */
+    .run { animation-duration: 14s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .dotA { animation-name: dotA; }
+    @keyframes dotA { 0% { opacity: 0; transform: translate(0, 0); } 2% { opacity: 1; transform: translate(0, 0); } 7%, 10% { opacity: 1; transform: translate(164px, 10px); } 15% { opacity: 1; transform: translate(0, 0); } 16%, 100% { opacity: 0; transform: translate(0, 0); } }
+    .dotB { animation-name: dotB; }
+    @keyframes dotB { 0% { opacity: 0; transform: translate(0, 0); } 2% { opacity: 1; transform: translate(0, 0); } 7%, 10% { opacity: 1; transform: translate(244px, -54px); } 12.5%, 14% { opacity: 1; transform: translate(392px, -54px); } 20% { opacity: 1; transform: translate(606px, -108px); } 21% { opacity: 0; transform: translate(606px, -108px); } 22%, 49% { opacity: 0; transform: translate(244px, -54px); } 50% { opacity: 1; transform: translate(244px, -54px); } 55% { opacity: 1; transform: translate(0, 0); } 56%, 100% { opacity: 0; transform: translate(0, 0); } }
+    .dotC { animation-name: dotC; }
+    @keyframes dotC { 0% { opacity: 0; transform: translate(0, 0); } 2% { opacity: 1; transform: translate(0, 0); } 7%, 10% { opacity: 1; transform: translate(244px, -118px); } 12.5%, 14% { opacity: 1; transform: translate(392px, -118px); } 20%, 23% { opacity: 1; transform: translate(624px, -172px); } 28% { opacity: 1; transform: translate(544px, 5px); } 29% { opacity: 0; transform: translate(544px, 5px); } 30%, 71% { opacity: 0; transform: translate(244px, -118px); } 72% { opacity: 1; transform: translate(244px, -118px); } 78% { opacity: 1; transform: translate(0, 0); } 79%, 100% { opacity: 0; transform: translate(0, 0); } }
+    .chipB { animation-name: chipB; }
+    @keyframes chipB { 0%, 20% { opacity: 0; transform: translate(442px, -54px); } 21% { opacity: 1; transform: translate(442px, -54px); } 30%, 38% { opacity: 1; transform: translate(10px, 195px); } 46%, 92% { opacity: 1; transform: translate(0, 0); } 97% { opacity: 0; transform: translate(0, 0); } 100% { opacity: 0; transform: translate(442px, -54px); } }
+    .chipC { animation-name: chipC; }
+    @keyframes chipC { 0%, 59% { opacity: 0; transform: translate(182px, 165px); } 61% { opacity: 1; transform: translate(182px, 165px); } 70%, 92% { opacity: 1; transform: translate(0, 0); } 97% { opacity: 0; transform: translate(0, 0); } 100% { opacity: 0; transform: translate(182px, 165px); } }
+    .lockB { animation-name: lockB; }
+    @keyframes lockB { 0%, 13% { transform: translateY(0); } 14.5%, 48.5% { transform: translateY(7px); } 50%, 100% { transform: translateY(0); } }
+    .shutB { animation-name: shutB; }
+    @keyframes shutB { 0%, 13% { opacity: 0; } 14.5%, 48.5% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    .lockC { animation-name: lockC; }
+    @keyframes lockC { 0%, 13% { transform: translateY(0); } 14.5%, 70.5% { transform: translateY(7px); } 72%, 100% { transform: translateY(0); } }
+    .shutC { animation-name: shutC; }
+    @keyframes shutC { 0%, 13% { opacity: 0; } 14.5%, 70.5% { opacity: 1; } 72%, 100% { opacity: 0; } }
+    .glowA { animation-name: glowA; }
+    @keyframes glowA { 0%, 7% { opacity: 0; } 7.8%, 11% { opacity: 1; } 12%, 100% { opacity: 0; } }
+    .missB { animation-name: missB; }
+    @keyframes missB { 0%, 7% { opacity: 0; } 7.8%, 11% { opacity: 1; } 12%, 100% { opacity: 0; } }
+    .missC { animation-name: missC; }
+    @keyframes missC { 0%, 7% { opacity: 0; } 7.8%, 11% { opacity: 1; } 12%, 100% { opacity: 0; } }
+    .noneC { animation-name: noneC; }
+    @keyframes noneC { 0%, 20% { opacity: 0; } 20.8%, 25% { opacity: 1; } 26%, 100% { opacity: 0; } }
+    .tickB { animation-name: tickB; }
+    @keyframes tickB { 0%, 32% { opacity: 0; } 32.8%, 38% { opacity: 1; } 39%, 100% { opacity: 0; } }
+    .f1 { animation-name: f1; }
+    @keyframes f1 { 0%, 33% { opacity: 0; } 33.8%, 59% { opacity: 1; } 60%, 100% { opacity: 0; } }
+    .f2 { animation-name: f2; }
+    @keyframes f2 { 0%, 38% { opacity: 0; } 38.8%, 59% { opacity: 1; } 60%, 100% { opacity: 0; } }
+    .f3 { animation-name: f3; }
+    @keyframes f3 { 0%, 43% { opacity: 0; } 43.8%, 59% { opacity: 1; } 60%, 100% { opacity: 0; } }
+    .man { animation-name: man; }
+    @keyframes man { 0%, 51% { opacity: 0; } 51.8%, 59% { opacity: 1; } 60%, 100% { opacity: 0; } }
+    .outA { animation-name: outA; }
+    @keyframes outA { 0%, 15.5% { opacity: 0; } 17%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    .outB { animation-name: outB; }
+    @keyframes outB { 0%, 55% { opacity: 0; } 56.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    .outC { animation-name: outC; }
+    @keyframes outC { 0%, 78% { opacity: 0; } 79.5%, 92% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    .dotA, .dotB, .dotC, .glowA, .missB, .missC, .noneC, .tickB, .f1, .f2, .f3, .man { opacity: 0; }
+
+    .gear-turn { transform-box: fill-box; transform-origin: center; animation: turn 14s ease-in-out infinite; }
+    /* seamless: turn rotates the gear 135 degrees, three teeth of eight, so the jump back to 0 is invisible. */
+    @keyframes turn { 0%, 29% { transform: rotate(0deg); } 50%, 100% { transform: rotate(135deg); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <defs>
+    <marker id="store-hit-miss-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="485" rx="14"/>
+  <text class="cap sans" x="30" y="32">THREE CALLERS ASK ONE STORE AT ONCE</text>
+
+  <!-- the callers -->
+  <text class="cap sans" x="30" y="70">CALLERS</text>
+  <rect class="card" x="30" y="84" width="146" height="64" rx="10"/>
+  <rect class="chip" x="42" y="106" width="56" height="20" rx="4"/>
+  <text class="ink mono small" x="70" y="120" text-anchor="middle">7a1e…</text>
+  <g class="run outA">
+    <rect class="hit-tint" x="104" y="106" width="62" height="20" rx="10"/>
+    <text class="hit-ink sans tag" x="135" y="120" text-anchor="middle">Hit</text>
+  </g>
+  <rect class="card" x="30" y="196" width="146" height="64" rx="10"/>
+  <rect class="chip" x="42" y="218" width="56" height="20" rx="4"/>
+  <text class="ink mono small" x="70" y="232" text-anchor="middle">c40b…</text>
+  <g class="run outB">
+    <rect class="fetch-tint" x="104" y="218" width="62" height="20" rx="10"/>
+    <text class="fetch-ink sans tag" x="135" y="232" text-anchor="middle">Fetched</text>
+  </g>
+  <rect class="card" x="30" y="308" width="146" height="64" rx="10"/>
+  <rect class="chip" x="42" y="330" width="56" height="20" rx="4"/>
+  <text class="ink mono small" x="70" y="344" text-anchor="middle">19fd…</text>
+  <g class="run outC">
+    <rect class="make-tint" x="104" y="330" width="62" height="20" rx="10"/>
+    <text class="make-ink sans tag" x="135" y="344" text-anchor="middle">Created</text>
+  </g>
+
+  <!-- the local store: a cabinet -->
+  <rect class="cabinet" x="236" y="52" width="390" height="388" rx="12"/>
+  <text class="cap sans" x="252" y="76">LOCAL STORE</text>
+  <text class="sub mono small" x="252" y="99">objects/</text>
+  <text class="sub mono small" x="546" y="99">locks/</text>
+  <rect class="drawer" x="252" y="106" width="270" height="40" rx="6"/>
+  <line class="handle" x1="330" y1="138" x2="350" y2="138"/>
+  <g class="">
+    <rect class="chip" x="300" y="112" width="80" height="18" rx="4"/>
+    <text class="ink mono small" x="340" y="125" text-anchor="middle">7a1e…</text>
+  </g>
+  <rect class="drawer" x="252" y="154" width="270" height="40" rx="6"/>
+  <line class="handle" x1="330" y1="186" x2="350" y2="186"/>
+  <rect class="drawer" x="252" y="202" width="270" height="40" rx="6"/>
+  <line class="handle" x1="330" y1="234" x2="350" y2="234"/>
+  <rect class="hit-glow run glowA" x="252" y="106" width="270" height="40" rx="6"/>
+  <text class="miss sans run missB" x="430" y="178">empty</text>
+  <text class="miss sans run missC" x="430" y="226">empty</text>
+  <path class="shackle run lockB" d="M561 163 v-5 a7.5 7.5 0 0 1 15 0 v5"/>
+  <rect class="lock-open" x="556" y="170" width="25" height="18" rx="3"/>
+  <rect class="lock-body run shutB" x="556" y="170" width="25" height="18" rx="3"/>
+  <circle class="keyhole" cx="568.5" cy="178" r="2.2"/>
+  <path class="shackle run lockC" d="M561 211 v-5 a7.5 7.5 0 0 1 15 0 v5"/>
+  <rect class="lock-open" x="556" y="218" width="25" height="18" rx="3"/>
+  <rect class="lock-body run shutC" x="556" y="218" width="25" height="18" rx="3"/>
+  <circle class="keyhole" cx="568.5" cy="226" r="2.2"/>
+
+  <!-- the staging tray -->
+  <path class="wire" d="M435 300 V252" marker-end="url(#store-hit-miss-arrow)"/>
+  <text class="ink sans small" x="444" y="272">one rename</text>
+  <text class="sub mono small" x="252" y="284">tmp/</text>
+  <rect class="tray" x="252" y="292" width="358" height="132" rx="8"/>
+  <rect class="sheet" x="266" y="306" width="162" height="104" rx="6"/>
+  <rect class="sheet" x="442" y="306" width="154" height="104" rx="6"/>
+  <path class="tick run tickB" d="M398 366 l6 6 l12 -14"/>
+  <text class="hit-ink sans tag run tickB" x="310" y="396">checked</text>
+  <rect class="sheet run f1" x="456" y="330" width="15" height="19" rx="2"/>
+  <rect class="sheet run f2" x="476" y="330" width="15" height="19" rx="2"/>
+  <rect class="sheet run f3" x="496" y="330" width="15" height="19" rx="2"/>
+  <rect class="make-tint run man" x="522" y="330" width="15" height="19" rx="2"/>
+  <text class="make-ink sans tag run man" x="544" y="344">manifest last</text>
+
+  <!-- the remote tier: a second cabinet of whole artifacts -->
+  <rect class="cabinet" x="678" y="52" width="252" height="160" rx="12"/>
+  <text class="cap sans" x="694" y="76">REMOTE TIER</text>
+  <rect class="drawer" x="694" y="102" width="220" height="40" rx="6"/>
+  <rect class="chip" x="742" y="108" width="80" height="18" rx="4"/>
+  <text class="ink mono small" x="782" y="121" text-anchor="middle">c40b…</text>
+  <line class="handle" x1="772" y1="134" x2="792" y2="134"/>
+  <rect class="drawer" x="694" y="150" width="220" height="40" rx="6"/>
+  <line class="handle" x1="772" y1="182" x2="792" y2="182"/>
+  <text class="miss sans run noneC" x="840" y="172">no copy</text>
+
+  <!-- produce: the caller's code, run only on a true miss -->
+  <rect class="card" x="678" y="268" width="252" height="156" rx="12"/>
+  <text class="cap sans" x="694" y="292">PRODUCE</text>
+  <g transform="translate(804 352) scale(1.8)">
+    <path class="gear gear-turn" d="M11.2 -2.5 L14.9 -1.9 L14.9 1.9 L11.2 2.5 L9.7 6.2 L11.9 9.1 L9.1 11.9 L6.2 9.7 L2.5 11.2 L1.9 14.9 L-1.9 14.9 L-2.5 11.2 L-6.2 9.7 L-9.1 11.9 L-11.9 9.1 L-9.7 6.2 L-11.2 2.5 L-14.9 1.9 L-14.9 -1.9 L-11.2 -2.5 L-9.7 -6.2 L-11.9 -9.1 L-9.1 -11.9 L-6.2 -9.7 L-2.5 -11.2 L-1.9 -14.9 L1.9 -14.9 L2.5 -11.2 L6.2 -9.7 L9.1 -11.9 L11.9 -9.1 L9.7 -6.2 Z"/>
+    <circle class="sheet" cx="0" cy="0" r="4.5"/>
+  </g>
+
+  <!-- the two new artifacts: drawn in their drawers, they travel through tmp/ on the way -->
+  <g class="run chipB">
+    <rect class="chip" x="300" y="160" width="80" height="18" rx="4"/>
+    <text class="ink mono small" x="340" y="173" text-anchor="middle">c40b…</text>
+  </g>
+  <g class="run chipC">
+    <rect class="chip" x="300" y="208" width="80" height="18" rx="4"/>
+    <text class="ink mono small" x="340" y="221" text-anchor="middle">19fd…</text>
+  </g>
+
+  <!-- request tokens, one per caller, drawn last so they pass over everything -->
+  <circle class="hit-dot run dotA" cx="176" cy="116" r="5"/>
+  <circle class="fetch-dot run dotB" cx="176" cy="228" r="5"/>
+  <circle class="make-dot run dotC" cx="176" cy="340" r="5"/>
+
+  <text class="ink sans small" x="30" y="464">A hit returns at once; a miss takes the key's lock, then fetches or produces into tmp/, and one rename publishes it.</text>
+</svg>

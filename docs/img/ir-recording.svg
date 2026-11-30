@@ -1,268 +1,139 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 482" width="960" height="482" role="img" aria-labelledby="rec-title rec-desc">
-  <title id="rec-title">One recording: events, extents, a stream and texts</title>
-  <desc id="rec-desc">Recording R01 of a synthetic reading dataset. It holds 24 events in three sentence trees, and the first tree, events 0 to 6, is drawn. Event 0 is the sentence "the cat sat". Under it are the word events 1, 2 and 4: "the", "cat" and "sat". Each word carries the feature "fixations" from features.npy: 0, 1 and 2. Under "cat" is fixation event 3, and under "sat" are fixation events 6 and 5. An extent places an event on sample rows of a stream by a span, an onset counted from that span's start, and a duration. In the eeg stream, stream 0, the sentence covers span 0 from onset 0 for 650 rows, and fixations 3, 6 and 5 cover rows 250 to 290, 450 to 490 and 510 to 560 of span 0. Words have no extent. The stream keeps its samples in one part file of 2,180 rows by 8 channels at 500 rows per second, cut into four spans that start at part rows 0, 650, 1,700 and 2,150. Fixation event 10, of the next sentence, has span 1, onset 250 and duration 40, so it starts at part row 650 plus 250, row 900. The sentence event names its text by id: row 0 of event_texts.npy holds 71587385d8fbd745, row 6 of text/units.npy gives that id level 1 (a sentence), start 26 and length 11, and bytes 26 to 37 of text/bytes.npy read "the cat sat". Not drawn: the other two sentences and the recording's second stream, gaze.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340" role="img" aria-labelledby="ir-recording-title ir-recording-desc">
+  <title id="ir-recording-title">One recording: an event finds its samples through an extent and its text through a content id</title>
+  <desc id="ir-recording-desc">A still schematic of one recording. The sentence "the cat sat" is an event, with its three words and their fixations as child events below it. Under them, eight eeg channels of span 0, 650 rows, with the three fixations shaded. Two lookups are outlined and numbered. 1: the first fixation, its window on the eeg, and the bracket under it, its extent: onset 250, 40 rows. 2: the sentence leads to its content id 71587385d8fbd745, that id to its row in text/units.npy, level 1, start 26, length 11, and those 11 bytes of text/bytes.npy read "the cat sat".</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .muted { fill: #59636e; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .name { fill: #1f2328; font-size: 12.5px; font-weight: 600; }
-    .value { fill: #59636e; font-size: 11px; }
-    .cell { fill: #1f2328; font-size: 11px; }
-    .note { fill: #59636e; font-size: 11px; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 12.5px; font-weight: 600; }
+    .cell { font-size: 11.5px; }
+    .small { font-size: 10.5px; }
+
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
     .len { fill: #eaeef2; stroke: #d1d9e0; }
-    .bytes { fill: #ffffff; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .accent { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.25; }
     .head { fill: #8c959f; }
-    .hit { fill: #54aeff; stroke: #0969da; }
-    .bracket { stroke: #0969da; stroke-width: 1.5; fill: none; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.1; stroke-linejoin: round; opacity: 0.8; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .bracket { fill: none; stroke: #0969da; stroke-width: 1.5; }
+    .walk { fill: none; stroke: #0969da; stroke-width: 2; }
+    .badge { fill: #0969da; }
+    .on-accent { fill: #ffffff; font-size: 11px; font-weight: 700; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted, .value, .note { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
       .len { fill: #262c36; stroke: #3d444d; }
-      .bytes { fill: #0d1117; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .accent { fill: #4493f8; }
       .wire { stroke: #656c76; }
       .head { fill: #656c76; }
-      .hit { fill: #1f6feb; stroke: #4493f8; }
-      .bracket { stroke: #4493f8; }
+      .data-line { stroke: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .bracket, .walk { stroke: #4493f8; }
+      .badge { fill: #4493f8; }
+      .on-accent { fill: #0d1117; }
     }
+
   </style>
   <defs>
-    <marker id="rec-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="ir-recording-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
     </marker>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="481" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="339" rx="14"/>
+  <text class="cap sans" x="30" y="30">ONE RECORDING</text>
 
-  <!-- Row names, in the left gutter; the right column has its own head. -->
-  <g class="sans row" text-anchor="middle">
-    <text x="22" y="142" transform="rotate(-90 22 142)">EVENTS</text>
-    <text x="22" y="236" transform="rotate(-90 22 236)">EXTENTS</text>
-    <text x="22" y="327" transform="rotate(-90 22 327)">STREAM</text>
+  <!-- events: a tree by parent rows -->
+  <g class="sub sans small">
+    <text x="30" y="68">sentence</text>
+    <text x="30" y="114">words</text>
+    <text x="30" y="153">fixations</text>
+    <text x="30" y="228">eeg</text>
   </g>
-  <text class="sans row" x="664" y="30">TEXTS</text>
-
-  <text x="40" y="30"><tspan class="sans name">recording</tspan><tspan class="sans note" dx="8">subject R01, task read</tspan></text>
-  <text x="40" y="50"><tspan class="mono cell">events.npy</tspan><tspan class="sans note" dx="8">events 0 to 6 of 24: the first of three sentences</tspan></text>
-
-  <!-- Events: one sentence, its words, their fixations. Each chip names its row of events.npy. -->
-  <rect class="chip" x="40" y="62" width="585" height="44" rx="8"/>
-  <text class="sans name" x="52" y="81">sentence</text>
-  <text class="mono cell" x="52" y="97">"the cat sat"</text>
-  <text class="mono value" x="613" y="81" text-anchor="end">event 0</text>
-
+  <rect class="sheet" x="110" y="50" width="520" height="30" rx="8"/>
+  <rect class="walk" x="110" y="50" width="520" height="30" rx="8"/>
+  <text class="ink mono cell" x="370.0" y="69" text-anchor="middle">"the cat sat"</text>
   <g class="wire">
-    <path d="M139 106 V126"/>
-    <path d="M283 106 V126"/>
-    <path d="M492 106 V126"/>
-    <path d="M283 182 V198"/>
-    <path d="M492 182 V190"/>
-    <path d="M463 198 V190 H521.5 V198"/>
+    <path d="M230.0 80 V96"/>
+    <path d="M390.0 80 V96"/>
+    <path d="M550.0 80 V96"/>
+    <path d="M390.0 124 V132 H326.0 V140"/>
+    <path d="M550.0 124 V132 M486.0 140 V132 H538.0 V140"/>
   </g>
-  <text class="sans note" x="146" y="120">parent</text>
+  <rect class="sheet" x="180.0" y="96" width="100" height="28" rx="7"/>
+  <text class="ink mono cell" x="230.0" y="114" text-anchor="middle">"the"</text>
+  <rect class="sheet" x="340.0" y="96" width="100" height="28" rx="7"/>
+  <text class="ink mono cell" x="390.0" y="114" text-anchor="middle">"cat"</text>
+  <rect class="sheet" x="500.0" y="96" width="100" height="28" rx="7"/>
+  <text class="ink mono cell" x="550.0" y="114" text-anchor="middle">"sat"</text>
+  <rect class="len" x="310.0" y="140" width="32.0" height="18" rx="6"/>
+  <rect class="len" x="470.0" y="140" width="32.0" height="18" rx="6"/>
+  <rect class="len" x="518.0" y="140" width="40.0" height="18" rx="6"/>
+  <rect class="walk" x="308.0" y="138" width="36.0" height="22" rx="7"/>
 
-  <g>
-    <rect class="chip" x="85" y="126" width="108" height="56" rx="8"/>
-    <rect class="chip" x="229" y="126" width="108" height="56" rx="8"/>
-    <rect class="chip" x="438" y="126" width="108" height="56" rx="8"/>
+  <!-- span 0 of the eeg stream, with each fixation's rows shaded -->
+  <rect class="data-tint" fill-opacity="0.8" x="310.0" y="174" width="32.0" height="100" rx="2"/>
+  <rect class="data-tint" fill-opacity="0.8" x="470.0" y="174" width="32.0" height="100" rx="2"/>
+  <rect class="data-tint" fill-opacity="0.8" x="518.0" y="174" width="40.0" height="100" rx="2"/>
+  <g class="data-line">
+    <path d="M110 182.0 L114 184.3 L118 184.3 L122 184.4 L126 185.2 L130 183.4 L134 180.6 L138 180.3 L142 180.0 L146 178.2 L150 179.5 L154 182.6 L158 182.6 L162 183.1 L166 186.2 L170 185.2 L174 182.1 L178 182.9 L182 181.9 L186 177.9 L190 178.7 L194 181.3 L198 179.6 L202 181.0 L206 185.7 L210 184.7 L214 183.0 L218 185.8 L222 183.9 L226 179.0 L230 180.4 L234 181.0 L238 177.2 L242 179.5 L246 183.9 L250 182.1 L254 182.8 L258 187.2 L262 184.8 L266 181.3 L270 183.4 L274 181.7 L278 177.0 L282 179.4 L286 181.6 L290 179.1 L294 181.7 L298 186.2 L302 184.1 L306 183.3 L310 186.0 L314 183.0 L318 179.0 L322 180.8 L326 180.2 L330 177.4 L334 180.3 L338 183.4 L342 182.3 L346 183.8 L350 186.6 L354 184.3 L358 182.1 L362 182.8 L366 180.7 L370 178.0 L374 179.3 L378 180.7 L382 180.3 L386 182.3 L390 185.1 L394 184.8 L398 184.0 L402 184.4 L406 182.9 L410 180.1 L414 179.4 L418 179.8 L422 179.1 L426 179.8 L430 182.7 L434 184.0 L438 183.7 L442 185.2 L446 185.4 L450 182.3 L454 180.9 L458 181.3 L462 178.9 L466 177.8 L470 181.0 L474 182.0 L478 181.3 L482 184.8 L486 186.4 L490 183.2 L494 183.3 L498 184.1 L502 179.7 L506 178.0 L510 180.9 L514 179.6 L518 178.6 L522 183.6 L526 185.0 L530 182.6 L534 185.3 L538 186.3 L542 181.1 L546 180.4 L550 182.2 L554 178.2 L558 177.3 L562 182.2 L566 182.0 L570 180.9 L574 185.7 L578 186.4 L582 182.4 L586 183.6 L590 184.0 L594 178.8 L598 178.3 L602 181.2 L606 179.0 L610 179.2 L614 184.3 L618 184.5 L622 182.9 L626 185.8 L630 185.4"/>
+    <path d="M110 198.6 L114 196.6 L118 193.3 L122 194.2 L126 193.0 L130 189.7 L134 191.1 L138 193.3 L142 192.7 L146 194.3 L150 197.5 L154 197.0 L158 195.7 L162 196.2 L166 194.7 L170 191.7 L174 191.2 L178 191.8 L182 191.3 L186 192.1 L190 195.0 L194 196.3 L198 196.0 L202 197.0 L206 197.0 L210 194.2 L214 192.5 L218 192.8 L222 191.2 L226 190.0 L230 192.8 L234 194.6 L238 194.0 L242 196.4 L246 198.5 L250 195.7 L254 194.5 L258 195.5 L262 192.1 L266 189.6 L270 192.4 L274 192.5 L278 191.0 L282 195.2 L286 197.8 L290 195.2 L294 196.3 L298 198.2 L302 193.5 L306 191.3 L310 193.7 L314 191.1 L318 189.1 L322 193.8 L326 195.2 L330 193.2 L334 197.0 L338 199.1 L342 194.6 L346 194.4 L350 196.0 L354 191.2 L358 189.4 L362 193.1 L366 192.2 L370 191.0 L374 196.1 L378 197.6 L382 194.9 L386 196.9 L390 197.7 L394 192.8 L398 191.8 L402 193.4 L406 190.5 L410 189.9 L414 194.1 L418 194.7 L422 194.1 L426 197.4 L430 198.1 L434 195.0 L438 194.7 L442 194.6 L446 191.3 L450 190.3 L454 192.2 L458 192.2 L462 192.5 L466 195.5 L470 197.1 L474 196.3 L478 196.4 L482 196.4 L486 193.9 L490 191.7 L494 191.8 L498 191.5 L502 190.8 L506 192.7 L510 195.4 L514 195.5 L518 196.1 L522 197.9 L526 196.4 L530 193.5 L534 193.6 L538 192.7 L542 189.8 L546 191.0 L550 193.8 L554 193.0 L558 194.2 L562 198.2 L566 197.0 L570 194.8 L574 196.6 L578 194.8 L582 190.3 L586 191.5 L590 192.9 L594 190.1 L598 192.3 L602 196.9 L606 195.3 L610 195.2 L614 198.9 L618 196.3 L622 192.2 L626 194.1 L630 193.0"/>
+    <path d="M110 207.5 L114 203.9 L118 200.8 L122 204.7 L126 205.3 L130 203.3 L134 207.6 L138 210.5 L142 207.2 L146 207.9 L150 209.7 L154 205.1 L158 202.8 L162 205.2 L166 203.3 L170 201.6 L174 206.0 L178 207.7 L182 206.2 L186 209.0 L190 210.5 L194 206.9 L198 205.9 L202 206.6 L206 203.4 L210 201.8 L214 204.3 L218 204.8 L222 204.6 L226 207.7 L230 209.5 L234 208.2 L238 208.1 L242 208.2 L246 205.5 L250 203.4 L254 203.7 L258 203.5 L262 203.0 L266 205.0 L270 207.6 L274 207.9 L278 208.2 L282 209.5 L286 208.2 L290 205.4 L294 204.9 L298 204.5 L302 202.2 L306 202.8 L310 205.8 L314 205.8 L318 206.4 L322 209.9 L326 209.6 L330 206.7 L334 207.6 L338 206.8 L342 202.4 L346 202.7 L350 205.0 L354 203.1 L358 204.0 L362 209.0 L366 208.5 L370 206.9 L374 210.1 L378 208.9 L382 203.9 L386 204.9 L390 205.4 L394 201.2 L398 202.7 L402 207.1 L406 205.5 L410 206.1 L414 210.9 L418 209.3 L422 205.9 L426 208.1 L430 206.6 L434 201.5 L438 203.2 L442 205.3 L446 202.5 L450 204.7 L454 209.5 L458 207.9 L462 207.3 L466 210.4 L470 207.9 L474 203.9 L478 205.2 L482 204.6 L486 201.3 L490 203.6 L494 206.6 L498 205.6 L502 207.1 L506 210.4 L510 208.8 L514 206.7 L518 207.5 L522 205.6 L526 202.4 L530 203.2 L534 204.3 L538 203.7 L542 205.4 L546 208.4 L550 208.6 L554 208.2 L558 208.9 L562 207.8 L566 204.9 L570 203.9 L574 204.0 L578 202.9 L582 203.0 L586 205.8 L590 207.3 L594 207.2 L598 209.0 L602 209.9 L606 207.1 L610 205.6 L614 206.0 L618 203.4 L622 201.6 L626 204.4 L630 205.3"/>
+    <path d="M110 216.9 L114 216.1 L118 216.1 L122 220.7 L126 221.4 L130 219.0 L134 221.1 L138 221.1 L142 216.0 L146 215.7 L150 217.4 L154 214.0 L158 214.2 L162 219.2 L166 218.8 L170 217.9 L174 222.4 L178 222.1 L182 217.6 L186 218.9 L190 218.9 L194 213.7 L198 214.2 L202 217.7 L206 215.5 L210 216.3 L214 221.6 L218 220.9 L222 218.8 L226 221.7 L230 220.4 L234 215.4 L238 216.2 L242 217.0 L246 213.6 L250 215.1 L254 219.3 L258 218.4 L262 218.8 L266 222.4 L270 221.2 L274 218.1 L278 218.9 L282 217.7 L286 214.1 L290 214.8 L294 216.8 L298 216.0 L302 217.4 L306 220.8 L310 220.9 L314 220.0 L318 220.7 L322 219.6 L326 216.5 L330 215.6 L334 215.9 L338 215.0 L342 215.3 L346 218.1 L350 219.7 L354 219.6 L358 220.9 L362 221.6 L366 219.1 L370 217.2 L374 217.4 L378 215.6 L382 213.8 L386 216.1 L390 217.9 L394 217.2 L398 219.8 L402 222.4 L406 220.1 L410 219.0 L414 220.3 L418 217.1 L422 213.9 L426 216.2 L430 216.3 L434 214.3 L438 218.1 L442 221.2 L446 218.9 L450 220.3 L454 222.8 L458 218.5 L462 216.0 L466 218.2 L470 215.5 L474 212.7 L478 217.0 L482 218.5 L486 216.4 L490 220.3 L494 223.1 L498 219.1 L502 218.9 L506 220.8 L510 216.1 L514 213.7 L518 217.0 L522 215.8 L526 214.2 L530 219.1 L534 221.1 L538 218.7 L542 221.0 L546 222.3 L550 217.8 L554 216.5 L558 217.9 L562 214.8 L566 213.5 L570 217.3 L574 218.0 L578 217.4 L582 220.8 L586 222.2 L590 219.6 L594 219.4 L598 219.5 L602 216.1 L606 214.5 L610 215.9 L614 215.7 L618 215.7 L622 218.6 L626 220.6 L630 220.1"/>
+    <path d="M110 232.0 L114 231.9 L118 232.9 L122 233.3 L126 230.9 L130 228.9 L134 228.8 L138 227.5 L142 226.1 L146 228.0 L150 230.2 L154 230.0 L158 231.7 L162 234.3 L166 232.5 L170 230.6 L174 231.5 L178 229.3 L182 225.8 L186 227.5 L190 228.8 L194 227.0 L198 229.7 L202 233.6 L206 231.8 L210 231.6 L214 234.3 L218 231.1 L222 227.3 L226 229.3 L230 228.3 L234 224.9 L238 228.4 L242 231.5 L246 229.3 L250 231.6 L254 235.4 L258 231.8 L262 229.9 L266 232.2 L270 228.8 L274 225.0 L278 228.3 L282 228.9 L286 226.5 L290 230.6 L294 234.0 L298 231.2 L302 232.0 L306 234.4 L310 230.1 L314 227.4 L318 229.5 L322 227.5 L326 225.2 L330 229.1 L334 231.0 L338 229.6 L342 232.5 L346 234.6 L350 231.6 L354 230.5 L358 231.3 L362 228.1 L366 226.0 L370 228.0 L374 228.3 L378 227.8 L382 230.8 L386 233.1 L390 232.2 L394 232.4 L398 232.9 L402 230.5 L406 228.1 L410 228.0 L414 227.6 L418 226.6 L422 228.2 L426 230.8 L430 231.3 L434 231.9 L438 233.6 L442 232.9 L446 230.2 L450 229.6 L454 229.2 L458 226.4 L462 226.4 L466 229.2 L470 229.1 L474 229.5 L478 233.3 L482 233.7 L486 231.1 L490 232.2 L494 231.8 L498 227.2 L502 226.9 L506 229.0 L510 226.7 L514 227.1 L518 232.1 L522 232.0 L526 230.6 L530 234.2 L534 233.7 L538 228.8 L542 229.5 L546 230.0 L550 225.4 L554 226.1 L558 230.4 L562 228.8 L566 229.2 L570 234.4 L574 233.5 L578 230.3 L582 232.7 L586 231.6 L590 226.3 L594 227.3 L598 229.2 L602 226.1 L606 227.7 L610 232.6 L614 231.5 L618 231.0 L622 234.6 L626 232.8 L630 228.7"/>
+    <path d="M110 243.9 L114 241.6 L118 243.0 L122 240.4 L126 237.5 L130 239.8 L134 241.0 L138 240.1 L142 242.8 L146 245.6 L150 244.3 L154 244.0 L158 244.7 L162 242.3 L166 239.6 L170 239.8 L174 239.7 L178 238.7 L182 240.5 L186 243.1 L190 243.6 L194 244.1 L198 245.5 L202 244.7 L206 242.1 L210 241.2 L214 240.8 L218 238.6 L222 238.4 L226 241.1 L230 241.8 L234 242.0 L238 245.0 L242 246.0 L246 243.4 L250 243.3 L254 243.5 L258 239.5 L262 238.2 L266 240.7 L270 239.6 L274 239.2 L278 243.8 L282 245.0 L286 242.9 L290 245.3 L294 245.9 L298 240.9 L302 240.3 L306 241.9 L310 238.2 L314 237.6 L318 242.4 L322 242.1 L326 241.1 L330 245.9 L334 246.4 L338 242.2 L342 243.5 L346 243.8 L350 238.4 L354 238.2 L358 241.4 L362 239.1 L366 239.3 L370 244.8 L374 244.6 L378 242.7 L382 245.9 L386 245.3 L390 240.3 L394 240.8 L398 241.5 L402 237.7 L406 238.4 L410 242.4 L414 241.8 L418 242.1 L422 246.1 L426 245.6 L430 242.7 L434 243.6 L438 242.6 L442 238.8 L446 238.8 L450 240.4 L454 239.5 L458 240.5 L462 244.0 L466 244.6 L470 244.0 L474 245.0 L478 244.4 L482 241.5 L486 240.2 L490 240.2 L494 239.0 L498 238.7 L502 241.2 L506 242.9 L510 243.1 L514 244.6 L518 245.9 L522 243.9 L526 241.9 L530 242.1 L534 240.2 L538 237.8 L542 239.6 L546 241.3 L550 240.4 L554 242.9 L558 246.1 L562 244.3 L566 243.4 L570 245.1 L574 242.1 L578 238.5 L582 240.4 L586 240.2 L590 237.7 L594 241.1 L598 244.5 L602 242.5 L606 244.0 L610 247.1 L614 243.4 L618 240.7 L622 242.9 L626 240.1 L630 236.7"/>
+    <path d="M110 251.0 L114 249.3 L118 253.3 L122 252.3 L126 251.2 L130 256.5 L134 257.8 L138 254.7 L142 256.9 L146 257.7 L150 252.3 L154 251.6 L158 253.6 L162 250.3 L166 249.9 L170 254.6 L174 254.8 L178 254.0 L182 257.8 L186 258.2 L190 254.4 L194 254.7 L198 254.7 L202 250.7 L206 250.2 L210 252.7 L214 252.1 L218 252.5 L222 256.3 L226 257.1 L230 255.8 L234 256.7 L238 256.3 L242 253.1 L246 251.8 L250 252.1 L254 251.0 L258 250.9 L262 253.5 L266 255.3 L270 255.4 L274 256.7 L278 257.7 L282 255.8 L286 253.7 L290 253.5 L294 252.1 L298 250.0 L302 251.4 L306 253.5 L310 253.2 L314 254.9 L318 258.0 L322 256.8 L326 255.1 L330 256.2 L334 254.2 L338 250.4 L342 251.5 L346 252.6 L350 250.4 L354 252.7 L358 256.9 L362 255.5 L366 255.4 L370 258.7 L374 256.0 L378 252.1 L382 253.9 L386 252.8 L390 248.8 L394 251.7 L398 254.8 L402 252.6 L406 254.8 L410 259.2 L414 256.3 L418 254.4 L422 256.9 L426 253.8 L430 249.5 L434 252.2 L438 252.7 L442 249.9 L446 253.6 L450 257.3 L454 254.9 L458 255.9 L462 258.8 L466 255.1 L470 252.2 L474 254.1 L478 251.9 L482 249.0 L486 252.4 L490 254.3 L494 252.9 L498 255.8 L502 258.5 L506 256.0 L510 255.1 L514 256.1 L518 253.0 L522 250.4 L526 251.8 L530 251.9 L534 251.1 L538 253.8 L542 256.4 L546 256.0 L550 256.4 L554 257.4 L558 255.4 L562 252.9 L566 252.5 L570 251.8 L574 250.4 L578 251.4 L582 253.9 L586 254.7 L590 255.3 L594 257.5 L598 257.4 L602 254.9 L606 254.4 L610 254.0 L614 250.9 L618 250.2 L622 252.7 L626 252.5 L630 252.6"/>
+    <path d="M110 263.3 L114 264.6 L118 268.9 L122 268.5 L126 267.2 L130 269.9 L134 268.4 L138 263.9 L142 264.7 L146 265.1 L150 261.3 L154 263.0 L158 267.2 L162 265.7 L166 266.4 L170 271.0 L174 269.1 L178 265.7 L182 267.9 L186 266.3 L190 261.3 L194 263.3 L198 265.4 L202 262.6 L206 265.0 L210 269.9 L214 267.9 L218 267.2 L222 270.5 L226 267.6 L230 263.4 L234 265.3 L238 264.6 L242 261.0 L246 263.9 L250 267.1 L254 265.5 L258 267.3 L262 270.8 L266 268.4 L270 266.3 L274 267.7 L278 265.3 L282 261.9 L286 263.5 L290 264.6 L294 263.4 L298 265.9 L302 269.0 L306 268.2 L310 268.1 L314 269.3 L318 267.2 L322 264.4 L326 264.3 L330 263.8 L334 262.5 L338 263.7 L342 266.3 L346 267.0 L350 267.6 L354 269.4 L358 269.3 L362 266.9 L366 265.9 L370 265.5 L374 263.0 L378 262.1 L382 264.5 L386 265.1 L390 265.1 L394 268.4 L398 269.9 L402 267.7 L406 267.8 L410 268.4 L414 264.4 L418 262.5 L422 264.7 L426 263.4 L430 262.3 L434 266.8 L438 268.5 L442 266.5 L446 269.2 L450 270.5 L454 265.8 L458 264.9 L462 266.5 L466 262.6 L470 261.2 L474 265.7 L478 265.5 L482 264.3 L486 269.2 L490 270.5 L494 266.6 L498 268.0 L502 268.8 L506 263.3 L510 262.5 L514 265.4 L518 262.8 L522 262.4 L526 267.8 L530 268.2 L534 266.4 L538 269.9 L542 270.0 L546 265.2 L550 265.4 L554 266.1 L558 262.0 L562 262.0 L566 265.7 L570 265.1 L574 265.3 L578 269.5 L582 269.7 L586 267.2 L590 268.2 L594 267.5 L598 263.6 L602 263.0 L606 264.3 L610 263.1 L614 263.7 L618 267.1 L622 268.1 L626 267.8 L630 269.2"/>
   </g>
-  <g class="sans name">
-    <text x="97" y="144">word</text>
-    <text x="241" y="144">word</text>
-    <text x="450" y="144">word</text>
-  </g>
-  <g class="mono value" text-anchor="end">
-    <text x="181" y="144">event 1</text>
-    <text x="325" y="144">event 2</text>
-    <text x="534" y="144">event 4</text>
-  </g>
-  <g class="mono cell">
-    <text x="97" y="159">"the"</text>
-    <text x="241" y="159">"cat"</text>
-    <text x="450" y="159">"sat"</text>
-  </g>
-  <g class="mono value">
-    <text x="97" y="173">fixations 0</text>
-    <text x="241" y="173">fixations 1</text>
-    <text x="450" y="173">fixations 2</text>
-  </g>
-  <path class="wire" d="M337 169.5 H343"/>
-  <text class="mono value" x="347" y="173">features.npy</text>
+  <rect class="walk" x="308.0" y="172" width="36.0" height="104" rx="3"/>
 
-  <!-- Fixations: each pill is as wide as the rows it covers, and holds its event row. -->
-  <text x="257" y="214" text-anchor="end"><tspan class="sans name">fixation</tspan><tspan class="mono value" dx="8">event</tspan></text>
-  <g>
-    <rect class="len" x="265" y="198" width="36" height="24" rx="8"/>
-    <rect class="len" x="445" y="198" width="36" height="24" rx="8"/>
-    <rect class="len" x="499" y="198" width="45" height="24" rx="8"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text x="283" y="214">3</text>
-    <text x="463" y="214">6</text>
-    <text x="521.5" y="214">5</text>
-  </g>
+  <!-- an extent: the rows of one span an event covers -->
+  <path class="bracket" d="M310.5 277 V282 H341.5 V277"/>
+  <rect class="walk" x="240.0" y="275" width="172.0" height="34" rx="5"/>
+  <text class="data-tag sans small" x="326.0" y="300" text-anchor="middle">extent: onset 250, 40 rows</text>
+  <text class="sub sans small" x="630" y="300" text-anchor="end">span 0: 650 rows</text>
 
-  <!-- Extents: one bracket per extent, over the rows it covers. The wire is the event column. -->
-  <g class="wire">
-    <path d="M52 106 V256"/>
-    <path d="M283 222 V245"/>
-    <path d="M463 222 V245"/>
-    <path d="M521.5 222 V245"/>
-  </g>
-  <g class="bracket">
-    <path d="M265.5 250 V245 H300.5 V250"/>
-    <path d="M445.5 250 V245 H480.5 V250"/>
-    <path d="M499.5 250 V245 H543.5 V250"/>
-    <path d="M40.5 261 V256 H624.5 V261"/>
-  </g>
-  <text class="mono cell" x="60" y="214">extents.npy</text>
-  <text class="sans note" x="60" y="234">span · onset · duration</text>
-  <g class="mono accent" font-size="11">
-    <text x="257" y="252" text-anchor="end">0<tspan dx="3.5">·</tspan><tspan dx="3.5">250</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">40</tspan></text>
-    <text x="437" y="252" text-anchor="end">0<tspan dx="3.5">·</tspan><tspan dx="3.5">450</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">40</tspan></text>
-    <text x="552" y="252">0<tspan dx="3.5">·</tspan><tspan dx="3.5">510</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">50</tspan></text>
-    <text x="60" y="252">0<tspan dx="3.5">·</tspan><tspan dx="3.5">0</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">650</tspan></text>
+  <!-- the two lookups, numbered -->
+  <circle class="badge" cx="294.0" cy="149" r="9"/>
+  <text class="on-accent sans" x="294.0" y="153" text-anchor="middle">1</text>
+  <circle class="badge" cx="647" cy="49" r="9"/>
+  <text class="on-accent sans" x="647" y="53" text-anchor="middle">2</text>
+
+  <!-- the text: content id -> unit -> bytes -->
+  <path class="wire" d="M630 65 H664" marker-end="url(#ir-recording-arrow)"/>
+  <text class="sub sans small" x="670" y="44">content id</text>
+  <rect class="sheet" x="670" y="52" width="260" height="26" rx="5"/>
+  <rect class="walk" x="668" y="50" width="264" height="30" rx="6"/>
+  <text class="ink mono cell" x="800" y="69" text-anchor="middle">71587385d8fbd745</text>
+
+  <path class="wire" d="M800 80 V110" marker-end="url(#ir-recording-arrow)"/>
+  <text class="ink mono small" x="670" y="126">text/units.npy</text>
+  <rect class="sheet" x="670" y="134" width="86" height="26"/>
+  <rect class="sheet" x="756" y="134" width="88" height="26"/>
+  <rect class="sheet" x="844" y="134" width="86" height="26"/>
+  <rect class="walk" x="668" y="132" width="264" height="30" rx="4"/>
+  <g class="ink sans small" text-anchor="middle">
+    <text x="713" y="151">level 1</text>
+    <text x="800" y="151">start 26</text>
+    <text x="887" y="151">length 11</text>
   </g>
 
-  <!-- Stream: span 0 enlarged, 0.9 px per row, then the whole part. -->
-  <rect class="keybox" x="40" y="264" width="585" height="28"/>
-  <g class="hit">
-    <rect x="265" y="264" width="36" height="28"/>
-    <rect x="445" y="264" width="36" height="28"/>
-    <rect x="499" y="264" width="45" height="28"/>
-  </g>
-  <text x="52" y="283"><tspan class="sans name">span 0</tspan><tspan class="sans note" dx="10">rows counted from its start</tspan></text>
+  <path class="wire" d="M800 160 V190" marker-end="url(#ir-recording-arrow)"/>
+  <text class="ink mono small" x="670" y="206">text/bytes.npy</text>
+  <rect class="len" x="670" y="214" width="260" height="28"/>
+  <rect class="data-tint" x="754" y="214" width="92" height="28"/>
+  <rect class="walk" x="752" y="212" width="96" height="32" rx="4"/>
+  <text class="ink mono cell" x="800" y="232" text-anchor="middle">the cat sat</text>
 
-  <path class="wire" stroke-width="1" d="M40.5 292 v5 M85 292 v3 M130 292 v5 M175 292 v3 M220 292 v5 M265 292 v3 M310 292 v5 M355 292 v3 M400 292 v5 M445 292 v3 M490 292 v5 M535 292 v3 M580 292 v5 M624.5 292 v5"/>
-  <g class="mono value" text-anchor="middle">
-    <text x="40.5" y="309">0</text>
-    <text x="130" y="309">100</text>
-    <text x="220" y="309">200</text>
-    <text x="310" y="309">300</text>
-    <text x="400" y="309">400</text>
-    <text x="490" y="309">500</text>
-    <text x="580" y="309">600</text>
-    <text x="624.5" y="309">650</text>
-  </g>
-
-  <g class="wire" stroke-width="1" stroke-dasharray="3 3">
-    <path d="M40.5 315 V362"/>
-    <path d="M624.5 315 L306 362"/>
-  </g>
-  <text x="52" y="332"><tspan class="sans name">stream 0: eeg</tspan><tspan class="sans note" dx="10">500 rows per second, 8 channels</tspan></text>
-  <text x="52" y="348"><tspan class="sans name">part 0</tspan><tspan class="mono value" dx="10">streams/eeg/part-0.npy</tspan><tspan class="sans note" dx="10">2,180 rows</tspan></text>
-
-  <g>
-    <rect class="keybox" x="40" y="362" width="266" height="28"/>
-    <rect class="chip" x="306" y="362" width="430" height="28"/>
-    <rect class="chip" x="736" y="362" width="184" height="28"/>
-    <rect class="chip" x="920" y="362" width="12" height="28"/>
-  </g>
-  <g text-anchor="middle">
-    <text x="173" y="380"><tspan class="sans name">span 0</tspan><tspan class="mono value" dx="8">650 rows</tspan></text>
-    <text x="521" y="380"><tspan class="sans name">span 1</tspan><tspan class="mono value" dx="8">1,050 rows</tspan></text>
-    <text x="828" y="380"><tspan class="sans name">span 2</tspan><tspan class="mono value" dx="8">450 rows</tspan></text>
-  </g>
-  <text x="914" y="359" text-anchor="end"><tspan class="sans name">span 3</tspan><tspan class="mono value" dx="8">30 rows</tspan></text>
-  <path class="wire" stroke-width="1" d="M918 355 H926 V362"/>
-
-  <!-- One extent outside span 0: its onset counts from span 1's start, row 650 of the part. -->
-  <rect class="hit" x="408.3" y="362" width="16.4" height="28"/>
-  <path class="bracket" d="M408.8 358 V353 H424.2 V358"/>
-  <text x="432" y="359"><tspan class="mono accent" font-size="11">1<tspan dx="3.5">·</tspan><tspan dx="3.5">250</tspan><tspan dx="3.5">·</tspan><tspan dx="3.5">40</tspan></tspan><tspan class="mono value" dx="8">event 10</tspan></text>
-
-  <path class="wire" stroke-width="1" d="M40.5 390 v5 M306 390 v5 M408.5 390 v5 M736 390 v5 M920 390 v5"/>
-  <g class="mono value">
-    <text x="40" y="407">row 0</text>
-    <text x="306" y="407" text-anchor="middle">row 650</text>
-    <text x="385.4" y="407">row 900 = 650 + 250</text>
-    <text x="736" y="407" text-anchor="middle">row 1,700</text>
-    <text x="926" y="407" text-anchor="end">row 2,150</text>
-  </g>
-
-  <g class="sans note" font-size="12">
-    <text x="40" y="434">A span is a run of rows recorded without a gap. <tspan class="mono" font-size="11">streams/eeg/spans.npy</tspan> lists the four spans.</text>
-    <text x="40" y="454">An extent places one event on rows of one span. Words have no extent here; their fixations do.</text>
-    <text x="664" y="434">Not drawn: the other two sentences</text>
-    <text x="664" y="454">and the second stream, gaze.</text>
-  </g>
-
-  <!-- Texts: the sentence's id, the unit it names, the bytes of that unit. -->
-  <text x="664" y="50"><tspan class="mono cell">event_texts.npy</tspan><tspan class="sans note" dx="8">one row per event</tspan></text>
-  <g class="sans note" text-anchor="middle">
-    <text x="678" y="65">row</text>
-    <text x="755" y="65">text</text>
-    <text x="875" y="65">word</text>
-  </g>
-  <g>
-    <rect class="len" x="664" y="70" width="28" height="28"/>
-    <rect class="bytes" x="692" y="70" width="126" height="28"/>
-    <rect class="bytes" x="818" y="70" width="114" height="28"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="muted" x="678" y="88">0</text>
-    <text x="755" y="88">71587385d8fbd745</text>
-    <text x="875" y="88"><tspan class="muted">0</tspan><tspan class="sans note" dx="7">no word</tspan></text>
-  </g>
-
-  <g class="wire" marker-end="url(#rec-arrow)">
-    <path d="M625 84 H661"/>
-    <path d="M786 98 V168"/>
-    <path d="M872 199 V261"/>
-  </g>
-  <text class="sans note" x="794" y="124">by id</text>
-
-  <text class="mono cell" x="664" y="151">text/units.npy</text>
-  <g class="sans note" text-anchor="middle">
-    <text x="678" y="166">row</text>
-    <text x="755" y="166">id</text>
-    <text x="835" y="166">level</text>
-    <text x="872" y="166">start</text>
-    <text x="912" y="166">len</text>
-  </g>
-  <g>
-    <rect class="len" x="664" y="171" width="28" height="28"/>
-    <rect class="bytes" x="692" y="171" width="126" height="28"/>
-    <rect class="bytes" x="818" y="171" width="34" height="28"/>
-    <rect class="bytes" x="852" y="171" width="40" height="28"/>
-    <rect class="bytes" x="892" y="171" width="40" height="28"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="muted" x="678" y="189">6</text>
-    <text x="755" y="189">71587385d8fbd745</text>
-    <text x="835" y="189">1</text>
-    <text x="872" y="189">26</text>
-    <text x="912" y="189">11</text>
-  </g>
-  <text class="sans note" x="835" y="214" text-anchor="middle">sentence</text>
-  <text class="sans note" x="880" y="214">start, len</text>
-
-  <text x="664" y="252"><tspan class="mono cell">text/bytes.npy</tspan><tspan class="sans note" dx="8">texts, end to end</tspan></text>
-  <g>
-    <rect class="len" x="664" y="264" width="164" height="28"/>
-    <rect class="bytes" x="828" y="264" width="88" height="28"/>
-    <rect class="len" x="916" y="264" width="16" height="28"/>
-  </g>
-  <g class="mono cell" text-anchor="middle">
-    <text class="muted" x="746" y="282">…birds singbirdsaaway</text>
-    <text x="872" y="282">the cat sat</text>
-    <text class="muted" x="924" y="282">…</text>
-  </g>
-  <path class="wire" stroke-width="1" d="M828 292 v5 M916 292 v5"/>
-  <g text-anchor="middle">
-    <text class="mono value" x="828" y="309">26</text>
-    <text class="sans note" x="872" y="309">11 bytes</text>
-    <text class="mono value" x="916" y="309">37</text>
-  </g>
+  <text class="sub sans small" x="30" y="322">An extent places an event on rows of a stream; a content id names its text.</text>
 </svg>

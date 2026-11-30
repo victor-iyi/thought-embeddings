@@ -6,19 +6,8 @@ of datasets and what each one offers is the [dataset registry](../datasets/READM
 
 ## The path of a dataset
 
-```mermaid
-flowchart LR
-  remote["published files"] -->|"the ingest fetch"| src["source files<br/>res/data/&lt;id&gt;"]
-  subgraph build["the ingest build: one job per unit"]
-    native["adapter:<br/>native parse"] --> lower["adapter:<br/>lowering"]
-  end
-  src --> native
-  lower --> rec[("THE-IR<br/>recordings")]
-  rec --> pin["index and pin<br/>dataset.&lt;id&gt;"]
-  pin --> down["views, training,<br/>decoding"]
-  native -.-> verify{"the ingest verify"}
-  ref["independent reader<br/>res/parity/&lt;id&gt;"] -.-> verify
-```
+![Fetch fills the source folder, build parses and lowers one unit per job, largest first on every core, the index is
+pinned once all are in, and verify checks each parse against an independent reader.](img/data-path.svg)
 
 The adapter does the two dataset-specific steps. The optional [native parse](glossary.md#native-parse) is a lossless
 copy of a hard format into easy files. The [lowering](glossary.md#lowering) writes one recording per
@@ -29,24 +18,25 @@ copy of a hard format into easy files. The [lowering](glossary.md#lowering) writ
 
 ## THE-IR: one recording
 
-![One recording, labelled. Top: the sentence "the cat sat", its three words, and fixations under two of them, with
-blue brackets for the sample rows each extent covers. Below: the eeg stream's one part file, cut into four spans.
-Right: three small tables lead from the sentence's content id to the bytes of its text.](img/ir-recording.svg)
+![A fixation finds its eeg rows through an extent, and the sentence "the cat sat" finds its bytes through its content
+id.](img/ir-recording.svg)
 
 A [recording](glossary.md#recording) is one subject doing one task. It is one folder of NPY and JSON files, so
 `numpy.load(path, mmap_mode='r')` opens any table without this project.
 
-The figure names every part: [streams](glossary.md#stream) and their [spans](glossary.md#span),
-[events](glossary.md#event), [extents](glossary.md#extent) and [features](glossary.md#feature). A text is named by its
-[content id](glossary.md#content-id), a hash of its level and its normalised text. The same sentence has the same id
-everywhere, so "two subjects read the same sentence" is a join on an id.
+The figure follows two lookups. A fixation [event](glossary.md#event) finds its samples through an
+[extent](glossary.md#extent): a [span](glossary.md#span) of a [stream](glossary.md#stream), an onset counted from the
+span's start, and a duration in rows. The sentence finds its text through its [content id](glossary.md#content-id), a
+hash of its level and its normalised text. The same sentence has the same id everywhere, so "two subjects read the
+same sentence" is a join on an id. [Features](glossary.md#feature) add values per event, such as how often a word was
+fixated. The figure's numbers are the synthetic `reading` dataset's first recording (`the.view.synthetic`).
 
 | File                          | Holds                                                             |
 | ----------------------------- | ----------------------------------------------------------------- |
 | `recording.json`              | who and what, the streams and their montages, counts, provenance  |
 | `streams/<name>/part-<k>.npy` | the samples, `(rows, channels)` f32                               |
 | `streams/<name>/spans.npy`    | which rows of which part each span covers                         |
-| `events.npy`                  | one row per event: kind, parent, word index, ordinal, timing      |
+| `events.npy`                  | per event: kind, parent, word index, ordinal, timing, role        |
 | `event_texts.npy`             | the content ids each event names, row for row with `events.npy`   |
 | `extents.npy`                 | event, stream, span, onset, duration                              |
 | `features.npy`                | one column per feature; NaN where the source gave none            |
@@ -58,14 +48,8 @@ and joined on one sentence: `cargo run -p the-ir --example lower_and_read`.
 
 ## A dataset and its capabilities
 
-```mermaid
-flowchart LR
-  pin["pin<br/>dataset.zuco1"] --> index["dataset index<br/>dataset.json + all texts"]
-  index -->|"key"| r1["recording<br/>subject A, task 1"]
-  index -->|"key"| r2["recording<br/>subject B, task 1"]
-  index --> caps["capabilities<br/>computed from the data"]
-  caps --> ok{"experiment's<br/>requirements met?"}
-```
+![The dataset index computes fourteen capabilities, and a requirement that reading meets and trials does not lets one
+run and refuses the other.](img/data-capabilities.svg)
 
 A dataset is a small second artifact: the [dataset index](glossary.md#dataset-index). It holds the
 [card](glossary.md#card) (what the dataset is, and what the source already did to the data), one entry per
@@ -83,19 +67,27 @@ can be used for. Nobody writes the list: it is computed when the index is built
 
 An experiment never names a dataset. It names [requirements](glossary.md#requirement), such as
 `neural.fixation|neural.word_onset` (either will do). Any dataset that meets them can run it, and one that does not
-is refused before any work. So a new dataset needs no change outside its adapter.
+is refused before any work. So a new dataset needs no change outside its adapter. The lamps in the figure are what
+`the.view.synthetic` builds as `reading` and `trials`.
 
 ## The ingest engine
 
-![Three ways a parse reads a file, each drawn as a bar from its first byte to its last. One pass: every byte is read
-once and hashed as it passes. Seek ahead: the skipped bytes are read and hashed afterwards, so some bytes are read
-twice. HDF5, a sketch not to scale: in order, 2.18 bytes are read per file byte; out of order,
-1.18.](img/ingest-single-read.svg)
+![A file slides under one read head, and each byte goes both to the parse and to the hash, so the fingerprint needs
+no second read.](img/ingest-single-read.svg)
 
 The [engine](glossary.md#engine) needs the parse of a source file and its [fingerprint](glossary.md#fingerprint),
-which keys the artifact. Both come from [one read](glossary.md#single-read). The two HDF5 numbers are the megabytes
-read that `cargo run --release -p the-adapter --example mat73_read -- <file>` prints for `resultsYAC_NR.mat` of
-ZuCo 2.0, divided by the file's size.
+which keys the artifact. Both come from [one read](glossary.md#single-read). A byte the parse skips is hashed by
+`finish`, at the end. How many bytes are read, per byte of the file:
+
+| Read order                                                | Bytes read ÷ file size                    |
+| --------------------------------------------------------- | ----------------------------------------- |
+| front to back                                             | 1.00: the hash shares every byte          |
+| seek ahead: reads bytes 0 to 10, then 50 to 60, of 100    | 1.10: `finish` hashes 10 to 100           |
+| HDF5, hashing: gaps read in order, in pieces up to 8 MiB  | 2.18 (2925.2 MB)                          |
+| HDF5, fingerprint known: the parse seeks freely           | 1.18 (1585.1 MB)                          |
+
+The HDF5 rows are the megabytes read that `cargo run --release -p the-adapter --example mat73_read -- <file>` prints
+for `resultsYAC_NR.mat` of ZuCo 2.0 (1,340,390,157 bytes), divided by the file's size.
 
 | Call   | What it promises                                                                                    |
 | ------ | --------------------------------------------------------------------------------------------------- |
@@ -115,15 +107,12 @@ A stopped build keeps its finished units, and the next run does only the rest
 
 ## Adding a dataset
 
-```mermaid
-flowchart TD
-  s1["1. record it<br/>datasets/registry.toml, status = planned"]
-  s1 --> s2["2. write the adapter<br/>crates/the-data/src/&lt;id&gt;"]
-  s2 --> s3["3. list it<br/>ADAPTERS and IMPLEMENTED in the-data's lib.rs"]
-  s3 --> s4["4. test it on a synthetic fixture<br/>crates/the-data/tests"]
-  s4 --> s5["5. add a parity check<br/>an independent reader under tools/"]
-  s5 --> s6["6. registry: status = implemented<br/>the ingest build, then verify"]
-```
+![Six numbered, ticked steps, each in the dataset's own places (registry, adapter file, list, test, reader, build and
+verify), beside the crates after the engine, locked and unchanged.](img/data-add-dataset.svg)
+
+The adapter is one file, `crates/the-data/src/<id>.rs`, or a folder when it holds several files. Step 3 also adds the
+id to `IMPLEMENTED`, beside `ADAPTERS`. Step 6 sets `status = "implemented"` by hand; the test
+`the_compiled_registry_parses_and_marks_every_adapter_implemented` checks it.
 
 The contract is four types in `crates/the-adapter/src` (`adapter/mod.rs`, `adapter/native.rs`, `adapter/verify.rs`,
 `source.rs`). The engine does the rest, the same way for every dataset.
@@ -143,9 +132,8 @@ datasets share goes in `the-adapter`; code a family shares goes in its own folde
 
 ## ZuCo
 
-![Three lanes, one per kind of fixation slot. A slice reads rows inside a sentence buffer of eeg.npy, so nothing new
-is stored. A prefix slice repeats the end of a buffer and runs on. An own segment is found in no buffer. Below, two
-bars drawn to scale: almost all fixation slots of two real files are slices.](img/zuco-fixation-samples.svg)
+![Fixation slots slide along the sentence EEG in eeg.npy: a slice matches and becomes a pointer, the rest are
+stored whole, and bars to scale show about 94 slices in 100 in two real files.](img/zuco-fixation-samples.svg)
 
 [ZuCo](glossary.md#zuco) is people reading English sentences under EEG and eye tracking, one
 [results file](glossary.md#results-file) per subject and task. One module, `crates/the-data/src/zuco`, parses, digests
@@ -174,12 +162,11 @@ cargo run --release -p the-data --example ir_matches_l2 -- zuco2   # every recor
 
 ## File formats
 
-![A compressed MAT v5 variable in two rows. Top, the file: a header, then one variable made of a tag and a zlib stream
-that runs to the end of the file. Bottom: the stream inflates to one whole miMATRIX
-element.](img/fmt-mat-v5-compressed.svg)
+![A MAT v5 file read in six numbered marks, front to back: the header, a tag, a zlib stream that inflates into one
+struct, and that struct's 300 elements, read one at a time.](img/fmt-mat-v5-compressed.svg)
 
-![An HDF5 file as a bar, not to scale: MATLAB header, superblock, root group, one dataset header and its chunk B-tree,
-joined by arrows. Below are that header's messages and the dataset's chunks.](img/fmt-hdf5-file-map.svg)
+![Arcs hop through an HDF5 file from the superblock to one dataset's chunks, which fill that dataset's 4760 rows in
+parallel.](img/fmt-hdf5-file-map.svg)
 
 A [MAT v5](glossary.md#mat-v5) file is a chain: each variable starts with a tag that gives its length, so it is read
 front to back, inflating as it goes. A [MAT v7.3](glossary.md#mat-v73) file is [HDF5](glossary.md#hdf5): nothing is

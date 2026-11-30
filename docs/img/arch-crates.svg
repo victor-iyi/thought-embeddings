@@ -1,127 +1,165 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 696" width="960" height="696" role="img" aria-labelledby="arch-crates-title arch-crates-desc">
-  <title id="arch-crates-title">The crates in layers, from the store up to the hosts</title>
-  <desc id="arch-crates-desc">The workspace's crates drawn as eight bands, hosts at the top and the base at the bottom. A crate depends only on crates in its own band or in a band below it. Hosts: the-cli, the binary; the-bench, the benchmarks; the-py, the Python package. Facade: the, one dependency that re-exports every library crate; the hosts build on it. Later, phases 6 and 7: the-telepath, which needs nn, train and verdict, and the-lens, which needs nn and verdict; both are placeholders. Training, phase 4: the-runs, the-train and the-dash; train needs ir, view, verdict, compute, nn and runs, and dash needs runs, verdict, hub and io. Models, phase 3: the-compute, the-kernels, the-formats, the-hub, the-nn and the-text; hub needs ingest, formats and io, nn needs compute, kernels and formats, and text needs view, verdict, compute, formats and hub. Evaluation, phase 2: the-view, which needs ir and never the-data or the-ingest, and the-verdict, which needs view. Data, phase 1: the-ir, the-adapter, the-ingest and the-data; adapter needs ir, ingest needs adapter, ir and io, and data needs adapter and ir and never the-ingest. Base, phase 0: the-store, which most library crates depend on, the-io, which needs the store, and the-macros, the derives the store needs and re-exports. Dashed crates are placeholders.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 548" width="960" height="548" role="img" aria-labelledby="arch-crates-title arch-crates-desc">
+  <title id="arch-crates-title">The crates in eight bands: a crate needs only its own band or a band below</title>
+  <desc id="arch-crates-desc">A still layered schematic. Eight horizontal bands hold the workspace's 22 crates, from the base (the-macros, the-store, the-io) up through data, evaluation, models, training and later (two dashed placeholders) to the facade and the hosts, shaded as in no data key. An arrow down the right side says every dependency points down or sideways. A dot marks the four crates that use the tensor stack, Burn (the-nn, the-compute, the-text, the-train), and a dashed line under the models band says nothing below it reaches Burn. Red barred arrows mark three edges a test forbids: the-data to the-ingest, and the-view to the-data and to the-ingest.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .later { stroke-dasharray: 4 3; }
-    .crate { fill: none; stroke: #8c959f; stroke-width: 1.5; }
-    .shared { fill: #ddf4ff; stroke: #54aeff; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .bandname { font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; }
+    .crate { font-size: 11.5px; }
+    .note { font-size: 10.5px; }
+
+    .band { fill: #f6f8fa; stroke: #d1d9e0; }
+    .crate-box, .crate { }
+    rect.crate { fill: #ffffff; stroke: #6e7781; stroke-width: 1.2; }
+    rect.host { fill: #fbefff; stroke: #8250df; stroke-width: 1.2; }
+    rect.later { fill: none; stroke: #8c959f; stroke-width: 1.2; stroke-dasharray: 4 3; }
+    .burn { fill: #bf8700; }
+    .burn-line { fill: none; stroke: #bf8700; stroke-width: 1.4; stroke-dasharray: 6 4; }
+    .burn-text { fill: #9a6700; }
+    .needs { fill: none; stroke: #6e7781; stroke-width: 1.6; }
+    .needs-head { fill: #6e7781; }
+    .ban { fill: none; stroke: #cf222e; stroke-width: 1.4; stroke-dasharray: 4 3; }
+    .ban-head { fill: #cf222e; }
+    .ban-x { fill: none; stroke: #cf222e; stroke-width: 2; stroke-linecap: round; }
+    .ban-bg { fill: #ffffff; stroke: #cf222e; stroke-width: 1.2; }
+    .ban-text { fill: #cf222e; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .crate { stroke: #656c76; }
-      .shared { fill: #121d2f; stroke: #1f6feb; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .band { fill: #151b23; stroke: #3d444d; }
+      rect.crate { fill: #0d1117; stroke: #8c959f; }
+      rect.host { fill: #231a33; stroke: #ab7df8; }
+      rect.later { stroke: #656c76; }
+      .burn { fill: #d29922; }
+      .burn-line { stroke: #d29922; }
+      .burn-text { fill: #d29922; }
+      .needs { stroke: #9198a1; }
+      .needs-head { fill: #9198a1; }
+      .ban { stroke: #f85149; }
+      .ban-head { fill: #f85149; }
+      .ban-x { stroke: #f85149; }
+      .ban-bg { fill: #0d1117; stroke: #f85149; }
+      .ban-text { fill: #f85149; }
     }
   </style>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="695" rx="14"/>
+  <defs>
+    <marker id="arch-crates-needs" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="needs-head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="arch-crates-ban" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path class="ban-head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+  </defs>
 
-  <text class="row sans" x="30" y="34">A CRATE DEPENDS ONLY ON ITS OWN BAND OR A BAND BELOW (A → B: A NEEDS B)</text>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="547" rx="14"/>
+  <text class="sub sans note" x="30" y="34">Read it bottom up. Each band is a layer; a crate may use its own band or any band below.</text>
 
-  <!-- hosts -->
-  <rect class="crate" x="30" y="50" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="76">HOSTS</text>
-  <text class="muted sans" x="46" y="94">run it</text>
-  <rect class="shared" x="180" y="60" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="78">the-cli</text>
-  <rect class="shared" x="300" y="60" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="78">the-bench</text>
-  <rect class="shared" x="420" y="60" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="432" y="78">the-py</text>
-  <text class="muted sans" x="180" y="104">the-cli: the binary `the` · the-bench: the benchmarks · the-py: the Python package (import the)</text>
-  <!-- facade -->
-  <rect class="crate" x="30" y="124" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="150">FACADE</text>
-  <text class="muted sans" x="46" y="168">one dependency</text>
-  <rect class="shared" x="180" y="134" width="712" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="152">the</text>
-  <text class="muted sans" x="180" y="178">re-exports every library crate below; the hosts build on it</text>
-  <!-- later -->
-  <rect class="crate" x="30" y="198" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="224">LATER</text>
-  <text class="muted sans" x="46" y="242">phases 6 and 7</text>
-  <rect class="chip later" x="180" y="208" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="226">the-telepath</text>
-  <rect class="chip later" x="300" y="208" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="226">the-lens</text>
-  <text class="muted sans" x="180" y="252">telepath → nn, train, verdict · lens → nn, verdict · both are placeholders today</text>
-  <!-- training -->
-  <rect class="crate" x="30" y="272" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="298">TRAINING</text>
-  <text class="muted sans" x="46" y="316">phase 4</text>
-  <rect class="chip" x="180" y="282" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="300">the-runs</text>
-  <rect class="chip" x="300" y="282" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="300">the-train</text>
-  <rect class="chip" x="420" y="282" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="432" y="300">the-dash</text>
-  <text class="muted sans" x="180" y="326">train → ir, view, verdict, compute, nn, runs · dash → runs, verdict, hub, io</text>
-  <!-- models -->
-  <rect class="crate" x="30" y="346" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="372">MODELS</text>
-  <text class="muted sans" x="46" y="390">phase 3</text>
-  <rect class="chip" x="180" y="356" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="374">the-compute</text>
-  <rect class="chip" x="300" y="356" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="374">the-kernels</text>
-  <rect class="chip" x="420" y="356" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="432" y="374">the-formats</text>
-  <rect class="chip" x="540" y="356" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="552" y="374">the-hub</text>
-  <rect class="chip" x="660" y="356" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="672" y="374">the-nn</text>
-  <rect class="chip" x="780" y="356" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="792" y="374">the-text</text>
-  <text class="muted sans" x="180" y="400">hub → ingest, formats, io · nn → compute, kernels, formats · text → view, verdict, compute, formats, hub</text>
-  <!-- evaluation -->
-  <rect class="crate" x="30" y="420" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="446">EVALUATION</text>
-  <text class="muted sans" x="46" y="464">phase 2</text>
-  <rect class="chip" x="180" y="430" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="448">the-view</text>
-  <rect class="chip" x="300" y="430" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="448">the-verdict</text>
-  <text class="muted sans" x="180" y="474">view → ir (never the-data or the-ingest) · verdict → view</text>
-  <!-- data -->
-  <rect class="crate" x="30" y="494" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="520">DATA</text>
-  <text class="muted sans" x="46" y="538">phase 1</text>
-  <rect class="chip" x="180" y="504" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="522">the-ir</text>
-  <rect class="chip" x="300" y="504" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="522">the-adapter</text>
-  <rect class="chip" x="420" y="504" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="432" y="522">the-ingest</text>
-  <rect class="chip" x="540" y="504" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="552" y="522">the-data</text>
-  <text class="muted sans" x="180" y="548">adapter → ir · ingest → adapter, ir, io · data → adapter, ir (never the-ingest)</text>
-  <!-- base -->
-  <rect class="crate" x="30" y="568" width="900" height="66" rx="10"/>
-  <text class="row sans" x="46" y="594">BASE</text>
-  <text class="muted sans" x="46" y="612">phase 0</text>
-  <rect class="chip" x="180" y="578" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="192" y="596">the-store</text>
-  <rect class="chip" x="300" y="578" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="312" y="596">the-io</text>
-  <rect class="chip" x="420" y="578" width="112" height="26" rx="5"/>
-  <text class="cell mono" x="432" y="596">the-macros</text>
-  <text class="muted sans" x="180" y="622">most library crates above depend on the-store · io → store · store → macros (its derives)</text>
+  <rect class="band" x="30" y="50" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="76">HOSTS</text>
+  <rect class="host" x="318" y="60" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="370.0" y="76" text-anchor="middle">the-cli</text>
+  <rect class="host" x="436" y="60" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="76" text-anchor="middle">the-py</text>
+  <rect class="host" x="554" y="60" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="606.0" y="76" text-anchor="middle">the-bench</text>
+  <rect class="band" x="30" y="104" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="130">FACADE</text>
+  <rect class="host" x="436" y="114" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="130" text-anchor="middle">the</text>
+  <rect class="band" x="30" y="158" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="184">LATER</text>
+  <rect class="later" x="318" y="168" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="370.0" y="184" text-anchor="middle">the-telepath</text>
+  <rect class="later" x="436" y="168" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="184" text-anchor="middle">the-lens</text>
+  <rect class="band" x="30" y="212" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="238">TRAINING</text>
+  <rect class="crate" x="318" y="222" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="370.0" y="238" text-anchor="middle">the-train</text>
+  <circle class="burn" cx="415" cy="228" r="3.5"/>
+  <rect class="crate" x="436" y="222" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="238" text-anchor="middle">the-runs</text>
+  <rect class="crate" x="554" y="222" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="606.0" y="238" text-anchor="middle">the-dash</text>
+  <rect class="band" x="30" y="266" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="292">MODELS</text>
+  <rect class="crate" x="200" y="276" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="252.0" y="292" text-anchor="middle">the-nn</text>
+  <circle class="burn" cx="297" cy="282" r="3.5"/>
+  <rect class="crate" x="318" y="276" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="370.0" y="292" text-anchor="middle">the-kernels</text>
+  <rect class="crate" x="436" y="276" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="292" text-anchor="middle">the-compute</text>
+  <circle class="burn" cx="533" cy="282" r="3.5"/>
+  <rect class="crate" x="554" y="276" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="606.0" y="292" text-anchor="middle">the-text</text>
+  <circle class="burn" cx="651" cy="282" r="3.5"/>
+  <rect class="crate" x="672" y="276" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="724.0" y="292" text-anchor="middle">the-formats</text>
+  <rect class="crate" x="790" y="276" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="842.0" y="292" text-anchor="middle">the-hub</text>
+  <rect class="band" x="30" y="320" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="346">EVALUATION</text>
+  <rect class="crate" x="318" y="330" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="370.0" y="346" text-anchor="middle">the-view</text>
+  <rect class="crate" x="436" y="330" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="346" text-anchor="middle">the-verdict</text>
+  <rect class="band" x="30" y="374" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="400">DATA</text>
+  <rect class="crate" x="672" y="384" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="724" y="400" text-anchor="middle">the-ir</text>
+  <rect class="crate" x="554" y="384" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="606" y="400" text-anchor="middle">the-adapter</text>
+  <rect class="crate" x="200" y="384" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="252" y="400" text-anchor="middle">the-data</text>
+  <rect class="crate" x="436" y="384" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488" y="400" text-anchor="middle">the-ingest</text>
+  <rect class="band" x="30" y="428" width="870" height="44" rx="8"/>
+  <text class="ink sans bandname" x="48" y="454">BASE</text>
+  <rect class="crate" x="200" y="438" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="252.0" y="454" text-anchor="middle">the-macros</text>
+  <rect class="crate" x="318" y="438" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="370.0" y="454" text-anchor="middle">the-store</text>
+  <rect class="crate" x="436" y="438" width="104" height="24" rx="5"/>
+  <text class="ink mono crate" x="488.0" y="454" text-anchor="middle">the-io</text>
 
-  <!-- legend -->
-  <rect class="chip" x="30" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="54" y="668">library crate</text>
-  <rect class="chip later" x="190" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="214" y="668">placeholder</text>
-  <rect class="shared" x="330" y="656" width="16" height="16" rx="4"/>
-  <text class="muted sans" x="354" y="668">facade and hosts: in no data key</text>
+  <!-- the facade's note -->
+  <text class="sub sans note" x="672" y="130">re-exports every library crate</text>
+
+  <!-- dependencies point down -->
+  <line class="needs" x1="925" y1="62" x2="925" y2="466" marker-end="url(#arch-crates-needs)"/>
+  <text class="sub sans note" x="938" y="270" transform="rotate(90 938 270)" text-anchor="middle">needs</text>
+
+  <!-- the tensor stack stops at the models band -->
+  <line class="burn-line" x1="30" y1="315" x2="900" y2="315"/>
+  <text class="burn-text sans note" x="890" y="346" text-anchor="end">nothing below this line reaches Burn</text>
+
+  <!-- three edges a test forbids -->
+  <path class="ban" d="M358 354 C358 370 252 368 252 382" marker-end="url(#arch-crates-ban)"/>
+  <path class="ban" d="M382 354 C382 370 488 368 488 382" marker-end="url(#arch-crates-ban)"/>
+  <line class="ban" x1="306" y1="396" x2="434" y2="396" marker-end="url(#arch-crates-ban)"/>
+  <g>
+    <circle class="ban-bg" cx="300" cy="366" r="6"/><path class="ban-x" d="M297 363 L303 369 M303 363 L297 369"/>
+    <circle class="ban-bg" cx="440" cy="366" r="6"/><path class="ban-x" d="M437 363 L443 369 M443 363 L437 369"/>
+    <circle class="ban-bg" cx="370" cy="396" r="6"/><path class="ban-x" d="M367 393 L373 399 M373 393 L367 399"/>
+  </g>
+
+  <!-- key -->
+  <rect class="host" x="30" y="492" width="16" height="11" rx="2"/>
+  <text class="sub sans note" x="52" y="501">facade and hosts: in no data key</text>
+  <rect class="later" x="232" y="492" width="16" height="11" rx="2"/>
+  <text class="sub sans note" x="254" y="501">placeholder</text>
+  <circle class="burn" cx="340" cy="497.5" r="3.5"/>
+  <text class="sub sans note" x="350" y="501">uses Burn</text>
+  <line class="ban" x1="420" y1="497.5" x2="446" y2="497.5"/>
+  <circle class="ban-bg" cx="433" cy="497.5" r="5.5"/><path class="ban-x" d="M430.3 494.8 L435.7 500.2 M435.7 494.8 L430.3 500.2"/>
+  <text class="sub sans note" x="454" y="501">never depends on: a lockfile test checks it</text>
+  <text class="sub sans note" x="30" y="526">Only the-data names a dataset. Every crate also needs the-store; the exact edges are in each Cargo.toml.</text>
 </svg>

@@ -294,8 +294,8 @@ The full reference, with logging, devices and the examples, is
 
 ## How it works
 
-![The system on one page: source files, ingest, THE-IR, views, training and Verdict over the store, coloured by the
-docs page that explains each](docs/img/system-map.svg)
+![The system on one page: source files, ingest, THE-IR, views, training and Verdict in a row, each tagged with the docs
+page that explains it, each filing its result in a drawer of the store below](docs/img/system-map.svg)
 
 Each dataset has its own file format. An [adapter](docs/glossary.md#adapter) reads that format **once** and writes the
 data in one common form, **THE-IR**. Everything after the adapter reads only THE-IR, so an experiment written once runs
@@ -338,9 +338,7 @@ back. Stop halfway, and a rerun does only the rest.
 
 ### What training optimises
 
-![Three readings pass through the trained encoder and three texts through a frozen text model: each reading is pulled
-to the text that was read, pushed from another text of about the same length, and never compared with a text outside
-the length band](docs/img/training-objective.svg)
+![A reading is pulled to its own text and pushed from texts of about its length](docs/img/training-objective.svg)
 
 The [thought encoder](docs/glossary.md#thought-encoder) reads one window of EEG per fixated word, from wherever the
 electrodes sit, so one set of weights runs on any montage. It is trained with a symmetric, multi-positive InfoNCE
@@ -371,9 +369,8 @@ $`\hat z_i`$ and text targets $`t_j`$:
 
 ### How it is scored
 
-![One query and its gallery of other readers' readings within one word of its length; the model's score and a length
-floor rank the same positives, and the floor is cleared only when the paired interval of their per-query difference
-lies above 0](docs/img/verdict-basis.svg)
+![A made-up query ranked against its 3-word length bin by the model and by a length floor, on the same
+candidates](docs/img/verdict-basis.svg)
 
 **Verdict** (`crates/the-verdict`) ranks, for each query, the candidates of its [gallery](docs/glossary.md#gallery).
 A number never leaves it without its [basis](docs/glossary.md#basis): the gallery, the positives, the denominator, the

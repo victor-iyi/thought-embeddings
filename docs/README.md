@@ -4,7 +4,8 @@
 
 Seven pages. Each one leads with figures and keeps the words short. New words are in the [glossary](glossary.md).
 
-![The system on one page: source files, ingest, THE-IR, views, training and Verdict over the store, coloured by the page that explains each](img/system-map.svg)
+![The system on one page: source files, ingest, THE-IR, views, training and Verdict in a row, each tagged with the page
+that explains it, each filing its result in a drawer of the store below](img/system-map.svg)
 
 ## The pages
 

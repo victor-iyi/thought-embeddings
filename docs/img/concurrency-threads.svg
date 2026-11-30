@@ -1,166 +1,180 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-labelledby="concurrency-threads-title concurrency-threads-desc">
-  <title id="concurrency-threads-title">Threads, lanes and the waits each may make</title>
-  <desc id="concurrency-threads-desc">Plain threads such as the command line's main thread or a Python worker call block_on, which hands a future to the async runtime of two workers and waits on a condition variable. The runtime never blocks: it awaits the leaf lane of sixteen threads, the call lane of eight threads or the compute pool of rayon threads through a one-shot channel. A leaf-lane task waits only on a HASH permit, whose holders wait for nothing. A call-lane thread enters apart for any locked section. A rayon job only marks a Ready or sends on a bounded channel. A run's step thread is the only thread that touches its device and takes bounded work from the feed worker. The Python completer thread hands finished results to the event loop. Two refusals are marked: a blocking call from a runtime thread and a blocking call from a rayon worker are both turned away with a typed error.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 510" width="960" height="510" role="img" aria-labelledby="concurrency-threads-title concurrency-threads-desc">
+  <title id="concurrency-threads-title">Threads and waiting: the runtime waits, the pools work</title>
+  <desc id="concurrency-threads-desc">In a twelve-second loop a task leaves a plain thread through block_on, and the-io runtime, which only waits, hands its CPU work to the rayon compute pool and a store call to the call lane, which fans a file read out to the leaf lane, awaiting each before the result returns; then block_on is refused on a runtime worker (SyncInsideRuntime) and on a compute thread (SyncOnWorker, which guards every rayon pool, both lanes included).</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .bad { fill: #cf222e; font-size: 11.5px; font-weight: 600; }
-    .host { fill: #ddf4ff; stroke: #54aeff; }
-    .lane { fill: #dafbe1; stroke: #1a7f37; }
-    .cpu { fill: #fff8c5; stroke: #9a6700; }
-    .py { fill: #fbefff; stroke: #a475f9; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .zone { fill: none; stroke: #8c959f; stroke-dasharray: 4 4; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .refuse { stroke: #cf222e; stroke-width: 1.5; fill: none; stroke-dasharray: 5 3; }
-    .head { fill: #8c959f; }
-    .headbad { fill: #cf222e; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 12.5px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .code { font-size: 10px; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .rt { fill: #fbefff; stroke: #c297ff; }
+    .rail { stroke: #afb8c1; stroke-width: 1.5; }
+    .parked { stroke: #8250df; stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .busy { stroke: #c297ff; stroke-width: 7; stroke-linecap: round; }
+    .hand { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .head { fill: #8250df; }
+    .arch-ink { fill: #8250df; }
+    .task { fill: #8250df; }
+    .ticks { stroke: #8250df; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0.1 14; }
+    .bar { fill: #cf222e; }
+    .bad { fill: #cf222e; }
+    .bad-text { fill: #cf222e; font-size: 11px; font-weight: 600; }
+    .cross { stroke: #cf222e; stroke-width: 2.2; stroke-linecap: round; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .bad { fill: #ff7b72; }
-      .host { fill: #121d2f; stroke: #1f6feb; }
-      .lane { fill: #12261e; stroke: #3fb950; }
-      .cpu { fill: #272115; stroke: #d29922; }
-      .py { fill: #231a33; stroke: #a475f9; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .zone { stroke: #656c76; }
-      .wire { stroke: #656c76; }
-      .refuse { stroke: #ff7b72; }
-      .head { fill: #656c76; }
-      .headbad { fill: #ff7b72; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .rt { fill: #231a33; stroke: #8957e5; }
+      .rail { stroke: #3d444d; }
+      .parked, .ticks { stroke: #ab7df8; }
+      .busy { stroke: #8957e5; }
+      .hand { stroke: #ab7df8; }
+      .head, .arch-ink, .task { fill: #ab7df8; }
+      .bar, .bad, .bad-text { fill: #f85149; }
+      .cross { stroke: #f85149; }
+    }
+
+    /* One loop of 12 s. 2% to 65% one task makes the round trip; 66% to 80% a runtime worker is refused; 76% to 90%
+       a compute thread is refused; 90% to 92% rests; then it resets. */
+    .anim { animation: 12s ease-in-out infinite; }
+    .trip { animation-name: trip; opacity: 0; }
+    @keyframes trip {
+      0% { opacity: 0; transform: translate(0, 0); }
+      2% { opacity: 1; transform: translate(0, 0); }
+      8% { opacity: 1; transform: translate(0, 66px); }
+      12% { opacity: 1; transform: translate(110px, 66px); }
+      17% { opacity: 1; transform: translate(110px, 168px); }
+      28% { opacity: 1; transform: translate(150px, 168px); }
+      32% { opacity: 1; transform: translate(150px, 66px); }
+      36% { opacity: 1; transform: translate(250px, 66px); }
+      40% { opacity: 1; transform: translate(250px, 250px); }
+      43% { opacity: 1; transform: translate(275px, 250px); }
+      47% { opacity: 1; transform: translate(275px, 336px); }
+      50% { opacity: 1; transform: translate(305px, 336px); }
+      53% { opacity: 1; transform: translate(305px, 250px); }
+      55% { opacity: 1; transform: translate(330px, 250px); }
+      58% { opacity: 1; transform: translate(330px, 66px); }
+      61% { opacity: 1; transform: translate(420px, 66px); }
+      65% { opacity: 1; transform: translate(420px, 0); }
+      67%, 100% { opacity: 0; transform: translate(0, 0); }
+    }
+    .r1 { animation-name: r1; opacity: 0; }
+    @keyframes r1 { 0%, 65% { opacity: 0; transform: translateX(0); } 66% { opacity: 1; transform: translateX(0); } 72% { opacity: 1; transform: translateX(58px); } 74% { opacity: 1; transform: translateX(50px); } 80% { opacity: 0; transform: translateX(50px); } 100% { opacity: 0; transform: translateX(0); } }
+    .r2 { animation-name: r2; opacity: 0; }
+    @keyframes r2 { 0%, 75% { opacity: 0; transform: translateX(0); } 76% { opacity: 1; transform: translateX(0); } 82% { opacity: 1; transform: translateX(58px); } 84% { opacity: 1; transform: translateX(50px); } 90% { opacity: 0; transform: translateX(50px); } 100% { opacity: 0; transform: translateX(0); } }
+    .x1 { animation-name: x1; } @keyframes x1 { 0%, 71% { opacity: 0.25; } 72%, 92% { opacity: 1; } 97%, 100% { opacity: 0.25; } }
+    .x2 { animation-name: x2; } @keyframes x2 { 0%, 81% { opacity: 0.25; } 82%, 92% { opacity: 1; } 97%, 100% { opacity: 0.25; } }
+    .w { animation-name: w; } @keyframes w { 0%, 8% { opacity: 0.2; } 9%, 64% { opacity: 1; } 66%, 100% { opacity: 0.2; } }
+    .b1 { animation-name: b1; } @keyframes b1 { 0%, 16% { opacity: 0.35; } 18%, 28% { opacity: 1; } 30%, 100% { opacity: 0.35; } }
+    .b2 { animation-name: b2; } @keyframes b2 { 0%, 39% { opacity: 0.35; } 41%, 55% { opacity: 1; } 57%, 100% { opacity: 0.35; } }
+    .b3 { animation-name: b3; } @keyframes b3 { 0%, 46% { opacity: 0.35; } 48%, 50% { opacity: 1; } 52%, 100% { opacity: 0.35; } }
+
+    /* seamless: flow moves one dash period, 14 px, so the end frame is the start frame. */
+    .flow { animation: flow 1s linear infinite; }
+    @keyframes flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -14; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
     }
   </style>
+
   <defs>
     <marker id="concurrency-threads-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
-    </marker>
-    <marker id="concurrency-threads-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="headbad" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="519" rx="14"/>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="509" rx="14"/>
+  <text class="cap sans" x="30" y="32">ASYNC IS FOR WAITING, RAYON IS FOR COMPUTING</text>
+  <text class="sub sans small" x="930" y="32" text-anchor="end">each rail is one thread</text>
 
-  <!-- Column labels -->
-  <text class="row sans" x="34" y="30">PLAIN THREADS</text>
-  <text class="row sans" x="262" y="30">THE ONE RUNTIME</text>
-  <text class="row sans" x="540" y="30">WHERE BLOCKING AND CPU WORK RUNS</text>
+  <rect class="card" x="30" y="52" width="900" height="44" rx="10"/>
+  <text class="ink sans name" x="44" y="72">a plain thread</text>
+  <text class="sub sans small" x="44" y="87">CLI main, Python, a test</text>
+  <rect class="rt" x="30" y="122" width="900" height="60" rx="10"/>
+  <text class="ink sans name" x="44" y="144">the-io runtime</text>
+  <text class="sub mono code" x="44" y="159">THE_IO_WORKERS, 2</text>
+  <line class="rail" x1="212" y1="142" x2="790" y2="142"/>
+  <line class="rail" x1="212" y1="162" x2="790" y2="162"/>
+  <rect class="card" x="30" y="208" width="900" height="72" rx="10"/>
+  <text class="ink sans name" x="44" y="230">compute pool</text>
+  <text class="sub sans small" x="44" y="245">rayon, one per core</text>
+  <line class="rail" x1="212" y1="226" x2="790" y2="226"/>
+  <line class="rail" x1="212" y1="244" x2="790" y2="244"/>
+  <line class="rail" x1="212" y1="262" x2="790" y2="262"/>
+  <rect class="card" x="30" y="306" width="900" height="60" rx="10"/>
+  <text class="ink sans name" x="44" y="328">call lane</text>
+  <text class="sub mono code" x="44" y="343">THE_IO_CALLS, 8</text>
+  <line class="rail" x1="212" y1="326" x2="790" y2="326"/>
+  <line class="rail" x1="212" y1="346" x2="790" y2="346"/>
+  <rect class="card" x="30" y="392" width="900" height="60" rx="10"/>
+  <text class="ink sans name" x="44" y="414">leaf lane</text>
+  <text class="sub mono code" x="44" y="429">THE_IO_THREADS, 16</text>
+  <line class="rail" x1="212" y1="412" x2="790" y2="412"/>
+  <line class="rail" x1="212" y1="432" x2="790" y2="432"/>
 
-  <!-- Plain threads -->
-  <rect class="host" x="30" y="46" width="170" height="86" rx="8"/>
-  <text class="name sans" x="44" y="70">host threads</text>
-  <text class="cell sans" x="44" y="90">CLI main thread</text>
-  <text class="cell sans" x="44" y="106">Python Task thread</text>
-  <text class="cell sans" x="44" y="122">a test</text>
+  <!-- the plain thread: runs, parks while it waits, runs again -->
+  <line class="rail" x1="212" y1="76" x2="270" y2="76"/>
+  <line class="parked anim w" x1="270" y1="76" x2="690" y2="76"/>
+  <line class="rail" x1="690" y1="76" x2="790" y2="76"/>
+  <text class="arch-ink sans small" x="400" y="68">parked: waits for the result, or a cancel</text>
 
-  <!-- Runtime -->
-  <rect class="host" x="258" y="46" width="200" height="130" rx="8"/>
-  <text class="name sans" x="272" y="70">the-io runtime</text>
-  <text class="cell sans" x="272" y="90">2 workers (THE_IO_WORKERS)</text>
-  <text class="cell sans" x="272" y="108">sockets and timers only</text>
-  <text class="muted sans" x="272" y="128">never blocks: no file call,</text>
-  <text class="muted sans" x="272" y="143">no par_iter, no lock held</text>
-  <text class="muted sans" x="272" y="158">across an await</text>
+  <!-- the second runtime worker keeps serving sockets and timers -->
+  <line class="ticks flow" x1="212" y1="162" x2="720" y2="162"/>
 
-  <!-- Leaf lane -->
-  <rect class="lane" x="540" y="46" width="200" height="70" rx="8"/>
-  <text class="name sans" x="554" y="68">leaf lane</text>
-  <text class="cell sans" x="554" y="86">16 threads (THE_IO_THREADS)</text>
-  <text class="muted sans" x="554" y="102">one file call per task</text>
+  <!-- where the work runs -->
+  <line class="busy anim b1" x1="380" y1="244" x2="420" y2="244"/>
+  <line class="busy anim b2" x1="520" y1="326" x2="600" y2="326"/>
+  <line class="busy anim b3" x1="545" y1="412" x2="575" y2="412"/>
 
-  <!-- HASH -->
-  <rect class="chip" x="790" y="56" width="140" height="50" rx="8"/>
-  <text class="name sans" x="804" y="77">HASH permit</text>
-  <text class="muted sans" x="804" y="94">holders wait for nothing</text>
+  <!-- the hand-offs, in order -->
+  <g class="hand" marker-end="url(#concurrency-threads-arrow)">
+    <path d="M270 80 V136"/>
+    <path d="M380 146 V238"/>
+    <path d="M420 240 V148"/>
+    <path d="M520 146 V320"/>
+    <path d="M545 330 V406"/>
+    <path d="M575 408 V332"/>
+    <path d="M600 322 V148"/>
+    <path d="M690 138 V82"/>
+  </g>
+  <g class="arch-ink mono code">
+    <text x="276" y="113">block_on</text>
+    <text x="374" y="199" text-anchor="end">compute</text>
+    <text x="426" y="199">awaited</text>
+    <text x="514" y="297" text-anchor="end">blocking(Call)</text>
+    <text x="606" y="297">awaited</text>
+    <text x="539" y="383" text-anchor="end">Leaf</text>
+    <text x="696" y="113">the result</text>
+  </g>
 
-  <!-- Call lane -->
-  <rect class="lane" x="540" y="136" width="200" height="70" rx="8"/>
-  <text class="name sans" x="554" y="158">call lane</text>
-  <text class="cell sans" x="554" y="176">8 threads (THE_IO_CALLS)</text>
-  <text class="muted sans" x="554" y="192">one whole store call each</text>
+  <!-- refused: block_on on a runtime worker -->
+  <rect class="bar anim x1" x="796" y="128" width="5" height="48" rx="2"/>
+  <circle class="bad anim r1" cx="736" cy="162" r="5"/>
+  <path class="cross anim x1" d="M780 156 l10 10 M790 156 l-10 10"/>
+  <text class="bad-text sans" x="812" y="146">block_on: refused</text>
+  <text class="sub mono code" x="812" y="161">SyncInsideRuntime</text>
 
-  <!-- apart -->
-  <rect class="chip" x="790" y="146" width="140" height="50" rx="8"/>
-  <text class="name sans" x="804" y="167">apart</text>
-  <text class="muted sans" x="804" y="184">key locks live here</text>
+  <!-- refused: block_on on any rayon worker -->
+  <rect class="bar anim x2" x="796" y="212" width="5" height="236" rx="2"/>
+  <circle class="bad anim r2" cx="736" cy="226" r="5"/>
+  <path class="cross anim x2" d="M780 220 l10 10 M790 220 l-10 10"/>
+  <text class="bad-text sans" x="812" y="300">block_on: refused</text>
+  <text class="sub mono code" x="812" y="315">SyncOnWorker</text>
+  <text class="sub sans small" x="812" y="333">every rayon pool</text>
 
-  <!-- Compute pool -->
-  <rect class="cpu" x="540" y="226" width="200" height="70" rx="8"/>
-  <text class="name sans" x="554" y="248">compute pool</text>
-  <text class="cell sans" x="554" y="266">rayon, one per core</text>
-  <text class="muted sans" x="554" y="282">RAYON_NUM_THREADS</text>
+  <!-- the task on its round trip -->
+  <circle class="task anim trip" cx="270" cy="76" r="5.5"/>
 
-  <!-- Ready -->
-  <rect class="chip" x="790" y="236" width="140" height="50" rx="8"/>
-  <text class="name sans" x="804" y="257">Ready or channel</text>
-  <text class="muted sans" x="804" y="274">a job marks or sends</text>
-
-  <!-- Step thread -->
-  <rect class="host" x="30" y="340" width="260" height="86" rx="8"/>
-  <text class="name sans" x="44" y="364">a run's step thread</text>
-  <text class="cell sans" x="44" y="384">the only thread that touches</text>
-  <text class="cell sans" x="44" y="400">its device; reads are lagged</text>
-
-  <rect class="cpu" x="340" y="340" width="200" height="86" rx="8"/>
-  <text class="name sans" x="354" y="364">feed worker</text>
-  <text class="cell sans" x="354" y="384">plans and packs on its own pool</text>
-  <text class="muted sans" x="354" y="400">bounded ring, lag K = 2</text>
-
-  <!-- Python completer -->
-  <rect class="py" x="600" y="340" width="200" height="86" rx="8"/>
-  <text class="name sans" x="614" y="364">Python completer</text>
-  <text class="cell sans" x="614" y="384">one thread, not a worker</text>
-  <text class="muted sans" x="614" y="400">hands results to the loop</text>
-
-  <rect class="py" x="830" y="340" width="100" height="86" rx="8"/>
-  <text class="name sans" x="844" y="364">event loop</text>
-  <text class="muted sans" x="844" y="384">asyncio</text>
-
-  <!-- Arrows: host -> runtime (block_on) -->
-  <path class="wire" d="M200 80 H256" marker-end="url(#concurrency-threads-arrow)"/>
-  <text class="accent sans" x="203" y="72" font-size="11">block_on</text>
-
-  <!-- runtime -> leaf, call, compute (oneshot await) -->
-  <path class="wire" d="M458 70 H538" marker-end="url(#concurrency-threads-arrow)"/>
-  <path class="wire" d="M458 110 L498 110 L498 171 H538" marker-end="url(#concurrency-threads-arrow)"/>
-  <path class="wire" d="M458 150 L478 150 L478 261 H538" marker-end="url(#concurrency-threads-arrow)"/>
-  <text class="accent sans" x="466" y="62" font-size="11">oneshot</text>
-
-  <!-- leaf -> HASH ; call -> apart ; compute -> Ready -->
-  <path class="wire" d="M740 81 H788" marker-end="url(#concurrency-threads-arrow)"/>
-  <path class="wire" d="M740 171 H788" marker-end="url(#concurrency-threads-arrow)"/>
-  <path class="wire" d="M740 261 H788" marker-end="url(#concurrency-threads-arrow)"/>
-
-  <!-- step thread <-> feed -->
-  <path class="wire" d="M338 383 H292" marker-end="url(#concurrency-threads-arrow)"/>
-
-  <!-- completer -> loop; runtime -> completer -->
-  <path class="wire" d="M800 383 H828" marker-end="url(#concurrency-threads-arrow)"/>
-  <path class="wire" d="M420 176 L420 318 L700 318 L700 338" marker-end="url(#concurrency-threads-arrow)"/>
-  <text class="muted sans" x="430" y="312">finished Task results, a bounded queue</text>
-
-  <!-- Refusals -->
-  <path class="refuse" d="M258 160 L150 160 L150 134" marker-end="url(#concurrency-threads-arrow-bad)"/>
-  <text class="bad sans" x="30" y="182">refused on a runtime thread</text>
-  <path class="refuse" d="M540 290 L180 290 L180 134" marker-end="url(#concurrency-threads-arrow-bad)"/>
-  <text class="bad sans" x="190" y="282">refused on any rayon worker</text>
-
-  <!-- Legend -->
-  <text class="muted sans" x="30" y="470">Solid arrows are the waits the code allows. Dashed red arrows are block_on calls turned away with IoError::SyncInsideRuntime</text>
-  <text class="muted sans" x="30" y="488">or IoError::SyncOnWorker. Thread counts are the defaults; each is a knob you can set.</text>
-
-  <!-- Zones -->
-  <rect class="zone" x="20" y="36" width="190" height="106" rx="10"/>
-  <rect class="zone" x="246" y="36" width="224" height="150" rx="10"/>
-  <rect class="zone" x="530" y="36" width="410" height="270" rx="10"/>
+  <text class="ink sans small" x="30" y="486">The runtime only waits: CPU work goes to the compute pool, file work to a lane, and each is awaited. Every wait takes a cancel.</text>
 </svg>

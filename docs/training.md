@@ -11,7 +11,8 @@ commands below run inside it: [First run](guide.md#first-run) makes one.
 
 ## The model
 
-![The thought encoder, stage by stage, with the shape after each](img/models-encoder.svg)
+![The thought encoder as a schematic: per tile, a window of EEG to a word vector; per step, a reading to one
+sentence vector](img/models-encoder.svg)
 
 The [thought encoder](glossary.md#thought-encoder) (`crates/the-nn/src/encoder/mod.rs`, `Encoder`) turns the EEG of one
 reading into one vector. It reads one window per fixated word. A window that is too long is refused and counted,
@@ -40,13 +41,12 @@ the models targets --dataset D --model M         # build, or find, the text targ
 
 ## What training optimises
 
-![Three readings pass through the trained encoder and three texts through a frozen text model: each reading is pulled
-to the text that was read, pushed from another text of about the same length, and never compared with a text outside
-the length band](img/training-objective.svg)
+![A reading is pulled to its own text and pushed from texts of about its length](img/training-objective.svg)
 
-The loss is a symmetric InfoNCE (`crates/the-train/src/objective/mod.rs`, `Objective`). The positives of a reading
-are the readings of the same text in its batch. Its negatives are the other texts within `loss.band` words of its
-length and, by default, in its task. Without the band a model could score by telling long sentences from short ones.
+The loss is a symmetric InfoNCE (`crates/the-train/src/objective/mod.rs`, `Objective`). It scores both sides as unit
+vectors, so a score is an angle. The positives of a reading are the readings of the same text in its batch. Its
+negatives are the other texts within `loss.band` words of its length and, by default, in its task. Without the band a
+model could score by telling long sentences from short ones.
 
 ## A recipe
 
@@ -58,10 +58,12 @@ A [recipe](glossary.md#training-recipe) is one TOML file read into one typed val
 field is a parse error. A part states the dataset [capabilities](glossary.md#capability) it needs, so a recipe is
 refused before anything trains when the built dataset lacks one.
 
-The `[exec]` table says how to run, never what: `slots` is how many runs a device trains at once. Each slot hands
-a trained run to its [tail](glossary.md#tail): a thread of its own that the slot does not wait for, or the slot itself when
-overlap is off. A kind a slot does not have is refused,
-and the error lists the kinds it has.
+The `[exec]` table says how to run, never what: `slots` is how many runs a device trains at once. With
+`slots = "auto"`, the default, a worker trains one run, reads the device memory it took, and adds as many slots as
+fit, up to `MAX_AUTO_SLOTS` (`crates/the-train/src/recipe/exec.rs`); Flex keeps one. `masks = "auto"` draws dropout
+masks on a GPU, and on the host on Flex: the same bits either way. Each slot hands a trained run to its
+[tail](glossary.md#tail): a thread of its own that the slot does not wait for, or the slot itself when overlap is off.
+A kind a slot does not have is refused, and the error lists the kinds it has.
 
 ![What moves a run key, and what does not](img/training-keys.svg)
 
@@ -81,13 +83,15 @@ A recipe outside it runs only with `--scratch`, and its card and every number ma
 
 ## Who may read which subject
 
-![Who may read which subject: the four roles of a fold and the two frames](img/training-guard.svg)
+![Held-out units are refused by the TrainFrame and wait for a finished run](img/training-guard.svg)
 
 The [held-out subject](glossary.md#held-out-subject) is kept out by type, not by care
-(`crates/the-train/src/guard/mod.rs`). The sampler, the feed, the fit and
-[model selection](glossary.md#model-selection) take a `TrainFrame`, which cannot yield a held-out row.
-A matrix runs the held-out evaluation in the slot's tail, after the record is published. A single run
-(`the train run`, `resume`) runs it in the host, after the run finishes.
+(`crates/the-train/src/guard/mod.rs`). The sampler, the feed and [model selection](glossary.md#model-selection) take
+a `TrainFrame`: it lists only train and validation units and gives a held-out unit no epochs. The fit is the view's
+and states its own basis (`crates/the-train/src/contrastive/score.rs`): a z-score on the train split, or, with
+`fit = "euclidean"`, enrollment that reads the held-out subject's calibration units. A matrix runs the held-out
+evaluation in the slot's tail, after the record is published. A single run (`the train run`, `resume`) runs it in
+the host, after it finishes.
 
 - **Selection** scores validation subjects (named training subjects) through Verdict. A tie keeps the earlier state.
 - **The held-out report** is made once, after the record, with the selected weights. It is Verdict's own scorecard:
@@ -101,8 +105,11 @@ A matrix runs the held-out evaluation in the slot's tail, after the record is pu
 
 A [plan](glossary.md#plan) expands one experiment on one dataset under one protocol into `arms x folds x seeds` runs
 and builds, or finds, every shared input first. Every start of a run is an [attempt](glossary.md#attempt): a finished
-run is a store hit and nothing trains; an unfinished one continues from its newest verified
-[state](glossary.md#state).
+run is a store hit and nothing trains; a run another process holds is busy. Otherwise the attempt reconciles the
+chain, restores the newest [state](glossary.md#state) that verifies and joins after its head
+(`crates/the-train/src/lifecycle/mod.rs`). It trains in slices of at most 250 ms (`SLICE`), so a pause or a stop is
+answered within one slice. At the end it publishes the end state with the best riding along, freezes selection,
+publishes the record and moves the pins; the held-out report comes after.
 
 ```sh
 the train matrix demo --dataset demo --devices flex   # every run of the plan, one worker per device
@@ -125,20 +132,22 @@ masks. On Flex a paused and resumed run ends on the same weights as an uninterru
 
 ![What a run is on disk: a live folder, and a chain of artifacts in the store](img/runs-on-disk.svg)
 
-A run lives in two places (`crates/the-runs`). The live folder exists only while a trainer lives. Everything else is a
-store artifact found by key, and [pins](glossary.md#pin) name the newest of each.
+A run lives in two places (`crates/the-runs`). The live folder exists only while a trainer lives: the lock, the
+attempt's `open.json`, the `status.json` heartbeat, `control.json` requests and the open journal stretch. Everything
+else is a store artifact found by key, and [pins](glossary.md#pin) name the newest of each.
 
 | Thing | What it is |
 | --- | --- |
 | [journal](glossary.md#journal) | the run's events since the last segment, one JSON line each |
-| [segment](glossary.md#segment-run) | closes a journal stretch and names a state; they form the [chain](glossary.md#chain) |
+| [segment](glossary.md#segment-run) | closes a journal stretch, names a state and the segment before it; they form the [chain](glossary.md#chain), walked by key alone |
 | [bill of inputs](glossary.md#bill-of-inputs) | every artifact the run reads |
 | [record](glossary.md#record) | the finished run: its card and the selected weights |
 | [report](glossary.md#report) | the held-out evaluation, made once |
 
 ![A run through a pause, a crash and a resume](img/runs-pause-resume.svg)
 
-Redone work is kept and marked as [lost work](glossary.md#lost-work), never removed. One reader, `RunReader`
+Redone work is kept and marked as [lost work](glossary.md#lost-work), never removed: the next attempt's first segment
+holds the old tail as `lost/attempt-N.jsonl.zst`. One reader, `RunReader`
 (`crates/the-runs/src/reader/mod.rs`), serves the command line, the dashboard, the exports and Python, so they cannot
 disagree about a run. Nothing is deleted when a run ends: `the runs rm` forgets its pins, and only a
 [collection](glossary.md#gc) removes artifacts.
@@ -164,8 +173,11 @@ Nothing falls back to the CPU silently: a backend that is not compiled in is an 
 | `rocm` | behind the cargo feature `rocm`, in no default build |
 | `auto` (the default; or `THE_DEVICE`) | the first compiled-in backend that opens a device, Flex last |
 
-The feed (`crates/the-train/src/feed/mod.rs`) packs batches off the device thread, as the figure shows. Ragged
-windows are rounded up into a few fixed shapes, because a GPU kernel is compiled per shape. Only `f32` runs today.
+The feed (`crates/the-train/src/feed/mod.rs`) packs batches off the device thread, as the figure shows. Its ring
+holds `prefetch + 2` reused slots (`exec.prefetch`, default 2), so a slow device makes the worker wait; host memory
+does not grow. In resident mode the samples stay on the device in an arena, and a step carries only each window's
+start and length. Ragged windows are rounded up into a few fixed shapes, because a GPU kernel is compiled per shape.
+Only `f32` runs today.
 
 ```sh
 the devices ls                                 # backends compiled in, and each device
@@ -213,8 +225,8 @@ cargo run -p the-dash --example serve_synthetic -- --serve    # look around with
 | --- | --- |
 | Now | what is live, and what needs you (failed, stale, scratch, a nearly full disk) |
 | Runs | every run, filtered and grouped; tick two to eight to compare |
-| Run | one run: is it learning, is the score honest, curves, checkpoints, recipe, log |
-| Matrix | a plan as folds by arms, with Verdict's own summary row |
+| Run | one run, opened from a list (not in the rail): is it learning, is the score honest, curves, checkpoints, recipe, log |
+| Matrix | a plan as folds by arms, with Verdict's own summary row; a cell opens its run, or Compare for several seeds |
 | Compare | what differs between runs, scored under one gallery key |
 | Devices, Models, Library, Store | the devices, the model registry, the parts and plans, any artifact by key |
 

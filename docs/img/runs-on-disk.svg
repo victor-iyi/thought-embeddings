@@ -1,134 +1,204 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-labelledby="runs-on-disk-title runs-on-disk-desc">
-  <title id="runs-on-disk-title">What a run is on disk</title>
-  <desc id="runs-on-disk-desc">A run has a live folder on one machine and artifacts in the store. The live folder, under the store&#x27;s local area, holds a lock, open.json, status.json, control.json and the open stretch of the journal, events and system files. Each state and segment is published to the store. A segment closes one stretch of the journal, names the state published just before it and the segment before it, so the chain is walked by key alone. A segment holds segment.json, events and system files compressed, and the lost tails of earlier attempts. The bill of inputs, the record and the held-out report are artifacts too. Pins name the newest of each: record, inputs, head, best, last and report.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" role="img" aria-labelledby="runs-on-disk-title runs-on-disk-desc">
+  <title id="runs-on-disk-title">What a run is on disk: a live folder, and a chain of artifacts in the store</title>
+  <desc id="runs-on-disk-desc">A still schematic: a live folder on one machine, gone when the run ends, whose journal is sealed into a chain of segments in the store, beside the bill of inputs, the record and the held-out report, each named by a pin.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .keybox { fill: #ddf4ff; stroke: #54aeff; }
-    .pos { fill: #dafbe1; stroke: #1a7f37; }
-    .posink { fill: #1a7f37; font-size: 11px; font-weight: 600; }
-    .warn { fill: #fff8c5; stroke: #9a6700; }
-    .warnink { fill: #9a6700; font-size: 11px; font-weight: 600; }
-    .bad { fill: #ffebe9; stroke: #cf222e; }
-    .badink { fill: #cf222e; font-size: 11px; font-weight: 600; }
-    .out { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .wiredash { stroke: #8c959f; stroke-width: 1.25; fill: none; stroke-dasharray: 4 3; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .name { font-size: 13px; font-weight: 600; }
+    .small { font-size: 10.5px; }
+    .body { font-size: 11.5px; }
+    .tag { font-size: 9.5px; font-weight: 600; }
+
+    .card { fill: #f6f8fa; stroke: #d1d9e0; }
+    .sheet { fill: #ffffff; stroke: #d1d9e0; }
+    .wire { fill: none; stroke: #8c959f; stroke-width: 1.5; }
     .head { fill: #8c959f; }
-    .bar { fill: #54aeff; }
-    .ghost { fill: none; stroke: #cf222e; stroke-width: 1.5; stroke-dasharray: 4 3; }
-    .line { fill: none; stroke: #1a7f37; stroke-width: 2; }
+    .faint-line { fill: none; stroke: #d1d9e0; stroke-width: 1.2; }
+    .text-line { stroke: #d1d9e0; stroke-width: 2; stroke-linecap: round; }
+    .ink-line { fill: none; stroke: #1f2328; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+    .data-line { fill: none; stroke: #0969da; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+    .data-fill { fill: #0969da; }
+    .data-tint { fill: #ddf4ff; stroke: #54aeff; }
+    .data-tag { fill: #0969da; }
+    .eval-line { fill: none; stroke: #1a7f37; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .eval-fill { fill: #1a7f37; }
+    .eval-tint { fill: #dafbe1; stroke: #4ac26b; }
+    .eval-tag { fill: #1a7f37; }
+    .train-line { fill: none; stroke: #bf8700; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+    .train-fill { fill: #bf8700; }
+    .train-tint { fill: #fff8c5; stroke: #d4a72c; }
+    .train-tag { fill: #9a6700; }
+    .arch-line { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .arch-fill { fill: #8250df; }
+    .arch-tint { fill: #fbefff; stroke: #c297ff; }
+    .arch-tag { fill: #8250df; }
+    .alert-line { fill: none; stroke: #cf222e; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .alert-fill { fill: #cf222e; }
+    .alert-tint { fill: #ffebe9; stroke: #cf222e; }
+    .alert-tag { fill: #cf222e; }
+    .held-line { fill: none; stroke: #bc4c00; stroke-width: 1.8; }
+    .held-tag { fill: #bc4c00; }
+
+    .drawer { fill: #ffffff; stroke: #d1d9e0; }
+    .handle { stroke: #afb8c1; stroke-width: 3; stroke-linecap: round; }
+    .chip { fill: #eff2f5; stroke: #8c959f; }
+    .label-bg { fill: #ffffff; }
+    .on-accent { fill: #ffffff; }
+    .on-accent-line { fill: none; stroke: #ffffff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    .folder { fill: #fff8c5; stroke: #d4a72c; }
+    .cabinet { fill: #f6f8fa; stroke: #d1d9e0; }
+    .lock { fill: none; stroke: #59636e; stroke-width: 1.6; }
+    .lock-body { fill: #59636e; }
+    .beat { fill: none; stroke: #cf222e; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+    .back { fill: none; stroke: #8250df; stroke-width: 1.5; }
+    .back-head { fill: #8250df; }
+    .seg { fill: #ffffff; stroke: #c297ff; stroke-width: 1.4; }
+    .seal-flow { fill: none; stroke: #9a6700; stroke-width: 1.5; stroke-dasharray: 4 4; }
+
+
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .keybox { fill: #121d2f; stroke: #1f6feb; }
-      .pos { fill: #12261e; stroke: #3fb950; }
-      .posink { fill: #3fb950; }
-      .warn { fill: #272115; stroke: #d29922; }
-      .warnink { fill: #d29922; }
-      .bad { fill: #2d1517; stroke: #f85149; }
-      .badink { fill: #f85149; }
-      .out { stroke: #656c76; }
-      .wire, .wiredash { stroke: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .sheet { fill: #0d1117; stroke: #3d444d; }
+      .wire { stroke: #656c76; }
       .head { fill: #656c76; }
-      .bar { fill: #1f6feb; }
-      .ghost { stroke: #f85149; }
-      .line { stroke: #3fb950; }
+      .faint-line { stroke: #3d444d; }
+      .text-line { stroke: #3d444d; }
+      .ink-line { stroke: #f0f6fc; }
+      .data-line { stroke: #4493f8; }
+      .data-fill { fill: #4493f8; }
+      .data-tint { fill: #121d2f; stroke: #1f6feb; }
+      .data-tag { fill: #4493f8; }
+      .eval-line { stroke: #3fb950; }
+      .eval-fill { fill: #3fb950; }
+      .eval-tint { fill: #12261e; stroke: #2ea043; }
+      .eval-tag { fill: #3fb950; }
+      .train-line { stroke: #d29922; }
+      .train-fill { fill: #d29922; }
+      .train-tint { fill: #272115; stroke: #9e6a03; }
+      .train-tag { fill: #d29922; }
+      .arch-line { stroke: #ab7df8; }
+      .arch-fill { fill: #ab7df8; }
+      .arch-tint { fill: #231a33; stroke: #8957e5; }
+      .arch-tag { fill: #ab7df8; }
+      .alert-line { stroke: #f85149; }
+      .alert-fill { fill: #f85149; }
+      .alert-tint { fill: #25171c; stroke: #f85149; }
+      .alert-tag { fill: #f85149; }
+      .held-line { stroke: #db6d28; }
+      .held-tag { fill: #db6d28; }
+      .drawer { fill: #0d1117; stroke: #3d444d; }
+      .handle { stroke: #3d444d; }
+      .chip { fill: #212830; stroke: #656c76; }
+      .label-bg { fill: #0d1117; }
+      .on-accent { fill: #0d1117; }
+      .on-accent-line { stroke: #0d1117; }
+
+      .folder { fill: #272115; stroke: #9e6a03; }
+      .cabinet { fill: #151b23; stroke: #3d444d; }
+      .lock { stroke: #9198a1; }
+      .lock-body { fill: #9198a1; }
+      .beat { stroke: #f85149; }
+      .back { stroke: #ab7df8; }
+      .back-head { fill: #ab7df8; }
+      .seg { fill: #0d1117; stroke: #8957e5; }
+      .seal-flow { stroke: #d29922; }
     }
   </style>
+
   <defs>
     <marker id="runs-on-disk-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="head" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+      <path class="head" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <marker id="runs-on-disk-back" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="back-head" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="959" height="519" rx="14"/>
-  <text class="row sans" x="40" y="40">LIVE FOLDER (ONE MACHINE)</text>
-  <rect class="warn" x="40" y="52" width="280" height="206" rx="8"/>
-  <text class="name mono" x="54" y="74">local/live/&lt;run key&gt;/</text>
-  <text class="cell mono" x="54" y="98">lock</text>
-  <text class="muted sans" x="54" y="110"></text>
-  <text class="muted sans" x="190" y="98">the OS lock; who took it</text>
-  <text class="cell mono" x="54" y="124">open.json</text>
-  <text class="muted sans" x="54" y="136"></text>
-  <text class="muted sans" x="190" y="124">once per attempt</text>
-  <text class="cell mono" x="54" y="150">status.json</text>
-  <text class="muted sans" x="54" y="162"></text>
-  <text class="muted sans" x="190" y="150">the heartbeat</text>
-  <text class="cell mono" x="54" y="176">control.json</text>
-  <text class="muted sans" x="54" y="188"></text>
-  <text class="muted sans" x="190" y="176">a request with a rising id</text>
-  <text class="cell mono" x="54" y="202">events-000012.jsonl</text>
-  <text class="muted sans" x="54" y="214"></text>
-  <text class="muted sans" x="190" y="202">events since segment 11</text>
-  <text class="cell mono" x="54" y="228">system-000012.jsonl</text>
-  <text class="muted sans" x="54" y="240"></text>
-  <text class="muted sans" x="190" y="228">device samples</text>
-  <text class="row sans" x="360" y="40">THE CHAIN (THE STORE, BY KEY)</text>
-  <rect class="keybox" x="360" y="52" width="124" height="100" rx="8"/>
-  <text class="name sans" x="370" y="74">segment 0</text>
-  <text class="cell mono" x="370" y="94">segment.json</text>
-  <text class="cell mono" x="370" y="110">events.jsonl.zst</text>
-  <text class="cell mono" x="370" y="126">system.jsonl.zst</text>
-  <text class="cell mono" x="370" y="142">lost/attempt-N</text>
-  <line class="wire" x1="484" y1="102" x2="500" y2="102" marker-end="url(#runs-on-disk-arrow)"/>
-  <rect class="keybox" x="500" y="52" width="124" height="100" rx="8"/>
-  <text class="name sans" x="510" y="74">segment 1</text>
-  <text class="cell mono" x="510" y="94">segment.json</text>
-  <text class="cell mono" x="510" y="110">events.jsonl.zst</text>
-  <text class="cell mono" x="510" y="126">system.jsonl.zst</text>
-  <text class="cell mono" x="510" y="142">lost/attempt-N</text>
-  <line class="wire" x1="624" y1="102" x2="640" y2="102" marker-end="url(#runs-on-disk-arrow)"/>
-  <rect class="keybox" x="640" y="52" width="124" height="100" rx="8"/>
-  <text class="name sans" x="650" y="74">segment 2</text>
-  <text class="cell mono" x="650" y="94">segment.json</text>
-  <text class="cell mono" x="650" y="110">events.jsonl.zst</text>
-  <text class="cell mono" x="650" y="126">system.jsonl.zst</text>
-  <text class="cell mono" x="650" y="142">lost/attempt-N</text>
-  <text class="name sans" x="790" y="108">...</text>
-  <line class="wire" x1="780" y1="102" x2="800" y2="102" marker-end="url(#runs-on-disk-arrow)"/>
-  <rect class="chip" x="800" y="52" width="120" height="100" rx="8"/>
-  <text class="name sans" x="810" y="74">segment n</text>
-  <text class="muted sans" x="810" y="94">the head</text>
-  <text class="muted sans" x="360" y="176">each segment names the one before it and the state published just before it</text>
-  <text class="cell mono" x="360" y="196">K(0) = key(run, 0, none); K(i+1) = key(run, i+1, K(i))</text>
-  <text class="muted sans" x="360" y="216">so the walk needs no pin and no claim</text>
-  <text class="row sans" x="40" y="296">ARTIFACTS OF A RUN</text>
-  <rect class="chip" x="40" y="308" width="284" height="62" rx="8"/>
-  <text class="name mono" x="52" y="330">train.inputs</text>
-  <text class="cell sans" x="52" y="348">the bill of inputs</text>
-  <text class="muted sans" x="52" y="363">exact, cheap</text>
-  <rect class="chip" x="340" y="308" width="284" height="62" rx="8"/>
-  <text class="name mono" x="352" y="330">train.state</text>
-  <text class="cell sans" x="352" y="348">full: model, optimiser, cursor; or weights alone</text>
-  <text class="muted sans" x="352" y="363">by attempt and unit</text>
-  <rect class="chip" x="640" y="308" width="284" height="62" rx="8"/>
-  <text class="name mono" x="652" y="330">train.segment</text>
-  <text class="cell sans" x="652" y="348">the chain</text>
-  <text class="muted sans" x="652" y="363">by ordinal and predecessor</text>
-  <rect class="chip" x="40" y="382" width="284" height="62" rx="8"/>
-  <text class="name mono" x="52" y="404">train.run</text>
-  <text class="cell sans" x="52" y="422">the record</text>
-  <text class="muted sans" x="52" y="437">published once</text>
-  <rect class="chip" x="340" y="382" width="284" height="62" rx="8"/>
-  <text class="name mono" x="352" y="404">train.report</text>
-  <text class="cell sans" x="352" y="422">the held-out report</text>
-  <text class="muted sans" x="352" y="437">record is its input</text>
-  <rect class="chip" x="640" y="382" width="284" height="62" rx="8"/>
-  <text class="name mono" x="652" y="404">train.embeddings</text>
-  <text class="cell sans" x="652" y="422">held-out embeddings</text>
-  <text class="muted sans" x="652" y="437">record is its input</text>
-  <text class="row sans" x="40" y="468">PINS</text>
-  <rect class="pos" x="40" y="478" width="880" height="30" rx="8"/>
-  <text class="cell mono" x="54" y="498">run.&lt;id&gt;  .inputs  .head  .best  .last  .report   (and .s&lt;unit&gt;, .s&lt;unit&gt;.best when keep = all)</text>
+
+  <rect class="frame" x="0.5" y="0.5" width="959" height="329" rx="14"/>
+  <text class="cap sans" x="30" y="36">THE STORE: KEPT, FOUND BY KEY</text>
+  <rect class="cabinet" x="24" y="50" width="598" height="230" rx="12"/>
+  <text class="sub sans small" x="46" y="80">segments, each naming the one before</text>
+  <g>
+    <rect class="seg" x="46" y="94" width="88" height="44" rx="6"/>
+    <line class="text-line" x1="60" y1="106" x2="106" y2="106"/>
+    <line class="text-line" x1="60" y1="114" x2="98" y2="114"/>
+    <line class="text-line" x1="60" y1="122" x2="90" y2="122"/>
+  </g>
+  <g>
+    <rect class="seg" x="156" y="94" width="88" height="44" rx="6"/>
+    <line class="text-line" x1="170" y1="106" x2="216" y2="106"/>
+    <line class="text-line" x1="170" y1="114" x2="208" y2="114"/>
+    <line class="text-line" x1="170" y1="122" x2="200" y2="122"/>
+    <path class="back" d="M154 116 H138" marker-end="url(#runs-on-disk-back)"/>
+  </g>
+  <g>
+    <rect class="seg" x="266" y="94" width="88" height="44" rx="6"/>
+    <line class="text-line" x1="280" y1="106" x2="326" y2="106"/>
+    <line class="text-line" x1="280" y1="114" x2="318" y2="114"/>
+    <line class="text-line" x1="280" y1="122" x2="310" y2="122"/>
+    <path class="back" d="M264 116 H248" marker-end="url(#runs-on-disk-back)"/>
+  </g>
+  <g>
+    <rect class="seg" x="376" y="94" width="88" height="44" rx="6"/>
+    <line class="text-line" x1="390" y1="106" x2="436" y2="106"/>
+    <line class="text-line" x1="390" y1="114" x2="428" y2="114"/>
+    <line class="text-line" x1="390" y1="122" x2="420" y2="122"/>
+    <path class="back" d="M374 116 H358" marker-end="url(#runs-on-disk-back)"/>
+    <path class="seal-flow" d="M658 210 C560 210 560 150 474 132" marker-end="url(#runs-on-disk-arrow)"/>
+    <rect class="label-bg" x="570" y="166" width="36" height="16" rx="4"/><text class="train-tag sans tag" x="588" y="178" text-anchor="middle">SEAL</text>
+  </g>
+  <g class=""><path class="arch-tint" d="M468 116 l7 -8 h39.5 v16 h-39.5 Z"/><text class="arch-tag mono tag" x="478" y="119.5">.head</text></g>
+
+  <rect class="sheet" x="58" y="182" width="34" height="44" rx="3"/>
+  <line class="text-line" x1="64" y1="193" x2="86" y2="193"/><line class="text-line" x1="64" y1="202" x2="82" y2="202"/>
+  <line class="text-line" x1="64" y1="211" x2="86" y2="211"/><line class="text-line" x1="64" y1="220" x2="80" y2="220"/>
+  <text class="ink sans small" x="75" y="250" text-anchor="middle">bill of inputs</text>
+  <rect class="sheet" x="248" y="182" width="34" height="44" rx="3"/>
+  <line class="text-line" x1="254" y1="193" x2="276" y2="193"/><line class="text-line" x1="254" y1="202" x2="272" y2="202"/>
+  <circle class="eval-fill" cx="278" cy="222" r="8"/><path class="on-accent-line" d="M274 222 l2.8 2.8 l5 -5.4"/>
+  <text class="ink sans small" x="265" y="250" text-anchor="middle">record</text>
+  <rect class="sheet" x="438" y="182" width="34" height="44" rx="3"/>
+  <line class="text-line" x1="444" y1="193" x2="466" y2="193"/>
+  <rect class="eval-tint" x="444" y="202" width="18" height="6" rx="2"/>
+  <line class="text-line" x1="444" y1="216" x2="462" y2="216"/>
+  <text class="ink sans small" x="455" y="250" text-anchor="middle">held-out report</text>
+  <g class=""><path class="arch-tint" d="M96 194 l7 -8 h51.7 v16 h-51.7 Z"/><text class="arch-tag mono tag" x="106" y="197.5">.inputs</text></g>
+  <g class=""><path class="arch-tint" d="M286 194 l7 -8 h57.8 v16 h-57.8 Z"/><text class="arch-tag mono tag" x="296" y="197.5">run.&lt;id&gt;</text></g>
+  <g class=""><path class="arch-tint" d="M476 194 l7 -8 h51.7 v16 h-51.7 Z"/><text class="arch-tag mono tag" x="486" y="197.5">.report</text></g>
+
+  <!-- the live folder: one machine, only while a trainer lives -->
+  <text class="cap sans" x="648" y="36">LIVE FOLDER: ONE MACHINE</text>
+  <path class="folder" d="M648 50 h96 l10 12 h174 v218 h-280 Z"/>
+  <text class="train-tag mono small" x="660" y="82" font-weight="600">local/live/&lt;run key&gt;/</text>
+  <rect class="sheet" x="660" y="96" width="256" height="20" rx="4"/>
+  <text class="ink mono small" x="686" y="110">lock</text>
+  <rect class="lock-body" x="668" y="105" width="10" height="8" rx="1.5"/><path class="lock" d="M670 105 v-3 a3 3 0 0 1 6 0 v3"/>
+  <rect class="sheet" x="660" y="122" width="256" height="20" rx="4"/>
+  <text class="ink mono small" x="686" y="136">open.json</text>
+  <line class="text-line" x1="669" y1="130" x2="678" y2="130"/><line class="text-line" x1="669" y1="135" x2="676" y2="135"/>
+  <rect class="sheet" x="660" y="148" width="256" height="20" rx="4"/>
+  <text class="ink mono small" x="686" y="162">status.json</text>
+  <path class="beat" d="M666 158 h4 l2 -5 l3 9 l2 -4 h4"/>
+  <rect class="sheet" x="660" y="174" width="256" height="20" rx="4"/>
+  <text class="ink mono small" x="686" y="188">control.json</text>
+  <line class="text-line" x1="669" y1="182" x2="678" y2="182"/><line class="text-line" x1="669" y1="187" x2="676" y2="187"/>
+  <rect class="sheet" x="660" y="200" width="256" height="20" rx="4"/>
+  <text class="ink mono small" x="686" y="214">events-000012.jsonl</text>
+  <line class="text-line" x1="669" y1="208" x2="678" y2="208"/><line class="text-line" x1="669" y1="213" x2="676" y2="213"/>
+  <rect class="sheet" x="660" y="226" width="256" height="20" rx="4"/>
+  <text class="ink mono small" x="686" y="240">system-000012.jsonl</text>
+  <line class="text-line" x1="669" y1="234" x2="678" y2="234"/><line class="text-line" x1="669" y1="239" x2="676" y2="239"/>
+  <text class="sub sans small" x="660" y="266">gone when the run ends</text>
+  <text class="sub sans small" x="30" y="310">A pin names the newest of each; garbage collection keeps what the pins reach.</text>
 </svg>

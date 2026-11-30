@@ -1,104 +1,159 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="models-montage-title models-montage-desc">
-  <title id="models-montage-title">How a montage becomes spatial filters</title>
-  <desc id="models-montage-desc">A head seen from above with a few electrodes. Each electrode's direction gives one row of the real spherical harmonics up to degree 6, a matrix Y of C rows and 49 columns, made on the host in f64 and held fixed. The columns come in groups of 1, 3, 5, 7, 9, 11 and 13 for degrees 0 to 6. A learned log-gain per degree scales each group. A learned mix P of 49 by K turns the scaled basis into K filters, so A is C by K. A recording with another montage replaces only Y; the gains and the mix keep their values, so one set of weights runs on any cap.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" width="960" height="450" role="img" aria-labelledby="models-montage-title models-montage-desc">
+  <title id="models-montage-title">How a montage becomes spatial filters: a new cap swaps only Y</title>
+  <desc id="models-montage-desc">A still schematic, a close-up of the encoder's montage product, with shapes under each term. Top, one cap: Y, drawn as a scalp map with C electrodes, holds the spherical harmonics of each electrode's direction, C by 49 at degree 6, and has no weights. It is multiplied by diag e to the g, a 49 by 49 diagonal of learned gains, one gain per degree, then by the learned mix P, 49 by 32, giving the filters A, C by 32. On the right, read bottom up, the samples x, W by T by C, are multiplied by A and scaled by C over the good channels per window, giving W by T by 32. Bottom, another cap with more electrodes brings its own Y prime, C prime by 49; the gains and P are the same ones, drawn dashed and joined to the top row, and the product is A prime, C prime by 32.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
-    .card { fill: #ffffff; stroke: #d1d9e0; }
-    .name { fill: #1f2328; font-size: 13px; font-weight: 600; }
-    .cell { fill: #1f2328; font-size: 11.5px; }
-    .muted { fill: #59636e; font-size: 11px; }
-    .row { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-    .accent { fill: #0969da; font-size: 11.5px; font-weight: 600; }
-    .chip { fill: #f6f8fa; stroke: #d1d9e0; }
-    .fixed { fill: #ddf4ff; stroke: #54aeff; }
-    .learned { fill: #dafbe1; stroke: #1a7f37; }
-    .made { fill: #fff8c5; stroke: #9a6700; }
-    .headline { fill: none; stroke: #8c959f; stroke-width: 1.5; }
-    .dot { fill: #0969da; }
-    .wire { stroke: #8c959f; stroke-width: 1.25; fill: none; }
-    .arrowhead { fill: #8c959f; }
+    .math { font-family: "STIX Two Text", "Cambria Math", "Times New Roman", Times, serif; font-style: italic; }
+
+    .frame { fill: #ffffff; stroke: #d1d9e0; }
+    .ink { fill: #1f2328; }
+    .sub { fill: #59636e; }
+    .cap { fill: #818b98; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
+    .label { font-size: 12.5px; }
+    .note { font-size: 10.5px; }
+    .shape { font-size: 11px; }
+    .times { font-size: 19px; }
+    .zed { font-size: 26px; }
+
+    .learned { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.3; }
+    .fixed { fill: #eff2f5; stroke: #6e7781; stroke-width: 1.3; }
+    .stack { fill: #f6f8fa; stroke: #6e7781; stroke-width: 1.2; }
+    .slab-front { fill: #f6f8fa; stroke: #6e7781; stroke-width: 1.2; }
+    .slab-top { fill: #eaeef2; stroke: #6e7781; stroke-width: 1.2; }
+    .slab-side { fill: #d0d7de; stroke: #6e7781; stroke-width: 1.2; }
+    .trace { fill: none; stroke: #0969da; stroke-width: 0.9; stroke-linejoin: round; }
+    .cell { fill: #b6e3ff; stroke: #0969da; stroke-width: 0.8; }
+    .zero { fill: #ffffff; stroke: #6e7781; stroke-width: 0.8; stroke-dasharray: 2 2; }
+    .flow { fill: none; stroke: #0969da; stroke-width: 1.5; }
+    .skip { fill: none; stroke: #59636e; stroke-width: 1.2; }
+    .op { fill: #ffffff; stroke: #59636e; stroke-width: 1.2; }
+    .op-mark { fill: none; stroke: #59636e; stroke-width: 1.2; }
+    .head-flow { fill: #0969da; }
+    .head-skip { fill: #59636e; }
+    .dot { fill: #59636e; }
+    .scalp { fill: #ffffff; stroke: #59636e; stroke-width: 1.2; }
+    .ghost { fill: none; stroke: #0969da; stroke-width: 1.2; stroke-dasharray: 4 3; }
+    .gain { fill: none; stroke: #0969da; stroke-width: 4; }
+    .grid { fill: none; stroke: #0969da; stroke-width: 0.5; stroke-opacity: 0.35; }
+    .pos { stop-color: #cf222e; }
+    .neg { stop-color: #0969da; }
 
     @media (prefers-color-scheme: dark) {
-      .card { fill: #0d1117; stroke: #3d444d; }
-      .name, .cell { fill: #f0f6fc; }
-      .muted { fill: #9198a1; }
-      .row { fill: #656c76; }
-      .accent { fill: #4493f8; }
-      .chip { fill: #151b23; stroke: #3d444d; }
-      .fixed { fill: #121d2f; stroke: #1f6feb; }
-      .learned { fill: #12261e; stroke: #3fb950; }
-      .made { fill: #272115; stroke: #d29922; }
-      .headline { stroke: #656c76; }
-      .dot { fill: #4493f8; }
-      .wire { stroke: #656c76; }
-      .arrowhead { fill: #656c76; }
+      .frame { fill: #0d1117; stroke: #3d444d; }
+      .ink { fill: #f0f6fc; }
+      .sub { fill: #9198a1; }
+      .cap { fill: #656c76; }
+      .learned { fill: #121d2f; stroke: #4493f8; }
+      .fixed { fill: #212830; stroke: #8c959f; }
+      .stack { fill: #151b23; stroke: #656c76; }
+      .slab-front { fill: #151b23; stroke: #8c959f; }
+      .slab-top { fill: #212830; stroke: #8c959f; }
+      .slab-side { fill: #2f3742; stroke: #8c959f; }
+      .trace { stroke: #4493f8; }
+      .cell { fill: #1b3a63; stroke: #4493f8; }
+      .zero { fill: #0d1117; stroke: #8c959f; }
+      .flow { stroke: #4493f8; }
+      .skip { stroke: #9198a1; }
+      .op { fill: #0d1117; stroke: #9198a1; }
+      .op-mark { stroke: #9198a1; }
+      .head-flow { fill: #4493f8; }
+      .head-skip { fill: #9198a1; }
+      .dot { fill: #9198a1; }
+      .scalp { fill: #0d1117; stroke: #9198a1; }
+      .ghost { stroke: #4493f8; }
+      .gain { stroke: #4493f8; }
+      .grid { stroke: #4493f8; }
+      .pos { stop-color: #f85149; }
+      .neg { stop-color: #4493f8; }
     }
   </style>
+
   <defs>
-    <marker id="models-montage-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path class="arrowhead" d="M0 0.5 L7.5 4 L0 7.5 Z"/>
+    <marker id="models-montage-flow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path class="head-flow" d="M0 0 L8 4 L0 8 Z"/>
     </marker>
+    <marker id="models-montage-skip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path class="head-skip" d="M0 0 L8 4 L0 8 Z"/>
+    </marker>
+    <clipPath id="models-montage-a"><circle cx="110" cy="140" r="40"/></clipPath>
+    <clipPath id="models-montage-b"><circle cx="110" cy="330" r="40"/></clipPath>
+    <radialGradient id="models-montage-pos"><stop class="pos" offset="0" stop-opacity="0.55"/><stop class="pos" offset="1" stop-opacity="0"/></radialGradient>
+    <radialGradient id="models-montage-neg"><stop class="neg" offset="0" stop-opacity="0.55"/><stop class="neg" offset="1" stop-opacity="0"/></radialGradient>
   </defs>
 
-  <rect class="card" x="0.5" y="0.5" width="959" height="419" rx="14"/>
-
-  <text class="row sans" x="30" y="34">THE MONTAGE</text>
-  <circle class="headline" cx="110" cy="130" r="64"/>
-  <path class="headline" d="M100 64 L110 54 L120 64"/>
-  <circle class="dot" cx="110" cy="96" r="5"/>
-  <circle class="dot" cx="110" cy="130" r="5"/>
-  <circle class="dot" cx="70" cy="118" r="5"/>
-  <circle class="dot" cx="150" cy="118" r="5"/>
-  <circle class="dot" cx="82" cy="164" r="5"/>
-  <circle class="dot" cx="138" cy="164" r="5"/>
-  <text class="muted sans" x="30" y="222">C channels, each a position;</text>
-  <text class="muted sans" x="30" y="238">only its direction counts</text>
-
-  <path class="wire" d="M184 130 L226 130" marker-end="url(#models-montage-arrow)"/>
-
-  <!-- Y -->
-  <text class="row sans" x="240" y="34">Y: REAL HARMONICS (HOST, f64)</text>
-  <rect class="fixed" x="240" y="50" width="250" height="150" rx="6"/>
-  <path class="wire" d="M245 50 L245 200"/>
-  <path class="wire" d="M260 50 L260 200"/>
-  <path class="wire" d="M286 50 L286 200"/>
-  <path class="wire" d="M321 50 L321 200"/>
-  <path class="wire" d="M367 50 L367 200"/>
-  <path class="wire" d="M423 50 L423 200"/>
-  <text class="muted sans" x="244" y="216">degree l = 0, 1, 2 ... 6, left to right</text>
-  <text class="cell mono" x="300" y="124">Y [C, 49]</text>
-  <text class="muted sans" x="240" y="248">columns come in groups of 2l + 1:</text>
-  <text class="muted sans" x="240" y="264">1, 3, 5, 7, 9, 11, 13 = 49 at degree 6</text>
-  <text class="muted sans" x="240" y="280">fixed, not a parameter, same bits everywhere</text>
-
-  <path class="wire" d="M492 126 L534 126" marker-end="url(#models-montage-arrow)"/>
-
-  <!-- gains -->
-  <text class="row sans" x="548" y="34">LEARNED</text>
-  <rect class="learned" x="548" y="50" width="160" height="70" rx="6"/>
-  <text class="name sans" x="560" y="72">gain per degree</text>
-  <text class="cell mono" x="560" y="92">diag(exp g)</text>
-  <text class="muted sans" x="560" y="110">7 numbers, shared within a degree</text>
-
-  <rect class="learned" x="548" y="140" width="160" height="60" rx="6"/>
-  <text class="name sans" x="560" y="162">mix P</text>
-  <text class="cell mono" x="560" y="182">[49, K]   K = 32</text>
-
-  <path class="wire" d="M628 120 L628 138" marker-end="url(#models-montage-arrow)"/>
-  <path class="wire" d="M708 170 L756 170" marker-end="url(#models-montage-arrow)"/>
-
-  <!-- A -->
-  <rect class="made" x="760" y="124" width="170" height="92" rx="8"/>
-  <text class="name sans" x="774" y="148">filters A</text>
-  <text class="cell mono" x="774" y="168">A = (Y diag(exp g)) P</text>
-  <text class="cell mono" x="774" y="188">[C, K]</text>
-  <text class="muted sans" x="774" y="206">made once per step</text>
-
-  <!-- Another montage -->
-  <rect class="chip" x="30" y="300" width="900" height="96" rx="8"/>
-  <text class="name sans" x="46" y="324">Another cap</text>
-  <text class="cell sans" x="46" y="346">A recording with another montage gives another Y. Only Y is replaced (MontageProjection::rebase);</text>
-  <text class="cell sans" x="46" y="364">the gains g and the mix P keep their values. The window's samples are multiplied by A and scaled by C / good,</text>
-  <text class="cell sans" x="46" y="382">so a recording with bad channels keeps its total power.</text>
+  <rect class="frame" x="0.5" y="0.5" width="959" height="449" rx="14"/>
+  <text class="cap sans" x="30" y="40">ONE CAP: THE FILTERS A</text>
+  <circle class="scalp" cx="110" cy="140" r="40"/>
+  <g clip-path="url(#models-montage-a)">
+    <ellipse cx="110" cy="118.0" rx="28.0" ry="18.0" fill="url(#models-montage-pos)"/>
+    <ellipse cx="110" cy="162.0" rx="28.0" ry="18.0" fill="url(#models-montage-pos)"/>
+    <ellipse cx="88.0" cy="140" rx="18.0" ry="28.0" fill="url(#models-montage-neg)"/>
+    <ellipse cx="132.0" cy="140" rx="18.0" ry="28.0" fill="url(#models-montage-neg)"/>
+  </g>
+  <circle class="op-mark" cx="110" cy="140" r="40"/>
+  <path class="scalp" d="M104 101.5 L110 93 L116 101.5"/>
+  <g class="dot"><circle cx="110" cy="114" r="2.6"/><circle cx="88" cy="130" r="2.6"/><circle cx="132" cy="130" r="2.6"/><circle cx="110" cy="146" r="2.6"/><circle cx="95" cy="164" r="2.6"/><circle cx="125" cy="164" r="2.6"/></g>
+  <circle class="op" cx="182" cy="140" r="9"/>
+  <path class="op-mark" d="M175.6 133.6 L188.4 146.4 M188.4 133.6 L175.6 146.4"/>
+  <rect class="learned" x="210" y="100" width="80" height="80" rx="2"/>
+  <path class="gain" stroke-opacity="0.45" d="M210.6 100.6 L211.0 101.0"/><path class="gain" stroke-opacity="0.9" d="M212.2 102.2 L215.9 105.9"/><path class="gain" stroke-opacity="0.6" d="M217.1 107.1 L224.1 114.1"/><path class="gain" stroke-opacity="1" d="M225.3 115.3 L235.5 125.5"/><path class="gain" stroke-opacity="0.7" d="M236.7 126.7 L250.2 140.2"/><path class="gain" stroke-opacity="0.5" d="M251.4 141.4 L268.2 158.2"/><path class="gain" stroke-opacity="0.8" d="M269.4 159.4 L289.4 179.4"/>
+  <circle class="op" cx="318" cy="140" r="9"/>
+  <path class="op-mark" d="M311.6 133.6 L324.4 146.4 M324.4 133.6 L311.6 146.4"/>
+  <rect class="learned" x="346" y="100" width="52" height="80" rx="2"/>
+  <path class="grid" d="M346 110 H398 M346 120 H398 M346 130 H398 M346 140 H398 M346 150 H398 M346 160 H398 M346 170 H398 M359 100 V180 M372 100 V180 M385 100 V180"/>
+  <path class="op-mark" d="M417 136.5 H431 M417 143.5 H431"/>
+  <rect class="cell" x="450" y="110" width="52" height="60" rx="2"/>
+  <path class="grid" d="M450 120.0 H502 M450 130.0 H502 M450 140.0 H502 M450 150.0 H502 M450 160.0 H502"/>
+  <g class="ink math label" text-anchor="middle"><text x="110" y="86">Y</text><text x="250" y="90">diag e<tspan dy="-5" font-size="9">g</tspan></text><text x="372" y="90">P</text><text x="476" y="100">A</text></g>
+  <g class="sub mono shape" text-anchor="middle"><text x="110" y="206">C × 49</text><text x="250" y="206">49 × 49</text><text x="372" y="206">49 × 32</text><text x="476" y="206">C × 32</text></g>
+  <g class="sub sans note" text-anchor="middle"><text x="110" y="222">harmonics of each electrode</text><text x="250" y="222">a gain per degree</text></g>
+  <path class="slab-top" d="M700 178 L708 171 L828 171 L820 178 Z"/>
+  <path class="slab-side" d="M820 178 L828 171 L828 197 L820 204 Z"/>
+  <rect class="slab-front" x="700" y="178" width="120" height="26"/>
+  <path class="trace" d="M700 186 c6 -4 8 4 14 0 s8 -4 14 0 s8 4 14 0 s8 -4 14 0 s8 4 14 0 s8 -4 14 0 s8 4 14 0 s8 -4 14 0 M700 196 c6 3 8 -3 14 0 s8 4 14 0 s8 -4 14 0 s8 3 14 0 s8 -4 14 0 s8 3 14 0 s8 -3 14 0 s8 4 14 0"/>
+  <text class="ink math label" x="688" y="196" text-anchor="end">x</text>
+  <line class="flow" x1="760" y1="170" x2="760" y2="151" marker-end="url(#models-montage-flow)"/>
+  <circle class="op" cx="760" cy="140" r="9"/>
+  <path class="op-mark" d="M753.6 133.6 L766.4 146.4 M766.4 133.6 L753.6 146.4"/>
+  <line class="skip" x1="502" y1="140" x2="749" y2="140" marker-end="url(#models-montage-skip)"/>
+  <line class="flow" x1="760" y1="131" x2="760" y2="114" marker-end="url(#models-montage-flow)"/>
+  <rect class="fixed" x="700" y="90" width="120" height="22" rx="5"/>
+  <text class="ink sans label" x="760" y="105.5" text-anchor="middle">· C / good</text>
+  <line class="flow" x1="760" y1="90" x2="760" y2="70" marker-end="url(#models-montage-flow)"/>
+  <path class="slab-top" d="M700 58 L708 51 L828 51 L820 58 Z"/>
+  <path class="slab-side" d="M820 58 L828 51 L828 61 L820 68 Z"/>
+  <rect class="slab-front" x="700" y="58" width="120" height="10"/>
+  <g class="sub mono shape" text-anchor="end"><text x="930" y="196">W × T × C</text><text x="930" y="66">W × T × 32</text></g>
+  <text class="cap sans" x="30" y="254">ANOTHER CAP: ONLY Y IS NEW</text>
+  <path class="ghost" d="M250 232 V282 M372 214 V282" stroke-opacity="0.6"/>
+  <circle class="scalp" cx="110" cy="330" r="40"/>
+  <g clip-path="url(#models-montage-b)">
+    <ellipse cx="110" cy="308.0" rx="28.0" ry="18.0" fill="url(#models-montage-pos)"/>
+    <ellipse cx="110" cy="352.0" rx="28.0" ry="18.0" fill="url(#models-montage-pos)"/>
+    <ellipse cx="88.0" cy="330" rx="18.0" ry="28.0" fill="url(#models-montage-neg)"/>
+    <ellipse cx="132.0" cy="330" rx="18.0" ry="28.0" fill="url(#models-montage-neg)"/>
+  </g>
+  <circle class="op-mark" cx="110" cy="330" r="40"/>
+  <path class="scalp" d="M104 291.5 L110 283 L116 291.5"/>
+  <g class="dot"><circle cx="110" cy="300" r="2.6"/><circle cx="96" cy="306" r="2.6"/><circle cx="124" cy="306" r="2.6"/><circle cx="82" cy="324" r="2.6"/><circle cx="100" cy="322" r="2.6"/><circle cx="120" cy="322" r="2.6"/><circle cx="138" cy="324" r="2.6"/><circle cx="90" cy="344" r="2.6"/><circle cx="130" cy="344" r="2.6"/><circle cx="110" cy="356" r="2.6"/></g>
+  <circle class="op" cx="182" cy="330" r="9"/>
+  <path class="op-mark" d="M175.6 323.6 L188.4 336.4 M188.4 323.6 L175.6 336.4"/>
+  <rect class="ghost" x="210" y="290" width="80" height="80" rx="2"/>
+  <circle class="op" cx="318" cy="330" r="9"/>
+  <path class="op-mark" d="M311.6 323.6 L324.4 336.4 M324.4 323.6 L311.6 336.4"/>
+  <rect class="ghost" x="346" y="290" width="52" height="80" rx="2"/>
+  <path class="op-mark" d="M417 326.5 H431 M417 333.5 H431"/>
+  <rect class="cell" x="450" y="285" width="52" height="90" rx="2"/>
+  <path class="grid" d="M450 294.0 H502 M450 303.0 H502 M450 312.0 H502 M450 321.0 H502 M450 330.0 H502 M450 339.0 H502 M450 348.0 H502 M450 357.0 H502 M450 366.0 H502"/>
+  <g class="ink math label" text-anchor="middle"><text x="110" y="278">Y′</text><text x="250" y="335">same g</text><text x="372" y="335">same P</text><text x="476" y="278">A′</text></g>
+  <g class="sub mono shape" text-anchor="middle"><text x="110" y="396">C′ × 49</text><text x="476" y="396">C′ × 32</text></g>
+  <text class="ink sans label" x="560" y="334">Any cap brings its own Y; the learned g and P stay.</text>
+  <rect class="learned" x="30" y="420" width="14" height="10" rx="2"/>
+  <text class="sub sans note" x="50" y="429">learned</text>
+  <rect class="fixed" x="110" y="420" width="14" height="10" rx="2"/>
+  <text class="sub sans note" x="130" y="429">no weights</text>
+  <circle class="op" cx="207" cy="425" r="6"/>
+  <path class="op-mark" d="M203 421 L211 429 M211 421 L203 429"/>
+  <text class="sub sans note" x="218" y="429">matrix product</text>
 </svg>
