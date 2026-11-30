@@ -55,7 +55,7 @@ CANCELLABLE: Final[dict[tuple[str, str], tuple[str, ...] | None]] = {
     ('ingest/engine.rs', 'fetch'): ('ingest.fetch',),
     ('ingest/engine.rs', 'verify'): ('ingest.verify',),
     ('ingest/index.rs', 'source-index'): ('ingest.source',),
-    ('ir.rs', 'dataset-index'): ('ir.dataset',),
+    ('ir/mod.rs', 'dataset-index'): ('ir.dataset',),
     ('models/gate.rs', 'parity'): ('models.parity',),
     ('models/mod.rs', 'add-model'): ('models.add',),
     ('models/mod.rs', 'fetch'): ('models.fetch',),

@@ -658,23 +658,61 @@ class BitsFormRecord(TypedDict):
     units: int
 
 
+type BitsRefusalKind = Literal[
+    'not_computed', 'no_queries', 'malformed', 'model_undeclared', 'models_differ', 'gallery_varies', 'too_few_clusters'
+]
+"""Why a scorecard claims no bits bound.
+
+Example:
+    >>> kind: BitsRefusalKind = 'models_differ'
+    >>> kind
+    'models_differ'
+"""
+
+
+class BitsRefusalRecord(TypedDict):
+    """Why one bits bound was not computed: its kind and what was found.
+
+    Attributes:
+        kind (BitsRefusalKind): Why.
+        detail (str): What was found.
+
+    Example:
+        >>> record: BitsRefusalRecord = {'kind': 'gallery_varies', 'detail': 'N from 4 to 6'}
+        >>> record['kind']
+        'gallery_varies'
+    """
+
+    kind: BitsRefusalKind
+    detail: str
+
+
 class BitsFloorRecord(TypedDict):
-    """A floor's bits bound on the same clusters, cuts and `alpha`.
+    """A floor's bits bound on the same clusters, cuts and `alpha`, or why it has none: listed, never dropped.
 
     Attributes:
         floor (FloorSpecRecord): The floor.
-        lower (float | None): Its cluster form's lower bound.
-        point (float | None): Its plug-in value.
+        lower (float | None): Its cluster form's lower bound; None when refused.
+        point (float | None): Its plug-in value; None when refused.
+        refused (NotRequired[BitsRefusalRecord]): Why the floor has no bound on the scorecard's basis; absent when it
+            has one.
 
     Example:
         >>> record: BitsFloorRecord = {'floor': {'floor': 'length', 'tol': 0}, 'lower': 0.0, 'point': 0.2}
-        >>> record['floor']['floor']
-        'length'
+        >>> 'refused' in record
+        False
+        >>> refused: BitsFloorRecord = {
+        ...     'floor': {'floor': 'position'}, 'lower': None, 'point': None,
+        ...     'refused': {'kind': 'gallery_varies', 'detail': 'N from 4 to 6'},
+        ... }
+        >>> refused['refused']['kind']
+        'gallery_varies'
     """
 
     floor: FloorSpecRecord
     lower: float | None
     point: float | None
+    refused: NotRequired[BitsRefusalRecord]
 
 
 class BitsBoundRecord(TypedDict):
@@ -712,18 +750,6 @@ class BitsBoundRecord(TypedDict):
     pooled_label: str
     chance: float | None
     floors: list[BitsFloorRecord]
-
-
-type BitsRefusalKind = Literal[
-    'not_computed', 'no_queries', 'malformed', 'model_undeclared', 'models_differ', 'gallery_varies', 'too_few_clusters'
-]
-"""Why a scorecard claims no bits bound.
-
-Example:
-    >>> kind: BitsRefusalKind = 'models_differ'
-    >>> kind
-    'models_differ'
-"""
 
 
 class BitsRefusedRecord(TypedDict):
@@ -1045,6 +1071,7 @@ __all__ = [
     'BitsFormRecord',
     'BitsRecord',
     'BitsRefusalKind',
+    'BitsRefusalRecord',
     'BitsRefusedRecord',
     'SignatureFloorRecord',
     'Spread',

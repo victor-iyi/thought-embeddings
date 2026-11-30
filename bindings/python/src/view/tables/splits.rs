@@ -29,6 +29,19 @@ pub(crate) struct PySplits {
   pub(crate) inner: Arc<Splits>,
 }
 
+impl From<Splits> for PySplits {
+  /// The Python class of a splits view just built.
+  ///
+  /// # Examples
+  ///
+  /// Shown through `View.splits`, which returns the view it built as this class.
+  fn from(splits: Splits) -> Self {
+    Self {
+      inner: Arc::new(splits),
+    }
+  }
+}
+
 #[pymethods]
 impl PySplits {
   /// The splits as Python would describe them: how many folds, and which artifact.

@@ -28,6 +28,17 @@ pub(crate) struct PyNan {
   pub(crate) inner: Arc<Nan>,
 }
 
+impl From<Nan> for PyNan {
+  /// The Python class of a nan view just built.
+  ///
+  /// # Examples
+  ///
+  /// Shown through `View.nan`, which returns the view it built as this class.
+  fn from(nan: Nan) -> Self {
+    Self { inner: Arc::new(nan) }
+  }
+}
+
 #[pymethods]
 impl PyNan {
   /// The NaN runs as Python would describe them: the stream and which artifact.

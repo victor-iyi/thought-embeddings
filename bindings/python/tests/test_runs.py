@@ -243,6 +243,15 @@ def test_a_run_a_plan_and_a_scorecard_draw_the_dashboards_score_bars(finished: F
     assert 'held out, text' in finished.run._repr_html_()
 
 
+def test_a_scorecards_bars_draw_each_metric_as_its_dict_holds_it(finished: Finished) -> None:
+    """The bars a scorecard draws carry each of its metrics exactly as `to_dict` gives them, in order."""
+    card = finished.run.report()['text']
+    html = card._repr_html_()
+    items = json.loads(html.split('const items = ', 1)[1].split(';\n', 1)[0])
+
+    assert [item['metric'] for item in items] == card.to_dict()['metrics']
+
+
 def test_requests_steer_a_live_run_and_resume_starts_a_new_attempt(demo: the.DemoWorkspace) -> None:
     """Pause parks a running run, resume continues it, stop leaves it; resuming a stopped run is a new attempt."""
     store = the.Store(demo.store)

@@ -49,6 +49,17 @@ pub(crate) struct PyFrame {
   pub(crate) inner: Arc<Frame>,
 }
 
+impl From<Frame> for PyFrame {
+  /// The Python class of a frame view just built.
+  ///
+  /// # Examples
+  ///
+  /// Shown through `View.frame`, which returns the view it built as this class.
+  fn from(frame: Frame) -> Self {
+    Self { inner: Arc::new(frame) }
+  }
+}
+
 #[pymethods]
 impl PyFrame {
   /// The key naming everything the frame was derived from, as 64 hex characters.

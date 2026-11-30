@@ -11,6 +11,7 @@ from _typeshed import SupportsGetItem
 from numpy import float32, int64, uint8, uint32, uint64
 from numpy.typing import NDArray
 
+from thought_embeddings.ir.layout import RecordingEntryRecord
 from thought_embeddings.view import (
     BandReportRecord,
     EpochReportRecord,
@@ -19,7 +20,6 @@ from thought_embeddings.view import (
     FoldRecord,
     MaskReportRecord,
     NanReportRecord,
-    RecordingEntryRecord,
     SkippedFoldRecord,
     SplitSpecRecord,
 )

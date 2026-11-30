@@ -36,6 +36,19 @@ pub(crate) struct PyEpochs {
   pub(crate) inner: Arc<Epochs>,
 }
 
+impl From<Epochs> for PyEpochs {
+  /// The Python class of a epochs view just built.
+  ///
+  /// # Examples
+  ///
+  /// Shown through `View.epochs`, which returns the view it built as this class.
+  fn from(epochs: Epochs) -> Self {
+    Self {
+      inner: Arc::new(epochs),
+    }
+  }
+}
+
 #[pymethods]
 impl PyEpochs {
   /// The epochs as Python would describe them: the dataset index, how many, and which artifact.

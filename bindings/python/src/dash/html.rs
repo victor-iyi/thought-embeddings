@@ -154,23 +154,22 @@ const drawn = items.map((item) => {
 box.replaceChildren(...drawn);";
 
 /// Every metric of `card` as bars, with `options`; one line of text per metric for the fallback.
+///
+/// Each metric is serialised alone, never the whole card: its per-query values are not drawn.
+///
+/// # Examples
+///
+/// Shown in use by `tests/test_runs.py::test_a_scorecards_bars_draw_each_metric_as_its_dict_holds_it`.
 fn bars(card: &Scorecard, options: &Value, compact: bool, items: &mut Vec<Item>, fallback: &mut String) {
-  let value = serde_json::to_value(card).unwrap_or(Value::Null);
-  let metrics = value
-    .get("metrics")
-    .and_then(Value::as_array)
-    .cloned()
-    .unwrap_or_default();
-
-  for metric in metrics {
-    items.push(Item::Bar {
-      metric,
-      options: options.clone(),
-      compact,
-    });
-  }
-
   for metric in &card.metrics {
+    if let Ok(drawn) = serde_json::to_value(metric) {
+      items.push(Item::Bar {
+        metric: drawn,
+        options: options.clone(),
+        compact,
+      });
+    }
+
     let _ = writeln!(fallback, "{metric}");
   }
 }
@@ -285,16 +284,14 @@ pub(crate) fn plan(store: &Store, plan: &Plan) -> Result<String, RunsError> {
     let Some((label, card_key, card)) = report(store, &report_key)?.into_iter().next() else {
       continue;
     };
-    let Some(metric) = serde_json::to_value(&card)
-      .ok()
-      .and_then(|value| value.get("metrics").and_then(|metrics| metrics.get(0)).cloned())
-    else {
+    let Some(first) = card.metrics.first() else {
+      continue;
+    };
+    let Ok(metric) = serde_json::to_value(first) else {
       continue;
     };
 
-    if let Some(first) = card.metrics.first() {
-      let _ = writeln!(fallback, "  held out, {label}: {first}");
-    }
+    let _ = writeln!(fallback, "  held out, {label}: {first}");
 
     items.push(Item::Bar {
       metric,

@@ -32,6 +32,17 @@ pub(crate) struct PyMasks {
   pub(crate) inner: Arc<Masks>,
 }
 
+impl From<Masks> for PyMasks {
+  /// The Python class of a masks view just built.
+  ///
+  /// # Examples
+  ///
+  /// Shown through `View.masks`, which returns the view it built as this class.
+  fn from(masks: Masks) -> Self {
+    Self { inner: Arc::new(masks) }
+  }
+}
+
 #[pymethods]
 impl PyMasks {
   /// The masks as Python would describe them: the unit kind and which artifact.

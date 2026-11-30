@@ -1,8 +1,10 @@
 //! `thought_embeddings.ir`: THE-IR datasets and recordings, opened and checked in Rust, mapped by NumPy in Python.
 //!
 //! Opening a recording here runs every invariant check of [`the::ir::Recording::open`] once; the
-//! Python layer then maps the checked tables with NumPy and never re-validates them. Records cross as plain `dict`s
-//! (see [`crate::convert::to_python`]) with each artifact's directory added as `root`.
+//! Python layer then maps the checked tables with NumPy and never re-validates them. Records cross as plain `dict`s,
+//! built as they serialise (see [`crate::convert::plain`]), with each artifact's directory added as `root`.
+
+mod record;
 
 use std::path::{Path, PathBuf};
 
@@ -15,12 +17,14 @@ use the::store::{Cancel, Key, Store};
 
 use crate::cancel::{PyCancel, job_cancel, run_cancellable};
 use crate::choice::Choice;
-use crate::convert::to_python;
+use crate::convert::plain;
 use crate::error::native_error;
 use crate::ingest::to_py_ingest;
 use crate::store::{PyStore, artifact_dirs, to_py};
 use crate::task::{PyTask, start_thread};
 use crate::view::{Typed, record_hint};
+
+use record::{DatasetRecord, LocatedDataset, Rooted};
 
 record_hint!(
   RecordingHint,
@@ -70,20 +74,6 @@ pub(crate) fn to_py_ir(error: Error) -> PyErr {
   }
 }
 
-/// A description serialised to a JSON object, with `dir`, the artifact directory it was read from, added as its `root`.
-///
-/// `description` is a recording's meta or a dataset's index, already serialised; it must be a JSON object.
-///
-/// # Errors
-///
-/// A `StoreError` carrying the serialiser's message if serialising failed.
-fn with_root(description: serde_json::Result<serde_json::Value>, dir: &Path) -> PyResult<serde_json::Value> {
-  let mut record = description.map_err(to_py)?;
-  record["root"] = dir.to_string_lossy().into_owned().into();
-
-  Ok(record)
-}
-
 /// Opens a recording artifact directory and checks every invariant (shapes, row references, span bounds, text ids).
 ///
 /// Args:
@@ -102,14 +92,10 @@ fn with_root(description: serde_json::Result<serde_json::Value>, dir: &Path) -> 
 ///     ('ZAA', 'segmented')
 #[pyfunction]
 pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, RecordingHint>> {
-  // Serialising needs no interpreter either, so it stays in the released section with the open.
-  let record = py.detach(move || {
-    let recording = Recording::open(path).map_err(to_py_ir)?;
+  // The checks run released; the description becomes Python objects as it serialises, with no JSON tree between.
+  let recording = py.detach(move || Recording::open(path).map_err(to_py_ir))?;
 
-    with_root(serde_json::to_value(recording.meta()), recording.dir())
-  })?;
-
-  Ok(Typed::new(to_python(py, &record)?))
+  Ok(Typed::new(plain(py, &Rooted::new(recording.meta(), recording.dir()))?))
 }
 
 /// Opens several recording directories on all cores in one call, and checks every invariant of each.
@@ -133,21 +119,21 @@ pub(crate) fn open_recording(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_
 #[pyfunction]
 #[pyo3(signature = (paths: "typing.Sequence[str | PathLike[str]]"))]
 pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<Typed<'_, RecordingsHint>> {
-  let records = py.detach(move || {
+  let recordings = py.detach(move || {
     // Each open checks one recording on its own, so the opens run side by side; the lowest failing index is reported.
-    let opened: Vec<PyResult<serde_json::Value>> = paths
+    let opened: Vec<PyResult<Recording>> = paths
       .into_par_iter()
-      .map(|path| {
-        let recording = Recording::open(path).map_err(to_py_ir)?;
-
-        with_root(serde_json::to_value(recording.meta()), recording.dir())
-      })
+      .map(|path| Recording::open(path).map_err(to_py_ir))
       .collect();
 
     opened.into_iter().collect::<PyResult<Vec<_>>>()
   })?;
+  let records: Vec<Rooted<'_, _>> = recordings
+    .iter()
+    .map(|recording| Rooted::new(recording.meta(), recording.dir()))
+    .collect();
 
-  Ok(Typed::new(to_python(py, &serde_json::Value::Array(records))?))
+  Ok(Typed::new(plain(py, &records)?))
 }
 
 /// Opens a dataset artifact directory: its index, with every recording's key, identity, streams and event counts.
@@ -168,35 +154,27 @@ pub(crate) fn open_recordings(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<T
 ///     'zuco1'
 #[pyfunction]
 pub(crate) fn open_dataset(py: Python<'_>, path: PathBuf) -> PyResult<Typed<'_, DatasetHint>> {
-  let record = py.detach(move || {
-    let dataset = Dataset::open(path).map_err(to_py_ir)?;
+  let dataset = py.detach(move || Dataset::open(path).map_err(to_py_ir))?;
 
-    with_root(serde_json::to_value(dataset.index()), dataset.dir())
-  })?;
-
-  Ok(Typed::new(to_python(py, &record)?))
+  Ok(Typed::new(plain(py, &Rooted::new(dataset.index(), dataset.dir()))?))
 }
 
-/// A dataset index as Python reads it: its key as `key`, its directory as `root`, and each recording's artifact
-/// directory as that entry's `root`.
+/// `dataset`, pinned as artifact `key`, with every recording found and verified in the store, on every core unless
+/// the store has a remote tier (see [`artifact_dirs`]). It needs no interpreter, so it runs on a worker thread.
 ///
-/// Every recording is found and verified in the store, on every core unless the store has a remote tier (see
-/// [`artifact_dirs`]). It needs no interpreter, so it runs on a worker thread.
-///
-/// `index` is the index read from the artifact `key`, which the caller found at `dir`. Firing `cancel` stops the
-/// lookups early.
+/// Firing `cancel` stops the lookups early.
 ///
 /// # Errors
 ///
 /// - `IrError` if a recording is not in the store.
 /// - `StoreError` if the store cannot be read or the lookup was cancelled.
-pub(crate) fn dataset_record(
-  store: &Store,
-  key: Key,
-  index: &DatasetIndex,
-  dir: &Path,
-  cancel: &Cancel,
-) -> PyResult<serde_json::Value> {
+///
+/// # Examples
+///
+/// Shown through `dataset_index(store, 'zuco1')`, whose every recording carries its directory as `root`.
+fn located(store: &Store, key: Key, dataset: Dataset, cancel: &Cancel) -> PyResult<LocatedDataset> {
+  let index = dataset.index();
+
   tracing::debug!(
     target: "the_py::ir",
     dataset = %index.card.id,
@@ -208,10 +186,40 @@ pub(crate) fn dataset_record(
   let mut dirs = artifact_dirs(store, &keys, cancel).map_err(to_py)?.into_iter();
 
   // `dirs` holds one answer per recording, in the index's order.
-  dataset_record_at(key, index, dir, |_| dirs.next().flatten())
+  let roots = roots_at(index, dataset.dir(), |_| dirs.next().flatten())?;
+
+  Ok(LocatedDataset { key, dataset, roots })
 }
 
-/// A dataset index as [`dataset_record`] gives it, from directories the caller already holds.
+/// Each recording's directory, in the index's order, as `recording_dir` answers it (`None` if it is not held).
+///
+/// # Errors
+///
+/// `IrError` naming the first recording `recording_dir` has no directory for.
+///
+/// # Examples
+///
+/// Shown through `dataset_index`, and through a build asked for its `dataset_index`.
+fn roots_at(
+  index: &DatasetIndex,
+  dir: &Path,
+  mut recording_dir: impl FnMut(&RecordingEntry) -> Option<PathBuf>,
+) -> PyResult<Vec<PathBuf>> {
+  index
+    .recordings
+    .iter()
+    .map(|listed| {
+      recording_dir(listed).ok_or_else(|| {
+        to_py_ir(Error::invalid(
+          dir,
+          format!("recording {} is not in the store", listed.key),
+        ))
+      })
+    })
+    .collect()
+}
+
+/// A dataset index as `dataset_index` gives it, as JSON, from directories the caller already holds.
 ///
 /// `recording_dir` answers where one recording's artifact is, or `None` if it is not held. A build passes the
 /// directories it has just published to, so nothing is looked up in the store a second time.
@@ -219,36 +227,33 @@ pub(crate) fn dataset_record(
 /// # Errors
 ///
 /// `IrError` naming the first recording `recording_dir` has no directory for.
+///
+/// # Examples
+///
+/// Shown through `ingest.build(store, 'zuco1', ..., dataset_index=True)['dataset_index']`, which equals
+/// `dataset_index(store, 'zuco1')`.
 pub(crate) fn dataset_record_at(
   key: Key,
   index: &DatasetIndex,
   dir: &Path,
-  mut recording_dir: impl FnMut(&RecordingEntry) -> Option<PathBuf>,
+  recording_dir: impl FnMut(&RecordingEntry) -> Option<PathBuf>,
 ) -> PyResult<serde_json::Value> {
-  let mut record = with_root(serde_json::to_value(index), dir)?;
-  record["key"] = key.to_hex().into();
+  let roots = roots_at(index, dir, recording_dir)?;
+  let record = DatasetRecord {
+    key,
+    index,
+    dir,
+    roots: &roots,
+  };
 
-  if let Some(recordings) = record["recordings"].as_array_mut() {
-    for (entry, listed) in recordings.iter_mut().zip(&index.recordings) {
-      let root = recording_dir(listed).ok_or_else(|| {
-        to_py_ir(Error::invalid(
-          dir,
-          format!("recording {} is not in the store", listed.key),
-        ))
-      })?;
-
-      entry["root"] = root.to_string_lossy().into_owned().into();
-    }
-  }
-
-  Ok(record)
+  serde_json::to_value(record).map_err(to_py)
 }
 
 /// The body of `dataset_index` and `start_dataset_index`: the pinned index read and every recording located.
 fn locating(
   store: Store,
   dataset: String,
-) -> impl FnOnce(&Cancel) -> PyResult<Option<serde_json::Value>> + Send + 'static {
+) -> impl FnOnce(&Cancel) -> PyResult<Option<LocatedDataset>> + Send + 'static {
   move |cancel: &Cancel| {
     let Some((key, pinned)) = the::ingest::pinned_dataset(&store, &dataset).map_err(to_py_ingest)? else {
       // Nothing is pinned under the id. A mistyped id is an error rather than reading as "never built"; a dataset
@@ -258,7 +263,7 @@ fn locating(
       return Ok(None);
     };
 
-    dataset_record(&store, key, pinned.index(), pinned.dir(), cancel).map(Some)
+    located(&store, key, pinned, cancel).map(Some)
   }
 }
 
@@ -302,7 +307,9 @@ pub(crate) fn dataset_index<'py>(
     body(&watch)
   })?;
 
-  record.map(|record| Ok(Typed::new(to_python(py, &record)?))).transpose()
+  record
+    .map(|located| plain(py, &located.record()).map(Typed::new))
+    .transpose()
 }
 
 /// Starts `dataset_index` and returns its `Task` at once: the recordings are located on a Task thread.
@@ -330,7 +337,10 @@ pub(crate) fn start_dataset_index(
   let body = locating(store.inner.clone(), dataset.to_owned());
 
   start_thread(py, "dataset-index", job_cancel(cancel.map(Bound::get)), move |cancel| {
-    let record = body(cancel)?.unwrap_or(serde_json::Value::Null);
+    let record = match body(cancel)? {
+      Some(located) => serde_json::to_value(located.record()).map_err(to_py)?,
+      None => serde_json::Value::Null,
+    };
 
     Ok(crate::task::json(record))
   })

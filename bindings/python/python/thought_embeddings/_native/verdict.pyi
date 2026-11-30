@@ -442,7 +442,7 @@ class Loso:
     Indexing by subject gives that fold's scorecard; `summary` is the spread over folds.
 
     Example:
-        >>> sweep = verdict.loso(embeddings)
+        >>> sweep = verdict.loso(embeddings, trained_on='undeclared')
         >>> sorted(sweep.subjects) == sorted(embeddings.readings.subjects)
         True
     """
@@ -481,7 +481,7 @@ class Loso:
             LosoRecord: The fields; a number that is not finite is None.
 
         Example:
-            >>> record = verdict.loso(embeddings).to_dict()
+            >>> record = verdict.loso(embeddings, trained_on='undeclared').to_dict()
             >>> sorted(record), sorted(record['folds'][0])
             (['folds', 'summary'], ['scorecard', 'subject'])
         """
@@ -858,7 +858,7 @@ class Scorecard:
     Printing it prints every metric with its interval, chance level, binomial tail, basis and floors. It is immutable.
 
     Example:
-        >>> card = verdict.score(embeddings, holdout='ZAB')
+        >>> card = verdict.score(embeddings, trained_on='undeclared', holdout='ZAB')
         >>> card['top-1'].basis.queries.scored > 0
         True
     """
@@ -929,7 +929,7 @@ class Scorecard:
             ScorecardRecord: The fields; a number that is not finite is None.
 
         Example:
-            >>> record = verdict.score(embeddings, holdout='ZAB').to_dict()
+            >>> record = verdict.score(embeddings, trained_on='undeclared', holdout='ZAB').to_dict()
             >>> sorted(record), record['metrics'][0]['name']
             (['bits', 'metrics', 'per_query'], {'k': 1, 'metric': 'top'})
         """

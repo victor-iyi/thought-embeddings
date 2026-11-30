@@ -617,6 +617,46 @@ def test_the_ir_records_have_exactly_their_typed_keys(zuco_store: thought_embedd
             assert all(matches(channel, ir.ChannelRecord) for channel in stream['montage']['channels'])
 
 
+def sorted_everywhere(node: object) -> bool:
+    """Whether every dict in a record lists its keys in ascending order, as JSON objects are stored.
+
+    Args:
+        node (object): A record, or a part of one.
+
+    Returns:
+        bool: Whether the keys are sorted at every level.
+    """
+    if isinstance(node, dict):
+        record = typing.cast('dict[str, object]', node)
+
+        return list(record) == sorted(record) and all(sorted_everywhere(item) for item in record.values())
+
+    if isinstance(node, list):
+        return all(sorted_everywhere(item) for item in typing.cast('list[object]', node))
+
+    return True
+
+
+def test_each_ir_record_is_its_json_file_with_its_directories_and_sorted_keys(
+    zuco_store: thought_embeddings.Store, zuco: ir.Dataset
+) -> None:
+    """Each `ir` record is its artifact's JSON file with its directories (and key) beside it, keys sorted throughout."""
+    native = thought_embeddings._native.ir
+    index = json.loads((zuco.root / 'dataset.json').read_text())
+    roots = [str(entry.root) for entry in zuco.recordings]
+    located = native.dataset_index(zuco_store, 'zuco1')
+    rooted = [entry | {'root': root} for entry, root in zip(index['recordings'], roots, strict=True)]
+
+    assert native.open_dataset(zuco.root) == index | {'root': str(zuco.root)}
+    assert located == index | {'key': zuco.key, 'recordings': rooted, 'root': str(zuco.root)}
+
+    records = native.open_recordings(roots)
+
+    assert records == [native.open_recording(root) for root in roots]
+    assert records == [json.loads((Path(root) / 'recording.json').read_text()) | {'root': root} for root in roots]
+    assert all(sorted_everywhere(record) for record in (located, native.open_dataset(zuco.root), *records))
+
+
 def test_the_montage_values_lie_in_their_closed_sets(zuco: ir.Dataset) -> None:
     """Every channel kind, unit, status, frame and provenance the fixture holds is a value of its `Literal`."""
     for entry in all_recordings(zuco):
