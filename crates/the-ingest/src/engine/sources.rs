@@ -13,9 +13,9 @@ use super::TARGET;
 use crate::index::SourceRecord;
 use crate::util::box_error;
 
-use self::hashing::hash;
 #[cfg(test)]
 use self::hashing::HASH_PIECE;
+use self::hashing::hash;
 
 /// What the store's fingerprint cache says of one file of a unit, from one look at the file's metadata.
 enum Seen {

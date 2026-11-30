@@ -62,10 +62,10 @@ impl Store {
   ///
   /// Artifacts go one after another, oldest first, and the call stops at the first one that cannot be uploaded: the
   /// ones before it stay uploaded, the ones after it are not tried. Whether the tier holds each is asked first, of
-  /// every artifact at once. [`Store::push_many`] is the parallel form, for named keys. Every local manifest is read before anything is
-  /// uploaded, so one unreadable manifest fails the whole call with nothing uploaded. Each local copy is verified
-  /// before it goes (by its stamp when nothing changed), as [`Store::push_one`] does: a corrupt one is quarantined
-  /// and skipped, never uploaded.
+  /// every artifact at once. [`Store::push_many`] is the parallel form, for named keys. Every local manifest is read
+  /// before anything is uploaded, so one unreadable manifest fails the whole call with nothing uploaded. Each local
+  /// copy is verified before it goes (by its stamp when nothing changed), as [`Store::push_one`] does: a corrupt one
+  /// is quarantined and skipped, never uploaded.
   ///
   /// # Errors
   ///

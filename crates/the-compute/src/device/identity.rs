@@ -103,7 +103,7 @@ pub struct DeviceIdentity {
   pub id: DeviceId,
   /// The device's own name (`Apple M5`), or the host's CPU architecture for Flex.
   pub name: String,
-  /// The device's memory in bytes, where the backend reports it.
+  /// The device's memory in bytes, as CubeCL states it for a GPU; `None` for Flex, which uses the host's.
   pub memory_bytes: Option<u64>,
   /// Whether the device works in the host's memory (Apple GPUs, the CPU), so an upload is a copy within RAM.
   pub unified_memory: bool,
@@ -210,6 +210,7 @@ pub(super) fn identify(device: &Device, id: DeviceId) -> DeviceIdentity {
     .collect();
 
   let (name, driver) = describe(device, backend);
+  let memory_bytes = crate::measure::capacity(device, backend);
   let unified_memory = match backend {
     Backend::Flex => true,
     Backend::Metal => cfg!(all(target_os = "macos", target_arch = "aarch64")),
@@ -231,7 +232,7 @@ pub(super) fn identify(device: &Device, id: DeviceId) -> DeviceIdentity {
   DeviceIdentity {
     id,
     name,
-    memory_bytes: None,
+    memory_bytes,
     unified_memory,
     driver,
     floats,

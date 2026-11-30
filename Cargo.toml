@@ -32,9 +32,9 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.100.1"
 license = "MIT"
 authors = [
   "Victor I. Afolabi <iyiola.afolabi@stu.mmu.ac.uk>",
@@ -69,9 +69,9 @@ the = { path = "crates/the" }
 the-bench = { path = "crates/the-bench", default-features = false }
 
 # External crates.
-anyhow = "1.0.104"
-blake3 = { version = "1.8.7", features = ["rayon"] }
-clap = { version = "4.6.9", features = ["derive", "wrap_help"] }
+anyhow = "1.0.105"
+blake3 = { version = "1.8.8", features = ["rayon"] }
+clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
 pyo3 = "0.30.1"
 pyo3-build-config = "0.30.1"
 pyo3-introspection = "0.30.1"
@@ -87,12 +87,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tempfile = "3.27.0"
 # Manifests, the registry and the catalogue are only read, never written: no `display`.
-toml = { version = "1.2.2", default-features = false, features = [
+toml = { version = "1.2.3", default-features = false, features = [
   "std",
   "serde",
   "parse",
 ] }
-syn = "2.0.119"
+syn = "3.0.10"
 # Text identity is defined on Unicode NFC, so precomposed and decomposed spellings of one word are one stimulus.
 unicode-normalization = "0.1.26"
 thiserror = "2.0.21"
@@ -140,10 +140,10 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 # The dashboard's server. It keeps its own query parser and serde_json bodies: no `query` or `json` extractor.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 # The checksum dataset hosts (OSF, Zenodo, OpenNeuro) publish for each file, checked as the file streams in.
-sha2 = "0.11.1"
+sha2 = "0.11.2"
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 # Only the streaming encoder and decoder are used: no legacy formats, array helpers or dictionary builder.
-zstd = { version = "0.14.4", default-features = false }
+zstd = { version = "0.14.5", default-features = false }
 proptest = "1.12.0"
 # Ctrl-C and SIGTERM set a cancellation flag the long jobs poll, so an interrupt leaves no staging behind.
 ctrlc = { version = "3.5.3", features = ["termination"] }
@@ -170,19 +170,22 @@ burn = { version = "=0.22.1", default-features = false, features = [
 # Names CubeCL's `RuntimeConfig` trait, so `the-compute` sets Burn's own settings from code in every build. `burn-std`
 # already depends on it, so no closure gains a package.
 cubecl-environment = { version = "=0.11.4", default-features = false }
+# Names `DispatchDevice`, so `the-compute` reads a GPU's capacity from CubeCL's device properties, which Burn's
+# `Device` does not pass on. `burn` already depends on it, so no closure gains a package.
+burn-dispatch = { version = "=0.22.1", default-features = false }
 # Tokenisers without Oniguruma or C++: the crate refuses to build unless one regex engine is on.
 tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"] }
 # The CBOR header of a burnpack file, read without Burn.
 ciborium = "0.2.2"
 # The CRC-32 of a zip entry in a PyTorch archive.
-crc32fast = "1.5.5"
+crc32fast = "1.5.6"
 # Host and GPU readings for the dashboard. `nvml-wrapper` loads NVIDIA's library at run time and fails softly
 # without it, so it is a dependency on every target and every machine type-checks the probe; `macmon` is macOS only.
 sysinfo = { version = "0.40.4", default-features = false, features = ["system", "gpu"] }
-macmon = { version = "0.12.0", default-features = false }
+macmon = { version = "0.12.2", default-features = false }
 nvml-wrapper = "0.13.0"
 # Runs our exported ONNX graph on the CPU in a test; optional in `the-nn`, behind `onnx-run`.
-tract-onnx = "=0.23.10"
+tract-onnx = "=0.23.11"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

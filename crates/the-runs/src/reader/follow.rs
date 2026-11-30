@@ -112,7 +112,9 @@ impl RunFollower {
   /// let store = Store::open(root.path())?;
   /// let run: Key = "0".repeat(64).parse()?;
   ///
-  /// assert!(RunFollower::open_with(&store, &run, ReadOptions { system: false }).is_err(), "no run is in an empty store");
+  /// let opened = RunFollower::open_with(&store, &run, ReadOptions { system: false });
+  ///
+  /// assert!(opened.is_err(), "no run is in an empty store");
   /// # Ok(())
   /// # }
   /// ```

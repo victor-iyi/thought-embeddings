@@ -2,9 +2,10 @@
 //!
 //! Burn renames these between minor releases, so every caller goes through here and an upgrade touches one file.
 
+use burn::tensor::Device;
 use serde::{Deserialize, Serialize};
 
-use crate::device::Compute;
+use crate::device::{Backend, Compute};
 use crate::error::ComputeError;
 
 /// What a device's allocator holds, as its backend reports it.
@@ -42,4 +43,38 @@ pub fn memory(compute: &Compute) -> Option<DeviceMemory> {
 /// Asks the device's allocator to give back the memory it holds for reuse; a worker calls it between runs.
 pub fn cleanup(compute: &Compute) {
   compute.device().memory_cleanup();
+}
+
+/// The memory a device states it has, in bytes: CubeCL's capacity for a GPU (on Apple silicon, Metal's recommended
+/// working set), `None` for Flex, whose memory is the host's and is not sized here.
+///
+/// It is the device's whole capacity, not what is free: no backend reports what other processes hold, so a caller
+/// subtracts what this process's allocator reserves ([`memory`]) itself.
+///
+/// # Examples
+///
+/// [`DeviceIdentity::memory_bytes`](crate::DeviceIdentity::memory_bytes) carries this reading:
+///
+/// ```
+/// use the_compute::{Compute, DeviceSpec, Settings};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let tuning = tempfile::tempdir()?;
+/// let compute = Compute::resolve(Some(DeviceSpec::FLEX), &Settings::in_dir(tuning.path()))?;
+///
+/// assert_eq!(compute.identity().memory_bytes, None, "Flex works in the host's memory and states no capacity");
+/// # Ok(())
+/// # }
+/// ```
+pub(crate) fn capacity(device: &Device, backend: Backend) -> Option<u64> {
+  #[cfg(any(feature = "metal", feature = "cuda", feature = "rocm", feature = "vulkan"))]
+  if backend != Backend::Flex
+    && let burn_dispatch::DispatchDevice::Cube(cube) = device.as_dispatch()
+  {
+    return cube.client().properties().memory.max_memory();
+  }
+
+  let _ = (device, backend);
+
+  None
 }

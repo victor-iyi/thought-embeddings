@@ -154,7 +154,7 @@ impl Job {
 
     if let Err(error) = &published {
       // The local copy is complete and verified; a failed upload is retried by `the store push`.
-      tracing::warn!(key = %self.manifest.key, error = %WithCauses(&error), "publishing to the remote tier failed");
+      tracing::warn!(key = %self.manifest.key, error = %WithCauses(error), "publishing to the remote tier failed");
     }
 
     published

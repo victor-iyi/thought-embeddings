@@ -150,11 +150,11 @@ impl Producer {
 
   /// A producer with an explicit closure fingerprint: the named way to key by something other than a crate's closure.
   ///
-  /// `closure` is part of the key, like the name and the version. Two uses stand beside [`producer!`](crate::producer!):
-  /// a numerics epoch, bumped by hand, for expensive outputs that are not bit-reproducible (a patch release among the
-  /// many packages a tensor library compiles would otherwise discard them all), and a fixed name such as
-  /// `sha256-verified` for bytes checked against a published checksum before they are stored, which no upgrade can
-  /// change.
+  /// `closure` is part of the key, like the name and the version. Two uses stand beside
+  /// [`producer!`](crate::producer!): a numerics epoch, bumped by hand, for expensive outputs that are not
+  /// bit-reproducible (a patch release among the many packages a tensor library compiles would otherwise discard them
+  /// all), and a fixed name such as `sha256-verified` for bytes checked against a published checksum before they are
+  /// stored, which no upgrade can change.
   ///
   /// # Examples
   ///

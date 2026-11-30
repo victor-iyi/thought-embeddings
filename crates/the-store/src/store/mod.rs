@@ -2,9 +2,10 @@
 //!
 //! [`Store`] is the entry point: [`Store::get_or_create`] (and its prehashed and keyed-after variants) for producers,
 //! [`Store::get`], [`Store::verify`] and [`Store::verify_feeding`] for readers, and pins, [`Store::verify_many`],
-//! [`Store::gc`], [`Store::push`] and [`Store::sweep_staging`] for maintenance, [`Store::push_one`] and [`Store::set_aside`] for
-//! sharing with other machines ([`Store::prefetch`], [`Store::push_many`] and [`Store::tier_manifests`] for many keys
-//! at once), and [`Store::local`] for machine-local state. An [`Artifact`] is what a read hands back.
+//! [`Store::gc`], [`Store::push`] and [`Store::sweep_staging`] for maintenance, [`Store::push_one`] and
+//! [`Store::set_aside`] for sharing with other machines ([`Store::prefetch`], [`Store::push_many`] and
+//! [`Store::tier_manifests`] for many keys at once), and [`Store::local`] for machine-local state. An [`Artifact`] is
+//! what a read hands back.
 
 mod artifact;
 mod aside;

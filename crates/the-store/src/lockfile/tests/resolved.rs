@@ -572,10 +572,10 @@ fn the_dashboard_serves_but_holds_no_client_stack() -> TestResult {
 
 // Burn brings tokio to the training crates, so tokio is allowed there; the runtime crate and the HTTP stack are not.
 #[test]
-fn the_train_data_view_and_verdict_closures_hold_no_runtime_crate_or_server() -> TestResult {
+fn the_data_view_and_verdict_closures_hold_no_runtime_crate_or_server() -> TestResult {
   let real = real_closures()?;
 
-  for side in ["the-train", "the-data", "the-view", "the-verdict"] {
+  for side in ["the-data", "the-view", "the-verdict"] {
     assert!(
       real[side].contains(side) && real[side].contains("the-store"),
       "{side} has a closure"
@@ -586,6 +586,19 @@ fn the_train_data_view_and_verdict_closures_hold_no_runtime_crate_or_server() ->
       "{side}"
     );
   }
+
+  Ok(())
+}
+
+// A plan waits on the store's tier through the runtime, so the training crate holds the runtime crate; it still
+// compiles no HTTP client or server.
+#[test]
+fn the_train_closure_holds_the_runtime_crate_but_no_server() -> TestResult {
+  let real = real_closures()?;
+  let train = &real["the-train"];
+
+  assert!(train.contains("the-io"), "the-train waits on the runtime");
+  assert_eq!(reached(train, &["reqwest", "hyper", "axum"]), [] as [&String; 0]);
 
   Ok(())
 }

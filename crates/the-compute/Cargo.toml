@@ -12,14 +12,16 @@ authors.workspace = true
 # runtime configuration, which `init` sets from code.
 [features]
 default = []
-metal = ["burn/metal", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence"]
-cuda = ["burn/cuda", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence"]
-rocm = ["burn/rocm", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence"]
-vulkan = ["burn/vulkan", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence"]
+metal = ["burn/metal", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence", "dep:burn-dispatch"]
+cuda = ["burn/cuda", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence", "dep:burn-dispatch"]
+rocm = ["burn/rocm", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence", "dep:burn-dispatch"]
+vulkan = ["burn/vulkan", "burn/cubecl", "burn/fusion", "burn/autotune", "burn/persistence", "dep:burn-dispatch"]
 
 [dependencies]
 the-store.workspace = true
 burn.workspace = true
+# Only a GPU build reads a device's capacity through it.
+burn-dispatch = { workspace = true, optional = true }
 cubecl-environment.workspace = true
 serde.workspace = true
 blake3.workspace = true

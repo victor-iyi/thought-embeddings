@@ -232,7 +232,7 @@ impl Store {
           )));
         }
         Err(error) => {
-          tracing::warn!(path = %path.display(), error = %WithCauses(&error), "skipping a pin that holds no key")
+          tracing::warn!(path = %path.display(), error = %WithCauses(&error), "skipping a pin that holds no key");
         }
       }
     }
