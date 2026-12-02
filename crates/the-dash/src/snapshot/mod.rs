@@ -32,13 +32,13 @@ use crate::http::{DashOptions, HostInfo, Limits, Shared};
 pub const KIND: &str = "runs.export";
 
 /// The version of the snapshot's producer; bump it when the document changes for the same answers.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 // A stored snapshot inlines every asset, and its key holds `VERSION`, not the assets: a changed asset with the same
 // version would hand out the old page. A test pins this digest with the version, so changing either alone fails.
 /// The BLAKE3 of every embedded asset's path and bytes, as of [`VERSION`].
 #[cfg(test)]
-const PAGE_DIGEST: &str = "4c07ec70b9436ea8353a3ac0293c4329c4cf70f79e0ceb7b615c626a09f0a0e2";
+const PAGE_DIGEST: &str = "4f79911f77c68e41e6246104e4e5379c39a5baf434df67f426f4b4af4ad086aa";
 
 /// The file a snapshot artifact holds.
 pub const FILE: &str = "snapshot.html";

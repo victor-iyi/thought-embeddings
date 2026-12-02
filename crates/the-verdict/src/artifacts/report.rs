@@ -39,6 +39,24 @@ pub struct ReportNotes {
   pub gaze: GazeNote,
   /// The text encoder's card (name, revision, licence, parity); `null` when the run has no text encoder.
   pub parity: serde_json::Value,
+  /// The fold's gallery-only readings (training subjects' readings of held-out stimuli), which each reader gallery
+  /// holds among its candidates. Absent from the file when 0, so a report without any keeps its bytes.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub gallery_only_readings: usize,
+  /// Each reader gallery's label, when the fold has gallery-only readings, with the label its scoring without them
+  /// goes under. That card is missing when no query keeps a positive without them, as none does when every other
+  /// reading of a held-out stimulus is gallery-only.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub without: BTreeMap<String, String>,
+}
+
+/// Whether `count` is 0: a count the report leaves out of its file.
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's `skip_serializing_if` passes a reference"
+)]
+const fn is_zero(count: &usize) -> bool {
+  *count == 0
 }
 
 /// Whether the cards carry the gaze floor.
@@ -80,7 +98,13 @@ pub enum GazeNote {
 ///   cards: BTreeMap::new(),
 ///   probes: Vec::new(),
 ///   model_fit: ModelFit::declared(["P02", "P03"]),
-///   notes: ReportNotes { floors_missing: Vec::new(), gaze: GazeNote::NoGazeRoute, parity: serde_json::Value::Null },
+///   notes: ReportNotes {
+///     floors_missing: Vec::new(),
+///     gaze: GazeNote::NoGazeRoute,
+///     parity: serde_json::Value::Null,
+///     gallery_only_readings: 0,
+///     without: BTreeMap::new(),
+///   },
 /// };
 ///
 /// let recipe = Recipe::new("train.report", producer!("example", 1));

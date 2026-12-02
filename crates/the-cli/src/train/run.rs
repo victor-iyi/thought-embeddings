@@ -15,6 +15,7 @@ use the::runs::segment::chain::{self, Sides};
 use the::store::Closed;
 use the::store::{Cancel, Key, Store};
 use the::train::catalog::ProtocolName;
+use the::train::evaluate::GalleryReadings;
 use the::train::recipe::{DeviceName, FeedMode};
 use the::train::{Outcome, RunSpec};
 
@@ -66,6 +67,9 @@ pub struct Args {
   /// too.
   #[arg(long)]
   no_eval: bool,
+  /// How the printed headline reads a reader gallery.
+  #[command(flatten)]
+  headline: Headline,
   /// Seconds between two states (`exec.checkpoint.secs`); moves no key.
   #[arg(long, value_name = "SECS")]
   checkpoint_secs: Option<u64>,
@@ -93,6 +97,38 @@ struct Printed {
   report: Option<Key>,
   /// The report's first metric, as Verdict prints it, basis included.
   headline: Option<String>,
+}
+
+/// How a held-out report's printed headline reads a reader gallery: the flag `train run` and `train resume` share.
+///
+/// # Examples
+///
+/// ```text
+/// the train run berger --dataset zuco1 --held-out ZAB --gallery-readings off
+/// ```
+#[derive(Clone, Copy, Debug, clap::Args)]
+pub struct Headline {
+  /// Whether the printed reader gallery counts the fold's gallery-only readings (a training subject's reading of a
+  /// held-out stimulus) among its candidates. The report holds both; without them a held-out stimulus usually has
+  /// no other reader, so nothing to score.
+  #[arg(long, value_name = "WAY", default_value = "on", value_parser = closed::<GalleryReadings>())]
+  pub gallery_readings: GalleryReadings,
+}
+
+/// Whether a finished run is evaluated on its held-out subject, and how its report's headline reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Eval {
+  /// Evaluate once the run finishes.
+  run: bool,
+  /// Which scoring of a reader gallery the headline shows.
+  readings: GalleryReadings,
+}
+
+impl Eval {
+  /// Evaluate when `run`, the headline read as `readings` says.
+  pub const fn of(run: bool, readings: GalleryReadings) -> Self {
+    Self { run, readings }
+  }
 }
 
 /// Trains the run the arguments name and maps how it ended to an exit status.
@@ -131,7 +167,14 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
   let Some(device) = &args.device else {
     let spec = spec(&store, &wanted)?;
 
-    return train(&store, spec, None, !args.no_eval, cli.json, cancel);
+    return train(
+      &store,
+      spec,
+      None,
+      Eval::of(!args.no_eval, args.headline.gallery_readings),
+      cli.json,
+      cancel,
+    );
   };
 
   let (compute, (mut spec, registry)) = compute_beside(&store, requested(device), || {
@@ -140,7 +183,15 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
 
   spec.recipe.exec.device = device.clone();
 
-  trained(&store, &spec, &compute, registry, !args.no_eval, cli.json, cancel)
+  trained(
+    &store,
+    &spec,
+    &compute,
+    registry,
+    Eval::of(!args.no_eval, args.headline.gallery_readings),
+    cli.json,
+    cancel,
+  )
 }
 
 /// Trains `spec` on `device` (else the recipe's, else the default) to its record or a stop, evaluates a finished run
@@ -160,7 +211,7 @@ pub fn train(
   store: &Store,
   mut spec: RunSpec,
   device: Option<&DeviceName>,
-  evaluate: bool,
+  eval: Eval,
   json: bool,
   cancel: &Cancel,
 ) -> Result<ExitCode> {
@@ -171,7 +222,7 @@ pub fn train(
     spec.recipe.exec.device = device.clone();
   }
 
-  trained(store, &spec, &compute, registry, evaluate, json, cancel)
+  trained(store, &spec, &compute, registry, eval, json, cancel)
 }
 
 /// Trains `spec` on `compute` with the text models of `registry`: [`train`] once the device and the registry are open.
@@ -184,7 +235,7 @@ fn trained(
   spec: &RunSpec,
   compute: &Compute,
   registry: Registry,
-  evaluate: bool,
+  eval: Eval,
   json: bool,
   cancel: &Cancel,
 ) -> Result<ExitCode> {
@@ -202,7 +253,7 @@ fn trained(
   let outcome = the::train::contrastive::run_prepared(store, &prepared, compute, &exec, cancel, |lifecycle| {
     lifecycle
       .with_probe(the::dash::probe::system())
-      .with_evaluate(evaluate)
+      .with_evaluate(eval.run)
       .with_on_open(Box::new(|_| {
         said.store(true, Ordering::Relaxed);
         anstream::eprint!("{found}");
@@ -232,10 +283,10 @@ fn trained(
 
       printed.run = finished.key();
 
-      if evaluate {
+      if eval.run {
         let report = the::train::evaluate(store, finished, compute, cancel)?;
         printed.report = Some(report.key());
-        printed.headline = Some(report.headline());
+        printed.headline = Some(report.headline_with(eval.readings));
       }
 
       ExitCode::SUCCESS

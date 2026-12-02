@@ -216,6 +216,58 @@ impl Readings {
     &self.columns
   }
 
+  /// Readings `keep`, in that order, with the name tables whole and each kept reading's position, when recorded.
+  ///
+  /// # Errors
+  ///
+  /// As [`Readings::new`], which the cut columns pass through.
+  ///
+  /// # Panics
+  ///
+  /// When a row of `keep` is not below [`Readings::len`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["t".into()],
+  ///   subject: vec![0, 0, 1],
+  ///   task: vec![0; 3],
+  ///   stimulus: vec![11, 12, 11],
+  ///   length: vec![5, 7, 5],
+  ///   recording: None,
+  /// })?
+  /// .with_positions(vec![0, 1, 0])?;
+  /// let cut = readings.rows(&[0, 2])?;
+  ///
+  /// assert_eq!(cut.len(), 2);
+  /// assert_eq!(cut.subjects(), readings.subjects(), "the name tables stay whole");
+  /// assert_eq!(cut.place(1), readings.place(2), "a kept reading keeps its position");
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn rows(&self, keep: &[usize]) -> Result<Self, VerdictError> {
+    let columns = &self.columns;
+    let pick = |column: &[u32]| keep.iter().map(|&row| column[row]).collect::<Vec<u32>>();
+
+    let cut = Self::new(ReadingColumns {
+      subjects: columns.subjects.clone(),
+      tasks: columns.tasks.clone(),
+      subject: pick(&columns.subject),
+      task: pick(&columns.task),
+      stimulus: keep.iter().map(|&row| columns.stimulus[row]).collect(),
+      length: pick(&columns.length),
+      recording: columns.recording.as_deref().map(pick),
+    })?;
+
+    match &self.positions {
+      Some(positions) => cut.with_positions(pick(positions)),
+      None => Ok(cut),
+    }
+  }
+
   /// The subject (a row of [`Readings::subjects`]) of reading `row`.
   ///
   /// # Panics
@@ -344,9 +396,36 @@ impl Readings {
   /// text segmented differently agree on one length.
   #[must_use]
   pub fn stimulus_lengths(&self) -> BTreeMap<u64, f64> {
+    self.stimulus_lengths_where(|_| true)
+  }
+
+  /// [`Readings::stimulus_lengths`] over only the rows `keep` accepts, so a gallery's lengths come from the readings
+  /// it holds and from no other.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["t".into()],
+  ///   subject: vec![0, 1],
+  ///   task: vec![0; 2],
+  ///   stimulus: vec![7, 7],
+  ///   length: vec![4, 6],
+  ///   recording: None,
+  /// })?;
+  ///
+  /// assert_eq!(readings.stimulus_lengths()[&7], 5.0);
+  /// assert_eq!(readings.stimulus_lengths_where(|row| row == 0)[&7], 4.0);
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  #[must_use]
+  pub fn stimulus_lengths_where(&self, keep: impl Fn(usize) -> bool) -> BTreeMap<u64, f64> {
     let mut counts: BTreeMap<u64, Vec<f64>> = BTreeMap::new();
 
-    for row in 0..self.len() {
+    for row in (0..self.len()).filter(|&row| keep(row)) {
       let stimulus = self.columns.stimulus[row];
 
       if let Some(length) = self.length(row).filter(|_| stimulus != 0) {

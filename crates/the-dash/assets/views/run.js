@@ -132,7 +132,7 @@ export async function mount(root, context) {
   /** Draws the current tab, destroying the curves of the one before. */
   const drawTab = async () => {
     const tab = view.tab;
-    const drawn = await DRAW[tab](view.data, context, { axis: view.axis, metric: view.metric, redraw: (change) => redraw(change) });
+    const drawn = await DRAW[tab](view.data, context, { axis: view.axis, metric: view.metric, readings: view.readings, redraw: (change) => redraw(change) });
 
     if (tab !== view.tab) {
       drawn.panels.forEach((curve) => curve.destroy());
@@ -144,7 +144,7 @@ export async function mount(root, context) {
     body.replaceChildren(drawn.element);
   };
 
-  /** Redraws the tab with a changed control (the x axis, the metric). */
+  /** Redraws the tab with a changed control (the x axis, the metric, the gallery-only readings). */
   const redraw = (change) => {
     Object.assign(view, change);
     drawTab().catch(failed);

@@ -8,13 +8,13 @@ use the_nn::model::Model;
 use the_runs::artifacts::{NO_ROLE, read_embeddings, run_producer};
 use the_store::{Artifact, Cancel, Determinism, Key, NpyWriter, Outcome, Recipe as StoreRecipe, Store};
 use the_verdict::UnitReadings;
-use the_verdict::artifacts::unit_readings;
+use the_verdict::artifacts::{scored_readings, unit_readings};
 use the_view::{Fitted, Frame, Role, View};
 
 use super::fold::FoldEmbedder;
 use super::inputs::{Folded, folded, montage, named, on_tasks};
 use crate::error::TrainError;
-use crate::evaluate::{StoredEmbeddings, subset};
+use crate::evaluate::StoredEmbeddings;
 use crate::guard::ModelFrame;
 use crate::keys::{InputLine, InputRole, RunSpec, line};
 use crate::recipe::Recipe;
@@ -176,7 +176,7 @@ pub fn embed_with(
 ) -> Result<ModelEmbedded, TrainError> {
   let view = on_tasks(View::open(store, &spec.dataset)?, &spec.tasks, cancel)?;
   let Folded { frame, fitted, .. } = folded(&view, spec)?;
-  let readings = unit_readings(store, &view, &frame, cancel)?;
+  let readings = scored_readings(store, &frame, unit_readings(store, &view, &frame, cancel)?, false)?;
   let weights = the_nn::weights::digest(model)?;
   let recipe = embeddings_recipe(store, weights, spec, &frame, fitted.as_ref())?;
 
@@ -198,7 +198,7 @@ pub fn embed_with(
     .filter(|&row| all.roles[row].is_some_and(|role| roles.contains(&role)))
     .collect();
 
-  let readings = subset(&readings.readings, &keep)?;
+  let readings = readings.readings.rows(&keep)?;
   let embeddings = StoredEmbeddings {
     units: keep.iter().map(|&row| all.units[row]).collect(),
     roles: keep.iter().map(|&row| all.roles[row]).collect(),

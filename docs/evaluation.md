@@ -87,6 +87,9 @@ the data while each fold is built:
   is skipped, with its reason kept.
 - Where a [stimulus](glossary.md#stimulus) is held out, its [near-duplicates](glossary.md#near-duplicate) go with it.
 - A unit with no role is excluded, and the fold counts why.
+- Under `loso_stimulus`, the other subjects' units of a held-out stimulus are never trained on. They stay in reader
+  galleries as [gallery-only readings](glossary.md#gallery-only-reading): they are a held-out stimulus's only other
+  readers, so without them a reader gallery has nothing to score.
 
 ## Frames, fits and batches
 

@@ -55,6 +55,48 @@ pub struct UnitReadings {
 }
 
 impl UnitReadings {
+  /// Only the readings `keep` names, in that order, each with its unit, role and position.
+  ///
+  /// # Errors
+  ///
+  /// As [`Readings::rows`].
+  ///
+  /// # Panics
+  ///
+  /// When a row of `keep` is not below the number of readings.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings, UnitReadings};
+  /// use the_view::Role;
+  ///
+  /// let all = UnitReadings {
+  ///   readings: Readings::new(ReadingColumns {
+  ///     subjects: vec!["A".into(), "B".into()],
+  ///     tasks: vec!["t".into()],
+  ///     subject: vec![0, 1],
+  ///     task: vec![0; 2],
+  ///     stimulus: vec![7, 7],
+  ///     length: vec![4, 6],
+  ///     recording: None,
+  ///   })?,
+  ///   units: vec![3, 9],
+  ///   roles: vec![Some(Role::Test), None],
+  /// };
+  /// let cut = all.rows(&[1])?;
+  ///
+  /// assert_eq!((cut.units, cut.roles), (vec![9], vec![None]));
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn rows(&self, keep: &[usize]) -> Result<Self, VerdictError> {
+    Ok(Self {
+      readings: self.readings.rows(keep)?,
+      units: keep.iter().map(|&row| self.units[row]).collect(),
+      roles: keep.iter().map(|&row| self.roles[row]).collect(),
+    })
+  }
+
   /// The reading rows whose role in the fold is `role`, in row order.
   #[must_use]
   pub fn with_role(&self, role: Role) -> Vec<usize> {

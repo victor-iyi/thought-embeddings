@@ -78,6 +78,8 @@ fn report_of(cards: BTreeMap<String, (Key, Scorecard)>) -> Report {
       floors_missing: vec!["signature: no piece-count tokeniser".into()],
       gaze: GazeNote::NoGazeRoute,
       parity: serde_json::json!({ "name": "tiny", "parity": "checked" }),
+      gallery_only_readings: 0,
+      without: BTreeMap::new(),
     },
   }
 }
@@ -202,6 +204,8 @@ fn runs_report(card: Scorecard, bytes: &str) -> Report {
       floors_missing: vec!["signature: no piece-count tokeniser".into()],
       gaze: GazeNote::NoGazeRoute,
       parity: serde_json::Value::Null,
+      gallery_only_readings: 0,
+      without: BTreeMap::new(),
     },
   }
 }

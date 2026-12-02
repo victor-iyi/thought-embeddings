@@ -19,7 +19,7 @@ pub(crate) struct ModelFrame {
 }
 
 impl ModelFrame {
-  /// Every unit of `frame`'s fold.
+  /// Every unit of `frame`'s fold that has a role: a model's embedding of the fold reads no gallery-only unit.
   ///
   /// # Errors
   ///
@@ -30,7 +30,7 @@ impl ModelFrame {
     }
 
     Ok(Self {
-      frame: Arc::new(TrainFrame::scoring(frame)?),
+      frame: Arc::new(TrainFrame::scoring(frame, false)?),
     })
   }
 

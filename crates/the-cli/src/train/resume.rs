@@ -14,7 +14,7 @@ use the::store::{Cancel, Key, Store};
 use the::train::host::Resumable;
 use the::train::recipe::DeviceName;
 
-use super::run::train;
+use super::run::{Eval, Headline, train};
 use crate::Cli;
 use crate::closed::device;
 use crate::output::emit;
@@ -36,6 +36,9 @@ pub struct Args {
   /// when the run's start did, as its newest state records].
   #[arg(long)]
   no_eval: bool,
+  /// How the printed headline reads a reader gallery.
+  #[command(flatten)]
+  headline: Headline,
 }
 
 /// Resumes the run `args.run` names, here or detached.
@@ -69,7 +72,14 @@ pub fn run(cli: &Cli, args: &Args, cancel: &Cancel) -> Result<ExitCode> {
 
   let evaluate = resumable.evaluates(args.no_eval);
 
-  train(&store, resumable.spec, args.device.as_ref(), evaluate, cli.json, cancel)
+  train(
+    &store,
+    resumable.spec,
+    args.device.as_ref(),
+    Eval::of(evaluate, args.headline.gallery_readings),
+    cli.json,
+    cancel,
+  )
 }
 
 /// The spec and the evaluation choice the newest state of `run` records in its card.
@@ -130,6 +140,11 @@ fn detach(cli: &Cli, store: &Store, run: &Key, args: &Args) -> Result<ExitCode> 
   if args.no_eval {
     command.arg("--no-eval");
   }
+
+  // The child's headline goes to its log: it reads the gallery as this command was asked to.
+  command
+    .arg("--gallery-readings")
+    .arg(args.headline.gallery_readings.name());
 
   if cli.remote_asked
     && let Some(tier) = &cli.remote

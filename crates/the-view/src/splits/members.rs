@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use the_store::{Key, Outcome};
 
 use super::fold::{Marks, Plan, role};
-use super::spec::{Fold, Role, Skipped, Split};
+use super::spec::{Exclusion, Fold, Role, Skipped, Split};
 use super::units::{Qualified, UnitTable};
 use super::{unit_column, unit_row};
 use crate::table::at;
@@ -58,13 +58,57 @@ use crate::table::at;
 pub struct Members {
   /// Units per role, in [`Role`] order.
   runs: [Vec<u32>; 4],
+  /// The gallery-only units, rising.
+  gallery: Vec<u32>,
 }
+
+// Held out of training only because their stimulus is a test stimulus, these readings were never trained on: a
+// held-out evaluation may score them as candidates, and only as candidates, so a cross-reader gallery has positives.
+// A near-duplicate's reading is not one: its text differs, so it would only be a near-equal distractor.
+/// Code of a gallery-only unit in [`Splits::derive`]'s pass over the units, beside the role codes.
+#[expect(clippy::cast_possible_truncation, reason = "four roles")]
+const GALLERY: u8 = Role::ALL.len() as u8;
+
+/// The slots of [`Splits::derive`]'s passes: one per role, then the gallery-only units.
+const SLOTS: usize = GALLERY as usize + 1;
 
 impl Members {
   /// The units in `role`, as rows of [`Splits::unit_rows`], rising.
   #[must_use]
   pub fn role(&self, role: Role) -> &[u32] {
     &self.runs[role.index()]
+  }
+
+  /// The gallery-only units, as rows of [`Splits::unit_rows`], rising: a training or validation subject's readings of
+  /// a held-out stimulus, which have no role. Only a stimulus-held-out protocol has any.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// use the_ir::EventKind;
+  /// use the_view::{Protocol, Role, Split, View, testing};
+  ///
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = the_store::Store::open(root.path())?;
+  /// testing::readers(&store, "readers")?;
+  ///
+  /// let view = View::open(&store, "readers")?.tasks(&["read"])?;
+  /// let stimulus = view.splits(&Split::new(Protocol::LosoStimulus { percent: 50 }, EventKind::Sentence))?;
+  /// let members = stimulus.members(0);
+  ///
+  /// assert!(!members.gallery().is_empty(), "the others read the held-out stimuli too");
+  /// assert!(members.gallery().iter().all(|unit| Role::ALL.iter().all(|&role| !members.role(role).contains(unit))));
+  ///
+  /// let loso = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
+  ///
+  /// assert!(loso.members(0).gallery().is_empty(), "no stimulus is held out");
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn gallery(&self) -> &[u32] {
+    &self.gallery
   }
 }
 
@@ -313,15 +357,22 @@ impl Splits {
 
     let roles: Vec<u8> = qualifying
       .par_iter()
-      .map(|&u| self::role(&columns[u as usize], plan, &marks, self.split.protocol).map_or(u8::MAX, |r| r as u8))
+      .map(
+        |&u| match self::role(&columns[u as usize], plan, &marks, self.split.protocol) {
+          Ok(role) => role as u8,
+          Err(Exclusion::HeldOutStimulus) => GALLERY,
+          Err(_) => u8::MAX,
+        },
+      )
       .collect();
 
-    let counts: Vec<[usize; 4]> = roles
+    // One slot per role and one for the gallery-only units, counted and filled in the same two passes.
+    let counts: Vec<[usize; SLOTS]> = roles
       .par_chunks(CHUNK)
       .map(|chunk| {
-        let mut counts = [0_usize; 4];
+        let mut counts = [0_usize; SLOTS];
 
-        for &r in chunk.iter().filter(|&&r| r != u8::MAX) {
+        for &r in chunk.iter().filter(|&&r| r <= GALLERY) {
           counts[r as usize] += 1;
         }
 
@@ -329,12 +380,12 @@ impl Splits {
       })
       .collect();
 
-    let mut runs: [Vec<u32>; 4] = Role::ALL.map(|role| vec![0; counts.iter().map(|c| c[role.index()]).sum()]);
-    let mut rest: [&mut [u32]; 4] = runs.each_mut().map(Vec::as_mut_slice);
-    let mut slices: Vec<[&mut [u32]; 4]> = Vec::with_capacity(counts.len());
+    let mut slots: [Vec<u32>; SLOTS] = std::array::from_fn(|slot| vec![0; counts.iter().map(|c| c[slot]).sum()]);
+    let mut rest: [&mut [u32]; SLOTS] = slots.each_mut().map(Vec::as_mut_slice);
+    let mut slices: Vec<[&mut [u32]; SLOTS]> = Vec::with_capacity(counts.len());
 
     for chunk in &counts {
-      let mut heads: [&mut [u32]; 4] = Default::default();
+      let mut heads: [&mut [u32]; SLOTS] = Default::default();
 
       for (r, head) in heads.iter_mut().enumerate() {
         let (taken, left) = std::mem::take(&mut rest[r]).split_at_mut(chunk[r]);
@@ -349,15 +400,20 @@ impl Splits {
       .zip(roles.par_chunks(CHUNK))
       .zip(slices)
       .for_each(|((units, roles), out)| {
-        let mut filled = [0_usize; 4];
+        let mut filled = [0_usize; SLOTS];
 
-        for (&u, &r) in units.iter().zip(roles).filter(|&(_, &r)| r != u8::MAX) {
+        for (&u, &r) in units.iter().zip(roles).filter(|&(_, &r)| r <= GALLERY) {
           out[r as usize][filled[r as usize]] = u;
           filled[r as usize] += 1;
         }
       });
 
-    Members { runs }
+    let [train, validation, test, calibration, gallery] = slots;
+
+    Members {
+      runs: [train, validation, test, calibration],
+      gallery,
+    }
   }
 
   /// The units of fold `fold` in `role`, from the selected recordings, as (recording position, event row), in order.

@@ -88,9 +88,10 @@ impl Gallery {
   /// A reader gallery ([`GallerySpec::CrossReader`] or its length bins): `queries` ranked against the readings of
   /// `gallery` (rows of `readings`) by other subjects.
   ///
-  /// Every reading's length is its stimulus's length ([`Readings::stimulus_lengths`]), on queries and candidates
-  /// alike, so the length bins stratify stimuli: two readings of one text that a source segmented differently share
-  /// a bin, and a positive is never dropped for a word count of its own.
+  /// Every reading's length is its stimulus's length, the median over the queries and candidates
+  /// ([`Readings::stimulus_lengths_where`]), on both sides alike, so the length bins stratify stimuli: two readings
+  /// of one text that a source segmented differently share a bin, and a positive is never dropped for a word count
+  /// of its own. A reading outside the gallery moves no length.
   ///
   /// # Errors
   ///
@@ -107,7 +108,7 @@ impl Gallery {
       )));
     }
 
-    let medians = readings.stimulus_lengths();
+    let medians = readings.stimulus_lengths_where(held(readings, [queries, gallery]));
     let (query_side, unlabelled) = query_side(readings, queries, |row| stimulus_length(readings, &medians, row))?;
     let mut universe = Side::default();
 
@@ -185,7 +186,34 @@ impl Gallery {
   /// NaN when none has a known count.
   #[must_use]
   pub fn text_lengths(readings: &Readings, texts: &[u64]) -> Vec<f64> {
-    let medians = readings.stimulus_lengths();
+    Self::text_lengths_of(readings, &readings.all_rows(), texts)
+  }
+
+  /// [`Gallery::text_lengths`] over only the readings `rows`, so a text's length comes from the readings a scoring
+  /// holds and from no other.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{Gallery, ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into(), "B".into()],
+  ///   tasks: vec!["t".into()],
+  ///   subject: vec![0, 1],
+  ///   task: vec![0; 2],
+  ///   stimulus: vec![7, 7],
+  ///   length: vec![4, 6],
+  ///   recording: None,
+  /// })?;
+  ///
+  /// assert_eq!(Gallery::text_lengths(&readings, &[7]), [5.0]);
+  /// assert_eq!(Gallery::text_lengths_of(&readings, &[0], &[7]), [4.0]);
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  #[must_use]
+  pub fn text_lengths_of(readings: &Readings, rows: &[usize], texts: &[u64]) -> Vec<f64> {
+    let medians = readings.stimulus_lengths_where(held(readings, [rows]));
 
     texts
       .iter()
@@ -431,6 +459,19 @@ impl Gallery {
   pub fn is_positive(&self, query: usize, candidate: usize) -> bool {
     self.universe.stimulus[candidate] == self.queries.stimulus[query]
   }
+}
+
+/// Whether a row of `readings` is one of `sets`: rows past the readings are left to the gallery's own row check.
+fn held<const N: usize>(readings: &Readings, sets: [&[usize]; N]) -> impl Fn(usize) -> bool {
+  let mut mask = vec![false; readings.len()];
+
+  for &row in sets.into_iter().flatten() {
+    if let Some(slot) = mask.get_mut(row) {
+      *slot = true;
+    }
+  }
+
+  move |row| mask[row]
 }
 
 /// Whether two lengths are both known and at most `tol` apart.

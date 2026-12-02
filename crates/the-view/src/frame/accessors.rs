@@ -171,6 +171,18 @@ impl Frame {
     self.fold.as_ref()?.role_of(row)
   }
 
+  /// The gallery-only units of the frame's fold, as rows of the units table, rising: a training or validation
+  /// subject's readings of a held-out stimulus, with no role, which a held-out evaluation scores only as candidates.
+  /// Empty outside a fold.
+  ///
+  /// # Examples
+  ///
+  /// See [`Members::gallery`](crate::Members::gallery): a folded frame holds its fold's list.
+  #[must_use]
+  pub fn gallery_units(&self) -> &[u32] {
+    self.fold.as_ref().map_or(&[], |fold| fold.gallery())
+  }
+
   /// Whether the frame holds epoch `row`.
   #[must_use]
   pub fn holds(&self, row: u32) -> bool {

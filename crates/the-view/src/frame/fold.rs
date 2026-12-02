@@ -33,6 +33,8 @@ pub(crate) struct Folded {
   stimulus_ids: Vec<u64>,
   /// Each epoch row's task, as a row of the split's task names, or [`UNSET`].
   tasks: Vec<u32>,
+  /// The fold's gallery-only units, as rows of the units table, rising.
+  gallery: Vec<u32>,
 }
 
 impl Folded {
@@ -49,6 +51,11 @@ impl Folded {
   /// Epoch `row`'s role.
   pub(crate) fn role_of(&self, row: u32) -> Option<Role> {
     self.role_of.get(row as usize).and_then(|&code| Role::from_code(code))
+  }
+
+  /// The gallery-only units.
+  pub(crate) fn gallery(&self) -> &[u32] {
+    &self.gallery
   }
 
   /// Epoch `row`'s unit, or [`UNSET`].
@@ -173,6 +180,7 @@ impl Frame {
       stimuli: placed.iter().map(|p| p.2).collect(),
       stimulus_ids: splits.stimuli().to_vec(),
       tasks: placed.iter().map(|p| p.3).collect(),
+      gallery: members.gallery().to_vec(),
     });
 
     self.id = self.identity();

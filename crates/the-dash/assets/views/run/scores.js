@@ -27,6 +27,30 @@ function byGallery(rows, name) {
   return groups;
 }
 
+/**
+ * The report's cards as `way` shows them ('on': the fold's gallery-only readings among a reader gallery's candidates;
+ * 'off': left out), each with the label it was written under. The report's `notes.without` pairs each gallery scored
+ * both ways with the label of its scoring without them; a gallery outside it shows its one card either way, and one
+ * that had nothing to score without them comes with no card.
+ */
+function reportCards(report, way) {
+  const cards = report.cards ?? {};
+  const without = report.notes?.without ?? {};
+  const others = new Set(Object.values(without));
+
+  return Object.entries(cards).flatMap(([label, sent]) => {
+    if (others.has(label)) {
+      return [];
+    }
+
+    if (way === 'on' || !(label in without)) {
+      return [[label, sent]];
+    }
+
+    return [[without[label], cards[without[label]] ?? null]];
+  });
+}
+
 /** A card's metrics as a table: value, interval, chance, each floor with its difference and whether it is cleared. */
 function cardTable(card, caption) {
   const rows = (card?.metrics ?? []).map((metric) => {
@@ -156,14 +180,27 @@ export function scores(data, context, view) {
     ]);
   });
 
+  const way = view.readings ?? 'on';
+  const both = Object.keys(data.report?.notes?.without ?? {}).length > 0;
+  const toggle = both
+    ? el(
+        'label',
+        { class: 'row', title: `${data.report.notes.gallery_only_readings} readings of the held-out stimuli by training subjects, never trained on: with them, a cross-reader gallery has positives` },
+        el('input', { type: 'checkbox', checked: way === 'on', onchange: (event) => view.redraw({ readings: event.target.checked ? 'on' : 'off' }) }),
+        el('span', { class: 'muted', text: 'gallery-only readings among reader-gallery candidates' }),
+      )
+    : [];
   const report = data.report
     ? panel('Held-out report: evaluated once, on the selected state', [
-        Object.entries(data.report.cards ?? {}).map(([label, sent]) =>
+        toggle,
+        reportCards(data.report, way).map(([label, sent]) =>
           el(
             'div',
             { class: 'stack', style: FILL },
             el('h3', { text: label }),
-            (sent.card?.metrics ?? []).map((metric) => scoreBar(metric, { source: sent.source, scorecard: sent.scorecard, role: 'held_out', label: 'held out, scored once', ...flags })),
+            sent
+              ? (sent.card?.metrics ?? []).map((metric) => scoreBar(metric, { source: sent.source, scorecard: sent.scorecard, role: 'held_out', label: 'held out, scored once', ...flags }))
+              : el('p', { class: 'muted', text: 'Nothing to score: without the gallery-only readings no query has a positive.' }),
           ),
         ),
         probeLines(data.report),

@@ -71,6 +71,18 @@ pub fn loso() -> Protocol {
   }
 }
 
+/// [`loso`] holding out `percent` of the stimuli as well: the held-out subject reads them as the test, and the other
+/// subjects' readings of them are kept out of training.
+#[must_use]
+pub fn loso_stimulus(percent: u8) -> Protocol {
+  Protocol {
+    name: ProtocolName::LosoStimulus,
+    description: "Leave one subject and some stimuli out".to_owned(),
+    percent: Some(percent),
+    ..loso()
+  }
+}
+
 /// The options of the demo experiment's plan on `store`'s dataset `demo` (both tasks): arm `base`, the held-out
 /// subjects of its first `folds` folds under the catalogue's demo recipe, and `seeds`; pushed to the tier when
 /// `remote`, its inputs too when `push_inputs`.
@@ -121,7 +133,22 @@ pub fn scratch_spec(
   fold: usize,
   seed: u64,
 ) -> Result<RunSpec, TrainError> {
-  let protocol = loso();
+  scratch_spec_under(store, dataset, tasks, recipe, loso(), (fold, seed))
+}
+
+/// [`scratch_spec`] under `protocol`, for fold and seed `(fold, seed)`.
+///
+/// # Errors
+///
+/// As [`scratch_spec`].
+pub fn scratch_spec_under(
+  store: &Store,
+  dataset: &str,
+  tasks: &[&str],
+  recipe: Recipe,
+  protocol: Protocol,
+  (fold, seed): (usize, u64),
+) -> Result<RunSpec, TrainError> {
   let splits = View::open(store, dataset)?
     .tasks(tasks)?
     .splits(&protocol.split(&recipe)?)?;

@@ -26,7 +26,7 @@ use crate::lifecycle::FinishedRun;
 ///
 /// ```compile_fail,E0624
 /// fn widen(frame: the_view::Frame) -> the_train::guard::TrainFrame {
-///   the_train::guard::TrainFrame::scoring(frame).unwrap()
+///   the_train::guard::TrainFrame::scoring(frame, true).unwrap()
 /// }
 /// ```
 #[derive(Clone, Debug)]
@@ -78,7 +78,7 @@ impl HeldOutFrame {
     }
 
     Ok(Self {
-      frame: Arc::new(TrainFrame::scoring(frame)?),
+      frame: Arc::new(TrainFrame::scoring(frame, true)?),
       held_out: spec.held_out.clone(),
     })
   }

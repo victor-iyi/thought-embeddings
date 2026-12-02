@@ -285,7 +285,9 @@ impl Planner {
       let info = self.frame.unit(unit).ok_or(GuardError::Role { unit })?;
       let mut slot = 0;
 
-      plan.packed_by_role[info.role as usize] += 1;
+      if let Some(role) = info.role {
+        plan.packed_by_role[role as usize] += 1;
+      }
 
       for &row in self.frame.members(unit) {
         let tokens = self.ladder.tokens(self.frame.length(row));

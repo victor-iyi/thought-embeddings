@@ -2,7 +2,7 @@
 
 use rayon::prelude::*;
 use the_store::Key;
-use the_view::{Frame, Role, Splits, UNSET, UnitMembers};
+use the_view::{Frame, NO_ROLE, Role, Splits, UNSET, UnitMembers};
 
 use super::GuardError;
 use crate::error::TrainError;
@@ -10,8 +10,9 @@ use crate::error::TrainError;
 /// What training knows of one unit: its role, who read it, in which task, which stimulus, and how long it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitInfo {
-  /// [`Role::Train`] or [`Role::Validation`]; no other role reaches a [`TrainFrame`].
-  pub role: Role,
+  /// [`Role::Train`] or [`Role::Validation`] in a frame training reads; in a held-out evaluation's frame any role, and
+  /// `None` for a gallery-only unit (a training subject's reading of a held-out stimulus, scored only as a candidate).
+  pub role: Option<Role>,
   /// The subject, a row of [`Frame::subjects`].
   pub subject: u32,
   /// The task, a row of [`Splits::task_names`].
@@ -54,7 +55,7 @@ pub struct UnitInfo {
 /// let train = TrainFrame::new(folded.clone(), &splits)?;
 ///
 /// assert!(!train.train().is_empty());
-/// assert!(train.train().iter().all(|&unit| train.unit(unit).is_some_and(|info| info.role == Role::Train)));
+/// assert!(train.train().iter().all(|&unit| train.unit(unit).is_some_and(|info| info.role == Some(Role::Train))));
 /// assert!(train.members(splits.members(0).role(Role::Test)[0]).is_empty(), "a held-out unit has no members here");
 /// # Ok(())
 /// # }
@@ -80,6 +81,9 @@ pub struct TrainFrame {
   /// The roles whose epochs may be packed, indexed by [`Role`]: training and validation, unless a held-out
   /// evaluation built this frame.
   packs: [bool; 4],
+  /// Whether the fold's gallery-only units are kept, and their epochs (which have no role) may be packed: only in a
+  /// held-out evaluation's frame.
+  gallery: bool,
 }
 
 impl TrainFrame {
@@ -92,28 +96,31 @@ impl TrainFrame {
   /// [`GuardError::NotFolded`] for a frame outside any fold; [`GuardError::Splits`] when a unit names a stimulus row
   /// `splits` does not have.
   pub fn new(frame: Frame, splits: &Splits) -> Result<Self, TrainError> {
-    let mut kept = Self::keeping(frame, &[Role::Train, Role::Validation])?;
+    let mut kept = Self::keeping(frame, &[Role::Train, Role::Validation], false)?;
     kept.near = near_pairs(&kept.info, splits)?;
 
     Ok(kept)
   }
 
-  /// Every unit of `frame` whose epochs have a role, held-out ones included, and no near-duplicate pairs: what the
-  /// one held-out evaluation embeds. Only [`HeldOutFrame`](super::HeldOutFrame) calls it, and only for a finished run.
+  /// Every unit of `frame` whose epochs have a role, held-out ones included, and its fold's gallery-only units when
+  /// `gallery`, with no near-duplicate pairs: what an embedding of the fold reads. Only
+  /// [`HeldOutFrame`](super::HeldOutFrame) (with them) and [`ModelFrame`](super::ModelFrame) (without) call it, and
+  /// never for training.
   ///
   /// # Errors
   ///
   /// [`GuardError::NotFolded`] for a frame outside any fold.
-  pub(super) fn scoring(frame: Frame) -> Result<Self, TrainError> {
-    Self::keeping(frame, &Role::ALL)
+  pub(super) fn scoring(frame: Frame, gallery: bool) -> Result<Self, TrainError> {
+    Self::keeping(frame, &Role::ALL, gallery)
   }
 
-  /// The units of `frame` whose role is one of `roles`, with no near-duplicate pairs yet.
+  /// The units of `frame` whose role is one of `roles`, and its gallery-only units when `gallery`, with no
+  /// near-duplicate pairs yet.
   ///
   /// # Errors
   ///
   /// [`GuardError::NotFolded`] for a frame outside any fold.
-  fn keeping(frame: Frame, roles: &[Role]) -> Result<Self, TrainError> {
+  fn keeping(frame: Frame, roles: &[Role], gallery: bool) -> Result<Self, TrainError> {
     if frame.fold_index().is_none() {
       return Err(GuardError::NotFolded.into());
     }
@@ -130,7 +137,11 @@ impl TrainFrame {
       .par_iter()
       .filter_map(|&unit| {
         let &first = members.of(unit).first()?;
-        let role = frame.role_of(first).filter(|&role| packs[role as usize])?;
+        let role = match frame.role_of(first) {
+          Some(role) if packs[role as usize] => Some(role),
+          None if gallery && frame.gallery_units().binary_search(&unit).is_ok() => None,
+          _ => return None,
+        };
 
         Some((
           unit,
@@ -151,7 +162,7 @@ impl TrainFrame {
       units
         .iter()
         .zip(&info)
-        .filter(|(_, info)| info.role == role)
+        .filter(|(_, info)| info.role == Some(role))
         .map(|(&unit, _)| unit)
         .collect()
     };
@@ -173,6 +184,7 @@ impl TrainFrame {
       epochs,
       near: Vec::new(),
       packs,
+      gallery,
     })
   }
 
@@ -252,6 +264,10 @@ impl TrainFrame {
 
   /// Whether an epoch of role code `role` (a [`Role`] as the packed batch numbers it) may be packed from this frame.
   pub(crate) fn packs(&self, role: u8) -> bool {
+    if role == NO_ROLE {
+      return self.gallery;
+    }
+
     self.packs.get(usize::from(role)).copied().unwrap_or(false)
   }
 

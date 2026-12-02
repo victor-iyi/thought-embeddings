@@ -26,7 +26,7 @@ pub(crate) const GAZE: &str = "gaze";
 pub(crate) struct Scorer {
   /// The dataset, as every card names it.
   pub dataset: String,
-  /// One reading per unit of the frame, every role.
+  /// One reading per unit the evaluation embeds: every role, and the fold's gallery-only units.
   pub readings: UnitReadings,
   /// The stored readings' key.
   pub readings_key: Key,
@@ -212,7 +212,7 @@ impl Scorer {
 
     if spec.is_text() {
       let texts = texts_of(&self.readings, candidates);
-      let lengths = Gallery::text_lengths(readings, &texts);
+      let lengths = Gallery::text_lengths_of(readings, candidates, &texts);
       let gallery = Gallery::text(spec, readings, queries, &texts, &lengths)?;
 
       return Ok(Built {
@@ -229,7 +229,7 @@ impl Scorer {
     })
   }
 
-  /// Scores `embeddings` (one row per reading, every role; rows no query or candidate reads may be zero) on `ask`'s
+  /// Scores `embeddings` (one row per reading; rows no query or candidate reads may be zero) on `ask`'s
   /// gallery, beside its default floors, found in the store or made and stored.
   ///
   /// # Errors

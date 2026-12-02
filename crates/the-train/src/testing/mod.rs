@@ -30,8 +30,8 @@ pub use counter::Counter;
 pub use pause::{PauseAnswers, pause_once_at};
 pub use read_probe::{ReadProbe, read_probe};
 pub use scratch::{
-  DEMO_RECIPE, DEMO_TRIALS_RECIPE, demo_catalogue, demo_plan_options, demo_stores, flex_compute, loso, scratch_spec,
-  test_compute, workspace,
+  DEMO_RECIPE, DEMO_TRIALS_RECIPE, demo_catalogue, demo_plan_options, demo_stores, flex_compute, loso, loso_stimulus,
+  scratch_spec, scratch_spec_under, test_compute, workspace,
 };
 pub use text::{HASHED_DIM, HashedText};
 pub use windowed::{WINDOWED_WINDOW, windowed_recipe, word_recipe};

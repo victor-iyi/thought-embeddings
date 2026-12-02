@@ -7,18 +7,18 @@
 
 mod embed;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::value::RawValue;
 use the_compute::{Compute, NUMERICS_EPOCH};
 use the_runs::artifacts::report_recipe;
 use the_store::{Artifact, Cancel, Determinism, Key, Outcome, Store};
 use the_verdict::artifacts::report::{Report as VerdictReport, ReportNotes, read_report, write_report};
-use the_verdict::{Embeddings, ModelFit, Normalised, VerdictError, length_probe};
+use the_verdict::{Embeddings, ModelFit, Normalised, Readings, Scorecard, VerdictError, length_probe};
 use the_view::Role;
 
 pub use embed::{EmbedRole, Embedded, StoredEmbeddings, embed, embed_with_readings};
-pub(crate) use embed::{HeldOut, Next, subset};
+pub(crate) use embed::{HeldOut, Next};
 
 #[cfg(all(test, feature = "testing"))]
 mod tests;
@@ -61,6 +61,64 @@ pub enum EvaluateError {
     /// Why.
     reason: String,
   },
+}
+
+// A fold that holds stimuli out keeps the training subjects' readings of them out of training. Never trained on, they
+// are the only other readers of a held-out stimulus, so a reader gallery has positives only with them. The report
+// holds both views, scoring the second only when a query keeps a positive, and the reader picks which to see.
+/// Whether a held-out report's reader galleries count the fold's gallery-only readings among their candidates.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::evaluate::GalleryReadings;
+///
+/// assert_eq!(GalleryReadings::default(), GalleryReadings::On);
+/// assert_eq!(GalleryReadings::On.label("cross_reader"), "cross_reader");
+/// assert_eq!(GalleryReadings::Off.label("cross_reader"), "cross_reader (no gallery-only readings)");
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, the_store::Closed)]
+#[closed(rename_all = "lowercase", kind = "gallery readings")]
+pub enum GalleryReadings {
+  /// Count them: a cross-reader gallery has the other readers of a held-out stimulus as positives.
+  #[default]
+  On,
+  /// Leave them out: candidates are the fold's own readings only.
+  Off,
+}
+
+/// What [`GalleryReadings::Off`] adds to a gallery's label.
+const WITHOUT: &str = " (no gallery-only readings)";
+
+impl GalleryReadings {
+  /// The report's label of gallery `label` scored this way.
+  #[must_use]
+  pub fn label(self, label: &str) -> String {
+    match self {
+      Self::On => label.to_owned(),
+      Self::Off => format!("{label}{WITHOUT}"),
+    }
+  }
+}
+
+// Every reader gallery's positive is another subject's reading of the query's stimulus (0 is no stimulus): with none
+// among the candidates, a scoring would fill every score source only to rank nothing.
+/// Whether some reading of `queries` has a reading of its stimulus by another subject among `candidates`.
+fn any_positive(readings: &Readings, queries: &[usize], candidates: &[usize]) -> bool {
+  let mut readers: HashMap<u64, HashSet<u32>> = HashMap::new();
+
+  for &row in candidates {
+    readers
+      .entry(readings.stimulus(row))
+      .or_default()
+      .insert(readings.subject(row));
+  }
+
+  queries.iter().filter(|&&row| readings.stimulus(row) != 0).any(|&row| {
+    readers
+      .get(&readings.stimulus(row))
+      .is_some_and(|subjects| subjects.iter().any(|&subject| subject != readings.subject(row)))
+  })
 }
 
 /// A held-out report: Verdict's report, its artifact's key, and each card as the JSON it was written as.
@@ -121,12 +179,46 @@ impl Report {
   /// One line: the first gallery's label and its first metric as Verdict prints it, basis included.
   #[must_use]
   pub fn headline(&self) -> String {
-    match self.verdict.cards.iter().next() {
-      Some((label, (_, card))) => match card.metrics.first() {
-        Some(metric) => format!("{label}: {metric}"),
-        None => format!("{label}: no metric"),
-      },
-      None => "no gallery was scored".to_owned(),
+    self.headline_with(GalleryReadings::default())
+  }
+
+  /// [`headline`](Self::headline), with the first gallery scored as `readings` says. A gallery scored one way only (a
+  /// text gallery, or any gallery of a fold without gallery-only readings) reads the same either way.
+  ///
+  /// # Examples
+  ///
+  /// ```no_run
+  /// use the_train::evaluate::{GalleryReadings, Report};
+  ///
+  /// fn both(report: &Report) -> [String; 2] {
+  ///   [report.headline(), report.headline_with(GalleryReadings::Off)]
+  /// }
+  /// ```
+  #[must_use]
+  pub fn headline_with(&self, readings: GalleryReadings) -> String {
+    let report = &self.verdict;
+    let without = &report.notes.without;
+    let line = |label: &str, card: &Scorecard| match card.metrics.first() {
+      Some(metric) => format!("{label}: {metric}"),
+      None => format!("{label}: no metric"),
+    };
+
+    // The first gallery scored with every candidate: a scoring without the gallery-only readings is its gallery's.
+    let Some((label, (_, card))) = report
+      .cards
+      .iter()
+      .find(|(label, _)| !without.values().any(|other| other == *label))
+    else {
+      return "no gallery was scored".to_owned();
+    };
+
+    let Some(other) = without.get(label).filter(|_| readings == GalleryReadings::Off) else {
+      return line(label, card);
+    };
+
+    match report.cards.get(other) {
+      Some((_, card)) => line(other, card),
+      None => format!("{other}: nothing to score, no query has a positive"),
     }
   }
 
@@ -274,18 +366,53 @@ pub(crate) fn score_leg(
   let embeddings = Normalised::new(vectors);
   let mut cards = BTreeMap::new();
 
+  // The rows with a role: everyone but the fold's gallery-only readings. A text gallery's candidates are texts, which
+  // those readings add none of, so it is scored on these once; a reader gallery is scored with the gallery-only
+  // readings among its candidates, and on these alone too when that leaves a query a positive.
+  let roled: Vec<usize> = everyone
+    .iter()
+    .copied()
+    .filter(|&row| readings.roles[row].is_some())
+    .collect();
+
+  let gallery_only = everyone.len() - roled.len();
+  let positives_without = gallery_only > 0 && any_positive(&readings.readings, &queries, &roled);
+  let mut without = BTreeMap::new();
+
   // One gallery after the other: Verdict's scoring of each already fills the pool.
   for &gallery in &spec.recipe.eval.galleries {
-    let ask = Ask {
-      spec: gallery,
-      queries: &queries,
-      candidates: &everyone,
-      model: &model,
-      resamples: spec.recipe.eval.resamples,
-    };
-    let cached = scorer.card(store, ask, &embeddings, cancel)?;
+    let label = gallery.label();
+    let mut ways = vec![(label.clone(), if gallery.is_text() { &roled } else { &everyone })];
 
-    cards.insert(gallery.label(), (cached.key, cached.card));
+    if gallery_only > 0 && !gallery.is_text() {
+      let other = GalleryReadings::Off.label(&label);
+
+      if positives_without {
+        ways.push((other.clone(), &roled));
+      }
+
+      without.insert(label, other);
+    }
+
+    for (label, candidates) in ways {
+      let ask = Ask {
+        spec: gallery,
+        queries: &queries,
+        candidates,
+        model: &model,
+        resamples: spec.recipe.eval.resamples,
+      };
+
+      // A banded gallery may still leave no query a positive without the gallery-only readings: that scoring then
+      // has no card, as the notes' pairing tells apart. The scoring the report stands on still fails loudly.
+      match scorer.card(store, ask, &embeddings, cancel) {
+        Ok(cached) => {
+          cards.insert(label, (cached.key, cached.card));
+        }
+        Err(TrainError::Verdict(VerdictError::NothingScored { .. })) if without.values().any(|o| *o == label) => {}
+        Err(error) => return Err(error),
+      }
+    }
   }
 
   let report = VerdictReport {
@@ -297,6 +424,8 @@ pub(crate) fn score_leg(
       floors_missing: missing,
       gaze: scorer.gaze_note(),
       parity: held.inputs.text.card.clone(),
+      gallery_only_readings: gallery_only,
+      without,
     },
   };
 

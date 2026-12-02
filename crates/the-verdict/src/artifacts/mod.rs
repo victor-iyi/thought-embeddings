@@ -11,7 +11,9 @@ pub mod text;
 
 pub use floors::{CachedFloor, CachedFloors, FloorCache};
 pub use gaze::{GAZE_VERSION, StoredGaze, stored_gaze};
-pub use readings::{StoredReadings, StoredUnitReadings, column_readings, frame_readings, unit_readings};
+pub use readings::{
+  StoredReadings, StoredUnitReadings, column_readings, frame_readings, scored_readings, unit_readings,
+};
 pub use scorecards::{CachedScorecard, SCORECARD_VERSION, ScorecardRequest, cached_scorecard};
 #[cfg(test)]
 pub(crate) use scorecards::{cached_scorecard_counted, cached_scorecard_metered};

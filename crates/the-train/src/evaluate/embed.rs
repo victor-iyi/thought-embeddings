@@ -3,8 +3,8 @@
 use the_compute::{Compute, DeviceSpec, NUMERICS_EPOCH};
 use the_runs::artifacts::{NO_ROLE, embeddings_recipe, publish_embeddings, read_embeddings};
 use the_store::{Artifact, Cancel, Key, Outcome, Store};
-use the_verdict::artifacts::{StoredUnitReadings, unit_readings};
-use the_verdict::{ReadingColumns, Readings, UnitReadings};
+use the_verdict::UnitReadings;
+use the_verdict::artifacts::{StoredUnitReadings, scored_readings, unit_readings};
 use the_view::Role;
 
 use crate::contrastive::{Inputs, LoadedModel, Weights, card_spec, rebuilt};
@@ -78,7 +78,7 @@ pub struct Embedded {
 pub(crate) struct HeldOut {
   /// The inputs, rebuilt from the record and checked to make the run's key.
   pub(crate) inputs: Inputs,
-  /// One reading per unit of the frame, every role, as stored.
+  /// One reading per unit of the frame that has a role in the fold or is one of its gallery-only units, in unit order.
   pub(crate) readings: StoredUnitReadings,
   /// Every reading's embedding.
   pub(crate) embeddings: StoredEmbeddings,
@@ -121,7 +121,7 @@ pub fn embed_with_readings(
     .filter(|&row| all.roles[row].is_some_and(|role| roles.contains(&role)))
     .collect();
 
-  let readings = subset(&readings.readings, &keep)?;
+  let readings = readings.readings.rows(&keep)?;
   let embeddings = StoredEmbeddings {
     units: keep.iter().map(|&row| all.units[row]).collect(),
     roles: keep.iter().map(|&row| all.roles[row]).collect(),
@@ -133,32 +133,6 @@ pub fn embed_with_readings(
   };
 
   Ok(Embedded { embeddings, readings })
-}
-
-/// The rows `keep` of `all`, in that order, with the name tables whole.
-///
-/// # Errors
-///
-/// Verdict's error for columns that do not validate.
-pub(crate) fn subset(all: &UnitReadings, keep: &[usize]) -> Result<UnitReadings, TrainError> {
-  let columns = all.readings.columns();
-  let pick = |column: &[u32]| keep.iter().map(|&row| column[row]).collect::<Vec<u32>>();
-
-  let readings = Readings::new(ReadingColumns {
-    subjects: columns.subjects.clone(),
-    tasks: columns.tasks.clone(),
-    subject: pick(&columns.subject),
-    task: pick(&columns.task),
-    stimulus: keep.iter().map(|&row| columns.stimulus[row]).collect(),
-    length: pick(&columns.length),
-    recording: columns.recording.as_deref().map(pick),
-  })?;
-
-  Ok(UnitReadings {
-    readings,
-    units: keep.iter().map(|&row| all.units[row]).collect(),
-    roles: keep.iter().map(|&row| all.roles[row]).collect(),
-  })
 }
 
 /// `run`'s inputs (`given`, when they are its own, else rebuilt from its record), and every reading of its fold
@@ -181,7 +155,14 @@ pub(super) fn held_out(
   let recipe = embeddings_recipe(&run.key(), NUMERICS_EPOCH)?;
   let found = store.get(&recipe.key())?;
   let inputs = inputs_of(store, run, given, cancel)?;
-  let readings = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
+  // Units the fold left out have no role: no model reads them and no score counts them, but for its gallery-only
+  // units, which are scored as candidates.
+  let readings = scored_readings(
+    store,
+    &inputs.frame,
+    unit_readings(store, &inputs.view, &inputs.frame, cancel)?,
+    true,
+  )?;
 
   if let Some(found) = found {
     let embeddings = stored_embeddings(&found)?;
@@ -235,8 +216,8 @@ fn inputs_of(store: &Store, run: &FinishedRun, given: Option<Inputs>, cancel: &C
   Ok(Inputs { spec, text, ..given })
 }
 
-/// Embeds every reading of `inputs`' fold by `run`'s selected weights and publishes them as `train.embeddings`, one
-/// row per reading of `stored`.
+/// Embeds every reading of `stored` (those of `inputs`' fold that have a role, and its gallery-only readings) by
+/// `run`'s selected weights and publishes them as `train.embeddings`, one row per reading.
 ///
 /// The device is the one the run was started with in mind: `compute`'s, or Flex when its `exec.eval_device` (as the
 /// run's record names it) says so. `next` runs while the last group's read is queued on the device.

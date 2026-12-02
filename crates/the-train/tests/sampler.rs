@@ -304,7 +304,7 @@ fn the_train_frame_holds_training_and_validation_units_only() -> Result<(), Box<
       train
         .validation()
         .iter()
-        .all(|&unit| train.unit(unit).is_some_and(|info| info.role == Role::Validation))
+        .all(|&unit| train.unit(unit).is_some_and(|info| info.role == Some(Role::Validation)))
     );
 
     for role in [Role::Test, Role::Calibration] {

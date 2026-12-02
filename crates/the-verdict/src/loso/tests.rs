@@ -52,6 +52,8 @@ fn report_of(cards: BTreeMap<String, (Key, Scorecard)>) -> Report {
       floors_missing: Vec::new(),
       gaze: GazeNote::NoGazeRoute,
       parity: serde_json::Value::Null,
+      gallery_only_readings: 0,
+      without: BTreeMap::new(),
     },
   }
 }
