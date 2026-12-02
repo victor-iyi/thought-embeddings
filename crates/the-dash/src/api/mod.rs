@@ -17,6 +17,8 @@
 //! GET /api/diff?runs=a,b,c              GET /api/pair?a=&b=&label=&metric=&role=
 //! GET /api/matrix?plan=&label=&metric=&role=
 //! GET /api/devices    /api/models    /api/library    /api/store    /api/artifacts/{key}
+//! GET /api/ops/options?parts=          GET /api/ops/command?action=
+//! GET /api/jobs     /api/jobs/{id}      /api/jobs/{id}/log?from=
 //! ```
 
 mod columns;
@@ -43,6 +45,7 @@ pub use now::free_bytes;
 pub(crate) use columns::RunColumns;
 pub(crate) use columns::{Columns, Tailed};
 pub(crate) use compare::ScoreRole;
+pub(crate) use library::registry;
 pub(crate) use now::{JUST_FINISHED, Note, Now, Plans, StoreDisk, now_message};
 pub(crate) use route::ApiRoute;
 pub(crate) use runs::{encoded, now_unix_ms, settle};
@@ -123,6 +126,11 @@ pub(crate) fn get(shared: &Shared, path: &[&str], request: &Request) -> Response
     ApiRoute::Library => library::library(shared),
     ApiRoute::Store => library::store(shared),
     ApiRoute::Artifact(key) => library::artifact(shared, key),
+    ApiRoute::OpsOptions => Ok(crate::ops::options(shared, request)),
+    ApiRoute::OpsCommand => Ok(crate::ops::command(shared, request)),
+    ApiRoute::Jobs => Ok(crate::ops::list(shared)),
+    ApiRoute::Job(id) => Ok(crate::ops::job(shared, id)),
+    ApiRoute::JobLog(id) => Ok(crate::ops::log(shared, id, request)),
   };
 
   answer.unwrap_or_else(|error| refusal(&error))

@@ -17,7 +17,7 @@ mod tail;
 mod tests;
 
 pub(crate) use claims::ClaimsCache;
-pub(crate) use hub::{Hub, Message, Scanned};
+pub(crate) use hub::{Hub, Message, Queue, Scanned};
 pub(crate) use tail::Tailer;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -31,7 +31,6 @@ use futures_util::stream::BoxStream;
 use the_runs::event::Line;
 use the_store::Key;
 use the_store::io::Lane;
-use tokio::sync::mpsc::Receiver;
 
 use crate::api::Sent;
 use crate::http::Shared;
@@ -121,7 +120,7 @@ struct Opening {
   /// Where each run stands after the opening.
   positions: Positions,
   /// The stream's queue.
-  receiver: Receiver<Message>,
+  receiver: Queue,
   /// The opening's frames: `retry:`, the newest `runs` and `now`, and every line the client missed.
   frames: Vec<Bytes>,
   /// Lets the stream go from the hub when the body goes.
@@ -264,7 +263,7 @@ struct Pump {
   /// Where each run stands.
   positions: Positions,
   /// The stream's queue.
-  receiver: Receiver<Message>,
+  receiver: Queue,
   /// Frames rendered and not yet given to hyper.
   ready: VecDeque<Bytes>,
   /// The stream in the hub, let go with the body.

@@ -34,8 +34,9 @@ pub(crate) use router::not_found;
 pub use server::{Dashboard, serve};
 
 use crate::api::{Built, Columns, Plans, StoreDisk};
-use crate::control::{Children, ControlError, Turns};
+use crate::control::{ControlError, Turns};
 use crate::error::DashError;
+use crate::ops::{Jobs, Workspace};
 use crate::stream::{ClaimsCache, Hub};
 use checks::Guard;
 use files::Files;
@@ -118,10 +119,10 @@ pub struct Limits {
   pub stream_runs: usize,
   /// Messages waiting for one stream before it is dropped.
   pub stream_queue: usize,
+  /// Bytes of messages waiting for one stream before it is dropped.
+  pub stream_bytes: usize,
   /// The widest series reply, in pixels.
   pub px: usize,
-  /// Children started to resume runs, at once.
-  pub children: usize,
   /// How often tier claims are listed, at most.
   pub claims_every: Duration,
   /// How long a control request waits for the trainer's acknowledgement.
@@ -129,6 +130,13 @@ pub struct Limits {
   /// How often the disk holding the store is read, `None` for never. A reading asks the file system that holds the
   /// store for its free space, on a thread of its own, so a slow mount never holds up an answer.
   pub disk_every: Option<Duration>,
+  /// Jobs that train nothing, started from the page, running at once; more wait in a queue.
+  pub jobs: usize,
+  /// Training jobs running at once; `None` for one per device this build trains on. Kept from 1 to
+  /// [`crate::ops::TRAINERS`].
+  pub trainers: Option<usize>,
+  /// How long a job asked to stop (by a cancel or the server's stop) has before its process group is killed.
+  pub job_grace: Duration,
 }
 
 impl Default for Limits {
@@ -142,11 +150,14 @@ impl Default for Limits {
       column_bytes: 256 << 20,
       stream_runs: 32,
       stream_queue: 1 << 10,
+      stream_bytes: 16 << 20,
       px: 4096,
-      children: 4,
       claims_every: Duration::from_secs(30),
       control_wait: Duration::from_secs(30),
       disk_every: Some(Duration::from_secs(30)),
+      jobs: crate::ops::JOBS,
+      trainers: None,
+      job_grace: crate::ops::GRACE,
     }
   }
 }
@@ -158,17 +169,22 @@ pub struct DashOptions {
   pub bind: IpAddr,
   /// The port; 0 for a free one.
   pub port: u16,
-  /// Whether `POST` requests (pause, resume, stop, seal) are served.
+  /// Whether `POST` requests (a run's pause, resume, stop and seal; jobs started and controlled) are served.
   pub control: bool,
   /// The token every request carries in its URL. Off loopback one is always required, and `None` makes one at
   /// start-up; on loopback one is required only when given.
   pub token: Option<String>,
-  /// The binary that resumes a stopped run as a child; `None` for this process's own.
+  /// The binary every job runs, a resume of a stopped run included; `None` for this process's own.
   pub exe: Option<PathBuf>,
   /// The tier whose claims are listed and through which a run on another machine is controlled.
   pub tier: Option<Arc<dyn Tier>>,
   /// The model registry; `None` reads the workspace's at each request.
   pub registry: Option<Registry>,
+  /// The host's reader of its workspace's catalogue and datasets, for the launch forms and the jobs' checks; `None`
+  /// offers none and leaves the names to each command's own checks.
+  pub workspace: Option<Arc<dyn Workspace>>,
+  /// The remote tier's folder, for the store's sync jobs; `None` when none is configured.
+  pub remote: Option<PathBuf>,
   /// The limits.
   pub limits: Limits,
 }
@@ -182,6 +198,8 @@ impl std::fmt::Debug for DashOptions {
       .field("token", &self.token.as_ref().map(|_| "(set)"))
       .field("exe", &self.exe)
       .field("tier", &self.tier.as_ref().map(|tier| tier.describe()))
+      .field("workspace", &self.workspace.as_ref().map(|_| "(host)"))
+      .field("remote", &self.remote)
       .field("limits", &self.limits)
       .finish_non_exhaustive()
   }
@@ -197,6 +215,8 @@ impl Default for DashOptions {
       exe: None,
       tier: None,
       registry: None,
+      workspace: None,
+      remote: None,
       limits: Limits::default(),
     }
   }
@@ -231,8 +251,14 @@ pub(crate) struct Shared {
   pub(crate) registry: Option<Registry>,
   /// The tier of claims and remote control.
   pub(crate) tier: Option<Arc<dyn Tier>>,
-  /// The binary that resumes a stopped run.
+  /// The binary that resumes a stopped run and runs every job.
   pub(crate) exe: Option<PathBuf>,
+  /// The host's reader of its workspace.
+  pub(crate) workspace: Option<Arc<dyn Workspace>>,
+  /// The remote tier's folder.
+  pub(crate) remote: Option<PathBuf>,
+  /// The jobs started from the page.
+  pub(crate) jobs: Jobs,
   /// The limits.
   pub(crate) limits: Limits,
   /// The disk the store is on, `None` when it is never read.
@@ -247,8 +273,6 @@ pub(crate) struct Shared {
   pub(crate) hub: Hub,
   /// Tier claims, listed on their own timer.
   pub(crate) claims: ClaimsCache,
-  /// Children that resume stopped runs.
-  pub(crate) children: Children,
   /// The turns of control requests to live trainers.
   pub(crate) turns: Turns,
   /// This machine's probe, for the Devices page; made when the page first asks.
@@ -282,6 +306,7 @@ pub(crate) fn shared(
   let control_token = crate::control::token()?;
   let url_token = url_token(address, options.token.as_deref())?;
   let limits = options.limits;
+  let trainers = crate::ops::trainers(&host.devices, limits.trainers);
 
   Ok(Shared {
     store: store.clone(),
@@ -289,14 +314,16 @@ pub(crate) fn shared(
     registry: options.registry.clone(),
     tier: options.tier.clone(),
     exe: options.exe.clone(),
+    workspace: options.workspace.clone(),
+    remote: options.remote.clone(),
+    jobs: Jobs::new(trainers, limits.jobs),
     limits,
     disk: StoreDisk::new(store.root(), limits.disk_every),
     files: Files::new(&control_token),
     guard: Guard::new(address, options.control, control_token, url_token),
     columns: Mutex::new(Columns::new(limits.column_runs, limits.column_bytes)),
-    hub: Hub::new(limits.stream_queue),
+    hub: Hub::new(limits.stream_queue, limits.stream_bytes),
     claims: ClaimsCache::new(options.tier.clone(), limits.claims_every),
-    children: Children::new(limits.children),
     turns: Turns::default(),
     probe: Mutex::new(None),
     stopping: AtomicBool::new(false),

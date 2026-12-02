@@ -110,30 +110,12 @@ export function sourcedItems(list, what = 'an item') {
 }
 
 /**
- * Asks run `id` to `pause`, `resume`, `stop` or `seal`. The request carries the page's control token and goes from the
- * page's own origin, as the server requires. Resolves to the server's answer (`did`: `acknowledged`, `started` or
- * `tier`); rejects with an {@link ApiError} (403 when control is off, 409, 429, 504).
+ * Asks run `id` to `pause`, `resume`, `stop` or `seal`. Resolves to the server's answer (`did`: `acknowledged`,
+ * `started` with the `job` and `command` of a resume admitted as a job, or `tier`); rejects with an {@link ApiError}
+ * (403 when control is off, 409, 503, 504).
  */
-export async function control(id, request) {
-  if (inlined()) {
-    throw new ApiError(403, 'a snapshot controls nothing', 'control');
-  }
-
-  const token = controlToken();
-
-  if (!token) {
-    throw new ApiError(403, 'this page holds no control token: control is off here', 'control');
-  }
-
-  const url = `/api/runs/${encodeURIComponent(id)}/control`;
-  const response = await fetch(url, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-The-Control': token },
-    body: JSON.stringify({ request }),
-  });
-
-  return answer(response, url);
+export function control(id, request) {
+  return postJson(`runs/${encodeURIComponent(id)}/control`, { request });
 }
 
 /** A run's short id, as the stream's message ids name it. */
@@ -142,15 +124,17 @@ function shortId(key) {
 }
 
 /**
- * The tab's one event stream. It carries the runs a page shows (`watch`), and always the `runs` and `now` messages.
- * Events: `runs` (`{ changed, removed }`, the list in `runs` already updated), `now` (the message, also in `now`),
- * `line` (`{ run, seq, source, line }`, each line once), and `status` (`connecting`, `open` or `closed`).
+ * The tab's one event stream. It carries the runs a page shows (`watch`), and always the `runs`, `now`, `jobs` and
+ * `job-log` messages. Events: `runs` (`{ changed, removed }`, the list in `runs` already updated), `now` (the
+ * message, also in `now`), `line` (`{ run, seq, source, line }`, each line once), `jobs` (`{ jobs }`, also in `jobs`), `job-log`
+ * (`{ id, to }`: job `id`'s log now ends at byte `to`), and `status` (`connecting`, `open` or `closed`).
  */
 export class Stream extends EventTarget {
   constructor() {
     super();
     this.runs = new Map();
     this.now = null;
+    this.jobs = [];
     this.status = 'closed';
     this.watched = [];
     this.seqs = new Map();
@@ -193,6 +177,10 @@ export class Stream extends EventTarget {
     source.addEventListener('runs', (event) => this.onRuns(event.data));
     source.addEventListener('now', (event) => this.onNow(event.data));
     source.addEventListener('line', (event) => this.onLine(event.data));
+
+    for (const name of ['jobs', 'job-log']) {
+      source.addEventListener(name, (event) => this.onMessage(name, event.data));
+    }
   }
 
   /**
@@ -304,6 +292,19 @@ export class Stream extends EventTarget {
     }
   }
 
+  /** A `jobs` or `job-log` message, dispatched as it came. */
+  onMessage(name, data) {
+    const message = parse(data);
+
+    if (message) {
+      if (name === 'jobs') {
+        this.jobs = message.jobs ?? [];
+      }
+
+      this.dispatchEvent(new CustomEvent(name, { detail: message }));
+    }
+  }
+
   /** A `line` message: dispatched once per run and `seq`, and only with its source. */
   onLine(data) {
     const message = parse(data);
@@ -332,4 +333,67 @@ function parse(data) {
     console.warn('a stream message did not read', error);
     return null;
   }
+}
+
+// ---------------------------------------------------------------- operations: jobs the dashboard starts
+
+/** The answer of a `POST /api/<path>` with `body` as JSON, carrying the control token as every POST must. */
+export async function postJson(path, body = {}) {
+  if (inlined()) {
+    throw new ApiError(403, 'a snapshot starts nothing', path);
+  }
+
+  const token = controlToken();
+
+  if (!token) {
+    throw new ApiError(403, 'this page holds no control token: control is off here', path);
+  }
+
+  const url = `/api/${path.replace(/^\/+/, '')}`;
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-The-Control': token },
+    body: JSON.stringify(body),
+  });
+
+  return answer(response, url);
+}
+
+/** The `parts` of what the launch forms need, with this machine's defaults (`GET /api/ops/options`); every part when none is named. */
+export function opsOptions(parts = []) {
+  return get(parts.length > 0 ? `ops/options?parts=${parts.join(',')}` : 'ops/options');
+}
+
+/**
+ * The command `action` runs, as the server would run it and checked as a start is (`GET /api/ops/command`): `{ label,
+ * argv, free_bytes }`, the free bytes where a push writes only when `free` asks (a read of the mount); served with
+ * control off too. Rejects with the server's refusal (400) for an action it refuses.
+ */
+export function opsCommand(action, { free = false } = {}) {
+  return get(`ops/command?action=${encodeURIComponent(JSON.stringify(action))}${free ? '&free=true' : ''}`);
+}
+
+/** The jobs this server holds, newest first, and its limit (`GET /api/jobs`). */
+export function listJobs() {
+  return get('jobs');
+}
+
+/** A job's log from byte `from` on (`GET /api/jobs/{id}/log?from=N`). */
+export function jobLog(id, from = 0) {
+  return get(`jobs/${encodeURIComponent(id)}/log?from=${Math.max(0, Math.floor(from))}`);
+}
+
+/** Starts the job `action` describes (`POST /api/jobs`); resolves to the new job. */
+export async function startJob(action) {
+  const reply = await postJson('jobs', { action });
+
+  return reply?.job ?? null;
+}
+
+/** Asks job `id` to `cancel`, `pause` or `resume`; resolves to the job as it now stands. */
+export async function askJob(id, ask) {
+  const reply = await postJson(`jobs/${encodeURIComponent(id)}/${ask}`);
+
+  return reply?.job ?? null;
 }

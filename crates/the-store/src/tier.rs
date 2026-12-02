@@ -15,7 +15,7 @@ mod upload;
 
 use std::path::Path;
 
-pub use dir::DirTier;
+pub use dir::{DirTier, TIER_MARKER};
 use serde::{Deserialize, Serialize};
 
 use crate::cancel::Cancel;
@@ -293,6 +293,16 @@ pub trait Tier: Send + Sync {
   /// [`StoreError::Io`].
   fn claim(&self, _name: &str, _claim: &Claim) -> Result<Claimed, StoreError> {
     Ok(Claimed::Unsupported)
+  }
+
+  /// Marks the tier as one when it is not marked yet: a tier made before its kind kept a marker gets one by the first
+  /// push that reaches it. The default keeps no marker.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s is [`StoreError::Io`] when the marker cannot be written.
+  fn mark(&self) -> Result<(), StoreError> {
+    Ok(())
   }
 
   /// Extends a claim and replaces its note; returns a request someone left for the holder, if any.

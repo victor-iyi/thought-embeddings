@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use rayon::prelude::*;
 
 use super::copy::Way;
-use super::mount::{MKDIR, READ, STAT};
+use super::mount::{MKDIR, READ, STAT, WRITE};
 use super::upload::Mode;
 use super::{Claim, Claimed, Tier, claims};
 use crate::cancel::Cancel;
@@ -16,14 +16,23 @@ use crate::io::{HASH, Lane, pool};
 use crate::key::Key;
 use crate::manifest::{MANIFEST, Manifest, parse_tier_copy};
 
+// Written only by the open that makes `objects/`, so opening a tier that exists costs no call more. A folder that
+// holds an `objects/` of its own (a git folder, say) is told apart from a tier by this file.
+/// The file at the root of a tier that says the folder is one: made with the tier.
+pub const TIER_MARKER: &str = "the-tier";
+
+/// What [`TIER_MARKER`] holds.
+const MARKER_TEXT: &[u8] = b"a remote tier of a thought-embeddings store\n";
+
 // Uploads go to a temporary name with the manifest written last, then are renamed into place. On filesystems where
 // rename is not atomic (Drive's FUSE mount among them) a reader can still meet a partial copy; it fails verification
 // and is fetched again, so correctness never rests on the rename.
 /// A tier backed by a directory: a mounted Google Drive folder, a network share or a second disk.
 ///
 /// Laid out like a store: `objects/<2 hex>/<key>/` holds each artifact and `tmp/` the uploads in progress. Beside
-/// them `claims/` holds one `<name>.json` per claim and a `<name>.request` left for its holder. Opening the tier makes
-/// `objects/` and `claims/`; `tmp/` and a shard under `objects/` are made by their first write.
+/// them `claims/` holds one `<name>.json` per claim and a `<name>.request` left for its holder, and [`TIER_MARKER`]
+/// says the folder is a tier. Opening the tier makes `objects/` and `claims/`, and the marker with a new `objects/`;
+/// `tmp/` and a shard under `objects/` are made by their first write.
 ///
 /// # Examples
 ///
@@ -63,8 +72,8 @@ impl DirTier {
   /// Opens a directory tier rooted at an absolute, existing directory (the mounted Drive folder, say).
   ///
   /// The root is never created: a drive that is not mounted is an error, not a new folder on local disk. The open
-  /// makes `objects/` and `claims/` under it (two calls on the mount) and nothing else: `tmp/` waits for the first
-  /// upload.
+  /// makes `objects/` and `claims/` under it (two calls on the mount), and [`TIER_MARKER`] when it made `objects/`
+  /// (one call more, once in the tier's life), and nothing else: `tmp/` waits for the first upload.
   ///
   /// The first claim call tests exclusive create on the mount: it makes `claims/` if missing, creates an empty
   /// `claims/.probe-<suffix>`, tries to create it again and removes it. A mount where that does not work (or where
@@ -87,6 +96,7 @@ impl DirTier {
   /// let tier = DirTier::open(drive.path())?;
   /// assert!(tier.describe().starts_with("dir:"));
   /// assert!(drive.path().join("objects").is_dir() && !drive.path().join("tmp").exists());
+  /// assert!(drive.path().join(the_store::TIER_MARKER).is_file());
   /// assert!(matches!(DirTier::open("relative/drive"), Err(StoreError::RelativeRemote(_))));
   /// assert!(matches!(DirTier::open(drive.path().join("unmounted")), Err(StoreError::RemoteMissing(_))));
   /// # Ok(())
@@ -120,7 +130,7 @@ impl DirTier {
   /// let probe = Probe::default();
   /// DirTier::open_with_probe(drive.path(), probe.clone())?;
   ///
-  /// assert_eq!(probe.total(), 2, "`objects/` and `claims/` made");
+  /// assert_eq!(probe.total(), 3, "`objects/`, its marker and `claims/` made");
   /// # Ok(())
   /// # }
   /// # #[cfg(not(feature = "testing"))]
@@ -147,7 +157,8 @@ impl DirTier {
 
   // The root is not looked at first: making `objects/` in it answers whether it is a directory, and only a failure
   // pays a second look, to tell a missing root from one that cannot be written.
-  /// The body of [`DirTier::open`], on a tier whose root and probe are set: two calls on the mount.
+  /// The body of [`DirTier::open`], on a tier whose root and probe are set: two calls on the mount, three on a new
+  /// tier.
   ///
   /// # Errors
   ///
@@ -160,7 +171,7 @@ impl DirTier {
     let objects = self.root.join("objects");
 
     match self.mount(MKDIR, || fs::create_dir(&objects)) {
-      Ok(()) => {}
+      Ok(()) => self.write_marker()?,
       Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
       Err(_) if !self.mount(STAT, || self.root.is_dir()) => return Err(StoreError::RemoteMissing(self.root)),
       Err(source) => return Err(StoreError::Io { path: objects, source }),
@@ -171,6 +182,19 @@ impl DirTier {
     let _ = self.mount(MKDIR, || fs::create_dir(&claims));
 
     Ok(self)
+  }
+
+  /// Writes [`TIER_MARKER`] at the root: one call on the mount.
+  ///
+  /// # Errors
+  ///
+  /// [`StoreError::Io`] when it cannot be written.
+  fn write_marker(&self) -> Result<(), StoreError> {
+    let marker = self.root.join(TIER_MARKER);
+
+    self
+      .mount(WRITE, || fs::write(&marker, MARKER_TEXT))
+      .map_err(|source| StoreError::Io { path: marker, source })
   }
 
   // The test is logged quietly when it fails: only a caller that asks for a claim has something to tell its user,
@@ -229,6 +253,15 @@ impl DirTier {
 impl Tier for DirTier {
   fn describe(&self) -> String {
     format!("dir:{}", self.root.display())
+  }
+
+  // A look, and a write only on a tier made before markers: one write per tier, ever.
+  fn mark(&self) -> Result<(), StoreError> {
+    if self.mount(STAT, || self.root.join(TIER_MARKER).is_file()) {
+      return Ok(());
+    }
+
+    self.write_marker()
   }
 
   fn has(&self, key: &Key) -> Result<bool, StoreError> {

@@ -173,6 +173,16 @@ def test_a_snapshot_of_a_run_is_one_html_file_kept_in_the_store(demo: the.DemoWo
         the.dash.snapshot(store, tmp_path / 'none.html', runs=['nothing-here'])
 
 
+def test_a_dashboard_served_from_python_reads_the_workspaces_catalogue(demo: the.DemoWorkspace) -> None:
+    """The launch forms offer the experiments of the store's workspace, as under the `the` binary."""
+    with the.dash.serve(the.Store(demo.store), port=0) as served:
+        with DIRECT.open(f'{served.url}api/ops/options?parts=experiments', timeout=30) as answer:
+            options = json.load(answer)
+
+    assert options['errors'] == []
+    assert 'demo' in [experiment['name'] for experiment in options['experiments']]
+
+
 def test_the_notebook_kit_is_the_dashboards_own_score_bar() -> None:
     """The modules a notebook draws with are the dashboard's files, and the stylesheet scopes its tokens to its box."""
     kit = the._native.dash._kit()

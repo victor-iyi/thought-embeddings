@@ -14,6 +14,8 @@
     <link rel="stylesheet" href="styles/parts/scores.css">
     <link rel="stylesheet" href="styles/parts/tables.css">
     <link rel="stylesheet" href="styles/parts/cards.css">
+    <link rel="stylesheet" href="styles/parts/forms.css">
+    <link rel="stylesheet" href="styles/parts/ops.css">
     <link rel="stylesheet" href="styles/pages.css">
     <!-- Styles only this page uses, so the dashboard's pages never load them. -->
     <style>
@@ -106,7 +108,7 @@
     </header>
     <main class="main" id="kit"></main>
     <script type="module">
-      import { badge, livePill, provenanceChip, roleChip, stateChip, STATES } from './parts/chips.js';
+      import { badge, jobStateChip, JOB_STATES, livePill, provenanceChip, roleChip, stateChip, STATES } from './parts/chips.js';
       import { compactScoreBar, scoreBar } from './parts/scorebar.js';
       import { curvePanel } from './parts/curve.js';
       import { SERIES_STYLE, swatch } from './parts/series.js';
@@ -114,7 +116,7 @@
       import { liveStrip, sparkline } from './parts/strip.js';
       import { lineage, lineageRows } from './parts/lineage.js';
       import { dataTable, tableSwitch } from './parts/table.js';
-      import { applyTheme, el, storedTheme, themeSwitch } from './parts/dom.js';
+      import { applyTheme, button, checkField, el, field, formGrid, formRow, logBox, notice, progressBar, storedTheme, themeSwitch, toast } from './parts/dom.js';
       import { Column } from './columns.js';
 
       // Everything on this page is synthetic, made by the code below, to show each component in each state.
@@ -324,7 +326,7 @@
       });
 
       const panels = el('div', { class: 'grid' });
-      section('Curves', 'Raw values faint with the smoothed line on top; work done again later as a faint dashed ghost behind its line, one stretch per crash, hidden by its legend switch and named with its source on hover; scores as dots with their intervals; chance and every floor dashed and labelled at the right edge. Focus a plot and use the arrow keys.', panels);
+      section('Curves', 'Raw values faint with the smoothed line on top; work done again later as a faint dashed ghost behind its line, one stretch per crash, hidden by its legend switch and named with its source on hover; scores as dots with their intervals; chance and every floor dashed and labelled beside the plot (at its right edge when the panel is narrow). Focus a plot and use the arrow keys.', panels);
       panels.append(curvePanel({ name: 'loss/total', title: 'Is it learning?', x: { label: 'units', unit: 'updates' }, unit: 'nats', series: [{ label: 'loss/total', column: loss }], sync: 'kit' }).element);
       panels.append(curvePanel({ name: 'rank percentile', title: 'Is it above its floors?', x: { label: 'units', unit: 'updates' }, series: [], scores, sync: 'kit' }).element);
 
@@ -496,6 +498,55 @@
       };
       const drawing = lineage(graph, { name: 'synthetic lineage', onOpen: () => {} });
       const lineageSwitch = tableSwitch(drawing, () => dataTable({ caption: 'synthetic lineage', columns: [{ key: 'from', label: 'from', numeric: false }, { key: 'to', label: 'to', numeric: false }, { key: 'kind', label: 'edge', numeric: false }], rows: lineageRows(graph) }), 'lineage');
+      const log = logBox({ maxLines: 200, label: 'A job log' });
+      log.append(Array.from({ length: 40 }, (_, index) => `[${String(index).padStart(2, '0')}] epoch ${1 + Math.floor(index / 8)} step ${index % 8}: loss ${(2 / (1 + index / 6)).toFixed(4)}`));
+      const knownBar = progressBar(0.42, 'epoch 3 of 7 · about 4 min left');
+      const unknownBar = progressBar(null, 'waiting for the first step');
+      const options = (...words) => words.map((word) => el('option', { text: word }));
+
+      section(
+        'Forms and actions',
+        'The parts of a page that starts work: buttons in four kinds and a small size, fields in auto-fitting columns, notices in four tones, a passing toast, a progress bar (known and unknown), a log box that keeps its newest lines, and a job state in every value.',
+        el(
+          'div',
+          { class: 'grid two' },
+          el(
+            'section',
+            { class: 'panel', 'aria-label': 'Buttons' },
+            el('header', null, el('h3', { text: 'Buttons' })),
+            formRow(button('Start training', { kind: 'primary', icon: 'play' }), button('Pause', { icon: 'pause' }), button('Cancel', { kind: 'danger', icon: 'stop' }), button('Details', { kind: 'ghost' })),
+            formRow(button('Start', { kind: 'primary', small: true }), button('Copy', { small: true }), button('Stop', { kind: 'danger', small: true }), button('Disabled', { disabled: true }), button('Toast', { class: 'push', onclick: () => toast('The job was queued.', { tone: 'success' }) })),
+            el('h3', { text: 'Job states' }),
+            el('div', { class: 'row' }, Object.keys(JOB_STATES).map((state) => jobStateChip(state))),
+          ),
+          el(
+            'section',
+            { class: 'panel', 'aria-label': 'Fields' },
+            el('header', null, el('h3', { text: 'Fields' })),
+            formGrid(
+              field('Experiment', el('select', null, options('berger', 'ghosts', 'demo')), { help: 'From the catalogue' }),
+              field('Seeds', el('input', { type: 'number', value: 3, min: 1 }), { help: 'One run per seed' }),
+              field('Note', el('input', { type: 'text', placeholder: 'optional' })),
+              checkField('Dry run', { checked: true, help: 'Plan only; start nothing' }),
+              field('Arguments', el('textarea', { rows: 3, placeholder: '--exec.devices flex:0' }), { wide: true }),
+            ),
+            formRow(button('Validate'), button('Start', { kind: 'primary', class: 'push' })),
+          ),
+          el(
+            'section',
+            { class: 'panel', 'aria-label': 'Notices and progress' },
+            el('header', null, el('h3', { text: 'Notices and progress' })),
+            notice('Control is on for this page.'),
+            notice('The job finished in 4 min 12 s.', { tone: 'success', title: 'Done.' }),
+            notice('Control is off: the commands are shown to copy.', { tone: 'warning' }),
+            notice('The run ended on an error: out of memory on metal:0.', { tone: 'danger', title: 'Failed.' }),
+            knownBar.node,
+            unknownBar.node,
+          ),
+          el('section', { class: 'panel', 'aria-label': 'Log' }, el('header', null, el('h3', { text: 'Log box' }), button('Clear', { small: true, onclick: () => log.clear() })), log.node),
+        ),
+      );
+
       section('Lineage', 'Artifacts left to right; a losing local copy is dashed and named. Each node opens Store.', el('div', { class: 'panel' }, el('header', null, el('h3', { text: 'Lineage' }), lineageSwitch.button), lineageSwitch.view));
     </script>
   </body>

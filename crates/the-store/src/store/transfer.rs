@@ -58,7 +58,8 @@ impl Store {
     }
   }
 
-  /// Publishes every local artifact the remote tier lacks. Returns how many were uploaded; 0 without a remote tier.
+  /// Publishes every local artifact the remote tier lacks, then marks the tier ([`Tier::mark`](crate::Tier::mark)) if it was not marked.
+  /// Returns how many were uploaded; 0 without a remote tier.
   ///
   /// Artifacts go one after another, oldest first, and the call stops at the first one that cannot be uploaded: the
   /// ones before it stay uploaded, the ones after it are not tried. Whether the tier holds each is asked first, of
@@ -100,6 +101,9 @@ impl Store {
       remote.publish_absent(&artifact.manifest, &artifact.dir)?;
       pushed += 1;
     }
+
+    // A push that went through marks a tier made before markers, so it is known as one from now on.
+    remote.mark()?;
 
     Ok(pushed)
   }

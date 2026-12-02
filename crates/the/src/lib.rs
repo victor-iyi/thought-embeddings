@@ -3,7 +3,7 @@
 //! The Rust API of thought-embeddings in one dependency. Every library crate of the workspace is re-exported under a
 //! short module name, so `the::store::Store` is `the_store::Store`.
 //!
-//! This crate adds six things of its own:
+//! This crate adds seven things of its own:
 //!
 //! - [`telemetry`] installs the one `tracing` subscriber every host shares.
 //! - [`dotenv`] reads the workspace's `.env`.
@@ -11,6 +11,7 @@
 //! - [`host_info`] describes the host to the dashboard, so the binary and the Python package send the same record.
 //! - [`obtain`] fetches datasets and models in one call, from ids and names; [`obtain_plan`] resolves them alone.
 //! - [`close`] ends a host's work in one order: note the interrupt, flush the publisher, wait for the-io's jobs.
+//! - [`workspace::Host`] reads the workspace for the dashboard's launch forms: its catalogue and its datasets.
 //!
 //! | Module | Crate | What it holds |
 //! |---|---|---|
@@ -53,6 +54,7 @@ mod obtain;
 pub mod telemetry;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod workspace;
 
 use the_compute::Settings;
 use the_dash::HostInfo;

@@ -103,34 +103,55 @@ fn devices_of(shared: &Shared, listed: Vec<RunSummary>) -> Result<Response, Dash
   }))
 }
 
-/// The registry: the one given at start-up, else the workspace's.
-fn registry(shared: &Shared) -> Result<Registry, DashError> {
-  match &shared.registry {
-    Some(registry) => Ok(registry.clone()),
+/// The registry: the one given at start-up, else the one of the workspace that holds the store, else the one found
+/// from the working directory.
+pub(crate) fn registry(shared: &Shared) -> Result<Registry, DashError> {
+  if let Some(registry) = &shared.registry {
+    return Ok(registry.clone());
+  }
+
+  match the_store::find_workspace(shared.store.root()) {
+    Some(workspace) => Ok(Registry::load(workspace)?),
     None => Ok(Registry::find()?),
   }
 }
 
-/// `GET /api/models`: each registry entry, and which of its files the store holds.
+/// `GET /api/models`: each registry entry, which of its files the store holds, and the text encoder this machine
+/// should use, with why.
 pub(super) fn models(shared: &Shared) -> Result<Response, DashError> {
   let registry = registry(shared)?;
-  let models = registry
+  let states = registry
     .entries()
     .iter()
-    .map(|entry| {
-      let state = the_hub::status(&shared.store, entry)?;
+    .map(|entry| Ok((entry, the_hub::status(&shared.store, entry)?)))
+    .collect::<Result<Vec<_>, DashError>>()?;
 
-      Ok(serde_json::json!({
+  let encoders: Vec<crate::ops::Encoder<'_>> = states
+    .iter()
+    .filter(|(entry, _)| entry.role == the_hub::source::Role::TextEncoder)
+    .map(|(entry, state)| crate::ops::Encoder {
+      name: &entry.name,
+      bytes: entry.source.files.iter().map(|file| file.bytes).sum(),
+      stored: state.complete(),
+    })
+    .collect();
+  let recommended = crate::ops::recommended(&shared.host.devices, &encoders)
+    .map(|(model, why)| serde_json::json!({ "model": model, "why": why }));
+
+  let models: Vec<serde_json::Value> = states
+    .iter()
+    .map(|(entry, state)| {
+      serde_json::json!({
         "entry": entry,
         "files": state.files,
         "complete": state.complete(),
         "missing_bytes": state.missing_bytes(),
         "fetch": state.fetch_command(),
-      }))
+      })
     })
-    .collect::<Result<Vec<_>, DashError>>()?;
+    .collect();
 
-  ok(&serde_json::json!({ "models": models }))
+  ok(&serde_json::json!({ "models": models, "recommended": recommended }))
 }
 
 /// `GET /api/library`: the parts the host lists, the registry's models by role, and the plans this store pins with

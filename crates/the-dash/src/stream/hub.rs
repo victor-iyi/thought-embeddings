@@ -1,15 +1,16 @@
-//! The streams open now, each with the runs it carries and a bounded queue; a stream whose queue is full is dropped,
-//! and its client reconnects from its last id. The hub also holds what the newest scan of the run list saw, and the
-//! requests that wait for the scan to catch up with the store.
+//! The streams open now, each with the runs it carries and a queue bounded in messages and in bytes; a stream whose
+//! queue is full is dropped, and its client reconnects from its last id. The hub also holds what the newest scan of the
+//! run list saw, and the requests that wait for the scan to catch up with the store.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use the_runs::list::RunSummary;
 use the_runs::reader;
 use the_store::{Cancel, Key};
-use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::oneshot;
 
@@ -39,9 +40,21 @@ pub(crate) enum Message {
   Runs(Arc<str>),
   /// The counts, the heartbeat and the home page's panels.
   Now(Arc<str>),
+  /// Every job of the server: `{"jobs": [...]}`.
+  Jobs(Arc<str>),
+  /// New output of one job, by its end offset: `{"id": ..., "to": ...}`.
+  JobLog(Arc<str>),
 }
 
 impl Message {
+  /// The bytes it holds, as a queue's byte bound counts them.
+  fn bytes(&self) -> usize {
+    match self {
+      Self::Line { body, .. } => body.len(),
+      Self::Runs(text) | Self::Now(text) | Self::Jobs(text) | Self::JobLog(text) => text.len(),
+    }
+  }
+
   /// The `line` message of line `seq` of `run`, `text` as the journal wrote it without its newline, read from
   /// `source` (the live folder, or a segment sealed before the tail saw the line there). Shown by the `#[cfg(test)]`
   /// test `two_streams_of_one_run_get_the_same_bytes_of_each_line`.
@@ -76,6 +89,8 @@ pub(crate) struct Scanned {
   /// The scans before this one.
   #[cfg_attr(not(test), expect(dead_code, reason = "read by the tests, which count the scans"))]
   pub(crate) scan: u64,
+  /// When the scan began: what it saw is no newer.
+  pub(crate) at: std::time::Instant,
 }
 
 /// One open stream.
@@ -87,6 +102,39 @@ struct Subscriber {
   runs: BTreeSet<Key>,
   /// Its queue.
   queue: Sender<Message>,
+  /// The bytes its queue holds now.
+  held: Arc<AtomicUsize>,
+}
+
+/// The receiving end of a stream's queue, which counts the bytes it hands out against the queue's byte bound.
+#[derive(Debug)]
+pub(crate) struct Queue {
+  /// The messages.
+  receiver: Receiver<Message>,
+  /// The bytes the queue holds now.
+  held: Arc<AtomicUsize>,
+}
+
+impl Queue {
+  /// The next message, waiting for one; `None` once the stream is closed.
+  pub(crate) async fn recv(&mut self) -> Option<Message> {
+    let message = self.receiver.recv().await?;
+    self.held.fetch_sub(message.bytes(), Ordering::Relaxed);
+
+    Some(message)
+  }
+
+  /// The next message, if one waits.
+  ///
+  /// # Errors
+  ///
+  /// [`TryRecvError::Empty`] when none waits, [`TryRecvError::Disconnected`] once the stream is closed.
+  pub(crate) fn try_recv(&mut self) -> Result<Message, TryRecvError> {
+    let message = self.receiver.try_recv()?;
+    self.held.fetch_sub(message.bytes(), Ordering::Relaxed);
+
+    Ok(message)
+  }
 }
 
 /// What the hub holds.
@@ -102,6 +150,8 @@ struct Inner {
   runs: Option<Arc<str>>,
   /// The newest `now` message.
   now: Option<Arc<str>>,
+  /// The newest `jobs` message.
+  jobs: Option<Arc<str>>,
   /// What the newest scan saw.
   scanned: Option<Arc<Scanned>>,
   /// The requests waiting for the scan's next pass.
@@ -124,19 +174,23 @@ pub(crate) struct Hub {
   inner: Mutex<Inner>,
   /// How many messages wait for one stream before it is dropped.
   queue: usize,
+  /// How many bytes of messages wait for one stream before it is dropped.
+  bytes: usize,
 }
 
 impl Hub {
-  /// No stream yet; each will hold at most `queue` waiting messages (at least one).
-  pub(crate) fn new(queue: usize) -> Self {
+  /// No stream yet; each will hold at most `queue` waiting messages and `bytes` of them (at least one message, of any
+  /// size).
+  pub(crate) fn new(queue: usize, bytes: usize) -> Self {
     Self {
       inner: Mutex::new(Inner::default()),
       queue: queue.max(1),
+      bytes,
     }
   }
 
   /// Opens a stream carrying `runs`; `None` once the server stops.
-  pub(crate) fn subscribe(&self, runs: BTreeSet<Key>) -> Option<(u64, Receiver<Message>)> {
+  pub(crate) fn subscribe(&self, runs: BTreeSet<Key>) -> Option<(u64, Queue)> {
     let mut inner = crate::locked(&self.inner);
 
     if inner.closed {
@@ -144,11 +198,17 @@ impl Hub {
     }
 
     let (queue, receiver) = channel(self.queue);
+    let held = Arc::new(AtomicUsize::new(0));
     let id = inner.next;
     inner.next += 1;
-    inner.subscribers.push(Subscriber { id, runs, queue });
+    inner.subscribers.push(Subscriber {
+      id,
+      runs,
+      queue,
+      held: Arc::clone(&held),
+    });
 
-    Some((id, receiver))
+    Some((id, Queue { receiver, held }))
   }
 
   /// Closes stream `id`.
@@ -188,13 +248,14 @@ impl Hub {
       .collect()
   }
 
-  /// The newest `runs` and `now` messages, as whole lists.
+  /// The newest `runs`, `now` and `jobs` messages, as whole lists.
   pub(crate) fn latest(&self) -> Vec<Message> {
     let inner = crate::locked(&self.inner);
 
     [
       inner.runs.clone().map(Message::Runs),
       inner.now.clone().map(Message::Now),
+      inner.jobs.clone().map(Message::Jobs),
     ]
     .into_iter()
     .flatten()
@@ -207,6 +268,14 @@ impl Hub {
 
     inner.runs = Some(runs);
     inner.now = Some(now);
+  }
+
+  /// Sends `jobs`, every job of the server, to every stream, and keeps it for streams that open later.
+  pub(crate) fn send_jobs(&self, jobs: Arc<str>) {
+    let mut inner = crate::locked(&self.inner);
+
+    inner.jobs = Some(Arc::clone(&jobs));
+    deliver(&mut inner.subscribers, None, &[Message::Jobs(jobs)], self.bytes);
   }
 
   /// Keeps what the newest scan saw, for readers of the run list.
@@ -254,8 +323,8 @@ impl Hub {
   }
 
   /// Sends `messages`, in order, to every stream that carries `run` (every stream for `None`), under one lock: the
-  /// first message a stream's queue has no room for drops that stream, and a stream whose receiver is gone goes
-  /// silently. Never waits: the queues are bounded and only tried.
+  /// first message a stream's queue has no room for, in messages or in bytes, drops that stream, and a stream whose
+  /// receiver is gone goes silently. Never waits: the queues are bounded and only tried.
   pub(crate) fn send_batch(&self, run: Option<&Key>, messages: &[Message]) {
     if messages.is_empty() {
       return;
@@ -266,7 +335,7 @@ impl Hub {
       super::counts::locked_for(run, 0, 1);
     }
 
-    deliver(&mut crate::locked(&self.inner).subscribers, run, messages);
+    deliver(&mut crate::locked(&self.inner).subscribers, run, messages, self.bytes);
   }
 
   /// [`Hub::send_batch`] for `run`'s lines: `rendered` when the caller rendered them, else what `render` gives,
@@ -305,28 +374,42 @@ impl Hub {
       &made
     };
 
-    deliver(&mut inner.subscribers, Some(run), messages);
+    deliver(&mut inner.subscribers, Some(run), messages, self.bytes);
 
     true
   }
 }
 
 /// Sends `messages`, in order, to each of `subscribers` that carries `run` (every one for `None`), as
-/// [`Hub::send_batch`] says.
+/// [`Hub::send_batch`] says; a queue holding something already takes no message past `bytes` in all.
 ///
 /// # Examples
 ///
 /// Shown through [`Hub::send_batch`] by the `#[cfg(test)]` test `a_batch_takes_each_lock_once`.
-fn deliver(subscribers: &mut Vec<Subscriber>, run: Option<&Key>, messages: &[Message]) {
+fn deliver(subscribers: &mut Vec<Subscriber>, run: Option<&Key>, messages: &[Message], bytes: usize) {
   subscribers.retain(|subscriber| {
     if run.is_some_and(|run| !subscriber.runs.contains(run)) {
       return true;
     }
 
     for message in messages {
+      let size = message.bytes();
+      let before = subscriber.held.fetch_add(size, Ordering::Relaxed);
+
+      if before > 0 && before + size > bytes {
+        subscriber.held.fetch_sub(size, Ordering::Relaxed);
+        tracing::info!(
+          stream = subscriber.id,
+          "a slow stream was dropped; its client reconnects"
+        );
+
+        return false;
+      }
+
       match subscriber.queue.try_send(message.clone()) {
         Ok(()) => {}
         Err(TrySendError::Full(_)) => {
+          subscriber.held.fetch_sub(size, Ordering::Relaxed);
           tracing::info!(
             stream = subscriber.id,
             "a slow stream was dropped; its client reconnects"

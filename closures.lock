@@ -1,10 +1,10 @@
 # Written by `cargo run -p the-testguard -- closures`. Never edited by hand.
 lock = "4b975be334a894177271392fb5075f4be54880342edf30739dbafc94d751165b"
-manifests = "8ef237ab18dc31be2036eda030bfe68eabd9a90065db0127c93c63058b02b661"
+manifests = "2b2526c89b66e22c94fccb6e61cb6a05925ca1bb69c1417f87f5db20f8e35bcc"
 
 [closure.the]
-packages = 432
-hash = "635c5f15a4083521d51613a093728be7604b697066906dcb50982515e1f0927c"
+packages = 433
+hash = "e48a09d1e095524c5f19227757486610b40857dc13d76bf3e1cf13073e38dbe4"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -285,6 +285,7 @@ list = [
   "sha2 0.11.2",
   "sharded-slab 0.1.7",
   "shlex 2.0.1",
+  "signal-hook-registry 1.4.8",
   "simd_cesu8 1.2.0",
   "simdutf8 0.1.5",
   "slab 0.4.12",
@@ -504,8 +505,8 @@ list = [
 ]
 
 [closure.the-bench]
-packages = 433
-hash = "d64a096a1a17d4d5c5e9f23a6ff0b3ebe2468015f7443429ed95b09274351d60"
+packages = 434
+hash = "40ee452d6e69f13a81e9ac1ca268ef5147ed085f09a27ce79667863f15a51eea"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -786,6 +787,7 @@ list = [
   "sha2 0.11.2",
   "sharded-slab 0.1.7",
   "shlex 2.0.1",
+  "signal-hook-registry 1.4.8",
   "simd_cesu8 1.2.0",
   "simdutf8 0.1.5",
   "slab 0.4.12",
@@ -1636,8 +1638,8 @@ list = [
 ]
 
 [closure.the-dash]
-packages = 181
-hash = "3de12f53b256825cc8d8c407fbd6195740b4b984fc8f3b5478c64f464c851258"
+packages = 183
+hash = "b54a0b07bcc6531466820580b5617b1d679d93b00e29d965b9ecb44ba397b892"
 list = [
   "arrayvec 0.7.9",
   "atomic-waker 1.1.2",
@@ -1675,6 +1677,7 @@ list = [
   "digest 0.11.3",
   "either 1.19.0",
   "encode_unicode 1.0.0",
+  "errno 0.3.15",
   "find-msvc-tools 0.1.16",
   "flate2 1.1.11",
   "fnv 1.0.7",
@@ -1740,6 +1743,7 @@ list = [
   "sha2 0.11.2",
   "sharded-slab 0.1.7",
   "shlex 2.0.1",
+  "signal-hook-registry 1.4.8",
   "slab 0.4.12",
   "smallvec 1.16.6",
   "socket2 0.6.5",
@@ -2652,8 +2656,8 @@ list = [
 ]
 
 [closure.the-py]
-packages = 701
-hash = "8616112ed2d271593695b3ef58d2ee08d4a827f0a3c1b7a07b94e418af410134"
+packages = 702
+hash = "fc7c0cfb0ce6901ca2e38a940ff8fe9939d251f92c5434c8b91752f93ef98a6d"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -3141,6 +3145,7 @@ list = [
   "shlex 1.3.0",
   "shlex 2.0.1",
   "shuttle 0.8.1",
+  "signal-hook-registry 1.4.8",
   "simd_cesu8 1.2.0",
   "simdutf8 0.1.5",
   "simsimd 6.5.16",

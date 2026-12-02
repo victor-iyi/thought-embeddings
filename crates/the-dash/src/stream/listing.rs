@@ -53,7 +53,8 @@ pub(super) fn scan_and_send(shared: &Shared, listing: &mut Listing) -> Result<()
   #[cfg(test)]
   super::counts::scanned_on(shared.store.root(), std::thread::current().name());
 
-  listing.scanner.next(&shared.store, Instant::now())?;
+  let at = Instant::now();
+  listing.scanner.next(&shared.store, at)?;
 
   let listed = listing.scanner.summaries();
   let mut summaries = listed.clone();
@@ -150,6 +151,7 @@ pub(super) fn scan_and_send(shared: &Shared, listing: &mut Listing) -> Result<()
     head,
     now,
     scan: listing.scans,
+    at,
   }));
   listing.scans += 1;
 

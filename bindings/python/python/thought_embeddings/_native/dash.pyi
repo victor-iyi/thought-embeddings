@@ -84,7 +84,11 @@ class Dashboard:
     def running(self, /) -> bool:
         """Whether the server still runs."""
     def stop(self, /) -> None:
-        """Stops accepting, ends every event stream and waits for the server's threads; a second call does nothing.
+        """Stops its jobs, then the server; a second call does nothing.
+
+        No job starts from now on. Each training job is asked to stop through its run's own control (it saves a state),
+        every other job is sent SIGTERM, and whatever still runs after the grace (30 s) is killed. Then the server stops
+        accepting, ends every event stream and waits for its threads.
 
         Raises:
             DashError: A thread of the server failed.
@@ -117,14 +121,15 @@ def serve(
 ) -> Dashboard:
     """Serves the dashboard on this store from threads of this process, and returns at once.
 
-    Off loopback every request needs the token the URL carries, and pause, resume, stop and seal are refused. A
-    stopped run is resumed by starting the `the` binary found on `PATH`.
+    Off loopback every request needs the token the URL carries, and control is refused. Every job, a resume of a
+    stopped run included, runs the `the` binary found on `PATH`.
 
     Args:
         store (Store): The store, read only except for the requests sent to runs.
         bind (str): The address to bind.
         port (SupportsIndex): The port; 0 for a free one.
-        control (bool): Whether pause, resume, stop and seal are served.
+        control (bool): Whether control is served: a run's pause, resume, stop and seal, and jobs started from the page
+            (training, checks, store pushes, downloads).
         cancel (Cancel | None): Stops the start when fired; Ctrl-C fires only the call's own child of it. A dashboard
             already running is stopped with its `stop()`.
 
@@ -192,7 +197,8 @@ def start_serve(
         store (Store): The store, read only except for the requests sent to runs.
         bind (str): The address to bind.
         port (SupportsIndex): The port; 0 for a free one.
-        control (bool): Whether pause, resume, stop and seal are served.
+        control (bool): Whether control is served: a run's pause, resume, stop and seal, and jobs started from the page
+            (training, checks, store pushes, downloads).
         cancel (Cancel | None): Stops the start when fired. A dashboard already running is stopped with its `stop()`.
 
     Returns:

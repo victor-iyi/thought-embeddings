@@ -43,6 +43,16 @@ pub(crate) enum ApiRoute<'a> {
   Store,
   /// `artifacts/{key}`.
   Artifact(&'a str),
+  /// `ops/options`.
+  OpsOptions,
+  /// `ops/command`.
+  OpsCommand,
+  /// `jobs`.
+  Jobs,
+  /// `jobs/{id}`.
+  Job(&'a str),
+  /// `jobs/{id}/log`.
+  JobLog(&'a str),
 }
 
 impl<'a> ApiRoute<'a> {
@@ -69,6 +79,11 @@ impl<'a> ApiRoute<'a> {
       ["library"] => Self::Library,
       ["store"] => Self::Store,
       ["artifacts", key] => Self::Artifact(key),
+      ["ops", "options"] => Self::OpsOptions,
+      ["ops", "command"] => Self::OpsCommand,
+      ["jobs"] => Self::Jobs,
+      ["jobs", id] => Self::Job(id),
+      ["jobs", id, "log"] => Self::JobLog(id),
       _ => return None,
     })
   }
@@ -91,6 +106,9 @@ mod tests {
       Some(ApiRoute::RunExport("a"))
     );
     assert_eq!(ApiRoute::parse(&["artifacts", "k"]), Some(ApiRoute::Artifact("k")));
+    assert_eq!(ApiRoute::parse(&["ops", "options"]), Some(ApiRoute::OpsOptions));
+    assert_eq!(ApiRoute::parse(&["ops", "command"]), Some(ApiRoute::OpsCommand));
+    assert_eq!(ApiRoute::parse(&["jobs", "j1", "log"]), Some(ApiRoute::JobLog("j1")));
 
     for unknown in [
       &[][..],
@@ -98,6 +116,8 @@ mod tests {
       &["runs", "a", "nothing"],
       &["runs", "a", "series", "more"],
       &["artifacts"],
+      &["ops"],
+      &["jobs", "j1", "pause"],
     ] {
       assert_eq!(ApiRoute::parse(unknown), None, "{unknown:?}");
     }

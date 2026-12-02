@@ -22,10 +22,10 @@ export async function recipeTab(data, context) {
 
     return el(
       'pre',
-      { class: 'mono panel', style: { overflow: 'auto', margin: '0' }, 'aria-label': caption },
+      { class: 'mono panel recipe-lines', 'aria-label': caption },
       rows.map(([path, inner]) => {
         const marked = differing.has(path);
-        return el('div', { style: marked ? { background: 'var(--tint-caution)' } : null }, `${marked ? '± ' : '  '}${path} = ${JSON.stringify(inner)}`);
+        return el('div', { dataset: { marked: String(marked) } }, `${marked ? '± ' : '  '}${path} = ${JSON.stringify(inner)}`);
       }),
     );
   };

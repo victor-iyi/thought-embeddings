@@ -16,6 +16,15 @@
   --text: light-dark(#161A26, #E8ECF4);
   --text-muted: light-dark(#5A6478, #9AA3B5);
   --header: light-dark(#1E2536, #E8ECF4);
+  --surface-hover: light-dark(#F3F5F9, #20263A);
+
+  /* Actions: the fill of a primary or a danger button and the ink that reads on it. */
+  --accent: light-dark(#0B7A70, #2DD4A7);
+  --accent-hover: light-dark(#09665E, #5EE0BE);
+  --accent-ink: light-dark(#FFFFFF, #0F1218);
+  --danger: light-dark(#BE3150, #FB7185);
+  --danger-hover: light-dark(#A12843, #FD9AA9);
+  --danger-ink: light-dark(#FFFFFF, #0F1218);
 
   /* Roles: colour is meaning, and every role is also carried by a glyph, a word or a shape. */
   --role-model: light-dark(#0E9488, #2DD4A7);
@@ -54,7 +63,11 @@
   --tint-caution: color-mix(in srgb, var(--role-caution) 14%, transparent);
   --tint-floor: color-mix(in srgb, var(--role-floor) 10%, transparent);
   --tint-evaluation: color-mix(in srgb, var(--role-evaluation) 12%, transparent);
-  --shadow: 0 6px 24px color-mix(in srgb, #000 16%, transparent);
+  --tint-danger: color-mix(in srgb, var(--danger) 12%, transparent);
+
+  /* Elevation: a card rests on the page; a menu, a dialog and a toast float over it. */
+  --shadow-card: 0 1px 2px color-mix(in srgb, #000 6%, transparent), 0 1px 3px color-mix(in srgb, #000 4%, transparent);
+  --shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent), 0 2px 6px color-mix(in srgb, #000 8%, transparent);
 
   /* The one spacing scale: every gap, padding and margin is one of these. */
   --space-1: 4px;
@@ -72,17 +85,27 @@
   --text-lg: 16px;
   --text-xl: 20px;
   --text-2xl: 26px;
+  --weight-medium: 500;
   --weight-strong: 600;
 
   --font: Poppins, system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace;
-  --radius: 10px;
-  --radius-small: 6px;
+  --radius: 12px;
+  --radius-small: 7px;
+  --radius-pill: 999px;
   --gutter: var(--space-4);
-  --rail: 208px;
-  --rail-narrow: 60px;
+  --rail: 224px;
+  --rail-narrow: 64px;
   --bar: 56px;
+  --page-max: 1680px;
+
+  /* Controls: one height for a button, an input and a select, and a smaller one for dense rows. */
+  --control: 32px;
+  --control-small: 26px;
+
   --focus: var(--role-evaluation);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent);
+  --ease: 120ms ease-out;
 }
 
 :root[data-theme='light'] {

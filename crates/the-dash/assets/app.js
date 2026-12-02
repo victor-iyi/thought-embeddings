@@ -1,16 +1,19 @@
-// The page shell: the rail, the top bar (title, counts, the live pill, control, the theme switch), routing by the
-// address's fragment, and the one event stream every page shares. Pages are the modules under `views/`; each exports
-// `mount(root, context)` and may return `{ update(route), unmount() }`.
+// The page shell: the rail, the top bar (title, counts, the go-to palette, the live pill, control, the theme switch),
+// routing by the address's fragment, and the one event stream every page shares. Pages are the modules under `views/`;
+// each exports `mount(root, context)` and may return `{ update(route), unmount() }`. A page whose module cannot be
+// read shows a "not available" panel, so a build that lacks a page still opens every other one.
 
 import { ApiError, Stream, control, controlToken, get, sourced, sourcedItems } from './api.js';
 import { ColumnStore } from './columns.js';
 import { inlined } from './snapshot.js';
 import { livePill, stateChip, STATES } from './parts/chips.js';
 import { applyTheme, count, cutParts, el, icon, pathIcon, storedTheme, themeSwitch } from './parts/dom.js';
+import { palette } from './parts/palette.js';
 
-/** The pages of the rail, in order: route, label, view module, and the icon's path data. */
-const PAGES = [
+/** The pages of the rail, in order: route, label, view module, the icon's path data, and whether only a server has it. */
+const ALL_PAGES = [
   { route: 'now', label: 'Now', view: 'now', path: 'M1.5 8.5h3l2-5 3 9 2-4h3' },
+  { route: 'ops', label: 'Operate', view: 'ops', live: true, path: 'M2 4h6M11 4h3M2 8h2M7 8h7M2 12h8M13 12h1M9.5 2.5v3M5.5 6.5v3M11.5 10.5v3' },
   { route: 'runs', label: 'Runs', view: 'runs', path: 'M2 3.5h12M2 8h12M2 12.5h12' },
   { route: 'matrix', label: 'Matrix', view: 'matrix', path: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z' },
   { route: 'compare', label: 'Compare', view: 'compare', path: 'M1.5 12l4-5 3 3 6-7M1.5 13.5h13' },
@@ -18,15 +21,20 @@ const PAGES = [
   { route: 'models', label: 'Models', view: 'models', path: 'M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5' },
   { route: 'library', label: 'Library', view: 'library', path: 'M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12' },
   { route: 'store', label: 'Store', view: 'store', path: 'M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5' },
+  { route: 'sync', label: 'Sync', view: 'sync', live: true, path: 'M13.5 6.5A5.6 5.6 0 0 0 3.2 5M2.5 2v3.2h3.2M2.5 9.5A5.6 5.6 0 0 0 12.8 11M13.5 14v-3.2h-3.2' },
 ];
+
+// A snapshot has no server to start a job on or to sync: its pages that only start work are left out.
+/** The pages this page shows: every page on a server, those that need none in a snapshot. */
+const PAGES = ALL_PAGES.filter((page) => !page.live || !inlined());
 
 /** Routes that are not in the rail, and the rail entry each highlights. */
 const INNER = { run: { view: 'run', within: 'runs', label: 'Run' } };
 
-/** The states the top bar counts, in the order it shows them. */
 /** How long the page waits for the stream's first `runs` and `now` messages before it reads them itself. */
 const FIRST_MESSAGES_MS = 3000;
 
+/** The states the top bar counts, in the order it shows them. */
 const COUNTED = ['running', 'paused', 'preparing', 'finishing', 'stale', 'failed', 'stopped'];
 
 /** The route the address's fragment names: `#/page/part/part?key=value`. */
@@ -69,6 +77,7 @@ const parts = {
   }),
   version: el('span', { class: 'muted' }),
   theme: themeSwitch(),
+  palette: null,
 };
 
 /** Builds the shell into `root`. */
@@ -89,16 +98,28 @@ function build(root) {
   // A button, not a link: the fragment is the router's, so a link to `#main` would change page.
   const skip = el('button', { type: 'button', class: 'skip', text: 'Skip to the page', onclick: () => parts.main.focus() });
 
+  // The go-to palette: every page and every run by name, opened by its button, Ctrl or Cmd with K, or `/`.
+  parts.palette = palette({
+    pages: () => PAGES.map((page) => ({ label: page.label, hint: 'page', hash: `#/${page.route}` })),
+    runs: () => [...shell.stream.runs.values()].map((run) => ({ label: run.name ?? run.key, hint: run.state, hash: `#/run/${encodeURIComponent(run.key)}` })),
+    navigate: (hash) => (location.hash = hash),
+  });
+
   root.replaceChildren(
     skip,
     el(
       'div',
       { class: 'shell' },
-      el('div', { class: 'brand' }, el('span', { class: 'mark', 'aria-hidden': 'true', text: 'the' }), el('span', { class: 'brand-name', text: 'thought-embeddings' })),
-      el('header', { class: 'topbar' }, parts.menu, parts.title, parts.counts, parts.pill, parts.control, parts.theme),
-      parts.rail,
+      el(
+        'aside',
+        { class: 'side' },
+        el('a', { class: 'brand', href: '#/now', title: 'thought-embeddings' }, el('span', { class: 'mark', 'aria-hidden': 'true', text: 'the' }), el('span', { class: 'brand-name', text: 'thought-embeddings' })),
+        parts.rail,
+      ),
+      el('header', { class: 'topbar' }, parts.menu, parts.title, parts.counts, parts.palette.button, parts.pill, parts.control, parts.theme),
       el('div', { class: 'shell-main' }, parts.banner, parts.main),
     ),
+    parts.palette.dialog,
   );
 
   // On a phone the theme switch moves into the pages menu, so the top bar keeps two short lines.
@@ -223,13 +244,26 @@ async function navigate() {
   shell.view = view;
   parts.main.replaceChildren();
 
-  try {
-    const module = await import(`./views/${view}.js`);
+  let module;
 
-    if (shell.view !== view) {
-      return;
+  try {
+    module = await import(`./views/${view}.js`);
+  } catch (error) {
+    console.error(error);
+
+    if (shell.view === view) {
+      parts.main.replaceChildren(unavailable(label));
     }
 
+    return;
+  }
+
+  // Another page was asked for while this one loaded.
+  if (shell.view !== view) {
+    return;
+  }
+
+  try {
     if (typeof module.mount !== 'function') {
       parts.main.replaceChildren(el('div', { class: 'empty' }, el('h2', { text: label }), el('p', { text: 'This page has nothing to show yet.' })));
       return;
@@ -242,6 +276,17 @@ async function navigate() {
       el('div', { class: 'empty', role: 'alert' }, el('h2', { text: `${label} could not open` }), el('p', { class: 'mono', text: String(error?.message ?? error) })),
     );
   }
+}
+
+/** The panel a page shows when its module cannot be read: this build has no such page, or it failed to load. */
+function unavailable(label) {
+  return el(
+    'div',
+    { class: 'empty', role: 'status' },
+    el('h2', { text: `${label} is not available` }),
+    el('p', { text: 'This build of the dashboard could not load the page. It may not ship it yet; every other page still works.' }),
+    el('p', null, el('a', { class: 'button', href: '#/now', text: 'Go to Now' })),
+  );
 }
 
 /**

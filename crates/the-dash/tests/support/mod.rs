@@ -541,3 +541,79 @@ pub fn release(specs: &[Synthetic]) -> Checked {
 pub fn live_source(value: &serde_json::Value, what: &str) -> bool {
   value["source"]["live"] == what && value["source"]["read_unix_ms"].is_u64()
 }
+
+/// A stand-in for the `the` binary, so a job never trains for real: it prints its arguments, then by its command
+/// fails at once (`verify`), ends at once (`status`), or prints a tick every tenth of a second for a minute, deaf to
+/// SIGTERM for `warm`.
+pub const FAKE_THE: &str = r#"#!/bin/sh
+echo "argv: $*"
+case "$*" in
+  *verify*) echo "oops" >&2; exit 3 ;;
+  *status*) echo "status: done"; exit 0 ;;
+  *warm*) trap '' TERM ;;
+esac
+i=0
+while [ "$i" -lt 600 ]; do
+  echo "tick $i"
+  i=$((i + 1))
+  sleep 0.1
+done
+"#;
+
+/// Writes [`FAKE_THE`] into `dir`, executable, and returns its path.
+///
+/// # Errors
+///
+/// When it cannot be written.
+pub fn fake_the(dir: &std::path::Path) -> Result<std::path::PathBuf, Failure> {
+  let path = dir.join("the");
+  std::fs::write(&path, FAKE_THE)?;
+
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+  }
+
+  Ok(path)
+}
+
+/// `POST path` with `body` from the server's own origin with its control token.
+///
+/// # Errors
+///
+/// As [`exchange`].
+pub fn post_own(dashboard: &Dashboard, path: &str, body: &str) -> Result<Reply, Failure> {
+  let address = dashboard.address().to_string();
+  let origin = format!("http://{address}");
+
+  post(&address, path, body, Some(&origin), Some(dashboard.control_token()))
+}
+
+/// Job `id` once `until` holds for it, read every 50 ms for at most [`PATIENCE`].
+///
+/// # Errors
+///
+/// When it does not hold in time, or the job cannot be read.
+pub fn job_until(
+  address: &str,
+  id: &str,
+  until: impl Fn(&serde_json::Value) -> bool,
+) -> Result<serde_json::Value, Failure> {
+  let deadline = Instant::now() + PATIENCE;
+
+  loop {
+    let job = get(address, &format!("/api/jobs/{id}"))?.json()?["job"].clone();
+
+    if until(&job) {
+      return Ok(job);
+    }
+
+    if Instant::now() > deadline {
+      return Err(format!("job {id} never got there: {job}").into());
+    }
+
+    std::thread::sleep(Duration::from_millis(50));
+  }
+}

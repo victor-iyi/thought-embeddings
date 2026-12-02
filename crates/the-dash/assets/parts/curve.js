@@ -2,15 +2,25 @@
 // time-weighted moving average with its start corrected); scores are never smoothed, each is a dot with its interval.
 // Work a later attempt did again is never on a series' line: it is a ghost behind it, one dashed stretch per attempt
 // that wrote it, shown until the legend's "done again later" switch hides it, and named with its source on hover.
-// A panel with scores carries the chance line and every floor line, dashed and labelled at the right edge, so a curve
-// that never clears its floor is plain to see. Held-out numbers never appear on a curve: a score of any role but
-// `validation` is refused. Every series has its own dash and marker as well as its colour, the legend takes focus,
-// the arrow keys step the cursor, and a switch shows the plotted data as a table.
+// A panel with scores carries the chance line and every floor line, dashed and labelled right of the plot (or at its
+// right edge, when the panel is too narrow to spare the room), so a curve that never clears its floor is plain to see.
+// Held-out numbers never appear on a curve: a score of any role but `validation` is refused. Every series has its own
+// dash and marker as well as its colour, the legend takes focus, the arrow keys step the cursor, and a switch shows the
+// plotted data as a table.
 
 import { colour, el, faded, fixed, isNumber, onTheme } from './dom.js';
 import { LOST_WORDS, admitted, ghostExtent, ghostWords, nearestGhost, nullable, references, spanWith, stretches, tableOf, tick } from './plotted.js';
 import { SERIES_STYLE, drawGhosts, ghostSwatch, markerPath, smooth, swatch } from './series.js';
 import { dataTable, tableSwitch } from './table.js';
+
+/** The largest share of a plot's width the reference labels' gutter may take; past it they go inside the plot. */
+const MAX_GUTTER = 0.5;
+
+/** The plot's right padding when no labels sit beside it: room for half of the last tick's number. */
+const RIGHT_PADDING = 14;
+
+/** A canvas context kept only to measure label widths, so the gutter fits the widest label. */
+const measure = document.createElement('canvas').getContext('2d');
 
 /** The theme's colours a panel draws with, read once per theme. */
 function palette(series) {
@@ -299,9 +309,12 @@ export function curvePanel(spec) {
       placed[index].labelY = Math.max(placed[index].y, (placed[index - 1].labelY ?? placed[index - 1].y) + gap);
     }
 
+    // With room beside the plot the labels sit in the gutter right of it, clear of the points; else at its right edge.
+    const outside = gutter(u.width) > 0;
+
     ctx.save();
     ctx.font = `600 ${10.5 * ratio}px ${font}`;
-    ctx.textAlign = 'right';
+    ctx.textAlign = outside ? 'left' : 'right';
     ctx.textBaseline = 'bottom';
 
     for (const reference of placed) {
@@ -315,6 +328,13 @@ export function curvePanel(spec) {
       ctx.stroke();
       ctx.setLineDash([]);
       const labelY = (reference.labelY ?? reference.y) - 2 * ratio;
+      ctx.fillStyle = stroke;
+
+      if (outside) {
+        ctx.fillText(reference.label, left + width + 6 * ratio, labelY + 6 * ratio);
+        continue;
+      }
+
       const textWidth = ctx.measureText(reference.label).width;
       ctx.fillStyle = colours.surface;
       ctx.fillRect(left + width - textWidth - 6 * ratio, labelY - 11 * ratio, textWidth + 4 * ratio, 11 * ratio);
@@ -350,6 +370,22 @@ export function curvePanel(spec) {
       }
     });
     live.textContent = words.join('; ');
+  }
+
+  /**
+   * The width kept right of the plot for the reference labels: the widest label and a margin, or 0 when the panel is
+   * too narrow to spare it (the labels then sit inside the plot's right edge).
+   */
+  function gutter(plotWidth) {
+    if (!state.refs.length) {
+      return 0;
+    }
+
+    measure.font = `600 10.5px ${getComputedStyle(element).fontFamily}`;
+    const widest = Math.max(...state.refs.map((reference) => measure.measureText(reference.label).width));
+    const room = Math.ceil(widest) + 12;
+
+    return room <= plotWidth * MAX_GUTTER ? room : 0;
   }
 
   /** Builds the uPlot instance once the panel has a width. */
@@ -395,6 +431,8 @@ export function curvePanel(spec) {
         cursor: { sync: spec.sync ? { key: spec.sync } : undefined, focus: { prox: 24 } },
         focus: { alpha: 0.5 },
         scales: { x: { time: false, range: xRange }, y: { range: yRange } },
+        // uPlot's own right padding is lost once the side is a function, so the fallback keeps the last tick whole.
+        padding: [null, (u) => gutter(u.width) || RIGHT_PADDING, null, null],
         axes: [axis(spec.x?.unit ? `${spec.x.label} (${spec.x.unit})` : spec.x?.label), axis(spec.unit ?? '')],
         series,
         hooks: {

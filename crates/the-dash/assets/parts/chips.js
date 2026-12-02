@@ -1,5 +1,8 @@
-// Chips: a run's state, a split's role, a caution badge, the provenance chip and the live pill. Each says its meaning
-// with a glyph and a word; colour comes third, so the page reads in greyscale.
+// Chips: a run's state, a job's state, a split's role, a caution badge, the provenance chip and the live pill. Each
+// says its meaning with a glyph and a word; colour comes third, so the page reads in greyscale.
+//
+//   stateChip(state)     a run: pending, running, paused, finished, failed, stale, ... (`STATES`)
+//   jobStateChip(state)  a job the dashboard started: queued, running, paused, succeeded, failed, cancelled (`JOB_STATES`)
 
 import { duration, el, icon, isNumber, short } from './dom.js';
 
@@ -23,6 +26,23 @@ export function stateChip(state) {
   const known = STATES[state] ?? { glyph: 'question', word: String(state ?? 'unknown') };
 
   return el('span', { class: 'chip state', dataset: { state: String(state) } }, icon(known.glyph), known.word);
+}
+
+/** Every state a job the dashboard starts can be in, with its glyph and its word. */
+export const JOB_STATES = {
+  queued: { glyph: 'ellipsis', word: 'queued' },
+  running: { glyph: 'play', word: 'running' },
+  paused: { glyph: 'pause', word: 'paused' },
+  succeeded: { glyph: 'check', word: 'succeeded' },
+  failed: { glyph: 'cross', word: 'failed' },
+  cancelled: { glyph: 'stop', word: 'cancelled' },
+};
+
+/** A job's state as a chip; an unknown state is shown by its own name with a question mark. */
+export function jobStateChip(state) {
+  const known = JOB_STATES[state] ?? { glyph: 'question', word: String(state ?? 'unknown') };
+
+  return el('span', { class: 'chip job', dataset: { job: String(state) } }, icon(known.glyph), known.word);
 }
 
 /** The roles a split or a score can have, with their glyph and words. */

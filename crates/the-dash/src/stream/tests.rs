@@ -243,11 +243,13 @@ mod message_by_message {
     write_data(stream, &data)
   }
 
-  /// Writes a `runs` or `now` message.
+  /// Writes a `runs`, `now`, `jobs` or `job-log` message.
   pub(super) fn write_message(stream: &mut impl Write, message: &Message) -> std::io::Result<()> {
     let (event, data) = match message {
       Message::Runs(data) => ("runs", data),
       Message::Now(data) => ("now", data),
+      Message::Jobs(data) => ("jobs", data),
+      Message::JobLog(data) => ("job-log", data),
       Message::Line { .. } => return Ok(()),
     };
 

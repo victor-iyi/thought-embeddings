@@ -1,4 +1,6 @@
 //! A `POST` needs control, a matching `Origin` and the start-up token, and a run paused through the API writes a state.
+//! A job runs its command on the dashboard's store, waits for a slot past the limit, and pauses, resumes and cancels
+//! through its run's own control when it trains a known run, else through its process group's signals.
 //! A request waiting for its acknowledgement holds no thread, ends at once when the server stops, and two clients of
 //! one trainer, of this server or of another process, are each answered for the request they sent.
 
@@ -8,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use support::{Checked, Trainer, exchange, get, in_child, options, post, segment, serve};
+use support::{Checked, Trainer, exchange, get, in_child, job_until, options, post, post_own, segment, serve};
 use the_dash::http::{CONTROL_HEADER, CONTROL_TOKEN_PLACEHOLDER, DashOptions, Limits};
 use the_runs::control::{Request, Sent};
 use the_runs::list::State;
@@ -527,6 +529,491 @@ fn a_waiting_control_post_ends_at_once_when_the_server_stops() -> Checked {
   );
 
   drop(trainer);
+
+  Ok(())
+}
+
+/// Serves `store` with the stand-in binary in `bin` running every job, and `jobs` that train nothing at once.
+fn serve_jobs(
+  store: &Store,
+  bin: &std::path::Path,
+  jobs: usize,
+) -> Result<(the_dash::Dashboard, String), support::Failure> {
+  serve_with(
+    store,
+    bin,
+    Limits {
+      jobs,
+      ..options().limits
+    },
+  )
+}
+
+/// Serves `store` with the stand-in binary in `bin` running every job, under `limits`.
+fn serve_with(
+  store: &Store,
+  bin: &std::path::Path,
+  limits: Limits,
+) -> Result<(the_dash::Dashboard, String), support::Failure> {
+  let options = DashOptions {
+    exe: Some(support::fake_the(bin)?),
+    limits,
+    ..options()
+  };
+
+  serve(store, &options)
+}
+
+/// `text` with every byte but a letter or a digit percent-encoded, for a query.
+fn encode(text: &str) -> String {
+  text
+    .bytes()
+    .map(|byte| {
+      if byte.is_ascii_alphanumeric() {
+        char::from(byte).to_string()
+      } else {
+        format!("%{byte:02X}")
+      }
+    })
+    .collect()
+}
+
+/// Whether process `pid` is still there, by `kill -0`.
+fn alive(pid: u64) -> bool {
+  std::process::Command::new("kill")
+    .args(["-0", &pid.to_string()])
+    .stderr(std::process::Stdio::null())
+    .status()
+    .is_ok_and(|status| status.success())
+}
+
+/// The id of the job a `POST /api/jobs` of `action` made, its status checked.
+fn submitted(dashboard: &the_dash::Dashboard, action: &str) -> Result<String, support::Failure> {
+  let reply = post_own(dashboard, "/api/jobs", &format!(r#"{{"action": {action}}}"#))?;
+  let job = reply.json()?;
+
+  assert_eq!(reply.status, 202, "{job}");
+
+  Ok(job["job"]["id"].as_str().ok_or("an id")?.to_owned())
+}
+
+#[test]
+fn a_job_runs_its_command_on_the_store_and_its_output_is_read_back() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 2)?;
+
+  let id = submitted(&dashboard, r#"{"kind": "store_status"}"#)?;
+  let job = job_until(&address, &id, |job| job["state"] == "succeeded")?;
+
+  assert_eq!(job["kind"], "store_status");
+  assert_eq!(job["group"], "sync");
+  assert_eq!(
+    job["argv"],
+    serde_json::json!(["the", "--store", store.root().display().to_string(), "store", "status"]),
+    "the command as it runs, on the dashboard's store"
+  );
+  assert_eq!(job["exit_code"], 0);
+  assert!(job["pid"].is_null() && job["ended_unix_ms"].is_u64());
+
+  let log = get(&address, &format!("/api/jobs/{id}/log?from=0"))?.json()?;
+  let text = log["text"].as_str().ok_or("text")?;
+
+  assert!(
+    text.contains(&format!("argv: --store {} store status", store.root().display())),
+    "the job works on the dashboard's store: {text}"
+  );
+  assert!(text.contains("status: done"), "{text}");
+  assert_eq!(log["to"], job["log_bytes"]);
+
+  let listed = get(&address, "/api/jobs")?.json()?;
+  assert_eq!(
+    listed["limit"], 3,
+    "two that train nothing, and one trainer for the one device"
+  );
+  assert_eq!(listed["jobs"][0]["id"], id.as_str());
+
+  assert_eq!(get(&address, "/api/jobs/j999")?.status, 404);
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[test]
+fn a_failing_job_ends_failed_with_its_status_and_its_errors_in_the_log() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 2)?;
+
+  let id = submitted(&dashboard, r#"{"kind": "runs_verify", "plan": "plan.demo.demo.loso"}"#)?;
+  let job = job_until(&address, &id, |job| job["state"] == "failed")?;
+
+  assert_eq!(job["exit_code"], 3);
+  assert_eq!(job["group"], "validate");
+
+  let log = get(&address, &format!("/api/jobs/{id}/log"))?.json()?;
+  assert!(
+    log["text"].as_str().is_some_and(|text| text.contains("oops")),
+    "stderr is kept: {log}"
+  );
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[test]
+fn a_bad_action_is_400_and_without_control_no_job_starts() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let (dashboard, _) = serve_jobs(&store, bin.path(), 2)?;
+
+  for body in [
+    "not json",
+    r#"{"action": {"kind": "rm_rf"}}"#,
+    r#"{"action": {"kind": "ingest_build", "dataset": "--source=/"}}"#,
+    r#"{"action": {"kind": "train_resume", "run": "nothing"}}"#,
+    r#"{"action": {"kind": "store_status", "bogus": 1}}"#,
+    r#"{"action": {"kind": "store_status"}, "extra": true}"#,
+  ] {
+    let reply = post_own(&dashboard, "/api/jobs", body)?;
+    assert_eq!(reply.status, 400, "{body}: {}", reply.text());
+  }
+
+  dashboard.stop()?;
+
+  let off = DashOptions {
+    control: false,
+    exe: Some(support::fake_the(bin.path())?),
+    ..options()
+  };
+  let (dashboard, address) = serve(&store, &off)?;
+  let reply = post_own(&dashboard, "/api/jobs", r#"{"action": {"kind": "store_status"}}"#)?;
+
+  assert_eq!(reply.status, 403, "{}", reply.text());
+  assert_eq!(get(&address, "/api/jobs")?.json()?["jobs"], serde_json::json!([]));
+
+  // The command to copy is served all the same, as the server would run it.
+  let action = r#"{"kind":"verdict_floors","dataset":"demo","fold":1}"#;
+  let command = get(&address, &format!("/api/ops/command?action={}", encode(action)))?.json()?;
+  assert_eq!(
+    command["argv"],
+    serde_json::json!([
+      "the",
+      "--store",
+      store.root().display().to_string(),
+      "verdict",
+      "floors",
+      "--dataset",
+      "demo",
+      "--fold",
+      "1"
+    ])
+  );
+  assert_eq!(command["label"], "Brain-free floors of demo, fold 1");
+
+  let refused = get(
+    &address,
+    &format!(
+      "/api/ops/command?action={}",
+      encode(r#"{"kind":"store_push","remote":"/"}"#)
+    ),
+  )?;
+  assert_eq!(refused.status, 400, "{}", refused.text());
+
+  // The free space where a push writes is read only when the confirmation asks for it.
+  let tier = tempfile::tempdir()?;
+  let push = encode(&format!(
+    r#"{{"kind":"store_push","remote":"{}"}}"#,
+    tier.path().display()
+  ));
+  let previewed = get(&address, &format!("/api/ops/command?action={push}"))?.json()?;
+  let confirmed = get(&address, &format!("/api/ops/command?action={push}&free=true"))?.json()?;
+  assert!(previewed["free_bytes"].is_null(), "{previewed}");
+  assert!(confirmed["free_bytes"].is_u64(), "{confirmed}");
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_job_pauses_resumes_and_cancels_through_its_process_group() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 2)?;
+
+  let id = submitted(&dashboard, r#"{"kind": "ingest_build", "dataset": "demo"}"#)?;
+  job_until(&address, &id, |job| {
+    job["log_bytes"].as_u64().is_some_and(|bytes| bytes > 20)
+  })?;
+
+  let paused = post_own(&dashboard, &format!("/api/jobs/{id}/pause"), "")?;
+  assert_eq!(paused.status, 200, "{}", paused.text());
+  assert_eq!(paused.json()?["job"]["state"], "paused");
+
+  // Stopped: no tick comes while it is paused.
+  std::thread::sleep(Duration::from_millis(300));
+  let before = get(&address, &format!("/api/jobs/{id}"))?.json()?["job"]["log_bytes"].clone();
+  std::thread::sleep(Duration::from_millis(500));
+  let after = get(&address, &format!("/api/jobs/{id}"))?.json()?["job"]["log_bytes"].clone();
+  assert_eq!(before, after, "a paused job writes nothing");
+
+  assert_eq!(
+    post_own(&dashboard, &format!("/api/jobs/{id}/pause"), "")?.status,
+    409,
+    "paused already"
+  );
+
+  let resumed = post_own(&dashboard, &format!("/api/jobs/{id}/resume"), "")?;
+  assert_eq!(resumed.json()?["job"]["state"], "running");
+  job_until(&address, &id, |job| job["log_bytes"].as_u64() > after.as_u64())?;
+
+  let cancelled = post_own(&dashboard, &format!("/api/jobs/{id}/cancel"), "")?;
+  assert_eq!(cancelled.status, 200, "{}", cancelled.text());
+
+  let job = job_until(&address, &id, |job| job["state"] == "cancelled")?;
+  assert!(job["exit_code"].is_null(), "ended by SIGTERM: {job}");
+  assert_eq!(post_own(&dashboard, &format!("/api/jobs/{id}/resume"), "")?.status, 409);
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[test]
+fn jobs_past_the_limit_wait_and_start_when_a_slot_frees() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 1)?;
+
+  let first = submitted(&dashboard, r#"{"kind": "ingest_build", "dataset": "demo"}"#)?;
+  let second = submitted(
+    &dashboard,
+    r#"{"kind": "ingest_build", "dataset": "demo", "fetch": true}"#,
+  )?;
+  let third = submitted(&dashboard, r#"{"kind": "store_status"}"#)?;
+
+  assert_eq!(
+    get(&address, &format!("/api/jobs/{second}"))?.json()?["job"]["state"],
+    "queued"
+  );
+
+  let options = get(&address, "/api/ops/options?parts=limits")?.json()?;
+  assert_eq!(options["limits"]["other"], 1);
+
+  // A queued job is cancelled at once and never starts.
+  post_own(&dashboard, &format!("/api/jobs/{second}/cancel"), "")?;
+  assert_eq!(
+    get(&address, &format!("/api/jobs/{second}"))?.json()?["job"]["state"],
+    "cancelled"
+  );
+
+  post_own(&dashboard, &format!("/api/jobs/{first}/cancel"), "")?;
+  job_until(&address, &third, |job| job["state"] == "succeeded")?;
+
+  let never = get(&address, &format!("/api/jobs/{second}"))?.json()?["job"].clone();
+  assert!(never["pid"].is_null() && never["started_unix_ms"] == 0, "{never}");
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[test]
+fn a_training_job_of_a_known_run_pauses_and_stops_through_the_run_itself() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let spec = Synthetic {
+    seed: 531,
+    ..Synthetic::default()
+  };
+
+  let mut trainer = Trainer::start(&store, &spec)?;
+  let run = trainer.run();
+  let stop = Arc::new(AtomicBool::new(false));
+  let working = {
+    let stop = Arc::clone(&stop);
+
+    std::thread::spawn(move || -> Result<Vec<String>, String> {
+      let mut answered = Vec::new();
+
+      while !stop.load(Ordering::SeqCst) {
+        if let Some(request) = trainer.answer().map_err(|error| error.to_string())? {
+          answered.push(format!("{request:?}"));
+        }
+
+        std::thread::sleep(Duration::from_millis(20));
+      }
+
+      Ok(answered)
+    })
+  };
+
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 2)?;
+  let id = submitted(
+    &dashboard,
+    &format!(r#"{{"kind": "train_resume", "run": "{}"}}"#, spec.name()),
+  )?;
+  let job = job_until(&address, &id, |job| job["pid"].is_u64())?;
+
+  assert_eq!(job["run"], run.to_string(), "a resume knows its run before it starts");
+
+  let paused = post_own(&dashboard, &format!("/api/jobs/{id}/pause"), "")?;
+  assert_eq!(paused.json()?["job"]["state"], "paused", "{}", paused.text());
+
+  let resumed = post_own(&dashboard, &format!("/api/jobs/{id}/resume"), "")?;
+  assert_eq!(resumed.json()?["job"]["state"], "running", "{}", resumed.text());
+
+  post_own(&dashboard, &format!("/api/jobs/{id}/cancel"), "")?;
+
+  // The stand-in is no trainer and never stops; a second cancel kills it.
+  post_own(&dashboard, &format!("/api/jobs/{id}/cancel"), "")?;
+  job_until(&address, &id, |job| job["state"] == "cancelled")?;
+
+  stop.store(true, Ordering::SeqCst);
+  let answered = working.join().map_err(|_| "the trainer panicked")??;
+  assert_eq!(
+    answered,
+    ["Pause", "Resume", "Stop"],
+    "each went through the run's own control"
+  );
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_server_s_stop_admits_no_job_and_ends_every_job_s_processes() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 2)?;
+
+  let id = submitted(&dashboard, r#"{"kind": "ingest_build", "dataset": "demo"}"#)?;
+  let job = job_until(&address, &id, |job| job["pid"].is_u64())?;
+  let pid = job["pid"].as_u64().ok_or("a pid")?;
+  assert!(alive(pid));
+
+  let started = Instant::now();
+  dashboard.stop()?;
+
+  assert!(!alive(pid), "the job's process ended with the server");
+  assert!(
+    started.elapsed() < options().limits.job_grace,
+    "a job that honours SIGTERM is not waited out: {:?}",
+    started.elapsed()
+  );
+
+  Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_job_deaf_to_sigterm_is_killed_after_its_grace_by_a_cancel_and_by_the_server_s_stop() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let grace = Duration::from_millis(600);
+  let (dashboard, address) = serve_with(
+    &store,
+    bin.path(),
+    Limits {
+      job_grace: grace,
+      trainers: Some(2),
+      ..options().limits
+    },
+  )?;
+  let warm = r#"{"kind": "devices_warm", "experiment": "demo", "dataset": "demo"}"#;
+
+  let cancelled = submitted(&dashboard, warm)?;
+  let job = job_until(&address, &cancelled, |job| {
+    job["log_bytes"].as_u64().is_some_and(|bytes| bytes > 20)
+  })?;
+  let first = job["pid"].as_u64().ok_or("a pid")?;
+  let asked = Instant::now();
+  post_own(&dashboard, &format!("/api/jobs/{cancelled}/cancel"), "")?;
+  job_until(&address, &cancelled, |job| job["state"] == "cancelled")?;
+
+  assert!(
+    asked.elapsed() >= grace,
+    "killed only once its grace ran out: {:?}",
+    asked.elapsed()
+  );
+  assert!(!alive(first));
+
+  let stopped = submitted(&dashboard, warm)?;
+  let job = job_until(&address, &stopped, |job| {
+    job["log_bytes"].as_u64().is_some_and(|bytes| bytes > 20)
+  })?;
+  let second = job["pid"].as_u64().ok_or("a pid")?;
+  let started = Instant::now();
+  dashboard.stop()?;
+
+  assert!(
+    started.elapsed() >= grace,
+    "the stop waited the grace: {:?}",
+    started.elapsed()
+  );
+  assert!(!alive(second), "then killed it");
+
+  Ok(())
+}
+
+#[test]
+fn a_resume_of_a_stopped_run_from_its_page_is_a_job_like_any_other() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let spec = Synthetic {
+    ending: the_runs::testing::Ending::Stopped,
+    seed: 551,
+    ..Synthetic::default()
+  };
+  let run = the_runs::testing::run(&store, &spec)?;
+  let (dashboard, address) = serve_jobs(&store, bin.path(), 2)?;
+
+  let reply = post_own(
+    &dashboard,
+    &format!("/api/runs/{}/control", run.to_hex()),
+    r#"{"request":"resume"}"#,
+  )?;
+  let answer = reply.json()?;
+
+  assert_eq!(reply.status, 202, "{answer}");
+  assert_eq!(answer["did"], "started");
+  assert_eq!(answer["state"], "running", "a training slot was free");
+  assert!(
+    answer["command"]
+      .as_str()
+      .is_some_and(|command| command.ends_with(&format!("train resume {}", run.to_hex()))),
+    "{answer}"
+  );
+
+  let id = answer["job"].as_str().ok_or("a job")?;
+  let job = job_until(&address, id, |job| job["pid"].is_u64())?;
+
+  assert_eq!(job["kind"], "train_resume");
+  assert_eq!(
+    job["run"],
+    run.to_string(),
+    "controlled through its run like the Train tab's resume"
+  );
+
+  let again = post_own(
+    &dashboard,
+    &format!("/api/runs/{}/control", run.to_hex()),
+    r#"{"request":"resume"}"#,
+  )?;
+  assert_eq!(again.status, 409, "the job holds the run: no second resume");
+  assert!(again.json()?["error"].as_str().is_some_and(|error| error.contains(id)));
+
+  post_own(&dashboard, &format!("/api/jobs/{id}/cancel"), "")?;
+  post_own(&dashboard, &format!("/api/jobs/{id}/cancel"), "")?;
+  job_until(&address, id, |job| job["state"] == "cancelled")?;
+
+  dashboard.stop()?;
 
   Ok(())
 }

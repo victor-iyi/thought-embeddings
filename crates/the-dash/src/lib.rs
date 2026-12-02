@@ -2,7 +2,8 @@
 //!
 //! The live dashboard that ships with the binary: an HTTP server (axum on the one async runtime of `the-io`, kept-alive
 //! connections behind a head gate with one deadline per request head), its JSON API and event stream, run control
-//! behind the request checks, embedded assets, a snapshot, and host and GPU readings. Cheap reads run on the store's
+//! behind the request checks, jobs the page starts as children of the binary (training, checks, sync, models,
+//! datasets), embedded assets, a snapshot, and host and GPU readings. Cheap reads run on the store's
 //! call lane and heavy ones on the global rayon pool, so no file call runs on a runtime thread. It reaches no tensor
 //! library; the host hands it what only Burn's crates know.
 
@@ -17,6 +18,7 @@ pub mod assets;
 pub mod control;
 pub mod error;
 pub mod http;
+pub mod ops;
 pub mod probe;
 pub mod snapshot;
 pub mod stream;

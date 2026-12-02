@@ -162,18 +162,23 @@ fn the_tier_rows_make_the_mount_calls_they_promise() -> TestResult {
 }
 
 #[test]
-fn opening_a_tier_makes_two_calls() -> TestResult {
+fn opening_a_tier_makes_two_calls_and_a_new_one_its_marker_once() -> TestResult {
   let drive = tempfile::tempdir()?;
 
   for round in 0..2 {
     let probe = Probe::default();
     DirTier::open_with_probe(drive.path(), probe.clone())?;
 
-    assert_eq!(probe.total(), 2, "round {round}");
+    assert_eq!(
+      probe.total(),
+      3 - round,
+      "round {round}: the marker is written by the open that makes the tier"
+    );
     assert_eq!(probe.count(MKDIR), 2, "round {round}: `objects/` and `claims/`");
   }
 
   assert!(drive.path().join("objects").is_dir() && drive.path().join("claims").is_dir());
+  assert!(drive.path().join(crate::TIER_MARKER).is_file());
   assert!(!drive.path().join("tmp").exists(), "made by the first upload");
 
   // A missing root costs one look more, and is never made.

@@ -104,11 +104,13 @@ fn write_line_body(buffer: &mut Vec<u8>, run: Key, seq: u64, source: &Source, te
   write_data(buffer, &data);
 }
 
-/// Renders a `runs` or `now` message.
+/// Renders a `runs`, `now`, `jobs` or `job-log` message.
 pub(super) fn write_message(buffer: &mut Vec<u8>, message: &Message) {
   let (event, data) = match message {
     Message::Runs(data) => ("runs", data),
     Message::Now(data) => ("now", data),
+    Message::Jobs(data) => ("jobs", data),
+    Message::JobLog(data) => ("job-log", data),
     Message::Line { .. } => return,
   };
 

@@ -49,6 +49,7 @@ the dash                                                    # open the address i
 | list, read and steer runs | `the runs ls`, `the runs show ID`, `the runs pause ID` |
 | score embeddings; rank the floors | `the verdict score --embeddings F.npz`, `the verdict floors --dataset ID --loso` |
 | watch runs in a browser | `the dash`, or `the dash snapshot --plan PLAN --out FILE` for one HTML file |
+| start, pause or stop training, checks, pushes and model downloads from a browser | `the dash`, page Operate (and Sync, Models) |
 | see what the store holds, and free space | `the store status`, `the store gc` (reports), `the store gc --apply` |
 
 `the COMMAND --help` lists every flag; `--json` makes every built command print JSON (`transfer`, `decode` and

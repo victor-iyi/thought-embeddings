@@ -24,13 +24,15 @@ nvml-wrapper.workspace = true
 # The server moves onto the one runtime: axum serves the routes, tokio and the-io run it, and `futures-util` builds
 # the streamed bodies (already in the lock through the-io and axum).
 axum.workspace = true
-tokio.workspace = true
+# `process`: the jobs the page starts are children whose output is read through pipes on the runtime.
+tokio = { workspace = true, features = ["process"] }
 the-io.workspace = true
 futures-util.workspace = true
 
-# `statvfs`: the free space of the file system that holds the store, for the disk warning.
+# `statvfs`: the free space of the file system that holds the store, for the disk warning; `signal` and `process`:
+# a job's process group paused, resumed and stopped.
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["fs"] }
+nix = { workspace = true, features = ["fs", "signal", "process"] }
 
 # Apple silicon's power and GPU readings.
 [target.'cfg(target_os = "macos")'.dependencies]

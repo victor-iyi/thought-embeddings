@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="dashboard-pages-title dashboard-pages-desc">
   <title id="dashboard-pages-title">The pages of the dashboard and how one opens another</title>
-  <desc id="dashboard-pages-desc">The dashboard's eight rail pages and thumbnails of Now, Runs, Matrix, Run, Compare and Store, where a pointer clicks a run in Now and Run lights, ticks two runs and clicks Compare and Compare lights, then clicks a provenance chip and Store lights on its key, each click leaving its numbered arrow, until all three rest on screen and fade together; a Matrix cell of seeds also opens Compare.</desc>
+  <desc id="dashboard-pages-desc">The dashboard's ten rail pages and thumbnails of Now, Runs, Matrix, Run, Compare and Store, where a pointer clicks a run in Now and Run lights, ticks two runs and clicks Compare and Compare lights, then clicks a provenance chip and Store lights on its key, each click leaving its numbered arrow, until all three rest on screen and fade together; a Matrix cell of seeds also opens Compare.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -208,20 +208,24 @@
   <rect class="rail" x="25" y="77" width="126" height="372"/>
   <g transform="translate(38 88)"><path class="icon" d="M1.5 8.5h3l2-5 3 9 2-4h3"/></g>
   <text class="ink sans small" x="64" y="100">Now</text>
-  <g transform="translate(38 122)"><path class="icon" d="M2 3.5h12M2 8h12M2 12.5h12"/></g>
-  <text class="ink sans small" x="64" y="134">Runs</text>
-  <g transform="translate(38 156)"><path class="icon" d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></g>
-  <text class="ink sans small" x="64" y="168">Matrix</text>
-  <g transform="translate(38 190)"><path class="icon" d="M1.5 12l4-5 3 3 6-7M1.5 13.5h13"/></g>
-  <text class="ink sans small" x="64" y="202">Compare</text>
-  <g transform="translate(38 224)"><path class="icon" d="M4 4h8v8H4zM6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></g>
-  <text class="ink sans small" x="64" y="236">Devices</text>
-  <g transform="translate(38 258)"><path class="icon" d="M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5"/></g>
-  <text class="ink sans small" x="64" y="270">Models</text>
-  <g transform="translate(38 292)"><path class="icon" d="M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12"/></g>
-  <text class="ink sans small" x="64" y="304">Library</text>
-  <g transform="translate(38 326)"><path class="icon" d="M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5"/></g>
-  <text class="ink sans small" x="64" y="338">Store</text>
+  <g transform="translate(38 122)"><path class="icon" d="M2 4h6M11 4h3M2 8h2M7 8h7M2 12h8M13 12h1M9.5 2.5v3M5.5 6.5v3M11.5 10.5v3"/></g>
+  <text class="ink sans small" x="64" y="134">Operate</text>
+  <g transform="translate(38 156)"><path class="icon" d="M2 3.5h12M2 8h12M2 12.5h12"/></g>
+  <text class="ink sans small" x="64" y="168">Runs</text>
+  <g transform="translate(38 190)"><path class="icon" d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></g>
+  <text class="ink sans small" x="64" y="202">Matrix</text>
+  <g transform="translate(38 224)"><path class="icon" d="M1.5 12l4-5 3 3 6-7M1.5 13.5h13"/></g>
+  <text class="ink sans small" x="64" y="236">Compare</text>
+  <g transform="translate(38 258)"><path class="icon" d="M4 4h8v8H4zM6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></g>
+  <text class="ink sans small" x="64" y="270">Devices</text>
+  <g transform="translate(38 292)"><path class="icon" d="M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5"/></g>
+  <text class="ink sans small" x="64" y="304">Models</text>
+  <g transform="translate(38 326)"><path class="icon" d="M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12"/></g>
+  <text class="ink sans small" x="64" y="338">Library</text>
+  <g transform="translate(38 360)"><path class="icon" d="M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5"/></g>
+  <text class="ink sans small" x="64" y="372">Store</text>
+  <g transform="translate(38 394)"><path class="icon" d="M13.5 6.5A5.6 5.6 0 0 0 3.2 5M2.5 2v3.2h3.2M2.5 9.5A5.6 5.6 0 0 0 12.8 11M13.5 14v-3.2h-3.2"/></g>
+  <text class="ink sans small" x="64" y="406">Sync</text>
   <text class="ink sans name" x="176" y="104">Now</text>
   <rect class="thumb" x="176" y="112" width="224" height="112" rx="8"/>
   <rect class="row" x="186" y="126" width="204" height="24" rx="4"/>

@@ -1,10 +1,13 @@
 //! `the dash ...`: the dashboard, and snapshots of it.
 //!
 //! `the dash` serves the store's runs on `127.0.0.1:7878` (a free port with `--port 0`) and prints the address. It
-//! only reads the store. On loopback it can pause, resume, stop and seal runs; every `POST` must carry the token the
-//! served page holds, and no other site can make one. `--bind` to another address turns control off (unless
+//! only reads the store itself. On loopback it can pause, resume, stop and seal runs, and start jobs (training,
+//! checks, store sync, models, datasets) as children of this binary; every `POST` must carry the token the served page
+//! holds, and no other site can make one. `--bind` to another address turns control off (unless
 //! `--control` is given too) and puts a random token in the address it prints. `--no-control` turns every `POST` off.
-//! An interrupt stops it and exits with status 130.
+//! An interrupt stops it and exits with status 130, after its jobs: it starts no new one, stops each training job
+//! through its run's own control, sends every other job SIGTERM, and kills whatever still runs after the grace
+//! (`the_dash::ops::GRACE`).
 //!
 //! `the dash snapshot` writes one self-contained HTML file of the chosen runs or plan, which needs no server, and
 //! publishes it as an artifact.
@@ -41,7 +44,8 @@ pub struct Args {
   /// The port; 0 for a free one [default: 7878].
   #[arg(long, value_name = "PORT")]
   port: Option<u16>,
-  /// Serve run control even off loopback.
+  /// Serve control even off loopback: whoever holds the printed address can then pause, resume and stop runs and
+  /// start jobs (training, store pushes, downloads) as children of this binary.
   #[arg(long, conflicts_with = "no_control")]
   control: bool,
   /// Serve no run control: every `POST` is refused, and the page shows the command to copy instead.

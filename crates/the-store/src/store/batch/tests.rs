@@ -308,11 +308,12 @@ fn push_probes_256_present_keys_on_the_leaf_lane() -> TestResult {
   let probe = Probe::new(Duration::from_millis(1));
   let store = probed(local.path(), drive.path(), &probe)?;
 
+  // One look per key, and one more at the tier's marker, which a push writes on a tier made before markers.
   assert_eq!(store.push()?, 0);
   assert_eq!(
     (probe.total(), probe.count(STAT)),
-    (PRESENT as u64, PRESENT as u64),
-    "one look per key"
+    (PRESENT as u64 + 1, PRESENT as u64 + 1),
+    "one look per key and one at the marker"
   );
 
   if pool(Lane::Leaf).current_num_threads() > 1 {

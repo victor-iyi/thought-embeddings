@@ -1,4 +1,5 @@
-//! The route table: which answer a request gets, and how heavy each `GET /api/...` read is, which says where it runs.
+//! The route table: which answer a request gets (the `POST`s: a run's control, a job submitted, a job controlled),
+//! and how heavy each `GET /api/...` read is, which says where it runs.
 //! The checks, the files and `/api/meta` are answered in memory on the runtime; a cheap read runs on the store's call
 //! lane; a heavy one (a run reader, a chain walk, a verify, the store listing) on the global rayon pool under the
 //! server's heavy-read permits.
@@ -34,7 +35,7 @@ pub(super) fn weight(path: &[&str]) -> Weight {
 /// How heavy `route`'s read is.
 const fn weight_of(route: ApiRoute<'_>) -> Weight {
   match route {
-    ApiRoute::Meta => Weight::Inline,
+    ApiRoute::Meta | ApiRoute::Jobs | ApiRoute::Job(_) | ApiRoute::JobLog(_) => Weight::Inline,
     ApiRoute::Now
     | ApiRoute::Runs
     | ApiRoute::Devices
@@ -48,7 +49,9 @@ const fn weight_of(route: ApiRoute<'_>) -> Weight {
     | ApiRoute::RunSeries(_)
     | ApiRoute::RunLineage(_) => Weight::Views,
     ApiRoute::Store | ApiRoute::RunSystem(_) | ApiRoute::RunVerify(_) | ApiRoute::RunExport(_) => Weight::Heavy,
-    ApiRoute::RunReport(_) | ApiRoute::Models | ApiRoute::Artifact(_) => Weight::Cheap,
+    ApiRoute::RunReport(_) | ApiRoute::Models | ApiRoute::Artifact(_) | ApiRoute::OpsOptions | ApiRoute::OpsCommand => {
+      Weight::Cheap
+    }
   }
 }
 
@@ -62,6 +65,10 @@ enum Route {
   Api(Weight),
   /// `POST /api/runs/{id}/control`.
   Control(String),
+  /// `POST /api/jobs`.
+  Submit,
+  /// `POST /api/jobs/{id}/{verb}`.
+  JobControl(String, crate::ops::Verb),
   /// A refusal, already made.
   Refused(Response),
 }
@@ -85,12 +92,17 @@ fn route_of(shared: &Shared, request: &Request) -> Route {
 
       match path.as_slice() {
         ["api", "runs", id, "control"] => Route::Control((*id).to_owned()),
+        ["api", "jobs"] => Route::Submit,
+        ["api", "jobs", id, verb] => match crate::ops::Verb::from_name(verb) {
+          Some(verb) => Route::JobControl((*id).to_owned(), verb),
+          None => Route::Refused(not_found()),
+        },
         _ => Route::Refused(not_found()),
       }
     }
-    Method::Options | Method::Other(_) => {
-      Route::Refused(Response::error(405, "only GET and one POST are served").with("Allow", "GET, HEAD, POST"))
-    }
+    Method::Options | Method::Other(_) => Route::Refused(
+      Response::error(405, "only GET, HEAD and the control and job POSTs are served").with("Allow", "GET, HEAD, POST"),
+    ),
   }
 }
 
@@ -122,6 +134,8 @@ pub(super) async fn route(shared: &Arc<Shared>, request: Request) -> Reply {
       Reply::from(crate::api::get_async(Arc::clone(shared), path, request).await)
     }
     Route::Control(id) => Reply::from(crate::control::post(Arc::clone(shared), id, request.body).await),
+    Route::Submit => Reply::from(crate::ops::submit(Arc::clone(shared), request.body).await),
+    Route::JobControl(id, verb) => Reply::from(crate::ops::control(Arc::clone(shared), id, verb).await),
     Route::Refused(refusal) => Reply::from(refusal),
   }
 }
@@ -172,6 +186,10 @@ mod tests {
       assert_eq!(weight(cheap), Weight::Cheap, "{cheap:?}");
     }
 
-    assert_eq!(weight(&["meta"]), Weight::Inline);
+    for inline in [&["meta"][..], &["jobs"], &["jobs", "j1"], &["jobs", "j1", "log"]] {
+      assert_eq!(weight(inline), Weight::Inline, "{inline:?}");
+    }
+
+    assert_eq!(weight(&["ops", "options"]), Weight::Cheap);
   }
 }

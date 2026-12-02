@@ -1,5 +1,5 @@
-/* Base: the reset, typography, focus and the small utilities. Nothing animates: data arriving is the only motion
-   on the page. */
+/* Base: the reset, typography, form controls, focus and the small utilities. Nothing animates but a hover or focus
+   colour; data arriving is the only motion on the page. */
 
 /* ---------------------------------------------------------------- base */
 
@@ -100,12 +100,41 @@ select {
 
 input[type='text'],
 input[type='search'],
-select {
-  min-height: 32px;
+input[type='number'],
+input[type='password'],
+input[type='url'],
+input:not([type]),
+select,
+textarea {
+  max-width: 100%;
+  min-height: var(--control);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-small);
   background: var(--surface);
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+
+textarea {
+  min-height: 80px;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+:is(input, select, textarea):hover:not(:disabled, [type='checkbox'], [type='radio']) {
+  border-color: color-mix(in srgb, var(--rule-strong) 60%, var(--text-muted));
+}
+
+:is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: var(--ring);
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 0.8;
 }
 
 input[type='checkbox'] {
@@ -119,8 +148,9 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
-  cursor: default;
+button:disabled,
+:is(input, select, textarea):disabled {
+  cursor: not-allowed;
   opacity: 0.55;
 }
 
@@ -167,6 +197,15 @@ button:disabled {
   gap: var(--space-2);
   flex-wrap: wrap;
   align-items: center;
+}
+
+/* Nothing in a row is wider than the row: a long select or a nested row wraps inside it instead. */
+.row > * {
+  max-width: 100%;
+}
+
+.row select {
+  min-width: 0;
 }
 
 .muted {

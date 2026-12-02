@@ -6,7 +6,7 @@
 
 import { Column } from '../columns.js';
 import { badge, provenanceChip, roleChip, sourceKey, stateChip, STATES } from '../parts/chips.js';
-import { count, duration, el, fixed, icon, isNumber, setText } from '../parts/dom.js';
+import { count, cutParts, duration, el, fixed, icon, isNumber, setText } from '../parts/dom.js';
 import { compactScoreBar, floorWords, marginOver, metricName } from '../parts/scorebar.js';
 import { liveStrip, sparkline } from '../parts/strip.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
@@ -168,6 +168,17 @@ function matrixGrid(matrix) {
   );
 }
 
+/** A run's first line in a list: its state, its name cut in the middle (whole in its tooltip), then `tags` at the end. */
+function runHead(state, key, name, ...tags) {
+  return el(
+    'div',
+    { class: 'run-row-head' },
+    stateChip(state),
+    el('a', { class: 'run-row-name cut', href: `#/run/${encodeURIComponent(key)}`, title: name }, cutParts(name)),
+    tags.some(Boolean) ? el('span', { class: 'run-row-tags' }, ...tags) : null,
+  );
+}
+
 /** One run's attention items: the run, each code and its words, a command to copy, and Resume where it applies. */
 function attentionRow(items, row, context) {
   const first = items[0];
@@ -176,7 +187,7 @@ function attentionRow(items, row, context) {
   return el(
     'li',
     null,
-    el('div', { class: 'row' }, stateChip(state), el('a', { href: `#/run/${encodeURIComponent(first.run)}`, text: first.name })),
+    runHead(state, first.run, first.name),
     items.map((item) =>
       el(
         'div',
@@ -215,9 +226,13 @@ function finishedList(done) {
       el(
         'li',
         null,
-        el('div', { class: 'row' }, stateChip(row.state), el('a', { href: `#/run/${encodeURIComponent(row.key)}`, text: row.name }), row.scratch ? badge('scratch') : null, roleChip('held_out', row.held_out)),
-        row.headline ? compactScoreBar(row.headline.metric, { source: row.headline.source, role: 'held_out', scratch: row.scratch }) : el('span', { class: 'muted', text: 'no held-out report' }),
-        el('span', { class: 'muted small', text: `finished ${when(row.updated_unix_ms)}` }),
+        runHead(row.state, row.key, row.name, row.scratch ? badge('scratch') : null, roleChip('held_out', row.held_out)),
+        el(
+          'div',
+          { class: 'run-row-body' },
+          row.headline ? compactScoreBar(row.headline.metric, { source: row.headline.source, role: 'held_out', scratch: row.scratch }) : el('span', { class: 'muted small', text: 'no held-out report' }),
+          el('span', { class: 'muted small run-row-when', text: `finished ${when(row.updated_unix_ms)}` }),
+        ),
       ),
     ),
   );

@@ -32,13 +32,13 @@ use crate::http::{DashOptions, HostInfo, Limits, Shared};
 pub const KIND: &str = "runs.export";
 
 /// The version of the snapshot's producer; bump it when the document changes for the same answers.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 9;
 
 // A stored snapshot inlines every asset, and its key holds `VERSION`, not the assets: a changed asset with the same
 // version would hand out the old page. A test pins this digest with the version, so changing either alone fails.
 /// The BLAKE3 of every embedded asset's path and bytes, as of [`VERSION`].
 #[cfg(test)]
-const PAGE_DIGEST: &str = "4f79911f77c68e41e6246104e4e5379c39a5baf434df67f426f4b4af4ad086aa";
+const PAGE_DIGEST: &str = "5b1b1b1ae4fcea216e8399530f38b1331669a7398bc9659a5e9025afed49aeb3";
 
 /// The file a snapshot artifact holds.
 pub const FILE: &str = "snapshot.html";
@@ -134,8 +134,9 @@ pub struct Snapshot {
 /// Writes a snapshot of `selection` to `out` and publishes it as a `runs.export` artifact.
 ///
 /// `host` and `options` are what the dashboard would be served with (its registry and tier are read the same way);
-/// control is off, and the store's disk is not read, so a snapshot carries no disk warning. The artifact is keyed by the selected runs and the answers, not by when they were read: a second
-/// snapshot that reads the same answers is the stored file, copied to `out`, with the time the first one was taken.
+/// control is off, and the store's disk is not read, so a snapshot carries no disk warning. The artifact is keyed by
+/// the selected runs and the answers, not by when they were read: a second snapshot that reads the same answers is the
+/// stored file, copied to `out`, with the time the first one was taken.
 ///
 /// A cancelled snapshot keeps nothing: run again, it asks every question again from the start.
 ///

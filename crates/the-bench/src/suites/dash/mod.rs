@@ -1,5 +1,6 @@
 //! The `dash` suite: what the dashboard's server costs for a page of a run, the live strip, a snapshot, a backfilled
-//! stream and a burst of idle connections.
+//! stream, a burst of idle connections, a job's output on its way to the open streams and a reader, and the launch
+//! forms' options and command.
 //!
 //! | Benchmarks | What one iteration does | The count |
 //! |---|---|---|
@@ -9,6 +10,9 @@
 //! | `dash/stream/backfill-5k` | opens the stream of a run of 5,000 lines and reads it to the last line | none: time |
 //! | `dash/cheap/64-idle-sockets` | opens 64 connections that say nothing, then asks `GET /api/meta`, served | none: time |
 //! | `dash/slow-client` | 100 `GET /api/meta` while one client sends a head a byte every 100 ms | requests refused |
+//! | `dash/jobs/log-path` | runs a job that prints 4 MiB until 8 open streams see it end, then reads its log | bytes streamed |
+//! | `dash/ops/options` | asks `GET /api/ops/options` over a workspace's catalogue and a built dataset | none: time |
+//! | `dash/ops/command` | asks `GET /api/ops/command` for a two-fold matrix over that workspace | none: time |
 //!
 //! Every server listens on `127.0.0.1` and every client is a plain socket that sends its requests in the order the
 //! page does. The runs are synthetic. A count of read events is the number of reads the store itself logs under the
@@ -17,6 +21,7 @@
 //! request is answered 200.
 
 pub(crate) mod client;
+mod jobs;
 pub(crate) mod pages;
 mod serving;
 #[cfg(test)]
@@ -79,8 +84,9 @@ const SLOW_BYTE_EVERY: std::time::Duration = std::time::Duration::from_millis(10
 /// line of its run.
 pub fn dash(suite: &mut Suite) -> Result<(), BenchError> {
   pages::benchmarks(suite)?;
+  serving::benchmarks(suite)?;
 
-  serving::benchmarks(suite)
+  jobs::benchmarks(suite)
 }
 
 /// What every server of the suite is told about its host.

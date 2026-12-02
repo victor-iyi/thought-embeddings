@@ -202,17 +202,16 @@ cargo run -p the-nn --example weight_formats    # every container gives one weig
 ```
 
 Text models enter as pinned files from the Hugging Face Hub (`the-hub`). Only `models/registry.toml` names a model,
-always by commit, and every entry must carry a licence.
-
-Nothing downloads by itself: a run that finds a model's files missing stops and names the `the models fetch`
-command. A file with no recorded SHA-256 is refused before any request.
+always by commit, with a licence. Nothing downloads by itself: a run missing a model's files stops and names the
+`the models fetch` command (or the dashboard's Download). A file with no recorded SHA-256 is refused before any request.
 
 ## The dashboard
 
 ![The pages of the dashboard and how one opens another](img/dashboard-pages.svg)
 
 The dashboard ships inside the `the` binary (`crates/the-dash`): no build step, no download. It reads the store
-through the same reader as the command line, and it can pause, resume, stop and seal a live run.
+through the same reader as the command line. With control on (the default on loopback) it also starts, pauses,
+resumes and stops work: trainings, checks, pushes and model downloads.
 
 ```sh
 the dash                                # serves 127.0.0.1:7878 on the workspace's store, prints the address
@@ -224,13 +223,28 @@ cargo run -p the-dash --example serve_synthetic -- --serve    # look around with
 | Page | Answers |
 | --- | --- |
 | Now | what is live, and what needs you (failed, stale, scratch, a nearly full disk) |
+| Operate | start training (one fold, or a matrix over folds, seeds and arms), evaluation, checks and dataset builds; the jobs, their logs, Pause, Resume and Stop |
 | Runs | every run, filtered and grouped; tick two to eight to compare |
 | Run | one run, opened from a list (not in the rail): is it learning, is the score honest, curves, checkpoints, recipe, log |
 | Matrix | a plan as folds by arms, with Verdict's own summary row; a cell opens its run, or Compare for several seeds |
 | Compare | what differs between runs, scored under one gallery key |
-| Devices, Models, Library, Store | the devices, the model registry, the parts and plans, any artifact by key |
+| Models | the registry; download, verify, resolve a pin, prepare a dataset's text targets |
+| Devices, Library, Store | the devices, the parts and plans, any artifact by key |
+| Sync | push the store to the remote tier (a Google Drive folder, say) and read its status |
 
 - A score is always a [score bar](glossary.md#score-bar) (`crates/the-dash/assets/parts/scorebar.js`): chance tick,
   floor band, interval and basis line. It refuses to draw a bare number.
 - Held-out numbers appear once, stamped "held out, scored once", and never on a curve.
 - Redone work is drawn as a faint ghost behind the curve that replaced it, not hidden.
+
+### Running work from the page
+
+![How the dashboard runs a job: ask, see the command, start, run](img/dashboard-jobs.svg)
+
+Every button starts a [job](glossary.md#job): the `the` command its form shows, run by the server as a child. The
+command shown comes from the server (`GET /api/ops/command`), so what you copy is what runs.
+
+- Defaults fit this machine, with reasons. Several folds, seeds or arms make one `the train matrix`: a worker, and a
+  training slot, per device. Models recommends the largest text encoder on a large GPU, else the smallest stored.
+- A push goes to the configured tier, an empty folder, or one holding a push's `the-tier` file; never into `.git`
+  or the workspace outside `res/`. Every job, a resume from a run's page too, ends when `the dash` stops.

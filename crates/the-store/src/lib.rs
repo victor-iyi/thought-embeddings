@@ -139,7 +139,7 @@ pub use store::{
   Artifact, Flushed, GcOptions, GcReport, Outcome, Publisher, Pushed, Store, StoreStatus, Verification, write_replacing,
 };
 pub use the_macros::{Closed, Id};
-pub use tier::{Claim, Claimed, DirTier, Tier};
+pub use tier::{Claim, Claimed, DirTier, TIER_MARKER, Tier};
 
 // One `trace` event per read rather than a counter: it costs a disabled check when nobody listens, and a test or an
 // operator (`RUST_LOG=the_store::reads=trace`) sees exactly which reads a command made, and of which files.

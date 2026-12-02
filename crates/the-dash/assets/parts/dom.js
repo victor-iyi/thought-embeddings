@@ -1,6 +1,16 @@
 // The kit's small tools: element builders for HTML and SVG, the shared SVG patterns, number formatting that never
 // prints a missing value as a number, the page's mode (development throws where production refuses), and the theme's
 // colours resolved for canvas drawing.
+//
+// The form parts every page may use (their styles are in `styles/parts/forms.css`, each shown in `kit.html`):
+//   button(label, { kind, small, icon, ...attributes })  kind: 'primary' | 'secondary' (default) | 'danger' | 'ghost'
+//   field(label, control, { help, wide })                 a label over its control, with help text under it
+//   checkField(label, { checked, help, ...attributes })   a checkbox and its words, one click target
+//   formGrid(...fields), formRow(...controls)             fields in auto-fitting columns; controls in a wrapping row
+//   notice(text, { tone, title })                         tone: 'info' (default) | 'success' | 'warning' | 'danger'
+//   toast(text, { tone, timeoutMs })                      a passing message at the corner; at most four at once
+//   progressBar(fraction, text) -> { node, set }          `null` draws the bar as unknown
+//   logBox({ maxLines, label }) -> { node, append, clear } monospace lines, newest kept, follows the end
 
 /** The SVG namespace, read from a parsed element so no address is written in the page. */
 const SVG_NS = (() => {
@@ -80,10 +90,15 @@ const GLYPHS = {
   lock: 'M5 7V5.2C5 3.4 6.3 2 8 2s3 1.4 3 3.2V7h1v7H4V7zm1.6 0h2.8V5.2c0-.9-.6-1.6-1.4-1.6s-1.4.7-1.4 1.6z',
   warning: 'M8 1.5l7 12.5H1zM7.1 5.8v4h1.8v-4zm0 5.2v1.8h1.8V11z',
   link: 'M6.5 9.5l3-3M7 4.5l1.2-1.2a2.6 2.6 0 0 1 3.6 3.6L10.6 8M9 11.5l-1.2 1.2a2.6 2.6 0 0 1-3.6-3.6L5.4 8',
+  search: 'M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9zM10.4 10.4L13.5 13.5',
+  sun: 'M8 5.2a2.8 2.8 0 1 1 0 5.6a2.8 2.8 0 1 1 0-5.6zM8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1',
+  moon: 'M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z',
+  screen: 'M2 3h12v8H2zM6 14h4M8 11v3',
+  info: 'M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13zM7.1 7v4.8h1.8V7zm0-2.8V6h1.8V4.2z',
 };
 
 /** Glyphs drawn as outlines rather than filled shapes. */
-const STROKED = new Set(['link']);
+const STROKED = new Set(['link', 'search', 'sun', 'screen']);
 
 /** A 16-unit icon of one path with `attributes` (`d` and how it is painted), `aria-hidden` like every icon. */
 export function pathIcon(attributes, className = 'icon') {
@@ -324,17 +339,23 @@ export function applyTheme(choice) {
   document.dispatchEvent(new CustomEvent('the:theme', { detail: choice }));
 }
 
-/** The theme switch: the system's setting, or light or dark by choice. */
+/** The glyph of each theme choice in the switch; its word is the button's name and tooltip. */
+const THEME_GLYPHS = { system: 'screen', light: 'sun', dark: 'moon' };
+
+/** The theme switch: the system's setting, or light or dark by choice, as three glyphs each named by its word. */
 export function themeSwitch() {
   const current = storedTheme();
-  const group = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Theme' });
+  const group = el('div', { class: 'segmented theme-switch', role: 'group', 'aria-label': 'Theme' });
 
   for (const choice of ['system', 'light', 'dark']) {
+    const word = choice[0].toUpperCase() + choice.slice(1);
+
     group.append(
       el('button', {
         type: 'button',
         'aria-pressed': String(choice === current),
-        text: choice[0].toUpperCase() + choice.slice(1),
+        'aria-label': `${word} theme`,
+        title: `${word} theme`,
         onclick: (event) => {
           for (const button of group.querySelectorAll('button')) {
             button.setAttribute('aria-pressed', String(button === event.currentTarget));
@@ -342,7 +363,7 @@ export function themeSwitch() {
 
           applyTheme(choice);
         },
-      }),
+      }, icon(THEME_GLYPHS[choice])),
     );
   }
 
@@ -359,5 +380,188 @@ export function onTheme(callback) {
   return () => {
     media.removeEventListener('change', listener);
     document.removeEventListener('the:theme', listener);
+  };
+}
+
+// ---------------------------------------------------------------- form parts
+
+/** A button: `kind` is `primary`, `secondary` (the default), `danger` or `ghost`; `small` makes it compact. */
+export function button(label, { kind = 'secondary', small = false, icon: glyph, ...attributes } = {}) {
+  const classes = ['button', kind === 'secondary' ? null : kind, small ? 'small' : null].filter(Boolean).join(' ');
+
+  return el('button', { type: 'button', ...attributes, class: [classes, attributes.class].filter(Boolean).join(' ') }, glyph ? icon(glyph) : null, label);
+}
+
+/** How many fields this page has numbered, so each label names its control. */
+let fields = 0;
+
+/** A field: its label over `control` (an input, a select, a textarea, or any element), then `help` in small words. */
+export function field(label, control, { help, wide = false } = {}) {
+  fields += 1;
+  const id = control.id || `field-${fields}`;
+  const helpId = help ? `${id}-help` : null;
+  control.id = id;
+
+  if (helpId) {
+    control.setAttribute('aria-describedby', helpId);
+  }
+
+  return el(
+    'div',
+    { class: wide ? 'field wide' : 'field' },
+    el('label', { for: id, text: label }),
+    control,
+    help ? el('p', { class: 'help', id: helpId, text: help }) : null,
+  );
+}
+
+/** A checkbox and its words as one click target, with optional help under it. */
+export function checkField(label, { checked = false, help, ...attributes } = {}) {
+  const input = el('input', { type: 'checkbox', ...attributes });
+  input.checked = checked;
+
+  return el('div', { class: 'field' }, el('label', { class: 'check' }, input, el('span', { text: label })), help ? el('p', { class: 'help', text: help }) : null);
+}
+
+/** Fields laid out in as many columns as fit, each at least the width a select needs. */
+export function formGrid(...children) {
+  return el('div', { class: 'form-grid' }, ...children);
+}
+
+/** Controls in one wrapping row; give the last the class `push` to set it at the right. */
+export function formRow(...children) {
+  return el('div', { class: 'form-row' }, ...children);
+}
+
+/** The glyph each tone of a notice carries, so a tone reads without its colour. */
+const TONE_GLYPHS = { info: 'info', success: 'check', warning: 'warning', danger: 'cross' };
+
+/** An inline notice: a glyph, an optional bold title, and `text`; `tone` is `info`, `success`, `warning` or `danger`. */
+export function notice(text, { tone = 'info', title } = {}) {
+  return el(
+    'div',
+    { class: 'notice', dataset: { tone }, role: tone === 'danger' || tone === 'warning' ? 'alert' : 'status' },
+    icon(TONE_GLYPHS[tone] ?? 'info'),
+    el('div', null, title ? el('strong', { text: title }) : null, title ? ' ' : null, text),
+  );
+}
+
+/** The most toasts on screen at once; a new one past it removes the oldest. */
+const MAX_TOASTS = 4;
+
+/** How long a toast stays, unless its caller says otherwise. */
+const TOAST_MS = 5000;
+
+/** The corner region toasts appear in, made on first use. */
+let toasts = null;
+
+/** Shows `text` as a passing message at the corner of the page; returns the function that removes it early. */
+export function toast(text, { tone = 'info', timeoutMs = TOAST_MS } = {}) {
+  if (!toasts) {
+    toasts = el('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
+    document.body.append(toasts);
+  }
+
+  const node = notice(text, { tone });
+  node.removeAttribute('role');
+  node.classList.add('toast');
+  const close = el('button', { type: 'button', class: 'button ghost small', 'aria-label': 'Dismiss', text: '×' });
+  node.append(close);
+
+  let timer = 0;
+  const dismiss = () => {
+    clearTimeout(timer);
+    node.remove();
+  };
+
+  close.addEventListener('click', dismiss);
+  toasts.append(node);
+
+  while (toasts.childElementCount > MAX_TOASTS) {
+    toasts.firstElementChild.remove();
+  }
+
+  if (timeoutMs > 0) {
+    timer = setTimeout(dismiss, timeoutMs);
+  }
+
+  return dismiss;
+}
+
+/** A progress bar with an optional line of words over it; `set(fraction, text)` moves it, `null` draws it unknown. */
+export function progressBar(fraction = null, text = '') {
+  const fill = el('span');
+  const bar = el('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, fill);
+  const words = el('span', { class: 'progress-text' });
+  const node = el('div', { class: 'progress-row' }, words, bar);
+
+  const set = (next, label) => {
+    const known = isNumber(next);
+    const percent = known ? Math.max(0, Math.min(100, next * 100)) : 0;
+    bar.dataset.known = String(known);
+    fill.style.width = `${percent}%`;
+
+    if (known) {
+      bar.setAttribute('aria-valuenow', percent.toFixed(0));
+    } else {
+      bar.removeAttribute('aria-valuenow');
+    }
+
+    if (label !== undefined) {
+      setText(words, label);
+      words.hidden = !label;
+    }
+  };
+
+  set(fraction, text);
+
+  return { node, set };
+}
+
+/** The most lines a log box keeps unless told otherwise; older lines are dropped as new ones arrive. */
+const LOG_LINES = 2000;
+
+/**
+ * A log viewer: monospace lines in a box of bounded height that scrolls; it keeps the newest `maxLines` and follows
+ * the end unless the reader has scrolled up. Appends within one frame are drawn once.
+ */
+export function logBox({ maxLines = LOG_LINES, label = 'Log' } = {}) {
+  const pre = el('pre', { class: 'logbox', tabindex: 0, role: 'log', 'aria-label': label });
+  const lines = [];
+  let frame = 0;
+
+  const draw = () => {
+    frame = 0;
+    const follow = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+    pre.textContent = lines.join('\n');
+
+    if (follow) {
+      pre.scrollTop = pre.scrollHeight;
+    }
+  };
+
+  const schedule = () => {
+    if (!frame) {
+      frame = requestAnimationFrame(draw);
+    }
+  };
+
+  return {
+    node: pre,
+    append(more) {
+      for (const line of Array.isArray(more) ? more : String(more).split('\n')) {
+        lines.push(String(line));
+      }
+
+      if (lines.length > maxLines) {
+        lines.splice(0, lines.length - maxLines);
+      }
+
+      schedule();
+    },
+    clear() {
+      lines.length = 0;
+      schedule();
+    },
   };
 }

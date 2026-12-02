@@ -344,3 +344,73 @@ fn a_stream_whose_client_left_gives_its_connection_back_at_once() -> Checked {
 
   Ok(())
 }
+
+#[test]
+fn a_stream_carries_every_change_of_the_jobs_and_their_output() -> Checked {
+  let (root, bin) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  let store = Store::open(root.path())?;
+  let options = DashOptions {
+    exe: Some(support::fake_the(bin.path())?),
+    ..options()
+  };
+  let (dashboard, address) = serve(&store, &options)?;
+  let mut events = Events::open(&address, "", None)?;
+
+  let reply = support::post_own(&dashboard, "/api/jobs", r#"{"action": {"kind": "store_status"}}"#)?;
+  assert_eq!(reply.status, 202, "{}", reply.text());
+
+  let deadline = Instant::now() + PATIENCE;
+  let mut output = String::new();
+  let mut announced = 0;
+  let mut states = Vec::new();
+
+  while let Some(message) = events.next(deadline) {
+    let data = message.json()?;
+
+    match message.event.as_str() {
+      "jobs" => {
+        let state = data["jobs"][0]["state"].as_str().unwrap_or_default().to_owned();
+
+        if states.last() != Some(&state) {
+          states.push(state);
+        }
+      }
+      "job-log" => {
+        assert_eq!(data["id"], "j1");
+        assert_eq!(
+          data.as_object().map(serde_json::Map::len),
+          Some(2),
+          "only the id and the end: {data}"
+        );
+
+        let to = data["to"].as_u64().ok_or("the end offset")?;
+        assert!(to > announced, "each announcement moves the end on");
+        announced = to;
+
+        let read = support::get(&address, &format!("/api/jobs/j1/log?from={}", output.len()))?.json()?;
+        output.push_str(read["text"].as_str().unwrap_or_default());
+      }
+      _ => {}
+    }
+
+    if states.last().is_some_and(|state| state == "succeeded") && output.contains("status: done") {
+      break;
+    }
+  }
+
+  assert_eq!(states.first().map(String::as_str), Some("running"));
+  assert_eq!(states.last().map(String::as_str), Some("succeeded"), "{states:?}");
+  assert!(output.contains("status: done"), "{output}");
+
+  // A stream that opens later gets the newest list at once.
+  let mut late = Events::open(&address, "", None)?;
+  let first = late
+    .until(Instant::now() + PATIENCE, |message| message.event == "jobs")
+    .pop()
+    .ok_or("a jobs message")?;
+  assert_eq!(first.json()?["jobs"][0]["state"], "succeeded");
+
+  dashboard.stop()?;
+
+  Ok(())
+}

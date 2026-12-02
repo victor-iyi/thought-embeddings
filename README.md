@@ -151,7 +151,7 @@ Plan an experiment, train one fold, and look at it:
 the train plan demo --dataset demo --arms base --seeds 1    # one pending run per held-out subject, with its key
 the train run  demo --dataset demo --held-out S1 --seed 1   # trains, then prints the held-out scorecard
 the runs ls                                                 # state, progress and id of every run
-the dash                                                    # the live dashboard: open the address it prints
+the dash                                                    # the live dashboard: watch, start and stop work
 ```
 
 > [!TIP]
@@ -438,7 +438,7 @@ the bench [--suite NAME] [--quick] [--no-save] [FILTER ...]
 the verdict score --embeddings FILE.npz | floors --dataset ID
 the train plan | run | matrix | worker | resume
 the runs ls | show | events | diff | summary | verify | pause | resume | stop | seal | export | pin | unpin | rm | prune
-the dash [--bind ADDR] [--port P] [--no-control] | snapshot (--run RUN... | --plan PLAN) --out FILE
+the dash [--bind ADDR] [--port P] [--control | --no-control] | snapshot (--run RUN... | --plan PLAN) --out FILE
 the devices | models | parts | embed | weights
 ```
 
@@ -480,7 +480,7 @@ The system is written once, in Rust, and reached three ways:
 | `the-text`     | Text targets: native BERT-family and static encoders, tokenisers and the text artifacts a run reads           |
 | `the-runs`     | Runs on disk: events, journal, segments, control, listing, retention, upload, claims and plans                |
 | `the-train`    | Training: the stratified sampler, runs keyed by recipe and the fold x seed x arm matrix                       |
-| `the-dash`     | The live dashboard: an HTTP server, its API, stream and control, embedded assets and device readings          |
+| `the-dash`     | The live dashboard: an HTTP server, its API, stream, run control and jobs, embedded assets, device readings   |
 | `the-telepath` | Telepath, the decoder: frozen Qwen2.5 steered by a trained bridge, gated by eight controls                    |
 | `the-lens`     | Lens: saliency, attention and latency read-outs for one reading                                               |
 

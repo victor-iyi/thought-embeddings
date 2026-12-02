@@ -26,8 +26,19 @@ pub(crate) fn io(address: &str) -> impl FnOnce(std::io::Error) -> BenchError {
   move |source| BenchError::Io { path, source }
 }
 
+/// `text` as a query parameter's value: every byte but an unreserved one percent-encoded.
+pub(crate) fn encode(text: &str) -> String {
+  text
+    .bytes()
+    .map(|byte| match byte {
+      b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
+      _ => format!("%{byte:02X}"),
+    })
+    .collect()
+}
+
 /// The request `GET path` as the page sends it.
-fn request(address: &str, path: &str) -> String {
+pub(crate) fn request(address: &str, path: &str) -> String {
   format!("GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n")
 }
 
@@ -46,6 +57,16 @@ pub(crate) fn get(address: &str, path: &str) -> Result<Reply, BenchError> {
     .write_all(request(address, path).as_bytes())
     .map_err(io(address))?;
 
+  read_reply(&mut stream, address)
+}
+
+/// Reads one answer from `stream`: its head, then as many bytes as its `Content-Length` says, and to the close only
+/// when it states none.
+///
+/// # Errors
+///
+/// As [`get`].
+fn read_reply(stream: &mut TcpStream, address: &str) -> Result<Reply, BenchError> {
   let mut bytes = Vec::new();
   let mut chunk = [0_u8; 16 << 10];
 
@@ -77,6 +98,30 @@ pub(crate) fn get(address: &str, path: &str) -> Result<Reply, BenchError> {
   }
 
   reply(&bytes)
+}
+
+/// Sends `POST path` with `body` as the served page does, from the server's own origin with its control `token`, and
+/// reads one answer as [`get`] does.
+///
+/// # Errors
+///
+/// As [`get`].
+pub(crate) fn post(address: &str, path: &str, body: &str, token: &str) -> Result<Reply, BenchError> {
+  let mut stream = TcpStream::connect(address).map_err(io(address))?;
+
+  stream.set_read_timeout(Some(PATIENCE)).map_err(io(address))?;
+  stream
+    .write_all(
+      format!(
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-The-Control: {token}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+      )
+      .as_bytes(),
+    )
+    .map_err(io(address))?;
+
+  read_reply(&mut stream, address)
 }
 
 /// The `Content-Length` a head states, if it states one.

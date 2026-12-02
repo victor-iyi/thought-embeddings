@@ -11,7 +11,7 @@ pub const HEAD_LIMIT: usize = 8 << 10;
 /// The most headers one request may carry.
 pub const HEADER_COUNT: usize = 64;
 
-/// The most bytes a request body may take: the one `POST` carries a few words of JSON.
+/// The most bytes a request body may take: a `POST` carries a few words of JSON.
 pub const BODY_LIMIT: usize = 4 << 10;
 
 /// The request methods the server tells apart.

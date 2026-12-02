@@ -133,7 +133,13 @@ export function copyable(command) {
  * the command to copy instead. `resumeBy` is what a resume does (`request`, `start` or `tier`), as the run's reply says.
  */
 export function controls(row, context, { only, resumeBy } = {}) {
-  const asks = (REQUESTS[row.state] ?? []).filter((ask) => !only || only.includes(ask));
+  // A job of this dashboard that holds the run (queued or running) is its resume already: the page offers no second.
+  const holder = (context.stream?.jobs ?? []).find((job) => job.run === row.key && HOLDING.has(job.state));
+  const asks = (REQUESTS[row.state] ?? []).filter((ask) => (!only || only.includes(ask)) && !(ask === 'resume' && holder));
+
+  if (holder && asks.length === 0) {
+    return el('span', { class: 'muted', role: 'status', text: heldBy(holder) });
+  }
 
   if (asks.length === 0) {
     return null;
@@ -167,8 +173,16 @@ export function controls(row, context, { only, resumeBy } = {}) {
 
           try {
             const answer = await context.api.control(row.key, ask);
-            status.textContent =
-              answer?.did === 'started' ? `started: ${answer.command}` : answer?.did === 'tier' ? (answer.note ?? 'takes effect within 30 s') : `acknowledged: ${answer?.state ?? ask}`;
+
+            if (answer?.did === 'started') {
+              // The job holds the run now: no second resume from here.
+              button.remove();
+              const job = context.stream?.jobs?.find((item) => item.id === answer.job);
+              status.textContent = `${heldBy(job ?? { id: answer.job, state: answer.state })} (see Operate): ${answer.command}`;
+              return;
+            }
+
+            status.textContent = answer?.did === 'tier' ? (answer.note ?? 'takes effect within 30 s') : `acknowledged: ${answer?.state ?? ask}`;
           } catch (error) {
             status.textContent = refusalWords(error, ask, row);
           } finally {
@@ -184,13 +198,28 @@ export function controls(row, context, { only, resumeBy } = {}) {
   return el('div', { class: 'row' }, buttons, status);
 }
 
+/** The states of a job that hold its run: it waits for a slot or trains. */
+const HOLDING = new Set(['queued', 'running', 'paused']);
+
+/** What job `job` does with the run, in words. */
+function heldBy(job) {
+  switch (job.state) {
+    case 'queued':
+      return `job ${job.id} resumes this run when a training slot frees: it waits in the queue`;
+    case 'paused':
+      return `job ${job.id} holds this run, paused`;
+    default:
+      return `job ${job.id} resumes this run`;
+  }
+}
+
 /** Why a control request did not go through, in words. */
 function refusalWords(error, ask, row) {
   switch (error?.status) {
     case 403:
       return `control is off: run \`the runs ${ask} ${row.id}\``;
-    case 429:
-      return 'four resumes are running already; try again when one ends';
+    case 503:
+      return 'the dashboard is stopping; it starts no job';
     case 504:
       return 'no acknowledgement in time: the trainer may be between updates';
     default:

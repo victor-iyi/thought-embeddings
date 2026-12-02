@@ -13,12 +13,11 @@ use the_runs::event::{Event, Line, ScalarName, Why};
 use the_runs::reader;
 use the_runs::testing::{Attempt, Synthetic};
 use the_store::{Key, Store};
-use tokio::sync::mpsc::Receiver;
 
 use super::{Tail, Tailer, plan_tails, poll_tail, poll_tails, read_tail};
 use crate::api::{Columns, RunColumns};
 use crate::http::Shared;
-use crate::stream::hub::{Hub, Message};
+use crate::stream::hub::{Hub, Message, Queue};
 use crate::stream::{counts, line_of};
 
 /// What every test returns.
@@ -47,7 +46,7 @@ fn live(seed: u64) -> Result<(tempfile::TempDir, Store, Attempt), Failure> {
 }
 
 /// Every message queued for `receiver` now, as (`seq`, text, source) of its lines, read back from each line's body.
-fn drained(receiver: &mut Receiver<Message>) -> Vec<(u64, Arc<str>, reader::Source)> {
+fn drained(receiver: &mut Queue) -> Vec<(u64, Arc<str>, reader::Source)> {
   let mut lines = Vec::new();
 
   while let Ok(message) = receiver.try_recv() {
@@ -142,7 +141,7 @@ fn a_follower_tail_sends_the_open_stretch_then_each_new_line_once() -> Checked {
   let (_root, store, mut attempt) = live(1801)?;
   let run = attempt.run();
   let columns = Mutex::new(Columns::new(4, usize::MAX));
-  let hub = Hub::new(1 << 12);
+  let hub = Hub::new(1 << 12, usize::MAX);
   let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
   let mut tail = Tail::default();
   let mut sent = Vec::new();
@@ -214,7 +213,7 @@ fn tails_polled_side_by_side_send_what_one_after_another_sends() -> Checked {
 
   // Two of everything: one side polled at once, the other one run after another.
   let sides = [(), ()].map(|()| {
-    let hub = Hub::new(1 << 12);
+    let hub = Hub::new(1 << 12, usize::MAX);
     let receivers: Vec<_> = runs
       .iter()
       .filter_map(|run| hub.subscribe(BTreeSet::from([*run])).map(|(_, receiver)| receiver))
@@ -266,7 +265,7 @@ fn a_torn_last_line_is_streamed_only_once_it_is_whole() -> Checked {
   let (_root, store, mut attempt) = live(1811)?;
   let run = attempt.run();
   let columns = Mutex::new(Columns::new(4, usize::MAX));
-  let hub = Hub::new(1 << 12);
+  let hub = Hub::new(1 << 12, usize::MAX);
   let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
   let mut tail = Tail::default();
 
@@ -362,7 +361,7 @@ fn a_stream_tail_starts_at_the_open_stretch_and_a_kept_columns_tail_at_their_gen
   let generation = crate::locked(&columns)
     .growing_one(&run)
     .map(|growing| growing.generation);
-  let hub = Hub::new(1 << 12);
+  let hub = Hub::new(1 << 12, usize::MAX);
   let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
   let mut tail = Tail::default();
 
@@ -423,7 +422,7 @@ fn kept_columns_miss_no_line_written_while_they_were_built() -> Checked {
   let (_root, store, mut attempt) = live(1831)?;
   let run = attempt.run();
   let columns = Mutex::new(Columns::new(4, usize::MAX));
-  let hub = Hub::new(16);
+  let hub = Hub::new(16, usize::MAX);
   let mut tail = Tail::default();
 
   // A stream's tail reads the first lines; no columns are kept yet.
@@ -465,7 +464,7 @@ fn a_batch_takes_each_lock_once() -> Checked {
 
   let columns = Mutex::new(Columns::new(4, usize::MAX));
   let _ = crate::locked(&columns).insert(run, RunColumns::default().with_sealed(false));
-  let hub = Hub::new(1 << 12);
+  let hub = Hub::new(1 << 12, usize::MAX);
   let (_, mut receiver) = hub.subscribe(BTreeSet::from([run])).ok_or("subscribed")?;
   let mut tail = Tail::default();
 
@@ -517,7 +516,7 @@ fn a_tail_renders_for_a_stream_that_opened_since_it_was_planned() -> Checked {
   let run = attempt.run();
   let columns = Mutex::new(Columns::new(4, usize::MAX));
   let _ = crate::locked(&columns).insert(run, RunColumns::default().with_sealed(false));
-  let hub = Hub::new(1 << 12);
+  let hub = Hub::new(1 << 12, usize::MAX);
   let mut tails = HashMap::new();
 
   plan_tails(&mut tails, &BTreeSet::new(), &crate::locked(&columns));

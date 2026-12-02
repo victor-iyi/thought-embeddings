@@ -2,6 +2,50 @@
 
 /* ---------------------------------------------------------------- page parts */
 
+/* A run in a list: its state, its name on one line and its tags, then what it scored and when. */
+.run-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.run-row-head > .chip {
+  flex: none;
+}
+
+.run-row-name {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-row-tags {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.run-row-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.run-row-body > .run-row-when {
+  margin-left: auto;
+}
+
 /* A command and its copy button. */
 .command {
   display: flex;
@@ -36,11 +80,20 @@
   overflow-wrap: anywhere;
 }
 
+/* Recipe lines wrap where they must, each continuation indented under its path. */
 .recipe-lines {
+  display: block;
   margin: 0;
   overflow: auto;
   font-size: var(--text-sm);
   line-height: 1.6;
+}
+
+.recipe-lines > div {
+  padding-left: 4ch;
+  text-indent: -4ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .recipe-lines > div[data-marked='true'] {
@@ -90,7 +143,6 @@
   .runs-head > .runs-view {
     order: 3;
     flex: 1 1 100%;
-    flex-wrap: nowrap;
     margin-right: 0;
   }
 

@@ -1,13 +1,13 @@
 //! Run control behind the request checks: a pause, resume, stop or seal written for a live run's trainer, a resume of a
-//! stopped run started as a child (at most a few at once), and a request left on the tier for a run another machine
-//! holds. A request to a live trainer keeps the trainer's turn until it is answered, and requests from this server
-//! queue for it in arrival order. Also the start-up tokens, made from the system's random source.
+//! stopped run admitted as a job of the dashboard (the same job the Train tab starts), and a request left on the tier
+//! for a run another machine holds. A request to a live trainer keeps the trainer's turn until it is answered, and
+//! requests from this server queue for it in arrival order. Also the start-up tokens, made from the system's random
+//! source.
 
 mod turns;
 
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -123,10 +123,12 @@ enum Did {
     /// The state the trainer wrote with its answer.
     state: State,
   },
-  /// A child was started to resume the run.
+  /// A job of the dashboard was admitted to resume the run.
   Started {
-    /// The child's process id.
-    pid: u32,
+    /// The job.
+    job: crate::ops::JobId,
+    /// Its state: running, or queued while every training slot is taken.
+    state: crate::ops::JobState,
     /// The command it runs.
     command: String,
   },
@@ -137,69 +139,25 @@ enum Did {
   },
 }
 
-/// Children started to resume runs, at most a fixed number alive at once.
-#[derive(Debug)]
-pub(crate) struct Children {
-  /// The children not yet seen to exit.
-  alive: Mutex<Vec<Child>>,
-  /// The most alive at once.
-  limit: usize,
-}
-
-impl Children {
-  /// No child yet; at most `limit` at once.
-  pub(crate) fn new(limit: usize) -> Self {
-    Self {
-      alive: Mutex::new(Vec::new()),
-      limit,
+/// The binary a child of the dashboard runs: the one the options name, else this process's own.
+///
+/// # Errors
+///
+/// The 500 answer when neither is known.
+///
+/// # Examples
+///
+/// Every job of the dashboard runs what it gives, a resume of a stopped run included.
+pub(crate) fn exe(shared: &Shared) -> Result<PathBuf, Response> {
+  match &shared.exe {
+    Some(exe) => Ok(exe.clone()),
+    None => {
+      std::env::current_exe().map_err(|error| Response::error(500, &format!("this binary's path is unknown: {error}")))
     }
-  }
-
-  /// Starts `exe train resume RUN --detach` on the store at `root`, unless `limit` children are alive.
-  ///
-  /// No evaluation flag is passed: the resumed run evaluates on its held-out subject as its start chose, which its
-  /// newest state records.
-  ///
-  /// # Examples
-  ///
-  /// [`post`] runs it for a `{"request": "resume"}` on a stopped run; the child it starts runs
-  ///
-  /// ```text
-  /// THE_STORE=<root> the train resume <RUN> --detach
-  /// ```
-  fn start(&self, exe: &Path, run: &Key, root: &Path) -> Result<(u32, String), Response> {
-    let mut alive = self
-      .alive
-      .lock()
-      .map_err(|_| Response::error(500, "the children's list is poisoned"))?;
-    alive.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
-
-    if alive.len() >= self.limit {
-      return Err(Response::error(
-        429,
-        "as many runs are being resumed as the dashboard starts at once",
-      ));
-    }
-
-    let command = format!("{} train resume {run} --detach", exe.display());
-    let child = Command::new(exe)
-      .args(["train", "resume", &run.to_hex(), "--detach"])
-      .env(the_store::STORE_ENV, root)
-      .stdin(Stdio::null())
-      .stdout(Stdio::null())
-      .stderr(Stdio::null())
-      .spawn()
-      .map_err(|error| Response::error(500, &format!("`{command}` did not start: {error}")))?;
-    let pid = child.id();
-
-    tracing::info!(%run, pid, "resuming a run as a child of the dashboard");
-    alive.push(child);
-
-    Ok((pid, command))
   }
 }
 
-/// What a resume of `state` does: ask a live trainer, start a child, or ask the tier; `None` for nothing.
+/// What a resume of `state` does: ask a live trainer, start a job, or ask the tier; `None` for nothing.
 #[must_use]
 pub(crate) fn resume_by(state: State, claimed_elsewhere: bool) -> Option<&'static str> {
   match state {
@@ -256,23 +214,37 @@ pub(crate) async fn post(shared: Arc<Shared>, id: String, body: Vec<u8>) -> Resp
     the_io::blocking(Lane::Call, &cancel, move |_| post_now(&shared, &id, &body)).await
   };
 
-  let (run, request) = match found {
-    Ok(Found::Answered(response)) => return response,
-    Ok(Found::Live { run, request }) => (run, request),
-    Err(error) => return crate::http::failed(&error),
-  };
+  match found {
+    Ok(Found::Answered(response)) => response,
+    Ok(Found::Live { run, request }) => live(&shared, run, request, started).await,
+    Err(error) => crate::http::failed(&error),
+  }
+}
+
+/// Sends `request` to the live trainer of `run` and waits for its acknowledgement: 200 once acknowledged, 504 when
+/// the control wait (counted from `started`) ends first, 503 when the server stops, 409 when the run is not live.
+///
+/// The trainer's turn is held from the send until the answer, and this server's requests to one trainer queue first
+/// come, first served; the file work runs on the store's call lane.
+///
+/// # Examples
+///
+/// [`post`] runs it for a request to a live run, and a job of the dashboard runs it to pause, resume or stop the run
+/// it trains.
+pub(crate) async fn live(shared: &Arc<Shared>, run: Key, request: Request, started: Instant) -> Response {
+  let cancel = shared.cancel.clone();
 
   // This server's place in the run's queue, held to the end of this request.
   let mut turn = shared.turns.enter(run);
 
-  if let Err(refusal) = turn.take(&shared, request, started).await {
+  if let Err(refusal) = turn.take(shared, request, started).await {
     return refusal;
   }
 
   loop {
     // The run is resolved and observed once; a retry only tries the send again.
     let posted = {
-      let shared = Arc::clone(&shared);
+      let shared = Arc::clone(shared);
 
       the_io::blocking(Lane::Call, &cancel, move |_| send_now(&shared, run, request)).await
     };
@@ -280,7 +252,7 @@ pub(crate) async fn post(shared: Arc<Shared>, id: String, body: Vec<u8>) -> Resp
     match posted {
       Ok(Posted::Answered(response)) => return response,
       Ok(Posted::Sent { kept }) => {
-        let response = acknowledged(&shared, run, request, kept.id(), started).await;
+        let response = acknowledged(shared, run, request, kept.id(), started).await;
         kept.release().await;
 
         return response;
@@ -291,7 +263,7 @@ pub(crate) async fn post(shared: Arc<Shared>, id: String, body: Vec<u8>) -> Resp
           return Response::error(504, &not_acknowledged(run, request, 0, started).to_string());
         }
 
-        if let Some(stopping) = pause(&shared, started).await {
+        if let Some(stopping) = pause(shared, started).await {
           return stopping;
         }
       }
@@ -360,8 +332,8 @@ fn not_acknowledged(run: Key, request: Request, id: u64, started: Instant) -> Ru
 }
 
 /// The first blocking part of a control request: the body read, the run resolved and observed, then a live run
-/// handed back for its send, a child started, or the request left on the tier.
-fn post_now(shared: &Shared, id: &str, body: &[u8]) -> Found {
+/// handed back for its send, a stopped run's resume admitted as a job (202), or the request left on the tier.
+fn post_now(shared: &Arc<Shared>, id: &str, body: &[u8]) -> Found {
   let Ok(Body { request }) = serde_json::from_slice::<Body>(body) else {
     return Found::Answered(Response::error(
       400,
@@ -392,18 +364,23 @@ fn post_now(shared: &Shared, id: &str, body: &[u8]) -> Found {
     .is_some_and(|observed| matches!(observed.state, State::Stopped | State::Stale | State::Failed));
 
   if request == Request::Resume && stopped {
-    let exe = match &shared.exe {
-      Some(exe) => exe.clone(),
-      None => match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => {
-          return Found::Answered(Response::error(500, &format!("this binary's path is unknown: {error}")));
-        }
-      },
-    };
+    // A trainer stopped by a signal from here can read as stale: its job still holds the run.
+    if let Some(holder) = shared.jobs.holder(&run) {
+      return Found::Answered(Response::error(
+        409,
+        &format!("job {} of this dashboard holds this run ({})", holder.id, holder.state),
+      ));
+    }
 
-    return Found::Answered(match shared.children.start(&exe, &run, shared.store.root()) {
-      Ok((pid, command)) => Response::json(202, &Did::Started { pid, command }),
+    return Found::Answered(match crate::ops::admit_resume(shared, run) {
+      Ok(job) => Response::json(
+        202,
+        &Did::Started {
+          command: job.argv.join(" "),
+          state: job.state,
+          job: job.id,
+        },
+      ),
       Err(refusal) => refusal,
     });
   }

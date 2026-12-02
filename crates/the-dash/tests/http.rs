@@ -1007,3 +1007,125 @@ fn a_body_that_follows_its_head_later_is_read_whole() -> Checked {
 
   Ok(())
 }
+
+/// A workspace of one experiment on one built dataset, as the host would read it.
+struct Demo;
+
+impl the_dash::ops::Workspace for Demo {
+  fn catalogue(&self, _: &Store) -> Result<the_dash::ops::Catalogue, the_dash::ops::HostError> {
+    let names = |texts: &[&str]| texts.iter().map(|text| text.parse()).collect::<Result<Vec<_>, _>>();
+
+    Ok(the_dash::ops::Catalogue {
+      experiments: vec![the_dash::ops::Experiment {
+        name: "demo".parse()?,
+        arms: names(&["base"])?,
+        datasets: names(&["demo"])?,
+        protocols: names(&["loso"])?,
+        seeds: vec![1, 2],
+      }],
+      datasets: vec![the_dash::ops::Dataset {
+        id: "demo".parse()?,
+        built: true,
+        subjects: names(&["S1", "S2"])?,
+      }],
+    })
+  }
+}
+
+#[test]
+fn the_launch_options_offer_the_workspace_and_defaults_with_reasons() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let options = DashOptions {
+    workspace: Some(Arc::new(Demo)),
+    ..options()
+  };
+  let (dashboard, address) = serve(&store, &options)?;
+
+  let reply = get(&address, "/api/ops/options")?;
+  let answer = reply.json()?;
+
+  assert_eq!(reply.status, 200, "{answer}");
+  assert_eq!(answer["experiments"][0]["arms"], serde_json::json!(["base"]));
+  assert_eq!(answer["datasets"][0]["subjects"], serde_json::json!(["S1", "S2"]));
+  assert_eq!(answer["workspace"]["remote"]["configured"], false);
+  assert_eq!(
+    answer["models"],
+    serde_json::Value::Null,
+    "the models are `/api/models`'s"
+  );
+  assert_eq!(answer["host"], serde_json::json!({ "os": std::env::consts::OS }));
+  assert!(
+    answer["devices"]
+      .as_array()
+      .is_some_and(|devices| devices.iter().any(|device| device["recommended"] == true))
+  );
+  assert!(answer["defaults"]["why"].as_array().is_some_and(|why| !why.is_empty()));
+  assert_eq!(answer["defaults"]["feed"], "auto");
+  assert!(
+    answer["defaults"]["devices"]
+      .as_array()
+      .is_some_and(|devices| !devices.is_empty()),
+    "a matrix has a device to run on"
+  );
+  assert!(answer["defaults"].get("workers").is_none(), "the devices say how many");
+  assert_eq!(answer["limits"]["other"], the_dash::ops::JOBS);
+  assert_eq!(answer["errors"], serde_json::json!([]));
+
+  let some = get(&address, "/api/ops/options?parts=workspace,datasets")?.json()?;
+  let keys: Vec<&String> = some.as_object().map_or_else(Vec::new, |object| object.keys().collect());
+  assert_eq!(
+    keys,
+    ["datasets", "errors", "workspace"],
+    "only the parts asked for: {some}"
+  );
+  assert_eq!(get(&address, "/api/ops/options?parts=everything")?.status, 400);
+
+  let models = get(&address, "/api/models")?.json()?;
+  assert!(
+    models["recommended"]["why"]
+      .as_str()
+      .is_some_and(|why| why.contains("text encoder")),
+    "the encoder this machine should use, with why: {models}"
+  );
+
+  dashboard.stop()?;
+
+  Ok(())
+}
+
+#[test]
+fn a_job_post_names_a_verb_the_server_knows_and_other_methods_are_405() -> Checked {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let (dashboard, address) = serve(&store, &options())?;
+  let origin = format!("http://{address}");
+
+  let unknown = support::post(
+    &address,
+    "/api/jobs/j1/delete",
+    "",
+    Some(&origin),
+    Some(dashboard.control_token()),
+  )?;
+  let missing = support::post(
+    &address,
+    "/api/jobs/j1/pause",
+    "",
+    Some(&origin),
+    Some(dashboard.control_token()),
+  )?;
+  let put = exchange(
+    &address,
+    format!("PUT /api/jobs HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes(),
+  )?;
+
+  assert_eq!(unknown.status, 404, "{}", unknown.text());
+  assert_eq!(missing.status, 404, "no such job: {}", missing.text());
+  assert_eq!(put.status, 405);
+  assert_eq!(put.header("allow"), Some("GET, HEAD, POST"));
+
+  dashboard.stop()?;
+
+  Ok(())
+}

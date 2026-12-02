@@ -274,6 +274,13 @@ enum Command {
   ))]
   Weights(weights::Args),
   /// Serve the dashboard, or write a snapshot of runs or a plan as one HTML file.
+  ///
+  /// Every job the page starts is a child of the dashboard and ends with it, a run resumed from its own page
+  /// included; to keep a run going past the dashboard, start it from a shell. Stopping the dashboard (Ctrl-C or
+  /// SIGTERM) stops its jobs first: it starts no new one, asks each training job to stop through its run's own control
+  /// (the run finishes its update, saves a state and leaves), sends every other job SIGTERM (it stops at its next
+  /// checkpoint and exits with status 130), and kills whatever still runs 30 seconds later. A dashboard killed with
+  /// SIGKILL leaves its jobs running.
   #[command(after_long_help = examples!(
     "the dash",
     "the dash --port 0 --open",

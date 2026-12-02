@@ -1,13 +1,13 @@
-/* Shell: the brand, the top bar (title, counts, the pages menu button), the rail, the main area, page heads,
-   banners and empty states, at each width. */
+/* Shell: the side column (brand and rail), the top bar (title, counts, the go-to palette, the pages menu button), the
+   main area, page heads, banners and empty states, at each width. */
 
 /* ---------------------------------------------------------------- shell */
 
 .shell {
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
-  grid-template-rows: var(--bar) minmax(0, 1fr);
-  grid-template-areas: 'brand bar' 'rail main';
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: 'side bar' 'side main';
   min-height: 100vh;
 }
 
@@ -16,32 +16,50 @@
   min-width: 0;
 }
 
-.brand {
-  grid-area: brand;
+/* The side column stays in view as the page scrolls: the brand at its top, the rail under it. */
+.side {
+  grid-area: side;
   position: sticky;
   top: 0;
   z-index: 6;
   display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-width: 0;
+  border-right: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.brand {
+  display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-3);
-  padding: 0 var(--gutter);
-  border-right: 1px solid var(--rule);
+  height: var(--bar);
+  padding: 0 var(--space-4);
   border-bottom: 1px solid var(--rule);
-  background: var(--surface);
+  color: var(--text);
   font-weight: var(--weight-strong);
+  text-decoration: none;
   white-space: nowrap;
+}
+
+.brand .brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand .mark,
 .brand-inline .mark {
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: none;
-  border-radius: 7px;
-  background: var(--role-model);
-  color: var(--surface);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
   font-family: var(--mono);
   font-size: 12px;
   font-weight: 700;
@@ -51,18 +69,20 @@
   grid-area: bar;
   position: sticky;
   top: 0;
-  z-index: 6;
+  z-index: 5;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
-  padding: 0 var(--space-5);
+  min-height: var(--bar);
+  padding: var(--space-2) var(--space-5);
   border-bottom: 1px solid var(--rule);
   background: var(--surface);
 }
 
 .topbar .title {
-  flex: 1 1 auto;
+  flex: 1 1 8em;
   min-width: 6em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -74,9 +94,12 @@
   display: flex;
   flex: 0 1 auto;
   gap: var(--space-1);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
-  overflow: hidden;
+}
+
+.topbar .counts:empty {
+  display: none;
 }
 
 .topbar .menu-button {
@@ -84,32 +107,31 @@
 }
 
 .rail {
-  grid-area: rail;
-  position: sticky;
-  top: var(--bar);
-  align-self: start;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
-  height: calc(100vh - var(--bar));
+  min-height: 0;
   padding: var(--space-3) var(--space-2);
-  border-right: 1px solid var(--rule);
-  background: var(--surface);
+  overflow-y: auto;
 }
 
 .rail a {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  min-height: 36px;
+  padding: 0 var(--space-3);
   border-radius: var(--radius-small);
   color: var(--text-muted);
+  font-weight: var(--weight-medium);
   text-decoration: none;
   white-space: nowrap;
+  transition: background-color var(--ease), color var(--ease);
 }
 
 .rail a:hover {
-  background: var(--surface-sunk);
+  background: var(--surface-hover);
   color: var(--text);
 }
 
@@ -118,6 +140,10 @@
   color: var(--text);
   font-weight: var(--weight-strong);
   box-shadow: inset 3px 0 0 var(--role-model);
+}
+
+.rail a[aria-current='page'] .icon {
+  color: var(--role-model);
 }
 
 .rail .icon {
@@ -136,13 +162,19 @@
 }
 
 .rail .rail-foot a {
+  min-height: 0;
   padding: 0;
   color: var(--role-evaluation);
+  font-weight: normal;
+}
+
+.rail .rail-foot a:hover {
+  background: none;
 }
 
 main.main {
   min-width: 0;
-  max-width: 1680px;
+  max-width: var(--page-max);
   padding: var(--space-5) var(--space-5) var(--space-7);
 }
 
@@ -177,11 +209,12 @@ main.main:focus {
 
 .empty {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-2);
   justify-items: center;
   padding: var(--space-6) var(--space-4);
   border: 1px dashed var(--rule-strong);
   border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
   color: var(--text-muted);
   text-align: center;
   /* An empty state may quote a 64-character key; it breaks anywhere rather than widen a phone's page. */
@@ -192,10 +225,135 @@ main.main:focus {
   color: var(--text);
 }
 
-/* Middle widths: the rail keeps its icons, each named in its tooltip; the counts keep glyph and number. */
+.empty .button {
+  margin-top: var(--space-1);
+}
+
+/* ---------------------------------------------------------------- the go-to palette */
+
+.palette-button {
+  color: var(--text-muted);
+}
+
+.palette-button kbd {
+  margin-left: var(--space-1);
+}
+
+dialog.palette {
+  width: min(560px, calc(100vw - 2 * var(--space-4)));
+  max-height: min(520px, calc(100dvh - 2 * var(--space-7)));
+  margin: 12vh auto auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+dialog.palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.palette::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.palette-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--rule);
+  color: var(--text-muted);
+}
+
+.palette-field .icon {
+  fill: none;
+  stroke-width: 1.6;
+}
+
+input.palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-lg);
+}
+
+input.palette-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+}
+
+.palette-list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.palette-list > li[aria-selected='true'] {
+  background: var(--tint-evaluation);
+}
+
+.palette-list > li.palette-none {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.palette-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-hint {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.palette-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--rule);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+/* Under wide screens the counts and the control chip keep glyph and number, their words in the tooltip, so the
+   top bar holds one line beside the full rail. */
+@media (max-width: 1399px) {
+  .topbar .counts .chip .count-word,
+  .topbar .control .chip .control-word {
+    display: none;
+  }
+}
+
+/* Middle widths: the rail keeps its icons, each named in its tooltip; the counts take a line of their own. */
 @media (max-width: 1099px) and (min-width: 761px) {
   .shell {
-    --bar: 90px;
     grid-template-columns: var(--rail-narrow) minmax(0, 1fr);
   }
 
@@ -229,30 +387,32 @@ main.main:focus {
   }
 
   .topbar {
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    padding-top: var(--space-2);
-    padding-bottom: var(--space-2);
+    padding-right: var(--space-4);
+    padding-left: var(--space-4);
   }
 
   .topbar .counts {
     order: 10;
     flex: 1 1 100%;
-    flex-wrap: wrap;
-    min-height: 22px;
   }
 
-  .topbar .control .chip .control-word {
+  .topbar .control .chip .control-word,
+  .palette-button .palette-word {
     display: none;
   }
 }
 
-/* Phone and narrow tablet: no rail; a Pages button opens the pages as a menu, and the counts take a second line. */
+/* Phone and narrow tablet: no side column; a Pages button opens the pages as a menu, and the counts take a second
+   line, glyph and number only. */
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
-    grid-template-areas: 'bar' 'rail' 'main';
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'bar' 'main';
+  }
+
+  .side {
+    display: contents;
   }
 
   .brand {
@@ -260,8 +420,7 @@ main.main:focus {
   }
 
   .topbar {
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-2);
+    gap: var(--space-2);
     padding: var(--space-2) var(--gutter);
   }
 
@@ -277,18 +436,18 @@ main.main:focus {
   .topbar .counts {
     order: 10;
     flex: 1 1 100%;
-    flex-wrap: wrap;
-    min-height: 22px;
+  }
+
+  .topbar .counts .chip .count-word,
+  .topbar .control,
+  .palette-button .palette-word,
+  .palette-button kbd {
+    display: none;
   }
 
   .rail > .segmented {
     grid-column: 1 / -1;
     justify-self: start;
-  }
-
-  .topbar .counts .chip .count-word,
-  .topbar .control {
-    display: none;
   }
 
   .topbar .segmented button {
@@ -302,7 +461,7 @@ main.main:focus {
     right: var(--space-2);
     z-index: 7;
     display: none;
-    height: auto;
+    max-height: calc(100dvh - var(--menu-top, var(--bar)) - var(--space-2));
     padding: var(--space-2);
     border: 1px solid var(--rule-strong);
     border-radius: var(--radius);
@@ -316,11 +475,8 @@ main.main:focus {
   }
 
   .rail a {
-    padding: var(--space-3);
-  }
-
-  .rail a[aria-current='page'] {
-    box-shadow: inset 3px 0 0 var(--role-model);
+    padding: 0 var(--space-3);
+    min-height: 44px;
   }
 
   .rail .rail-foot {
@@ -337,4 +493,3 @@ main.main:focus {
     padding: var(--space-4) var(--gutter) var(--space-6);
   }
 }
-

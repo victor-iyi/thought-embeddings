@@ -196,7 +196,12 @@ pub(crate) async fn get_async(shared: Arc<Shared>, path: Vec<String>, request: R
       | ApiRoute::RunExport(_)
       | ApiRoute::Models
       | ApiRoute::Store
-      | ApiRoute::Artifact(_),
+      | ApiRoute::Artifact(_)
+      | ApiRoute::OpsOptions
+      | ApiRoute::OpsCommand
+      | ApiRoute::Jobs
+      | ApiRoute::Job(_)
+      | ApiRoute::JobLog(_),
     )
     | None => {
       let read = {

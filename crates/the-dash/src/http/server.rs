@@ -69,11 +69,14 @@ impl Dashboard {
     self.shared.guard.control_token()
   }
 
-  /// Stops accepting, ends every event stream and idle connection, lets the answers in flight finish, and stops the
-  /// tailer.
+  /// Stops every job, then the server: admits no job from now on, drops the queued ones, asks each running one to
+  /// stop (a training job through its run's own stop, so it saves a state; any other with SIGTERM, which the binary
+  /// honours at its next checkpoint), waits up to [`crate::Limits::job_grace`] for them and kills what is left. Then
+  /// it ends every event stream and idle connection, lets the answers in flight finish, and stops the tailer.
   ///
   /// It waits for the server's task at most 10 s, then aborts it with a warning. On a thread that must not block (a
-  /// runtime worker or a rayon thread) it stops the server without waiting and says so.
+  /// runtime worker or a rayon thread) it sends each job SIGTERM, leaves the kill after the grace to the runtime, and
+  /// stops the server without waiting, saying so.
   ///
   /// # Errors
   ///
@@ -85,6 +88,16 @@ impl Dashboard {
 
   /// What [`Dashboard::stop`] and dropping do.
   fn halt(&mut self) -> Result<(), DashError> {
+    // The jobs stop before the server: a job outliving it would write to pipes nothing reads.
+    if self.task.is_some() {
+      let shared = Arc::clone(&self.shared);
+
+      if let Err(refused) = the_io::block_on(async move { crate::ops::shutdown(&shared).await }, &Cancel::new()) {
+        tracing::warn!(%refused, "the jobs could not be waited for here; each was sent SIGTERM");
+        crate::ops::stop_now(&self.shared);
+      }
+    }
+
     self.shared.stopping.store(true, Ordering::SeqCst);
     self.shared.cancel.cancel();
     self.shared.hub.close();

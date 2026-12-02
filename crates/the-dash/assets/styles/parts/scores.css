@@ -283,12 +283,18 @@ g[data-tip]:hover .mark-floor {
   stroke-width: 2.5;
 }
 
+/* The compact bar wraps its words under the track when its row is short of room, rather than spill past it. */
 .compact-bar {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
   min-width: 0;
+  max-width: 100%;
   vertical-align: middle;
+}
+
+.compact-bar > span {
   white-space: nowrap;
 }
 

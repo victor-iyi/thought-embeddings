@@ -81,8 +81,8 @@ fn host(store: &Store, cancel: &Cancel) -> PyResult<HostInfo> {
     .map_err(|error| to_py_train_as(error, PyErr::new::<DashError, _>))
 }
 
-/// The server's options: the address, and the `the` binary a resumed run starts as, found on `PATH`, since this
-/// process's own executable is the Python interpreter.
+/// The server's options: the address, the reader of the store's workspace the `the` binary hands its dashboard too,
+/// and the `the` binary every job runs, found on `PATH`, since this process's own executable is the Python interpreter.
 ///
 /// # Errors
 ///
@@ -100,6 +100,7 @@ fn options(bind: &str, port: u16, control: bool) -> PyResult<DashOptions> {
     port,
     control,
     exe: Some(PathBuf::from("the")),
+    workspace: Some(std::sync::Arc::new(the::workspace::Host)),
     ..DashOptions::default()
   })
 }
@@ -190,7 +191,11 @@ impl PyDashboard {
       .is_some()
   }
 
-  /// Stops accepting, ends every event stream and waits for the server's threads; a second call does nothing.
+  /// Stops its jobs, then the server; a second call does nothing.
+  ///
+  /// No job starts from now on. Each training job is asked to stop through its run's own control (it saves a state),
+  /// every other job is sent SIGTERM, and whatever still runs after the grace (30 s) is killed. Then the server stops
+  /// accepting, ends every event stream and waits for its threads.
   ///
   /// Raises:
   ///     DashError: A thread of the server failed.
@@ -253,14 +258,15 @@ impl PyDashboard {
 
 /// Serves the dashboard on this store from threads of this process, and returns at once.
 ///
-/// Off loopback every request needs the token the URL carries, and pause, resume, stop and seal are refused. A
-/// stopped run is resumed by starting the `the` binary found on `PATH`.
+/// Off loopback every request needs the token the URL carries, and control is refused. Every job, a resume of a
+/// stopped run included, runs the `the` binary found on `PATH`.
 ///
 /// Args:
 ///     store: The store, read only except for the requests sent to runs.
 ///     bind: The address to bind.
 ///     port: The port; 0 for a free one.
-///     control: Whether pause, resume, stop and seal are served.
+///     control: Whether control is served: a run's pause, resume, stop and seal, and jobs started from the page
+///         (training, checks, store pushes, downloads).
 ///     cancel: Stops the start when fired; Ctrl-C fires only the call's own child of it. A dashboard already
 ///         running is stopped with its `stop()`.
 ///
@@ -300,7 +306,8 @@ pub(crate) fn serve(
 ///     store: The store, read only except for the requests sent to runs.
 ///     bind: The address to bind.
 ///     port: The port; 0 for a free one.
-///     control: Whether pause, resume, stop and seal are served.
+///     control: Whether control is served: a run's pause, resume, stop and seal, and jobs started from the page
+///         (training, checks, store pushes, downloads).
 ///     cancel: Stops the start when fired. A dashboard already running is stopped with its `stop()`.
 ///
 /// Returns:

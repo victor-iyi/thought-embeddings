@@ -96,6 +96,32 @@ fn without_tier_publishes_nothing_remote() -> TestResult {
 }
 
 #[test]
+fn a_push_marks_a_tier_made_before_markers_once_and_opening_it_adds_no_call() -> TestResult {
+  let (root, drive) = (tempfile::tempdir()?, tempfile::tempdir()?);
+  // A tier as one was laid out before markers: its folders, no marker.
+  fs::create_dir_all(drive.path().join("objects"))?;
+  fs::create_dir_all(drive.path().join("claims"))?;
+  let marker = drive.path().join(the_store::TIER_MARKER);
+
+  let store = Store::open(root.path())?.with_remote(DirTier::open(drive.path())?);
+  assert!(!marker.exists(), "opening an existing tier writes nothing");
+
+  publish_local(&store, 0, "pushed later")?;
+  store.push()?;
+  assert!(marker.is_file(), "the push marked it");
+
+  let written = fs::metadata(&marker)?.modified()?;
+  store.push()?;
+  assert_eq!(
+    fs::metadata(&marker)?.modified()?,
+    written,
+    "once: a marked tier is only looked at"
+  );
+
+  Ok(())
+}
+
+#[test]
 fn push_one_answers_uploaded_then_same_and_no_tier_without_one() -> TestResult {
   let (root, drive) = (tempfile::tempdir()?, tempfile::tempdir()?);
   let store = Store::open(root.path())?.with_remote(DirTier::open(drive.path())?);

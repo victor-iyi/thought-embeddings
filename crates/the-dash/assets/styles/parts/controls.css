@@ -13,6 +13,7 @@
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .panel > header {
@@ -41,6 +42,7 @@
   font-weight: var(--weight-strong);
   line-height: 1.3;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
 .answer .icon {
@@ -89,6 +91,11 @@
 .fact > .fact-value {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* A chip that holds a value (a time, a path) wraps inside its column rather than run past it. */
+.fact > .fact-value .chip {
+  white-space: normal;
 }
 
 .facts {
@@ -197,22 +204,39 @@
   }
 }
 
+/* A button: secondary by default; the primary, danger and ghost kinds and the small size are in `forms.css`. */
 .button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 30px;
+  min-height: var(--control);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius-small);
   background: var(--surface);
+  color: var(--text);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  text-decoration: none;
   white-space: nowrap;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease);
 }
 
 .button:hover:not(:disabled) {
-  background: var(--surface-sunk);
+  background: var(--surface-hover);
+}
+
+.button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-color: var(--focus);
+}
+
+.button .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .button[aria-pressed='true'] {
@@ -244,30 +268,48 @@ details > summary.button::-webkit-details-marker {
 
 .segmented {
   display: inline-flex;
+  gap: 2px;
   max-width: 100%;
-  border: 1px solid var(--rule-strong);
+  padding: 2px;
+  border: 1px solid var(--rule);
   border-radius: var(--radius-small);
-  overflow: hidden;
+  background: var(--surface-sunk);
 }
 
 .segmented button {
-  padding: var(--space-1) 10px;
+  min-height: 26px;
+  padding: 2px 10px;
   border: 0;
-  border-right: 1px solid var(--rule);
-  background: var(--surface);
+  border-radius: 5px;
+  background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
   white-space: nowrap;
+  transition: background-color var(--ease), color var(--ease);
 }
 
-.segmented button:last-child {
-  border-right: 0;
+.segmented button:hover {
+  color: var(--text);
+}
+
+/* The theme switch: three glyphs, each named by its tooltip. */
+.theme-switch button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+}
+
+.theme-switch .icon {
+  width: 15px;
+  height: 15px;
 }
 
 .segmented button[aria-pressed='true'] {
-  background: var(--surface-sunk);
+  background: var(--surface-raised);
   color: var(--text);
   font-weight: var(--weight-strong);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 14%, transparent), 0 0 0 1px var(--rule);
 }
 
 /* Tabs: a row of words with the current one underlined; scrolls sideways on a phone with a fade at its edge. */
