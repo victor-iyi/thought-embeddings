@@ -1,5 +1,6 @@
 //! NVIDIA GPUs through NVML, compiled on every target: the library is loaded when [`Nvml::init`] runs, and where it
-//! is missing (every Mac, most CI runners) the load fails, leaving one log line and no GPU block, never an error.
+//! is missing (most CI runners) the load fails, leaving one log line and no GPU block, never an error. macOS never
+//! loads it: the probe skips the call there.
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;

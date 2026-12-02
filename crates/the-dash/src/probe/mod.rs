@@ -107,9 +107,13 @@ pub fn system() -> Box<dyn Probe> {
     }
   };
 
+  // macOS has no NVIDIA driver, and `nvml-wrapper` would look there for the Windows library: skip the load rather
+  // than log a failure on every Mac. `cfg!` keeps the NVML path compiled and type-checked here all the same.
+  let nvidia = if cfg!(target_os = "macos") { None } else { nvml::open() };
+
   Box::new(System {
     host,
-    nvidia: nvml::open(),
+    nvidia,
     #[cfg(target_os = "macos")]
     mac: macos::Mac::start(),
   })
