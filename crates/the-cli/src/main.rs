@@ -22,8 +22,8 @@
 //! - [`weights`](mod@weights): `the weights formats|inspect|export|import`, weight containers and a run's weights.
 //! - [`embed`](mod@embed): `the embed RUN`, the thought embeddings of a finished run.
 //! - [`dash`](mod@dash): `the dash`, the dashboard, and `the dash snapshot`.
-//! - `transfer`, `decode` and `lens` name the phases still to come: each exits with status 2 and says which phase
-//!   brings it.
+//! - [`lens`](mod@lens): `the lens RUN`, the space of a finished run in three dimensions and its property report.
+//! - `transfer` and `decode` name the phases still to come: each exits with status 2 and says which phase brings it.
 //!
 //! Three more modules serve every command:
 //!
@@ -87,6 +87,7 @@ mod embed;
 mod host;
 mod ingest;
 mod ir;
+mod lens;
 mod models;
 mod obtain;
 mod output;
@@ -303,9 +304,12 @@ enum Command {
   /// Decode with Telepath: rescoring, menu capacity and generation against eight controls (phase 6, not built yet).
   #[command(after_long_help = examples!("the decode   # exits with status 2 and names the phase that brings it"))]
   Decode,
-  /// Read out saliency, attention and latency for one reading (phase 7, not built yet).
-  #[command(after_long_help = examples!("the lens   # exits with status 2 and names the phase that brings it"))]
-  Lens,
+  /// Read out a finished run's space: a 3D projection and the report of properties, probes and structure.
+  #[command(after_long_help = examples!(
+    "the lens 3f2a9c1e --print",
+    "the lens keep.best --role test --method umap",
+  ))]
+  Lens(lens::Args),
   /// Run the benchmark suites: time, throughput and heap, compared with the last run.
   #[command(after_long_help = examples!(
     "the bench --quick",
@@ -357,7 +361,7 @@ fn run(cli: &Cli, cancel: &Cancel) -> Result<ExitCode> {
     Command::Verdict { action } => verdict::run(|| open_local_store(cli), action, cli.json, cancel)?,
     Command::Transfer => not_built("transfer", "the-train"),
     Command::Decode => not_built("decode", "the-telepath"),
-    Command::Lens => not_built("lens", "the-lens"),
+    Command::Lens(args) => lens::run(cli, args, cancel)?,
     Command::Bench(args) => {
       // Reports are saved in the local store alone: a benchmark never reads or writes the remote tier.
       bench::run(open_local_store(cli)?, args, cli.json, cancel)?;

@@ -14,11 +14,7 @@ fn every_placeholder_exits_2_naming_its_crate_without_opening_a_store() -> TestR
   let dir = tempfile::tempdir()?;
   let store = dir.path().join("store");
 
-  let placeholders = [
-    ("transfer", "the-train"),
-    ("decode", "the-telepath"),
-    ("lens", "the-lens"),
-  ];
+  let placeholders = [("transfer", "the-train"), ("decode", "the-telepath")];
 
   for (command, holder) in placeholders {
     let output = the(&store, &[command])?;
