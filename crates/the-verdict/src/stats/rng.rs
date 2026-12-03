@@ -130,3 +130,38 @@ impl Stream {
     self.next_u64() >> 63 == 1
   }
 }
+
+/// At most `keep` of `items`, drawn without replacement from stream 0 of `seed` by a partial Fisher-Yates and sorted;
+/// `items` sorted whole when there are no more than `keep`.
+///
+/// The same `items`, `keep` and `seed` give the same draw on every machine, so a bounded sample is reproducible.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::draw_sorted;
+///
+/// let kept = draw_sorted((0..100).collect(), 10, 7);
+///
+/// assert_eq!(kept.len(), 10);
+/// assert!(kept.is_sorted(), "{kept:?}");
+/// assert_eq!(kept, draw_sorted((0..100).collect(), 10, 7), "the same seed draws the same rows");
+/// assert_eq!(draw_sorted(vec![3, 1, 2], 10, 7), [1, 2, 3], "too few to draw: all of them, sorted");
+/// ```
+#[must_use]
+pub fn draw_sorted<T: Ord>(mut items: Vec<T>, keep: usize, seed: u64) -> Vec<T> {
+  if items.len() > keep {
+    let mut stream = Stream::new(seed, 0);
+
+    for at in 0..keep {
+      let pick = at + stream.index(items.len() - at);
+      items.swap(at, pick);
+    }
+
+    items.truncate(keep);
+  }
+
+  items.sort_unstable();
+
+  items
+}

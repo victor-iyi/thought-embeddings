@@ -820,3 +820,180 @@ fn held_out_groups_fewer_than_two_or_more_than_the_subjects_are_refused() -> Tes
 
   Ok(())
 }
+
+/// The first split of held-out stimuli at `percent` among seeds `0..16` whose one fold was built, with its seed: a
+/// small fixture's few stimuli leave a role empty under some seeds.
+fn stimuli_split(view: &View, unit: EventKind, percent: u8) -> Result<(u64, Splits), Box<dyn std::error::Error>> {
+  for seed in 0..16 {
+    let splits = view.splits(&Split::new(Protocol::HoldOutStimuli { percent }, unit).seed(seed))?;
+
+    if !splits.folds().is_empty() {
+      return Ok((seed, splits));
+    }
+
+    assert_eq!(splits.skipped().len(), 1, "seed {seed}: one fold, built or skipped");
+  }
+
+  Err("no seed of 16 gave every role a stimulus".into())
+}
+
+/// Each content id's role in fold 0 of `splits`, asserting that no content id has two.
+fn stimulus_roles(view: &View, splits: &Splits) -> Result<BTreeMap<u64, Role>, Box<dyn std::error::Error>> {
+  let seen = seen(view, splits, 0)?;
+  let mut roles = BTreeMap::new();
+
+  for (&role, ids) in &seen.stimuli {
+    for &id in ids {
+      let before = roles.insert(id, role);
+
+      assert!(before.is_none(), "content id {id} is in {before:?} and {role:?}");
+    }
+  }
+
+  Ok(roles)
+}
+
+#[test]
+fn hold_out_stimuli_gives_each_sentence_one_role_for_every_subject_and_never_trains_near_a_test_sentence() -> TestResult
+{
+  let fixtures = shared()?;
+  let store = &fixtures.1;
+  let view = View::open(store, "readers")?;
+  let (seed, splits) = stimuli_split(&view, EventKind::Sentence, 30)?;
+
+  assert_eq!(splits.folds().len(), 1, "one fold");
+
+  let fold = &splits.folds()[0];
+  let roles = seen(&view, &splits, 0)?;
+  let everyone: BTreeSet<String> = (1..=6).map(|n| format!("S{n}")).collect();
+
+  assert!(
+    fold.every_subject && fold.held_out == the_view::STIMULI_FOLD,
+    "{fold:?}"
+  );
+  assert!(fold.validation.is_empty() && fold.held_out_subjects().is_empty());
+
+  // Every subject reads stimuli of every role, so every subject is in every role.
+  for role in [Role::Train, Role::Validation, Role::Test] {
+    assert_eq!(subjects(&roles, role), everyone, "seed {seed}, {role:?}");
+  }
+
+  let roles = stimulus_roles(&view, &splits)?;
+
+  // Stimuli 0 and 1 are near-duplicates: one tested leaves the other out of train and validation, one validating
+  // leaves the other out of train.
+  match (roles.get(&id(0)), roles.get(&id(1))) {
+    (Some(Role::Test), other) | (other, Some(Role::Test)) => assert!(other.is_none_or(|&r| r == Role::Test)),
+    (Some(Role::Validation), other) | (other, Some(Role::Validation)) => {
+      assert!(other.is_none_or(|&r| r == Role::Validation));
+    }
+    _ => {}
+  }
+
+  assert_eq!(
+    splits.members(0).gallery(),
+    &[] as &[u32],
+    "a tested stimulus is every reader's test"
+  );
+
+  // The role is the seed's and the content id's alone: another dataset showing a sentence gives it the same role.
+  let reading = View::open(store, "reading")?;
+
+  for percent_seed in [seed] {
+    let other =
+      reading.splits(&Split::new(Protocol::HoldOutStimuli { percent: 30 }, EventKind::Sentence).seed(percent_seed))?;
+
+    if other.folds().is_empty() {
+      continue;
+    }
+
+    for (content, role) in stimulus_roles(&reading, &other)? {
+      if let Some(&here) = roles.get(&content) {
+        assert_eq!(here, role, "content id {content}");
+      }
+    }
+  }
+
+  // Read back from the store, the split is the one built.
+  let again = view.splits(&Split::new(Protocol::HoldOutStimuli { percent: 30 }, EventKind::Sentence).seed(seed))?;
+
+  assert_eq!((again.outcome(), again.folds()), (Outcome::Hit, splits.folds()));
+  assert_eq!(*again.members(0), *splits.members(0));
+
+  Ok(())
+}
+
+#[test]
+fn hold_out_stimuli_splits_class_label_trials_by_label_and_refuses_a_share_above_49() -> TestResult {
+  let (_root, store) = scratch(&[("trial_cohort", testing::trial_cohort), ("readers", testing::readers)])?;
+  let view = View::open(&store, "trial_cohort")?;
+  let (_, splits) = stimuli_split(&view, EventKind::Trial, 30)?;
+  let roles = stimulus_roles(&view, &splits)?;
+
+  for role in [Role::Train, Role::Validation, Role::Test] {
+    assert!(roles.values().any(|&r| r == role), "a label in {role:?}: {roles:?}");
+  }
+
+  let readers = View::open(&store, "readers")?;
+  let before = store.keys()?.len();
+
+  for percent in [0, 50] {
+    let refused = readers.splits(&Split::new(Protocol::HoldOutStimuli { percent }, EventKind::Sentence));
+    assert!(matches!(refused, Err(ViewError::Request(_))), "{percent}%");
+  }
+
+  assert_eq!(store.keys()?.len(), before, "refused before any work");
+
+  Ok(())
+}
+
+#[test]
+fn under_hold_out_stimuli_no_word_epoch_of_a_held_out_sentence_trains_or_validates() -> TestResult {
+  let (_root, store) = scratch(&[("cohort", common::small_cohort)])?;
+  let view = View::open(&store, "cohort")?;
+  let (_, splits) = stimuli_split(&view, EventKind::Sentence, 30)?;
+
+  // One epoch per fixated word, from its first fixation's onset; each takes its sentence's role.
+  let words = the_view::Epoch::new(EventKind::Fixation, testing::CohortSize::STREAM)
+    .policy(the_view::Policy::First)
+    .onset(0, 40_000_000);
+  let epochs = view.epochs(&words)?;
+  let masks = view.masks(&epochs, EventKind::Sentence)?;
+  let frame = view
+    .frame(&epochs, &the_view::Signal::default())?
+    .fold(&masks, &splits, 0)?;
+
+  let sentences = |role: Role| -> BTreeSet<u64> {
+    frame
+      .role(role)
+      .iter()
+      .filter_map(|&row| frame.unit_text(row))
+      .collect()
+  };
+  let (train, validation, test) = (
+    sentences(Role::Train),
+    sentences(Role::Validation),
+    sentences(Role::Test),
+  );
+
+  assert!(!train.is_empty() && !validation.is_empty() && !test.is_empty());
+  assert!(test.is_disjoint(&train) && test.is_disjoint(&validation) && validation.is_disjoint(&train));
+
+  // Every word epoch of a test sentence is a test epoch: its word, its index and its sentence are known.
+  for &row in frame.role(Role::Test) {
+    assert!(
+      frame.text(row).is_some() && frame.word_index(row).is_some(),
+      "epoch {row}"
+    );
+    assert!(test.contains(&frame.unit_text(row).ok_or("a sentence")?));
+  }
+
+  for &row in frame.role(Role::Train).iter().chain(frame.role(Role::Validation)) {
+    assert!(
+      !test.contains(&frame.unit_text(row).ok_or("a sentence")?),
+      "epoch {row} trains on a test sentence"
+    );
+  }
+
+  Ok(())
+}

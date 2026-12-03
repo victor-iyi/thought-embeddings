@@ -1,15 +1,15 @@
 //! Frames, fits and packing over the synthetic datasets: packed samples against THE-IR bit for bit, references and
-//! z-scores against f64 references, alignment's whitening, gaps, folds that type their fits, resampling, reuse, and
-//! the same bytes on one thread as on many.
+//! z-scores against f64 references, alignment's whitening, gaps, folds that type their fits, resampling, conditioning
+//! (low-pass, demeaning, channels by kind), reuse, and the same bytes on one thread as on many.
 
 pub mod common;
 
 use common::{TestResult, on_threads, scratch, shared, view_outputs};
-use the_ir::EventKind;
+use the_ir::{Capability, EventKind};
 use the_store::Outcome;
 use the_view::{
-  Basis, Batch, Epoch, Epochs, Fit, Frame, Per, Protocol, Reference, Role, Signal, Split, Transform, View, ViewError,
-  segment, testing,
+  Basis, Batch, Channels, Epoch, Epochs, Fit, Frame, Per, Protocol, Reference, Role, Signal, Split, Transform, View,
+  ViewError, segment, testing,
 };
 
 /// The datasets the read-only tests share.
@@ -611,6 +611,151 @@ fn only_a_neural_stream_of_one_kind_and_unit_is_re_referenced() -> TestResult {
     view.frame(&gaze, &Signal::default()).is_ok(),
     "read as it is, a gaze stream is fine"
   );
+
+  Ok(())
+}
+
+/// A frame's channel count, and each epoch's samples.
+type Read = (usize, Vec<Vec<f32>>);
+
+/// Every epoch of the `tones` fixture read as `signal`: the frame's channel count, and each epoch's samples.
+fn tones(store: &the_store::Store, signal: &Signal) -> Result<Read, Box<dyn std::error::Error>> {
+  let view = View::open(store, "tones")?;
+  let epochs = view.epochs(&Epoch::new(EventKind::Trial, "eeg"))?;
+  let frame = view.frame(&epochs, signal)?;
+
+  let mut batch = Batch::default();
+  frame.pack(frame.all(), None, &mut batch)?;
+  assert!(batch.valid().iter().all(|&v| v == 1));
+
+  Ok((
+    frame.channels().len(),
+    (0..batch.len()).map(|i| batch.epoch(i).to_vec()).collect(),
+  ))
+}
+
+/// The root mean square of channel `channel` of `epoch`, about its own mean.
+fn rms(epoch: &[f32], width: usize, channel: usize) -> f64 {
+  let values: Vec<f64> = epoch
+    .iter()
+    .skip(channel)
+    .step_by(width)
+    .map(|&v| f64::from(v))
+    .collect();
+  #[expect(clippy::cast_precision_loss, reason = "a few hundred rows")]
+  let rows = values.len() as f64;
+  let mean = values.iter().sum::<f64>() / rows;
+
+  (values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / rows).sqrt()
+}
+
+#[test]
+fn a_40_hz_low_pass_removes_a_60_hz_sine_and_keeps_a_10_hz_one_before_and_after_resampling() -> TestResult {
+  let (_root, store) = scratch(&[("tones", testing::tones)])?;
+  let sine = std::f64::consts::FRAC_1_SQRT_2;
+
+  for rate in [None, Some(250.0)] {
+    let plain = rate.map_or_else(Signal::default, |hz| Signal::default().rate(hz));
+
+    let (width, unfiltered) = tones(&store, &plain)?;
+    let (_, filtered) = tones(&store, &plain.clone().lowpass(40.0))?;
+    assert_eq!(width, 3, "the EEG channels; the EOG one is not neural");
+
+    for (raw, low) in unfiltered.iter().zip(&filtered) {
+      assert!(
+        rms(raw, width, 1) > 0.9 * sine,
+        "{rate:?}: 60 Hz reads through without the low-pass"
+      );
+      assert!(
+        rms(low, width, 1) < 0.01 * sine,
+        "{rate:?}: 60 Hz is removed: {}",
+        rms(low, width, 1)
+      );
+      assert!(
+        (rms(low, width, 0) / sine - 1.0).abs() < 0.01,
+        "{rate:?}: 10 Hz is kept: {}",
+        rms(low, width, 0)
+      );
+      assert!(
+        (rms(low, width, 2) / sine - 1.0).abs() < 0.01,
+        "{rate:?}: the sum keeps its 10 Hz part alone"
+      );
+    }
+  }
+
+  // A low-pass the rate change already implies changes nothing and builds nothing new.
+  let at_100 = Signal::default().rate(100.0);
+  assert_eq!(tones(&store, &at_100)?, tones(&store, &at_100.clone().lowpass(60.0))?);
+
+  let refused = View::open(&store, "tones")?.frame(
+    &View::open(&store, "tones")?.epochs(&Epoch::new(EventKind::Trial, "eeg"))?,
+    &Signal::default().lowpass(-1.0),
+  );
+  assert!(
+    matches!(&refused, Err(ViewError::Request(why)) if why.contains("low-pass")),
+    "{refused:?}"
+  );
+
+  Ok(())
+}
+
+#[test]
+fn demeaned_epochs_have_zero_mean_on_every_channel() -> TestResult {
+  let (_root, store) = scratch(&[("tones", testing::tones)])?;
+  let mean = |epoch: &[f32], width: usize, channel: usize| -> f64 {
+    let values: Vec<f64> = epoch
+      .iter()
+      .skip(channel)
+      .step_by(width)
+      .map(|&v| f64::from(v))
+      .collect();
+    #[expect(clippy::cast_precision_loss, reason = "a few hundred rows")]
+    let rows = values.len() as f64;
+
+    values.iter().sum::<f64>() / rows
+  };
+
+  let (width, raw) = tones(&store, &Signal::default())?;
+  let (_, centred) = tones(&store, &Signal::default().demean(true))?;
+
+  for (raw, centred) in raw.iter().zip(&centred) {
+    for channel in 0..width {
+      assert!((mean(raw, width, channel) - f64::from(testing::TONES_OFFSET)).abs() < 1e-3);
+      assert!(
+        mean(centred, width, channel).abs() < 1e-5,
+        "{}",
+        mean(centred, width, channel)
+      );
+      assert!(
+        (rms(raw, width, channel) - rms(centred, width, channel)).abs() < 1e-5,
+        "only the mean moves"
+      );
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn an_eog_frame_keeps_only_the_eog_channels_and_the_index_says_the_dataset_has_them() -> TestResult {
+  let (_root, store) = scratch(&[("tones", testing::tones), ("trials", testing::trials)])?;
+  let view = View::open(&store, "tones")?;
+
+  assert!(view.dataset().index().has(Capability::ChannelsEog));
+  assert!(
+    !View::open(&store, "trials")?
+      .dataset()
+      .index()
+      .has(Capability::ChannelsEog)
+  );
+
+  let epochs = view.epochs(&Epoch::new(EventKind::Trial, "eeg"))?;
+  let frame = view.frame(&epochs, &Signal::default().channels(Channels::Eog))?;
+  assert_eq!(frame.channels(), ["O1"]);
+
+  let (width, eog) = tones(&store, &Signal::default().channels(Channels::Eog))?;
+  assert_eq!(width, 1);
+  assert!(rms(&eog[0], 1, 0) > 0.5, "the 1 Hz EOG sine, not a flat channel");
 
   Ok(())
 }

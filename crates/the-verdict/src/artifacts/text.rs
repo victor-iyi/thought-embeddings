@@ -19,7 +19,8 @@ pub const TEXT_VECTORS: &str = "vectors/vectors.npy";
 /// The sub-word piece counts, u16 `[n, width]`, one row per id, each word's count in order and zero padded.
 pub const PIECES: &str = "pieces/pieces.npy";
 
-/// Which text of a unit is embedded; its name (`sentence`, `label`) is the one recipes key on and THE-IR gives the level.
+/// Which text of a unit is embedded; its name (`sentence`, `label`, `word`) is the one recipes key on and THE-IR gives
+/// the level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, the_store::Closed)]
 #[serde(rename_all = "snake_case")]
 pub enum TextLevel {
@@ -27,6 +28,8 @@ pub enum TextLevel {
   Sentence,
   /// A trial's class label.
   Label,
+  /// One word of a sentence, read alone.
+  Word,
 }
 
 impl TextLevel {
@@ -40,13 +43,14 @@ impl TextLevel {
   /// for level in TextLevel::ALL {
   ///   assert_eq!(level.ir_level().name(), level.name());
   /// }
-  /// assert_eq!(TextLevel::NAMES, ["sentence", "label"]);
+  /// assert_eq!(TextLevel::NAMES, ["sentence", "label", "word"]);
   /// ```
   #[must_use]
   pub const fn ir_level(self) -> the_ir::Level {
     match self {
       Self::Sentence => the_ir::Level::Sentence,
       Self::Label => the_ir::Level::Label,
+      Self::Word => the_ir::Level::Word,
     }
   }
 }
@@ -90,6 +94,58 @@ pub trait TextProvider: Sync {
     level: TextLevel,
     cancel: &Cancel,
   ) -> Result<TextHandle, BoxError>;
+
+  /// Builds (or finds) the word targets of a view's words: each word encoded alone, read at hidden layer `layer`.
+  ///
+  /// A provider that has no hidden layers to read refuses, as the default does.
+  ///
+  /// # Errors
+  ///
+  /// The provider's own, boxed; by default a refusal naming the model.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{BoxError, Cancel, Store};
+  /// use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider};
+  /// use the_view::View;
+  ///
+  /// /// A provider of sentence vectors only.
+  /// struct Sentences;
+  ///
+  /// impl TextProvider for Sentences {
+  ///   fn spec(&self, model: &str) -> Result<serde_json::Value, BoxError> {
+  ///     Ok(serde_json::json!({ "model": model }))
+  ///   }
+  ///
+  ///   fn resolve(&self, _: &Store, _: &View, _: &str, _: TextLevel, _: &Cancel) -> Result<TextHandle, BoxError> {
+  ///     Err("not in this example".into())
+  ///   }
+  /// }
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let root = the_view::testing::tempdir()?;
+  /// let store = Store::open(root.path())?;
+  /// the_view::testing::readers(&store, "readers")?;
+  /// let view = View::open(&store, "readers")?;
+  /// let refused = Sentences.resolve_words(&store, &view, "tiny-bert", 6, &Cancel::new());
+  ///
+  /// assert!(refused.is_err_and(|error| error.to_string().contains("word targets")));
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn resolve_words(
+    &self,
+    store: &Store,
+    view: &View,
+    model: &str,
+    layer: usize,
+    cancel: &Cancel,
+  ) -> Result<TextHandle, BoxError> {
+    let _ = (store, view, layer, cancel);
+
+    Err(format!("this text provider makes no word targets, so `{model}` cannot be read at a hidden layer").into())
+  }
 }
 
 /// Writes `ids` and their `vectors` (`ids.len()` rows of `dim`, row-major) into `dir` as [`TEXT_IDS`] and

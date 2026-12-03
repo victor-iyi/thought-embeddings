@@ -6,6 +6,7 @@ mod over;
 mod pieces;
 mod ridge;
 mod sources;
+mod word;
 
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -20,9 +21,10 @@ use the_store::Cancel;
 pub use name::{FLOOR_FORMS, FloorNameError};
 pub use over::{FloorSweep, FloorsOver, FoldFloors, floors_over};
 pub use pieces::{PieceCounts, SignatureKind};
-pub use ridge::ridge_map;
+pub use ridge::{ridge_from_moments, ridge_map};
 pub(crate) use ridge::{ridge_solve, transposed};
 pub(crate) use sources::Standard;
+pub use word::{WordFloor, word_floor_ranking};
 
 use crate::rank::{KS, Ranking, SCORE_BUDGET_BYTES, rank_counted};
 use crate::{Embeddings, Fit, Gallery, GallerySpec, Readings, ScoreSource, TextVectors, VerdictError};
@@ -84,6 +86,12 @@ pub enum FloorSpec {
     name: String,
     /// The ridge, in thousandths.
     ridge: u32,
+  },
+  /// A floor of a word-level gallery, read from the gallery's [`WordFacts`](crate::WordFacts): the training
+  /// frequency of each candidate word, or its length in characters.
+  Word {
+    /// Which word floor.
+    word: WordFloor,
   },
 }
 
@@ -175,7 +183,10 @@ impl FloorSpec {
       // Lengths in `[k w, (k + 1) w)` are less than `w` apart, so a tolerance of `w` or more matches them all.
       (Self::Length { tol }, Some(band)) => band == 0 || *tol > 2 * band,
       (Self::Features { .. } | Self::Position, _) => gallery.is_text(),
-      (Self::FeaturesToText { .. }, _) => !gallery.is_text(),
+      // Word facts are per text, as a features-to-text floor's targets are: a reader gallery's candidates are readings.
+      (Self::FeaturesToText { .. } | Self::Word { .. }, _) => !gallery.is_text(),
+      // One word per candidate: a word count tells none apart.
+      (Self::Length { .. }, None) => matches!(gallery, GallerySpec::Vocab { .. }),
       _ => false,
     }
   }
@@ -356,7 +367,7 @@ pub(crate) fn source(
         ));
       }
 
-      let Fit::TrainSplit { rows } = fit else {
+      let Some(rows) = fit.train_rows() else {
         return Err(refuse(
           "features are standardised on a train split, and the fit is not one",
         ));
@@ -381,7 +392,7 @@ pub(crate) fn source(
         ));
       }
 
-      let Fit::TrainSplit { rows } = fit else {
+      let Some(rows) = fit.train_rows() else {
         return Err(refuse(
           "features are standardised on a train split, and the fit is not one",
         ));
@@ -403,6 +414,16 @@ pub(crate) fn source(
         .map_err(|error| refuse(&error.to_string()))?;
 
       Ok(Box::new(source))
+    }
+    FloorSpec::Word { word } => {
+      let facts = gallery
+        .words()
+        .ok_or_else(|| refuse("the gallery carries no word facts"))?;
+
+      Ok(match word {
+        WordFloor::Frequency => Box::new(sources::Frequency::new(gallery, facts)),
+        WordFloor::Characters { tol } => Box::new(sources::Characters::new(gallery, facts, *tol)),
+      })
     }
   }
 }

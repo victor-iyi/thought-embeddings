@@ -112,6 +112,60 @@ impl Provider {
   }
 }
 
+impl Provider {
+  /// Builds (or finds) the word targets of `view`'s words under `model`, read at hidden layer `layer`
+  /// ([`word_targets`](fn@crate::word_targets)), and the words' piece counts.
+  ///
+  /// # Errors
+  ///
+  /// The errors of [`word_targets`](fn@crate::word_targets) and [`pieces`](fn@crate::pieces), and
+  /// [`TextError::Hub`] for an unknown model.
+  ///
+  /// # Examples
+  ///
+  /// ```no_run
+  /// use the_store::{Cancel, Store};
+  /// use the_text::Provider;
+  /// use the_view::View;
+  ///
+  /// fn layer_six(provider: &Provider, store: &Store, view: &View) -> Result<usize, the_text::TextError> {
+  ///   Ok(provider.word_handle(store, view, "e5-base-v2", 6, &Cancel::new())?.dim)
+  /// }
+  /// ```
+  pub fn word_handle(
+    &self,
+    store: &Store,
+    view: &View,
+    model: &str,
+    layer: usize,
+    cancel: &Cancel,
+  ) -> Result<TextHandle, TextError> {
+    let entry = self.entry(model)?;
+    let compute = self.compute(store)?;
+    let texts = Texts::of_view(view, TextLevel::Word);
+    let stored = crate::words::word_targets(store, entry, &texts, layer, &compute, cancel)?;
+
+    let pieces = if entry.source.file("tokenizer.json").is_some() {
+      Some(
+        pieces_keyed(store, entry, &texts, texts.digest()?, TextLevel::Word, cancel)?
+          .artifact
+          .key(),
+      )
+    } else {
+      None
+    };
+
+    Ok(TextHandle {
+      targets: stored.key(),
+      vectors: stored.vectors(),
+      dim: stored.dim,
+      pieces,
+      card: stored.card()?,
+      spec: spec(entry)?,
+    })
+  }
+}
+
 impl TextProvider for Provider {
   fn spec(&self, model: &str) -> Result<Value, BoxError> {
     Ok(spec(self.entry(model)?)?)
@@ -126,5 +180,16 @@ impl TextProvider for Provider {
     cancel: &Cancel,
   ) -> Result<TextHandle, BoxError> {
     Ok(self.handle(store, view, model, level, cancel)?)
+  }
+
+  fn resolve_words(
+    &self,
+    store: &Store,
+    view: &View,
+    model: &str,
+    layer: usize,
+    cancel: &Cancel,
+  ) -> Result<TextHandle, BoxError> {
+    Ok(self.word_handle(store, view, model, layer, cancel)?)
   }
 }

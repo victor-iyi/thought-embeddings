@@ -5,6 +5,7 @@
 
 mod embeddings;
 mod keys;
+pub mod labels;
 mod record;
 mod state;
 
@@ -13,7 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use the_store::{Artifact, BoxError, Determinism, FileEntry, Key, Outcome, Recipe, Store, StoreError, write_file};
 
-pub use embeddings::{Embeddings, NO_ROLE, publish_embeddings, read_embeddings};
+pub use embeddings::{Embeddings, MappedEmbeddings, NO_ROLE, find_embeddings, publish_embeddings, read_embeddings};
 pub use keys::{
   EMBEDDINGS_KIND, EMBEDDINGS_VERSION, INPUTS_KIND, INPUTS_VERSION, REPORT_KIND, REPORT_VERSION, RUN_KIND, RUN_VERSION,
   SEGMENT_KIND, SEGMENT_VERSION, STATE_KIND, STATE_VERSION, StateParams, StatePart, embeddings_recipe, report_recipe,

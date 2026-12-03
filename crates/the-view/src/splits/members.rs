@@ -147,11 +147,12 @@ impl Members {
 ///
 /// | File | Shape, dtype | What |
 /// | --- | --- | --- |
-/// | [`PLANS`] | `(folds, 4)` i64 | held-out subject, training task (-1 for none), the two validators |
+/// | [`PLANS`] | `(folds, 4)` i64 | held-out subject, training task, the two validators (-1 for none) |
 /// | [`CHOSEN`] | `(chosen,)` u32 | the held-out or calibration stimuli, as rows of [`STIMULI`], fold after fold |
 /// | [`CHOSEN_OFFSETS`] | `(folds + 1,)` i64 | fold `f`'s stimuli are `CHOSEN[offsets[f]..offsets[f + 1]]` |
 /// | [`GROUPS`] | `(subjects,)` u32 | held-out groups only: each fold's group, as subject indexes, fold after fold |
 /// | [`GROUP_OFFSETS`] | `(folds + 1,)` i64 | held-out groups only: fold `f`'s group is `GROUPS[offsets[f]..offsets[f + 1]]` |
+/// | [`VALIDATING`] | `(stimuli,)` u32 | held-out stimuli only: the validation stimuli of its one fold, sorted |
 /// | [`FOLDS`] | JSON | one [`Fold`] per fold: who is held out and validates, counts, exclusions, overlaps |
 /// | [`SKIPPED`] | JSON | one [`Skipped`] per fold that could not be built, with why |
 ///
@@ -179,6 +180,7 @@ impl Members {
 /// [`CHOSEN`]: crate::CHOSEN
 /// [`GROUPS`]: crate::GROUPS
 /// [`GROUP_OFFSETS`]: crate::GROUP_OFFSETS
+/// [`VALIDATING`]: crate::VALIDATING
 #[derive(Debug)]
 pub struct Splits {
   /// The spec.
@@ -352,7 +354,7 @@ impl Splits {
   fn derive(&self, plan: &Plan) -> Members {
     const CHUNK: usize = 1 << 16;
 
-    let (columns, marks) = (self.table.columns(), Marks::new(&plan.chosen, &self.table));
+    let (columns, marks) = (self.table.columns(), Marks::of(plan, &self.table));
     let qualifying = &self.qualifying.0;
 
     let roles: Vec<u8> = qualifying

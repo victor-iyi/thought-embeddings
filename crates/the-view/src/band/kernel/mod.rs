@@ -4,8 +4,8 @@
 //! A run is zero-padded past the filter's tail, so the band-pass, a circular convolution here, does not wrap the run's
 //! end onto its start. Its mean is removed first, so the step from its level to the padding's zeros makes no power.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use realfft::{RealFftPlanner, RealToComplex};
 use rustfft::num_complex::Complex;
@@ -18,6 +18,29 @@ use super::{Band, Measure};
 // test below holds it to that); two periods would allow several times more.
 /// How many edge periods (`1 / transition` seconds) of padding follow a run.
 const TAIL_PERIODS: f64 = 4.0;
+
+/// Distinct lengths the shared real planner keeps plans for before it starts afresh.
+const MAX_SHARED_LENGTHS: usize = 64;
+
+/// The real-to-complex planner every band and spectrogram transform shares, and the lengths it holds plans for.
+static SHARED_REAL: LazyLock<Mutex<(RealFftPlanner<f64>, HashSet<usize>)>> =
+  LazyLock::new(|| Mutex::new((RealFftPlanner::new(), HashSet::new())));
+
+/// The forward real transform of `len` samples, planned once per process while at most [`MAX_SHARED_LENGTHS`]
+/// lengths are held.
+pub(crate) fn real_forward(len: usize) -> Arc<dyn RealToComplex<f64>> {
+  // A plan is a table of twiddles: the lock is held for a lookup, or once per length for the planning.
+  let mut shared = SHARED_REAL.lock().unwrap_or_else(PoisonError::into_inner);
+  let (planner, lengths) = &mut *shared;
+
+  if lengths.insert(len) && lengths.len() > MAX_SHARED_LENGTHS {
+    *planner = RealFftPlanner::new();
+    lengths.clear();
+    lengths.insert(len);
+  }
+
+  planner.plan_fft_forward(len)
+}
 
 /// The rows of padding the filter's tail needs at `rate_hz` with edges falling over `transition_hz`.
 pub(crate) fn tail(rate_hz: f64, transition_hz: f64) -> usize {
@@ -94,8 +117,6 @@ pub(crate) struct Plan {
 /// Plans by length, made on one thread and shared by every task: a long run's plan and gains exist once, not once per
 /// worker.
 pub(crate) struct Plans {
-  /// Real-to-complex plans.
-  real: RealFftPlanner<f64>,
   /// Complex plans.
   complex: FftPlanner<f64>,
   /// What each length needs.
@@ -106,7 +127,6 @@ impl Plans {
   /// No plan yet.
   pub(crate) fn new() -> Self {
     Self {
-      real: RealFftPlanner::new(),
       complex: FftPlanner::new(),
       made: HashMap::new(),
     }
@@ -144,7 +164,7 @@ impl Plans {
 
     let plan = Arc::new(Plan {
       len,
-      forward: self.real.plan_fft_forward(len),
+      forward: real_forward(len),
       inverse: self.complex.plan_fft_inverse(len),
       gains,
     });

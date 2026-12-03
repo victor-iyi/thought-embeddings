@@ -14,6 +14,7 @@
 mod blocks;
 mod build;
 mod kernel;
+mod stft;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -25,6 +26,8 @@ use the_store::{Closed, Key, Npy, NpyTable, Outcome};
 use crate::error::ViewError;
 use crate::json::read_json;
 use crate::table::{flat, open_flat};
+
+pub use stft::{MAX_BAND_ROWS, MAX_FRAMES, MAX_NFFT, MIN_NFFT, Spectrogram, band_power, spectrogram};
 
 /// The band power values' file name.
 pub const BAND_VALUES: &str = "values.npy";

@@ -177,9 +177,9 @@ impl CohortSize {
 /// first, so the two tasks share half of what they read.
 ///
 /// A sentence is one span of the stream and one sentence event over all of it. Under the sentence sits one event
-/// per word, and under each word the fixations on it ([`CohortSize::fixations_on`], [`CohortSize::fixation`]). One
-/// sentence in four holds NaN rows ([`CohortSize::has_nan`]). Every other sample is [`CohortSize::sample`] of its
-/// row in the stream.
+/// per word (its text the sentence presented, its word the word), and under each word the fixations on it
+/// ([`CohortSize::fixations_on`], [`CohortSize::fixation`]). One sentence in four holds NaN rows
+/// ([`CohortSize::has_nan`]). Every other sample is [`CohortSize::sample`] of its row in the stream.
 ///
 /// The same `size` gives the same bytes on every machine. Two sizes may share one `id` in one store: the later one
 /// takes the pin.
@@ -267,10 +267,10 @@ pub fn cohort(store: &Store, id: &str, size: CohortSize) -> Result<Key, IrError>
 
         let span = writer.append_span(eeg, &values, None)?;
         let stimulus = size.stimulus(task, position);
-        let text = writer.text(Level::Sentence, &size.text(stimulus))?;
+        let presented = writer.text(Level::Sentence, &size.text(stimulus))?;
 
         let sentence = writer.add_event(Event {
-          text: Some(text),
+          text: Some(presented),
           ..Event::new(EventKind::Sentence)
         })?;
 
@@ -279,9 +279,10 @@ pub fn cohort(store: &Store, id: &str, size: CohortSize) -> Result<Key, IrError>
         for word in 0..size.words {
           let text = writer.text(Level::Word, &CohortSize::word(stimulus, word))?;
 
+          // As the IR has it: a word event's text is the sentence presented, its word the word.
           let word_event = writer.add_event(Event {
             parent: Some(sentence),
-            text: Some(text),
+            text: Some(presented),
             word_index: u32::try_from(word).ok(),
             word: Some(text),
             ..Event::new(EventKind::Word)

@@ -1,6 +1,10 @@
-//! Probes: how much of a brain-free quantity an embedding carries, by a regression fitted on the train readings and
-//! scored on the queries, beside the same regression on permuted targets. A probe is not a retrieval metric, so it
-//! travels in a report, never in a scorecard.
+//! Probes: how much of a quantity an embedding carries, read out linearly. [`length_probe`] regresses the word count
+//! fitted on the train readings and scored on the queries, beside the same regression on permuted targets;
+//! [`grouped_probe`] cross-validates a ridge classifier or regression over folds of whole groups, with a permutation
+//! p-value and an interval over resampled groups. A probe is not a retrieval metric, so it travels in a report, never
+//! in a scorecard.
+
+mod grouped;
 
 use std::collections::HashSet;
 
@@ -11,7 +15,12 @@ use crate::floor::{Standard, ridge_solve, transposed};
 use crate::metric::nan_f64;
 use crate::score::gemm_abt;
 use crate::stats::as_f64;
-use crate::{Embeddings, Fit, Readings, Stream, VerdictError};
+use crate::{Embeddings, Fit, HeldOut, Readings, Stream, VerdictError};
+
+pub use self::grouped::{
+  GroupedProbe, GroupedRequest, Grouping, MAX_PROBE_ROWS, PROBE_BOOTSTRAP, PROBE_FOLDS, PROBE_LEVEL,
+  PROBE_PERMUTATIONS, ProbeLabels, ProbeMetric, grouped_probe,
+};
 
 /// The ridge of a probe on standardised embeddings.
 pub const PROBE_RIDGE: f64 = 1.0;
@@ -19,13 +28,35 @@ pub const PROBE_RIDGE: f64 = 1.0;
 /// The seed of a probe's permuted control; its stream 0 shuffles the train targets.
 pub const PROBE_SEED: u64 = 0;
 
-/// The brain-free quantity a probe regresses.
+/// The quantity a probe reads out.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::ProbeTarget;
+///
+/// assert_eq!(ProbeTarget::NAMES, ["length", "subject", "task", "characters", "frequency_band", "fixation", "position"]);
+/// assert_eq!(serde_json::to_string(&ProbeTarget::FrequencyBand)?, r#""frequency_band""#);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Closed)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProbeTarget {
   /// The word count.
   Length,
+  /// Who read: one class per subject.
+  Subject,
+  /// What the reader was doing: one class per task.
+  Task,
+  /// The text's length in characters.
+  Characters,
+  /// The band of the text's frequency among the training rows.
+  FrequencyBand,
+  /// The first-fixation duration, where the rows carry a gaze feature.
+  Fixation,
+  /// The word's index in its sentence.
+  Position,
 }
 
 /// What a probe found: the share of the target's variance on the queries that the embedding explains, and the same
@@ -94,6 +125,48 @@ pub fn length_probe(
   queries: &[usize],
   cancel: &Cancel,
 ) -> Result<ProbeResult, VerdictError> {
+  length_probe_over(embeddings, readings, (train, queries), HeldOut::Subjects, cancel)
+}
+
+/// [`length_probe`] under a split that holds out `held_out`: under [`HeldOut::Stimuli`] a train reading may share a
+/// query's subject but never its stimulus ([`Readings::unit_stimulus`]), and the fit says so.
+///
+/// # Errors
+///
+/// As [`length_probe`], the refusal following `held_out`.
+///
+/// # Examples
+///
+/// ```
+/// use the_store::Cancel;
+/// use the_verdict::{Embeddings, HeldOut, ReadingColumns, Readings, length_probe_over};
+///
+/// // One subject reads eight sentences: the first four train the probe, the last four are held out.
+/// let lengths = [3, 5, 7, 9, 4, 6, 8, 10];
+/// let readings = Readings::new(ReadingColumns {
+///   subjects: vec!["A".into()],
+///   tasks: vec!["read".into()],
+///   subject: vec![0; 8],
+///   task: vec![0; 8],
+///   stimulus: (1..=8).collect(),
+///   length: lengths.to_vec(),
+///   recording: None,
+/// })?;
+/// let embeddings = Embeddings::new(lengths.iter().flat_map(|&n| [f64::from(n), 1.0]).collect(), 2)?;
+/// let split = (&[0, 1, 2, 3][..], &[4, 5, 6, 7][..]);
+///
+/// let probe = length_probe_over(&embeddings, &readings, split, HeldOut::Stimuli, &Cancel::new())?;
+///
+/// assert!(probe.fit.holds_out_stimuli());
+/// # Ok::<(), the_verdict::VerdictError>(())
+/// ```
+pub fn length_probe_over(
+  embeddings: &Embeddings,
+  readings: &Readings,
+  (train, queries): (&[usize], &[usize]),
+  held_out: HeldOut,
+  cancel: &Cancel,
+) -> Result<ProbeResult, VerdictError> {
   if embeddings.len() != readings.len() {
     return Err(VerdictError::Shape(format!(
       "{} embeddings for {} readings",
@@ -109,7 +182,7 @@ pub fn length_probe(
     )));
   }
 
-  check_apart(readings, train, queries)?;
+  check_apart(readings, train, queries, held_out)?;
   cancel.check()?;
 
   let known = |rows: &[usize]| -> Vec<(usize, f64)> {
@@ -147,20 +220,43 @@ pub fn length_probe(
     r2_control,
     fitted: n,
     scored: scored.len(),
-    fit: Fit::TrainSplit { rows },
+    fit: match held_out {
+      HeldOut::Subjects => Fit::TrainSplit { rows },
+      HeldOut::Stimuli => Fit::TrainStimuli {
+        rows,
+        validated: Vec::new(),
+      },
+    },
   })
 }
 
-/// Refuses train readings that are queries or readings of a query's subject: the probe must not see what it scores.
-fn check_apart(readings: &Readings, train: &[usize], queries: &[usize]) -> Result<(), VerdictError> {
+/// Refuses train readings that are queries, or readings of a query's subject (`held_out` subjects) or stimulus
+/// (`held_out` stimuli): the probe must not see what it scores.
+fn check_apart(readings: &Readings, train: &[usize], queries: &[usize], held_out: HeldOut) -> Result<(), VerdictError> {
   let scored: HashSet<usize> = queries.iter().copied().collect();
-  let subjects: HashSet<u32> = queries.iter().map(|&row| readings.subject(row)).collect();
 
   if let Some(&row) = train.iter().find(|row| scored.contains(row)) {
     return Err(VerdictError::FitSawQueries(format!(
       "probe train row {row} is a scored query"
     )));
   }
+
+  if held_out == HeldOut::Stimuli {
+    let stimuli: HashSet<u64> = queries.iter().map(|&row| readings.unit_stimulus(row)).collect();
+
+    if let Some(&row) = train
+      .iter()
+      .find(|&&row| stimuli.contains(&readings.unit_stimulus(row)))
+    {
+      return Err(VerdictError::FitSawQueries(format!(
+        "probe train row {row} reads a held-out stimulus"
+      )));
+    }
+
+    return Ok(());
+  }
+
+  let subjects: HashSet<u32> = queries.iter().map(|&row| readings.subject(row)).collect();
 
   if let Some(&row) = train.iter().find(|&&row| subjects.contains(&readings.subject(row))) {
     return Err(VerdictError::FitSawQueries(format!(

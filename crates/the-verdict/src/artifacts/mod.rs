@@ -10,9 +10,9 @@ mod scorecards;
 pub mod text;
 
 pub use floors::{CachedFloor, CachedFloors, FloorCache};
-pub use gaze::{GAZE_VERSION, StoredGaze, stored_gaze};
+pub use gaze::{GAZE_VERSION, StoredGaze, read_gaze, stored_gaze, stored_word_gaze};
 pub use readings::{
-  StoredReadings, StoredUnitReadings, column_readings, frame_readings, scored_readings, unit_readings,
+  StoredReadings, StoredUnitReadings, column_readings, frame_readings, scored_readings, unit_readings, word_readings,
 };
 pub use scorecards::{CachedScorecard, SCORECARD_VERSION, ScorecardRequest, cached_scorecard};
 #[cfg(test)]

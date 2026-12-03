@@ -12,7 +12,7 @@ use crate::scorecard::scorecard;
 use crate::{FloorInputs, FloorSpec, Gallery, Ranking, Readings, ScoreSource, Scorecard, ScoringContext, VerdictError};
 
 /// The version of the scorecard artifact's producer, bumped when a scoring yields other numbers for the same inputs.
-pub const SCORECARD_VERSION: u32 = 4;
+pub const SCORECARD_VERSION: u32 = 5;
 
 /// The file of a stored scorecard artifact.
 const FILE: &str = "scorecard.json";

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::epochs::Epochs;
 use crate::error::ViewError;
-use crate::resample::Ratio;
+use crate::resample::{Ratio, lowpass_cutoff};
 use crate::signal::{Kept, Signal, kept};
 use crate::view::View;
 
@@ -76,6 +76,7 @@ impl View {
           position: plan.source.position,
           stream: plan.source.stream,
           ratio,
+          lowpass_hz: plan.lowpass_hz,
         })
       })
       .collect();
@@ -112,8 +113,10 @@ impl View {
 struct Plan {
   /// The source, without its resampled stream.
   source: Source,
-  /// The ratio from its rate to the frame's, when it differs.
+  /// The ratio from its rate to the frame's, when it differs or a low-pass filters it.
   ratio: Option<Ratio>,
+  /// The low-pass cutoff in Hz, when it filters more than the ratio needs.
+  lowpass_hz: Option<f64>,
 }
 
 /// The kept channels, the frame's rate and each selected recording's plan, checked against `signal`.
@@ -135,7 +138,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
   for (position, stream, recording) in epochs.opened() {
     let meta = &recording.streams()[*stream].meta;
     // Names, kinds and units: a channel of one name measured otherwise in another recording is another channel.
-    let these: Vec<String> = kept(meta.kind, &meta.montage)
+    let these: Vec<String> = kept(meta.kind, &meta.montage, signal.channels_of())
       .into_iter()
       .map(|(column, name)| {
         let channel = &meta.montage.channels[column];
@@ -146,7 +149,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
     match &names {
       None => {
         plain = Some(
-          kept(meta.kind, &meta.montage)
+          kept(meta.kind, &meta.montage, signal.channels_of())
             .into_iter()
             .map(|(_, name)| name.to_owned())
             .collect(),
@@ -162,12 +165,21 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
       Some(_) => {}
     }
 
-    let kept = Kept::new(meta.kind, &meta.montage, signal.reference_of()).map_err(|why| refuse(recording, why))?;
+    let kept = Kept::new(meta.kind, &meta.montage, signal).map_err(|why| refuse(recording, why))?;
 
-    let ratio = match signal.rate_hz() {
-      None => None,
-      Some(to) => {
-        Some(Ratio::between(meta.rate_hz, to).map_err(|why| refuse(recording, why))?).filter(|r| !r.is_identity())
+    // A low-pass is applied by the resampling filter, so a recording it filters is resampled even at its own rate.
+    let (ratio, lowpass_hz) = match (signal.rate_hz(), signal.lowpass_hz()) {
+      (None, None) => (None, None),
+      (to, lowpass) => {
+        let ratio = Ratio::between(meta.rate_hz, to.unwrap_or(meta.rate_hz)).map_err(|why| refuse(recording, why))?;
+        let lowpass = match lowpass {
+          None => None,
+          Some(hz) => lowpass_cutoff(ratio, meta.rate_hz, hz)
+            .map_err(|why| refuse(recording, why))?
+            .map(|_| hz),
+        };
+
+        ((!ratio.is_identity() || lowpass.is_some()).then_some(ratio), lowpass)
       }
     };
 
@@ -196,6 +208,7 @@ fn plan(epochs: &Epochs, signal: &Signal, subjects: &[String]) -> Result<(Vec<St
         subject,
       },
       ratio,
+      lowpass_hz,
     });
   }
 

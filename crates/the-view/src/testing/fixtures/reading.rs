@@ -39,7 +39,7 @@ enum Order {
 ///
 /// [`IrError`] if anything cannot be written or published.
 pub fn reading(store: &Store, id: &str) -> Result<Key, IrError> {
-  reading_on(store, id, Cap::Bare, None, &PAIR, (Order::Straight, 1))
+  reading_on(store, id, Cap::Bare, None, &PAIR, (Order::Straight, 1), &SENTENCES)
 }
 
 /// [`reading`] with four subjects (`R01` to `R04`) instead of two, enough for a fold, and one regression in the
@@ -61,6 +61,7 @@ pub fn reading_cohort(store: &Store, id: &str) -> Result<Key, IrError> {
     None,
     &["R01", "R02", "R03", "R04"],
     (Order::Regression, 1),
+    &SENTENCES,
   )
 }
 
@@ -71,7 +72,7 @@ pub fn reading_cohort(store: &Store, id: &str) -> Result<Key, IrError> {
 ///
 /// [`IrError`] if anything cannot be written or published.
 pub fn cap_reading(store: &Store, id: &str) -> Result<Key, IrError> {
-  reading_on(store, id, Cap::Spiral, None, &PAIR, (Order::Straight, 1))
+  reading_on(store, id, Cap::Spiral, None, &PAIR, (Order::Straight, 1), &SENTENCES)
 }
 
 /// [`reading_cohort`] with every EEG channel placed, as in [`cap_reading`], and [`SENTENCES`] read `repeats` times
@@ -93,6 +94,50 @@ pub fn cap_reading_cohort(store: &Store, id: &str, repeats: usize) -> Result<Key
     None,
     &["R01", "R02", "R03", "R04"],
     (Order::Regression, repeats.max(1)),
+    &SENTENCES,
+  )
+}
+
+/// [`cap_reading_cohort`] reading `sentences` in place of [`SENTENCES`]: four positioned readers, each sentence
+/// `repeats` times over. At least three sentences, the second of four words or more (it carries the regression).
+/// Sentences that share words give a held-out sentence words its training readings also read.
+///
+/// # Errors
+///
+/// [`IrError`] if anything cannot be written or published.
+///
+/// # Examples
+///
+/// ```
+/// use the_store::Store;
+/// use the_view::{View, testing};
+///
+/// let root = testing::tempdir()?;
+/// let store = Store::open(root.path())?;
+/// testing::cap_reading_cohort_of(&store, "shared", 1, &["the cat sat", "a dog ran far away", "the dog sat"])?;
+///
+/// assert_eq!(View::open(&store, "shared")?.dataset().index().subjects.len(), 4);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn cap_reading_cohort_of(store: &Store, id: &str, repeats: usize, sentences: &[&str]) -> Result<Key, IrError> {
+  if sentences.len() < 3 || sentences[1].split(' ').count() < 4 {
+    return Err(IrError::invalid(
+      id,
+      format!(
+        "{} sentences: the fixture needs three or more, the second of four words or more",
+        sentences.len()
+      ),
+    ));
+  }
+
+  reading_on(
+    store,
+    id,
+    Cap::Spiral,
+    None,
+    &["R01", "R02", "R03", "R04"],
+    (Order::Regression, repeats.max(1)),
+    sentences,
   )
 }
 
@@ -102,7 +147,15 @@ pub fn cap_reading_cohort(store: &Store, id: &str, repeats: usize) -> Result<Key
 ///
 /// [`IrError`] if anything cannot be written or published.
 pub fn bad_channel(store: &Store, id: &str) -> Result<Key, IrError> {
-  reading_on(store, id, Cap::Spiral, Some((1, 2)), &PAIR, (Order::Straight, 1))
+  reading_on(
+    store,
+    id,
+    Cap::Spiral,
+    Some((1, 2)),
+    &PAIR,
+    (Order::Straight, 1),
+    &SENTENCES,
+  )
 }
 
 /// [`reading`] on the montage `cap` says, read by `subjects` in `order`, every sentence `repeats` times over, with the
@@ -118,6 +171,7 @@ fn reading_on(
   bad: Option<(usize, usize)>,
   subjects: &[&str],
   (order, repeats): (Order, usize),
+  sentences: &[&str],
 ) -> Result<Key, IrError> {
   const EEG: usize = 8;
   const GAZE: usize = 4;
@@ -162,7 +216,7 @@ fn reading_on(
       let mut first = 0;
       let (mut eeg_spans, mut gaze_spans, mut first_words) = (Vec::new(), Vec::new(), Vec::new());
 
-      for (s, sentence) in (0..repeats).flat_map(|_| SENTENCES.iter().enumerate()) {
+      for (s, sentence) in (0..repeats).flat_map(|_| sentences.iter().enumerate()) {
         let words: Vec<&str> = sentence.split(' ').collect();
         let rows = 50 + 200 * words.len();
         let eeg_span = writer.append_span(eeg, &samples(ordinal, first, rows, EEG), None)?;
@@ -172,10 +226,10 @@ fn reading_on(
         eeg_spans.push(eeg_span);
         gaze_spans.push(gaze_span);
 
-        let text = writer.text(Level::Sentence, sentence)?;
+        let presented = writer.text(Level::Sentence, sentence)?;
 
         let parent = writer.add_event(Event {
-          text: Some(text),
+          text: Some(presented),
           ..Event::new(EventKind::Sentence)
         })?;
 
@@ -192,9 +246,10 @@ fn reading_on(
           let word = words[w];
           let text = writer.text(Level::Word, word)?;
 
+          // As the IR has it: a word event's text is the sentence presented, its word the word.
           let word_event = writer.add_event(Event {
             parent: Some(parent),
-            text: Some(text),
+            text: Some(presented),
             word_index: u32::try_from(w).ok(),
             word: Some(text),
             ..Event::new(EventKind::Word)

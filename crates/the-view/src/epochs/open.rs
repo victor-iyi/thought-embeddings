@@ -11,7 +11,7 @@ use super::build::write;
 use super::read::RecordingEpochs;
 use super::spec::Epoch;
 use super::tables::Tables;
-use super::{EPOCHS_VERSION, epoch, recording, segment};
+use super::{epoch, recording, segment};
 use crate::error::ViewError;
 use crate::produce::produce;
 use crate::table::at;
@@ -67,7 +67,7 @@ impl View {
       });
     }
 
-    let recipe = Recipe::new("view.epochs", producer!("the-view/epochs", EPOCHS_VERSION))
+    let recipe = Recipe::new("view.epochs", producer!("the-view/epochs", super::version(spec.anchor)))
       .inputs(index.recordings.iter().map(|entry| entry.key))
       .params(spec)?;
 

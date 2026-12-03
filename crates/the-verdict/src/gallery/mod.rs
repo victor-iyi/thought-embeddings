@@ -4,12 +4,15 @@ mod finite;
 mod presentation;
 mod side;
 mod spec;
+mod vocab;
 
 #[cfg(test)]
 mod tests;
 
 pub use presentation::Presentation;
+pub use spec::VOCAB_ALL;
 pub use spec::{BandMismatch, GalleryKind, GalleryName, GallerySpec, Positives, UnknownGallery};
+pub use vocab::{Frequencies, WordFacts};
 
 use the_store::{Hex, Key};
 
@@ -82,6 +85,10 @@ pub struct Gallery {
   non_finite_queries: usize,
   /// Universe entries dropped because their embedding held NaN or infinity.
   non_finite_candidates: usize,
+  /// Query rows dropped because their word is outside a vocabulary gallery's words.
+  outside: usize,
+  /// What the word floors read, when attached ([`Gallery::with_words`]).
+  words: Option<std::sync::Arc<WordFacts>>,
 }
 
 impl Gallery {
@@ -239,6 +246,8 @@ impl Gallery {
       unlabelled,
       non_finite_queries: 0,
       non_finite_candidates: 0,
+      outside: 0,
+      words: None,
     }
   }
 

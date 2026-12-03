@@ -10,11 +10,11 @@ use the_store::{Cancel, FileEntry, NpyWriter};
 
 use super::fold::{Marks, Plan, fold};
 use super::groups::{group_plans, read_groups};
-use super::seeded::{Seeded, share};
+use super::seeded::{BUCKETS, Seeded, bucket, share};
 use super::spec::{Protocol, Skipped, Split};
 use super::unit_column::{self, NONE};
 use super::units::UnitTable;
-use super::{CHOSEN, CHOSEN_OFFSETS, FOLDS, GROUP_OFFSETS, GROUPS, PLANS, SKIPPED, unit_row};
+use super::{CHOSEN, CHOSEN_OFFSETS, FOLDS, GROUP_OFFSETS, GROUPS, PLANS, SKIPPED, VALIDATING, unit_row};
 use crate::error::ViewError;
 use crate::json::write_json;
 use crate::table::{at, code, flat, open_flat, open_rows};
@@ -150,7 +150,8 @@ impl Holdings {
 ///
 /// # Errors
 ///
-/// [`ViewError::Request`] if fewer than four subjects have qualifying units, or fewer than the groups asked for.
+/// [`ViewError::Request`] if fewer than four subjects have qualifying units (none, for held-out stimuli), or fewer than
+/// the groups asked for.
 pub(super) fn plans(
   split: &Split,
   table: &UnitTable,
@@ -164,6 +165,12 @@ pub(super) fn plans(
     .filter(|&s| holdings.has(s, NONE, tasks))
     .filter_map(|s| u32::try_from(s).ok())
     .collect();
+
+  if let Protocol::HoldOutStimuli { percent } = split.protocol
+    && !candidates.is_empty()
+  {
+    return Ok(vec![Ok(stimuli_plan(split.seed, percent, table, &holdings))]);
+  }
 
   if candidates.len() < 4 {
     return Err(ViewError::Request(format!(
@@ -204,7 +211,10 @@ pub(super) fn plans(
           _ if !present => Vec::new(),
           Protocol::LosoStimulus { percent } => share(own, percent, split.seed, &format!("stimuli/{name}")),
           Protocol::Enrollment { percent } => share(own, percent, split.seed, &format!("calibration/{name}")),
-          Protocol::Loso | Protocol::TransferTask | Protocol::HoldOutGroups { .. } => Vec::new(),
+          Protocol::Loso
+          | Protocol::TransferTask
+          | Protocol::HoldOutGroups { .. }
+          | Protocol::HoldOutStimuli { .. } => Vec::new(),
         };
 
         // Under `LosoStimulus` a validator must keep a unit once the chosen stimuli and their twins are left out.
@@ -250,11 +260,47 @@ pub(super) fn plans(
             task,
             validation: [picked[0], picked[1]],
             chosen: chosen.clone(),
+            validating: Vec::new(),
           })
         })
       })
       .collect(),
   )
+}
+
+/// The one fold of [`Protocol::HoldOutStimuli`]: every stimulus some qualifying unit holds, placed by the bucket its
+/// content id hashes into under `seed` (see [`bucket`]); no subject is held out and none validates by name.
+fn stimuli_plan(seed: u64, percent: u8, table: &UnitTable, holdings: &Holdings) -> Plan {
+  let (ids, cut) = (table.stimuli_ids(), u64::from(percent) * BUCKETS / 100);
+
+  // (stimulus, its bucket) for each held stimulus, in stimulus order: one hash per stimulus, on all cores.
+  let placed: Vec<(u32, u64)> = (0..table.stimuli)
+    .into_par_iter()
+    .filter(|&s| holdings.held_by[s + 1] > holdings.held_by[s])
+    .filter_map(|s| u32::try_from(s).ok().map(|row| (row, bucket(seed, ids[s]))))
+    .collect();
+
+  let pick = |range: std::ops::Range<u64>| -> Vec<u32> {
+    placed
+      .iter()
+      .filter(|(_, b)| range.contains(b))
+      .map(|&(s, _)| s)
+      .collect()
+  };
+
+  Plan {
+    held_out: NONE,
+    group: Vec::new(),
+    task: NONE,
+    validation: [NONE; 2],
+    chosen: pick(0..cut),
+    validating: pick(cut..2 * cut),
+  }
+}
+
+/// A subject or task index as a plans table stores it: -1 for [`NONE`].
+fn coded(value: u32) -> i64 {
+  if value == NONE { -1 } else { i64::from(value) }
 }
 
 /// Writes `split` over `table` into `dir`: each fold built and checked on all cores, then the plans, chosen stimuli,
@@ -316,13 +362,11 @@ pub(super) fn write_split(
   let rows: Vec<[i64; 4]> = plans
     .iter()
     .map(|p| {
-      let task = if p.task == NONE { -1 } else { i64::from(p.task) };
-
       [
-        i64::from(p.held_out),
-        task,
-        i64::from(p.validation[0]),
-        i64::from(p.validation[1]),
+        coded(p.held_out),
+        coded(p.task),
+        coded(p.validation[0]),
+        coded(p.validation[1]),
       ]
     })
     .collect();
@@ -355,6 +399,13 @@ pub(super) fn write_split(
     entries.push(NpyWriter::write_vec(dir, GROUPS, &members)?);
   }
 
+  // Only held-out stimuli write validation stimuli, for the same reason; they have one fold.
+  if matches!(split.protocol, Protocol::HoldOutStimuli { .. }) {
+    let validating: Vec<u32> = plans.iter().flat_map(|p| p.validating.iter().copied()).collect();
+
+    entries.push(NpyWriter::write_vec(dir, VALIDATING, &validating)?);
+  }
+
   write_json(dir, FOLDS, &folds)?;
   write_json(dir, SKIPPED, &skipped)?;
 
@@ -367,12 +418,18 @@ pub(super) fn write_split(
 ///
 /// * `dir` - the split artifact's directory.
 /// * `folds` - how many folds the split has.
-/// * `grouped` - whether the split holds out groups, so its groups' tables are read too.
+/// * `protocol` - the split's protocol: held-out groups read their groups' table, held-out stimuli their validation
+///   stimuli and plans without subjects.
 ///
 /// # Errors
 ///
 /// [`ViewError::Ir`] naming the broken invariant, [`ViewError::Store`] if a table has the wrong dtype.
-pub(super) fn read_plans(dir: &Path, table: &UnitTable, folds: usize, grouped: bool) -> Result<Vec<Plan>, ViewError> {
+pub(super) fn read_plans(
+  dir: &Path,
+  table: &UnitTable,
+  folds: usize,
+  protocol: Protocol,
+) -> Result<Vec<Plan>, ViewError> {
   let invalid = |reason: &str| ViewError::Ir(IrError::invalid(dir, reason.to_owned()));
 
   let (plans, chosen_offsets, chosen_ids) = (
@@ -395,9 +452,31 @@ pub(super) fn read_plans(dir: &Path, table: &UnitTable, folds: usize, grouped: b
   }
 
   let (subjects, tasks) = (table.names.subjects.len(), table.names.tasks.len());
-  let subject = |v: i64| u32::try_from(v).ok().filter(|&s| (s as usize) < subjects);
-  let groups = if grouped {
+  let stimuli_only = matches!(protocol, Protocol::HoldOutStimuli { .. });
+
+  // A plan of held-out stimuli names no subject: -1 stands for none there, and only there.
+  let subject = |v: i64| match v {
+    -1 if stimuli_only => Some(NONE),
+    v => u32::try_from(v).ok().filter(|&s| (s as usize) < subjects),
+  };
+
+  let groups = if matches!(protocol, Protocol::HoldOutGroups { .. }) {
     read_groups(dir, folds, subjects)?
+  } else {
+    Vec::new()
+  };
+
+  let validating = if stimuli_only {
+    let read = open_flat::<u32>(dir, VALIDATING)?;
+    let read = flat(&read).to_vec();
+
+    if folds != 1 || read.iter().any(|&s| s as usize >= table.stimuli) {
+      return Err(invalid(
+        "held-out stimuli have one fold, and validation stimuli that exist",
+      ));
+    }
+
+    read
   } else {
     Vec::new()
   };
@@ -412,12 +491,17 @@ pub(super) fn read_plans(dir: &Path, table: &UnitTable, folds: usize, grouped: b
       };
 
       match (subject(row[0]), task, subject(row[2]), subject(row[3])) {
-        (Some(held_out), Some(task), Some(a), Some(b)) => Ok(Plan {
+        (Some(held_out), Some(task), Some(a), Some(b)) if stimuli_only == (held_out == NONE) => Ok(Plan {
           held_out,
-          group: groups.get(f).cloned().unwrap_or_else(|| vec![held_out]),
+          group: match groups.get(f) {
+            Some(group) => group.clone(),
+            None if stimuli_only => Vec::new(),
+            None => vec![held_out],
+          },
           task,
           validation: [a, b],
           chosen: chosen[at(offsets[f])..at(offsets[f + 1])].to_vec(),
+          validating: validating.clone(),
         }),
         _ => Err(invalid("a plan names a subject or task that does not exist")),
       }

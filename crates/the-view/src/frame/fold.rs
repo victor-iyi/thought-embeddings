@@ -7,7 +7,7 @@ use the_store::Key;
 use super::{Frame, UNSET};
 use crate::error::ViewError;
 use crate::masks::Masks;
-use crate::splits::{Role, Splits, unit_column};
+use crate::splits::{Role, Split, Splits, unit_column};
 
 /// Marks an epoch with no role in a fold.
 const NO_ROLE: u8 = u8::MAX;
@@ -19,6 +19,8 @@ pub(crate) struct Folded {
   masks: Key,
   /// The split's key.
   splits: Key,
+  /// The split's spec: its protocol, unit and seed.
+  pub(crate) split: Split,
   /// The fold's index in the split.
   pub(crate) index: usize,
   /// Each role's epochs, as rows of the epochs table, rising.
@@ -173,6 +175,7 @@ impl Frame {
     self.fold = Some(Folded {
       masks: masks.key(),
       splits: splits.key(),
+      split: *splits.spec(),
       index: fold,
       roles,
       role_of,

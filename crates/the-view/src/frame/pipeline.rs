@@ -18,6 +18,8 @@ pub(super) struct Job {
   pub(super) stream: usize,
   /// The ratio from its rate to the frame's.
   pub(super) ratio: Ratio,
+  /// The low-pass cutoff in Hz applied with it, when it filters more than the ratio needs.
+  pub(super) lowpass_hz: Option<f64>,
 }
 
 /// How a frame's recordings that need it are resampled: each job's artifact, in job order.
@@ -80,7 +82,9 @@ impl<'a> Pipeline<'a> {
     let job = self.jobs[k];
     let result = self
       .view
-      .resampled(job.position, job.stream, job.ratio, &|| self.computed(scope, k));
+      .resampled(job.position, job.stream, (job.ratio, job.lowpass_hz), &|| {
+        self.computed(scope, k);
+      });
 
     if result.is_err() {
       self.failed.store(true, Ordering::SeqCst);
@@ -142,6 +146,6 @@ pub(super) fn resample(view: &View, jobs: &[Job]) -> Result<Vec<Arc<Resampled>>,
 pub(super) fn one_by_one(view: &View, jobs: &[Job]) -> Result<Vec<Arc<Resampled>>, ViewError> {
   jobs
     .iter()
-    .map(|job| view.resampled(job.position, job.stream, job.ratio, &|| ()))
+    .map(|job| view.resampled(job.position, job.stream, (job.ratio, job.lowpass_hz), &|| ()))
     .collect()
 }

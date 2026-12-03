@@ -409,8 +409,11 @@ fn every_text_level_is_listed_and_named_as_it_serialises() -> TestResult {
     );
   }
 
-  assert_eq!(TextLevel::NAMES, ["sentence", "label"]);
-  assert_eq!(serde_json::to_string(&TextLevel::ALL)?, r#"["sentence","label"]"#);
+  assert_eq!(TextLevel::NAMES, ["sentence", "label", "word"]);
+  assert_eq!(
+    serde_json::to_string(&TextLevel::ALL)?,
+    r#"["sentence","label","word"]"#
+  );
 
   Ok(())
 }

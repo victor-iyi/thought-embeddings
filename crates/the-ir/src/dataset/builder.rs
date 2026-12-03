@@ -12,6 +12,7 @@ use crate::error::IrError;
 use crate::ids::{SubjectId, TaskId};
 use crate::json::write_json;
 use crate::layout::{DATASET_JSON, EventKind, IR_VERSION, NO_TEXT, StreamKind, event, event_text};
+use crate::montage::ChannelKind;
 use crate::recording::{Recording, RecordingId};
 use crate::text::{ContentId, Level, TextTable};
 
@@ -243,6 +244,16 @@ impl DatasetBuilder {
 
     if meta.streams.iter().any(|stream| stream.kind == StreamKind::Gaze) {
       found.insert(Capability::GazeStream);
+    }
+
+    if meta.streams.iter().any(|stream| {
+      stream
+        .montage
+        .channels
+        .iter()
+        .any(|channel| channel.kind == ChannelKind::Eog)
+    }) {
+      found.insert(Capability::ChannelsEog);
     }
 
     if meta.features.iter().any(|feature| feature.event == EventKind::Word) {

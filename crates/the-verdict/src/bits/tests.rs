@@ -9,8 +9,8 @@ use super::bound::{cdf_lows, cuts_below, majorant_bits, plug_in_bits};
 use super::*;
 use crate::stats::Stream;
 use crate::{
-  Cosine, Embeddings, FloorInputs, Gallery, GallerySpec, ModelFit, ReadingColumns, Readings, Scorecard, ScoringContext,
-  VerdictError, evaluate,
+  Cosine, Embeddings, Fit, FloorInputs, Gallery, GallerySpec, ModelFit, ReadingColumns, Readings, Scorecard,
+  ScoringContext, VerdictError, evaluate,
 };
 
 /// The gallery size of every simulation.
@@ -367,12 +367,13 @@ fn a_scorecard_bounds_held_out_subjects_of_one_declared_model_and_refuses_one_su
   let texts: Vec<u64> = (1..=u64::from(TEXTS)).collect();
   let lengths = Gallery::text_lengths(&readings, &texts);
 
-  let card = |queries: &[usize], model: ModelFit| -> Result<Scorecard, VerdictError> {
+  let card_fitted = |queries: &[usize], model: ModelFit, fit: Fit| -> Result<Scorecard, VerdictError> {
     let gallery = Gallery::text(GallerySpec::Text, &readings, queries, &texts, &lengths)?;
     let source = Cosine::new(&gallery, &embeddings, &embeddings)?;
     let context = ScoringContext {
       dataset: "toy".into(),
       model,
+      fit,
       ..ScoringContext::default()
     };
 
@@ -386,6 +387,7 @@ fn a_scorecard_bounds_held_out_subjects_of_one_declared_model_and_refuses_one_su
       &Cancel::new(),
     )
   };
+  let card = |queries: &[usize], model: ModelFit| card_fitted(queries, model, Fit::None);
 
   // A and B held out, one model trained on C and D: two clusters on a gallery of sixteen texts.
   let held_out: Vec<usize> = (0..2 * TEXTS as usize).collect();
@@ -405,6 +407,28 @@ fn a_scorecard_bounds_held_out_subjects_of_one_declared_model_and_refuses_one_su
   assert!(
     bounded.to_string().contains("never compared across galleries"),
     "{bounded}"
+  );
+  assert!(
+    bound.basis.estimand.contains("saw none of them"),
+    "{}",
+    bound.basis.estimand
+  );
+
+  // Under held-out stimuli every subject trained, on the other half of the texts: the claim says so.
+  let (first, second): (Vec<usize>, Vec<usize>) = (0..rows as usize).partition(|&row| (row % TEXTS as usize) < 8);
+  let stimuli = card_fitted(
+    &first,
+    ModelFit::declared(["A", "B", "C", "D"]),
+    Fit::TrainStimuli {
+      rows: second,
+      validated: Vec::new(),
+    },
+  )?;
+  let estimand = &stimuli.bits.bound().ok_or("a bound")?.basis.estimand;
+
+  assert!(
+    estimand.contains("trained on them but not on these sentences") && !estimand.contains("saw none"),
+    "{estimand}"
   );
 
   // One subject is one cluster; an undeclared model is no model the bound can name.

@@ -4,16 +4,16 @@
 use std::fmt;
 use std::str::FromStr;
 
-use super::{FloorSpec, SignatureKind};
+use super::{FloorSpec, SignatureKind, WordFloor};
 
 /// The floors [`FloorSpec`]'s [`FromStr`] reads; a tolerance or a signature kind follows the colon.
-pub const FLOOR_FORMS: &str = "length:TOL, position or signature:total|multiset|profile";
+pub const FLOOR_FORMS: &str = "length:TOL, position, signature:total|multiset|profile, frequency or characters:TOL";
 
 impl FloorSpec {
-  /// The floor's name: `length:TOL`, `position`, `signature:KIND`, `features:NAME` or
-  /// `features_to_text:NAME:RIDGE`.
+  /// The floor's name: `length:TOL`, `position`, `signature:KIND`, `features:NAME`,
+  /// `features_to_text:NAME:RIDGE`, `frequency` or `characters:TOL`.
   ///
-  /// [`FromStr`] reads back the length, position and signature forms, the floors a caller can ask for by name.
+  /// [`FromStr`] reads back the length, position, signature and word forms, the floors a caller can ask for by name.
   ///
   /// # Examples
   ///
@@ -26,6 +26,7 @@ impl FloorSpec {
   /// assert_eq!(floor.name().parse(), Ok(floor));
   /// assert_eq!("length:2".parse(), Ok(FloorSpec::Length { tol: 2 }));
   /// assert_eq!("position".parse(), Ok(FloorSpec::Position));
+  /// assert_eq!("characters:1".parse::<FloorSpec>().map(|floor| floor.name()), Ok("characters:1".to_owned()));
   /// ```
   #[must_use]
   pub fn name(&self) -> String {
@@ -35,6 +36,7 @@ impl FloorSpec {
       Self::Signature { kind } => format!("signature:{kind}"),
       Self::Features { name } => format!("features:{name}"),
       Self::FeaturesToText { name, ridge } => format!("features_to_text:{name}:{ridge}"),
+      Self::Word { word } => word.name(),
     }
   }
 }
@@ -83,6 +85,10 @@ impl FromStr for FloorSpec {
       return Ok(Self::Position);
     }
 
+    if let Ok(word) = text.parse::<WordFloor>() {
+      return Ok(Self::Word { word });
+    }
+
     match text.split_once(':') {
       Some(("length", tol)) => tol
         .parse()
@@ -117,6 +123,7 @@ impl fmt::Display for FloorSpec {
           ridge % 1000
         )
       }
+      Self::Word { word } => word.fmt(f),
     }
   }
 }

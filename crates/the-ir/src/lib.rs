@@ -72,7 +72,7 @@ pub use dataset::{
   dataset_pin,
 };
 pub use error::IrError;
-pub use ids::{DatasetId, StreamName, SubjectId, TaskId};
+pub use ids::{DATASET_PIN, DatasetId, StreamName, SubjectId, TaskId};
 pub use layout::{EventKind, IR_VERSION, Role, SignalForm, StreamKind, Timing};
 pub use montage::{Channel, ChannelKind, ChannelStatus, Frame, Montage, PositionsProvenance, Unit};
 pub use recording::{

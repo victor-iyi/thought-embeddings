@@ -59,6 +59,9 @@ pub enum Capability {
   /// Every neural channel of every recording has a position in a stated frame.
   #[serde(rename = "montage.positions")]
   MontagePositions,
+  /// Some recording has an electro-oculogram channel, so the eye movements can be read on their own.
+  #[serde(rename = "channels.eog")]
+  ChannelsEog,
   /// At least two subjects have neural data (aggregate recordings count as none).
   #[serde(rename = "subjects.multi")]
   SubjectsMulti,

@@ -688,3 +688,74 @@ fn a_stream_is_found_by_its_kind_or_refused_with_the_names() -> TestResult {
 
   Ok(())
 }
+
+#[test]
+fn a_word_onset_is_an_epoch_of_its_own_carrying_its_word_its_index_and_its_sentence() -> TestResult {
+  let (_root, store) = scratch(&[("listening", testing::listening)])?;
+  let view = View::open(&store, "listening")?;
+
+  // 3 + 5 + 2 words per listener: every word onset is its own group, so even `first` keeps them all.
+  let spec = Epoch::new(EventKind::WordOnset, "eeg")
+    .onset(0, 40_000_000)
+    .policy(Policy::First);
+  let words = view.epochs(&spec)?;
+
+  assert_eq!(words.len(), 4 * 10);
+
+  let recording = words.recording(0).ok_or("a recording")?;
+  let groups: Vec<i64> = recording.epochs().iter().map(|row| row[epoch::GROUP]).collect();
+  let anchors: Vec<i64> = (0..recording.len())
+    .map(|e| recording.segments_of(e)[0][segment::EVENT])
+    .collect();
+
+  assert_eq!(groups, anchors, "an onset's group is the onset itself");
+
+  // A frame reads each epoch's word, its place in the sentence and, inside a fold, the sentence it belongs to.
+  let masks = view.masks(&words, EventKind::Sentence)?;
+  let splits = view.splits(&the_view::Split::new(the_view::Protocol::Loso, EventKind::Sentence))?;
+  let frame = view
+    .frame(&words, &the_view::Signal::default())?
+    .fold(&masks, &splits, 0)?;
+  let dataset = view.dataset();
+  let text = |id: u64| {
+    dataset
+      .texts()
+      .get(the_ir::ContentId(id))
+      .map(|(_, text)| text.to_owned())
+  };
+
+  assert_eq!(
+    frame.channels().len(),
+    4,
+    "the EOG channel is not neural, so a frame leaves it out"
+  );
+
+  for (position, sentence) in testing::SENTENCES.iter().enumerate() {
+    let before: usize = testing::SENTENCES[..position]
+      .iter()
+      .map(|s| s.split(' ').count())
+      .sum();
+    let row = u32::try_from(words.row(before).ok_or("an epoch")?)?;
+
+    assert_eq!(frame.word_index(row), Some(0), "{sentence}");
+    assert_eq!(frame.word(row).and_then(text).as_deref(), sentence.split(' ').next());
+    assert_eq!(
+      frame.text(row).and_then(text).as_deref(),
+      Some(*sentence),
+      "an onset's text is the sentence heard"
+    );
+    assert_eq!(frame.unit_text(row).and_then(text).as_deref(), Some(*sentence));
+  }
+
+  let last = u32::try_from(words.row(9).ok_or("an epoch")?)?;
+
+  assert_eq!(
+    (frame.word_index(last), frame.word(last).and_then(text).as_deref()),
+    (Some(1), Some("sing"))
+  );
+
+  // Fixation anchors keep their key: only word anchors moved to a version of their own.
+  assert_eq!(the_view::WORD_EPOCHS_VERSION, the_view::EPOCHS_VERSION + 1);
+
+  Ok(())
+}

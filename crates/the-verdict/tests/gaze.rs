@@ -38,7 +38,10 @@ fn gaze_features_hold_presence_count_and_durations() -> TestResult {
   let (readings, _, gaze) = gaze_of(&reading)?;
   let gaze = gaze.ok_or("fixations carry gaze")?;
 
-  assert_eq!(gaze.values.dim(), 8 + 2 * the_verdict::GAZE_SLOTS);
+  assert_eq!(
+    gaze.values.dim(),
+    the_verdict::GAZE_SUMMARIES + 2 * the_verdict::GAZE_SLOTS
+  );
   assert_eq!(gaze.values.len(), readings.len());
   assert_eq!(gaze.folded, 0, "no sentence reaches the last slot");
 
@@ -61,7 +64,7 @@ fn gaze_features_hold_presence_count_and_durations() -> TestResult {
       close(values[at], want, 1e-12, "a duration summary");
     }
 
-    let (presence, slots) = values[8..].split_at(the_verdict::GAZE_SLOTS);
+    let (presence, slots) = values[the_verdict::GAZE_SUMMARIES..].split_at(the_verdict::GAZE_SLOTS);
 
     assert_eq!(&presence[..4], &[0.0, 1.0, 1.0, 0.0]);
     assert!(presence[4..].iter().all(|&flag| flag == 0.0));
@@ -100,14 +103,150 @@ fn words_past_the_last_slot_fold_into_it_and_are_counted() -> TestResult {
   for row in 0..readings.len() {
     let values = gaze.values.row(row);
 
-    assert_eq!(values[8 + last], 1.0, "the last slot is present");
+    assert_eq!(
+      values[the_verdict::GAZE_SUMMARIES + last],
+      1.0,
+      "the last slot is present"
+    );
     close(
-      values[8 + 2 * last + 1],
+      values[the_verdict::GAZE_SUMMARIES + 2 * last + 1],
       f64::from(u32::try_from(rows)?) / CohortSize::RATE_HZ,
       1e-12,
       "the last slot's durations",
     );
   }
+
+  Ok(())
+}
+
+/// The cohort `SMALL` read through fixation epochs of `policy`, cut by `window` (onset, in ns) when given, on the
+/// task `task` alone when given: its sentence readings' gaze features.
+fn cohort_gaze(
+  policy: the_view::Policy,
+  window: Option<(i64, i64)>,
+  task: Option<&str>,
+) -> Result<GazeFeatures, Box<dyn Error>> {
+  let root = testing::tempdir()?;
+  let store = Store::open(root.path())?;
+  testing::cohort(&store, "cohort", SMALL)?;
+
+  let view = the_view::View::open(&store, "cohort")?;
+  let view = match task {
+    Some(task) => view.tasks(&[task])?,
+    None => view,
+  };
+  let spec = the_view::Epoch::new(EventKind::Fixation, "eeg").policy(policy);
+  let spec = match window {
+    Some((start, end)) => spec.onset(start, end),
+    None => spec,
+  };
+  let epochs = view.epochs(&spec)?;
+  let masks = view.masks(&epochs, EventKind::Sentence)?;
+  let splits = view.splits(&the_view::Split::new(the_view::Protocol::Loso, EventKind::Sentence))?;
+  let frame = view
+    .frame(&epochs, &the_view::Signal::default())?
+    .fold(&masks, &splits, 0)?;
+  let units = Readings::from_units(&view, &frame, &Cancel::new())?;
+
+  Ok(gaze_features(&view, &frame, &units, &Cancel::new())?.ok_or("fixations carry gaze")?)
+}
+
+/// A cohort whose words 1, 2, 3, 5, 6 and 7 are fixated 1, 2, 3, 1, 2 and 3 times (the first fixation 8 rows at
+/// 500 Hz, each later one 10).
+const SMALL: CohortSize = CohortSize {
+  subjects: 4,
+  sentences: 2,
+  words: 8,
+  channels: 1,
+};
+
+/// `n` as an f64.
+fn float(n: usize) -> f64 {
+  f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// Word `word`'s total reading time in seconds: every fixation on it.
+fn total_seconds(word: usize) -> f64 {
+  let rows: usize = (0..CohortSize::fixations_on(word))
+    .map(|at| CohortSize::fixation(word, at).1)
+    .sum();
+
+  float(rows) / CohortSize::RATE_HZ
+}
+
+/// Asserts every row of `gaze` reads each fixated word of `SMALL` once, with `duration(word)` as its epoch's fixation
+/// duration, every fixation on the word counted and its total reading time in its slot.
+fn assert_word_reading(gaze: &GazeFeatures, duration: fn(usize) -> f64) {
+  let fixated: Vec<usize> = (0..SMALL.words)
+    .filter(|&word| CohortSize::fixations_on(word) > 0)
+    .collect();
+  let members = float(fixated.len());
+  let mean = |value: fn(usize) -> f64| fixated.iter().map(|&word| value(word)).sum::<f64>() / members;
+  let summaries = the_verdict::GAZE_SUMMARIES;
+
+  assert!(!gaze.values.is_empty(), "some sentence readings");
+
+  for row in 0..gaze.values.len() {
+    let values = gaze.values.row(row);
+
+    assert_eq!(values[0], members, "one epoch per fixated word");
+    close(
+      values[4],
+      mean(duration),
+      1e-12,
+      "the mean duration is the fixations', not the window's",
+    );
+    close(
+      values[8],
+      8.0 / CohortSize::RATE_HZ,
+      1e-12,
+      "the words' first fixations",
+    );
+    close(
+      values[9],
+      mean(|word| float(CohortSize::fixations_on(word))),
+      1e-12,
+      "every fixation on a word",
+    );
+    close(values[10], mean(total_seconds), 1e-12, "the words' total reading times");
+
+    for &word in &fixated {
+      close(
+        values[summaries + the_verdict::GAZE_SLOTS + word],
+        total_seconds(word),
+        1e-12,
+        "a slot holds its word's total reading time",
+      );
+    }
+  }
+}
+
+#[test]
+fn under_a_fixed_window_durations_are_the_fixations_own_and_a_word_counts_every_fixation_on_it() -> TestResult {
+  // The first fixation of each word, 60 ms from its onset: every epoch is 30 rows long whatever its fixation lasts.
+  let gaze = cohort_gaze(the_view::Policy::First, Some((0, 60_000_000)), None)?;
+
+  assert_word_reading(&gaze, |_| 8.0 / CohortSize::RATE_HZ);
+
+  Ok(())
+}
+
+#[test]
+fn a_view_narrowed_to_a_later_task_reads_its_own_fixations_and_no_zeros() -> TestResult {
+  // Each subject's `read` recording follows its `listen` one in the index, so its epoch rows lie past the selected
+  // recordings' count.
+  let gaze = cohort_gaze(the_view::Policy::First, Some((0, 60_000_000)), Some("read"))?;
+
+  assert_word_reading(&gaze, |_| 8.0 / CohortSize::RATE_HZ);
+
+  Ok(())
+}
+
+#[test]
+fn a_concatenated_epoch_lasts_as_long_as_all_its_fixations() -> TestResult {
+  let gaze = cohort_gaze(the_view::Policy::Concat, None, None)?;
+
+  assert_word_reading(&gaze, total_seconds);
 
   Ok(())
 }

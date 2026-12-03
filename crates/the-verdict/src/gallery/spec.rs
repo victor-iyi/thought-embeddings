@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// | [`CrossReaderLengthBand`](Self::CrossReaderLengthBand) | the same, whose stimulus is in the query's length bin | the same |
 /// | [`Text`](Self::Text) | every text | the text of the query's stimulus |
 /// | [`TextLengthBand`](Self::TextLengthBand) | texts whose gallery length is in the query's length bin | the same |
+/// | [`Vocab`](Self::Vocab) | the `top` most frequent words of the training text | the query's own word |
 ///
 /// A length bin ([`GallerySpec::length_bin`]) is one cell of a fixed partition of lengths into bins of `2 tol + 1`
 /// words, so a bin holds as many lengths as a window of `+-tol` would, but is not centred on the query.
@@ -47,6 +48,15 @@ pub enum GallerySpec {
     /// The half-width of a bin: bins are `2 tol + 1` words wide.
     tol: u32,
   },
+  /// The `top` most frequent words of the training text, one vector each ([`Gallery::vocab`]); the positive is the
+  /// query's own word, and a query whose word is outside them is dropped and counted. Every word of the training
+  /// text, uncut, is [`Text`](Self::Text) over word texts, labelled `vocab:all`.
+  ///
+  /// [`Gallery::vocab`]: crate::Gallery::vocab
+  Vocab {
+    /// How many words: the most frequent first, a tie broken by the smaller content id.
+    top: u32,
+  },
 }
 
 impl GallerySpec {
@@ -55,7 +65,7 @@ impl GallerySpec {
   pub const fn positives(self) -> Positives {
     match self {
       Self::CrossReader | Self::CrossReaderLengthBand { .. } => Positives::OtherReaders,
-      Self::Text | Self::TextLengthBand { .. } => Positives::OneText,
+      Self::Text | Self::TextLengthBand { .. } | Self::Vocab { .. } => Positives::OneText,
     }
   }
 
@@ -64,7 +74,7 @@ impl GallerySpec {
   pub const fn band(self) -> Option<u32> {
     match self {
       Self::CrossReaderLengthBand { tol } | Self::TextLengthBand { tol } => Some(tol),
-      Self::CrossReader | Self::Text => None,
+      Self::CrossReader | Self::Text | Self::Vocab { .. } => None,
     }
   }
 
@@ -105,7 +115,7 @@ impl GallerySpec {
   /// Whether the candidates are texts rather than readings.
   #[must_use]
   pub const fn is_text(self) -> bool {
-    matches!(self, Self::Text | Self::TextLengthBand { .. })
+    matches!(self, Self::Text | Self::TextLengthBand { .. } | Self::Vocab { .. })
   }
 
   /// The fewest candidates a query needs to be scored: two for a text gallery (a choice), one for readers.
@@ -122,16 +132,17 @@ impl GallerySpec {
       Self::CrossReaderLengthBand { .. } => GalleryKind::CrossReaderLengthBand,
       Self::Text => GalleryKind::Text,
       Self::TextLengthBand { .. } => GalleryKind::TextLengthBand,
+      Self::Vocab { .. } => GalleryKind::Vocab,
     }
   }
 
-  /// The kind's serde name: `cross_reader`, `cross_reader_length_band`, `text` or `text_length_band`.
+  /// The kind's serde name: `cross_reader`, `cross_reader_length_band`, `text`, `text_length_band` or `vocab`.
   #[must_use]
   pub const fn kind_name(self) -> &'static str {
     self.kind().name()
   }
 
-  /// The name a caller picks the gallery by (`text-band`), and its band.
+  /// The name a caller picks the gallery by (`text-band`), and its band, or a vocabulary's size.
   #[must_use]
   pub const fn name(self) -> (GalleryName, Option<u32>) {
     match self {
@@ -139,20 +150,36 @@ impl GallerySpec {
       Self::CrossReaderLengthBand { tol } => (GalleryName::CrossReaderBand, Some(tol)),
       Self::Text => (GalleryName::Text, None),
       Self::TextLengthBand { tol } => (GalleryName::TextBand, Some(tol)),
+      Self::Vocab { top } => (GalleryName::Vocab, Some(top)),
     }
   }
 
-  /// The label a gallery's card goes by: its kind, and its band after a colon (`text_length_band:1`).
+  /// The label a gallery's card goes by: its kind, and its band or a vocabulary's size after a colon
+  /// (`text_length_band:1`, `vocab:250`).
   ///
-  /// [`FromStr`] reads it back.
+  /// [`FromStr`] reads it back, and reads `vocab:all` as [`Text`](Self::Text).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::GallerySpec;
+  ///
+  /// assert_eq!(GallerySpec::Vocab { top: 250 }.label(), "vocab:250");
+  /// assert_eq!("vocab:250".parse(), Ok(GallerySpec::Vocab { top: 250 }));
+  /// assert_eq!("vocab:all".parse(), Ok(GallerySpec::Text), "every word: the text gallery over words");
+  /// ```
   #[must_use]
   pub fn label(self) -> String {
-    match self.band() {
-      Some(tol) => format!("{}:{tol}", self.kind_name()),
-      None => self.kind_name().to_owned(),
+    match (self.band(), self) {
+      (Some(tol), _) => format!("{}:{tol}", self.kind_name()),
+      (None, Self::Vocab { top }) => format!("{}:{top}", self.kind_name()),
+      (None, _) => self.kind_name().to_owned(),
     }
   }
 }
+
+/// The label `FromStr` reads as [`GallerySpec::Text`]: every word of the text, as a vocabulary.
+pub const VOCAB_ALL: &str = "vocab:all";
 
 /// A gallery label [`GallerySpec::label`] did not write.
 ///
@@ -166,7 +193,8 @@ impl GallerySpec {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
-  "unknown gallery label {0:?}; choose one of cross_reader, cross_reader_length_band:TOL, text, text_length_band:TOL"
+  "unknown gallery label {0:?}; choose one of cross_reader, cross_reader_length_band:TOL, text, \
+   text_length_band:TOL, vocab:TOP, vocab:all"
 )]
 pub struct UnknownGallery(pub String);
 
@@ -174,6 +202,10 @@ impl FromStr for GallerySpec {
   type Err = UnknownGallery;
 
   fn from_str(text: &str) -> Result<Self, Self::Err> {
+    if text == VOCAB_ALL {
+      return Ok(Self::Text);
+    }
+
     let (kind, tol) = match text.split_once(':') {
       Some((kind, tol)) => (
         kind,
@@ -187,6 +219,7 @@ impl FromStr for GallerySpec {
       (Some(GalleryKind::Text), None) => Ok(Self::Text),
       (Some(GalleryKind::CrossReaderLengthBand), Some(tol)) => Ok(Self::CrossReaderLengthBand { tol }),
       (Some(GalleryKind::TextLengthBand), Some(tol)) => Ok(Self::TextLengthBand { tol }),
+      (Some(GalleryKind::Vocab), Some(top)) => Ok(Self::Vocab { top }),
       _ => Err(UnknownGallery(text.to_owned())),
     }
   }
@@ -204,10 +237,13 @@ pub enum GalleryKind {
   Text,
   /// [`GallerySpec::TextLengthBand`].
   TextLengthBand,
+  /// [`GallerySpec::Vocab`].
+  Vocab,
 }
 
-/// A gallery as the command line and the Python package name it: `cross-reader`, `cross-reader-band`, `text` or
-/// `text-band`; the banded ones also take a tolerance in words.
+/// A gallery as the command line and the Python package name it: `cross-reader`, `cross-reader-band`, `text`,
+/// `text-band` or `vocab`; the banded ones also take a tolerance in words, and `vocab` a number of words (none: every
+/// word, the text gallery).
 ///
 /// # Examples
 ///
@@ -232,6 +268,8 @@ pub enum GalleryName {
   Text,
   /// The same, narrowed to texts of the query's length bin.
   TextBand,
+  /// The most frequent words of the training text, or every word.
+  Vocab,
 }
 
 impl GalleryName {
@@ -241,7 +279,7 @@ impl GalleryName {
     matches!(self, Self::CrossReaderBand | Self::TextBand)
   }
 
-  /// The spec this name and tolerance give.
+  /// The spec this name and tolerance give; for `vocab`, the number is the vocabulary's size.
   ///
   /// # Errors
   ///
@@ -249,9 +287,10 @@ impl GalleryName {
   pub const fn spec(self, tol: Option<u32>) -> Result<GallerySpec, BandMismatch> {
     match (self, tol) {
       (Self::CrossReader, None) => Ok(GallerySpec::CrossReader),
-      (Self::Text, None) => Ok(GallerySpec::Text),
+      (Self::Text | Self::Vocab, None) => Ok(GallerySpec::Text),
       (Self::CrossReaderBand, Some(tol)) => Ok(GallerySpec::CrossReaderLengthBand { tol }),
       (Self::TextBand, Some(tol)) => Ok(GallerySpec::TextLengthBand { tol }),
+      (Self::Vocab, Some(top)) => Ok(GallerySpec::Vocab { top }),
       (Self::CrossReaderBand | Self::TextBand, None) => Err(BandMismatch::NeedsTolerance(self)),
       (Self::CrossReader | Self::Text, Some(_)) => Err(BandMismatch::NoBand(self)),
     }
@@ -283,6 +322,10 @@ pub enum BandMismatch {
 
 impl fmt::Display for GallerySpec {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if let Self::Vocab { top } = self {
+      return write!(f, "the {top} most frequent training words");
+    }
+
     let name = if self.is_text() { "text" } else { "cross-reader" };
 
     match self.band() {

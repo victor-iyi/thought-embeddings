@@ -152,7 +152,7 @@ fn resample_table(columns: &[&[f64]], options: &Bootstrap, cancel: &Cancel) -> O
 }
 
 /// The percentile interval of resample statistics: their `(1 - level) / 2` and `(1 + level) / 2` quantiles.
-fn percentile_interval(mut statistics: Vec<f64>, level: f64) -> Interval {
+pub(super) fn percentile_interval(mut statistics: Vec<f64>, level: f64) -> Interval {
   statistics.sort_unstable_by(f64::total_cmp);
 
   let tail = (1.0 - level) / 2.0;

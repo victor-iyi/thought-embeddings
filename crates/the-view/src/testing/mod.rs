@@ -3,7 +3,8 @@
 //!
 //! - [`trials`]: cued trials with class labels, one continuous 64-channel EEG stream at 1 kHz, no gaze, three subjects
 //!   sharing the labels (the shape of an imagined-speech dataset). [`trial_cohort`] is the same with five subjects,
-//!   enough for a split, and [`long_trials`] one subject's trials over a span long enough to be cut into blocks.
+//!   enough for a split, [`long_trials`] one subject's trials over a span long enough to be cut into blocks, and
+//!   [`tones`] two subjects' trials over known sines and an EOG channel, what conditioning is measured on.
 //! - [`reading`]: sentences of words, each word fixated zero to three times, segmented EEG (8 channels) and gaze at
 //!   500 Hz, a per-word feature, two subjects reading the same sentences, and one fixation whose EEG lies in the
 //!   previous sentence's buffer. [`reading_cohort`] is the same with four subjects, enough for a fold, and one
@@ -15,6 +16,8 @@
 //!   trial feature, and one trial with two extents.
 //! - [`dropouts`]: three subjects in two tasks, with NaN samples in the second and third recordings: what NaN masks
 //!   are tested on beyond a first recording.
+//! - [`listening`]: four subjects hearing [`SENTENCES`] word by word: one word onset per word (its own text and
+//!   word index, under its sentence) over continuous EEG at 250 Hz with one EOG channel; no words, fixations or gaze.
 //! - [`cohort`]: a reading dataset of any size ([`CohortSize`]): subjects, sentences, words and channels are the
 //!   caller's to choose. Every count in it follows from the size, so a benchmark or a test of scale needs no dataset
 //!   of its own.
@@ -23,7 +26,7 @@
 //!   [`trial_cohort`], the same recordings sample for sample, with every EEG channel on a golden-angle spiral over the
 //!   upper half of a 9 cm sphere (a template, in head coordinates). The plain fixtures have no positions.
 //! - [`bad_channel`]: [`cap_reading`] with one EEG channel marked bad in its second recording.
-//! - [`cap_reading_cohort`]: the positioned twin of [`reading_cohort`].
+//! - [`cap_reading_cohort`]: the positioned twin of [`reading_cohort`]; [`cap_reading_cohort_of`] reads given sentences.
 //!
 //! [`tempdir`] gives a scratch folder under the workspace's `res/tmp` to build them in.
 //!
@@ -34,9 +37,9 @@ mod build;
 mod fixtures;
 
 pub use fixtures::{
-  CohortSize, LONG_GAP, LONG_ROWS, bad_channel, blocks, cap_readers, cap_reading, cap_reading_cohort, cap_trial_cohort,
-  cohort, dropouts, long_trials, odd_readers, partial_readers, readers, reading, reading_cohort, shifted_readers,
-  sparse_readers, trial_cohort, trials,
+  CohortSize, LONG_GAP, LONG_ROWS, ONSET_ROWS, TONES_HZ, TONES_OFFSET, bad_channel, blocks, cap_readers, cap_reading,
+  cap_reading_cohort, cap_reading_cohort_of, cap_trial_cohort, cohort, dropouts, listening, long_trials, odd_readers,
+  partial_readers, readers, reading, reading_cohort, shifted_readers, sparse_readers, tones, trial_cohort, trials,
 };
 
 /// The labels [`trials`] cycles through.

@@ -92,6 +92,35 @@ impl UnitMembers {
   pub fn is_empty(&self) -> bool {
     self.units.is_empty()
   }
+
+  /// Each epoch of `rows` its own unit, named by its row: the members of readings that are single epochs (a word
+  /// reading). A repeated row is held once.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_view::UnitMembers;
+  ///
+  /// let members = UnitMembers::singletons(&[7, 3, 7]);
+  ///
+  /// assert_eq!(members.units(), [3, 7]);
+  /// assert_eq!((members.of(7), members.of(5)), (&[7][..], &[][..]));
+  /// ```
+  #[must_use]
+  pub fn singletons(rows: &[u32]) -> Self {
+    let mut units = rows.to_vec();
+    units.sort_unstable();
+    units.dedup();
+
+    let offsets: Arc<[u64]> = (0..=units.len() as u64).collect();
+    let units: Arc<[u32]> = units.into();
+
+    Self {
+      offsets,
+      epochs: Arc::clone(&units),
+      units,
+    }
+  }
 }
 
 impl Frame {

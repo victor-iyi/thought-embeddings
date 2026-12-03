@@ -25,14 +25,17 @@ pub enum MetricName {
   /// A lower confidence bound on the bits the first positive's rank carries, `log2 N - H(R)`, over held-out clusters
   /// scored by one model ([`Bits`](crate::Bits)); a scorecard holds it beside its metrics, not among them.
   BitsLowerBound,
+  /// Top-K with each query word weighted once ([`Balanced`](crate::Balanced)); a scorecard holds it among its
+  /// `balanced` metrics, not among its metrics.
+  BalancedTop(u32),
 }
 
 impl MetricName {
-  /// The name a caller looks the metric up by: `top-K`, `mrr`, `rank_percentile` or `bits_lower_bound`;
-  /// [`FromStr`] reads back the first three, the metrics a scorecard holds, and refuses `bits_lower_bound`, which
-  /// names the scorecard's `bits` ([`Bits`](crate::Bits)), a bound with no value among its metrics.
+  /// The name a caller looks the metric up by: `top-K`, `mrr`, `rank_percentile`, `bits_lower_bound` or
+  /// `balanced_top-K`; [`FromStr`] reads back the first three, the metrics a scorecard holds, and refuses the last
+  /// two, which name the scorecard's `bits` ([`Bits`](crate::Bits)) and its `balanced` metrics, held apart.
   ///
-  /// [`Display`](fmt::Display) is the prose form (`MRR`, `rank percentile`, `bits lower bound`).
+  /// [`Display`](fmt::Display) is the prose form (`MRR`, `rank percentile`, `bits lower bound`, `balanced top-K`).
   ///
   /// # Examples
   ///
@@ -44,6 +47,9 @@ impl MetricName {
   /// assert_eq!(MetricName::BitsLowerBound.name(), "bits_lower_bound");
   /// assert!("bits_lower_bound".parse::<MetricName>().is_err(), "a card's `bits`, never one of its metrics");
   /// assert!("MRR".parse::<MetricName>().is_err());
+  /// assert_eq!(MetricName::BalancedTop(10).name(), "balanced_top-10");
+  /// assert_eq!(MetricName::BalancedTop(10).to_string(), "balanced top-10");
+  /// assert!("balanced_top-10".parse::<MetricName>().is_err(), "a card's `balanced`, never one of its metrics");
   /// ```
   #[must_use]
   pub fn name(self) -> Cow<'static, str> {
@@ -52,6 +58,7 @@ impl MetricName {
       Self::Mrr => Cow::Borrowed("mrr"),
       Self::RankPercentile => Cow::Borrowed("rank_percentile"),
       Self::BitsLowerBound => Cow::Borrowed("bits_lower_bound"),
+      Self::BalancedTop(k) => Cow::Owned(format!("balanced_top-{k}")),
     }
   }
 }
@@ -95,6 +102,7 @@ impl fmt::Display for MetricName {
       Self::Mrr => f.write_str("MRR"),
       Self::RankPercentile => f.write_str("rank percentile"),
       Self::BitsLowerBound => f.write_str("bits lower bound"),
+      Self::BalancedTop(k) => write!(f, "balanced top-{k}"),
     }
   }
 }
@@ -141,9 +149,21 @@ impl fmt::Display for Summary {
 }
 
 /// How many queries were offered, scored and excluded.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::Queries;
+///
+/// // A vocabulary gallery: 100 labelled test words, 40 of them outside the vocabulary.
+/// let queries = Queries { total: 100, scored: 55, excluded_no_positive: 5, unlabelled: 0, non_finite: 0, outside_vocabulary: 40 };
+///
+/// assert_eq!(queries.in_vocabulary_share(), Some(0.6));
+/// assert_eq!(Queries { outside_vocabulary: 0, ..queries }.in_vocabulary_share(), None, "not a vocabulary gallery");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queries {
-  /// Labelled queries offered.
+  /// Labelled queries offered, those outside a vocabulary gallery's words included.
   pub total: usize,
   /// Queries scored: the denominator.
   pub scored: usize,
@@ -154,6 +174,70 @@ pub struct Queries {
   /// Query rows dropped, by explicit opt-in, because their embedding held NaN or infinity.
   #[serde(default)]
   pub non_finite: usize,
+  /// Labelled query rows of a vocabulary gallery dropped because their word is not among its words: never scored, so
+  /// a number on the gallery speaks only for the rest.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub outside_vocabulary: usize,
+}
+
+impl Queries {
+  /// The share of the labelled queries whose word is in the vocabulary; `None` when none was outside it.
+  #[must_use]
+  pub fn in_vocabulary_share(&self) -> Option<f64> {
+    (self.outside_vocabulary > 0 && self.total > 0)
+      .then(|| as_f64(self.total - self.outside_vocabulary.min(self.total)) / as_f64(self.total))
+  }
+}
+
+/// What a bootstrap behind a metric's intervals drew: queries one by one, or the queries of one unit stimulus (a
+/// sentence) together, as a split over stimuli needs, since one sentence's words and readers are not independent.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::Resampled;
+///
+/// assert_eq!(Resampled::default().to_string(), "resampled by query");
+/// assert_eq!(Resampled::Units { clusters: 40 }.to_string(), "resampled by sentence (40 clusters)");
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resampled {
+  /// Every query drawn on its own.
+  #[default]
+  Queries,
+  /// The queries of one unit stimulus drawn together.
+  Units {
+    /// The clusters a resample draws from.
+    clusters: usize,
+  },
+}
+
+impl Resampled {
+  /// Whether every query was drawn on its own: the default, left out of a card so a card written before stays the
+  /// same bytes.
+  #[must_use]
+  pub const fn by_query(&self) -> bool {
+    matches!(self, Self::Queries)
+  }
+}
+
+/// Whether a count is zero: a count added later is left out of a card when zero, so older cards keep their bytes.
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's `skip_serializing_if` passes the field by reference"
+)]
+const fn is_zero(count: &usize) -> bool {
+  *count == 0
+}
+
+impl fmt::Display for Resampled {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Queries => f.write_str("resampled by query"),
+      Self::Units { clusters } => write!(f, "resampled by sentence ({clusters} clusters)"),
+    }
+  }
 }
 
 /// Everything a number depends on besides the embeddings: what it was ranked against, what counted as correct,
@@ -188,6 +272,9 @@ pub struct Basis {
   /// [`Gallery::presentation`]: crate::Gallery::presentation
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub presentation: Option<Presentation>,
+  /// What every interval's bootstrap drew.
+  #[serde(default, skip_serializing_if = "Resampled::by_query")]
+  pub resampled: Resampled,
 }
 
 impl fmt::Display for Basis {
@@ -198,7 +285,7 @@ impl fmt::Display for Basis {
     write!(
       f,
       "{} on a {} gallery (key {key}), positives: {}; {} of {} queries scored ({} excluded for no positive, {} \
-       unlabelled), denominator {}; candidates per query: {}; {}; {}",
+       unlabelled",
       self.dataset,
       self.gallery,
       self.positives,
@@ -206,11 +293,27 @@ impl fmt::Display for Basis {
       queries.total,
       queries.excluded_no_positive,
       queries.unlabelled,
-      self.denominator,
-      self.candidates,
-      self.fit,
-      self.model
     )?;
+
+    if let Some(share) = queries.in_vocabulary_share() {
+      write!(
+        f,
+        ", {} outside the vocabulary: {:.1}% in it",
+        queries.outside_vocabulary,
+        share * 100.0
+      )?;
+    }
+
+    write!(
+      f,
+      "), denominator {}; candidates per query: {}; {}; {}",
+      self.denominator, self.candidates, self.fit, self.model
+    )?;
+
+    // Drawing by query is what every interval did before clusters existed, so only a clustered draw is named.
+    if !self.resampled.by_query() {
+      write!(f, "; {}", self.resampled)?;
+    }
 
     if let Some(presentation) = self.presentation {
       write!(f, "; {presentation}")?;

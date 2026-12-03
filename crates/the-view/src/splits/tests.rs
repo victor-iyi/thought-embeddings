@@ -80,6 +80,7 @@ fn a_fold_with_an_empty_role_or_a_silent_validator_is_unusable_and_says_why() {
     group: vec![0],
     task: NONE,
     validation: [1, 2],
+    validating: Vec::new(),
     chosen: Vec::new(),
   };
 
@@ -389,7 +390,7 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
     write_flat(dir.path(), CHOSEN_OFFSETS, offsets)?;
     write_flat(dir.path(), CHOSEN, chosen)?;
 
-    Ok(read_plans(dir.path(), &table, 1, false))
+    Ok(read_plans(dir.path(), &table, 1, Protocol::Loso))
   };
 
   let sound = write(&[[0, -1, 1, 2]], &[0, 1], &[1])?;
@@ -401,6 +402,7 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
       group: vec![0],
       task: NONE,
       validation: [1, 2],
+      validating: Vec::new(),
       chosen: vec![1],
     }])
   );
@@ -437,7 +439,7 @@ fn plans_that_disagree_with_their_units_are_refused() -> Result<(), Box<dyn std:
   write_flat(dir.path(), CHOSEN, &[1_u32])?;
 
   assert!(
-    matches!(read_plans(dir.path(), &table, 1, false), Err(ViewError::Ir(_))),
+    matches!(read_plans(dir.path(), &table, 1, Protocol::Loso), Err(ViewError::Ir(_))),
     "plans of another width"
   );
 
@@ -459,7 +461,7 @@ fn held_out_groups_that_overlap_or_disagree_with_the_folds_are_refused() -> Resu
     write_flat(dir.path(), GROUP_OFFSETS, offsets)?;
     write_flat(dir.path(), GROUPS, members)?;
 
-    Ok(read_plans(dir.path(), &table, 2, true))
+    Ok(read_plans(dir.path(), &table, 2, Protocol::HoldOutGroups { groups: 2 }))
   };
 
   let sound = write(&[0, 2, 4], &[0, 1, 2, 3])?.map_err(|error| error.to_string())?;
@@ -502,6 +504,7 @@ fn the_stored_role_and_exclusion_names_are_unchanged() -> Result<(), serde_json:
       "training subject, another task",
       "training subject, held-out stimulus",
       "training subject, near-duplicate or equal text of a held-out stimulus",
+      "near-duplicate or equal text of a validation stimulus",
     ]
   );
 

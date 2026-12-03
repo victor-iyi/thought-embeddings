@@ -155,7 +155,7 @@ fn a_fixation_anchored_sentence_unit_has_its_sentences_text_as_its_stimulus() ->
     );
     assert_eq!(*by_sentence.entry((recording.position(), at)).or_insert(got), got);
 
-    first_word_differs |= fold.frame.text(first) != Some(got);
+    first_word_differs |= fold.frame.word(first) != Some(got);
   }
 
   // Every subject read each sentence, so several readings name one text.
@@ -164,7 +164,7 @@ fn a_fixation_anchored_sentence_unit_has_its_sentences_text_as_its_stimulus() ->
     .collect();
 
   assert!(texts.len() < units.readings.len(), "readers share sentences");
-  assert!(first_word_differs, "the fixture's word events carry their own text");
+  assert!(first_word_differs, "a sentence reading is not its first word");
 
   Ok(())
 }

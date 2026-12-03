@@ -2,6 +2,7 @@
 
 pub(crate) mod binomial;
 mod bootstrap;
+mod clusters;
 mod lgamma;
 mod permutation;
 mod rng;
@@ -14,9 +15,10 @@ pub(crate) use bootstrap::interval_table;
 pub use bootstrap::{
   Bootstrap, Interval, bootstrap_ci, bootstrap_interval, paired_bootstrap_ci, paired_bootstrap_interval, quantile,
 };
+pub use clusters::{Resampling, cluster_intervals, dense_ids};
 pub use lgamma::lgamma;
 pub use permutation::{LabelPermutation, PermutationTest, label_permutation_test, sign_flip_test};
-pub use rng::{Stream, draw};
+pub use rng::{Stream, draw, draw_sorted};
 
 /// A count as a float, exactly for every count below 2^53.
 #[expect(

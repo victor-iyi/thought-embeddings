@@ -41,11 +41,25 @@ pub const REPORT: &str = "report.json";
 /// The epochs producer's version.
 pub const EPOCHS_VERSION: u32 = 8;
 
+// 9: a word or word onset anchor is its own group, no longer grouped under its sentence. A number of its own, so the
+// epochs of every other anchor, whose bytes did not move, keep their keys.
+/// The epochs producer's version for word and word-onset anchors.
+pub const WORD_EPOCHS_VERSION: u32 = 9;
+
+/// The producer version an epochs artifact of `anchor` events is keyed with.
+pub(crate) const fn version(anchor: the_ir::EventKind) -> u32 {
+  match anchor {
+    the_ir::EventKind::Word | the_ir::EventKind::WordOnset => WORD_EPOCHS_VERSION,
+    the_ir::EventKind::Sentence | the_ir::EventKind::Fixation | the_ir::EventKind::Trial => EPOCHS_VERSION,
+  }
+}
+
 /// Columns of the epochs table.
 pub mod epoch {
   /// The recording's position in the dataset index.
   pub const RECORDING: usize = 0;
-  /// The group event's row in that recording: the anchors' parent, or the anchor itself when it has none.
+  /// The group event's row in that recording: the anchors' parent, or the anchor itself when it has none or is a word
+  /// or word onset (one word of a sentence, not a repeat of it).
   pub const GROUP: usize = 1;
   /// The epoch's first row in the segments table.
   pub const FIRST: usize = 2;

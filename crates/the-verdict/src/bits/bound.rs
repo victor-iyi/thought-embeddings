@@ -1,7 +1,8 @@
 //! The arithmetic of the bits bound: the cuts below a gallery size, Chernoff-KL lower bounds on the rank's CDF at
 //! them, and the largest upper entropy those bounds allow, in closed form.
 
-use super::{Bits, BitsBasis, BitsBound, BitsForm, CLUSTER_ESTIMAND, ClusterKey, POOLED_LABEL};
+use super::{Bits, BitsBasis, BitsBound, BitsForm, CLUSTER_ESTIMAND, ClusterKey, POOLED_LABEL, STIMULI_ESTIMAND};
+use crate::HeldOut;
 use crate::MetricName;
 use crate::stats::as_f64;
 use crate::stats::binomial::kl_lower;
@@ -37,6 +38,8 @@ pub(super) struct Units<'a> {
   pub(super) model: &'a str,
   /// The one gallery size.
   pub(super) n: u32,
+  /// What the model never saw: the clusters, or only the stimuli it scored them on.
+  pub(super) held_out: HeldOut,
 }
 
 /// The bound of `cdfs` at `cuts` (those of [`BITS_CUTS`] below `units.n`), at `alpha`.
@@ -67,7 +70,11 @@ pub(super) fn bound(cdfs: Cdfs, units: &Units<'_>, cuts: &[u32], alpha: f64) -> 
       cuts: cuts.to_vec(),
       alpha,
       queries: units.queries,
-      estimand: CLUSTER_ESTIMAND.replace("{n}", &n.to_string()),
+      estimand: match units.held_out {
+        HeldOut::Subjects => CLUSTER_ESTIMAND,
+        HeldOut::Stimuli => STIMULI_ESTIMAND,
+      }
+      .replace("{n}", &n.to_string()),
     },
     cluster: form(cdfs.cluster, units.clusters),
     pooled: form(cdfs.pooled, units.queries),

@@ -60,6 +60,8 @@ pub struct Readings {
   /// Each reading's presentation position in its recording, [`UNKNOWN_POSITION`] where unknown; `None` when the
   /// source records no order at all.
   positions: Option<Vec<u32>>,
+  /// Each reading's unit stimulus (a word reading's sentence), where it is not the reading's own stimulus.
+  units: Option<Vec<u64>>,
 }
 
 /// A position [`Readings::with_positions`] stores for a reading whose presentation position is unknown.
@@ -78,16 +80,23 @@ struct Written {
   /// The positions, when recorded.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   positions: Option<Vec<u32>>,
+  /// The unit stimuli, when they are not the readings' own.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  units: Option<Vec<u64>>,
 }
 
 impl TryFrom<Written> for Readings {
   type Error = VerdictError;
 
   fn try_from(written: Written) -> Result<Self, Self::Error> {
-    let readings = Self::new(written.columns)?;
+    let mut readings = Self::new(written.columns)?;
 
-    match written.positions {
-      Some(positions) => readings.with_positions(positions),
+    if let Some(positions) = written.positions {
+      readings = readings.with_positions(positions)?;
+    }
+
+    match written.units {
+      Some(units) => readings.with_unit_stimuli(units),
       None => Ok(readings),
     }
   }
@@ -98,6 +107,7 @@ impl From<Readings> for Written {
     Self {
       columns: readings.columns,
       positions: readings.positions,
+      units: readings.units,
     }
   }
 }
@@ -138,6 +148,7 @@ impl Readings {
     Ok(Self {
       columns,
       positions: None,
+      units: None,
     })
   }
 
@@ -184,6 +195,59 @@ impl Readings {
     self.positions = Some(positions);
 
     Ok(self)
+  }
+
+  /// The same readings with each one's unit stimulus: the stimulus a split holds out with it (a word reading's
+  /// sentence), where it is not the reading's own.
+  ///
+  /// # Errors
+  ///
+  /// [`VerdictError::Readings`] when `units` is not one per reading.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_verdict::{ReadingColumns, Readings};
+  ///
+  /// let readings = Readings::new(ReadingColumns {
+  ///   subjects: vec!["A".into()],
+  ///   tasks: vec!["read".into()],
+  ///   subject: vec![0; 2],
+  ///   task: vec![0; 2],
+  ///   stimulus: vec![7, 8],
+  ///   length: vec![0; 2],
+  ///   recording: None,
+  /// })?;
+  ///
+  /// assert_eq!(readings.unit_stimulus(1), 8, "a reading is its own unit until told otherwise");
+  /// assert_eq!(readings.with_unit_stimuli(vec![40, 40])?.unit_stimulus(1), 40);
+  /// # Ok::<(), the_verdict::VerdictError>(())
+  /// ```
+  pub fn with_unit_stimuli(mut self, units: Vec<u64>) -> Result<Self, VerdictError> {
+    if units.len() != self.len() {
+      return Err(VerdictError::Readings(format!(
+        "{} unit stimuli for {} readings",
+        units.len(),
+        self.len()
+      )));
+    }
+
+    self.units = Some(units);
+
+    Ok(self)
+  }
+
+  /// The stimulus reading `row`'s unit is held out by: its sentence for a word reading, else its own stimulus.
+  ///
+  /// # Panics
+  ///
+  /// When `row` is not below [`Readings::len`].
+  #[must_use]
+  pub fn unit_stimulus(&self, row: usize) -> u64 {
+    self
+      .units
+      .as_ref()
+      .map_or(self.columns.stimulus[row], |units| units[row])
   }
 
   /// The number of readings.
@@ -262,8 +326,13 @@ impl Readings {
       recording: columns.recording.as_deref().map(pick),
     })?;
 
-    match &self.positions {
-      Some(positions) => cut.with_positions(pick(positions)),
+    let cut = match &self.positions {
+      Some(positions) => cut.with_positions(pick(positions))?,
+      None => cut,
+    };
+
+    match &self.units {
+      Some(units) => cut.with_unit_stimuli(keep.iter().map(|&row| units[row]).collect()),
       None => Ok(cut),
     }
   }

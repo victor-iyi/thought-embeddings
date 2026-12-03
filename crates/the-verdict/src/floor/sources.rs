@@ -10,7 +10,7 @@ use super::{PieceCounts, SignatureKind, TextTargets, features_to_text_rows};
 use crate::gallery::within;
 use crate::score::gemm_abt;
 use crate::stats::as_f64;
-use crate::{Cosine, Embeddings, Gallery, ScoreSource, VerdictError};
+use crate::{Cosine, Embeddings, Gallery, ScoreSource, VerdictError, WordFacts};
 
 /// Scores 1 when two lengths, both known, are within the tolerance.
 pub(super) struct Length {
@@ -40,6 +40,81 @@ impl Length {
 }
 
 impl ScoreSource for Length {
+  fn fill(&self, queries: Range<usize>, out: &mut [f64]) {
+    for (query, row) in queries.zip(out.chunks_exact_mut(self.universe.len())) {
+      for (score, &length) in row.iter_mut().zip(&self.universe) {
+        *score = f64::from(u8::from(within(self.queries[query], length, self.tol)));
+      }
+    }
+  }
+
+  fn shape(&self) -> (usize, usize) {
+    (self.queries.len(), self.universe.len())
+  }
+}
+
+/// Scores each candidate by its word's training frequency, the same for every query.
+pub(super) struct Frequency {
+  /// The number of queries.
+  queries: usize,
+  /// Each universe entry's `ln(1 + count)`.
+  universe: Vec<f64>,
+}
+
+impl Frequency {
+  /// The frequency floor of `gallery` under `words`.
+  pub(super) fn new(gallery: &Gallery, words: &WordFacts) -> Self {
+    Self {
+      queries: gallery.query_count(),
+      universe: (0..gallery.universe_len())
+        .map(|candidate| {
+          as_f64(usize::try_from(words.frequency(gallery.universe_stimulus(candidate))).unwrap_or(usize::MAX)).ln_1p()
+        })
+        .collect(),
+    }
+  }
+}
+
+impl ScoreSource for Frequency {
+  fn fill(&self, queries: Range<usize>, out: &mut [f64]) {
+    for (_, row) in queries.zip(out.chunks_exact_mut(self.universe.len())) {
+      row.copy_from_slice(&self.universe);
+    }
+  }
+
+  fn shape(&self) -> (usize, usize) {
+    (self.queries, self.universe.len())
+  }
+}
+
+/// Scores 1 when two words' character counts, both known, are within the tolerance.
+pub(super) struct Characters {
+  /// Each query's word length in characters, NaN when unknown.
+  queries: Vec<f64>,
+  /// Each universe entry's, NaN when unknown.
+  universe: Vec<f64>,
+  /// The tolerance.
+  tol: u32,
+}
+
+impl Characters {
+  /// The character floor of `gallery` under `words` at `tol`.
+  pub(super) fn new(gallery: &Gallery, words: &WordFacts, tol: u32) -> Self {
+    let length = |stimulus: u64| words.characters(stimulus).map_or(f64::NAN, f64::from);
+
+    Self {
+      queries: (0..gallery.query_count())
+        .map(|query| length(gallery.query_stimulus(query)))
+        .collect(),
+      universe: (0..gallery.universe_len())
+        .map(|candidate| length(gallery.universe_stimulus(candidate)))
+        .collect(),
+      tol,
+    }
+  }
+}
+
+impl ScoreSource for Characters {
   fn fill(&self, queries: Range<usize>, out: &mut [f64]) {
     for (query, row) in queries.zip(out.chunks_exact_mut(self.universe.len())) {
       for (score, &length) in row.iter_mut().zip(&self.universe) {

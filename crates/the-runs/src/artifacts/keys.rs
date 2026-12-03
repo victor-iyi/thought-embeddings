@@ -19,8 +19,10 @@ pub const SEGMENT_VERSION: u32 = 1;
 pub const INPUTS_VERSION: u32 = 1;
 /// The version of the held-out embeddings' producer.
 pub const EMBEDDINGS_VERSION: u32 = 1;
+// 2: a report's gaze floors read each fixation's own duration and its word's fixations; a report of 1 read the
+// epoch's length, which a fixed window makes one value for every reading.
 /// The version of the report's producer.
-pub const REPORT_VERSION: u32 = 1;
+pub const REPORT_VERSION: u32 = 2;
 
 /// The record's kind.
 pub const RUN_KIND: &str = "train.run";

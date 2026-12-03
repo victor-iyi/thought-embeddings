@@ -9,7 +9,7 @@ mod tests;
 use std::ops::Range;
 
 pub use cosine::{Cosine, Normalised};
-pub(crate) use gemm::gemm_abt;
+pub use gemm::gemm_abt;
 use rayon::prelude::*;
 
 use crate::{Gallery, VerdictError};

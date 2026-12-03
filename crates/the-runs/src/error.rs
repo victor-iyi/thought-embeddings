@@ -91,6 +91,9 @@ pub enum RunsError {
     /// The output the other writer published.
     theirs: Key,
   },
+  /// The columns labels are joined from are not one entry per row.
+  #[error("the labels do not join: {0}")]
+  Labels(String),
   /// An artifact this crate wrote does not hold what its kind promises.
   #[error("artifact {key} is not a well-formed {kind}: {reason}")]
   Malformed {

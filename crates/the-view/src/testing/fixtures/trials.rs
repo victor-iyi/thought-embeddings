@@ -192,3 +192,73 @@ pub fn long_trials(store: &Store, id: &str) -> Result<Key, IrError> {
     },
   )
 }
+
+/// The frequencies of [`tones`]' two sine channels, in Hz: one inside an EEG low-pass, one above it.
+pub const TONES_HZ: [f64; 2] = [10.0, 60.0];
+
+/// The offset every sample of [`tones`] sits on: what demeaning an epoch removes.
+pub const TONES_OFFSET: f32 = 7.0;
+
+/// Builds and pins dataset `id`: two subjects' cued trials over continuous signals at 1 kHz, the conditioning a view
+/// applies made measurable.
+///
+/// Three EEG channels carry a sine at each of [`TONES_HZ`] (amplitude 1) and their sum, and one EOG channel a 1 Hz
+/// sine of amplitude 3; every sample sits on [`TONES_OFFSET`]. Twelve trials of 600 rows start every 1,000 rows,
+/// labelled from [`LABELS`]; no gaze.
+///
+/// # Errors
+///
+/// [`IrError`] if anything cannot be written or published.
+pub fn tones(store: &Store, id: &str) -> Result<Key, IrError> {
+  const EEG: usize = 3;
+  const RATE_HZ: f64 = 1000.0;
+  const TRIALS: usize = 12;
+
+  // The fixtures take their id as text; it is checked once here, so a bad one fails the fixture, not a panic.
+  let id = &DatasetId::try_from(id)?;
+
+  publish(
+    store,
+    card(id, Paradigm::ImaginedSpeech),
+    vec![self::id(id, "P01", "cued"), self::id(id, "P02", "cued")],
+    SignalForm::Continuous,
+    &[],
+    |_, writer| {
+      let mut montage = Cap::Bare.montage("E", EEG, ChannelKind::Eeg, Unit::Microvolt);
+      montage
+        .channels
+        .extend(Cap::Bare.montage("O", 1, ChannelKind::Eog, Unit::Microvolt).channels);
+
+      let eeg = writer.add_stream("eeg", StreamKind::Neural, RATE_HZ, "synthetic", montage)?;
+      let tau = 2.0 * std::f64::consts::PI;
+      let rows = TRIALS * 1000;
+
+      // Exact rows: a row count far below 2^53 is exact in f64.
+      #[expect(clippy::cast_precision_loss, reason = "rows far below 2^53")]
+      #[expect(clippy::cast_possible_truncation, reason = "values of a few units fit an f32")]
+      let samples: Vec<f32> = (0..rows)
+        .flat_map(|row| {
+          let t = row as f64 / RATE_HZ;
+          let [low, high] = TONES_HZ.map(|hz| (tau * hz * t).sin());
+
+          [low, high, low + high, 3.0 * (tau * t).sin()].map(|value| value as f32 + TONES_OFFSET)
+        })
+        .collect();
+
+      let span = writer.append_span(eeg, &samples, Some(0))?;
+
+      for trial in 0..TRIALS {
+        let label = writer.text(Level::Label, LABELS[trial % LABELS.len()])?;
+
+        let event = writer.add_event(Event {
+          text: Some(label),
+          ..Event::new(EventKind::Trial)
+        })?;
+
+        writer.add_extent(event, eeg, span, (trial * 1000 + 200) as u64, 600)?;
+      }
+
+      Ok(())
+    },
+  )
+}

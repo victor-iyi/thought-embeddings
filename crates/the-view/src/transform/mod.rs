@@ -10,6 +10,7 @@
 //! | [`FIT_REPORT`] | JSON | the [`FitReport`]: spec, basis, frame, channels, and what each group saw |
 
 mod build;
+mod clamp;
 mod eigen;
 mod gram;
 mod moments;
@@ -25,6 +26,9 @@ use crate::error::ViewError;
 use crate::frame::UNSET;
 use crate::json::read_json;
 use crate::splits::Role;
+
+pub use clamp::Z_CLAMP;
+pub use eigen::symmetric_eigen;
 
 /// The fit groups' file name.
 pub const FIT_GROUPS: &str = "groups.npy";
@@ -272,6 +276,8 @@ pub struct Fitted {
   shift: Vec<f32>,
   /// Each group's scale (`groups x channels`) or matrix (`groups x channels x channels`).
   matrix: Vec<f32>,
+  /// The bound every output value is held within, when set ([`Fitted::with_clamp`]).
+  clamp: Option<f32>,
 }
 
 impl Fitted {
@@ -372,6 +378,8 @@ impl Fitted {
         }
       }
     }
+
+    self.clamp_row(row);
   }
 
   /// Reads a built fit.
@@ -422,6 +430,7 @@ impl Fitted {
       channels,
       shift,
       matrix,
+      clamp: None,
     })
   }
 }

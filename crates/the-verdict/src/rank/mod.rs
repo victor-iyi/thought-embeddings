@@ -1,6 +1,7 @@
 //! [`rank`]: every query of a gallery through the kernel, in blocks, with the exclusion rule and chance per query;
 //! [`rank_many`]: several score sources of one gallery in that same pass.
 
+mod balanced;
 mod chance;
 mod many;
 mod sums;
@@ -13,6 +14,7 @@ use std::sync::atomic::AtomicUsize;
 use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 
+pub use balanced::Balanced;
 pub(crate) use many::rank_many_counted;
 pub use many::{rank_many, rank_many_with_budget};
 pub use sums::CutSums;

@@ -20,7 +20,7 @@ use crate::table::{at, code};
 /// One candidate segment: an anchor's extent in the stream, before the policy and window apply.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Candidate {
-  /// The group event's row: the anchor's parent, or the anchor itself when it has none.
+  /// The group event's row: the anchor's parent, or the anchor itself when it has none or is a word.
   pub(super) group: i64,
   /// The anchor's ordinal among its siblings.
   pub(super) ordinal: i64,
@@ -34,8 +34,8 @@ pub(super) struct Candidate {
   pub(super) onset: i64,
   /// The extent's rows.
   pub(super) duration: i64,
-  /// Whether the anchor has a parent. It keeps a parentless anchor apart from anchors nested in it (a block trial
-  /// and the trials it holds), which share its row as `group`.
+  /// Whether the anchor is grouped under its parent. It keeps a parentless anchor apart from anchors nested in it (a
+  /// block trial and the trials it holds), which share its row as `group`.
   pub(super) nested: bool,
   /// Whether an extent of the anchor lies outside its ancestors': an anchor goes whole, so every candidate of one
   /// carries the same flag.
@@ -92,12 +92,19 @@ fn candidates(recording: &Recording, stream: usize, anchor: EventKind) -> Result
 
   let placer = Placer::new(events, &in_stream, anchor);
 
+  // A word (or word onset) is one word of its sentence, not a repeat of it: it is its own group, so a policy never
+  // picks one word of a sentence, and the group's text and word index are the word's own.
+  let own_group = matches!(
+    EventKind::from_code(anchor),
+    Some(EventKind::Word | EventKind::WordOnset)
+  );
+
   let mut found: Vec<Candidate> = in_stream
     .par_iter()
     .filter_map(|&(table, row)| {
       // `Recording::open` checked every extent's event, so this indexes without a check.
       let anchor_row = &events[extent::event(row)];
-      let parent = anchor_row[event::PARENT];
+      let parent = if own_group { NONE } else { anchor_row[event::PARENT] };
 
       (anchor_row[event::KIND] == anchor).then(|| Candidate {
         group: if parent == NONE { row[extent::EVENT] } else { parent },

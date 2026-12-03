@@ -19,7 +19,7 @@ mod units;
 
 pub use members::{Members, Splits};
 pub use near::{MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS, NEAR_DUPLICATE};
-pub use spec::{Fold, GROUP_JOIN, Overlap, Protocol, Role, Skipped, Split};
+pub use spec::{Fold, GROUP_JOIN, Overlap, Protocol, Role, STIMULI_FOLD, Skipped, Split};
 pub(crate) use units::UnitTable;
 
 /// The units table's file name.
@@ -57,6 +57,9 @@ pub const GROUPS: &str = "groups.npy";
 
 /// The held-out groups' offsets' file name: fold `f`'s group is `GROUPS[offsets[f]..offsets[f + 1]]`.
 pub const GROUP_OFFSETS: &str = "group_offsets.npy";
+
+/// The validation stimuli's file name: rows of the stimuli, sorted (held-out stimuli only, whose one fold they are).
+pub const VALIDATING: &str = "validating.npy";
 
 /// The folds' file name.
 pub const FOLDS: &str = "folds.json";

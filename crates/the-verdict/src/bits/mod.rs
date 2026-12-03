@@ -1,6 +1,7 @@
 //! [`Bits`]: a lower confidence bound on the bits a ranking's first-positive rank carries, `log2 N - H(R)`, from
-//! held-out clusters (subjects or recordings) scored by one model that saw none of them, or the typed refusal that
-//! says why no such bound can be claimed.
+//! held-out clusters (subjects or recordings) scored by one model that saw none of them, or under held-out stimuli
+//! that trained on them but not on the sentences scored, or the typed refusal that says why no such bound can be
+//! claimed.
 //!
 //! The bound is the CDF form over clusters: per cluster the unweighted fraction of its queries' hit probabilities at
 //! each cut of [`BITS_CUTS`] below `N`, the unweighted mean over clusters, a one-sided Chernoff-KL lower bound at each
@@ -24,17 +25,23 @@ pub(crate) use card::card_bits;
 
 use crate::gallery::short_key;
 use crate::metric::nan_f64;
-use crate::{FloorSpec, MetricName};
+use crate::{FloorSpec, HeldOut, MetricName};
 use bound::{Cdfs, Units, bound, cuts_below};
 use clusters::{admitted, cluster_mean, cluster_sizes};
 
 /// The miss probability every scorecard's bits bound is made at.
 pub const BITS_ALPHA: f64 = 0.05;
 
-/// The estimand of the cluster form, with `{n}` for the gallery size.
+/// The estimand of the cluster form when the clusters are held out, with `{n}` for the gallery size.
 const CLUSTER_ESTIMAND: &str = "cluster-equal-weighted rank law of clusters like these, scored by this one model that \
                                 saw none of them, on a gallery of N = {n}; clusters assumed independent given the \
                                 stimuli";
+
+/// The estimand of the cluster form when the stimuli are held out and the clusters trained, with `{n}` for the
+/// gallery size.
+const STIMULI_ESTIMAND: &str = "cluster-equal-weighted rank law of these clusters, scored by this one model that \
+                                trained on them but not on these sentences, on a gallery of N = {n}; clusters assumed \
+                                independent given the stimuli";
 
 /// The label of the pooled form: a different estimand, under a different assumption; every bound carries it as
 /// [`BitsBound::pooled_label`].
@@ -392,6 +399,7 @@ pub fn bits_lower_bound(hits: &ClusteredHits<'_>, alpha: f64) -> Bits {
     key: hits.key,
     model,
     n,
+    held_out: HeldOut::Subjects,
   };
 
   bound(cdfs, &units, &cuts, alpha)

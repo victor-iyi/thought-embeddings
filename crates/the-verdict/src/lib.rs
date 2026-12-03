@@ -34,7 +34,8 @@
 //!   sentence, or a trial), named by its unit row; [`gaze_features`]: what gaze alone says about each, the input of
 //!   the gaze floor ([`FloorSpec::Features`] on reader galleries, [`FloorSpec::FeaturesToText`] on text galleries);
 //!   [`stored_gaze`] ([`StoredGaze`], [`GAZE_VERSION`]): those features kept in the store, made once per fold.
-//! - [`length_probe`]: how much of the word count an embedding carries, beside a permuted control.
+//! - [`length_probe`]: how much of the word count an embedding carries, beside a permuted control; [`grouped_probe`]:
+//!   a linear read-out of any label, cross-validated over whole groups, with a permutation p-value and an interval.
 //! - [`artifacts::text`] and [`artifacts::report`]: the layouts of the text vectors, the piece counts and a held-out
 //!   report, written and read in one place; [`plan_summary`]: a plan's leave-one-subject-out summary per arm and
 //!   seed, read from its reports, for several labels with each report read once ([`plan_summaries`]), or from reports
@@ -105,14 +106,14 @@ mod stats;
 pub use artifacts::{
   CachedFloor, CachedFloors, CachedScorecard, FLOOR_VERSION, FloorCache, GAZE_VERSION, READINGS_VERSION,
   SCORECARD_VERSION, ScorecardRequest, StoredGaze, StoredReadings, StoredUnitReadings, cached_scorecard,
-  column_readings, frame_readings, stored_gaze, unit_readings,
+  column_readings, frame_readings, read_gaze, stored_gaze, stored_word_gaze, unit_readings,
 };
 pub use bits::{
   BITS_ALPHA, BITS_CUTS, Bits, BitsBasis, BitsBound, BitsFloor, BitsForm, BitsRefusal, BitsRefusalKind, ClusterKey,
   ClusteredHits, bits_lower_bound,
 };
 pub use error::{EmbeddingSide, NpzError, VerdictError};
-pub use fit::{Fit, FitBasis, ModelFit};
+pub use fit::{Fit, FitBasis, HeldOut, ModelFit};
 pub use flip::{
   EXACT_SUBJECTS, FLIP_CLAIM, FLIP_DRAWS, FLOOR_RESOLUTION, FlipOptions, FlipReading, FlipRefusal, FlipRefusalKind,
   Residual, ResidualBasis, SharedMean, SharedMeanReport, SharedMeanRequest, SubjectBlocks, SubjectFlip,
@@ -120,30 +121,39 @@ pub use flip::{
 };
 pub use floor::{
   DEFAULT_RIDGE, FLOOR_FORMS, FloorInputs, FloorNameError, FloorSpec, FloorSweep, FloorsOver, FoldFloors,
-  NamedFeatures, PieceCounts, SignatureKind, TextTargets, TooFewTexts, features_to_text_rows, floor_ranking,
-  floors_over, ridge_map,
+  NamedFeatures, PieceCounts, SignatureKind, TextTargets, TooFewTexts, WordFloor, features_to_text_rows, floor_ranking,
+  floors_over, ridge_from_moments, ridge_map, word_floor_ranking,
 };
 pub use frames::{
-  FrameReadings, GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, Selection, UnitReadings, gaze_features, gaze_features_from,
-  has_gaze_route,
+  FrameReadings, GAZE_SLOTS, GAZE_SUMMARIES, GAZE_WIDTH, GazeFeatures, Selection, UnitReadings, gaze_features,
+  gaze_features_from, has_gaze_route,
 };
 pub use gallery::{
-  BandMismatch, Gallery, GalleryKind, GalleryName, GallerySpec, Positives, Presentation, UnknownGallery,
+  BandMismatch, Frequencies, Gallery, GalleryKind, GalleryName, GallerySpec, Positives, Presentation, UnknownGallery,
+  VOCAB_ALL, WordFacts,
 };
 pub use kernel::{FirstHit, TIE_TOLERANCE, chance_rank_percentile, first_hit_under_ties, rank_percentile};
 pub use loso::{
   FOLD_ALPHA, FoldBasis, LosoSummary, MissingCell, MissingReason, PlanCell, PlanGroup, PlanSummary, Spread, plan_card,
   plan_summaries, plan_summary, plan_summary_from_cards,
 };
-pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Summary, UnknownMetric};
+pub use metric::{Basis, FloorOutcome, Metric, MetricName, Queries, Resampled, Summary, UnknownMetric};
 pub use npz::{NpyArray, NpyData, Npz, NpzReadings, NpzWriter, TextVectors};
-pub use probe::{PROBE_RIDGE, PROBE_SEED, ProbeResult, ProbeTarget, length_probe};
-pub use rank::{Chance, CutSums, KS, Ranking, rank, rank_for_card, rank_many, rank_many_with_budget, rank_with_budget};
+pub use probe::{
+  GroupedProbe, GroupedRequest, Grouping, MAX_PROBE_ROWS, PROBE_BOOTSTRAP, PROBE_FOLDS, PROBE_LEVEL,
+  PROBE_PERMUTATIONS, PROBE_RIDGE, PROBE_SEED, ProbeLabels, ProbeMetric, ProbeResult, ProbeTarget, grouped_probe,
+  length_probe, length_probe_over,
+};
+pub use rank::{
+  Balanced, Chance, CutSums, KS, Ranking, rank, rank_for_card, rank_many, rank_many_with_budget, rank_with_budget,
+};
 pub use readings::{ReadingColumns, Readings};
-pub use score::{Cosine, Embeddings, NORM_EPSILON, Normalised, Precomputed, ScoreSource};
-pub use scorecard::{PerQuery, Scorecard, ScoringContext, evaluate, floor_scorecards, scorecard};
+pub use score::{Cosine, Embeddings, NORM_EPSILON, Normalised, Precomputed, ScoreSource, gemm_abt};
+pub use scorecard::{
+  BalancedFloor, BalancedMetric, PerQuery, Scorecard, ScoringContext, evaluate, floor_scorecards, scorecard,
+};
 pub use stats::{
-  Bootstrap, Interval, LabelPermutation, PermutationTest, Stream, binomial_tail, bootstrap_ci, bootstrap_interval,
-  draw, label_permutation_test, lgamma, paired_bootstrap_ci, paired_bootstrap_interval, quantile, round_half_even,
-  sign_flip_test,
+  Bootstrap, Interval, LabelPermutation, PermutationTest, Resampling, Stream, binomial_tail, bootstrap_ci,
+  bootstrap_interval, cluster_intervals, dense_ids, draw, draw_sorted, label_permutation_test, lgamma,
+  paired_bootstrap_ci, paired_bootstrap_interval, quantile, round_half_even, sign_flip_test,
 };

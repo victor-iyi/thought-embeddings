@@ -70,6 +70,7 @@ pub(super) fn group_plans(
           task: NONE,
           validation: [NONE; 2],
           chosen: Vec::new(),
+          validating: Vec::new(),
         };
 
         let label = plan.name(names);

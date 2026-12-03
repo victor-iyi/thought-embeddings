@@ -9,10 +9,14 @@ use the_store::{Artifact, Cancel, Key, Outcome, Recipe, Store, producer};
 use the_view::{Frame, View};
 
 use super::{produce, read_json, write_bytes, write_json};
-use crate::{Embeddings, GazeFeatures, StoredUnitReadings, VerdictError, gaze_features, has_gaze_route};
+use the_view::UnitMembers;
+
+use crate::{
+  Embeddings, GazeFeatures, StoredUnitReadings, VerdictError, gaze_features, gaze_features_from, has_gaze_route,
+};
 
 /// The version of the `verdict.gaze` producer: bump it when the stored gaze bytes change.
-pub const GAZE_VERSION: u32 = 1;
+pub const GAZE_VERSION: u32 = 2;
 
 /// The values file: every value's bits, row-major, little-endian.
 const VALUES: &str = "gaze.f64";
@@ -110,11 +114,59 @@ pub fn stored_gaze(
     .input(frame.id())
     .input(units.key);
 
+  stored_with(store, &recipe, || gaze_features(view, frame, &units.readings, cancel)).map(Some)
+}
+
+/// [`stored_gaze`] for word readings, each named by its epoch row: every reading's row is its one epoch's, its
+/// fixation's duration and its word's fixation count, first fixation and total reading time, beside its sentence's
+/// word count and the word's slot. Durations are the IR's, so a fixed window does not hide them. `None` when the frame
+/// has no gaze route.
+///
+/// # Errors
+///
+/// As [`stored_gaze`].
+///
+/// # Examples
+///
+/// The test `word_gaze_is_each_epochs_own_row` in this module's tests makes and finds it.
+pub fn stored_word_gaze(
+  store: &Store,
+  view: &View,
+  frame: &Frame,
+  units: &StoredUnitReadings,
+  cancel: &Cancel,
+) -> Result<Option<StoredGaze>, VerdictError> {
+  if !has_gaze_route(frame) {
+    return Ok(None);
+  }
+
+  let recipe = Recipe::new("verdict.gaze", producer!("the-verdict/gaze", GAZE_VERSION))
+    .input(view.key())
+    .input(frame.id())
+    .input(units.key)
+    .params(&"word")?;
+  let members = UnitMembers::singletons(&units.readings.units);
+
+  stored_with(store, &recipe, || {
+    gaze_features_from(view, frame, &units.readings, &members, cancel)
+  })
+  .map(Some)
+}
+
+/// The gaze table of `recipe`, found in `store` or made by `build` and stored.
+///
+/// # Errors
+///
+/// [`VerdictError::NotApplicable`] when `build` finds no gaze route, its errors, and the store's.
+fn stored_with(
+  store: &Store,
+  recipe: &Recipe,
+  build: impl FnOnce() -> Result<Option<GazeFeatures>, VerdictError> + Send,
+) -> Result<StoredGaze, VerdictError> {
   // A made table hands its value back, so it is not read again from the files just written.
   let mut made = None;
-  let (artifact, outcome) = produce(store, &recipe, |dir| {
-    let features = gaze_features(view, frame, &units.readings, cancel)?
-      .ok_or_else(|| VerdictError::NotApplicable("the frame has no gaze route".into()))?;
+  let (artifact, outcome) = produce(store, recipe, |dir| {
+    let features = build()?.ok_or_else(|| VerdictError::NotApplicable("the frame has no gaze route".into()))?;
     let values = features.values.as_slice();
     let bytes: Vec<u8> = values.iter().flat_map(|value| value.to_bits().to_le_bytes()).collect();
 
@@ -139,11 +191,47 @@ pub fn stored_gaze(
     read_table(&artifact)?
   };
 
-  Ok(Some(StoredGaze {
+  Ok(StoredGaze {
     key: artifact.key(),
     outcome,
     features,
-  }))
+  })
+}
+
+/// The table a stored `verdict.gaze` artifact holds, its values checked against its shape file.
+///
+/// # Errors
+///
+/// [`VerdictError::Shape`] when the values disagree with the shape file, and the store's errors for a missing file.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use the_ir::EventKind;
+/// use the_store::{Cancel, Store};
+/// use the_verdict::{read_gaze, stored_gaze, unit_readings};
+/// use the_view::{Epoch, Protocol, Signal, Split, View, testing};
+///
+/// let root = testing::tempdir()?;
+/// let store = Store::open(root.path())?;
+/// testing::reading_cohort(&store, "reading")?;
+///
+/// let view = View::open(&store, "reading")?;
+/// let epochs = view.epochs(&Epoch::new(EventKind::Fixation, "eeg"))?;
+/// let masks = view.masks(&epochs, EventKind::Sentence)?;
+/// let splits = view.splits(&Split::new(Protocol::Loso, EventKind::Sentence))?;
+/// let frame = view.frame(&epochs, &Signal::default())?.fold(&masks, &splits, 0)?;
+/// let units = unit_readings(&store, &view, &frame, &Cancel::new())?;
+///
+/// let made = stored_gaze(&store, &view, &frame, &units, &Cancel::new())?.ok_or("fixations carry gaze")?;
+/// let artifact = store.get(&made.key)?.ok_or("stored")?;
+/// assert_eq!(read_gaze(&artifact)?, made.features);
+/// # Ok(())
+/// # }
+/// ```
+pub fn read_gaze(artifact: &Artifact) -> Result<GazeFeatures, VerdictError> {
+  read_table(artifact)
 }
 
 /// The table a stored `verdict.gaze` artifact holds, its values checked against its shape file.

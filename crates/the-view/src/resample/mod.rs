@@ -19,7 +19,7 @@ use the_ir::{IrError, Recording, layout::span};
 use the_store::{Cancel, FileEntry, Key, Npy, NpyTable, NpyWriter, Recipe, producer};
 
 use filter::Polyphase;
-pub(crate) use filter::Ratio;
+pub(crate) use filter::{Ratio, lowpass_cutoff};
 
 use crate::batch::batches;
 use crate::error::ViewError;
@@ -185,18 +185,24 @@ struct Piece {
   rows: u64,
 }
 
-/// Writes `recording`'s stream `stream` resampled by `ratio` into `dir`.
+/// Writes `recording`'s stream `stream` resampled by `ratio`, low-passed at `lowpass_hz` when given, into `dir`.
 ///
 /// Spans are cut into pieces of at most [`PIECE_ROWS`] output rows; a batch of pieces is computed on all cores and
 /// appended in order, so the bytes do not depend on the thread count. `cancel` is polled before each batch and piece.
 fn write(
   recording: &Recording,
   stream: usize,
-  ratio: Ratio,
+  (ratio, lowpass_hz): (Ratio, Option<f64>),
   cancel: &Cancel,
   dir: &Path,
 ) -> Result<Vec<FileEntry>, ViewError> {
-  let filter = Polyphase::new(ratio);
+  let rate_hz = recording.streams()[stream].meta.rate_hz;
+  let cutoff = lowpass_hz
+    .map(|hz| lowpass_cutoff(ratio, rate_hz, hz))
+    .transpose()
+    .map_err(ViewError::Request)?
+    .flatten();
+  let filter = Polyphase::with_cutoff(ratio, cutoff);
   let channels = recording.streams()[stream].meta.montage.channels.len();
   let spans = recording.spans(stream)?;
 
@@ -258,8 +264,8 @@ fn write(
 impl View {
   // A build ends in a publish (a durable commit of several flushes) that needs no core, so a caller resampling
   // several recordings starts the next one as soon as this one's samples are computed.
-  /// The selected recording at `position` in the index, its stream `stream` resampled from its own rate by `ratio`:
-  /// built on all cores the first time, mapped after.
+  /// The selected recording at `position` in the index, its stream `stream` resampled from its own rate by the
+  /// ratio, low-passed at the cutoff in Hz when one is given: built on all cores the first time, mapped after.
   ///
   /// `computed` is called once the samples are computed and only the publish is left, from the thread that built
   /// them, and again when this returns `Ok`: a caller that waits for the first call keeps it and ignores the second.
@@ -272,7 +278,7 @@ impl View {
     &self,
     position: usize,
     stream: usize,
-    ratio: Ratio,
+    (ratio, lowpass_hz): (Ratio, Option<f64>),
     computed: &(dyn Fn() + Sync),
   ) -> Result<Arc<Resampled>, ViewError> {
     #[cfg(test)]
@@ -285,16 +291,19 @@ impl View {
     let meta = &recording.streams()[stream].meta;
     let channels = meta.montage.channels.len();
 
-    let recipe = Recipe::new("view.resampled", producer!("the-view/resampled", RESAMPLED_VERSION))
-      .input(entry.key)
-      .params(&(&meta.name, ratio.up, ratio.down))?;
+    // A low-pass joins the parameters only when given, so every resampled stream without one keeps its key.
+    let recipe = Recipe::new("view.resampled", producer!("the-view/resampled", RESAMPLED_VERSION)).input(entry.key);
+    let recipe = match lowpass_hz {
+      None => recipe.params(&(&meta.name, ratio.up, ratio.down))?,
+      Some(hz) => recipe.params(&(&meta.name, ratio.up, ratio.down, hz))?,
+    };
 
     let (artifact, _) = produce(self.store(), &recipe, |dir| {
       let written = {
         #[cfg(test)]
         let _computing = self.flights.enter_compute();
 
-        write(&recording, stream, ratio, self.cancel(), dir)
+        write(&recording, stream, (ratio, lowpass_hz), self.cancel(), dir)
       };
 
       if written.is_ok() {

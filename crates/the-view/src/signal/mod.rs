@@ -1,10 +1,12 @@
-//! How a frame reads its stream before anything is fitted or packed: the channels it keeps, the [`Reference`] they
-//! are re-expressed against, and the rate they are resampled to ([`Signal`]).
+//! How a frame reads its stream before anything is fitted or packed: the [`Channels`] it keeps, the [`Reference`]
+//! they are re-expressed against, the low-pass and rate they are resampled with, and whether each epoch is demeaned
+//! ([`Signal`]).
 //!
 //! Every choice is read from each recording's montage and rate; nothing names a channel count, a rate or a cap.
 
 use serde::{Deserialize, Serialize};
-use the_ir::{ChannelStatus, Montage, StreamKind};
+use the_ir::{ChannelKind, ChannelStatus, Montage, StreamKind};
+use the_store::Closed;
 
 /// The reference a frame re-expresses its channels against.
 ///
@@ -29,17 +31,63 @@ pub enum Reference {
   Channel(String),
 }
 
-/// How a frame reads its stream: the [`Reference`], and the rate every recording is resampled to.
-///
-/// [`Signal::default`] changes nothing: the native reference at each recording's own rate.
+/// Which channels of a neural stream a frame keeps, by kind; any other stream keeps every channel.
 ///
 /// # Examples
 ///
 /// ```
-/// use the_view::{Reference, Signal};
+/// use the_ir::ChannelKind;
+/// use the_view::Channels;
 ///
-/// let signal = Signal::default().reference(Reference::Average).rate(250.0);
+/// assert!(Channels::Neural.keeps(ChannelKind::Eeg) && !Channels::Neural.keeps(ChannelKind::Eog));
+/// assert!(Channels::Eog.keeps(ChannelKind::Eog) && !Channels::Eog.keeps(ChannelKind::Eeg));
+/// assert_eq!(Channels::Eog.name(), "eog");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum Channels {
+  /// The neural channels (EEG, MEG, intracranial): what a model of the brain reads.
+  #[default]
+  Neural,
+  /// The electro-oculogram channels alone: what the eyes alone give away, the leak test of a reading model.
+  Eog,
+}
+
+impl Channels {
+  /// Whether a channel of `kind` is kept.
+  #[must_use]
+  pub const fn keeps(self, kind: ChannelKind) -> bool {
+    match self {
+      Self::Neural => kind.is_neural(),
+      Self::Eog => matches!(kind, ChannelKind::Eog),
+    }
+  }
+
+  /// Whether this is the default, so a key written before the choice existed stays the same.
+  #[must_use]
+  pub fn is_neural(&self) -> bool {
+    *self == Self::Neural
+  }
+}
+
+/// How a frame reads its stream: the [`Channels`] it keeps, the [`Reference`], the low-pass and rate every recording
+/// is resampled with, and whether each epoch's per-channel mean is removed.
+///
+/// [`Signal::default`] changes nothing: the neural channels at the native reference, each recording's own rate, no
+/// filter and no demeaning. A choice left at its default is not serialised, so it keys as it did before it existed.
+///
+/// # Examples
+///
+/// ```
+/// use the_view::{Channels, Reference, Signal};
+///
+/// let signal = Signal::default().reference(Reference::Average).rate(250.0).lowpass(40.0).demean(true);
 /// assert_eq!((signal.reference_of(), signal.rate_hz()), (&Reference::Average, Some(250.0)));
+/// assert_eq!((signal.lowpass_hz(), signal.demeans(), signal.channels_of()), (Some(40.0), true, Channels::Neural));
+///
+/// // Defaults key as they always did.
+/// assert_eq!(serde_json::to_string(&Signal::default())?, r#"{"reference":"native","rate_hz":null}"#);
+/// # Ok::<(), serde_json::Error>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Signal {
@@ -47,6 +95,16 @@ pub struct Signal {
   reference: Reference,
   /// The rate to resample to, in Hz; `None` keeps each recording's own.
   rate_hz: Option<f64>,
+  /// The low-pass cutoff in Hz, applied with the resampling filter before any epoch is cut; `None` filters only as
+  /// a rate change needs.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  lowpass_hz: Option<f64>,
+  /// Whether each epoch's per-channel mean, over its valid rows, is subtracted.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  demean: bool,
+  /// The channels kept.
+  #[serde(default, skip_serializing_if = "Channels::is_neural")]
+  channels: Channels,
 }
 
 impl Signal {
@@ -67,6 +125,51 @@ impl Signal {
     self.rate_hz = Some(hz);
 
     self
+  }
+
+  /// The same signal low-passed at `hz` before it is resampled and cut into epochs.
+  ///
+  /// A frame refuses a cutoff that is not finite and positive. A cutoff at or above what the rate change filters
+  /// anyway changes nothing.
+  #[must_use]
+  pub fn lowpass(mut self, hz: f64) -> Self {
+    self.lowpass_hz = Some(hz);
+
+    self
+  }
+
+  /// The same signal with each epoch's per-channel mean removed (`true`) or kept.
+  #[must_use]
+  pub fn demean(mut self, on: bool) -> Self {
+    self.demean = on;
+
+    self
+  }
+
+  /// The same signal keeping `channels`.
+  #[must_use]
+  pub fn channels(mut self, channels: Channels) -> Self {
+    self.channels = channels;
+
+    self
+  }
+
+  /// The low-pass cutoff asked for, in Hz.
+  #[must_use]
+  pub fn lowpass_hz(&self) -> Option<f64> {
+    self.lowpass_hz
+  }
+
+  /// Whether each epoch is demeaned.
+  #[must_use]
+  pub fn demeans(&self) -> bool {
+    self.demean
+  }
+
+  /// The channels kept.
+  #[must_use]
+  pub fn channels_of(&self) -> Channels {
+    self.channels
   }
 
   /// The reference.
@@ -104,27 +207,28 @@ pub(crate) struct Kept {
   mode: Mode,
 }
 
-/// The kept channels of a stream of `kind` with `montage`, as (input column, name): its neural channels for a neural
-/// stream, every channel otherwise.
-pub(crate) fn kept(kind: StreamKind, montage: &Montage) -> Vec<(usize, &str)> {
+/// The kept channels of a stream of `kind` with `montage`, as (input column, name): the channels `channels` keeps
+/// for a neural stream, every channel otherwise.
+pub(crate) fn kept(kind: StreamKind, montage: &Montage, channels: Channels) -> Vec<(usize, &str)> {
   montage
     .channels
     .iter()
     .enumerate()
-    .filter(|(_, channel)| kind != StreamKind::Neural || channel.kind.is_neural())
+    .filter(|(_, channel)| kind != StreamKind::Neural || channels.keeps(channel.kind))
     .map(|(column, channel)| (column, channel.name.as_str()))
     .collect()
 }
 
 impl Kept {
-  /// The kept channels of a stream of `kind` with `montage`, re-referenced against `reference`.
+  /// The kept channels of a stream of `kind` with `montage`, those `signal` keeps re-referenced as it says.
   ///
   /// # Errors
   ///
-  /// A message if `reference` names a channel that is not kept, or that is bad, or a reference other than the native
-  /// one is asked of a stream that is not neural or whose good kept channels mix kinds or units.
-  pub(crate) fn new(kind: StreamKind, montage: &Montage, reference: &Reference) -> Result<Self, String> {
-    let kept = kept(kind, montage);
+  /// A message if the reference names a channel that is not kept, or that is bad, or a reference other than the
+  /// native one is asked of a stream that is not neural or whose good kept channels mix kinds or units.
+  pub(crate) fn new(kind: StreamKind, montage: &Montage, signal: &Signal) -> Result<Self, String> {
+    let reference = signal.reference_of();
+    let kept = kept(kind, montage, signal.channels_of());
     let columns: Vec<usize> = kept.iter().map(|&(column, _)| column).collect();
 
     let good: Vec<bool> = columns
@@ -173,6 +277,11 @@ impl Kept {
     };
 
     Ok(Self { columns, good, mode })
+  }
+
+  /// The input column of each kept channel.
+  pub(crate) fn columns(&self) -> &[usize] {
+    &self.columns
   }
 
   /// Whether each kept channel is good.

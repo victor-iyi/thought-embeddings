@@ -300,7 +300,8 @@ fn a_fit_report_stores_its_frame_as_lowercase_hex() -> TestResult {
 }
 
 #[test]
-fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
+fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with_and_a_clamp_holds_every_value_within_it() -> TestResult
+{
   let group = |subject: &str, rows| GroupReport {
     subject: Some(subject.into()),
     epochs: 1,
@@ -324,11 +325,22 @@ fn a_group_that_saw_no_valid_row_has_no_parameters_to_pack_with() {
     channels: 1,
     shift: vec![0.0; 2],
     matrix: vec![1.0, 0.0],
+    clamp: None,
   };
 
   assert_eq!(fitted.group_of(0), Some(0));
   assert_eq!(fitted.group_of(1), None, "every row of S2 was a gap");
   assert_eq!(fitted.group_of(2), None, "not fitted");
+
+  // A clamp holds the transformed values, and only them, within its bound.
+  let clamped = fitted.with_clamp(crate::Z_CLAMP)?;
+  let mut row = [9.0_f32];
+  clamped.apply(0, &mut row, &mut [0.0]);
+
+  assert_eq!(row, [5.0], "9 deviations out is held at 5");
+  assert!(clamped.clone().with_clamp(f32::NAN).is_err());
+
+  Ok(())
 }
 
 #[test]
@@ -932,19 +944,20 @@ fn files_digest(files: &Files) -> String {
   hasher.finalize().to_hex().to_string()
 }
 
-// Written by the code that last bumped `FIT_VERSION` to 3, on this fixture: the trial cohort, LOSO by trial, fold 0.
-// A fit whose bytes have not moved since must keep both, so no store recomputes it.
+// Written on this fixture (the trial cohort, LOSO by trial, fold 0) by the code that last bumped `FIT_VERSION` to 3,
+// the first two pinned again under the current lock: the fixture is keyed by the whole lock (`Producer::built_in`),
+// so these move with any change of `Cargo.lock`. A fit whose bytes have not moved since must keep both.
 /// Each fit's key and files digest as that code stored them.
 const STORED: [(&str, &str, &str); 3] = [
   (
     "zscore",
-    "550a7023bfa1559df40db1a523de176b8970a7252bf58139d1bb8c319bb8fcf6",
-    "50bcebea3409a7a5678d36bff32c9063db7665258347c6f791605097f880ac2f",
+    "d31839f56dfec1250d2ddae8f9d7d27c2893b4ed402d7b6cf01bf996983626fa",
+    "5c1fe9a52e6ea60f2acb33fe8093161539a201e5411f373c3867d306d2bbca8e",
   ),
   (
     "per-subject alignment",
-    "0979928c5a395524532e5ab3d5cde12a811d3c6d6079512a4e8091c3bc2db3c8",
-    "f6c240c82f7d6215d9602dadc4f5c79be210c4926e0dacb9d05b8f031d6575cf",
+    "856c771899d6fe94f893dace293ad4ca510f9c6bf47da6b2e4e9ff5cd84a3abf",
+    "09c2da1725a0bb0bb84ae0ba065d58930a0639c9ada32de092864a0c4ebfc86c",
   ),
   (
     "pooled alignment",

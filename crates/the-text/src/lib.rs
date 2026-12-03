@@ -12,6 +12,7 @@
 //! - [`encoder`]: [`TextEncoder`], an entry built from its files and run in batches bucketed by token count.
 //! - [`tokens`], [`mod@targets`], [`mod@pieces`], [`mod@parity`]: the `text.tokens`, `text.targets`, `text.pieces` and
 //!   `text.parity` artifacts.
+//! - [`mod@words`]: the `text.word_targets` artifact: each word alone, at a middle layer, centred on the vocabulary.
 //! - [`provider`]: [`Provider`], which implements Verdict's `TextProvider` for the hosts.
 //!
 //! Targets, static tables and parity records are not bit-reproducible across machines, so they are keyed by the
@@ -30,6 +31,7 @@ pub mod targets;
 pub mod testing;
 pub mod tokenize;
 pub mod tokens;
+pub mod words;
 
 pub use bert::{BertFamily, BertFamilyConfig, Defect, ModelType};
 pub use encoder::TextEncoder;
@@ -42,3 +44,4 @@ pub use statics::{Static, StoredStatic, glove};
 pub use targets::{StoredTargets, TARGETS_VERSION, targets};
 pub use tokenize::TextTokenizer;
 pub use tokens::{StoredTokens, Texts};
+pub use words::{StoredWordTargets, word_targets};

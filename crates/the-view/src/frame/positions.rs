@@ -5,7 +5,6 @@ use the_ir::{Capability, ChannelStatus, PositionsProvenance};
 
 use super::{Frame, Source};
 use crate::error::ViewError;
-use crate::signal::kept;
 
 /// Where the kept channels are, in [`Frame::channels`] order.
 ///
@@ -157,7 +156,7 @@ fn positions(source: &Source) -> Result<Positions, ViewError> {
   let mut xyz = Vec::new();
   let mut neural = Vec::new();
 
-  for (column, _) in kept(meta.kind, montage) {
+  for &column in source.kept.columns() {
     let channel = &montage.channels[column];
 
     let at = match channel.position {

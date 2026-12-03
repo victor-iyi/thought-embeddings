@@ -107,8 +107,8 @@ fn capability_names_are_pinned() -> serde_json::Result<()> {
     serde_json::to_string(&Capability::ALL)?,
     concat!(
       r#"["text.sentence","text.word","text.label","neural.sentence","neural.fixation","neural.word_onset","#,
-      r#""neural.trial","events.word","gaze.stream","gaze.features","montage.positions","subjects.multi","#,
-      r#""stimuli.shared","tasks.multi"]"#
+      r#""neural.trial","events.word","gaze.stream","gaze.features","montage.positions","channels.eog","#,
+      r#""subjects.multi","stimuli.shared","tasks.multi"]"#
     )
   );
 

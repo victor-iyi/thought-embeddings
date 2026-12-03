@@ -5,9 +5,10 @@ use super::bound::cuts_below;
 use super::{Bits, BitsFloor, BitsRefusalKind, Cdfs, ClusterKey, Units, bound};
 use crate::rank::CutSums;
 use crate::stats::{as_f64, mean};
-use crate::{FloorSpec, Gallery, ModelFit, Ranking};
+use crate::{FloorSpec, Gallery, HeldOut, ModelFit, Ranking};
 
-/// The bits bound of `ranking` on `gallery`, its queries clustered by subject, at `alpha`.
+/// The bits bound of `ranking` on `gallery`, its queries clustered by subject, at `alpha`; its estimand says whether
+/// the model saw none of the subjects or, under `held_out` stimuli, trained on them but not on these sentences.
 ///
 /// A scorecard is ranked from one score source, so one model scored every query; the bound is claimed only when
 /// that model was declared, which its context's [`ModelFit::check`] has already held against every scored subject.
@@ -24,6 +25,7 @@ pub(crate) fn card_bits(
   ranking: &Ranking,
   floors: &[(FloorSpec, Ranking)],
   model: &ModelFit,
+  held_out: HeldOut,
   alpha: f64,
 ) -> Bits {
   let ModelFit::Declared { trained_on } = model else {
@@ -34,14 +36,14 @@ pub(crate) fn card_bits(
   };
 
   let id = format!("trained on {}", trained_on.join(", "));
-  let mut bits = summed_bound(ranking, &id, alpha);
+  let mut bits = summed_bound(ranking, &id, held_out, alpha);
 
   if let Bits::Bound(bound) = &mut bits {
     bound.basis.gallery_key = Some(gallery.key());
 
     bound.floors = floors
       .iter()
-      .map(|(spec, floor)| match summed_bound(floor, &id, alpha) {
+      .map(|(spec, floor)| match summed_bound(floor, &id, held_out, alpha) {
         Bits::Bound(found) => BitsFloor {
           floor: spec.clone(),
           lower: found.cluster.lower,
@@ -63,7 +65,7 @@ pub(crate) fn card_bits(
 
 /// The bound of `ranking`'s sums, every subject scored by `model`, or why it has none: no sums, a gallery size that
 /// varies, fewer than two subjects, or a cut the sums lack.
-fn summed_bound(ranking: &Ranking, model: &str, alpha: f64) -> Bits {
+fn summed_bound(ranking: &Ranking, model: &str, held_out: HeldOut, alpha: f64) -> Bits {
   let Some(sums) = &ranking.sums else {
     return Bits::refused(
       BitsRefusalKind::Malformed,
@@ -118,6 +120,7 @@ fn summed_bound(ranking: &Ranking, model: &str, alpha: f64) -> Bits {
     key: ClusterKey::Subject,
     model,
     n: largest,
+    held_out,
   };
 
   bound(cdfs, &units, &cuts, alpha)

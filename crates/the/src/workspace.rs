@@ -7,11 +7,9 @@ use std::collections::BTreeSet;
 use the_dash::ops::{Catalogue, Dataset, Experiment, HostError, Name, Workspace};
 use the_data::registry::{self, Status};
 use the_ingest::pinned_index;
+use the_ir::DATASET_PIN;
 use the_store::Store;
 use the_train::catalog::Catalog;
-
-/// The prefix of the pin that holds a built dataset's index.
-const DATASET_PIN: &str = "dataset.";
 
 /// The workspace that holds the dashboard's store, read from its catalogue, the dataset registry and the store's pins.
 ///

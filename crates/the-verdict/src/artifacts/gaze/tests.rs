@@ -1,5 +1,6 @@
 //! Tests of the `verdict.gaze` artifact: the stored table is [`gaze_features`]'s, bit for bit, made once per fold,
-//! and nothing is stored for a frame without gaze or a cancelled build.
+//! word readings have a table of their own, one epoch a row, and nothing is stored for a frame without gaze or a
+//! cancelled build.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -91,6 +92,41 @@ fn stored_gaze_equals_gaze_features_bit_for_bit() -> TestResult {
   for found in [&made.features, &read.features] {
     assert_eq!(bits(found), bits(&want));
     assert_eq!((found.values.dim(), found.folded), (want.values.dim(), want.folded));
+  }
+
+  Ok(())
+}
+
+#[test]
+fn word_gaze_is_each_epochs_own_row() -> TestResult {
+  let reading = Reading::new()?;
+  let frame = reading.fold(EventKind::Fixation, 0)?;
+  let words = crate::artifacts::word_readings(&reading.store, &reading.view, &frame, true, &Cancel::new())?;
+
+  let made = stored_word_gaze(&reading.store, &reading.view, &frame, &words, &Cancel::new())?.ok_or("made")?;
+  let read = stored_word_gaze(&reading.store, &reading.view, &frame, &words, &Cancel::new())?.ok_or("read")?;
+  let units = unit_readings(&reading.store, &reading.view, &frame, &Cancel::new())?;
+  let sentences = stored_gaze(&reading.store, &reading.view, &frame, &units, &Cancel::new())?.ok_or("sentences")?;
+
+  assert_eq!((made.outcome, read.outcome), (Outcome::Created, Outcome::Hit));
+  assert_ne!(made.key, sentences.key, "word gaze is its own table");
+  assert_eq!(
+    made.features.values.len(),
+    words.readings.units.len(),
+    "one row per word reading"
+  );
+
+  // Each row counts one epoch, and its duration is that epoch's length in seconds.
+  for (index, &epoch) in words.readings.units.iter().enumerate() {
+    let row = made.features.values.row(index);
+    let seconds = crate::stats::as_f64(frame.length(epoch).unwrap_or(0)) / frame.rate_hz();
+
+    assert_eq!(row[0], 1.0, "reading {index} is one epoch");
+    assert!(
+      (row[3] - seconds).abs() < 1e-12,
+      "reading {index}: {} s, not {seconds} s",
+      row[3]
+    );
   }
 
   Ok(())

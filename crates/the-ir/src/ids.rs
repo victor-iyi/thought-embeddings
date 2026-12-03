@@ -57,6 +57,18 @@ pub(crate) fn stream_slug(text: &str) -> Result<(), &'static str> {
   }
 }
 
+/// The prefix of every pin naming a dataset's THE-IR index; the id follows it.
+///
+/// # Examples
+///
+/// ```
+/// use the_ir::{DATASET_PIN, DatasetId};
+///
+/// assert_eq!(DatasetId::from_static("demo").pin(), format!("{DATASET_PIN}demo"));
+/// assert_eq!("dataset.demo".strip_prefix(DATASET_PIN), Some("demo"));
+/// ```
+pub const DATASET_PIN: &str = "dataset.";
+
 // Read back unchecked (`transparent`), so a dataset in a store always opens; every way to make one in code checks it.
 /// A dataset's id, such as `zuco1`: what every command, catalogue entry, folder and pin names a dataset by.
 ///
@@ -101,7 +113,7 @@ impl DatasetId {
   /// See the [`DatasetId`] example.
   #[must_use]
   pub fn pin(&self) -> String {
-    format!("dataset.{self}")
+    format!("{DATASET_PIN}{self}")
   }
 }
 

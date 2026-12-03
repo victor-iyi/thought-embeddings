@@ -228,7 +228,14 @@ fn a_card_ranking_keeps_the_plain_columns_and_its_sums_bound_as_the_per_query_co
 
   // The card's bound, read from the sums, is the bound of the per-query columns at every bits cut.
   let model = ModelFit::declared(["elsewhere"]);
-  let summed = crate::bits::card_bits(&gallery, &card, &[], &model, crate::BITS_ALPHA);
+  let summed = crate::bits::card_bits(
+    &gallery,
+    &card,
+    &[],
+    &model,
+    crate::HeldOut::Subjects,
+    crate::BITS_ALPHA,
+  );
   let cluster: Vec<u32> = columns
     .rows
     .iter()

@@ -14,7 +14,7 @@
 //! - [`View::masks`]: per unit event (a word, a trial) whether it was fixated and has epochs, per epoch its NaN runs,
 //!   and the join between units and epochs;
 //! - [`View::splits`]: which units train, validate, test or calibrate in each fold of a protocol;
-//! - [`View::frame`]: a [`Frame`], the epochs read one way ([`Signal`]: kept channels, [`Reference`], rate), and with
+//! - [`View::frame`]: a [`Frame`], the epochs read one way ([`Signal`]: kept [`Channels`], [`Reference`], low-pass, rate, demeaning), and with
 //!   [`Frame::fold`] inside one fold of a split. Resampling, when asked for, is an artifact per recording.
 //!
 //! - [`View::prepare`]: all of the above for one fold in one call, the legs that need nothing of each other built side
@@ -92,14 +92,19 @@ pub mod testing;
 mod transform;
 mod view;
 
-pub use band::{BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, Band, BandPower, BandReport, Bands, Measure};
+pub use band::{
+  BAND_POWER_VERSION, BAND_REPORT, BAND_ROWS, BAND_VALUES, Band, BandPower, BandReport, Bands, MAX_BAND_ROWS,
+  MAX_FRAMES, MAX_NFFT, MIN_NFFT, Measure, Spectrogram, band_power, spectrogram,
+};
 pub use batch::ahead::{Ahead, Next, Place, RING, Reservation, Ring};
 pub use epochs::{
   Containment, EPOCHS, EPOCHS_VERSION, Epoch, EpochReport, Epochs, OUTSIDE, Policy, RECORDINGS, REPORT,
-  RecordingEpochs, SEGMENTS, Window, epoch, recording, segment,
+  RecordingEpochs, SEGMENTS, WORD_EPOCHS_VERSION, Window, epoch, recording, segment,
 };
 pub use error::ViewError;
-pub use frame::{FRAME_VERSION, FoldFrame, Frame, Positions, Read, ReadRole, UNSET, UnitMembers};
+pub use frame::{
+  AnchorFacts, FRAME_VERSION, FoldFrame, Frame, Positions, Read, ReadRole, UNSET, UnitMembers, WordReading,
+};
 pub use masks::{
   MASKS_VERSION, MaskReport, Masks, NAN, NAN_RUNS, NO_UNIT, OWNERS, UNIT_EPOCH_OFFSETS, UNIT_EPOCHS, UNITS, nan, run,
   unit,
@@ -107,14 +112,15 @@ pub use masks::{
 pub use nan_runs::{NAN_RECORDING_VERSION, NAN_VERSION, Nan, NanReport, RUNS, part_run, recording_run};
 pub use pack::{Batch, NO_ROLE};
 pub use resample::{RESAMPLED_SAMPLES, RESAMPLED_SPANS, RESAMPLED_VERSION, resampled_span};
-pub use signal::{Reference, Signal};
+pub use signal::{Channels, Reference, Signal};
 pub use splits::{
   CHOSEN, CHOSEN_OFFSETS, CLASSES, FOLDS, Fold, GROUP_JOIN, GROUP_OFFSETS, GROUPS, MAX_NEAR_CANDIDATES, MAX_NEAR_PAIRS,
   Members, NAMES, NEAR, NEAR_DUPLICATE, NEAR_OFFSETS, Overlap, PLANS, Protocol, Role, SKIPPED, SPLIT_UNITS_VERSION,
-  SPLITS_VERSION, STIMULI, Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, unit_column, unit_row,
+  SPLITS_VERSION, STIMULI, STIMULI_FOLD, Skipped, Split, Splits, UNIT_COLUMNS, UNIT_ROWS, VALIDATING, unit_column,
+  unit_row,
 };
 pub use transform::{
   Basis, FIT_GROUPS, FIT_MATRIX, FIT_REPORT, FIT_SCALE, FIT_SHIFT, FIT_VERSION, Fit, FitReport, Fitted, GroupReport,
-  POOLED_ALIGNMENT_VERSION, Per, Transform,
+  POOLED_ALIGNMENT_VERSION, Per, Transform, Z_CLAMP, symmetric_eigen,
 };
 pub use view::{Prepared, View};

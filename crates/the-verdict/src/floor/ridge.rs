@@ -76,6 +76,50 @@ pub(crate) fn ridge_solve(ft: &[f64], tt: &[f64], n: usize, ridge: f64) -> Resul
   gemm_abt(ft, ft, n, &mut factor);
   gemm_abt(ft, tt, n, &mut cross);
 
+  solve_moments(factor, &cross, p, ridge)
+}
+
+/// `W^T` of the ridge system `(G + ridge I) W = C` from its moments, accumulated by the caller: `gram` (`G = F^T F`,
+/// p x p row-major) and `cross` (`C = F^T T`, p rows of d). Returns d rows of p, so `F W` is `gemm_abt(F, W^T)`.
+///
+/// A caller with more rows than fit in memory sums the moments over chunks of rows and solves once per ridge.
+///
+/// # Errors
+///
+/// [`VerdictError::Shape`] when `gram` is not p x p, `cross` not whole rows of p, or the system is not positive
+/// definite.
+///
+/// # Examples
+///
+/// ```
+/// use the_verdict::ridge_from_moments;
+///
+/// // F^T F + I is [[3, 1], [1, 3]] and F^T T is [4, 5], as in `ridge_map`'s example: W is [7/8, 11/8].
+/// let map = ridge_from_moments(vec![2.0, 1.0, 1.0, 2.0], &[4.0, 5.0], 2, 1.0)?;
+///
+/// assert!((map[0] - 0.875).abs() < 1e-12 && (map[1] - 1.375).abs() < 1e-12);
+/// # Ok::<(), the_verdict::VerdictError>(())
+/// ```
+pub fn ridge_from_moments(gram: Vec<f64>, cross: &[f64], p: usize, ridge: f64) -> Result<Vec<f64>, VerdictError> {
+  if p == 0 || gram.len() != p * p || !cross.len().is_multiple_of(p) {
+    return Err(VerdictError::Shape(format!(
+      "ridge moments of {} and {} values are not a {p} x {p} gram and rows of {p}",
+      gram.len(),
+      cross.len()
+    )));
+  }
+
+  solve_moments(gram, cross, p, ridge)
+}
+
+/// [`ridge_from_moments`] on moments already checked.
+///
+/// # Errors
+///
+/// [`VerdictError::Shape`] when the system is not positive definite.
+fn solve_moments(mut factor: Vec<f64>, cross: &[f64], p: usize, ridge: f64) -> Result<Vec<f64>, VerdictError> {
+  let d = cross.len() / p;
+
   for at in 0..p {
     factor[at * p + at] += ridge;
   }

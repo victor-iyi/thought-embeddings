@@ -253,3 +253,98 @@ pub fn scored_readings(
     readings,
   })
 }
+
+// A word-level run decodes every word epoch on its own: its readings are the frame's epochs, each named by its epoch
+// row where a sentence-level run names a unit row, so everything that embeds and scores by those numbers reads both.
+/// The word readings of `frame`, a folded frame of word epochs: one reading per epoch ([`frame_readings`]) that has a
+/// role in the fold, or whose sentence is one of its gallery-only units when `gallery`, each named by its epoch row
+/// in [`UnitReadings::units`].
+///
+/// As it is when every epoch is kept, else those rows, in order, as their own artifact.
+///
+/// # Errors
+///
+/// As [`frame_readings`], plus [`VerdictError::Readings`] for readings that do not cut.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use the_store::{Cancel, Store};
+/// use the_verdict::artifacts::word_readings;
+/// use the_view::{Epoch, Protocol, Signal, Split, View, testing};
+///
+/// let root = testing::tempdir()?;
+/// let store = Store::open(root.path())?;
+/// testing::cap_reading_cohort(&store, "readers", 1)?;
+///
+/// let kind = |name: &str| serde_json::from_value(serde_json::json!(name));
+/// let view = View::open(&store, "readers")?;
+/// let epochs = view.epochs(&Epoch::new(kind("word")?, "eeg"))?;
+/// let masks = view.masks(&epochs, kind("sentence")?)?;
+/// let splits = view.splits(&Split::new(Protocol::Loso, kind("sentence")?))?;
+/// let frame = view.frame(&epochs, &Signal::default())?.fold(&masks, &splits, 0)?;
+///
+/// let words = word_readings(&store, &view, &frame, true, &Cancel::new())?;
+/// let rows = &words.readings.units;
+/// let sentences = the_verdict::artifacts::frame_readings(&store, &view, &frame, &Cancel::new())?;
+///
+/// assert_eq!(rows.len(), sentences.readings.rows.len(), "every epoch is kept");
+/// assert_ne!(words.key, sentences.key, "yet the word readings are their own artifact");
+///
+/// assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "epoch rows, rising");
+/// assert!(rows.iter().all(|&row| frame.word(row).is_some()), "each reading is a word epoch");
+/// # Ok(())
+/// # }
+/// ```
+pub fn word_readings(
+  store: &Store,
+  view: &View,
+  frame: &Frame,
+  gallery: bool,
+  cancel: &Cancel,
+) -> Result<StoredUnitReadings, VerdictError> {
+  let stored = frame_readings(store, view, frame, cancel)?;
+
+  // A word reading's stimulus is its word, not the sentence presented (its epoch's text); 0, unlabelled, for an
+  // epoch of no one word. Each word is held out with its sentence: the split's stimulus of its unit, which the
+  // honesty checks read.
+  let rows = &stored.readings.rows;
+  let mut columns = stored.readings.readings.columns().clone();
+  columns.stimulus = rows.iter().map(|&row| frame.word(row).unwrap_or(0)).collect();
+  let sentences = rows.iter().map(|&row| frame.unit_text(row).unwrap_or(0)).collect();
+
+  let all = UnitReadings {
+    readings: Readings::new(columns)?.with_unit_stimuli(sentences)?,
+    units: stored.readings.rows,
+    roles: stored.readings.roles,
+  };
+  let units = if gallery { frame.gallery_units() } else { &[] };
+  let counts = |row: usize| {
+    all.roles[row].is_some()
+      || frame
+        .unit(all.units[row])
+        .is_some_and(|unit| units.binary_search(&unit).is_ok())
+  };
+
+  // Stored under a recipe of their own even when every epoch is kept: the frame's readings name sentences, these name
+  // words, and a key names one content.
+  let keep: Vec<usize> = (0..all.units.len()).filter(|&row| counts(row)).collect();
+  let readings = if keep.len() == all.units.len() {
+    all
+  } else {
+    all.rows(&keep)?
+  };
+
+  let recipe = Recipe::new("verdict.readings", producer!("the-verdict/readings", READINGS_VERSION))
+    .input(stored.key)
+    .input(frame.id())
+    .params(&if gallery { "word_scored_gallery" } else { "word_scored" })?;
+  let (artifact, outcome) = produce(store, &recipe, |dir| write_json(dir, FILE, &readings.readings))?;
+
+  Ok(StoredUnitReadings {
+    key: artifact.key(),
+    outcome,
+    readings,
+  })
+}

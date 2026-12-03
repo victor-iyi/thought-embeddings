@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use the_store::Cancel;
 use the_view::{Frame, Role, View};
 
-pub use gaze::{GAZE_SLOTS, GAZE_WIDTH, GazeFeatures, gaze_features, gaze_features_from, has_gaze_route};
+pub use gaze::{
+  GAZE_SLOTS, GAZE_SUMMARIES, GAZE_WIDTH, GazeFeatures, gaze_features, gaze_features_from, has_gaze_route,
+};
 pub use units::UnitReadings;
 pub(crate) use units::unit_readings_of;
 
