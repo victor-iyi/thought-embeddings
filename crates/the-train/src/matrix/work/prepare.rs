@@ -6,10 +6,9 @@
 use std::thread::{Scope, ScopedJoinHandle};
 
 use the_store::Cancel;
-use the_verdict::artifacts::unit_readings;
 
 use super::{SlotState, Worker};
-use crate::contrastive::{ContrastiveFit, Scorer};
+use crate::contrastive::{ContrastiveFit, Scorer, fold_readings};
 use crate::error::TrainError;
 use crate::matrix::inputs::{Checked, check};
 
@@ -148,9 +147,15 @@ impl Worker<'_> {
     let checked = check(&self.reading, run, || self.view(&run.spec.tasks), self.provider, cancel);
     let scorer = match &checked {
       Ok(Checked::Ready(inputs)) => Some(
-        unit_readings(&self.reading, &inputs.view, &inputs.frame, cancel)
-          .map_err(TrainError::from)
-          .and_then(|stored| Scorer::load(&self.reading, inputs, stored, cancel)),
+        fold_readings(
+          &self.reading,
+          &inputs.view,
+          &inputs.frame,
+          &inputs.spec.recipe,
+          None,
+          cancel,
+        )
+        .and_then(|stored| Scorer::load(&self.reading, inputs, stored, cancel)),
       ),
       _ => None,
     };

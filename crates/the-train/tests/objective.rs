@@ -17,7 +17,7 @@ use the_train::feed::{Feed, FeedMode, FeedOptions, FeedSource, MaskSource, StepP
 use the_train::guard::TrainFrame;
 use the_train::objective::{Objective, StepMasks, Terms};
 use the_train::optim::{Stepper, ring};
-use the_train::parts::{InfoNce, LengthBands, LossPart, OptimPart, SamplerPart, SchedulePart};
+use the_train::parts::{DSiglip, InfoNce, LengthBands, LossPart, OptimPart, SamplerPart, SchedulePart};
 use the_train::sampler::sampler;
 use the_train::testing::flex_compute;
 use the_view::{Epoch, Policy, Protocol, Signal, Split, UNSET, View, testing};
@@ -367,6 +367,67 @@ fn a_text_read_under_two_tasks_with_candidates_one_way_only_scores_the_same_in_b
     (device - full).abs() < TOLERANCE,
     "the device loss equals them: {device} {full}"
   );
+
+  Ok(())
+}
+
+/// D-SigLIP's loss in f64, written out: every kept pair of a real row, its own text positive and every other
+/// negative, `-sum log sigmoid(sign (s cos + b)) / anchors`.
+fn siglip_oracle(zn: &[f64], texts: &[f64], plan: &StepPlan, (scale, bias): (f64, f64)) -> f64 {
+  let (rows, count) = (plan.rows(), plan.texts());
+  let mut sum = 0.0;
+  let mut anchors = 0.0;
+
+  for i in (0..rows).filter(|&i| plan.column[i] != UNSET) {
+    anchors += 1.0;
+
+    for u in 0..count {
+      let own = plan.column[i] as usize == u;
+
+      if !own && plan.candidate[i * count + u] == 0 {
+        continue;
+      }
+
+      let cos: f64 = (0..DIM).map(|d| zn[i * DIM + d] * texts[u * DIM + d]).sum();
+      let logit = scale * cos + bias;
+      let signed = if own { logit } else { -logit };
+
+      sum += -(1.0 + (-signed).exp()).ln();
+    }
+  }
+
+  -sum / anchors
+}
+
+#[test]
+fn the_sigmoid_loss_equals_its_oracle_and_is_the_whole_total() -> Result<()> {
+  let loss = DSiglip::default();
+  let objective = Objective::new(&LossPart::DSiglip(loss.clone()), flex_compute()?)?;
+  let mut draws = Draws(33);
+  let mut worst: f64 = 0.0;
+
+  for _ in 0..40 {
+    let plan = random_plan(&mut draws);
+    let z = draws.floats(plan.rows() * DIM);
+    let t = unit_rows(&draws.floats(plan.texts() * DIM));
+    let terms = terms(&objective, &z, &t, &plan)?;
+
+    let scale = scalar(&terms.scale)?;
+    let texts: Vec<f64> = t.iter().map(|&v| f64::from(v)).collect();
+    let want = siglip_oracle(&normalised(&z), &texts, &plan, (scale, loss.bias));
+
+    worst = worst.max((scalar(&terms.e2t)? - want).abs());
+
+    assert_eq!(scalar(&terms.t2e)?, 0.0, "the sigmoid loss has one direction");
+    assert_eq!(
+      scalar(&terms.total)?.to_bits(),
+      scalar(&terms.e2t)?.to_bits(),
+      "with no variance terms the total is the sigmoid loss itself, not half of it"
+    );
+  }
+
+  println!("largest |device - oracle| of the sigmoid loss: {worst:.3e}");
+  assert!(worst < TOLERANCE, "within {TOLERANCE}: {worst}");
 
   Ok(())
 }

@@ -48,6 +48,7 @@ pub fn tiny() -> WindowedConfig {
     },
     head: HeadConfig::Plain { hidden: 20 },
     dropout: 0.1,
+    brain: None,
   }
 }
 
@@ -61,11 +62,24 @@ pub fn filled(
   device: &Device,
 ) -> WindowedEncoder {
   let model = WindowedEncoder::new(config, montage, text, device).expect("the model builds");
-  let id = model.frontend.spatial_mixer.pos.harmonics.id;
+  let id = model
+    .frontend
+    .as_ref()
+    .expect("a windowed front end")
+    .spatial_mixer
+    .pos
+    .harmonics
+    .id;
   let basis = model.harmonics();
   let mut model = fill(model, seed, &scheme).expect("the model fills");
 
-  model.frontend.spatial_mixer.pos.harmonics = Param::initialized(id, basis).set_require_grad(false);
+  model
+    .frontend
+    .as_mut()
+    .expect("a windowed front end")
+    .spatial_mixer
+    .pos
+    .harmonics = Param::initialized(id, basis).set_require_grad(false);
 
   model
 }
@@ -158,16 +172,26 @@ pub fn batch(inputs: &WindowedInputs, dtype: DType, device: &Device) -> Windowed
 pub fn after_the_fit(model: &WindowedEncoder, windows: Tensor<3>, batch: &WindowedBatch, mode: Mode) -> Tensor<2> {
   let dtype = windows.dtype();
   let device = windows.device();
-  let words = model.frontend.forward(windows, &batch.windows_cx(mode));
+  let words = model
+    .frontend
+    .as_ref()
+    .expect("a windowed front end")
+    .forward(windows, &batch.windows_cx(mode));
   let [_, width] = words.dims();
   let x = words.reshape([batch.rows, batch.words, width]);
   let mask = key_mask(batch.word_mask());
   let positions: Vec<f64> = (0..batch.rows).flat_map(|_| (0..batch.words).map(real)).collect();
   let positions = tensor(positions, [batch.rows, batch.words], dtype, &device);
   let cx = batch.readings_cx(mode);
-  let x = model.context_encoder.forward(x, &positions, &mask, &cx);
+  let x = model
+    .context_encoder
+    .as_ref()
+    .expect("a word stack")
+    .forward(x, &positions, &mask, &cx);
 
-  model.projection.forward(model.pool.forward(x, &mask), &cx)
+  model
+    .projection
+    .forward(model.pool.as_ref().expect("a pool").forward(x, &mask), &cx)
 }
 
 /// `[B * L, C, T]`: the windows of `inputs` fitted by the oracle under `tables`, electrodes first.

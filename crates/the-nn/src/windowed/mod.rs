@@ -29,24 +29,39 @@
 //! - It is tied to one channel count and one window: a montage or batch of another channel count is refused, and it
 //!   cannot be moved to another montage or rate.
 //!
+//! With a brain front end ([`BrainFrontend`], `model.kind = "brainmodule"` in a recipe) the spatial mixer and the
+//! conformer give way to position-conditioned spatial attention, a subject layer, dilated convolutions and an
+//! attention pool over time, and the head decodes each word:
+//!
+//! ```text
+//! per word slot:  fit -> [C, T] -> BrainFrontend                                               [B * L, d_w]
+//! per reading:    [B, L, d_w] -> rotary WordStack (unless context is off) -> Head per slot        [B, L, d_e]
+//! ```
+//!
 //! A recipe chooses it as a fixed-width arm beside the thought encoder: one tensor of `T` samples per word slot with
 //! unmasked padding, attention across the electrodes and a conformer over time, against the encoder's masked windows;
 //! run under `base` and `fixed` alike, on the same data, folds and loss.
 
 mod attention;
 mod batch;
+mod brain;
 mod conformer;
 mod cost;
 mod encoder;
 mod mixer;
+mod noise;
 mod words;
 
 pub use attention::Attention;
 pub use batch::WindowedBatch;
+pub use brain::{
+  BRAIN_SITES, BrainFrontend, DilatedBlock, SpatialAttention, SubjectLayer, fourier_features, positions_2d,
+};
 pub use conformer::{ConformerLayer, ConformerStack, RawConformer};
-pub use cost::{WindowedParams, WindowedWithText};
+pub use cost::{WindowedParams, WindowedWithText, brain_params};
 pub use encoder::WindowedEncoder;
 pub use mixer::{HarmonicEncoding, SpatialMixer};
+pub use noise::{NOISE_SITE, noise_like};
 pub use words::{Mlp, WordLayer, WordStack};
 
 /// The errors of the `windowed` module.

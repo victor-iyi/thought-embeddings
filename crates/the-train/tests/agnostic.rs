@@ -353,11 +353,11 @@ fn cued_trials_resampled_to_250_hz_train_and_evaluate() -> TestResult {
   Ok(())
 }
 
-// Gaze features are 136 values per reading, and Verdict maps them to texts only with at least as many training
-// readings that read a text. Fold 0 of four readers trains on one of them, who reads the three sentences 46 times
-// over: 138 training readings.
+// Gaze features are `GAZE_WIDTH` (139) values per reading, and Verdict maps them to texts only with at least as many
+// training readings that read a text. Fold 0 of four readers trains on one of them, who reads the three sentences 47
+// times over: 141 training readings.
 /// How many times each reader reads the sentences in the store whose gaze is mapped to texts.
-const MAPPED_REPEATS: usize = 46;
+const MAPPED_REPEATS: usize = 47;
 
 /// A store holding `cap_reading_cohort` as `reading`: four positioned readers of fixated words, one task `read`, each
 /// reading the sentences `repeats` times over.
@@ -488,11 +488,8 @@ fn a_fold_too_small_to_map_gaze_to_texts_trains_and_says_so() -> TestResult {
   }
 
   assert!(
-    verdict
-      .notes
-      .floors_missing
-      .iter()
-      .any(|line| line == "features_to_text:gaze: 3 training readings with a text cannot fit 136 gaze features"),
+    verdict.notes.floors_missing.iter().any(|line| line
+      == &format!("features_to_text:gaze: 3 training readings with a text cannot fit {GAZE_WIDTH} gaze features")),
     "the report names the map it could not fit: {:?}",
     verdict.notes.floors_missing
   );
@@ -624,7 +621,7 @@ fn column(gaze: &GazeFeatures, at: usize) -> Vec<f64> {
 }
 
 #[test]
-fn under_a_fixed_window_every_gaze_duration_is_the_window() -> TestResult {
+fn under_a_fixed_window_every_gaze_duration_is_the_recorded_fixations() -> TestResult {
   /// The mean, deviation, minimum and maximum of a unit's epoch durations, in seconds.
   const DURATIONS: [usize; 4] = [4, 5, 6, 7];
 
@@ -644,14 +641,12 @@ fn under_a_fixed_window_every_gaze_duration_is_the_window() -> TestResult {
     "the recorded durations vary"
   );
 
-  // A 200 ms window gives every epoch one length: each unit's durations are that window and do not vary.
+  // A 200 ms window gives every epoch one length, but a duration is the fixation's own: the same as without it.
   for at in DURATIONS {
-    let values = column(&fixed, at);
-    let expected = if at == DURATIONS[1] { 0.0 } else { 0.2 };
-
-    assert!(
-      values.iter().all(|value| (value - expected).abs() < 1e-12),
-      "duration column {at} is {expected} for every unit: {values:?}"
+    assert_eq!(
+      column(&fixed, at),
+      column(&recorded, at),
+      "duration column {at} is the recorded fixations', not the window's"
     );
   }
 

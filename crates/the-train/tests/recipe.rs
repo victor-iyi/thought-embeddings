@@ -255,7 +255,7 @@ fn renaming_the_windowed_kind_moves_no_encoder_key() -> TestResult {
     .map(|part| (part.kind, part.version))
     .collect();
 
-  assert_eq!(listed, [("encoder", 2), ("windowed", 3)]);
+  assert_eq!(listed, [("brainmodule", 1), ("encoder", 2), ("windowed", 3)]);
 
   let windowed = berger.with("model.kind", json!("windowed"))?;
   let part = model(&windowed).ok_or("the windowed recipe has a model part")?;
@@ -402,6 +402,19 @@ fn exec_never_moves_a_key() -> TestResult {
   Ok(())
 }
 
+/// The fields a part leaves out of its keyed form at their default, by kind and name.
+const LEFT_OUT_AT_DEFAULT: [(&str, &str); 9] = [
+  ("registry", "layer"),
+  ("zscore", "clamp"),
+  ("zscore", "per"),
+  ("fixation", "lowpass_hz"),
+  ("fixation", "demean"),
+  ("fixation", "channels"),
+  ("trial", "lowpass_hz"),
+  ("trial", "demean"),
+  ("trial", "channels"),
+];
+
 #[test]
 fn the_parts_listing_is_sorted_and_every_default_reads_back() -> TestResult {
   let order: Vec<(&str, &str)> = PARTS.iter().map(|part| (part.slot.name(), part.kind)).collect();
@@ -434,7 +447,14 @@ fn the_parts_listing_is_sorted_and_every_default_reads_back() -> TestResult {
       .map(String::as_str)
       .filter(|name| *name != "kind")
       .collect();
-    let mut fields: Vec<&str> = part.fields.iter().map(|field| field.name).collect();
+    // A field left out of the keyed form at its default (so keys made before it stay put) is listed but not spelled;
+    // the read-back below proves its default text is that default.
+    let mut fields: Vec<&str> = part
+      .fields
+      .iter()
+      .map(|field| field.name)
+      .filter(|name| names.contains(name) || !LEFT_OUT_AT_DEFAULT.contains(&(part.kind, *name)))
+      .collect();
     names.sort_unstable();
     fields.sort_unstable();
     assert_eq!(

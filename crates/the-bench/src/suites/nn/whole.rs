@@ -43,6 +43,7 @@ fn tiny_windowed() -> WindowedConfig {
     },
     head: HeadConfig::Plain { hidden: 16 },
     dropout: 0.1,
+    brain: None,
   }
 }
 

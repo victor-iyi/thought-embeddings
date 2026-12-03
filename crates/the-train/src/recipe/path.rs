@@ -4,14 +4,15 @@ use serde_json::Value;
 
 use super::RecipeError;
 
-/// Sets the value at `path` in `root`. Every segment must already exist: an unknown path is an error, never a new
-/// field. Setting a table's `kind` replaces the table with the new kind alone, so the other fields take the new
-/// part's defaults rather than the old part's values.
+/// Sets the value at `path` in `root`. Every segment but the last must already exist. A last segment missing from its
+/// table is added, since a field left at its default is not serialised; the error the caller returns if the recipe
+/// then does not read is in the `Ok`. Setting a table's `kind` replaces the table with the new kind alone, so the
+/// other fields take the new part's defaults rather than the old part's values.
 ///
 /// # Errors
 ///
 /// [`RecipeError::Path`] naming the first segment that does not exist, with what exists there.
-pub(super) fn set(root: &mut Value, path: &str, value: Value) -> Result<(), RecipeError> {
+pub(super) fn set(root: &mut Value, path: &str, value: Value) -> Result<Option<RecipeError>, RecipeError> {
   let unknown = |reason: String| RecipeError::Path {
     path: path.to_owned(),
     reason,
@@ -39,12 +40,23 @@ pub(super) fn set(root: &mut Value, path: &str, value: Value) -> Result<(), Reci
     table.clear();
     table.insert("kind".to_owned(), value);
 
-    return Ok(());
+    return Ok(None);
+  }
+
+  if let Value::Object(table) = node
+    && !table.contains_key(*last)
+  {
+    let known = table.keys().cloned().collect::<Vec<_>>().join(", ");
+    table.insert((*last).to_owned(), value);
+
+    return Ok(Some(unknown(format!(
+      "`{last}` is not a field here (the fields are {known}, and any left at its default)"
+    ))));
   }
 
   *child(node, last).map_err(unknown)? = value;
 
-  Ok(())
+  Ok(None)
 }
 
 /// The value under `segment` of `node`: a key of a table, or an index of an array.

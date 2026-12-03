@@ -26,6 +26,35 @@ use crate::recipe::Recipe;
 /// moves.
 pub const FEED_VERSION: u32 = 1;
 
+/// The feed version of a recipe whose fit is clamped: from this version on the device fit holds values within the
+/// clamp, so a run packed before, unclamped, is never served under a clamped recipe.
+pub const CLAMPED_FEED_VERSION: u32 = 2;
+
+/// The feed version a run of `recipe` is keyed under: [`CLAMPED_FEED_VERSION`] when its fit is clamped, else
+/// [`FEED_VERSION`], so no unclamped recipe's key moves.
+///
+/// # Examples
+///
+/// ```
+/// use the_train::keys::{CLAMPED_FEED_VERSION, FEED_VERSION, feed_version};
+/// use the_train::recipe::Recipe;
+///
+/// let plain = Recipe::parse("[text]\nmodel = \"tiny-bert\"\n")?;
+/// let clamped = plain.with("fit.clamp", serde_json::json!(5.0))?;
+///
+/// assert_eq!(feed_version(&plain), FEED_VERSION);
+/// assert_eq!(feed_version(&clamped), CLAMPED_FEED_VERSION);
+/// # Ok::<(), the_train::error::TrainError>(())
+/// ```
+#[must_use]
+pub fn feed_version(recipe: &Recipe) -> u32 {
+  if recipe.clamp().is_some() {
+    CLAMPED_FEED_VERSION
+  } else {
+    FEED_VERSION
+  }
+}
+
 /// The errors of the `keys` module.
 ///
 /// # Examples
@@ -205,7 +234,7 @@ impl RunSpec {
     json!({
       "recipe": self.recipe.keyed(),
       "parts": self.recipe.parts(),
-      "feed": FEED_VERSION,
+      "feed": feed_version(&self.recipe),
       "run": RUN_VERSION,
       "experiment": self.experiment,
       "arm": self.arm,

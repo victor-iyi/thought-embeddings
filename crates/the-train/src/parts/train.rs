@@ -1,6 +1,7 @@
 //! The slots that decide how a model is fitted: `fit`, `sampler`, `loss`, `optim` and `schedule`.
 
 use serde::{Deserialize, Serialize};
+use the_view::Per;
 
 use super::{part, slot};
 
@@ -9,9 +10,36 @@ part! {
   pub struct NoFit {}
 }
 
+/// Whether `value` is zero: a clamp left unset stays out of a recipe's keyed form, so every key made before the field
+/// existed stands.
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's `skip_serializing_if` passes the field by reference"
+)]
+fn no_clamp(value: &f64) -> bool {
+  *value == 0.0
+}
+
+/// Whether `per` pools subjects: the default, kept out of a recipe's keyed form so every older key stands.
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's `skip_serializing_if` passes the field by reference"
+)]
+fn pooled(per: &Per) -> bool {
+  *per == Per::Pool
+}
+
 part! {
-  /// Per channel, the mean and deviation of the training role's samples, pooled over subjects.
-  pub struct ZScore {}
+  /// Per channel, the mean and deviation of the training role's samples, pooled over subjects or per subject, and an
+  /// optional clamp.
+  pub struct ZScore {
+    #[serde(skip_serializing_if = "no_clamp")]
+    clamp: f64 = 0.0, "0.0",
+      "Every standardised value is held within plus or minus this many deviations; 0 clamps nothing";
+    #[serde(skip_serializing_if = "pooled")]
+    per: Per = Per::Pool, "\"pool\"",
+      "`pool`, or `subject`: each subject's own, from its training rows (pooled unless every subject trains)";
+  }
 }
 
 part! {
@@ -38,7 +66,7 @@ slot! {
 
 impl Default for FitPart {
   fn default() -> Self {
-    Self::ZScore(ZScore {})
+    Self::ZScore(ZScore::default())
   }
 }
 
@@ -107,11 +135,29 @@ part! {
   }
 }
 
+part! {
+  /// D-SigLIP: a sigmoid loss on every pair of a reading and a unique text of its batch, with a learned temperature
+  /// and bias; a word repeated in a batch is one column, so it is never a negative of its own readings.
+  pub struct DSiglip {
+    temperature: f64 = 0.1, "0.1", "The starting temperature: the logit scale starts at its inverse";
+    bias: f64 = -10.0, "-10.0", "The starting logit bias";
+    max_scale: f64 = 100.0, "100.0", "The largest logit scale the learned temperature may reach";
+    band: u32 = 1, "1", "How far, in words, a negative's length may be from its anchor's";
+    same_task: bool = true, "true", "Whether negatives come from the anchor's own task only";
+    min_candidates: u32 = 8, "8", "The fewest candidates an anchor needs to count";
+    vicreg: Vicreg = Vicreg { variance: 0.0, covariance: 0.0 }, "{ variance = 0.0, covariance = 0.0 }",
+      "The variance and covariance terms; off by default";
+  }
+}
+
 slot! {
   /// The `loss` slot: what training minimises.
   pub enum LossPart in Loss {
+    /// D-SigLIP.
+    DSiglip(DSiglip) = "dsiglip", version 1, requires [TextSentence | TextWord | TextLabel],
+      "A sigmoid loss on every reading-text pair, learned temperature and bias, repeated words never negatives";
     /// InfoNCE.
-    InfoNce(InfoNce) = "info_nce", version 1, requires [TextSentence | TextLabel],
+    InfoNce(InfoNce) = "info_nce", version 1, requires [TextSentence | TextWord | TextLabel],
       "Symmetric multi-positive InfoNCE with per-anchor length bands";
   }
 }
@@ -119,6 +165,46 @@ slot! {
 impl Default for LossPart {
   fn default() -> Self {
     Self::InfoNce(InfoNce::default())
+  }
+}
+
+/// Which texts of a step an anchor is scored against: what the planner draws the loss masks from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Candidates {
+  /// How far, in words, a negative's length may be from its anchor's.
+  pub band: u32,
+  /// Whether negatives come from the anchor's own task only.
+  pub same_task: bool,
+  /// The fewest candidates an anchor needs to count.
+  pub min_candidates: u32,
+}
+
+impl LossPart {
+  /// The candidates every anchor of a step is scored against, whatever the loss.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::parts::{DSiglip, LossPart};
+  ///
+  /// let candidates = LossPart::DSiglip(DSiglip { band: 3, ..DSiglip::default() }).candidates();
+  ///
+  /// assert_eq!((candidates.band, candidates.same_task, candidates.min_candidates), (3, true, 8));
+  /// ```
+  #[must_use]
+  pub const fn candidates(&self) -> Candidates {
+    match self {
+      Self::DSiglip(loss) => Candidates {
+        band: loss.band,
+        same_task: loss.same_task,
+        min_candidates: loss.min_candidates,
+      },
+      Self::InfoNce(loss) => Candidates {
+        band: loss.band,
+        same_task: loss.same_task,
+        min_candidates: loss.min_candidates,
+      },
+    }
   }
 }
 

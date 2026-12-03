@@ -1,11 +1,13 @@
 //! Model configurations: the `[model]` table of a recipe, read with defaults, refused when it names an unknown field,
 //! and checked before anything is built.
 
+mod brain;
 mod shapes;
 
 use serde::{Deserialize, Serialize};
 use the_store::Closed;
 
+pub use brain::{BrainConfig, BrainModuleConfig, DEFAULT_SUBJECTS, MAX_FOURIER};
 pub use shapes::ParamShape;
 
 use crate::error::NnError;
@@ -343,6 +345,11 @@ pub struct WindowedConfig {
   /// The dropout rate of every site.
   #[serde(default = "defaults::dropout")]
   pub dropout: f64,
+  /// The brain front end in place of the spatial mixer and the conformer, with a per-word head; none by default.
+  ///
+  /// Left out of the keyed form when unset, so a windowed recipe keeps its key.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub brain: Option<BrainConfig>,
 }
 
 impl WindowedConfig {
@@ -380,6 +387,10 @@ impl WindowedConfig {
     self.words.validate("words")?;
     self.head.validate()?;
 
+    if let Some(brain) = &self.brain {
+      brain.validate()?;
+    }
+
     check_rate(self.dropout, "dropout")
   }
 }
@@ -398,6 +409,7 @@ impl Default for WindowedConfig {
       words: StackConfig::words(),
       head: HeadConfig::default(),
       dropout: defaults::dropout(),
+      brain: None,
     }
   }
 }

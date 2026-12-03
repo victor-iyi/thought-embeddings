@@ -36,6 +36,7 @@ fn embedded(program: &mut ContrastiveFit, units: &[u32], rows: usize, serial: bo
     ladder: &program.options.ladder,
     seed: program.seed,
     compute: &program.compute,
+    words: false,
   };
   let mut embed = || embed_units(&model, feed, &program.fit, &mut layout, units, rows, &cancel);
 
@@ -102,6 +103,7 @@ fn evaluation_resolves_each_group_after_the_next_is_queued() -> Result<()> {
     ladder: &program.options.ladder,
     seed: program.seed,
     compute: &program.compute,
+    words: false,
   };
 
   // One batch a unit: 16 units are one group, 32 two, 33 three.
@@ -140,6 +142,7 @@ fn a_queued_embedding_resolves_to_the_rows_embed_returns() -> Result<()> {
     ladder: &program.options.ladder,
     seed: program.seed,
     compute: &program.compute,
+    words: false,
   };
   let queued = queue_units(&model, feed, &program.fit, &mut layout, &units, rows, &cancel)?.resolve()?;
 
@@ -178,6 +181,7 @@ fn a_batch_packed_ahead_is_the_batch_of_its_units() -> Result<()> {
     ladder: &program.options.ladder,
     seed: program.seed,
     compute: &program.compute,
+    words: false,
   };
   let feed = program.feed.as_ref().ok_or("the feed started")?;
   let bits = |z: burn::tensor::Tensor<2>| -> Result<Vec<u32>> {

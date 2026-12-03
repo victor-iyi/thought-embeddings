@@ -51,6 +51,16 @@ pub enum GuardError {
     frame: String,
   },
 
+  /// A frame folded in another split than the finished run was made in: another protocol, share or seed, so its
+  /// test role need not be what the run held out.
+  #[error("the run was made in split {run}, but the frame is folded in split {frame}: its roles are another split's")]
+  OtherSplit {
+    /// The run's split, as its record names it.
+    run: String,
+    /// The frame's split.
+    frame: String,
+  },
+
   /// A unit whose role is neither training nor validation, asked for by training.
   #[error("unit {unit} is not a training or validation unit of this fold, and training never reads it")]
   Role {

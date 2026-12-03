@@ -27,6 +27,7 @@ mod score;
 mod startup;
 mod state;
 mod warm;
+mod words;
 
 use std::sync::Arc;
 
@@ -52,6 +53,7 @@ pub(crate) use load::{model_only, rebuilt};
 pub(crate) use run::{card_field, card_spec, planned_inputs, run_planned, text_table};
 pub(crate) use score::{Ask, Scorer};
 pub(crate) use state::read as read_state_file;
+pub(crate) use words::fold_readings;
 
 use crate::feed::{Arena, Feed, FeedOptions, FeedSource, windowed::WindowedHost};
 use crate::matrix::Arenas;
@@ -216,8 +218,11 @@ pub struct ContrastiveFit {
   stepper: Stepper,
   /// The fit, on the device.
   fit: FitOp,
-  /// The text targets, `[stimuli, d_e]`: row `i` is the vector of stimulus row `i` of the splits.
+  /// The text targets, `[stimuli, d_e]`: row `i` is the vector of stimulus row `i` of the splits; for word readings
+  /// the word table, `[words, d_e]`.
   texts: Tensor<2>,
+  /// For word readings (`view.unit = "word"`), each epoch row's row of the word table; `None` for sentence readings.
+  words: Option<Arc<[u32]>>,
   /// The montage the model was built over.
   montage: MontageBasis,
   /// Batches, updates and evaluations.

@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::config::{HeadConfig, WindowedConfig};
+use crate::config::{BrainConfig, HeadConfig, WindowedConfig};
 use crate::cost::{ClosedForm, Cost, CostShape, elementwise_block, macs_block, params_block};
 
 use super::largest_divisor;
@@ -42,6 +42,10 @@ pub struct WindowedParams {
   pub mixer: u64,
   /// The raw conformer without its mixer: `(C F k + F) + (F^2 + F) + 2 F + N_c params_block(F, 4 F) + (F d_w + d_w)`.
   pub conformer: u64,
+  /// The brain front end in place of the mixer and the conformer ([`BrainConfig`]):
+  /// `2 K^2 D1 + (D1^2 + D1) + (S + 1) D1^2 + blocks + (2 D2^2 + 2 D2) + (2 D2 + 1) + (2 D2 d_w + d_w)`, each block
+  /// `(3 D2 D_in + D2) + (3 D2^2 + D2) + (6 D2^2 + 2 D2) + 4 D2`.
+  pub brain: u64,
   /// The word stack: `N_w params_block(d_w, 4 d_w) + 2 d_w`.
   pub words: u64,
   /// The attentive pool: `d_w + 1`.
@@ -54,7 +58,7 @@ impl WindowedParams {
   /// Every part's parameters together.
   #[must_use]
   pub const fn total(&self) -> u64 {
-    self.mixer + self.conformer + self.words + self.pool + self.head
+    self.mixer + self.conformer + self.brain + self.words + self.pool + self.head
   }
 }
 
@@ -86,13 +90,26 @@ impl WindowedWithText<'_> {
   )]
   pub const fn params_by_part(&self) -> WindowedParams {
     let [c, t, h, f, k, n_c, d_w, n_w, p] = self.sizes();
+    let head = d_w * p + p + p * self.text_dim + self.text_dim;
+    let words = n_w * params_block(d_w, 4 * d_w) + 2 * d_w;
 
-    WindowedParams {
-      mixer: (self.config.degree as u64 + 1) + (h * t + t) + 2 * t + (4 * t * t + 4 * t),
-      conformer: (c * f * k + f) + (f * f + f) + 2 * f + n_c * params_block(f, 4 * f) + (f * d_w + d_w),
-      words: n_w * params_block(d_w, 4 * d_w) + 2 * d_w,
-      pool: d_w + 1,
-      head: d_w * p + p + p * self.text_dim + self.text_dim,
+    match &self.config.brain {
+      Some(brain) => WindowedParams {
+        mixer: 0,
+        conformer: 0,
+        brain: brain_params(brain, d_w),
+        words: if brain.context { words } else { 0 },
+        pool: 0,
+        head,
+      },
+      None => WindowedParams {
+        mixer: (self.config.degree as u64 + 1) + (h * t + t) + 2 * t + (4 * t * t + 4 * t),
+        conformer: (c * f * k + f) + (f * f + f) + 2 * f + n_c * params_block(f, 4 * f) + (f * d_w + d_w),
+        brain: 0,
+        words,
+        pool: d_w + 1,
+        head,
+      },
     }
   }
 
@@ -113,6 +130,11 @@ impl WindowedWithText<'_> {
   )]
   pub fn window(&self, channels: u64) -> Cost {
     let [_, t, _, f, k, n_c, d_w, ..] = self.sizes();
+
+    if let Some(brain) = &self.config.brain {
+      return brain_window(brain, channels, t, d_w);
+    }
+
     let c = channels;
     let s = self.steps();
     let config = self.config;
@@ -158,6 +180,17 @@ impl WindowedWithText<'_> {
     let l = words;
     let heads = self.config.words.heads as u64;
 
+    if let Some(brain) = &self.config.brain {
+      let n_w = if brain.context { n_w } else { 0 };
+
+      // The word stack, then the head on every slot and the pick of the first counted slot.
+      return Cost {
+        params: 0,
+        macs: n_w * macs_block(l, d_w, 4 * d_w) + l * (d_w * p + p * self.text_dim) + l * self.text_dim,
+        elementwise: n_w * elementwise_block(l, d_w, 4 * d_w, heads) + l * p + 2 * l,
+      };
+    }
+
     Cost {
       params: 0,
       macs: n_w * macs_block(l, d_w, 4 * d_w) + l * d_w + d_w * p + p * self.text_dim,
@@ -191,5 +224,73 @@ impl ClosedForm for WindowedWithText<'_> {
     }
 
     cost
+  }
+}
+
+/// The brain front end's learned parameters into a word width of `d_w`, as [`WindowedParams::brain`] writes them.
+///
+/// # Examples
+///
+/// ```
+/// use the_nn::config::BrainConfig;
+/// use the_nn::windowed::brain_params;
+///
+/// let brain = BrainConfig { subject_layer: false, ..BrainConfig::default() };
+///
+/// assert_eq!(brain_params(&BrainConfig::default(), 512) - brain_params(&brain, 512), 25 * 270 * 270);
+/// ```
+#[must_use]
+pub const fn brain_params(brain: &BrainConfig, d_w: u64) -> u64 {
+  let (d1, d2) = (brain.virtual_channels as u64, brain.width as u64);
+  let features = 2 * (brain.fourier as u64) * (brain.fourier as u64);
+  let subjects = if brain.subject_layer {
+    (brain.subjects as u64 + 1) * d1 * d1
+  } else {
+    0
+  };
+  let mut blocks = 0;
+  let mut index = 0;
+
+  while index < brain.blocks {
+    let inputs = if index == 0 { d1 } else { d2 };
+
+    blocks += (3 * d2 * inputs + d2) + (3 * d2 * d2 + d2) + (6 * d2 * d2 + 2 * d2) + 4 * d2;
+    index += 1;
+  }
+
+  features * d1 + (d1 * d1 + d1) + subjects + blocks + (2 * d2 * d2 + 2 * d2) + (2 * d2 + 1) + (2 * d2 * d_w + d_w)
+}
+
+/// The multiply-adds and element operations of one window of `t` samples over `c` channels through the brain front
+/// end into a word width of `d_w`; the sensors' scores, made once per pass, are counted here per window, an upper
+/// bound.
+const fn brain_window(brain: &BrainConfig, c: u64, t: u64, d_w: u64) -> Cost {
+  let (d1, d2) = (brain.virtual_channels as u64, brain.width as u64);
+  let features = 2 * (brain.fourier as u64) * (brain.fourier as u64);
+  let kernel = BrainConfig::KERNEL as u64;
+  let subjects = if brain.subject_layer { d1 * d1 * t } else { 0 };
+  let mut blocks = 0;
+  let mut index = 0;
+
+  while index < brain.blocks {
+    let inputs = if index == 0 { d1 } else { d2 };
+
+    blocks += t * kernel * (d2 * inputs + d2 * d2 + 2 * d2 * d2);
+    index += 1;
+  }
+
+  Cost {
+    params: 0,
+    // Scores and the attention; the mix; the subject layer; the blocks; the map out; the pool; the map to words.
+    macs: c * features * d1
+      + d1 * c * t
+      + d1 * d1 * t
+      + subjects
+      + blocks
+      + t * d2 * 2 * d2
+      + t * 2 * d2
+      + 2 * d2 * d_w,
+    // The softmax; per block two norms, two GELUs, the GLU and the residuals; the GELU out; the pool's softmax.
+    elementwise: d1 * c + brain.blocks as u64 * 7 * d2 * t + 2 * d2 * t + t,
   }
 }

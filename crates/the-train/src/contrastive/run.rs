@@ -13,11 +13,11 @@ use the_runs::live::host_name;
 use the_runs::probe::Probe;
 use the_store::{Cancel, Key, Store};
 use the_verdict::artifacts::text::TextProvider;
-use the_verdict::artifacts::unit_readings;
 use the_view::{UNSET, View};
 
 use super::inputs::{Inputs, Text, prepare, prepare_in};
 use super::score::Scorer;
+use super::words::fold_readings;
 use super::{ContrastiveError, ContrastiveFit};
 use card::identity;
 
@@ -27,7 +27,8 @@ use crate::guard::TrainFrame;
 use crate::keys::{InputsBill, RunSpec};
 use crate::lifecycle::{Lifecycle, OpenUploads, Outcome, RunIdentity};
 use crate::matrix::SlotParts;
-use crate::recipe::Exec;
+use crate::parts::Program;
+use crate::recipe::{Control, Exec, shuffle_rows};
 pub(crate) use card::{card_field, card_spec};
 
 /// Runs `spec` to its record, or to a stop: the one entry point for a first start, a resume and a hit.
@@ -308,6 +309,17 @@ fn begin<'a>(
   exec: &'a Exec,
   cancel: &'a Cancel,
 ) -> Result<(RunIdentity, Lifecycle<'a>), TrainError> {
+  // The ridge baseline trains no model, so it has no lifecycle: it stops before a run is opened rather than training
+  // the contrastive model under its name.
+  if inputs.spec.recipe.program == Program::Ridge {
+    return Err(
+      ContrastiveError::Unsupported(
+        "program = \"ridge\" is fitted by `the_train::ridge::ridge`, not trained".to_owned(),
+      )
+      .into(),
+    );
+  }
+
   let (bill, _) = publish_inputs(&store.without_tier(), &inputs.bill.lines())?;
   let identity = identity(inputs, bill.manifest.key, compute, exec)?;
 
@@ -339,7 +351,7 @@ fn fit(
     return ContrastiveFit::new(inputs, scorer, exec, compute);
   }
 
-  let stored = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
+  let stored = fold_readings(store, &inputs.view, &inputs.frame, &inputs.spec.recipe, None, cancel)?;
   let scorer = Scorer::load(store, inputs, stored, cancel)?;
 
   ContrastiveFit::new(inputs, scorer, exec, compute)
@@ -434,13 +446,21 @@ fn text_values(inputs: &Inputs, frame: &TrainFrame, scorer: &Scorer) -> Result<V
   }
 
   let mut needed = vec![false; stimuli.len()];
+  // Stimuli read by validation, which the shuffled control never moves.
+  let mut validated = vec![false; stimuli.len()];
 
-  for unit in frame.train().iter().chain(frame.validation()) {
+  for (unit, validation) in frame
+    .train()
+    .iter()
+    .map(|unit| (unit, false))
+    .chain(frame.validation().iter().map(|unit| (unit, true)))
+  {
     if let Some(info) = frame.unit(*unit)
       && info.stimulus != UNSET
       && let Some(flag) = needed.get_mut(info.stimulus as usize)
     {
       *flag = true;
+      validated[info.stimulus as usize] |= validation;
     }
   }
 
@@ -464,6 +484,14 @@ fn text_values(inputs: &Inputs, frame: &TrainFrame, scorer: &Scorer) -> Result<V
         into.copy_from_slice(&stored[at * dim..(at + 1) * dim]);
       }
     });
+
+  if inputs.spec.recipe.control == Control::Shuffled {
+    let training: Vec<usize> = (0..stimuli.len())
+      .filter(|&row| needed[row] && !validated[row])
+      .collect();
+
+    shuffle_rows(&mut values, dim, &training, inputs.spec.seed);
+  }
 
   Ok(values)
 }

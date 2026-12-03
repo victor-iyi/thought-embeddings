@@ -97,6 +97,7 @@ fn one_step_of_a_windowed_model_decays_every_trainable_parameter_and_not_its_har
     class_group: vec![0],
     class_recording: vec![0],
     channels: frame.channels().len(),
+    clamp: None,
   };
   let z = model.encode(
     &batch(frame.channels().len())?,

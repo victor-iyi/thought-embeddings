@@ -30,7 +30,7 @@ pub struct ParityArgs {
   reference: PathBuf,
 }
 
-/// `the models targets --dataset ID --model NAME [--level sentence|label] [--tasks A,B]`.
+/// `the models targets --dataset ID --model NAME [--level sentence|label|word] [--tasks A,B]`.
 #[derive(Debug, clap::Args)]
 pub struct TargetsArgs {
   /// The dataset, by id.
@@ -39,7 +39,7 @@ pub struct TargetsArgs {
   /// The model that embeds the texts, by its name in the registry.
   #[arg(long)]
   model: String,
-  /// Which text of each unit is embedded: the sentence a reader read, or a trial's class label.
+  /// Which text of each unit is embedded: the sentence a reader read, a trial's class label, or each word alone.
   #[arg(long, value_parser = closed::<TextLevel>(), default_value_t = TextLevel::Sentence)]
   level: TextLevel,
   /// Narrow the view to these tasks [default: all of them]; the targets cover every text of the dataset either way.
@@ -56,7 +56,7 @@ pub struct PiecesArgs {
   /// The model whose tokeniser counts the pieces, by its name in the registry.
   #[arg(long)]
   tokenizer: String,
-  /// Which text of each unit is counted: the sentence a reader read, or a trial's class label.
+  /// Which text of each unit is counted: the sentence a reader read, a trial's class label, or each word alone.
   #[arg(long, value_parser = closed::<TextLevel>(), default_value_t = TextLevel::Sentence)]
   level: TextLevel,
 }

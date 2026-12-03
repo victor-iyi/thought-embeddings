@@ -9,12 +9,12 @@ use the_compute::Compute;
 use the_compute::measure::sync;
 use the_store::{Cancel, Key, Store};
 use the_verdict::artifacts::text::TextProvider;
-use the_verdict::artifacts::unit_readings;
 
 use super::ContrastiveFit;
 use super::inputs::{Text, prepare};
 use super::pass::Pass;
 use super::score::Scorer;
+use super::words::fold_readings;
 use crate::error::TrainError;
 use crate::feed::{Shape, StepPlan};
 use crate::keys::RunSpec;
@@ -106,7 +106,7 @@ pub fn warm(
   cancel: &Cancel,
 ) -> Result<WarmReport, TrainError> {
   let inputs = prepare(store, spec, Text::Provider(provider), cancel)?;
-  let stored = unit_readings(store, &inputs.view, &inputs.frame, cancel)?;
+  let stored = fold_readings(store, &inputs.view, &inputs.frame, &inputs.spec.recipe, None, cancel)?;
   let scorer = Scorer::load(store, &inputs, stored, cancel)?;
   let mut program = ContrastiveFit::new(&inputs, scorer, exec, compute)?;
 

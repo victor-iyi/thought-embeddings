@@ -7,8 +7,9 @@ use the_nn::batch::DeviceBatch;
 use the_nn::model::{Input, Mode};
 use the_store::Cancel;
 
-use super::embed::{Layout, encode};
+use super::embed::{Layout, encode, encode_slots};
 use super::feeding::{next_plan, next_step};
+use super::words::word_plan;
 use super::{ContrastiveError, ContrastiveFit};
 use crate::error::TrainError;
 use crate::feed::{FedStep, StepPlan};
@@ -97,6 +98,10 @@ impl ContrastiveFit {
     } = step;
     let (update, total) = (self.done, self.schedule.total);
 
+    if let Some(targets) = self.words.clone() {
+      return self.pass_words(&plan, &targets, pass);
+    }
+
     let masks = match masks {
       Some(masks) => masks,
       None => StepMasks::new(&plan, self.compute.device())?,
@@ -113,6 +118,7 @@ impl ContrastiveFit {
         ladder: &self.options.ladder,
         seed: self.seed,
         compute: &self.compute,
+        words: false,
       };
       let z = encode(
         &model,
@@ -152,6 +158,55 @@ impl ContrastiveFit {
 
     if let Some(feed) = self.feed.as_mut() {
       feed.recycle(plan);
+    }
+
+    Ok(gradients)
+  }
+
+  /// [`pass_fed`](Self::pass_fed) for word readings: every slot of the step's sentences a reading, scored against its
+  /// own word's row of the word table (`targets`, by epoch row) among the step's words ([`word_plan`]).
+  ///
+  /// # Errors
+  ///
+  /// The errors of the windowed layout, the loss masks and the model.
+  fn pass_words(
+    &mut self,
+    plan: &Arc<StepPlan>,
+    targets: &[u32],
+    pass: Pass,
+  ) -> Result<Option<StepGradients>, TrainError> {
+    let (update, total) = (self.done, self.schedule.total);
+    let model = self.model.take().ok_or(ContrastiveError::Taken)?;
+    let objective = self.objective.take().ok_or(ContrastiveError::Taken)?;
+    let feed = self.feed.as_ref().ok_or(ContrastiveError::Taken)?;
+    let mut layout = Layout {
+      windowed: self.windowed.as_mut(),
+      ladder: &self.options.ladder,
+      seed: self.seed,
+      compute: &self.compute,
+      words: true,
+    };
+
+    let (z, chosen) = encode_slots(&model, feed, plan, &self.fit, &mut layout, Mode::Train)?;
+    let slots = word_plan(feed.source().frame(), &chosen, targets, &self.options.loss);
+    let masks = StepMasks::new(&slots, self.compute.device())?;
+    let terms = objective.forward(z, masks.texts(&self.texts), &masks);
+    let mut gradients = None;
+
+    let (model, objective) = match pass {
+      Pass::Step => self.stepper.step(model, objective, terms, update, total),
+      Pass::Warm => {
+        gradients = Some(gradients_of(&terms.total, &model, &objective));
+
+        (model, objective)
+      }
+    };
+
+    self.model = Some(model);
+    self.objective = Some(objective);
+
+    if let Some(feed) = self.feed.as_mut() {
+      feed.recycle(Arc::clone(plan));
     }
 
     Ok(gradients)

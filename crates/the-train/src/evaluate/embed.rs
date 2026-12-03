@@ -1,13 +1,16 @@
-//! `train.embeddings`: every reading of a finished run's fold, embedded in f32 by its selected weights, in unit order.
+//! `train.embeddings`: every reading of a finished run's fold, embedded in f32 by its selected weights, in unit order,
+//! with its `lens.labels` beside it.
 
-use the_compute::{Compute, DeviceSpec, NUMERICS_EPOCH};
+use the_compute::{Compute, DeviceSpec};
+use the_ir::{Capability, ContentId};
+use the_runs::artifacts::labels::{LabelSource, Labels, NO_WORD, labels_recipe, publish_labels};
 use the_runs::artifacts::{NO_ROLE, embeddings_recipe, publish_embeddings, read_embeddings};
 use the_store::{Artifact, Cancel, Key, Outcome, Store};
-use the_verdict::UnitReadings;
-use the_verdict::artifacts::{StoredUnitReadings, scored_readings, unit_readings};
+use the_verdict::artifacts::StoredUnitReadings;
+use the_verdict::{READINGS_VERSION, UnitReadings, has_gaze_route, stored_gaze, stored_word_gaze};
 use the_view::Role;
 
-use crate::contrastive::{Inputs, LoadedModel, Weights, card_spec, rebuilt};
+use crate::contrastive::{Inputs, LoadedModel, Weights, card_spec, fold_readings, rebuilt};
 use crate::error::TrainError;
 use crate::lifecycle::FinishedRun;
 use crate::recipe::EvalDevice;
@@ -152,21 +155,24 @@ pub(super) fn held_out(
   cancel: &Cancel,
   next: Option<Next<'_>>,
 ) -> Result<HeldOut, TrainError> {
-  let recipe = embeddings_recipe(&run.key(), NUMERICS_EPOCH)?;
+  let recipe = embeddings_recipe(&run.key(), record_epoch(run))?;
   let found = store.get(&recipe.key())?;
   let inputs = inputs_of(store, run, given, cancel)?;
   // Units the fold left out have no role: no model reads them and no score counts them, but for its gallery-only
   // units, which are scored as candidates.
-  let readings = scored_readings(
+  let readings = fold_readings(
     store,
+    &inputs.view,
     &inputs.frame,
-    unit_readings(store, &inputs.view, &inputs.frame, cancel)?,
-    true,
+    &inputs.spec.recipe,
+    Some(true),
+    cancel,
   )?;
 
   if let Some(found) = found {
     let embeddings = stored_embeddings(&found)?;
     readings.readings.check_order(&embeddings.units)?;
+    labelled(store, &embeddings, &readings, &inputs, cancel)?;
 
     // A stored embedding queues nothing: what was to run beside its last read runs now.
     if let Some(next) = next {
@@ -181,12 +187,20 @@ pub(super) fn held_out(
   }
 
   let embeddings = make(store, run, (&inputs, &readings), compute, cancel, next)?;
+  labelled(store, &embeddings, &readings, &inputs, cancel)?;
 
   Ok(HeldOut {
     inputs,
     readings,
     embeddings,
   })
+}
+
+// A run's embeddings are its own numbers: keyed on the epoch its record was made under, so a reader that finds the run
+// finds them, whatever epoch the code that embeds it now runs.
+/// The numerics epoch `run`'s record was made under: its producer's closure.
+fn record_epoch(run: &FinishedRun) -> &str {
+  run.artifact().manifest.recipe.producer.closure.as_str()
 }
 
 // A worker holds the inputs it trained the run on: they make the run's key, so their frame, fit and bill are the ones a
@@ -262,7 +276,7 @@ fn make(
   let (artifact, outcome) = publish_embeddings(
     store,
     &run.key(),
-    NUMERICS_EPOCH,
+    record_epoch(run),
     &readings.units,
     &roles,
     &vectors,
@@ -277,6 +291,88 @@ fn make(
     dim,
     vectors,
   })
+}
+
+// The rows' readings are at hand only here, where the frame was rebuilt: writing their labels now lets every reader of
+// the space join by row from the store, with no frame, model or device of its own.
+/// Publishes the `lens.labels` of `embeddings` (one per row, joined from `stored`, with the texts of `view`'s
+/// dataset), unless the store already holds them.
+///
+/// # Errors
+///
+/// [`EvaluateError::Labels`](super::EvaluateError::Labels) when the rows and readings do not join or the store fails.
+fn labelled(
+  store: &Store,
+  embeddings: &StoredEmbeddings,
+  stored: &StoredUnitReadings,
+  inputs: &Inputs,
+  cancel: &Cancel,
+) -> Result<(), TrainError> {
+  let view = &inputs.view;
+  let lens = |error: the_runs::RunsError| TrainError::from(super::EvaluateError::Labels(error));
+
+  if store.contains(&labels_recipe(embeddings.key, READINGS_VERSION).map_err(lens)?.key()) {
+    return Ok(());
+  }
+
+  let roles: Vec<u8> = embeddings
+    .roles
+    .iter()
+    .map(|role| role.map_or(NO_ROLE, |role| role as u8))
+    .collect();
+  let texts = view.dataset().texts();
+  let text = |id: u64| texts.get(ContentId(id)).map(|(_, text)| text.to_owned());
+  // Word readings are named by their epoch rows, so each row's word index is its epoch's.
+  let word_index: Option<Vec<u32>> = inputs.spec.recipe.view.unit().is_word().then(|| {
+    embeddings
+      .units
+      .iter()
+      .map(|&row| inputs.frame.word_index(row).unwrap_or(NO_WORD))
+      .collect()
+  });
+  // A fixation's own duration, where the dataset measures gaze: under an onset window it is in no epoch's length.
+  let first_fixation: Option<Vec<f32>> = if view.dataset().index().has(Capability::GazeFeatures) {
+    Some(inputs.frame.anchor_seconds(&embeddings.units)?)
+  } else {
+    None
+  };
+  // The rows' gaze, made once in the store, so a probe's floor reads what gaze alone says of the same rows.
+  let gaze = if !has_gaze_route(&inputs.frame) {
+    None
+  } else if inputs.spec.recipe.view.unit().is_word() {
+    stored_word_gaze(store, view, &inputs.frame, stored, cancel)?
+  } else {
+    stored_gaze(store, view, &inputs.frame, stored, cancel)?
+  };
+  let readings = &stored.readings.readings;
+  // A word reading is held out by its sentence: probes that must not lean on the stimulus group by it.
+  let sentence: Option<Vec<u64>> = word_index
+    .is_some()
+    .then(|| (0..readings.len()).map(|row| readings.unit_stimulus(row)).collect());
+  let columns = readings.columns();
+  let source = LabelSource {
+    embeddings: embeddings.key,
+    readings_key: stored.key,
+    dataset: vec![view.dataset().index().card.id.to_string()],
+    units: &embeddings.units,
+    roles: &roles,
+    role_names: &Role::NAMES,
+    subjects: &columns.subjects,
+    tasks: &columns.tasks,
+    subject: &columns.subject,
+    task: &columns.task,
+    stimulus: &columns.stimulus,
+    length: &columns.length,
+    text: &text,
+    word_index: word_index.as_deref(),
+    first_fixation: first_fixation.as_deref(),
+    sentence: sentence.as_deref(),
+    gaze: gaze.map(|gaze| gaze.key),
+  };
+
+  publish_labels(store, &Labels::join(&source).map_err(lens)?, READINGS_VERSION).map_err(lens)?;
+
+  Ok(())
 }
 
 /// The rows a stored `train.embeddings` holds, each role code read back as the fold's role.

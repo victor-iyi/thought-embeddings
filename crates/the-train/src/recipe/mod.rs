@@ -25,6 +25,7 @@
 //! # Ok::<(), the_train::recipe::RecipeError>(())
 //! ```
 
+mod control;
 mod exec;
 mod lower;
 mod path;
@@ -37,7 +38,9 @@ use serde_json::{Map, Value};
 use the_compute::Precision;
 use the_ir::Requirement;
 use the_runs::diff::Difference;
+use the_verdict::artifacts::text::TextLevel;
 
+pub use control::{Control, SHUFFLE_STREAM, shuffle, shuffle_rows};
 pub use exec::{Budget, Checkpoint, DeviceName, EvalDevice, Exec, FeedMode, Keep, Ladder, MaskSource, WindowSteps};
 pub use slots::{
   MAX_AUTO_SLOTS, RUN_PEAK_HEADROOM_PERCENT, SLOT_MEMORY_PERCENT, SLOT_RESERVE_BYTES, SlotReport, Slots,
@@ -125,6 +128,9 @@ pub struct Recipe {
   pub precision: Precision,
   /// A keyed label that gives the same recipe a second key, for a deliberate repeat.
   pub replicate: String,
+  /// The real pairing, or a control of it; left out of the keyed form when it is the real pairing.
+  #[serde(skip_serializing_if = "Control::is_none")]
+  pub control: Control,
   /// The epochs a run reads.
   pub view: ViewPart,
   /// The transform fitted on the training role.
@@ -152,11 +158,12 @@ pub struct Recipe {
 }
 
 /// Every top-level field of a recipe, in the order a recipe file writes them.
-const FIELDS: [&str; 16] = [
+const FIELDS: [&str; 17] = [
   "schema",
   "program",
   "precision",
   "replicate",
+  "control",
   "view",
   "fit",
   "model",
@@ -202,6 +209,7 @@ impl Recipe {
       program: slot(&mut table, Slot::Program)?,
       precision: field("precision", table.remove("precision"), Precision::F32)?,
       replicate: field("replicate", table.remove("replicate"), String::new())?,
+      control: field("control", table.remove("control"), Control::None)?,
       view: slot(&mut table, Slot::View)?,
       fit: slot(&mut table, Slot::Fit)?,
       model: slot(&mut table, Slot::Model)?,
@@ -238,9 +246,19 @@ impl Recipe {
   /// [`RecipeError::Path`] for a path that names no field, and every error of [`Recipe::from_value`] for the result.
   pub fn with(&self, path: &str, value: Value) -> Result<Self, RecipeError> {
     let mut full = self.keyed_with_exec();
-    path::set(&mut full, path, value)?;
 
-    Self::from_value(full)
+    // The real pairing is left out of the keyed form, but it is still a field a path can set.
+    if let Value::Object(table) = &mut full {
+      table
+        .entry("control")
+        .or_insert_with(|| Value::String("none".to_owned()));
+    }
+
+    // A field added at the path is one the recipe left at its default, or none at all: reading says which.
+    match path::set(&mut full, path, value)? {
+      None => Self::from_value(full),
+      Some(unknown) => Self::from_value(full).map_err(|_| unknown),
+    }
   }
 
   /// The canonical value a key reads: every slot and keyed field, defaults filled, without `[exec]`.
@@ -324,7 +342,16 @@ impl Recipe {
       "must name a model of the registry",
     )?;
 
-    self.model.config().validate().map_err(|error| RecipeError::Invalid {
+    // A channel count left to the frame is checked as one channel: every other size still has to build.
+    let mut model = self.model.clone();
+
+    match &mut model {
+      ModelPart::BrainModule(config) if config.channels == 0 => config.channels = 1,
+      ModelPart::Windowed(config) if config.channels == 0 => config.channels = 1,
+      _ => {}
+    }
+
+    model.config().validate().map_err(|error| RecipeError::Invalid {
       field: "model".to_owned(),
       reason: error.to_string(),
     })?;
@@ -335,9 +362,14 @@ impl Recipe {
     // today (`matrices` is reserved and refused when a run starts); this check keeps the kind at `all` even if
     // `matrices` is ever allowed.
     check(
-      !matches!(self.model, ModelPart::Windowed(_)) || optim.decay == Decay::All,
+      !matches!(self.model, ModelPart::Windowed(_) | ModelPart::BrainModule(_)) || optim.decay == Decay::All,
       "optim.decay",
-      "must be \"all\" under model.kind = \"windowed\": the windowed model decays every parameter",
+      "must be \"all\" under model.kind = \"windowed\" or \"brainmodule\": the windowed model decays every parameter",
+    )?;
+    check(
+      self.control != Control::Noise || matches!(self.model, ModelPart::Windowed(_) | ModelPart::BrainModule(_)),
+      "control",
+      "\"noise\" needs model.kind = \"windowed\" or \"brainmodule\": only the windowed layout replaces its windows",
     )?;
     check(optim.accumulate >= 1, "optim.accumulate", "must be at least 1")?;
     check(self.sampler.batch() >= 1, "sampler.batch", "must be at least 1")?;
@@ -348,13 +380,32 @@ impl Recipe {
       "must be 0 (each recording's own rate) or a positive rate",
     )?;
 
-    if let ViewPart::Fixation(view) = &self.view {
-      check(
-        view.unit == parts::Unit::Sentence,
+    let words = self.view.unit().is_word();
+
+    match &self.view {
+      ViewPart::Fixation(view) => check(
+        view.unit != parts::Unit::Trial,
         "view.unit",
-        "must be \"sentence\" in a fixation view: a fixation is a word of a sentence",
-      )?;
+        "must be \"sentence\" or \"word\" in a fixation view: a fixation is a word of a sentence",
+      )?,
+      ViewPart::Trial(view) => check(
+        !view.unit.is_word(),
+        "view.unit",
+        "must be \"trial\" or \"sentence\" in a trial view: a word reading is a fixated word",
+      )?,
     }
+
+    // A word reading is decoded from its own slot of the windowed layout and learns toward its own word's vector.
+    check(
+      !words || matches!(self.model, ModelPart::Windowed(_) | ModelPart::BrainModule(_)),
+      "view.unit",
+      "\"word\" needs model.kind = \"windowed\" or \"brainmodule\": only the windowed layout decodes each word",
+    )?;
+    check(
+      words == (self.text.level() == TextLevel::Word),
+      "text.level",
+      "must be \"word\" exactly when view.unit is \"word\": a word reading learns toward its word's vector",
+    )?;
 
     if let ViewWindow::OnsetMs([start, end]) = self.view.window() {
       check(start < end, "view.window", "must end after it starts")?;

@@ -42,6 +42,16 @@ validation = 2                 # named training subjects that validate
 split_seed = 0                 # the seed of the split's own choices; never the training seed
 groups = 2                     # disjoint held-out groups the split seed deals
 
+[[protocol]]
+name = "hold_out_stimuli"
+scope = "within"
+description = "Hold out a seeded share of the sentences for every subject at once: one fold, every subject trains, validates and is tested"
+requires = ["stimuli.shared"]  # no subject is held out, so one subject is enough, as the split itself asks
+min_subjects = 1
+validation = 0                 # no validating subjects: a second, disjoint share of the sentences validates
+split_seed = 0                 # the seed of the split's own choices; never the training seed
+percent = 10                   # the share of sentences tested; another 10 validates
+
 [[experiment]]
 name = "berger"
 honours = "Hans Berger, who recorded the first human EEG (1924)"
@@ -75,3 +85,54 @@ set = { "model.kind" = "windowed" }
 requires = ["neural.fixation", "text.sentence", "montage.positions", "subjects.multi", "stimuli.shared"]
 protocols = ["loso"]
 datasets = ["zuco1"]
+
+[[experiment]]
+name = "caton"
+honours = "Richard Caton, who recorded the first electrical activity of the brain (1875)"
+role = "baseline"
+status = "unmeasured"
+change = "The brain module (spatial attention on sensor positions, a subject layer, dilated convolutions, a word transformer) trained with D-SigLIP on first-fixation windows of 0.6 s"
+recipe = "recipes/caton.toml"
+requires = ["neural.fixation", "text.word", "montage.positions", "subjects.multi", "stimuli.shared"]
+protocols = ["hold_out_stimuli", "hold_out_groups", "loso"]   # hold_out_stimuli first
+datasets = ["zuco1"]           # where it is scheduled; the recipe itself names no dataset
+tasks = { zuco1 = ["SR", "NR"] }
+seeds = [42, 43, 44]
+
+  [[experiment.arm]]
+  name = "base"
+
+  [[experiment.arm]]           # the existing multi-positive InfoNCE in place of D-SigLIP
+  name = "clip"
+  set = { "loss.kind" = "info_nce" }
+
+  [[experiment.arm]]
+  name = "no_subject_layer"
+  set = { "model.brain.subject_layer" = false }
+
+  [[experiment.arm]]           # each word decoded from its own window alone
+  name = "no_context"
+  set = { "model.brain.context" = false }
+
+  [[experiment.arm]]           # 3 s from the first fixation, 300 samples at 100 Hz
+  name = "window_3s"
+  set = { "view.window" = { onset_ms = [0, 3000] }, "model.window" = 300 }
+
+  [[experiment.arm]]           # the control: keyed Gaussian noise in place of every recorded sample
+  name = "noise"
+  set = { "control" = "noise" }
+
+  [[experiment.arm]]           # the control: training targets permuted among the training sentences
+  name = "shuffled"
+  set = { "control" = "shuffled" }
+
+  [[experiment.arm]]           # the linear baseline: the conditioned epoch flattened, ridge to its target
+  name = "ridge"
+  set = { "program" = "ridge" }
+
+  # The eye-movement leak test: the EOG-kind channels alone. It runs only on a dataset with the `channels.eog`
+  # capability; zuco1 has none (its montage holds no EOG-kind channel), so on zuco1 the arm is planned out.
+  [[experiment.arm]]           # the model is built for the frame's EOG channels, however many a dataset has
+  name = "eog_only"
+  set = { "view.channels" = "eog", "model.channels" = 0 }
+  requires = ["channels.eog"]

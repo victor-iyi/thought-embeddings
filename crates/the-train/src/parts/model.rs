@@ -1,6 +1,7 @@
-//! The `model` slot: the thought encoder and the windowed model, whose configs `the_nn::config` owns.
+//! The `model` slot: the brain module, the thought encoder and the windowed model, whose configs `the_nn::config`
+//! owns.
 
-use the_nn::config::{EncoderConfig, WindowedConfig};
+use the_nn::config::{BrainModuleConfig, EncoderConfig, WindowedConfig};
 
 use super::{FieldInfo, Fields, slot};
 
@@ -45,7 +46,12 @@ impl Fields for EncoderConfig {
 
 impl Fields for WindowedConfig {
   const FIELDS: &'static [FieldInfo] = &[
-    field("channels", "u32", "105", "The channel count the model is tied to"),
+    field(
+      "channels",
+      "u32",
+      "105",
+      "The channel count the model is tied to; 0 takes the frame's kept channels",
+    ),
     field(
       "window",
       "u32",
@@ -94,6 +100,43 @@ impl Fields for WindowedConfig {
   ];
 }
 
+impl Fields for BrainModuleConfig {
+  const FIELDS: &'static [FieldInfo] = &[
+    field(
+      "channels",
+      "u32",
+      "105",
+      "The channel count the model is tied to; 0 takes the frame's kept channels",
+    ),
+    field(
+      "window",
+      "u32",
+      "60",
+      "The fixed window, in samples, of every word: 0.6 s at 100 Hz",
+    ),
+    field(
+      "brain",
+      "BrainConfig",
+      "{ virtual_channels = 270, fourier = 32, spatial_dropout = 0.2, subject_layer = true, subjects = 24, \
+       subject_dropout = 0.1, blocks = 5, width = 320, context = true, shift = 4, gain = 0.1 }",
+      "The front end: spatial attention, subject layer, dilated blocks, word context and the training augmentations",
+    ),
+    field(
+      "words",
+      "StackConfig",
+      "{ width = 512, heads = 8, layers = 4 }",
+      "The word transformer over the words of a reading",
+    ),
+    field(
+      "head",
+      "HeadConfig",
+      "{ kind = \"plain\", hidden = 512 }",
+      "The per-word head into the target width",
+    ),
+    field("dropout", "f64", "0.1", "The dropout rate of every dropout site"),
+  ];
+}
+
 /// A [`FieldInfo`] row.
 const fn field(name: &'static str, kind: &'static str, default: &'static str, doc: &'static str) -> FieldInfo {
   FieldInfo {
@@ -107,6 +150,10 @@ const fn field(name: &'static str, kind: &'static str, default: &'static str, do
 slot! {
   /// The `model` slot: what turns a reading's epochs into one vector.
   pub enum ModelPart in Model {
+    /// The brain module.
+    BrainModule(BrainModuleConfig) = "brainmodule", version 1, requires [MontagePositions],
+      "The windowed model with spatial attention on sensor positions, a subject layer, dilated convolutions and a \
+       per-word head";
     /// The thought encoder.
     Encoder(EncoderConfig) = "encoder", version 2, requires [MontagePositions],
       "The thought encoder: a harmonic montage basis, a temporal stack per window, a word stack per reading";
@@ -127,8 +174,35 @@ impl ModelPart {
   #[must_use]
   pub fn config(&self) -> the_nn::config::ModelConfig {
     match self {
+      Self::BrainModule(config) => the_nn::config::ModelConfig::Windowed(config.windowed()),
       Self::Encoder(config) => the_nn::config::ModelConfig::Encoder(config.clone()),
       Self::Windowed(config) => the_nn::config::ModelConfig::Windowed(config.clone()),
+    }
+  }
+
+  /// Whether a windowed model leaves its channel count to the frame (`channels = 0`): a recipe that runs on any
+  /// montage's kept channels, such as the EOG channels alone, whose count each dataset decides.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::recipe::Recipe;
+  ///
+  /// let recipe = Recipe::parse("[text]\nmodel = \"tiny-bert\"\n[model]\nkind = \"windowed\"\nchannels = 0\n")?;
+  ///
+  /// assert!(recipe.model.channels_from_frame());
+  ///
+  /// let encoder = Recipe::parse("[text]\nmodel = \"tiny-bert\"\n")?;
+  ///
+  /// assert!(!encoder.model.channels_from_frame(), "the encoder has no channel count");
+  /// # Ok::<(), the_train::error::TrainError>(())
+  /// ```
+  #[must_use]
+  pub const fn channels_from_frame(&self) -> bool {
+    match self {
+      Self::BrainModule(config) => config.channels == 0,
+      Self::Windowed(config) => config.channels == 0,
+      Self::Encoder(_) => false,
     }
   }
 }

@@ -60,6 +60,7 @@ fn tables(scale: FitScale) -> FitTables {
     class_group: vec![0, 1, 1, 0],
     class_recording: vec![0, 1, 2, 1],
     channels: CHANNELS,
+    clamp: None,
   }
 }
 

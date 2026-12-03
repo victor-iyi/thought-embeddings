@@ -169,6 +169,7 @@ fn fit() -> Result<FitOp> {
     class_group: vec![0],
     class_recording: vec![0],
     channels: CHANNELS,
+    clamp: None,
   };
 
   Ok(FitOp::new(&tables, flex_compute()?)?)

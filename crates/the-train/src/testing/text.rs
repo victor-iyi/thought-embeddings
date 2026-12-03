@@ -64,6 +64,7 @@ impl TextProvider for HashedText {
     let name = match level {
       TextLevel::Sentence => "sentence",
       TextLevel::Label => "label",
+      TextLevel::Word => "word",
     };
 
     let mut ids: Vec<u64> = view
@@ -98,5 +99,17 @@ impl TextProvider for HashedText {
       card: json!({ "name": model, "revision": "hashed", "license": "mit", "parity": null }),
       spec,
     })
+  }
+
+  // A hashed vector does not depend on a layer, so every layer reads the same word targets.
+  fn resolve_words(
+    &self,
+    store: &Store,
+    view: &View,
+    model: &str,
+    _layer: usize,
+    cancel: &Cancel,
+  ) -> Result<TextHandle, BoxError> {
+    self.resolve(store, view, model, TextLevel::Word, cancel)
   }
 }

@@ -78,6 +78,49 @@ struct Built {
   word_step: u32,
 }
 
+/// Fills `chosen` with the epoch row of every word slot of the readings `units`, `words` slots a reading: slot `j` of
+/// reading `b` (at `b * words + j`) holds the first member of the reading on word `j`, and [`UNSET`] where no
+/// member is on that word, past the sentence's end, and in a padding reading.
+///
+/// It is the one rule the windowed layout lays windows by, so a caller that reads the model's per-word vectors
+/// finds each epoch's slot by it.
+///
+/// # Errors
+///
+/// [`FeedError::Windowed`] for a member with no word index.
+///
+/// # Examples
+///
+/// The test `a_word_readings_vector_is_its_own_slot_of_its_sentence` in `contrastive::words::tests` embeds word
+/// readings through it and holds each to its slot of the sentence's per-word vectors.
+pub(crate) fn slot_rows(
+  frame: &TrainFrame,
+  units: &[u32],
+  words: usize,
+  chosen: &mut Vec<u32>,
+) -> Result<(), TrainError> {
+  let view = frame.frame();
+
+  chosen.clear();
+  chosen.resize(units.len() * words, UNSET);
+
+  for (reading, &unit) in units.iter().enumerate().filter(|(_, unit)| **unit != UNSET) {
+    for &row in frame.members(unit) {
+      let slot = view.word_index(row).ok_or_else(|| {
+        FeedError::Windowed(format!(
+          "epoch {row} has no word index: the layout needs each epoch's word"
+        ))
+      })? as usize;
+
+      if slot < words && chosen[reading * words + slot] == UNSET {
+        chosen[reading * words + slot] = row;
+      }
+    }
+  }
+
+  Ok(())
+}
+
 impl WindowedHost {
   /// Lays out the readings of `plan` from `source`: `window` samples a window, the word axis rounded up by `ladder`.
   ///
@@ -147,23 +190,7 @@ impl WindowedHost {
 
     let (rows, words) = (plan.rows(), ladder.words(longest) as usize);
 
-    // Each slot's epoch: the first member of the reading on that word.
-    self.chosen.clear();
-    self.chosen.resize(rows * words, UNSET);
-
-    for (reading, &unit) in plan.units.iter().enumerate().filter(|(_, unit)| **unit != UNSET) {
-      for &row in frame.members(unit) {
-        let slot = view.word_index(row).ok_or_else(|| {
-          FeedError::Windowed(format!(
-            "epoch {row} has no word index: the layout needs each epoch's word"
-          ))
-        })? as usize;
-
-        if slot < words && self.chosen[reading * words + slot] == UNSET {
-          self.chosen[reading * words + slot] = row;
-        }
-      }
-    }
+    slot_rows(frame, &plan.units, words, &mut self.chosen)?;
 
     // Each slot's place among the packed epochs, in slot order.
     self.packed.clear();

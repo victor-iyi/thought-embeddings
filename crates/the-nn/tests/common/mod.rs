@@ -284,6 +284,7 @@ pub fn tables(channels: usize, classes: usize) -> FitTables {
     class_group: (0..u32::try_from(classes).expect("few classes")).collect(),
     class_recording: (0..u32::try_from(classes).expect("few classes")).collect(),
     channels,
+    clamp: None,
   }
 }
 

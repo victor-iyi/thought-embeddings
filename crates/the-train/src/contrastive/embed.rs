@@ -7,12 +7,14 @@ use burn::tensor::Tensor;
 use the_compute::Compute;
 use the_nn::batch::{DeviceBatch, FitOp};
 use the_nn::model::{Mode, Model};
+use the_nn::windowed::WindowedBatch;
 use the_store::Cancel;
 
 use super::ContrastiveError;
 use super::state::count_reads;
+use super::words::Pick;
 use crate::error::TrainError;
-use crate::feed::windowed::WindowedHost;
+use crate::feed::windowed::{WindowedHost, slot_rows};
 use crate::feed::{Feed, FeedError, Ladder, StepPlan};
 use crate::optim::ring::{IssuedRead, resolve_all};
 
@@ -26,6 +28,8 @@ pub(crate) struct Layout<'a> {
   pub seed: u64,
   /// The device.
   pub compute: &'a Compute,
+  /// Whether a reading is a word (`view.unit = "word"`): embedded from its own slot, and named by its epoch row.
+  pub words: bool,
 }
 
 /// The sentence vectors `[B, d_e]` of one step in `mode`: `batch` itself for the encoder, the step's fixed windows for
@@ -48,24 +52,74 @@ pub(crate) fn encode(
   layout: &mut Layout<'_>,
   mode: Mode,
 ) -> Result<Tensor<2>, TrainError> {
-  match layout.windowed.as_deref_mut() {
+  match layout.windowed {
     None => {
       let batch = batch.ok_or_else(|| FeedError::Batch("the encoder reads a packed step, not a plan".to_owned()))?;
 
       Ok(model.encode(batch, fit, mode))
     }
-    Some((window, host)) => {
-      let fixed = if let Some(fixed) = feed.laid_out(plan, *window, layout.ladder, layout.seed) {
-        fixed
-      } else {
-        host.build(feed.source(), plan, *window, layout.ladder)?;
-
-        host.upload(plan, layout.seed, layout.compute)
-      };
-
-      Ok(model.encode(&fixed, fit, mode))
-    }
+    Some(_) => Ok(model.encode(&windows(feed, plan, layout)?, fit, mode)),
   }
+}
+
+/// The step's fixed windows: those the feed's worker laid out for `plan` when it did, else laid out here.
+///
+/// # Errors
+///
+/// [`FeedError::Batch`] for the encoder, which reads no windows; the errors of the windowed layout.
+fn windows(feed: &Feed, plan: &StepPlan, layout: &mut Layout<'_>) -> Result<WindowedBatch, TrainError> {
+  let Some((window, host)) = layout.windowed.as_deref_mut() else {
+    return Err(FeedError::Batch("the encoder reads a packed step, not windows".to_owned()).into());
+  };
+
+  if let Some(fixed) = feed.laid_out(plan, *window, layout.ladder, layout.seed) {
+    return Ok(fixed);
+  }
+
+  host.build(feed.source(), plan, *window, layout.ladder)?;
+
+  Ok(host.upload(plan, layout.seed, layout.compute))
+}
+
+/// The word vectors `[B * L, d_e]` of one step in `mode`, every slot of every reading of `plan`, and each slot's epoch
+/// row ([`UNSET`](the_view::UNSET) for a slot that holds no epoch): what a word-level step scores, slot by slot.
+///
+/// # Errors
+///
+/// [`FeedError::Batch`] for a model that is not windowed; the errors of the windowed layout.
+///
+/// # Examples
+///
+/// The test `a_word_level_run_learns_one_target_per_word` in `contrastive::words::tests` trains through it.
+pub(crate) fn encode_slots(
+  model: &Model,
+  feed: &Feed,
+  plan: &StepPlan,
+  fit: &FitOp,
+  layout: &mut Layout<'_>,
+  mode: Mode,
+) -> Result<(Tensor<2>, Vec<u32>), TrainError> {
+  let fixed = windows(feed, plan, layout)?;
+  let mut chosen = Vec::new();
+
+  slot_rows(feed.source().frame(), &plan.units, fixed.words, &mut chosen)?;
+
+  Ok((per_word(model, &fixed, fit, mode)?, chosen))
+}
+
+/// `[B * L, d_e]`: the vector of every word slot of `fixed`.
+///
+/// # Errors
+///
+/// [`FeedError::Batch`] for a model that is not windowed.
+fn per_word(model: &Model, fixed: &WindowedBatch, fit: &FitOp, mode: Mode) -> Result<Tensor<2>, TrainError> {
+  let Model::Windowed(windowed) = model else {
+    return Err(FeedError::Batch("word readings need the windowed model, which decodes each word".to_owned()).into());
+  };
+  let z = windowed.encode_words(fixed, fit, mode);
+  let [rows, words, dim] = z.dims();
+
+  Ok(z.reshape([rows * words, dim]))
 }
 
 /// The vectors of `units`, `rows` readings a batch, dropout off, as `units.len()` rows of f32 in that order.
@@ -106,18 +160,40 @@ pub(crate) fn queue_units(
     values: Vec::new(),
     groups: VecDeque::with_capacity(GROUPS_ON_DEVICE + 1),
     total: units.len(),
+    words: None,
   };
+
+  // Word readings are epoch rows: their sentences are embedded, and each reading picked out of its own slot.
+  let (mut pick, sentences) = if layout.words {
+    let (pick, sentences) = Pick::of(feed.source().frame(), units)?;
+
+    (Some(pick), sentences)
+  } else {
+    (None, Vec::new())
+  };
+  let embedded = if pick.is_some() { &sentences[..] } else { units };
 
   // Each batch is made on the feed's pool while the one before it is encoded: the encoder's packed in tiles, the
   // windowed model's laid out in its fixed windows.
   let ahead = !serial();
-  let queued_all = queue_batches(model, feed, fit, layout, units, rows, ahead, cancel, &mut queued);
+  let queued_all = queue_batches(
+    model,
+    feed,
+    fit,
+    layout,
+    (embedded, pick.as_mut()),
+    rows,
+    ahead,
+    cancel,
+    &mut queued,
+  );
 
   // Every pack job is joined before the feed's pool goes back to the caller, whatever the loop's outcome.
   let joined = if ahead { feed.forget_ahead() } else { Ok(()) };
 
   queued_all?;
   joined?;
+  queued.words = pick.map(|pick| (pick, units.to_vec()));
   queued.resolve_past(1)?;
 
   Ok(queued)
@@ -144,7 +220,7 @@ fn queue_batches(
   feed: &mut Feed,
   fit: &FitOp,
   layout: &mut Layout<'_>,
-  units: &[u32],
+  (units, mut pick): (&[u32], Option<&mut Pick>),
   rows: usize,
   ahead: bool,
   cancel: &Cancel,
@@ -176,7 +252,22 @@ fn queue_batches(
         start_ahead(feed, next, window, ladder)?;
       }
 
-      (model.encode(&fixed, fit, Mode::Evaluate), plan)
+      let z = match pick.as_deref_mut() {
+        Some(pick) => {
+          let all = per_word(model, &fixed, fit, Mode::Evaluate)?;
+
+          pick.select(feed.source().frame(), &plan.units, fixed.words, all)?
+        }
+        None => Some(model.encode(&fixed, fit, Mode::Evaluate)),
+      };
+
+      (z, plan)
+    } else if let Some(pick) = pick.as_deref_mut() {
+      let plan = feed.plan_of(chunk)?;
+      let (all, _) = encode_slots(model, feed, &plan, fit, layout, Mode::Evaluate)?;
+      let words = all.dims()[0] / plan.rows().max(1);
+
+      (pick.select(feed.source().frame(), &plan.units, words, all)?, plan)
     } else {
       let (batch, plan) = if ahead {
         let (batch, plan) = feed.take_ahead()?;
@@ -196,18 +287,27 @@ fn queue_batches(
       };
 
       (
-        encode(model, feed, (batch.as_ref(), &plan), fit, layout, Mode::Evaluate)?,
+        Some(encode(
+          model,
+          feed,
+          (batch.as_ref(), &plan),
+          fit,
+          layout,
+          Mode::Evaluate,
+        )?),
         plan,
       )
     };
-    let [padded, dim] = z.dims();
 
-    parts.push(if padded == chunk.len() {
-      z
-    } else {
-      z.slice([0..chunk.len(), 0..dim])
-    });
-    pending += chunk.len();
+    if let Some(z) = z {
+      let [padded, dim] = z.dims();
+      // A sentence batch is padded past its readings; a word pick holds only the readings it picked.
+      let real = if pick.is_some() { padded } else { chunk.len() };
+
+      parts.push(if padded == real { z } else { z.slice([0..real, 0..dim]) });
+      pending += real;
+    }
+
     feed.recycle(plan);
 
     if parts.len() == READ_EVERY {
@@ -284,6 +384,9 @@ pub struct QueuedEmbedding {
   groups: VecDeque<(IssuedRead, usize)>,
   /// The rows of the whole embedding.
   total: usize,
+  /// For word readings, the pick that made the rows and the epoch rows asked for, in the order asked: the rows are
+  /// laid out in that order once read.
+  words: Option<(Pick, Vec<u32>)>,
 }
 
 impl std::fmt::Debug for QueuedEmbedding {
@@ -292,6 +395,7 @@ impl std::fmt::Debug for QueuedEmbedding {
       .field("values", &self.values.len())
       .field("groups", &self.groups.len())
       .field("total", &self.total)
+      .field("words", &self.words.as_ref().map(|(_, rows)| rows.len()))
       .finish()
   }
 }
@@ -305,7 +409,10 @@ impl QueuedEmbedding {
   pub fn resolve(mut self) -> Result<Vec<f32>, TrainError> {
     self.resolve_past(0)?;
 
-    Ok(self.values)
+    match &self.words {
+      Some((pick, rows)) => pick.arrange(rows, &self.values),
+      None => Ok(self.values),
+    }
   }
 
   /// Issues the read of `parts` (`rows` rows in all) as one group, behind the groups already issued.

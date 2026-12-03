@@ -32,7 +32,7 @@ pub(crate) fn classes(frame: &TrainFrame, fitted: Option<&Fitted>) -> Result<Fit
 /// [`FitOp`](the_nn::batch::FitOp). The tables hold no sample.
 ///
 /// A class is a (fit group, recording) pair: the group says what is subtracted and scaled, the recording which
-/// channels are good.
+/// channels are good. The fit's clamp travels in the tables, so the device holds values where [`Fitted`] does.
 ///
 /// # Errors
 ///
@@ -127,6 +127,7 @@ pub fn fit_classes(view: &Frame, rows: &[u32], fitted: Option<&Fitted>) -> Resul
     class_group: ids.keys().map(|&(group, _)| group).collect(),
     class_recording: ids.keys().map(|(_, recording)| recordings[recording]).collect(),
     channels,
+    clamp: fitted.and_then(Fitted::clamp),
   };
   tables.check()?;
 

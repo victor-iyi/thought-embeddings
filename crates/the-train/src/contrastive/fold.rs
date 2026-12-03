@@ -40,6 +40,8 @@ pub(crate) struct FoldEmbedder {
   seed: u64,
   /// The rows of one batch: the recipe's batch size.
   rows: usize,
+  /// Whether a reading is a word (`view.unit = "word"`): `embed` then takes epoch rows, one vector per word.
+  words: bool,
   /// The device.
   compute: Compute,
 }
@@ -52,7 +54,7 @@ impl FoldEmbedder {
   ///
   /// The errors of the feed's source, the sampler and the fit on the device.
   pub(crate) fn new(
-    model: Model,
+    mut model: Model,
     frame: &Arc<TrainFrame>,
     fitted: Option<&Fitted>,
     spec: &RunSpec,
@@ -72,6 +74,7 @@ impl FoldEmbedder {
     };
 
     let tables = source.fit_tables().clone();
+    super::words::set_subjects(&mut model, &source);
     let fit = FitOp::new(&tables, compute)?;
 
     Ok(Self {
@@ -85,6 +88,7 @@ impl FoldEmbedder {
       windowed: windowed_layout(&recipe.model.config()),
       seed: spec.seed,
       rows: recipe.sampler.batch() as usize,
+      words: recipe.view.unit().is_word(),
       compute: compute.clone(),
     })
   }
@@ -124,6 +128,7 @@ impl FoldEmbedder {
       ladder: &self.options.ladder,
       seed: self.seed,
       compute: &self.compute,
+      words: self.words,
     };
 
     queue_units(&self.model, feed, &self.fit, &mut layout, units, self.rows, cancel)

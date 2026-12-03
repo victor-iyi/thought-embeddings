@@ -84,6 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       class_group: vec![0],
       class_recording: vec![0],
       channels: CHANNELS,
+      clamp: None,
     },
     &compute,
   )?;

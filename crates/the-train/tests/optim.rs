@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::Command;
 
 use burn::grad_clipping::GradientClippingConfig;
-use burn::module::{Module, ModuleVisitor, Param};
+use burn::module::{Module, Param};
 use burn::optim::{AdamWConfig, GradientsParams};
 use burn::tensor::{Bytes, Tensor, TensorData};
 use the_kernels::oracle;
@@ -469,21 +469,39 @@ fn decay_of_matrices_only_is_reserved() {
   );
 }
 
+/// The pair beside a constant carried as a parameter, as a model carries its sensors' fixed features.
+#[derive(Module, Debug)]
+struct WithConstant {
+  /// The trained parameters.
+  pair: Pair,
+  /// `[2, 2]`: never trained.
+  fixed: Param<Tensor<2>>,
+}
+
 #[test]
-fn parameters_counts_every_float_parameter() {
-  /// Counts parameters.
-  struct Count(usize);
+fn parameters_counts_the_trained_parameters_and_a_record_restores_beside_a_constant() -> Result<()> {
+  let mut stepper = Stepper::new(&adamw(1.0, 1), &constant(), flex_compute()?, 10)?;
+  let (pair, _) = run(&mut stepper, Pair::new(10), objective()?, 0..2);
+  let record = stepper.record()?;
 
-  impl ModuleVisitor for Count {
-    fn visit_float<const D: usize>(&mut self, _param: &Param<Tensor<D>>) {
-      self.0 += 1;
-    }
-  }
+  let device = flex_compute()?.training();
+  let fixed = Tensor::<2>::from_data(TensorData::new(values(11, 4), [2, 2]), &device);
+  let model = WithConstant {
+    pair,
+    fixed: Param::initialized(the_nn::init::param_id("fixed"), fixed).set_require_grad(false),
+  };
 
-  let pair = Pair::new(10);
-  let mut count = Count(0);
-  pair.visit(&mut count);
+  assert_eq!(parameters(&model.pair), 2);
+  assert_eq!(
+    parameters(&model),
+    2,
+    "the constant gets no optimiser state, so it is not counted"
+  );
 
-  assert_eq!(parameters(&pair), count.0);
-  assert_eq!(parameters(&pair), 2);
+  let mut fresh = Stepper::new(&adamw(1.0, 1), &constant(), flex_compute()?, 10)?;
+  fresh.restore(&record, flex_compute()?, parameters(&model))?;
+
+  assert_eq!(fresh.state_devices()?.len(), 2 * STATE_TENSORS);
+
+  Ok(())
 }

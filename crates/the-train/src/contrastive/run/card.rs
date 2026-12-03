@@ -104,6 +104,8 @@ pub(super) fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exe
     "text": inputs.text.card,
     "spec": spec_value,
     "bill": bill,
+    "fit": fit_card(inputs),
+    "batch": batch_card(spec),
     "targets": Targets {
       key: inputs.text.targets,
       vectors: inputs.text.vectors,
@@ -120,9 +122,34 @@ pub(super) fn identity(inputs: &Inputs, bill: Key, compute: &Compute, exec: &Exe
     card,
     epoch: NUMERICS_EPOCH,
     selection: SelectionRule {
-      metric: MetricName::RankPercentile,
+      metric: spec
+        .recipe
+        .select
+        .balanced_k()
+        .map_or(MetricName::RankPercentile, MetricName::BalancedTop),
       patience: spec.recipe.budget.patience,
     },
+  })
+}
+
+/// What the fit made, not only what the recipe asked: a per-subject z-score falls back to the pooled one where a
+/// subject has no training rows, and the clamp is recorded beside it; null for no fit.
+fn fit_card(inputs: &Inputs) -> Value {
+  inputs.fitted.as_ref().map_or(Value::Null, |fitted| {
+    json!({
+      "fit": fitted.report().fit,
+      "clamp": fitted.clamp(),
+    })
+  })
+}
+
+/// What `sampler.batch` counts: readings, or for word readings sentences, every word slot of which is an anchor; each
+/// step records its anchors under the scalar named here.
+fn batch_card(spec: &RunSpec) -> Value {
+  json!({
+    "size": spec.recipe.sampler.batch(),
+    "counts": if spec.recipe.view.unit().is_word() { "sentences" } else { "readings" },
+    "anchors": crate::optim::ring::BATCH_ANCHORS,
   })
 }
 

@@ -58,9 +58,14 @@ mod metric_name {
     serializer.serialize_str(&metric.name())
   }
 
-  /// Reads a metric from its name.
+  /// Reads a metric from its name, `balanced_top-K` included: a rule may select on it, though no scorecard holds it
+  /// among its metrics.
   pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<MetricName, D::Error> {
     let name = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+
+    if let Some(k) = name.strip_prefix("balanced_top-").and_then(|k| k.parse().ok()) {
+      return Ok(MetricName::BalancedTop(k));
+    }
 
     name.parse().map_err(serde::de::Error::custom)
   }
@@ -243,10 +248,20 @@ impl Selection {
   }
 }
 
-/// The metric of `card` named `metric`, as Verdict tags names (`{"metric": "rank_percentile"}`); `None` when the
-/// card does not read or holds no such metric.
+/// The metric of `card` named `metric`, as Verdict tags names (`{"metric": "rank_percentile"}`), or for a balanced
+/// top-K the card's `balanced` entry at that cut; `None` when the card does not read or holds no such metric.
 pub(super) fn metric_of(card: &str, metric: MetricName) -> Option<serde_json::Value> {
   let card: serde_json::Value = serde_json::from_str(card).ok()?;
+
+  if let MetricName::BalancedTop(k) = metric {
+    return card
+      .get("balanced")?
+      .as_array()?
+      .iter()
+      .find(|entry| entry.pointer("/top/k").and_then(serde_json::Value::as_u64) == Some(u64::from(k)))
+      .cloned();
+  }
+
   let wanted = serde_json::to_value(metric).ok()?;
 
   card
@@ -306,6 +321,28 @@ mod tests {
       back.best().map(|best| best.scorecard),
       Some(key(1)),
       "the value is stored with its key"
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_selection_on_balanced_top_k_reads_back_from_its_cursor_and_its_rule() -> Result<(), Box<dyn std::error::Error>> {
+    let rule = SelectionRule {
+      metric: MetricName::BalancedTop(10),
+      patience: 10,
+    };
+    let mut selection = Selection::new(rule.clone());
+    selection.offer(4, 0.05, key(0));
+
+    let cursor = selection.cursor()?;
+    let back = Selection::from_cursor(rule.clone(), &cursor)?;
+
+    assert_eq!(cursor["metric"], "balanced_top-10");
+    assert_eq!(back, selection);
+    assert_eq!(
+      serde_json::from_value::<SelectionRule>(serde_json::to_value(&rule)?)?,
+      rule
     );
 
     Ok(())

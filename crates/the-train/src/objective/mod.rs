@@ -1,5 +1,17 @@
-//! The training loss: a symmetric multi-positive InfoNCE against the step's unique texts, each anchor's negatives in
-//! its length band and task, plus the variance and covariance terms.
+//! The training loss against the step's unique texts, each anchor's candidates in its length band and task: a
+//! symmetric multi-positive InfoNCE, or D-SigLIP; plus the variance and covariance terms.
+//!
+//! D-SigLIP (d'Ascoli et al., 2025) scores every pair of a real reading and a candidate text with a sigmoid, its own
+//! text the one positive, under a learned scale and bias:
+//!
+//! ```text
+//! L_sig = - 1/|V| sum_{i in V} sum_{u in K(i)} log sigmoid(y_iu (s z_i . t_u + b))      y_iu = +1 own, -1 other
+//! ```
+//!
+//! A word read several times in a step is one column, so no reading of it is ever another's negative: the repeats
+//! are dropped from the negatives, as the D in D-SigLIP asks. Its terms report `L_sig` as `e2t` and zero as `t2e`.
+//!
+//! The InfoNCE:
 //!
 //! ```text
 //! L_e2t = - 1/|V| sum_{i in V} log [ sum_{j in P(i)} exp(s z_i . t_j) / sum_{k in K(i)} exp(s z_i . t_k) ]
@@ -23,7 +35,7 @@ pub use loss::VARIANCE_EPSILON;
 pub use masks::StepMasks;
 pub(crate) use masks::{MaskTables, MaskTensors};
 
-use crate::parts::{InfoNce, LossPart};
+use crate::parts::{DSiglip, LossPart, Vicreg};
 
 /// The errors of the `objective` module.
 ///
@@ -50,11 +62,28 @@ pub enum ObjectiveError {
 /// The path of the learned logit scale: its parameter id is derived from it, as every model parameter's is.
 pub const LOGIT_SCALE: &str = "logit_scale";
 
-/// The loss's learned part, the log of the logit scale `theta`, and its fixed settings.
+/// The path of D-SigLIP's learned logit bias.
+pub const LOGIT_BIAS: &str = "logit_bias";
+
+/// Which loss an [`Objective`] computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+  /// Symmetric multi-positive InfoNCE.
+  InfoNce,
+  /// D-SigLIP.
+  DSiglip,
+}
+
+/// The loss's learned part, the log of the logit scale `theta` (and D-SigLIP's bias), and its fixed settings.
 #[derive(Module, Debug)]
 pub struct Objective {
   /// `[1]`: `theta`; the scale is `min(exp(theta), max_scale)`.
   pub logit_scale: Param<Tensor<1>>,
+  /// `[1]`: D-SigLIP's logit bias `b`; none under InfoNCE, whose state holds no bias.
+  pub logit_bias: Option<Param<Tensor<1>>>,
+  /// Which loss.
+  #[module(skip)]
+  pub form: Form,
   /// The largest logit scale.
   pub max_scale: f64,
   /// The weight of the variance term, `lambda_v`.
@@ -92,22 +121,36 @@ impl Objective {
   /// [`ObjectiveError::Config`] for a temperature or largest scale that is not positive and finite, or a term weight
   /// that is negative or not finite.
   pub fn new(loss: &LossPart, compute: &Compute) -> Result<Self, ObjectiveError> {
-    let LossPart::InfoNce(info_nce) = loss;
+    let (form, temperature, max_scale, vicreg, bias) = match loss {
+      LossPart::InfoNce(info_nce) => (
+        Form::InfoNce,
+        info_nce.temperature,
+        info_nce.max_scale,
+        info_nce.vicreg.clone(),
+        None,
+      ),
+      LossPart::DSiglip(siglip) => {
+        check_bias(siglip)?;
 
-    check(info_nce)?;
+        (
+          Form::DSiglip,
+          siglip.temperature,
+          siglip.max_scale,
+          siglip.vicreg.clone(),
+          Some(siglip.bias),
+        )
+      }
+    };
 
-    let theta = (1.0 / info_nce.temperature).ln();
-    #[expect(
-      clippy::cast_possible_truncation,
-      reason = "the parameter is f32, as every weight is"
-    )]
-    let value = Tensor::<1>::from_data(TensorData::new(vec![theta as f32], [1]), &compute.training());
+    check(temperature, max_scale, &vicreg)?;
 
     Ok(Self {
-      logit_scale: Param::initialized(the_nn::init::param_id(LOGIT_SCALE), value.require_grad()),
-      max_scale: info_nce.max_scale,
-      variance: info_nce.vicreg.variance,
-      covariance: info_nce.vicreg.covariance,
+      logit_scale: scalar(LOGIT_SCALE, (1.0 / temperature).ln(), compute),
+      logit_bias: bias.map(|bias| scalar(LOGIT_BIAS, bias, compute)),
+      form,
+      max_scale,
+      variance: vicreg.variance,
+      covariance: vicreg.covariance,
     })
   }
 
@@ -137,11 +180,23 @@ impl Objective {
       .matmul(texts.transpose())
       .mul(scale.clone().unsqueeze::<2>().expand([rows, texts_rows]));
 
-    let (e2t, t2e) = loss::info_nce(logits, masks);
+    let (e2t, t2e) = match (&self.form, &self.logit_bias) {
+      (Form::DSiglip, Some(bias)) => {
+        let logits = logits + bias.val().unsqueeze::<2>().expand([rows, texts_rows]);
+        let sigmoid = loss::d_siglip(logits, masks);
+        let device = sigmoid.device();
+
+        (sigmoid, Tensor::zeros([1], &device))
+      }
+      _ => loss::info_nce(logits, masks),
+    };
     let (var, cov) = loss::vicreg(z, masks);
-    let total = (e2t.clone() + t2e.clone()).div_scalar(2.0)
-      + var.clone().mul_scalar(self.variance)
-      + cov.clone().mul_scalar(self.covariance);
+    // The sigmoid loss has one direction: it is the whole contrastive term, not half of it.
+    let contrastive = match self.form {
+      Form::DSiglip => e2t.clone(),
+      Form::InfoNce => (e2t.clone() + t2e.clone()).div_scalar(2.0),
+    };
+    let total = contrastive + var.clone().mul_scalar(self.variance) + cov.clone().mul_scalar(self.covariance);
 
     Terms {
       total,
@@ -156,31 +211,52 @@ impl Objective {
   }
 }
 
-/// Checks the settings of an InfoNCE loss.
-fn check(loss: &InfoNce) -> Result<(), ObjectiveError> {
+/// `[1]`: a learned scalar at `path`, started at `value`, on the training device of `compute`.
+fn scalar(path: &str, value: f64, compute: &Compute) -> Param<Tensor<1>> {
+  #[expect(
+    clippy::cast_possible_truncation,
+    reason = "the parameter is f32, as every weight is"
+  )]
+  let value = Tensor::<1>::from_data(TensorData::new(vec![value as f32], [1]), &compute.training());
+
+  Param::initialized(the_nn::init::param_id(path), value.require_grad())
+}
+
+/// Checks the settings every loss shares: its temperature, its largest scale and its term weights.
+fn check(temperature: f64, max_scale: f64, vicreg: &Vicreg) -> Result<(), ObjectiveError> {
   let positive = |value: f64| value.is_finite() && value > 0.0;
   let weight = |value: f64| value.is_finite() && value >= 0.0;
 
-  if !positive(loss.temperature) {
+  if !positive(temperature) {
     return Err(ObjectiveError::Config(format!(
-      "the temperature {} is not positive and finite",
-      loss.temperature
+      "the temperature {temperature} is not positive and finite"
     )));
   }
 
-  if !positive(loss.max_scale) {
+  if !positive(max_scale) {
     return Err(ObjectiveError::Config(format!(
-      "the largest scale {} is not positive and finite",
-      loss.max_scale
+      "the largest scale {max_scale} is not positive and finite"
     )));
   }
 
-  if !weight(loss.vicreg.variance) || !weight(loss.vicreg.covariance) {
+  if !weight(vicreg.variance) || !weight(vicreg.covariance) {
     return Err(ObjectiveError::Config(format!(
       "the variance and covariance weights {} and {} are not both at least 0 and finite",
-      loss.vicreg.variance, loss.vicreg.covariance
+      vicreg.variance, vicreg.covariance
     )));
   }
 
   Ok(())
+}
+
+/// Checks D-SigLIP's starting bias.
+fn check_bias(loss: &DSiglip) -> Result<(), ObjectiveError> {
+  if loss.bias.is_finite() {
+    return Ok(());
+  }
+
+  Err(ObjectiveError::Config(format!(
+    "the starting bias {} is not finite",
+    loss.bias
+  )))
 }

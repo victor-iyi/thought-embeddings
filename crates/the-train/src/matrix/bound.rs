@@ -121,7 +121,21 @@ pub(super) fn bound_of(
 /// The errors of reading the targets.
 pub(super) fn sizes(store: &Store, run: &PlannedRun) -> Result<StateSizes, TrainError> {
   let width = text_width(store, run)?;
-  let values = match run.spec.recipe.model.config() {
+  // A model whose channel count the frame decides is sized at the default count: the montages it is meant for (one
+  // kind of channel, such as the EOG ones) hold fewer.
+  let model = if run.spec.recipe.model.channels_from_frame() {
+    run
+      .spec
+      .recipe
+      .with(
+        "model.channels",
+        serde_json::json!(the_nn::config::WindowedConfig::default().channels),
+      )?
+      .model
+  } else {
+    run.spec.recipe.model.clone()
+  };
+  let values = match model.config() {
     ModelConfig::Encoder(encoder) => encoder.with_text(width).params(),
     ModelConfig::Windowed(windowed) => windowed.with_text(width).stored_values(),
   };

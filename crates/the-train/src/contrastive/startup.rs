@@ -13,13 +13,14 @@ use the_view::Role;
 
 use super::schedule::Schedule;
 use super::score::Scorer;
+use super::words::{set_subjects, word_table};
 use super::{ContrastiveError, ContrastiveFit, Inputs, Validation, montage, text_table, windowed_layout};
 use crate::error::TrainError;
 use crate::feed::{FeedMode, FeedOptions, FeedSource};
 use crate::guard::TrainFrame;
 use crate::objective::Objective;
 use crate::optim::{Stepper, lag_for};
-use crate::parts::{OptimPart, SelectPart};
+use crate::parts::OptimPart;
 use crate::recipe::Exec;
 use crate::sampler::{Sampler, sampler};
 
@@ -40,6 +41,8 @@ struct OnDevice {
   fit: FitOp,
   /// The text targets, on the device.
   texts: burn::tensor::Tensor<2>,
+  /// For word readings, each epoch row's row of `texts`.
+  words: Option<Arc<[u32]>>,
 }
 
 impl ContrastiveFit {
@@ -61,7 +64,6 @@ impl ContrastiveFit {
     let seed = inputs.spec.seed;
 
     let OptimPart::Adamw(adamw) = &recipe.optim;
-    let SelectPart::RankPercentile(select) = &recipe.select;
     let chunk = adamw.grad_cache.chunk as usize;
 
     let frame = Arc::new(TrainFrame::new(inputs.frame.clone(), &inputs.splits)?);
@@ -79,7 +81,7 @@ impl ContrastiveFit {
       cancel: Cancel::new(),
       plan_only: windowed.is_some(),
       chunk: adamw.grad_cache.chunk,
-      step_masks: true,
+      step_masks: !recipe.view.unit().is_word(),
       mode: if windowed.is_some() {
         FeedMode::Stream
       } else {
@@ -90,8 +92,8 @@ impl ContrastiveFit {
 
     let epochs = u64::from(recipe.budget.epochs);
     let accumulate = u64::from(adamw.accumulate);
-    let every = u64::from(select.every);
-    let (gallery, resamples) = (select.gallery, recipe.eval.monitor_resamples);
+    let every = u64::from(recipe.select.every());
+    let (gallery, resamples) = (recipe.select.gallery(), recipe.eval.monitor_resamples);
 
     let mut planned: Option<Result<Planned, TrainError>> = None;
     let mut validated: Option<Result<Validation, TrainError>> = None;
@@ -145,6 +147,7 @@ impl ContrastiveFit {
       stepper,
       fit,
       texts,
+      words,
     } = device;
 
     Ok(Self {
@@ -162,6 +165,7 @@ impl ContrastiveFit {
       stepper,
       fit,
       texts,
+      words,
       montage,
       schedule,
       done: 0,
@@ -192,7 +196,7 @@ fn on_device(
 ) -> Result<OnDevice, TrainError> {
   let config = recipe.model.config();
   let montage = montage(&inputs.frame, &config)?;
-  let built = Model::build(
+  let mut built = Model::build(
     &config,
     &montage,
     frame.rate_hz(),
@@ -200,11 +204,21 @@ fn on_device(
     inputs.spec.seed,
     compute,
   )?;
+
+  recipe.control.apply_to(&mut built);
+  set_subjects(&mut built, source);
+
   let model = named(built, compute);
   let objective = Objective::new(&recipe.loss, compute)?;
   let stepper = Stepper::new(&recipe.optim, &recipe.schedule, compute, recipe.exec.log_every)?.with_lag(lag(compute));
   let fit = FitOp::new(source.fit_tables(), compute)?;
-  let texts = text_table(inputs, frame, scorer, compute)?;
+  let (texts, words) = if recipe.view.unit().is_word() {
+    let (texts, words) = word_table(inputs, frame, scorer, compute)?;
+
+    (texts, Some(words))
+  } else {
+    (text_table(inputs, frame, scorer, compute)?, None)
+  };
 
   Ok(OnDevice {
     montage,
@@ -213,6 +227,7 @@ fn on_device(
     stepper,
     fit,
     texts,
+    words,
   })
 }
 
@@ -252,8 +267,15 @@ fn validation(scorer: &Scorer, spec: the_verdict::GallerySpec, resamples: u32) -
   };
   let units = rows.iter().map(|&row| readings.units[row]).collect();
 
+  let mut built = scorer.build(spec, &queries, &candidates)?;
+
+  // Validation's queries are the rows selection reads: a split over stimuli names them selected-on only after.
+  if let the_verdict::Fit::TrainStimuli { validated, .. } = &mut built.fit {
+    validated.clear();
+  }
+
   Ok(Validation {
-    built: scorer.build(spec, &queries, &candidates)?,
+    built,
     rows,
     units,
     model: ModelFit::declared(scorer.subjects(&[Role::Train])),

@@ -74,7 +74,15 @@ fn the_harmonic_code_equals_the_oracle() {
     let want = oracle.code();
 
     for (_, float, bound) in DTYPES {
-      let got = read(model.frontend.spatial_mixer.pos.forward(float));
+      let got = read(
+        model
+          .frontend
+          .as_ref()
+          .expect("a windowed front end")
+          .spatial_mixer
+          .pos
+          .forward(float),
+      );
 
       check(
         &format!("code at degree {degree} (montage {made}), {float:?}"),
@@ -105,10 +113,15 @@ fn the_spatial_mixer_equals_the_oracle() {
   let evaluate = Evaluate::new(2, &device);
 
   for (dtype, _, bound) in DTYPES {
-    let got = model.frontend.spatial_mixer.forward(
-      tensor(windows.clone(), [2, channels, samples], dtype, &device),
-      &evaluate.cx(Mode::Evaluate),
-    );
+    let got = model
+      .frontend
+      .as_ref()
+      .expect("a windowed front end")
+      .spatial_mixer
+      .forward(
+        tensor(windows.clone(), [2, channels, samples], dtype, &device),
+        &evaluate.cx(Mode::Evaluate),
+      );
 
     check(&format!("spatial mixer, {dtype:?}"), &read(got), &want, bound);
   }
@@ -142,7 +155,7 @@ fn the_raw_conformer_equals_the_oracle() {
     let evaluate = Evaluate::new(3, &device);
 
     for (dtype, _, bound) in DTYPES {
-      let got = model.frontend.forward(
+      let got = model.frontend.as_ref().expect("a windowed front end").forward(
         tensor(windows.clone(), [3, CHANNELS, WINDOW], dtype, &device),
         &evaluate.cx(Mode::Evaluate),
       );
@@ -248,7 +261,7 @@ fn the_word_stack_equals_the_oracle_with_its_key_mask() {
 
   for (dtype, _, bound) in DTYPES {
     let at: Vec<f64> = (0..rows).flat_map(|_| positions.clone()).collect();
-    let got = model.context_encoder.forward(
+    let got = model.context_encoder.as_ref().expect("a word stack").forward(
       tensor(x.clone(), [rows, slots, width], dtype, &device),
       &tensor(at, [rows, slots], dtype, &device),
       &key_mask(flags(valid.clone(), [rows, slots], &device)),

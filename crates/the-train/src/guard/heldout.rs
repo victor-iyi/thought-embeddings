@@ -42,8 +42,9 @@ impl HeldOutFrame {
   ///
   /// # Errors
   ///
-  /// [`GuardError::NotFolded`] for a frame outside any fold, [`GuardError::OtherFold`] for a frame folded on another
-  /// subject than the run's, and the errors of reading the run's record.
+  /// [`GuardError::NotFolded`] for a frame outside any fold, [`GuardError::OtherSplit`] for a frame folded in another
+  /// split (protocol, share or seed) than the run's, [`GuardError::OtherFold`] for a frame folded on another subject
+  /// than the run's, and the errors of reading the run's record.
   pub fn new(frame: Frame, run: &FinishedRun) -> Result<Self, TrainError> {
     let (spec, _) = card_spec(run)?;
 
@@ -57,6 +58,24 @@ impl HeldOutFrame {
   ///
   /// As [`new`](Self::new), but for reading the record.
   pub(crate) fn of(frame: Frame, _run: &FinishedRun, spec: &RunSpec) -> Result<Self, TrainError> {
+    // The split first: a fold of another split (another seed or share of held-out stimuli) can test sentences the
+    // run trained on, and nothing about its test subject would show it.
+    let wanted = spec.split()?;
+
+    match frame.split() {
+      None => return Err(GuardError::NotFolded.into()),
+      Some(split) if *split != wanted => {
+        return Err(
+          GuardError::OtherSplit {
+            run: format!("{wanted:?}"),
+            frame: format!("{split:?}"),
+          }
+          .into(),
+        );
+      }
+      Some(_) => {}
+    }
+
     let held = frame
       .role(Role::Test)
       .first()
@@ -66,6 +85,8 @@ impl HeldOutFrame {
     match held {
       None if frame.fold_index().is_none() => return Err(GuardError::NotFolded.into()),
       Some(subject) if subject == spec.held_out => {}
+      // A split over stimuli tests every subject: its one fold is named for the stimuli, not a subject.
+      Some(_) if spec.held_out == the_view::STIMULI_FOLD => {}
       other => {
         return Err(
           GuardError::OtherFold {

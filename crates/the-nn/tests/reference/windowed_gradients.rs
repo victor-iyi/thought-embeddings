@@ -89,10 +89,17 @@ fn the_windowed_models_gradients_equal_central_differences_of_the_oracle() {
   let inputs = test_inputs();
   let upstream = uniform(SEED, 62, ROWS * TEXT, 1.0);
 
-  assert!(
-    !model.frontend.spatial_mixer.pos.harmonics.is_require_grad(),
-    "the harmonics are a constant"
-  );
+  let harmonics = &model
+    .frontend
+    .as_ref()
+    .expect("a windowed front end")
+    .spatial_mixer
+    .pos
+    .harmonics;
+
+  let harmonics_id = harmonics.id;
+
+  assert!(!harmonics.is_require_grad(), "the harmonics are a constant");
 
   // The windows enter after the fit, which reads f32 samples only; with the identity fit they are the samples.
   let windows = tensor(
@@ -114,9 +121,7 @@ fn the_windowed_models_gradients_equal_central_differences_of_the_oracle() {
   let parameters = GradientsParams::from_grads(gradients, &model);
 
   assert!(
-    parameters
-      .get::<2>(model.frontend.spatial_mixer.pos.harmonics.id)
-      .is_none(),
+    parameters.get::<2>(harmonics_id).is_none(),
     "no gradient reaches the harmonics"
   );
 

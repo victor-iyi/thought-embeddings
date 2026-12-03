@@ -297,6 +297,7 @@ pub(crate) fn identity_fit(channels: usize, compute: &Compute) -> Result<FitOp, 
     class_group: vec![0],
     class_recording: vec![0],
     channels,
+    clamp: None,
   };
 
   FitOp::new(&tables, compute).map_err(BenchError::other)

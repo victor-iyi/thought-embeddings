@@ -15,7 +15,7 @@ use the_store::{Cancel, Key, Store};
 use the_verdict::artifacts::text::TextProvider;
 use the_view::View;
 
-use crate::catalog::{Catalog, FoldNames, PlanOptions, Protocol, ProtocolName};
+use crate::catalog::{Arm, Catalog, FoldNames, PlanOptions, Protocol, ProtocolName};
 use crate::error::TrainError;
 use crate::keys::{InputRole, RunSpec};
 use prime::{Primed, primed};
@@ -162,7 +162,8 @@ pub fn plan(
     .iter()
     .map(FoldNames::from)
     .collect();
-  let specs = catalog.specs(experiment, dataset, &folds, options)?;
+  let options = runnable_arms(&view, experiment, dataset, &entry.arms, options)?;
+  let specs = catalog.specs(experiment, dataset, &folds, &options)?;
 
   let prepared = primed(store, &specs, provider, cancel)?;
   let runs: Vec<PlannedRun> = specs
@@ -254,6 +255,50 @@ fn protocol_of<'a>(
     (None, [only]) => catalog.protocol(only),
     (None, _) => Err(fail("is scored under several protocols: name one".to_owned()).into()),
   }
+}
+
+/// `options` narrowed to the arms the dataset runs: an arm whose own requirements the dataset lacks is planned out
+/// when no arm is named, and refused when it is.
+///
+/// # Errors
+///
+/// [`PlanError::Unmet`] for a named arm the dataset cannot run.
+fn runnable_arms(
+  view: &View,
+  experiment: &str,
+  dataset: &str,
+  arms: &[Arm],
+  options: &PlanOptions,
+) -> Result<PlanOptions, TrainError> {
+  let capabilities = &view.dataset().index().capabilities;
+
+  let names: Vec<String> = match &options.arms {
+    None => arms
+      .iter()
+      .filter(|arm| arm.runs_on(capabilities))
+      .map(|arm| arm.name.clone())
+      .collect(),
+    Some(names) => {
+      if let Some(arm) = arms
+        .iter()
+        .find(|arm| names.contains(&arm.name) && !arm.runs_on(capabilities))
+      {
+        check_requirements(
+          view,
+          &format!("{experiment}, arm {}", arm.name),
+          dataset,
+          arm.requires.iter(),
+        )?;
+      }
+
+      names.clone()
+    }
+  };
+
+  Ok(PlanOptions {
+    arms: Some(names),
+    ..options.clone()
+  })
 }
 
 /// Checks `requires` against the dataset's own index.

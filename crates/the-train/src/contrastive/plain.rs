@@ -8,11 +8,11 @@ use the_nn::model::Model;
 use the_runs::artifacts::{NO_ROLE, read_embeddings, run_producer};
 use the_store::{Artifact, Cancel, Determinism, Key, NpyWriter, Outcome, Recipe as StoreRecipe, Store};
 use the_verdict::UnitReadings;
-use the_verdict::artifacts::{scored_readings, unit_readings};
 use the_view::{Fitted, Frame, Role, View};
 
 use super::fold::FoldEmbedder;
 use super::inputs::{Folded, folded, montage, named, on_tasks};
+use super::words::fold_readings;
 use crate::error::TrainError;
 use crate::evaluate::StoredEmbeddings;
 use crate::guard::ModelFrame;
@@ -77,7 +77,8 @@ pub(crate) fn built_over(
   let config = recipe.model.config();
   let montage = montage(frame, &config)?;
   let rate_hz = frame.rate_hz();
-  let model = Model::build(&config, &montage, rate_hz, text_dim, seed, compute)?;
+  let mut model = Model::build(&config, &montage, rate_hz, text_dim, seed, compute)?;
+  recipe.control.apply_to(&mut model);
 
   Ok(FrameModel {
     model,
@@ -176,7 +177,7 @@ pub fn embed_with(
 ) -> Result<ModelEmbedded, TrainError> {
   let view = on_tasks(View::open(store, &spec.dataset)?, &spec.tasks, cancel)?;
   let Folded { frame, fitted, .. } = folded(&view, spec)?;
-  let readings = scored_readings(store, &frame, unit_readings(store, &view, &frame, cancel)?, false)?;
+  let readings = fold_readings(store, &view, &frame, &spec.recipe, Some(false), cancel)?;
   let weights = the_nn::weights::digest(model)?;
   let recipe = embeddings_recipe(store, weights, spec, &frame, fitted.as_ref())?;
 

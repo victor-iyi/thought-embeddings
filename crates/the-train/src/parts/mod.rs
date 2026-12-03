@@ -6,13 +6,13 @@
 //! | --- | --- |
 //! | `eval` | `verdict` |
 //! | `fit` | `euclidean` (only under the `enrollment` protocol), `none`, `zscore` |
-//! | `loss` | `info_nce` |
-//! | `model` | `encoder`, `windowed` |
+//! | `loss` | `dsiglip`, `info_nce` |
+//! | `model` | `brainmodule`, `encoder`, `windowed` |
 //! | `optim` | `adamw` |
-//! | `program` | `contrastive` |
+//! | `program` | `contrastive`, `ridge` |
 //! | `sampler` | `length_bands`, `uniform` |
 //! | `schedule` | `constant`, `warmup_cosine` |
-//! | `select` | `rank_percentile` |
+//! | `select` | `balanced_top`, `rank_percentile` |
 //! | `text` | `registry` |
 //! | `view` | `fixation`, `trial` |
 
@@ -31,10 +31,12 @@ use the_store::Closed;
 
 pub(crate) use macros::{part, slot};
 pub use model::ModelPart;
-pub use score::{Eval, Floors, Probe, Program, RankPercentile, Registry, SelectPart, TextPart};
+pub use score::{
+  BalancedTop, Eval, Floors, Probe, Program, RankPercentile, Registry, SelectPart, TextPart, WORD_LAYER,
+};
 pub use train::{
-  Adamw, Constant, Decay, Euclidean, FitPart, GradCache, InfoNce, LengthBands, LossPart, NoFit, OptimPart, SamplerPart,
-  SchedulePart, Uniform, Vicreg, WarmupCosine, ZScore,
+  Adamw, Candidates, Constant, DSiglip, Decay, Euclidean, FitPart, GradCache, InfoNce, LengthBands, LossPart, NoFit,
+  OptimPart, SamplerPart, SchedulePart, Uniform, Vicreg, WarmupCosine, ZScore,
 };
 pub use view::{FixationView, TrialView, Unit, ViewPart, ViewWindow};
 
@@ -426,11 +428,15 @@ mod tests {
     assert_eq!(
       listed,
       [
-        r#"loss.info_nce ["text.sentence|text.label"]"#,
+        r#"loss.dsiglip ["text.sentence|text.word|text.label"]"#,
+        r#"loss.info_nce ["text.sentence|text.word|text.label"]"#,
+        r#"model.brainmodule ["montage.positions"]"#,
         r#"model.encoder ["montage.positions"]"#,
         r#"model.windowed ["montage.positions"]"#,
         r#"program.contrastive ["subjects.multi","stimuli.shared"]"#,
-        r#"text.registry ["text.sentence|text.label"]"#,
+        r#"program.ridge ["subjects.multi","stimuli.shared"]"#,
+        r#"select.balanced_top ["text.word"]"#,
+        r#"text.registry ["text.sentence|text.word|text.label"]"#,
         r#"view.fixation ["neural.fixation"]"#,
         r#"view.trial ["neural.trial|neural.sentence"]"#,
       ]
@@ -447,7 +453,7 @@ mod tests {
 
     assert_eq!(trial.needs().to_string(), "neural.trial");
     assert_eq!(label.needs().to_string(), "text.label");
-    assert_eq!(Unit::NAMES, ["sentence", "trial"]);
+    assert_eq!(Unit::NAMES, ["sentence", "trial", "word"]);
 
     Ok(())
   }

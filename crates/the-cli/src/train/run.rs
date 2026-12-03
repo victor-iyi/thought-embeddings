@@ -16,8 +16,10 @@ use the::store::Closed;
 use the::store::{Cancel, Key, Store};
 use the::train::catalog::ProtocolName;
 use the::train::evaluate::GalleryReadings;
+use the::train::parts::Program;
 use the::train::recipe::{DeviceName, FeedMode};
 use the::train::{Outcome, RunSpec};
+use the::verdict::artifacts::text::TextProvider;
 
 use super::spec::{Wanted, spec};
 use super::{STOPPED, compute_beside, provider_over, requested};
@@ -240,6 +242,12 @@ fn trained(
   cancel: &Cancel,
 ) -> Result<ExitCode> {
   let provider = provider_over(registry, compute);
+
+  // The ridge baseline trains no model and has no lifecycle: it is fitted in closed form, or found.
+  if spec.recipe.program == Program::Ridge {
+    return ridge(store, spec, &provider, json, cancel);
+  }
+
   let exec = spec.recipe.exec.clone();
 
   // The inputs are prepared once: their key names the run here, and the same inputs train it.
@@ -336,6 +344,40 @@ fn trained(
   }
 
   Ok(code)
+}
+
+/// Fits the ridge program of `spec` (or finds it) and prints its report: rows per role, the chosen strength, a grid
+/// edge, and each gallery's scorecard key.
+///
+/// # Errors
+///
+/// The errors of [`the::train::ridge::ridge`] and of writing the output.
+fn ridge(store: &Store, spec: &RunSpec, provider: &dyn TextProvider, json: bool, cancel: &Cancel) -> Result<ExitCode> {
+  let (report, key) = the::train::ridge::ridge(store, spec, provider, cancel)?;
+
+  if json {
+    emit(&report)?;
+
+    return Ok(ExitCode::SUCCESS);
+  }
+
+  let [train, validation, test] = report.rows;
+  anstream::println!("ridge {} ({key})", spec.name());
+  anstream::println!(
+    "readings: {train} train, {validation} validation, {test} test; {} features each",
+    report.features
+  );
+  anstream::println!("strength {} (edge: {:?})", report.ridge, report.edge);
+
+  for (label, card) in &report.cards {
+    anstream::println!("scorecard {label}: {card}");
+  }
+
+  for missing in &report.floors_missing {
+    anstream::println!("floor not computed: {missing}");
+  }
+
+  Ok(ExitCode::SUCCESS)
 }
 
 /// The lines that name the run under `key` on stderr: its id and name, and, when the local store already holds

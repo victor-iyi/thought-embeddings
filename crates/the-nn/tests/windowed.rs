@@ -56,6 +56,7 @@ fn tiny() -> WindowedConfig {
     },
     head: HeadConfig::Plain { hidden: 20 },
     dropout: 0.1,
+    brain: None,
   }
 }
 
@@ -68,6 +69,7 @@ fn identity_fit(channels: usize) -> FitOp {
     class_group: vec![0],
     class_recording: vec![0],
     channels,
+    clamp: None,
   };
 
   FitOp::new(&tables, compute()).expect("valid tables")

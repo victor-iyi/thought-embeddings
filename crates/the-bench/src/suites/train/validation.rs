@@ -8,7 +8,6 @@
 //! reading, so the floor that maps gaze to texts is fitted and ranked like a run on a dataset with a gaze route.
 
 use the::store::{Cancel, Key, Store};
-use the::train::parts::SelectPart;
 use the::train::recipe::Recipe;
 use the::verdict::{
   Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, GAZE_WIDTH, Gallery, GallerySpec,
@@ -212,9 +211,7 @@ impl Fold {
 
 /// The recipe's selection gallery and the resamples of a validation interval.
 fn selection(recipe: &Recipe) -> (GallerySpec, u32) {
-  let SelectPart::RankPercentile(select) = &recipe.select;
-
-  (select.gallery, recipe.eval.monitor_resamples)
+  (recipe.select.gallery(), recipe.eval.monitor_resamples)
 }
 
 /// The benchmark `evaluate/validation`.

@@ -204,7 +204,8 @@ pub(crate) fn model_only(
   let rate_hz = inputs.frame.rate_hz();
   let skeleton = skeleton(&config, &montage, rate_hz, inputs.text.dim, compute)?;
   let bytes = read_state_file(run.artifact(), weights.file())?;
-  let (model, _) = from_bpk(skeleton, &bytes, compute)?;
+  let (mut model, _) = from_bpk(skeleton, &bytes, compute)?;
+  inputs.spec.recipe.control.apply_to(&mut model);
 
   Ok(FrameModel {
     model: model.valid(),

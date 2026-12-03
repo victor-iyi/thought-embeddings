@@ -122,6 +122,7 @@ use crate::windowed::WindowedEncoder;
 /// #     class_group: vec![0],
 /// #     class_recording: vec![0],
 /// #     channels,
+/// #     clamp: None,
 /// #   };
 /// #
 /// #   Ok(FitOp::new(&tables, compute)?)
@@ -159,6 +160,7 @@ use crate::windowed::WindowedEncoder;
 ///   words: StackConfig { width: 8, heads: 2, layers: 1, kernel: None, stride: None },
 ///   head: HeadConfig::Plain { hidden: 6 },
 ///   dropout: 0.1,
+///   brain: None,
 /// });
 ///
 /// for config in [encoder, windowed] {

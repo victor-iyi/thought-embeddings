@@ -354,15 +354,18 @@ impl Stepper {
   }
 }
 
-/// The float parameters of `module`: the count [`Stepper::restore`] expects for it.
+/// The trained float parameters of `module`, the count [`Stepper::restore`] expects for it: a constant carried as a
+/// parameter (one that requires no gradient) never gets an optimiser state, so it is not counted.
 #[must_use]
 pub fn parameters<M: Module>(module: &M) -> usize {
-  /// Counts float parameters.
+  /// Counts float parameters that require a gradient.
   struct Count(usize);
 
   impl ModuleVisitor for Count {
-    fn visit_float<const D: usize>(&mut self, _param: &Param<Tensor<D>>) {
-      self.0 += 1;
+    fn visit_float<const D: usize>(&mut self, param: &Param<Tensor<D>>) {
+      if param.is_require_grad() {
+        self.0 += 1;
+      }
     }
   }
 

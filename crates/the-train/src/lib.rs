@@ -23,6 +23,7 @@ pub mod optim;
 pub mod parts;
 pub mod plan;
 pub mod recipe;
+pub mod ridge;
 pub mod sampler;
 #[cfg(feature = "testing")]
 pub mod testing;

@@ -14,7 +14,7 @@ use the_compute::{Compute, NUMERICS_EPOCH};
 use the_runs::artifacts::report_recipe;
 use the_store::{Artifact, Cancel, Determinism, Key, Outcome, Store};
 use the_verdict::artifacts::report::{Report as VerdictReport, ReportNotes, read_report, write_report};
-use the_verdict::{Embeddings, ModelFit, Normalised, Readings, Scorecard, VerdictError, length_probe};
+use the_verdict::{Embeddings, ModelFit, Normalised, Readings, Scorecard, VerdictError, length_probe_over};
 use the_view::Role;
 
 pub use embed::{EmbedRole, Embedded, StoredEmbeddings, embed, embed_with_readings};
@@ -61,6 +61,10 @@ pub enum EvaluateError {
     /// Why.
     reason: String,
   },
+
+  /// The labels of the embedded rows could not be joined or published.
+  #[error(transparent)]
+  Labels(the_runs::RunsError),
 }
 
 // A fold that holds stimuli out keeps the training subjects' readings of them out of training. Never trained on, they
@@ -355,7 +359,13 @@ pub(crate) fn score_leg(
   if spec.recipe.eval.probes.contains(&Probe::Length) {
     let train = readings.with_role(Role::Train);
 
-    match length_probe(&vectors, &readings.readings, &train, &queries, cancel) {
+    match length_probe_over(
+      &vectors,
+      &readings.readings,
+      (&train, &queries),
+      scorer.fit.held_out(),
+      cancel,
+    ) {
       Ok(probe) => probes.push(probe),
       Err(VerdictError::NotApplicable(reason)) => missing.push(format!("probe length: {reason}")),
       Err(error) => return Err(error.into()),

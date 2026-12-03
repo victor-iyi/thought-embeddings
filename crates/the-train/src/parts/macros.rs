@@ -4,13 +4,14 @@
 /// Declares a table's struct (serde, `deny_unknown_fields`, every field defaulted) and its
 /// [`Fields`](crate::parts::Fields) rows from the same lines, so the parser and the listing cannot drift.
 ///
-/// Each field is written `name: Type = default_expression, "default as TOML", "doc"`. A test parses every default
-/// text back and compares it with the default value.
+/// Each field is written `name: Type = default_expression, "default as TOML", "doc"`, after any attributes of its
+/// own (a `#[serde(skip_serializing_if = ...)]` that keeps a field added later out of every older key). A test
+/// parses every default text back and compares it with the default value.
 macro_rules! part {
   (
     $(#[$meta:meta])*
     $vis:vis struct $name:ident {
-      $( $field:ident : $ty:ty = $default:expr, $text:literal, $doc:literal; )*
+      $( $(#[$fmeta:meta])* $field:ident : $ty:ty = $default:expr, $text:literal, $doc:literal; )*
     }
   ) => {
     $(#[$meta])*
@@ -19,6 +20,7 @@ macro_rules! part {
     $vis struct $name {
       $(
         #[doc = $doc]
+        $(#[$fmeta])*
         pub $field: $ty,
       )*
     }

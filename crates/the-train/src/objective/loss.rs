@@ -1,5 +1,5 @@
-//! The loss's arithmetic on the device: the two InfoNCE directions over the `[B, U]` logits, and the variance and
-//! covariance terms. Every reduction to a scalar is [`sum_all`]; softmax and log-sum-exp run in f32.
+//! The loss's arithmetic on the device: the two InfoNCE directions or D-SigLIP over the `[B, U]` logits, and the
+//! variance and covariance terms. Every reduction to a scalar is [`sum_all`]; softmax and log-sum-exp run in f32.
 
 use burn::tensor::{Bool, Int, Tensor, activation};
 use the_compute::ops::sum_all;
@@ -57,6 +57,22 @@ pub(super) fn info_nce(logits: Tensor<2>, masks: &StepMasks) -> (Tensor<1>, Tens
   let t2e = sum_all((rivals - readers) * masks.readers.clone()).div_scalar(anchors);
 
   (e2t, t2e)
+}
+
+/// D-SigLIP over `logits` (`[B, U]`, scale and bias applied): each real anchor's own text a positive and every other
+/// kept text a negative.
+///
+/// ```text
+/// L_sig = - 1/|V| sum_{i in V} sum_{u kept} log sigmoid(y_iu l[i, u])      y_iu = +1 for i's own text, else -1
+/// ```
+///
+/// A text read several times in the step is one column, so a reading is never scored against a repeat of its own word.
+pub(super) fn d_siglip(logits: Tensor<2>, masks: &StepMasks) -> Tensor<1> {
+  let anchors = f64::from(masks.anchors);
+  let sign = masks.own.clone().float().mul_scalar(2.0).sub_scalar(1.0);
+  let per_pair = activation::log_sigmoid(logits * sign).mask_fill(masks.keep.clone().bool_not(), 0.0);
+
+  sum_all(per_pair).neg().div_scalar(anchors)
 }
 
 /// The variance and covariance terms on `u` (`[B, d]`, before normalisation) over the real rows: `(L_var, L_cov)`.

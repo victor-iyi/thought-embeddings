@@ -91,6 +91,7 @@ use crate::init::param_id;
 ///   words: StackConfig { width: 8, heads: 2, layers: 1, kernel: None, stride: None },
 ///   head: HeadConfig::Plain { hidden: 6 },
 ///   dropout: 0.1,
+///   brain: None,
 /// });
 ///
 /// for config in [encoder, windowed] {

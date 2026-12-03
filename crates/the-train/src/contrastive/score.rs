@@ -1,19 +1,24 @@
 //! Scoring a run's embeddings through Verdict: one gallery, its default floors (the gaze floor among them when the
 //! frame has a gaze route), the run's model fit, as a stored `verdict.scorecard` with its key.
 
+use std::sync::Arc;
+
+use the_ir::ContentId;
 use the_store::{Artifact, Cancel, Key, Npy, Store};
 use the_verdict::artifacts::StoredUnitReadings;
 use the_verdict::artifacts::report::GazeNote;
 use the_verdict::artifacts::text::{TEXT_VECTORS, read_pieces, read_text_vectors};
 use the_verdict::{
-  Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, GAZE_WIDTH, Gallery, GallerySpec,
-  GazeFeatures, ModelFit, NamedFeatures, Normalised, PieceCounts, ScorecardRequest, ScoringContext, TextTargets,
-  TextVectors, TooFewTexts, UnitReadings, cached_scorecard, features_to_text_rows, has_gaze_route, stored_gaze,
+  Bootstrap, CachedScorecard, Cosine, Embeddings, Fit, FloorInputs, FloorSpec, Frequencies, GAZE_WIDTH, Gallery,
+  GallerySpec, GazeFeatures, ModelFit, NamedFeatures, Normalised, PieceCounts, ScorecardRequest, ScoringContext,
+  TextTargets, TextVectors, TooFewTexts, UnitReadings, WordFacts, WordFloor, cached_scorecard, features_to_text_rows,
+  has_gaze_route, stored_gaze, stored_word_gaze,
 };
-use the_view::Role;
+use the_view::{Role, View};
 
 use super::ContrastiveError;
 use super::inputs::Inputs;
+use crate::catalog::ProtocolName;
 use crate::error::TrainError;
 use crate::parts::FitPart;
 
@@ -43,6 +48,9 @@ pub(crate) struct Scorer {
   pub unfloored: Option<String>,
   /// What every card declares was fitted before scoring.
   pub fit: Fit,
+  /// For word readings, each word's training frequency and length in characters: what a vocabulary gallery is cut
+  /// by and the word floors read. `None` for sentence readings.
+  pub words: Option<Arc<WordFacts>>,
 }
 
 /// One gallery to score: which, its queries and the readings its candidates come from, and how.
@@ -69,6 +77,9 @@ pub(crate) struct Built {
   pub gallery: Gallery,
   /// The candidate texts' vectors, for a text gallery; a reader gallery ranks the embeddings themselves.
   pub universe: Option<Normalised>,
+  /// What its cards declare was fitted: the scorer's, or for validation under a split over stimuli the same without
+  /// the validation rows, which are its queries.
+  pub fit: Fit,
 }
 
 impl Scorer {
@@ -101,10 +112,22 @@ impl Scorer {
       (FitPart::NoFit(_), false) => Fit::None,
     };
 
+    // A split over stimuli trains every subject, so what the model saw is named by its stimuli: the training rows,
+    // which the model and any z-score saw, and the validation rows it was selected on.
+    let fit = match fit {
+      Fit::TrainSplit { .. } | Fit::None if inputs.spec.protocol.name == ProtocolName::HoldOutStimuli => {
+        Fit::TrainStimuli {
+          rows: rows(Role::Train),
+          validated: rows(Role::Validation),
+        }
+      }
+      fit => fit,
+    };
+
     // A floor is compared on the score's basis, and Verdict fits every gaze floor on the train split: a run whose
     // cards declare another fit cannot list one, so none is asked for, its features are never built, and the report
     // says why.
-    let floored = routed && matches!(fit, Fit::TrainSplit { .. });
+    let floored = routed && fit.train_rows().is_some();
 
     // The three reads are independent; their errors are taken in the order they were read one after another.
     let (vectors, (pieces, gaze)) = rayon::join(
@@ -135,7 +158,12 @@ impl Scorer {
               return Ok(None);
             }
 
-            let found = stored_gaze(store, &inputs.view, &inputs.frame, &stored, cancel)?;
+            // A word reading's gaze is its own fixation's; a sentence reading's, every fixation of the sentence.
+            let found = if inputs.spec.recipe.view.unit().is_word() {
+              stored_word_gaze(store, &inputs.view, &inputs.frame, &stored, cancel)?
+            } else {
+              stored_gaze(store, &inputs.view, &inputs.frame, &stored, cancel)?
+            };
 
             Ok(found.map(|gaze| gaze.features))
           },
@@ -146,6 +174,13 @@ impl Scorer {
 
     let readings = stored.readings;
     let rows = |role: Role| readings.with_role(role);
+    let words = inputs
+      .spec
+      .recipe
+      .view
+      .unit()
+      .is_word()
+      .then(|| Arc::new(word_facts(&readings, &rows(Role::Train), &vectors, &inputs.view)));
     let unfloored = if routed && !floored {
       Some(format!(
         "{GAZE}: the gaze floors need a fit on the train split; this run's fit is {}",
@@ -172,6 +207,7 @@ impl Scorer {
       gaze,
       unfloored,
       fit,
+      words,
     })
   }
 
@@ -210,15 +246,33 @@ impl Scorer {
   pub(crate) fn build(&self, spec: GallerySpec, queries: &[usize], candidates: &[usize]) -> Result<Built, TrainError> {
     let readings = &self.readings.readings;
 
+    // A vocabulary of words: the most frequent training words among every word with a vector.
+    if let (GallerySpec::Vocab { .. }, Some(words)) = (spec, &self.words) {
+      let texts = &self.vectors.ids;
+      let gallery = Gallery::vocab(spec, readings, queries, texts, words.frequencies())?;
+
+      return Ok(Built {
+        spec,
+        gallery: gallery.with_words(Arc::clone(words)),
+        universe: Some(Normalised::new(self.text_rows(texts)?)),
+        fit: self.fit.clone(),
+      });
+    }
+
     if spec.is_text() {
       let texts = texts_of(&self.readings, candidates);
       let lengths = Gallery::text_lengths_of(readings, candidates, &texts);
-      let gallery = Gallery::text(spec, readings, queries, &texts, &lengths)?;
+      let mut gallery = Gallery::text(spec, readings, queries, &texts, &lengths)?;
+
+      if let Some(words) = &self.words {
+        gallery = gallery.with_words(Arc::clone(words));
+      }
 
       return Ok(Built {
         spec,
         gallery,
         universe: Some(Normalised::new(self.text_rows(&texts)?)),
+        fit: self.fit.clone(),
       });
     }
 
@@ -226,6 +280,7 @@ impl Scorer {
       spec,
       gallery: Gallery::cross_reader(spec, readings, queries, candidates)?,
       universe: None,
+      fit: self.fit.clone(),
     })
   }
 
@@ -278,10 +333,15 @@ impl Scorer {
       pieces: self.pieces.as_ref(),
       features,
     };
-    let floors = FloorSpec::defaults_for(built.spec, &inputs);
+    let mut floors = FloorSpec::defaults_for(built.spec, &inputs);
+
+    if built.gallery.words().is_some() {
+      floors.extend(WordFloor::defaults().map(|word| FloorSpec::Word { word }));
+    }
+
     let context = ScoringContext {
       dataset: self.dataset.clone(),
-      fit: self.fit.clone(),
+      fit: built.fit.clone(),
       model: model.clone(),
       bootstrap: Bootstrap {
         resamples,
@@ -381,11 +441,24 @@ impl Scorer {
   }
 }
 
+/// What the word floors and a vocabulary read of each word: its frequency among the training readings `train`, and the
+/// length in characters of every word with a vector, read from the dataset's text table.
+fn word_facts(readings: &UnitReadings, train: &[usize], vectors: &TextVectors, view: &View) -> WordFacts {
+  let texts = view.dataset().texts();
+  let words = vectors
+    .ids
+    .iter()
+    .filter_map(|&id| texts.get(ContentId(id)).map(|(_, text)| (id, text)));
+
+  WordFacts::new(Frequencies::of(&readings.readings, train), words)
+}
+
 /// How a card declares `fit` was made, in a report's words.
 fn fit_name(fit: &Fit) -> &'static str {
   match fit {
     Fit::None => "none",
     Fit::TrainSplit { .. } => "on the train split",
+    Fit::TrainStimuli { .. } => "on the training stimuli",
     Fit::Enrollment { .. } => "by enrollment",
   }
 }

@@ -1,9 +1,11 @@
 //! The fit as device arithmetic: the feed packs samples without it, and both feeds run this same operation.
 //!
 //! ```text
-//! x' = ((x - shift[g]) * scale[g]) * good[r] * valid                z-score
-//! x' = ((x - shift[g]) matmul matrix[g]^T) * good[r] * valid        Euclidean alignment
+//! x' = clamp((x - shift[g]) * scale[g]) * good[r] * valid               z-score
+//! x' = clamp((x - shift[g]) matmul matrix[g]^T) * good[r] * valid       Euclidean alignment
 //! ```
+//!
+//! `clamp` holds a value within `-limit..=limit` when the tables carry a limit, and is the identity otherwise.
 //!
 //! `g` is a window's fit group and `r` its recording, both read from its class. The tables are expanded to one row
 //! per class on the host once, so a tile needs one gather per table.
@@ -38,6 +40,8 @@ pub struct FitTables {
   pub class_recording: Vec<u32>,
   /// Channels, `C`.
   pub channels: usize,
+  /// The bound every fitted value is held within, when the fit is clamped; `None` clamps nothing.
+  pub clamp: Option<f32>,
 }
 
 impl FitTables {
@@ -65,7 +69,7 @@ impl FitTables {
   /// # Errors
   ///
   /// [`BatchError::Table`] for a length that does not match, [`BatchError::Class`] for a class that points past a
-  /// table, [`BatchError::NotFinite`] for a value that is not finite.
+  /// table, [`BatchError::NotFinite`] for a value that is not finite or a clamp that is not finite and positive.
   pub fn check(&self) -> Result<(), NnError> {
     let (channels, groups, recordings) = (self.channels, self.groups(), self.recordings());
 
@@ -88,6 +92,12 @@ impl FitTables {
       if !values.iter().all(|value| value.is_finite()) {
         return Err(BatchError::NotFinite { table: name }.into());
       }
+    }
+
+    if let Some(limit) = self.clamp
+      && !(limit.is_finite() && limit > 0.0)
+    {
+      return Err(BatchError::NotFinite { table: "clamp" }.into());
     }
 
     for (class, (group, recording)) in self.class_group.iter().zip(&self.class_recording).enumerate() {
@@ -130,6 +140,8 @@ pub struct FitOp {
   good: Tensor<2>,
   /// `[K]`: `C / good channels` of each class's recording, the gain that keeps a montage's total power.
   gain: Tensor<1>,
+  /// The bound every fitted value is held within, when set.
+  clamp: Option<f32>,
 }
 
 impl FitOp {
@@ -193,10 +205,12 @@ impl FitOp {
       scale,
       good: Tensor::from_data(TensorData::new(good, [classes, channels]), device),
       gain: Tensor::from_data(TensorData::new(gain, [classes]), device),
+      clamp: tables.clamp,
     })
   }
 
-  /// The fitted samples of `tile`, `[W, s n + k - s, C]` in f32: bad channels and invalid samples read zero.
+  /// The fitted samples of `tile`, `[W, s n + k - s, C]` in f32, held within the clamp when one is set: bad channels
+  /// and invalid samples read zero.
   #[must_use]
   pub fn forward(&self, tile: &Tile) -> Tensor<3> {
     let class = tile.class.clone();
@@ -207,6 +221,10 @@ impl FitOp {
     let scaled = match &self.scale {
       ScaleOp::Diagonal(scale) => centred * scale.clone().select(0, class).unsqueeze_dim::<3>(1),
       ScaleOp::Full(matrix) => crate::precision::matmul(centred, matrix.clone().select(0, class)),
+    };
+    let scaled = match self.clamp {
+      Some(limit) => scaled.clamp(-limit, limit),
+      None => scaled,
     };
 
     scaled * good * valid

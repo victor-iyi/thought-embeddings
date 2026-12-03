@@ -89,6 +89,7 @@ fn models(compute: &Compute) -> Result<Vec<Model>> {
     },
     head: HeadConfig::Plain { hidden: 6 },
     dropout: 0.1,
+    brain: None,
   });
 
   [encoder, windowed]

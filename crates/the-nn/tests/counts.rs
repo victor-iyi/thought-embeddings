@@ -29,6 +29,7 @@ const DEFAULT_PARAMS: u64 = 3_855_145;
 const WINDOWED_PARAMS: WindowedParams = WindowedParams {
   mixer: 509_607,
   conformer: 156_696,
+  brain: 0,
   words: 3_159_552,
   pool: 257,
   head: 525_568,

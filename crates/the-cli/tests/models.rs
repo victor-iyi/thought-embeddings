@@ -323,11 +323,14 @@ fn targets_and_pieces_have_no_default_model_and_refuse_what_they_cannot_find() -
       "--model",
       "tiny-bert",
       "--level",
-      "word",
+      "paragraph",
     ],
     2,
   )?;
-  assert!(stderr.contains("sentence") && stderr.contains("label"), "{stderr}");
+  assert!(
+    ["sentence", "label", "word"].iter().all(|level| stderr.contains(level)),
+    "a level that is not one names the three that are: {stderr}"
+  );
 
   Ok(())
 }

@@ -15,24 +15,38 @@ pub enum Program {
   #[default]
   #[serde(rename = "contrastive")]
   Contrastive,
+  /// The linear baseline: each conditioned epoch flattened and mapped to its target by ridge regression.
+  #[serde(rename = "ridge")]
+  Ridge,
 }
 
 impl Program {
   /// One row per part of the slot, in kind order.
-  pub const PARTS: &'static [PartInfo] = &[PartInfo {
-    slot: Slot::Program,
-    kind: "contrastive",
-    version: 1,
-    summary: "Contrastive training of the thought encoder against frozen text vectors",
-    fields: &[],
-    requires: Needs(&[&[Capability::SubjectsMulti], &[Capability::StimuliShared]]),
-  }];
+  pub const PARTS: &'static [PartInfo] = &[
+    PartInfo {
+      slot: Slot::Program,
+      kind: "contrastive",
+      version: 1,
+      summary: "Contrastive training of the thought encoder against frozen text vectors",
+      fields: &[],
+      requires: Needs(&[&[Capability::SubjectsMulti], &[Capability::StimuliShared]]),
+    },
+    PartInfo {
+      slot: Slot::Program,
+      kind: "ridge",
+      version: 1,
+      summary: "The linear baseline: each conditioned epoch flattened and mapped to its target by ridge regression",
+      fields: &[],
+      requires: Needs(&[&[Capability::SubjectsMulti], &[Capability::StimuliShared]]),
+    },
+  ];
 
   /// The part's row in [`PARTS`](super::PARTS).
   #[must_use]
   pub const fn info(self) -> &'static PartInfo {
     match self {
       Self::Contrastive => &Self::PARTS[0],
+      Self::Ridge => &Self::PARTS[1],
     }
   }
 
@@ -49,11 +63,27 @@ impl Program {
   }
 }
 
+/// The hidden layer word targets are read at by default: the middle of a twelve-layer base model.
+pub const WORD_LAYER: u32 = 6;
+
+/// Whether `layer` is [`WORD_LAYER`]: the default is left out of a recipe's keyed form, so every key made before the
+/// field existed stands.
+#[expect(
+  clippy::trivially_copy_pass_by_ref,
+  reason = "serde's `skip_serializing_if` passes the field by reference"
+)]
+const fn is_word_layer(layer: &u32) -> bool {
+  *layer == WORD_LAYER
+}
+
 part! {
-  /// A model of the text registry, by name, and the level of text it embeds.
+  /// A model of the text registry, by name, the level of text it embeds, and for words the hidden layer read.
   pub struct Registry {
     model: String = String::new(), "\"\"", "A model name of `models/registry.toml`; required";
-    level: TextLevel = TextLevel::Sentence, "\"sentence\"", "Which text of a unit is embedded: sentence or label";
+    level: TextLevel = TextLevel::Sentence, "\"sentence\"",
+      "Which text of a unit is embedded: sentence, label, or word (each word alone, at `layer`)";
+    #[serde(skip_serializing_if = "is_word_layer")]
+    layer: u32 = WORD_LAYER, "6", "The hidden layer a word is read at, under `level = \"word\"`";
   }
 }
 
@@ -61,7 +91,7 @@ slot! {
   /// The `text` slot: the frozen text encoder whose vectors a run learns towards.
   pub enum TextPart in Text {
     /// A model of the registry.
-    Registry(Registry) = "registry", version 1, requires [TextSentence | TextLabel],
+    Registry(Registry) = "registry", version 1, requires [TextSentence | TextWord | TextLabel],
       "A model of the text registry, by name";
   }
 }
@@ -89,12 +119,21 @@ impl TextPart {
     }
   }
 
+  /// The hidden layer word targets are read at.
+  #[must_use]
+  pub const fn layer(&self) -> u32 {
+    match self {
+      Self::Registry(registry) => registry.layer,
+    }
+  }
+
   /// What this part needs of a dataset: texts at its level.
   #[must_use]
   pub const fn needs(&self) -> Needs {
     match self.level() {
       TextLevel::Sentence => Needs(&[&[Capability::TextSentence]]),
       TextLevel::Label => Needs(&[&[Capability::TextLabel]]),
+      TextLevel::Word => Needs(&[&[Capability::TextWord]]),
     }
   }
 }
@@ -108,9 +147,23 @@ part! {
   }
 }
 
+part! {
+  /// The checkpoint kept is the one whose validation top-K, each word weighted once, is best on one word gallery:
+  /// a frequent word cannot carry it.
+  pub struct BalancedTop {
+    gallery: GallerySpec = GallerySpec::Vocab { top: 250 }, "{ kind = \"vocab\", top = 250 }",
+      "The validation gallery, a word gallery in Verdict's vocabulary";
+    k: u32 = 10, "10", "The cut-off: a hit when the word is among the first `k`";
+    every: u32 = 1, "1", "Epochs between two evaluations";
+  }
+}
+
 slot! {
-  /// The `select` slot: which checkpoint of a run is its result, chosen on the validation subjects only.
+  /// The `select` slot: which checkpoint of a run is its result, chosen on the validation readings only.
   pub enum SelectPart in Select {
+    /// Balanced top-K.
+    BalancedTop(BalancedTop) = "balanced_top", version 1, requires [TextWord],
+      "The best validation top-K on one word gallery, each word weighted once";
     /// Rank percentile.
     RankPercentile(RankPercentile) = "rank_percentile", version 1, requires [],
       "The best validation rank percentile on one gallery";
@@ -120,6 +173,48 @@ slot! {
 impl Default for SelectPart {
   fn default() -> Self {
     Self::RankPercentile(RankPercentile::default())
+  }
+}
+
+impl SelectPart {
+  /// The validation gallery.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_train::parts::{BalancedTop, SelectPart};
+  /// use the_verdict::GallerySpec;
+  ///
+  /// let select = SelectPart::BalancedTop(BalancedTop::default());
+  ///
+  /// assert_eq!(select.gallery(), GallerySpec::Vocab { top: 250 });
+  /// assert_eq!((select.every(), select.balanced_k()), (1, Some(10)));
+  /// assert_eq!(SelectPart::default().balanced_k(), None, "rank percentile weights every query alike");
+  /// ```
+  #[must_use]
+  pub const fn gallery(&self) -> GallerySpec {
+    match self {
+      Self::BalancedTop(select) => select.gallery,
+      Self::RankPercentile(select) => select.gallery,
+    }
+  }
+
+  /// Epochs between two evaluations.
+  #[must_use]
+  pub const fn every(&self) -> u32 {
+    match self {
+      Self::BalancedTop(select) => select.every,
+      Self::RankPercentile(select) => select.every,
+    }
+  }
+
+  /// The cut-off of a balanced top-K selection; `None` when the run selects by rank percentile.
+  #[must_use]
+  pub const fn balanced_k(&self) -> Option<u32> {
+    match self {
+      Self::BalancedTop(select) => Some(select.k),
+      Self::RankPercentile(_) => None,
+    }
   }
 }
 

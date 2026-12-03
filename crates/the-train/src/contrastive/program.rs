@@ -141,6 +141,7 @@ impl ContrastiveFit {
       ladder: &self.options.ladder,
       seed: self.seed,
       compute: &self.compute,
+      words: self.words.is_some(),
     };
     // Scoring runs to its end once begun: a stop is answered after it, between two slices.
     let values = embed_units(&model, feed, &self.fit, &mut layout, &units, rows, &Cancel::new())?;
@@ -263,11 +264,7 @@ impl Program for ContrastiveFit {
 
     let cached = scored?;
 
-    let value = cached
-      .card
-      .metric(MetricName::RankPercentile)
-      .map(|metric| metric.value)
-      .ok_or(ContrastiveError::NoMetric)?;
+    let value = selection_value(&cached.card, self.recipe.select.balanced_k()).ok_or(ContrastiveError::NoMetric)?;
     let text = serde_json::to_string(&cached.card).map_err(|error| ContrastiveError::Read(error.to_string()))?;
     let card = RawValue::from_string(text).map_err(|error| ContrastiveError::Read(error.to_string()))?;
 
@@ -333,4 +330,21 @@ fn next_fed(feed: &mut Feed) -> Result<FedStep, TrainError> {
   }
 
   Err(ContrastiveError::Empty("the feed ended two epochs in a row without a batch".to_owned()).into())
+}
+
+/// The value a run selects on in `card`: its balanced top-`k` when `balanced` names a cut, else its rank percentile.
+///
+/// # Examples
+///
+/// The test `a_word_level_run_learns_one_target_per_word` in `contrastive::words::tests` selects on the balanced
+/// top-10 of a vocabulary gallery.
+fn selection_value(card: &the_verdict::Scorecard, balanced: Option<u32>) -> Option<f64> {
+  match balanced {
+    Some(k) => card
+      .balanced
+      .iter()
+      .find(|metric| metric.top.k == k)
+      .map(|metric| metric.top.value),
+    None => card.metric(MetricName::RankPercentile).map(|metric| metric.value),
+  }
 }

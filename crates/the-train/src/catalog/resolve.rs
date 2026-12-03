@@ -189,6 +189,7 @@ impl Resolver<'_> {
         vec![Arm {
           name: "base".to_owned(),
           set: BTreeMap::new(),
+          requires: Vec::new(),
         }]
       }),
       evidence: entry.evidence.clone(),
@@ -340,7 +341,10 @@ fn check_experiment(experiment: &Experiment, protocols: &[Protocol]) -> Result<V
 
   for arm in &experiment.arms {
     let recipe = apply(base, &arm.set, &format!("experiment {name}, arm {}", arm.name))?;
-    needs.extend(recipe.requires());
+    let own = parts::union(arm.requires.iter().cloned());
+
+    // What an arm declares as its own is met per dataset when it is planned, so it is not the experiment's.
+    needs.extend(recipe.requires().into_iter().filter(|need| !own.contains(need)));
 
     if matches!(recipe.fit, FitPart::Euclidean(_)) {
       check_enrollment(name, &arm.name, &experiment.protocols, protocols)?;

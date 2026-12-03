@@ -8,7 +8,7 @@ use serde_json::json;
 use the_nn::config::ModelConfig;
 use the_nn::harmonics::MontageBasis;
 use the_store::{Cancel, Key, Store};
-use the_verdict::artifacts::text::{TextHandle, TextProvider};
+use the_verdict::artifacts::text::{TextHandle, TextLevel, TextProvider};
 use the_view::{Fitted, Frame, Splits, View};
 
 use super::ContrastiveError;
@@ -92,6 +92,7 @@ pub(crate) fn prepare_in(
   cancel: &Cancel,
 ) -> Result<Inputs, TrainError> {
   let Folded { splits, frame, fitted } = folded(&view, spec)?;
+  let spec = &with_frame_channels(spec, &frame)?;
 
   let handle = match text {
     Text::Provider(provider) => resolve(store, &view, spec, provider, cancel)?,
@@ -113,6 +114,24 @@ pub(crate) fn prepare_in(
   })
 }
 
+/// `spec`, its model's channel count set to `frame`'s kept channels when the recipe leaves it to the frame
+/// (`model.channels = 0`), so the key, the card and the model all name the count the run reads.
+///
+/// # Errors
+///
+/// The recipe's error for a count that does not set.
+fn with_frame_channels(spec: &RunSpec, frame: &Frame) -> Result<RunSpec, TrainError> {
+  let mut spec = spec.clone();
+
+  if spec.recipe.model.channels_from_frame() {
+    spec.recipe = spec
+      .recipe
+      .with("model.channels", serde_json::json!(frame.channels().len()))?;
+  }
+
+  Ok(spec)
+}
+
 /// The text targets `provider` resolves for `spec` on `view`, the spec's dataset on its tasks ([`on_tasks`]): what
 /// every fold of the spec's text ask reads.
 ///
@@ -132,16 +151,22 @@ pub(crate) fn resolve(
   cancel: &Cancel,
 ) -> Result<TextHandle, TrainError> {
   let model = spec.recipe.text.model();
+  let level = spec.recipe.text_level();
 
-  provider
-    .resolve(store, view, model, spec.recipe.text_level(), cancel)
-    .map_err(|source| {
-      ContrastiveError::Resolve {
-        model: model.to_owned(),
-        source,
-      }
-      .into()
-    })
+  // Word targets are read at a hidden layer of the text model, so the layer is part of what is asked.
+  let resolved = if level == TextLevel::Word {
+    provider.resolve_words(store, view, model, spec.recipe.text.layer() as usize, cancel)
+  } else {
+    provider.resolve(store, view, model, level, cancel)
+  };
+
+  resolved.map_err(|source| {
+    ContrastiveError::Resolve {
+      model: model.to_owned(),
+      source,
+    }
+    .into()
+  })
 }
 
 /// A run's fold of a dataset: the protocol's splits, the frame folded on the held-out subject, and the fit.
@@ -201,7 +226,17 @@ pub(crate) fn folded(view: &View, spec: &RunSpec) -> Result<Folded, TrainError> 
   let frame = view
     .frame(&epochs, &spec.recipe.signal())?
     .fold(&masks, &splits, fold)?;
-  let fitted = spec.recipe.fit_spec().map(|fit| frame.fit(&fit)).transpose()?;
+  let fitted = spec
+    .recipe
+    .fit_spec_under(&splits.spec().protocol)
+    .map(|fit| frame.fit(&fit))
+    .transpose()?;
+
+  // The clamp changes what a model sees but not the fitted artifact, so it is applied after the fit is found.
+  let fitted = match (fitted, spec.recipe.clamp()) {
+    (Some(fitted), Some(limit)) => Some(fitted.with_clamp(limit)?),
+    (fitted, _) => fitted,
+  };
 
   Ok(Folded { splits, frame, fitted })
 }

@@ -1,4 +1,5 @@
-//! Both feeds equal `pack` with the fit after `FitOp`, and a bad channel reads zero through the fit tables.
+//! Both feeds equal `pack` with the fit after `FitOp`, a clamped fit included, and a bad channel reads zero through
+//! the fit tables.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use the_train::feed::{Feed, FeedMode, FeedSource, LEAD, Ladder, MaskSource, fit_
 use the_train::testing::flex_compute;
 use the_view::{Batch, Epoch, Fit, Policy, Signal, View, testing};
 
-use super::support::{Fixture, Result, bands, count, epoch, fit_error, folded, ir, options};
+use super::support::{Fixture, Result, bands, count, epoch, fit_error, floats, folded, ir, options};
 
 #[test]
 fn both_feeds_equal_pack_with_the_fit_after_fit_op() -> Result<()> {
@@ -52,6 +53,53 @@ fn both_feeds_equal_pack_with_the_fit_after_fit_op() -> Result<()> {
       // alignment, whose matrix product sums in another order than the view's.
       assert!(worst <= 1e-6, "{fixture:?} {mode:?}: {worst:e}");
     }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_clamped_fit_holds_the_same_values_on_the_device_as_in_pack() -> Result<()> {
+  let folded = folded(Fixture::Readers, Some(Fit::zscore()))?;
+  // Tight enough that many samples of the fixture sit outside it, so the clamp is exercised, not skipped.
+  let limit = 0.5_f32;
+  let fitted = folded.fitted.clone().ok_or("a fit")?.with_clamp(limit)?;
+  let sampler = bands(&folded.train)?;
+
+  for mode in [FeedMode::Resident, FeedMode::Stream] {
+    let source = FeedSource::new(Arc::clone(&folded.train), Some(&fitted))?;
+
+    assert_eq!(source.fit_tables().clamp, Some(limit), "the tables carry the clamp");
+
+    let op = FitOp::new(source.fit_tables(), flex_compute()?)?;
+    let mut feed = Feed::start(
+      source,
+      Arc::clone(&sampler),
+      (0, 0),
+      &options(mode, MaskSource::Device),
+      flex_compute()?,
+    )?;
+    let (mut worst, mut held) = (0.0_f64, 0_usize);
+
+    for (batch, plan) in epoch(&mut feed)? {
+      for (tile, device) in plan.tiles.iter().zip(&batch.tiles) {
+        worst = worst.max(fit_error(&folded.frame, &fitted, &op, device, &tile.epochs)?);
+
+        let values = floats(op.forward(device))?;
+
+        assert!(
+          values.iter().all(|value| value.abs() <= limit),
+          "{mode:?}: a value escapes the clamp"
+        );
+        held += values
+          .iter()
+          .filter(|value| value.abs().to_bits() == limit.to_bits())
+          .count();
+      }
+    }
+
+    assert!(held > 0, "{mode:?}: the clamp never bit");
+    assert!(worst <= 1e-6, "{mode:?}: {worst:e}");
   }
 
   Ok(())

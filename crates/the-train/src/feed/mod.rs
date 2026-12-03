@@ -53,7 +53,6 @@ use device::ArenaPlan;
 
 use crate::error::TrainError;
 use crate::guard::TrainFrame;
-use crate::parts::LossPart;
 use crate::recipe::Recipe;
 
 /// The errors of the `feed` module.
@@ -266,7 +265,7 @@ impl FeedOptions {
       ModelConfig::Encoder(encoder) => (encoder.max_tokens, None),
       ModelConfig::Windowed(windowed) => (Ladder::default().max_tokens, Some(windowed.window)),
     };
-    let LossPart::InfoNce(loss) = &recipe.loss;
+    let loss = recipe.loss.candidates();
 
     Self {
       mode: recipe.exec.feed,
