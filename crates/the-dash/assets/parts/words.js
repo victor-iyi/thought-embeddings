@@ -42,6 +42,8 @@ function galleryWords(gallery) {
       return 'text';
     case 'text_length_band':
       return `text, ${binWords(gallery.tol)}`;
+    case 'vocab':
+      return `the ${count(gallery.top)} most frequent training words`;
     default:
       return gallery?.kind === undefined ? 'gallery unknown' : `gallery ${gallery.kind}`;
   }
@@ -70,6 +72,19 @@ function ridgeWords(ridge) {
   return `${Math.floor(ridge / 1000)}.${String(ridge % 1000).padStart(3, '0')}`;
 }
 
+/** A word floor in Verdict's words: `WordFloor`'s `Display` (`"frequency"` or `{ characters: { tol } }`). */
+function wordFloorWords(word) {
+  if (word === 'frequency') {
+    return 'training word frequency';
+  }
+
+  if (word?.characters !== undefined) {
+    return `characters ${PLUS_MINUS}${word.characters.tol}`;
+  }
+
+  return 'word floor';
+}
+
 /** A floor's name in Verdict's words: `FloorSpec`'s `Display`. */
 export function floorWords(floor) {
   switch (floor?.floor) {
@@ -83,6 +98,8 @@ export function floorWords(floor) {
       return `features \`${floor.name}\``;
     case 'features_to_text':
       return `features \`${floor.name}\` mapped to text (ridge ${ridgeWords(floor.ridge)})`;
+    case 'word':
+      return wordFloorWords(floor.word);
     default:
       return String(floor?.floor ?? 'floor');
   }

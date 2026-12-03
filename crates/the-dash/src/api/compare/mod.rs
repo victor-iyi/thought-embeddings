@@ -436,6 +436,12 @@ fn column(card: &Scorecard, name: MetricName) -> Result<&[f64], DashError> {
     MetricName::BitsLowerBound => {
       Err(ApiError::NotFound("the bits lower bound is a bound over clusters, with no per-query column".into()).into())
     }
+    MetricName::BalancedTop(k) => Err(
+      ApiError::NotFound(format!(
+        "balanced top-{k} weighs each word once, with no per-query column of equal weights"
+      ))
+      .into(),
+    ),
     MetricName::Top(k) => per_query
       .ks
       .iter()

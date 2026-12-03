@@ -1,6 +1,7 @@
-// Store: paste a key or a prefix to read an artifact: its manifest, its recipe, its files, and the pins that reach it.
-// Every provenance chip and every lineage node opens this page on its key (`#/store/<key>`). Below it, the store's
-// sizes by kind and by local area and what a collection would free, read once through `/api/store` when the page
+// Store: paste a key or a prefix to read an artifact: its manifest, its recipe, its files (each one a peek away), and
+// the pins that reach it. Every provenance chip and every lineage node opens this page on its key (`#/store/<key>`,
+// or `#/artifact/<key>`). Below it, the store at a glance (a treemap and a tree of its largest artifacts by kind), its
+// sizes by kind and by local area, and what a collection would free, all from one `/api/store` read when the page
 // opens. Read-only: the page never produces, moves or removes an artifact.
 
 import { provenanceChip, sourceKey, badge } from '../parts/chips.js';
@@ -10,6 +11,11 @@ import { dataTable, tableSwitch } from '../parts/table.js';
 import { bytesWords, checked, copyable, liveChip, unsourced } from './common.js';
 import { FILL, when } from './runs.js';
 import { fact, facts, panel } from './run/data.js';
+import { storeMap } from './store/map.js';
+import { peekPanel } from './store/peek.js';
+
+/** The artifacts one listing read brings for the map and the tree: the largest, up to the server's page bound. */
+const LISTED = 1000;
 
 /** The form that takes a key or a prefix and opens it. */
 function finder(current, context) {
@@ -86,7 +92,7 @@ function recipePanel(reply) {
   );
 }
 
-/** The files the manifest lists. */
+/** The files the manifest lists, each with a link that peeks inside it. */
 function filesPanel(reply) {
   const files = reply.manifest?.files ?? [];
 
@@ -99,6 +105,7 @@ function filesPanel(reply) {
             { key: 'path', label: 'path', numeric: false },
             { key: 'bytes', label: 'size', unit: 'bytes', digits: 0 },
             { key: 'blake3', label: 'BLAKE3', numeric: false, format: (value) => el('span', { class: 'mono', style: WRAP, text: value ?? 'unknown' }) },
+            { key: 'path', label: 'inside', numeric: false, format: (value) => el('a', { href: `#/store/${reply.key}?peek=${encodeURIComponent(value)}`, text: 'peek' }) },
           ],
           rows: files,
         })
@@ -189,12 +196,15 @@ function totalsWords(totals) {
   );
 }
 
-/** The store's sizes by kind and by local area and what a collection would free, each read live with its source. */
+/**
+ * The store at a glance, then its sizes by kind and by local area and what a collection would free, each read live
+ * with its source: one listing read for both.
+ */
 async function sizesPanel(context) {
   let reply;
 
   try {
-    reply = await context.api.get('store');
+    reply = await context.api.get(`store?size=${LISTED}`);
   } catch (error) {
     return panel('Sizes and collection', el('div', { class: 'stack' }, el('p', { class: 'muted', text: `No sizes to draw: ${String(error?.message ?? error)}.` }), commands()));
   }
@@ -206,7 +216,7 @@ async function sizesPanel(context) {
   const collection = checked(reply.collection, 'the collection report', context);
   const total = totals?.bytes ?? kinds.reduce((sum, kind) => sum + (kind.bytes ?? 0), 0);
 
-  return panel(
+  const sizes = panel(
     'Sizes and collection',
     el(
       'div',
@@ -221,6 +231,8 @@ async function sizesPanel(context) {
       ),
     ),
   );
+
+  return el('div', { class: 'stack' }, storeMap(reply, context), sizes);
 }
 
 /** Mounts the Store page. */
@@ -258,10 +270,18 @@ export async function mount(root, context) {
         return;
       }
 
+      const peeked = route.query?.get('peek');
+      const inside = peeked ? await peekPanel(reply.key, peeked, context) : null;
+
+      if (mine !== draw) {
+        return;
+      }
+
       body.replaceChildren(
         el('p', { class: 'row' }, 'Source:', provenanceChip(sourceKey(reply.source))),
         el('div', { class: 'grid' }, summary(reply), recipePanel(reply)),
         filesPanel(reply),
+        inside,
         pinsPanel(reply),
         sizes,
       );

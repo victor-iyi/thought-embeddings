@@ -65,9 +65,17 @@
   --tint-evaluation: color-mix(in srgb, var(--role-evaluation) 12%, transparent);
   --tint-danger: color-mix(in srgb, var(--danger) 12%, transparent);
 
-  /* Elevation: a card rests on the page; a menu, a dialog and a toast float over it. */
-  --shadow-card: 0 1px 2px color-mix(in srgb, #000 6%, transparent), 0 1px 3px color-mix(in srgb, #000 4%, transparent);
+  /* Elevation: a card rests on the page, lifts a little under the pointer; a menu, a dialog and a toast float over
+     it. The dark theme adds a faint top light, since a shadow barely reads on a dark page. */
+  --shadow-card: 0 1px 2px color-mix(in srgb, #000 6%, transparent), 0 1px 3px color-mix(in srgb, #000 4%, transparent),
+    inset 0 1px 0 light-dark(transparent, color-mix(in srgb, #fff 4%, transparent));
+  --shadow-lift: 0 4px 14px color-mix(in srgb, #000 10%, transparent), 0 1px 3px color-mix(in srgb, #000 6%, transparent),
+    inset 0 1px 0 light-dark(transparent, color-mix(in srgb, #fff 5%, transparent));
   --shadow: 0 8px 28px color-mix(in srgb, #000 18%, transparent), 0 2px 6px color-mix(in srgb, #000 8%, transparent);
+
+  /* Skeletons: the placeholder of a panel still loading, and the sheen that crosses it. */
+  --skeleton: light-dark(#E9EDF4, #1F2431);
+  --skeleton-sheen: light-dark(#F6F8FB, #2A3140);
 
   /* The one spacing scale: every gap, padding and margin is one of these. */
   --space-1: 4px;
@@ -78,13 +86,17 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  /* The one type scale. */
+  /* The one type scale, about a major third apart, with the line heights that keep its rhythm. */
   --text-xs: 11.5px;
   --text-sm: 12.5px;
   --text-md: 14px;
   --text-lg: 16px;
   --text-xl: 20px;
   --text-2xl: 26px;
+  --leading-tight: 1.25;
+  --leading: 1.5;
+  --tracking-tight: -0.011em;
+  --tracking-caps: 0.06em;
   --weight-medium: 500;
   --weight-strong: 600;
 
@@ -105,7 +117,11 @@
 
   --focus: var(--role-evaluation);
   --ring: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent);
+
+  /* Motion: quick, and gone under `prefers-reduced-motion` (base.css). */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease: 120ms ease-out;
+  --enter: 180ms var(--ease-out);
 }
 
 :root[data-theme='light'] {

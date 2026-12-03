@@ -1,4 +1,4 @@
-// Operate: start work from the page. One tab per kind of work (Train, Evaluate, Validate, Test, Data), each a short
+// Operate: start work from the page. One tab per kind of work (Train, Evaluate, Validate, Test, Lens, Data), each a short
 // form filled with this machine's defaults and the command it stands for; below them, every job the server holds,
 // live, with its controls and its log.
 
@@ -15,6 +15,7 @@ const TABS = [
   { id: 'evaluate', label: 'Evaluate', lede: "Summarise a plan's held-out scores per arm and seed." },
   { id: 'validate', label: 'Validate', lede: "Check a run's lineage and its held-out guard, or every run of a plan. Moves nothing." },
   { id: 'test', label: 'Test', lede: 'Score the brain-free floors of a dataset, every fold or one.' },
+  { id: 'lens', label: 'Lens', lede: "Project a scored run's embeddings to 3D and write its property report, for Space and the run's Properties." },
   { id: 'data', label: 'Data', lede: 'Build a dataset into the store, or check its parse against the independent reader.' },
 ];
 

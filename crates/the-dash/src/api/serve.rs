@@ -197,6 +197,19 @@ pub(crate) async fn get_async(shared: Arc<Shared>, path: Vec<String>, request: R
       | ApiRoute::Models
       | ApiRoute::Store
       | ApiRoute::Artifact(_)
+      | ApiRoute::ArtifactPeek(_)
+      | ApiRoute::Data
+      | ApiRoute::DataRecording(_)
+      | ApiRoute::DataEvents(_)
+      | ApiRoute::DataWave(_)
+      | ApiRoute::DataSpectrogram(_)
+      | ApiRoute::DataBands(_)
+      | ApiRoute::SpaceIndex
+      | ApiRoute::SpaceCompare
+      | ApiRoute::Space(_)
+      | ApiRoute::SpacePoints(_)
+      | ApiRoute::SpaceNeighbours(_)
+      | ApiRoute::SpaceReport(_)
       | ApiRoute::OpsOptions
       | ApiRoute::OpsCommand
       | ApiRoute::Jobs

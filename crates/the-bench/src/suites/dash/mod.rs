@@ -13,6 +13,10 @@
 //! | `dash/jobs/log-path` | runs a job that prints 4 MiB until 8 open streams see it end, then reads its log | bytes streamed |
 //! | `dash/ops/options` | asks `GET /api/ops/options` over a workspace's catalogue and a built dataset | none: time |
 //! | `dash/ops/command` | asks `GET /api/ops/command` for a two-fold matrix over that workspace | none: time |
+//! | `dash/signals/wave` | reads 10 s of 105 channels at 500 Hz into 1,200 columns of min and max | bytes sent |
+//! | `dash/signals/spectrogram` | reads one channel's 60 s as a spectrogram (`nfft` 256) in 1,200 columns | bytes sent |
+//! | `dash/space/points` | reads a run's 20,000 projected test rows with their label codes | bytes sent |
+//! | `dash/space/neighbours` | finds a row's 10 nearest of 20,000 test rows of 768 values by cosine | bytes sent |
 //!
 //! Every server listens on `127.0.0.1` and every client is a plain socket that sends its requests in the order the
 //! page does. The runs are synthetic. A count of read events is the number of reads the store itself logs under the
@@ -23,6 +27,7 @@
 pub(crate) mod client;
 mod jobs;
 pub(crate) mod pages;
+mod reads;
 mod serving;
 #[cfg(test)]
 mod tests;
@@ -85,8 +90,9 @@ const SLOW_BYTE_EVERY: std::time::Duration = std::time::Duration::from_millis(10
 pub fn dash(suite: &mut Suite) -> Result<(), BenchError> {
   pages::benchmarks(suite)?;
   serving::benchmarks(suite)?;
+  jobs::benchmarks(suite)?;
 
-  jobs::benchmarks(suite)
+  reads::benchmarks(suite)
 }
 
 /// What every server of the suite is told about its host.

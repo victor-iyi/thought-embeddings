@@ -48,10 +48,28 @@ const fn weight_of(route: ApiRoute<'_>) -> Weight {
     | ApiRoute::RunCards(_)
     | ApiRoute::RunSeries(_)
     | ApiRoute::RunLineage(_) => Weight::Views,
-    ApiRoute::Store | ApiRoute::RunSystem(_) | ApiRoute::RunVerify(_) | ApiRoute::RunExport(_) => Weight::Heavy,
-    ApiRoute::RunReport(_) | ApiRoute::Models | ApiRoute::Artifact(_) | ApiRoute::OpsOptions | ApiRoute::OpsCommand => {
-      Weight::Cheap
-    }
+    ApiRoute::Store
+    | ApiRoute::RunSystem(_)
+    | ApiRoute::RunVerify(_)
+    | ApiRoute::RunExport(_)
+    | ApiRoute::ArtifactPeek(_)
+    | ApiRoute::DataSpectrogram(_)
+    | ApiRoute::DataBands(_)
+    | ApiRoute::DataWave(_)
+    | ApiRoute::Space(_)
+    | ApiRoute::SpaceCompare
+    | ApiRoute::SpacePoints(_)
+    | ApiRoute::SpaceNeighbours(_)
+    | ApiRoute::SpaceReport(_) => Weight::Heavy,
+    ApiRoute::RunReport(_)
+    | ApiRoute::Models
+    | ApiRoute::Artifact(_)
+    | ApiRoute::OpsOptions
+    | ApiRoute::OpsCommand
+    | ApiRoute::Data
+    | ApiRoute::DataRecording(_)
+    | ApiRoute::DataEvents(_)
+    | ApiRoute::SpaceIndex => Weight::Cheap,
   }
 }
 
@@ -150,7 +168,7 @@ mod tests {
   use super::{Weight, weight};
 
   #[test]
-  fn reads_of_views_are_awaited_those_that_walk_a_run_or_the_store_are_heavy_and_the_rest_cheap() {
+  fn reads_of_views_are_awaited_those_that_walk_a_run_the_store_or_a_signal_are_heavy_and_the_rest_cheap() {
     for views in [
       &["now"][..],
       &["runs"],
@@ -173,6 +191,15 @@ mod tests {
       &["runs", "a", "verify"],
       &["runs", "a", "export"],
       &["runs", "a", "system"],
+      &["artifacts", "k", "peek"],
+      &["data", "ds", "rec", "spectrogram"],
+      &["data", "ds", "rec", "bands"],
+      &["data", "ds", "rec", "wave"],
+      &["space", "r"],
+      &["space", "compare"],
+      &["space", "r", "points"],
+      &["space", "r", "neighbours"],
+      &["space", "r", "report"],
     ] {
       assert_eq!(weight(heavy), Weight::Heavy, "{heavy:?}");
     }
@@ -182,6 +209,10 @@ mod tests {
       &["models"],
       &["report"],
       &["artifacts", "k"],
+      &["data"],
+      &["data", "ds", "rec"],
+      &["data", "ds", "rec", "events"],
+      &["space"],
     ] {
       assert_eq!(weight(cheap), Weight::Cheap, "{cheap:?}");
     }

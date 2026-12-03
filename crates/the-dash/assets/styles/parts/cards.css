@@ -13,6 +13,12 @@
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+  transition: box-shadow var(--ease), border-color var(--ease);
+}
+
+.strip:hover {
+  border-color: var(--rule-strong);
+  box-shadow: var(--shadow-lift);
 }
 
 .strip .st-top {

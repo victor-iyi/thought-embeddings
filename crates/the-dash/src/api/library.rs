@@ -16,6 +16,7 @@ use super::view::io_failure;
 use super::{ApiError, ok};
 use crate::error::DashError;
 use crate::http::Shared;
+use crate::http::request::Request;
 use crate::http::response::Response;
 
 /// The most manifests one artifact page reads to find the pins that reach its key.
@@ -220,18 +221,45 @@ fn library_of(shared: &Shared, scanned: bool) -> Result<Response, DashError> {
 /// collection all come from that one pass. The pins, the quarantine and the areas are read beside it, and none of
 /// them reads a manifest. The collection only reports (artifacts younger than an hour are spared, as `the store gc`
 /// spares them). Nothing is removed. A store whose manifests do not all read says so in `collection.error`.
-pub(super) fn store(shared: &Shared) -> Result<Response, DashError> {
-  ok(&sizes(&shared.store.without_tier())?)
+///
+/// From the same pass, one page of artifacts (`page` from 0, `size` of them, at most [`MAX_PAGE`]), largest first,
+/// of kind `kind` when it is given: each with its bytes, file count, the pins that name it and its age.
+pub(super) fn store(shared: &Shared, request: &Request) -> Result<Response, DashError> {
+  let page = Page {
+    kind: request.param("kind").filter(|kind| !kind.is_empty()).map(str::to_owned),
+    index: usize::try_from(super::number_param(request, "page", 0)?).unwrap_or(usize::MAX),
+    size: usize::try_from(super::number_param(request, "size", 100)?).unwrap_or(usize::MAX),
+  };
+
+  if !(1..=MAX_PAGE).contains(&page.size) {
+    return Err(ApiError::BadRequest(format!("`size` {} is outside 1 to {MAX_PAGE}", page.size)).into());
+  }
+
+  ok(&sizes(&shared.store.without_tier(), &page)?)
+}
+
+/// The most artifacts one page of the store's listing holds.
+pub(crate) const MAX_PAGE: usize = 1000;
+
+/// Which artifacts of the store's listing a page holds.
+#[derive(Debug, Default)]
+struct Page {
+  /// Only artifacts of this kind, when given.
+  kind: Option<String>,
+  /// The page, from 0.
+  index: usize,
+  /// Artifacts per page.
+  size: usize,
 }
 
 /// The reply of [`store`] for `store`, its manifests read once.
-fn sizes(store: &Store) -> Result<serde_json::Value, DashError> {
+fn sizes(store: &Store, page: &Page) -> Result<serde_json::Value, DashError> {
   // The manifests on this thread, and the reads that need none beside them. Each read is already parallel on rayon's
   // pool, so the scoped thread only starts the second group early and waits; this crate takes no rayon dependency
   // for a two-way join.
   let (scanned, beside) = std::thread::scope(|scope| {
     let beside = scope.spawn(|| -> Result<_, the_store::StoreError> {
-      Ok((store.pins()?.len(), store.quarantined()?.0, store.local_sizes()?))
+      Ok((store.pins()?, store.quarantined()?.0, store.local_sizes()?))
     });
     let scanned = store.scan();
 
@@ -269,8 +297,41 @@ fn sizes(store: &Store) -> Result<serde_json::Value, DashError> {
     Err(error) => serde_json::json!({ "error": the_store::WithCauses(&error).to_string(), "source": read }),
   };
 
+  // The page, largest first, ties by key so pages never overlap.
+  let mut named: BTreeMap<Key, Vec<&str>> = BTreeMap::new();
+  for (name, key) in &pins {
+    named.entry(*key).or_default().push(name);
+  }
+
+  let mut chosen: Vec<&the_store::Manifest> = manifests
+    .iter()
+    .filter(|manifest| {
+      page
+        .kind
+        .as_deref()
+        .is_none_or(|kind| manifest.recipe.kind.as_str() == kind)
+    })
+    .collect();
+  chosen.sort_by(|a, b| b.total_bytes().cmp(&a.total_bytes()).then(a.key.cmp(&b.key)));
+
+  let matching = chosen.len();
+  let now = the_store::now_unix_ms();
+  let listed: Vec<serde_json::Value> = chosen
+    .into_iter()
+    .skip(page.index.saturating_mul(page.size))
+    .take(page.size)
+    .map(|manifest| {
+      serde_json::json!({ "key": manifest.key, "kind": manifest.recipe.kind, "bytes": manifest.total_bytes(),
+        "files": manifest.files.len(), "pins": named.get(&manifest.key).cloned().unwrap_or_default(),
+        "created_unix_ms": manifest.created_unix_ms,
+        "age_ms": now.saturating_sub(manifest.created_unix_ms), "source": Source::artifact(manifest.key) })
+    })
+    .collect();
+
   Ok(serde_json::json!({
-    "totals": { "artifacts": manifests.len(), "bytes": total, "pins": pins,
+    "page": { "kind": page.kind, "page": page.index, "size": page.size, "matching": matching,
+      "artifacts": listed, "source": read },
+    "totals": { "artifacts": manifests.len(), "bytes": total, "pins": pins.len(),
       "unreadable": unreadable.len(), "quarantined": quarantined, "source": read },
     "kinds": kinds,
     "areas": areas,
@@ -362,7 +423,13 @@ mod tests {
 
     // Publishing hashed each file once; only what the page reads after that is counted.
     let before = reads::under(root.path()).len();
-    let reply = sizes(&store)?;
+    let reply = sizes(
+      &store,
+      &Page {
+        size: 2,
+        ..Page::default()
+      },
+    )?;
 
     assert_eq!(
       reads::under(root.path()).split_off(before),
@@ -372,6 +439,8 @@ mod tests {
     assert_eq!(reply["totals"]["artifacts"], 3);
     assert_eq!(reply["totals"]["bytes"], 30);
     assert_eq!(reply["kinds"][0]["kind"], "test.sized");
+    assert_eq!(reply["page"]["matching"], 3, "the page is read from the same pass");
+    assert_eq!(reply["page"]["artifacts"].as_array().map(Vec::len), Some(2));
     assert_eq!(
       reply["collection"]["spared"], 3,
       "younger than an hour: spared, as `the store gc` spares them"

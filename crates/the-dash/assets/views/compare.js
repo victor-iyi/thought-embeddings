@@ -13,6 +13,7 @@ import { SERIES_STYLE, swatch } from '../parts/series.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
 import { METRICS, PX, written } from './common.js';
 import { RUNS, picker } from './compare/picker.js';
+import { spaces } from './compare/space.js';
 import { FILL, coordinates } from './runs.js';
 
 /** The rows of the runs named, from the stream's list, or read one by one when the list lacks them. */
@@ -304,12 +305,14 @@ function section(title, child) {
 
 /** Mounts the Compare page. */
 export async function mount(root, context) {
-  const view = { panels: [], frame: 0, keys: new Set() };
+  const view = { panels: [], frame: 0, keys: new Set(), spaces: null };
 
   /** Removes the curves drawn before. */
   const clear = () => {
     view.panels.forEach((curve) => curve.destroy());
     view.panels = [];
+    view.spaces?.destroy();
+    view.spaces = null;
   };
 
   /** Shows the comparison the route names. */
@@ -364,12 +367,14 @@ export async function mount(root, context) {
       );
       // One read of every run's cards, for the scores and the seed spread both.
       const cards = cardsOf(rows, choices.role, context);
-      const [difference, scored, seedSpread, overlaid] = await Promise.all([
+      const [difference, scored, seedSpread, overlaid, pictured] = await Promise.all([
         differs(rows, context),
         scores(rows, choices, context, cards).catch((error) => ({ labels: [], element: el('p', { class: 'refusal', text: String(error?.message ?? error) }) })),
         spread(rows, choices, context, cards).catch((error) => el('p', { class: 'refusal', text: String(error?.message ?? error) })),
         curves(rows, choices, context, view.panels),
+        rows.length === 2 ? spaces(rows, context).catch((error) => ({ element: el('p', { class: 'refusal', text: String(error?.message ?? error) }), destroy: () => {} })) : null,
       ]);
+      view.spaces = pictured;
       const select = (label, options, current, name) =>
         el(
           'label',
@@ -408,6 +413,7 @@ export async function mount(root, context) {
           el('section', { class: 'panel', 'aria-label': 'Scores' }, el('header', null, el('h2', { text: 'Scores' }), switches), scored.element),
           section('Against seed spread', seedSpread),
           section('Curves', overlaid),
+          pictured ? section('Spaces', pictured.element) : null,
         ),
       );
     } catch (error) {

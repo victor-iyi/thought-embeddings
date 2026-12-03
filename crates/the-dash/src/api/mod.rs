@@ -16,7 +16,16 @@
 //! GET /api/runs/{id}/export?format=csv|tfevents|json
 //! GET /api/diff?runs=a,b,c              GET /api/pair?a=&b=&label=&metric=&role=
 //! GET /api/matrix?plan=&label=&metric=&role=
-//! GET /api/devices    /api/models    /api/library    /api/store    /api/artifacts/{key}
+//! GET /api/devices    /api/models    /api/library    /api/store?kind=&page=&size=    /api/artifacts/{key}
+//! GET /api/artifacts/{key}/peek?path=
+//! GET /api/data                         GET /api/data/{dataset}/{recording}
+//! GET /api/data/{dataset}/{recording}/events?t0=&t1=
+//! GET /api/data/{dataset}/{recording}/wave?stream=&t0=&t1=&ch=&px=              binary
+//! GET /api/data/{dataset}/{recording}/spectrogram?stream=&ch=&t0=&t1=&px=&nfft=  binary
+//! GET /api/data/{dataset}/{recording}/bands?stream=&t0=&t1=                      binary
+//! GET /api/space/compare?a=&b=&role=    binary
+//! GET /api/space/{run}?role=            GET /api/space/{run}/points?role=&method=   binary
+//! GET /api/space/{run}/neighbours?row=&k=   GET /api/space/{run}/report?role=
 //! GET /api/ops/options?parts=          GET /api/ops/command?action=
 //! GET /api/jobs     /api/jobs/{id}      /api/jobs/{id}/log?from=
 //! ```
@@ -25,15 +34,18 @@ mod columns;
 mod compare;
 #[cfg(test)]
 pub(crate) mod counts;
+mod data;
 mod library;
 mod lineage;
 mod now;
+mod peek;
 mod report;
 mod route;
 mod runs;
 mod series;
 mod serve;
 mod sourced;
+mod space;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -124,8 +136,21 @@ pub(crate) fn get(shared: &Shared, path: &[&str], request: &Request) -> Response
     ApiRoute::Devices => library::devices(shared),
     ApiRoute::Models => library::models(shared),
     ApiRoute::Library => library::library(shared),
-    ApiRoute::Store => library::store(shared),
+    ApiRoute::Store => library::store(shared, request),
     ApiRoute::Artifact(key) => library::artifact(shared, key),
+    ApiRoute::ArtifactPeek(key) => peek::peek(shared, key, request),
+    ApiRoute::Data => data::datasets(shared, request),
+    ApiRoute::DataRecording(at) => data::recording(shared, at, request),
+    ApiRoute::DataEvents(at) => data::events(shared, at, request),
+    ApiRoute::DataWave(at) => data::wave(shared, at, request),
+    ApiRoute::DataSpectrogram(at) => data::spectrogram(shared, at, request),
+    ApiRoute::DataBands(at) => data::bands(shared, at, request),
+    ApiRoute::SpaceIndex => space::index(shared),
+    ApiRoute::SpaceCompare => space::compare(shared, request),
+    ApiRoute::Space(run) => space::space(shared, run, request),
+    ApiRoute::SpacePoints(run) => space::points(shared, run, request),
+    ApiRoute::SpaceNeighbours(run) => space::neighbours(shared, run, request),
+    ApiRoute::SpaceReport(run) => space::report(shared, run, request),
     ApiRoute::OpsOptions => Ok(crate::ops::options(shared, request)),
     ApiRoute::OpsCommand => Ok(crate::ops::command(shared, request)),
     ApiRoute::Jobs => Ok(crate::ops::list(shared)),
@@ -136,25 +161,40 @@ pub(crate) fn get(shared: &Shared, path: &[&str], request: &Request) -> Response
   answer.unwrap_or_else(|error| refusal(&error))
 }
 
-/// The answer to a request that failed with `error`: 400 for a bad parameter, 404 for what does not exist, 409 for
-/// an ambiguous name, 500 for anything else.
+/// The answer to a request that failed with `error`: 400 for a request that cannot be met, 404 for what does not
+/// exist, 409 for an ambiguous name, 503 for a cancel, 500 for anything else.
 pub(crate) fn refusal(error: &DashError) -> Response {
-  if let DashError::Cancelled = innermost(error) {
+  let inner = innermost(error);
+
+  if inner.is_cancelled() {
     return Response::error(503, "the server is stopping");
   }
 
-  let status = match innermost(error) {
-    DashError::Api(ApiError::BadRequest(_)) => 400,
-    DashError::Api(ApiError::NotFound(_)) | DashError::Runs(RunsError::UnknownRun { .. }) => 404,
-    DashError::Runs(RunsError::AmbiguousRun { .. } | RunsError::NotLive { .. }) => 409,
-    _ => 500,
-  };
+  let status = status_of(inner);
 
   if status == 500 {
     tracing::warn!(%error, "a request failed");
   }
 
   Response::error(status, &the_store::WithCauses(error).to_string())
+}
+
+/// The HTTP status of a failed request's error.
+fn status_of(error: &DashError) -> u16 {
+  use the_lens::LensError;
+  use the_view::ViewError;
+
+  match error {
+    DashError::Api(ApiError::BadRequest(_))
+    | DashError::Lens(LensError::Unmatched(_))
+    | DashError::View(ViewError::Request(_) | ViewError::Unmet { .. } | ViewError::NoStream { .. }) => 400,
+    DashError::Api(ApiError::NotFound(_))
+    | DashError::Runs(RunsError::UnknownRun { .. } | RunsError::Malformed { .. })
+    | DashError::View(ViewError::NotBuilt(_))
+    | DashError::Lens(LensError::NotApplicable(_) | LensError::Malformed { .. }) => 404,
+    DashError::Runs(RunsError::AmbiguousRun { .. } | RunsError::NotLive { .. }) => 409,
+    _ => 500,
+  }
 }
 
 /// The error a shared failure carries, however deep.

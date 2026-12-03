@@ -1,5 +1,5 @@
-//! The closed sets an action is named by: its kind, the group the page files it under, and the feed a training run
-//! takes.
+//! The closed sets an action is named by: its kind, the group the page files it under, the feed a training run
+//! takes, and the rows and projection a lens run reads.
 
 use serde::{Deserialize, Serialize};
 use the_store::Closed;
@@ -47,6 +47,10 @@ pub enum Kind {
   IngestBuild,
   /// `the ingest verify`: a dataset's parse checked against an independent reader.
   IngestVerify,
+  /// `the lens`: a run's embedding space projected and read out (properties, probes).
+  LensRun,
+  /// `the lens compare`: linear CKA of two runs' spaces on the readings both hold, with its chance level.
+  LensCompare,
 }
 
 impl Kind {
@@ -60,7 +64,7 @@ impl Kind {
     match self {
       Self::TrainRun | Self::TrainMatrix | Self::TrainResume | Self::DevicesWarm => Group::Train,
       Self::RunsVerify => Group::Validate,
-      Self::RunsSummary => Group::Evaluate,
+      Self::RunsSummary | Self::LensRun | Self::LensCompare => Group::Evaluate,
       Self::VerdictFloors => Group::Test,
       Self::StorePush | Self::StoreStatus => Group::Sync,
       Self::ModelsFetch | Self::ModelsVerify | Self::ModelsPin | Self::ModelsTargets => Group::Models,
@@ -169,4 +173,48 @@ pub enum Feed {
   Resident,
   /// Batches packed on the host and uploaded one by one.
   Stream,
+}
+
+/// The rows of a run's embeddings a lens run reads, as `the lens --role` takes it.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::ops::LensRole;
+///
+/// assert_eq!(LensRole::default(), LensRole::Test);
+/// assert_eq!(LensRole::NAMES, ["train", "validation", "test", "calibration"]);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum LensRole {
+  /// The units the model trained on.
+  Train,
+  /// The units that selected the model.
+  Validation,
+  /// The scored units, never seen while fitting: what every read-out takes unless asked otherwise.
+  #[default]
+  Test,
+  /// The units of a label-free calibration.
+  Calibration,
+}
+
+/// How a lens run projects a space to three dimensions, as `the lens --method` takes it.
+///
+/// # Examples
+///
+/// ```
+/// use the_dash::ops::LensMethod;
+///
+/// assert_eq!(LensMethod::default(), LensMethod::Pca);
+/// assert_eq!(LensMethod::NAMES, ["pca", "umap"]);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Closed)]
+#[serde(rename_all = "snake_case")]
+pub enum LensMethod {
+  /// Principal components: exact and deterministic.
+  #[default]
+  Pca,
+  /// A neighbour-graph layout with a fixed seed: a picture, not evidence.
+  Umap,
 }

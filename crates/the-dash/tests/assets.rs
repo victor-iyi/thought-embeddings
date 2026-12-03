@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use support::{Checked, get, options, serve};
 use the_dash::assets::stylesheets;
 use the_store::Store;
-use the_verdict::{FitBasis, FloorSpec, GallerySpec, ModelFit, SignatureKind};
+use the_verdict::{FitBasis, FloorSpec, GallerySpec, ModelFit, ProbeTarget, SignatureKind, WordFloor};
 
 /// The folder of the dashboard's assets.
 fn assets_dir() -> PathBuf {
@@ -262,6 +262,7 @@ fn rank(value: &Tagged) -> usize {
       FloorSpec::Signature { .. } => 2,
       FloorSpec::Features { .. } => 3,
       FloorSpec::FeaturesToText { .. } => 4,
+      FloorSpec::Word { .. } => 5,
     },
     Tagged::Signature(kind) => match kind {
       SignatureKind::Total => 0,
@@ -273,6 +274,7 @@ fn rank(value: &Tagged) -> usize {
       GallerySpec::CrossReaderLengthBand { .. } => 1,
       GallerySpec::Text => 2,
       GallerySpec::TextLengthBand { .. } => 3,
+      GallerySpec::Vocab { .. } => 4,
     },
     Tagged::Model(model) => match model {
       ModelFit::Undeclared => 0,
@@ -335,6 +337,9 @@ fn every_tag_verdict_writes_for_a_floor_gallery_or_fit_has_its_words_in_the_scor
         name: String::new(),
         ridge: 0,
       }),
+      Tagged::Floor(FloorSpec::Word {
+        word: WordFloor::Frequency,
+      }),
     ],
     SignatureKind::ALL.into_iter().map(Tagged::Signature).collect(),
     vec![
@@ -342,6 +347,7 @@ fn every_tag_verdict_writes_for_a_floor_gallery_or_fit_has_its_words_in_the_scor
       Tagged::Gallery(GallerySpec::CrossReaderLengthBand { tol: 0 }),
       Tagged::Gallery(GallerySpec::Text),
       Tagged::Gallery(GallerySpec::TextLengthBand { tol: 0 }),
+      Tagged::Gallery(GallerySpec::Vocab { top: 0 }),
     ],
     vec![
       Tagged::Model(ModelFit::Undeclared),
@@ -371,5 +377,43 @@ fn every_tag_verdict_writes_for_a_floor_gallery_or_fit_has_its_words_in_the_scor
         "parts/words.js has no `case '{tag}':` for {value:?}"
       );
     }
+  }
+}
+
+#[test]
+fn every_word_floor_verdict_writes_has_its_words_in_the_score_bar() {
+  let source = std::fs::read_to_string(assets_dir().join("parts/words.js")).expect("the score bar's words read");
+
+  for word in WordFloor::defaults() {
+    let value = serde_json::to_value(word).expect("a word floor serialises");
+    let tag = value.as_str().map_or_else(
+      || {
+        value
+          .as_object()
+          .and_then(|object| object.keys().next().cloned())
+          .expect("a word floor has a tag")
+      },
+      str::to_owned,
+    );
+
+    assert!(
+      source.contains(&format!("'{tag}'")) || source.contains(&format!("word?.{tag}")),
+      "parts/words.js does not read the word floor `{tag}`"
+    );
+  }
+}
+
+#[test]
+fn every_probe_target_the_lens_writes_has_its_words_in_the_report() {
+  let source = std::fs::read_to_string(assets_dir().join("views/space/report.js")).expect("the report's words read");
+
+  for target in ProbeTarget::ALL {
+    let name = serde_json::to_value(target).expect("a probe target serialises");
+    let name = name.as_str().expect("a probe target is a word");
+
+    assert!(
+      source.contains(&format!("\n  {name}: '")),
+      "views/space/report.js has no words for the probe target `{name}`"
+    );
   }
 }

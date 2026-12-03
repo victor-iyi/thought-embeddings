@@ -1,11 +1,11 @@
-// The go-to palette: a dialog that finds a page or a run by name as one types, opened by its top-bar button, by Ctrl
+// The go-to palette: a dialog that finds a page, one of Operate's forms or a run by name as one types, opened by its top-bar button, by Ctrl
 // or Cmd with K, or by `/` outside a text field. It draws only the best few matches, so a store of thousands of runs
 // costs one filter per keystroke and a bounded list.
 
-import { el, icon } from './dom.js';
+import { el, icon, pathIcon } from './dom.js';
 
 /** The most matches the palette lists at once. */
-const MAX_RESULTS = 12;
+const MAX_RESULTS = 20;
 
 /** Whether `target` takes typed text, so `/` there is a character, not the shortcut. */
 function typing(target) {
@@ -32,7 +32,8 @@ function rank(label, words) {
 }
 
 /**
- * The palette over `pages()` and `runs()` (each a list of `{ label, hint, hash }`), going to an item with `navigate`.
+ * The palette over `pages()` and `runs()` (each a list of `{ label, hint, hash, path? }`, `path` a page's icon),
+ * going to an item with `navigate`.
  * Returns the dialog to put in the page and the button that opens it.
  */
 export function palette({ pages, runs, navigate }) {
@@ -107,6 +108,7 @@ export function palette({ pages, runs, navigate }) {
               }
             },
           },
+          item.path ? pathIcon({ d: item.path, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }) : icon(item.hint === 'form' ? 'play' : 'dot'),
           el('span', { class: 'palette-label', text: item.label }),
           el('span', { class: 'palette-hint', text: item.hint ?? '' }),
         ),

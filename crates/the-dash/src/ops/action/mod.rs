@@ -13,7 +13,7 @@ use serde::Deserialize;
 use the_hub::Registry;
 use the_store::{Key, Store};
 
-pub use kind::{Feed, Group, Kind};
+pub use kind::{Feed, Group, Kind, LensMethod, LensRole};
 
 use super::host::Catalogue;
 use super::{MANY, Name};
@@ -113,6 +113,27 @@ pub(crate) enum Action {
     /// The dataset.
     dataset: Name,
   },
+  /// `the lens`.
+  LensRun {
+    /// The run.
+    run: Name,
+    /// The rows read; the scored ones when absent.
+    #[serde(default)]
+    role: LensRole,
+    /// The projection; principal components when absent.
+    #[serde(default)]
+    method: LensMethod,
+  },
+  /// `the lens compare`.
+  LensCompare {
+    /// Run a.
+    a: Name,
+    /// Run b.
+    b: Name,
+    /// The rows compared; the scored ones when absent.
+    #[serde(default)]
+    role: LensRole,
+  },
 }
 
 /// What an action is checked against.
@@ -202,6 +223,8 @@ impl Action {
       Self::ModelsTargets { .. } => Kind::ModelsTargets,
       Self::IngestBuild { .. } => Kind::IngestBuild,
       Self::IngestVerify { .. } => Kind::IngestVerify,
+      Self::LensRun { .. } => Kind::LensRun,
+      Self::LensCompare { .. } => Kind::LensCompare,
     }
   }
 
@@ -293,6 +316,8 @@ impl Action {
           Args::new(&["ingest", "verify", "--dataset", dataset]),
         )
       }
+      Self::LensRun { run, role, method } => lens(context, run, *role, *method)?,
+      Self::LensCompare { a, b, role } => lens_compare(context, a, b, *role)?,
     };
 
     let slots = match self {
@@ -343,6 +368,38 @@ fn floors(context: &Context<'_>, dataset: &Name, fold: Option<u32>) -> Result<(S
   Ok((
     format!("Brain-free floors of {dataset}, fold {fold}"),
     Args::new(&["verdict", "floors", "--dataset", dataset, "--fold", &fold.to_string()]),
+  ))
+}
+
+/// The label and arguments of `the lens` over `run`'s `role` rows, projected by `method`; both flags always written,
+/// so the job's command says what it reads.
+fn lens(context: &Context<'_>, run: &Name, role: LensRole, method: LensMethod) -> Result<(String, Args), String> {
+  let key = context.run(run)?;
+
+  Ok((
+    format!(
+      "Lens read-outs of run {}, {role} rows, {method}",
+      the_runs::pins::id(&key)
+    ),
+    Args::new(&["lens", &key.to_hex(), "--role", role.name(), "--method", method.name()]),
+  ))
+}
+
+/// The label and arguments of `the lens compare`, two distinct runs named by their keys.
+fn lens_compare(context: &Context<'_>, a: &Name, b: &Name, role: LensRole) -> Result<(String, Args), String> {
+  let (a, b) = (context.run(a)?, context.run(b)?);
+
+  if a == b {
+    return Err("`lens_compare` names two different runs".to_owned());
+  }
+
+  Ok((
+    format!(
+      "Compare the spaces of runs {} and {}, {role} rows",
+      the_runs::pins::id(&a),
+      the_runs::pins::id(&b)
+    ),
+    Args::new(&["lens", "compare", &a.to_hex(), &b.to_hex(), "--role", role.name()]),
   ))
 }
 

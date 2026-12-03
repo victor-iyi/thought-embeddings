@@ -1,5 +1,5 @@
-/* Base: the reset, typography, form controls, focus and the small utilities. Nothing animates but a hover or focus
-   colour; data arriving is the only motion on the page. */
+/* Base: the reset, typography, form controls, focus, loading placeholders and the small utilities. Motion is short:
+   a hover or focus colour, a page settling in, a placeholder's sheen; all of it stops under reduced motion. */
 
 /* ---------------------------------------------------------------- base */
 
@@ -16,9 +16,11 @@ body {
   color: var(--text);
   font-family: var(--font);
   font-size: var(--text-md);
-  line-height: 1.45;
+  line-height: var(--leading);
   font-variant-numeric: tabular-nums;
   -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 body {
@@ -32,8 +34,9 @@ h3,
 h4 {
   margin: 0;
   font-weight: var(--weight-strong);
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-tight);
+  text-wrap: balance;
 }
 
 h1 {
@@ -48,7 +51,7 @@ h3 {
   font-size: var(--text-sm);
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: var(--tracking-caps);
 }
 
 p {
@@ -158,6 +161,63 @@ button:disabled,
   outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: 3px;
+}
+
+/* A button or link that has its own shape keeps it: the ring follows its corners instead of a square outline. */
+:is(.button, .rail a, .tabs button, .segmented button, .chip):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+}
+
+/* ---------------------------------------------------------------- motion */
+
+@keyframes the-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes the-sheen {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ---------------------------------------------------------------- loading */
+
+.skeleton {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.skeleton-line,
+.skeleton-block {
+  display: block;
+  border-radius: var(--radius-small);
+  background: linear-gradient(90deg, var(--skeleton) 0 40%, var(--skeleton-sheen) 50%, var(--skeleton) 60% 100%);
+  background-size: 200% 100%;
+  animation: the-sheen 1.4s linear infinite;
+}
+
+.skeleton-line {
+  height: 12px;
+}
+
+.skeleton-line:first-child {
+  height: 18px;
+}
+
+.skeleton-blocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+
+.skeleton-block {
+  height: 180px;
+  border-radius: var(--radius);
 }
 
 .visually-hidden {

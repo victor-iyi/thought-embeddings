@@ -5,6 +5,7 @@
 //!
 //! The server only reads the store: it never produces an artifact, never sets one aside and never takes a run's lock.
 
+pub mod binary;
 mod checks;
 mod files;
 mod gate;

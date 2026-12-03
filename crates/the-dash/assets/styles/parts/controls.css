@@ -14,6 +14,7 @@
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+  transition: box-shadow var(--ease), border-color var(--ease);
 }
 
 .panel > header {

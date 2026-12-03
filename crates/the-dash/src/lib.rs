@@ -22,6 +22,8 @@ pub mod ops;
 pub mod probe;
 pub mod snapshot;
 pub mod stream;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 pub use api::free_bytes;
 pub use http::{DashOptions, Dashboard, HostInfo, Limits, serve};

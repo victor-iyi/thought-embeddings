@@ -1,5 +1,6 @@
-// The page shell: the rail, the top bar (title, counts, the go-to palette, the live pill, control, the theme switch),
-// routing by the address's fragment, and the one event stream every page shares. Pages are the modules under `views/`;
+// The page shell: the rail in four groups, the top bar (title, counts, the go-to palette, the live pill, control, the
+// theme switch), the page's intro (its group and its question), a loading placeholder while a page opens, routing by
+// the address's fragment, and the one event stream every page shares. Pages are the modules under `views/`;
 // each exports `mount(root, context)` and may return `{ update(route), unmount() }`. A page whose module cannot be
 // read shows a "not available" panel, so a build that lacks a page still opens every other one.
 
@@ -7,21 +8,44 @@ import { ApiError, Stream, control, controlToken, get, sourced, sourcedItems } f
 import { ColumnStore } from './columns.js';
 import { inlined } from './snapshot.js';
 import { livePill, stateChip, STATES } from './parts/chips.js';
-import { applyTheme, count, cutParts, el, icon, pathIcon, storedTheme, themeSwitch } from './parts/dom.js';
+import { applyTheme, count, cutParts, el, emptyState, goTo, icon, pathIcon, skeleton, storedTheme, themeSwitch } from './parts/dom.js';
 import { palette } from './parts/palette.js';
 
-/** The pages of the rail, in order: route, label, view module, the icon's path data, and whether only a server has it. */
+/** The rail's groups, in order: what each group of pages is for. */
+const GROUPS = [
+  { id: 'watch', label: 'Watch' },
+  { id: 'understand', label: 'Understand' },
+  { id: 'operate', label: 'Operate' },
+  { id: 'store', label: 'Store' },
+];
+
+/**
+ * The pages of the rail, in order: route, label, group, the one question the page answers, view module, the icon's
+ * path data, and whether only a server has it.
+ */
 const ALL_PAGES = [
-  { route: 'now', label: 'Now', view: 'now', path: 'M1.5 8.5h3l2-5 3 9 2-4h3' },
-  { route: 'ops', label: 'Operate', view: 'ops', live: true, path: 'M2 4h6M11 4h3M2 8h2M7 8h7M2 12h8M13 12h1M9.5 2.5v3M5.5 6.5v3M11.5 10.5v3' },
-  { route: 'runs', label: 'Runs', view: 'runs', path: 'M2 3.5h12M2 8h12M2 12.5h12' },
-  { route: 'matrix', label: 'Matrix', view: 'matrix', path: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z' },
-  { route: 'compare', label: 'Compare', view: 'compare', path: 'M1.5 12l4-5 3 3 6-7M1.5 13.5h13' },
-  { route: 'devices', label: 'Devices', view: 'devices', path: 'M4 4h8v8H4zM6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5' },
-  { route: 'models', label: 'Models', view: 'models', path: 'M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5' },
-  { route: 'library', label: 'Library', view: 'library', path: 'M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12' },
-  { route: 'store', label: 'Store', view: 'store', path: 'M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5' },
-  { route: 'sync', label: 'Sync', view: 'sync', live: true, path: 'M13.5 6.5A5.6 5.6 0 0 0 3.2 5M2.5 2v3.2h3.2M2.5 9.5A5.6 5.6 0 0 0 12.8 11M13.5 14v-3.2h-3.2' },
+  { route: 'now', label: 'Now', group: 'watch', question: 'What is training right now, and is anything wrong?', view: 'now', path: 'M1.5 8.5h3l2-5 3 9 2-4h3' },
+  { route: 'runs', label: 'Runs', group: 'watch', question: 'Which runs exist, how did each end, and what did it score?', view: 'runs', path: 'M2 3.5h12M2 8h12M2 12.5h12' },
+  { route: 'matrix', label: 'Matrix', group: 'watch', question: 'How does each arm do across folds and seeds?', view: 'matrix', path: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z' },
+  { route: 'compare', label: 'Compare', group: 'watch', question: 'How do these runs differ, curve by curve and space by space?', view: 'compare', path: 'M1.5 12l4-5 3 3 6-7M1.5 13.5h13' },
+  { route: 'signals', label: 'Signals', group: 'understand', question: 'What do the recordings hold, channel by channel and word by word?', view: 'signals', live: true, path: 'M1.5 8h2l1.5-4.5 2 9 2-7 1.5 4.5 1-2h3' },
+  { route: 'space', label: 'Space', group: 'understand', question: "Where do a run's thought embeddings fall, and what lies near each?", view: 'space', live: true, path: 'M6 10.5L2 13.5M6 10.5V2.5M6 10.5l8 2.5M9.5 5.5h.01M11.5 8.5h.01M3.5 6.5h.01M8.5 8h.01' },
+  { route: 'ops', label: 'Operate', group: 'operate', question: 'What should run next? Start it here and follow its jobs.', view: 'ops', live: true, path: 'M2 4h6M11 4h3M2 8h2M7 8h7M2 12h8M13 12h1M9.5 2.5v3M5.5 6.5v3M11.5 10.5v3' },
+  { route: 'models', label: 'Models', group: 'operate', question: 'Which text models are here, and has each passed its parity gate?', view: 'models', path: 'M8 1.5l6 3.2v6.6L8 14.5l-6-3.2V4.7zM8 8l6-3.3M8 8L2 4.7M8 8v6.5' },
+  { route: 'devices', label: 'Devices', group: 'operate', question: 'Which devices can train, and how busy is each?', view: 'devices', path: 'M4 4h8v8H4zM6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5' },
+  { route: 'library', label: 'Library', group: 'store', question: 'Which parts can a recipe be built from?', view: 'library', path: 'M2.5 2v12M5.5 2v12M8.5 2.5l4 11.5M2 14h12' },
+  { route: 'store', label: 'Store', group: 'store', question: 'What does the store hold, how large is it, and what made it?', view: 'store', path: 'M2.5 4c0-1.4 2.5-2.5 5.5-2.5s5.5 1.1 5.5 2.5v8c0 1.4-2.5 2.5-5.5 2.5S2.5 13.4 2.5 12zM2.5 4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5M2.5 8c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5' },
+  { route: 'sync', label: 'Sync', group: 'store', question: 'Is this store in step with its remote?', view: 'sync', live: true, path: 'M13.5 6.5A5.6 5.6 0 0 0 3.2 5M2.5 2v3.2h3.2M2.5 9.5A5.6 5.6 0 0 0 12.8 11M13.5 14v-3.2h-3.2' },
+];
+
+/** Operate's forms, each a place the palette can go to. */
+const OPS_TABS = [
+  ['train', 'Train'],
+  ['evaluate', 'Evaluate'],
+  ['validate', 'Validate'],
+  ['test', 'Test'],
+  ['lens', 'Lens'],
+  ['data', 'Data'],
 ];
 
 // A snapshot has no server to start a job on or to sync: its pages that only start work are left out.
@@ -29,7 +53,10 @@ const ALL_PAGES = [
 const PAGES = ALL_PAGES.filter((page) => !page.live || !inlined());
 
 /** Routes that are not in the rail, and the rail entry each highlights. */
-const INNER = { run: { view: 'run', within: 'runs', label: 'Run' } };
+const INNER = {
+  run: { view: 'run', within: 'runs', label: 'Run', group: 'watch', question: 'How did this run train, and what did it score on data it never saw?' },
+  artifact: { view: 'store', within: 'store', label: 'Artifact', group: 'store', question: 'What is this artifact, what made it, and what does it hold?' },
+};
 
 /** How long the page waits for the stream's first `runs` and `now` messages before it reads them itself. */
 const FIRST_MESSAGES_MS = 3000;
@@ -65,6 +92,7 @@ const parts = {
   pill: el('span'),
   control: el('span', { class: 'control' }),
   banner: el('div', { class: 'banner', role: 'status', hidden: true }),
+  intro: el('div', { class: 'page-intro' }),
   main: el('main', { class: 'main', id: 'main', tabindex: -1 }),
   rail: el('nav', { class: 'rail', id: 'pages', 'aria-label': 'Pages', dataset: { open: 'false' } }),
   menu: el('button', {
@@ -82,13 +110,28 @@ const parts = {
 
 /** Builds the shell into `root`. */
 function build(root) {
-  for (const page of PAGES) {
+  for (const group of GROUPS) {
+    const pages = PAGES.filter((page) => page.group === group.id);
+
+    if (pages.length === 0) {
+      continue;
+    }
+
+    const heading = `rail-${group.id}`;
+
     parts.rail.append(
       el(
-        'a',
-        { href: `#/${page.route}`, title: page.label, dataset: { route: page.route }, onclick: () => openMenu(false) },
-        pathIcon({ d: page.path, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
-        el('span', { class: 'rail-label', text: page.label }),
+        'div',
+        { class: 'rail-group', role: 'group', 'aria-labelledby': heading },
+        el('span', { class: 'rail-heading', id: heading, text: group.label }),
+        pages.map((page) =>
+          el(
+            'a',
+            { href: `#/${page.route}`, title: page.label, dataset: { route: page.route }, onclick: () => openMenu(false) },
+            pathIcon({ d: page.path, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+            el('span', { class: 'rail-label', text: page.label }),
+          ),
+        ),
       ),
     );
   }
@@ -98,9 +141,12 @@ function build(root) {
   // A button, not a link: the fragment is the router's, so a link to `#main` would change page.
   const skip = el('button', { type: 'button', class: 'skip', text: 'Skip to the page', onclick: () => parts.main.focus() });
 
-  // The go-to palette: every page and every run by name, opened by its button, Ctrl or Cmd with K, or `/`.
+  // The go-to palette: every page, Operate's forms and every run by name, opened by its button, Ctrl or Cmd with K,
+  // or `/`.
+  const groupOf = (id) => GROUPS.find((group) => group.id === id)?.label ?? 'page';
+  const forms = PAGES.some((page) => page.route === 'ops') ? OPS_TABS.map(([tab, label]) => ({ label: `Operate: ${label}`, hint: 'form', hash: `#/ops/${tab}` })) : [];
   parts.palette = palette({
-    pages: () => PAGES.map((page) => ({ label: page.label, hint: 'page', hash: `#/${page.route}` })),
+    pages: () => [...PAGES.map((page) => ({ label: page.label, hint: groupOf(page.group), hash: `#/${page.route}`, path: page.path })), ...forms],
     runs: () => [...shell.stream.runs.values()].map((run) => ({ label: run.name ?? run.key, hint: run.state, hash: `#/run/${encodeURIComponent(run.key)}` })),
     navigate: (hash) => (location.hash = hash),
   });
@@ -117,7 +163,7 @@ function build(root) {
         parts.rail,
       ),
       el('header', { class: 'topbar' }, parts.menu, parts.title, parts.counts, parts.palette.button, parts.pill, parts.control, parts.theme),
-      el('div', { class: 'shell-main' }, parts.banner, parts.main),
+      el('div', { class: 'shell-main' }, parts.banner, parts.intro, parts.main),
     ),
     parts.palette.dialog,
   );
@@ -233,6 +279,7 @@ async function navigate() {
   }
 
   showTitle(label);
+  showIntro(current.entry);
 
   if (shell.view === view && shell.mounted?.update) {
     shell.mounted.update(current);
@@ -242,12 +289,16 @@ async function navigate() {
   shell.mounted?.unmount?.();
   shell.mounted = null;
   shell.view = view;
-  parts.main.replaceChildren();
+  // A placeholder holds the page's place while its module loads and its first read comes back.
+  parts.main.replaceChildren(skeleton({ label: `Loading ${label}` }));
+  parts.main.classList.remove('entering');
+  void parts.main.offsetWidth;
+  parts.main.classList.add('entering');
 
   let module;
 
   try {
-    module = await import(`./views/${view}.js`);
+    module = await loadView(view);
   } catch (error) {
     console.error(error);
 
@@ -265,28 +316,48 @@ async function navigate() {
 
   try {
     if (typeof module.mount !== 'function') {
-      parts.main.replaceChildren(el('div', { class: 'empty' }, el('h2', { text: label }), el('p', { text: 'This page has nothing to show yet.' })));
+      parts.main.replaceChildren(emptyState({ title: label, body: 'This page has nothing to show yet.' }));
       return;
     }
 
     shell.mounted = (await module.mount(parts.main, context(current))) ?? null;
   } catch (error) {
     console.error(error);
-    parts.main.replaceChildren(
-      el('div', { class: 'empty', role: 'alert' }, el('h2', { text: `${label} could not open` }), el('p', { class: 'mono', text: String(error?.message ?? error) })),
-    );
+    parts.main.replaceChildren(emptyState({ title: `${label} could not open`, body: String(error?.message ?? error), glyph: 'cross', role: 'alert', mono: true, actions: [goTo('Go to Now', '#/now', { kind: 'secondary' })] }));
   }
+}
+
+/**
+ * A page's module, asked again once under a second address when the first fetch fails: a browser remembers a failed
+ * module for the life of the page, and a socket it opened early can be answered with the refusal of a head that never
+ * came.
+ */
+async function loadView(view) {
+  try {
+    return await import(`./views/${view}.js`);
+  } catch (error) {
+    console.warn(`the ${view} page did not load; asking once more`, error);
+
+    return import(`./views/${view}.js?again`);
+  }
+}
+
+/** Writes the page's intro: its group and the one question it answers. */
+function showIntro(entry) {
+  const group = GROUPS.find((item) => item.id === entry.group);
+
+  parts.intro.hidden = !entry.question;
+  parts.intro.replaceChildren(group ? el('span', { class: 'page-group', text: group.label }) : null, el('p', { class: 'page-question', text: entry.question ?? '' }));
 }
 
 /** The panel a page shows when its module cannot be read: this build has no such page, or it failed to load. */
 function unavailable(label) {
-  return el(
-    'div',
-    { class: 'empty', role: 'status' },
-    el('h2', { text: `${label} is not available` }),
-    el('p', { text: 'This build of the dashboard could not load the page. It may not ship it yet; every other page still works.' }),
-    el('p', null, el('a', { class: 'button', href: '#/now', text: 'Go to Now' })),
-  );
+  return emptyState({
+    title: `${label} is not available`,
+    body: 'This build of the dashboard could not load the page. It may not ship it yet; every other page still works.',
+    glyph: 'warning',
+    actions: [goTo('Go to Now', '#/now', { kind: 'secondary' })],
+  });
 }
 
 /**

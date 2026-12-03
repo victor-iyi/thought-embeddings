@@ -7065,6 +7065,7 @@ dependencies = [
  "tempfile",
  "the",
  "the-adapter",
+ "the-dash",
  "the-store",
  "the-train",
  "thiserror 2.0.21",
@@ -7123,15 +7124,20 @@ dependencies = [
  "nix",
  "nvml-wrapper",
  "proptest",
+ "rayon",
  "serde",
  "serde_json",
  "sysinfo 0.40.4",
  "tempfile",
+ "the-dash",
  "the-hub",
  "the-io",
+ "the-ir",
+ "the-lens",
  "the-runs",
  "the-store",
  "the-verdict",
+ "the-view",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -7258,7 +7264,14 @@ dependencies = [
 name = "the-lens"
 version = "0.2.0"
 dependencies = [
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "the-runs",
  "the-store",
+ "the-verdict",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -11,7 +11,13 @@ authors.workspace = true
 the-store.workspace = true
 the-runs.workspace = true
 the-verdict.workspace = true
+# The space pages read the lens's artifacts: their kinds, the labels' recipe and their JSON heads; nothing that computes.
+the-lens.workspace = true
+rayon.workspace = true
 the-hub.workspace = true
+# The Signals page reads THE-IR's recordings, and the spectrogram and band power beside the views' band kernel.
+the-ir.workspace = true
+the-view.workspace = true
 serde.workspace = true
 # `raw_value`: scorecards and events are served as the JSON they were stored as (`Box<RawValue>`).
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -38,7 +44,14 @@ nix = { workspace = true, features = ["fs", "signal", "process"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 macmon.workspace = true
 
+[features]
+# Synthetic stores for the pages that read THE-IR and the lens (`the_dash::testing`): the example server, the
+# benchmarks and the tests build on them. Never in the shipped binary.
+testing = []
+
 [dev-dependencies]
+# The crate's own tests and examples use its synthetic stores.
+the-dash = { workspace = true, features = ["testing"] }
 # The tests serve synthetic runs and the fixture registry behind the two crates' `testing` features.
 the-runs = { workspace = true, features = ["testing"] }
 the-hub = { workspace = true, features = ["testing"] }

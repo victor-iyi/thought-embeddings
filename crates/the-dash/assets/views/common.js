@@ -5,7 +5,8 @@
 
 import { controlToken } from '../api.js';
 import { provenanceChip, sourceKey } from '../parts/chips.js';
-import { count, el, icon, isNumber } from '../parts/dom.js';
+import { count, el, goTo, icon, isNumber } from '../parts/dom.js';
+import { inlined } from '../snapshot.js';
 import { metricName } from '../parts/scorebar.js';
 import { when } from './runs.js';
 
@@ -295,4 +296,12 @@ export function encoderState(text) {
   const passed = text.passed ?? text.verified ?? text.parity?.passed ?? (text.parity === 'passed' || text.parity === 'verified' ? true : undefined);
 
   return passed === true ? 'verified' : 'unverified';
+}
+
+/**
+ * The next step an empty state offers: a button to the page `hash` names, or nothing in a snapshot, which has no
+ * server to start work on.
+ */
+export function nextStep(label, hash, { kind = 'primary', live = true } = {}) {
+  return live && inlined() ? null : goTo(label, hash, { kind });
 }

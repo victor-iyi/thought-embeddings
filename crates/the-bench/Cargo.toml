@@ -23,7 +23,7 @@ default = ["fixtures"]
 # whole graph, so this feature puts those helpers into every crate built with it. The bench targets want that. The
 # `the` binary links this crate without the feature, so the build that is shipped holds no test code; `the bench`
 # then runs the other suites.
-fixtures = ["dep:the-adapter", "dep:the-train", "the/testing", "the/probes"]
+fixtures = ["dep:the-adapter", "dep:the-train", "dep:the-dash", "the/testing", "the/probes"]
 # The GPU backends, forwarded to the facade; none is on by default.
 metal = ["the/metal"]
 cuda = ["the/cuda"]
@@ -39,6 +39,9 @@ the-adapter = { workspace = true, features = ["testing"], optional = true }
 # Named only to switch on `testing`: `Counter` and `HashedText` drive the `feed`, `train` and `runs` suites. The
 # suites still reach the crate through `the`.
 the-train = { workspace = true, features = ["testing"], optional = true }
+# Named only to switch on `testing`: its synthetic recording and space feed the `dash` suite's reads. The suite
+# still reaches the crate through `the`.
+the-dash = { workspace = true, features = ["testing"], optional = true }
 blake3.workspace = true
 # The `formats` suite inflates a MAT v5 file to nowhere: the work its parser cannot avoid, to read the parser against.
 flate2.workspace = true

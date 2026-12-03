@@ -118,6 +118,7 @@
       import { dataTable, tableSwitch } from './parts/table.js';
       import { applyTheme, button, checkField, el, field, formGrid, formRow, logBox, notice, progressBar, storedTheme, themeSwitch, toast } from './parts/dom.js';
       import { Column } from './columns.js';
+      import { visuals } from './kit/visuals.js';
 
       // Everything on this page is synthetic, made by the code below, to show each component in each state.
       applyTheme(storedTheme());
@@ -548,6 +549,8 @@
       );
 
       section('Lineage', 'Artifacts left to right; a losing local copy is dashed and named. Each node opens Store.', el('div', { class: 'panel' }, el('header', null, el('h3', { text: 'Lineage' }), lineageSwitch.button), lineageSwitch.view));
+
+      await visuals(section);
     </script>
   </body>
 </html>

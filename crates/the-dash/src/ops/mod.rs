@@ -27,7 +27,7 @@ mod stop;
 
 use std::time::Duration;
 
-pub use action::{Feed, Group, Kind};
+pub use action::{Feed, Group, Kind, LensMethod, LensRole};
 pub use host::{Catalogue, Dataset, Experiment, HostError, Workspace};
 pub use job::{JobId, JobState};
 pub use name::Name;

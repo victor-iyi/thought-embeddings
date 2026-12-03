@@ -5,7 +5,10 @@
 mod support;
 
 mod claims;
+mod data;
+mod peek;
 mod probe;
 mod series;
 mod sourcing;
+mod space;
 mod store;

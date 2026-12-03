@@ -26,7 +26,14 @@ fn every_dash_row_runs_once_in_quick_mode() -> TestResult {
       "dash/slow-client",
       "dash/jobs/log-path",
       "dash/ops/options",
-      "dash/ops/command"
+      "dash/ops/command",
+      "dash/signals/wave",
+      "dash/signals/spectrogram",
+      "dash/space/points",
+      "dash/space/neighbours",
+      "dash/space/compare",
+      "dash/store/peek",
+      "dash/store/page"
     ]
   );
 

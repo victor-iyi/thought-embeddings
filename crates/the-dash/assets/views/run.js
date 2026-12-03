@@ -1,6 +1,6 @@
-// Run: one run's header (state, coordinates as chips, id, device, timing, control, a banner per caveat) and its seven
+// Run: one run's header (state, coordinates as chips, id, device, timing, control, a banner per caveat) and its nine
 // tabs, each drawn by its own module under `run/`: Overview (six panels, each titled with the question it answers),
-// Curves, Scores, System, Checkpoints, Recipe and Log. The run's lines arrive on the tab's one stream; a scalars line
+// Curves, Scores, Properties and Probes (the lens report), System, Checkpoints, Recipe and Log. The run's lines arrive on the tab's one stream; a scalars line
 // grows the curves in place, and any other line redraws only what reads its kind: the header for its caveats, the tab
 // when it reads that kind (the Overview, panel by panel). The report is read again once the run finishes. When a later
 // attempt resumes the run, the run is read again, so what that attempt does again is drawn as a ghost with no reload.
@@ -15,6 +15,8 @@ import { preferredMetric } from './run/data.js';
 import { HEADER_READS, header } from './run/header.js';
 import { LOGGED, log } from './run/log.js';
 import { OVERVIEW_READS, overview } from './run/overview.js';
+import { PROBES_READS, probes } from './run/probes.js';
+import { PROPERTIES_READS, properties } from './run/properties.js';
 import { RECIPE_READS, recipeTab } from './run/recipe.js';
 import { SCORES_READS, scores } from './run/scores.js';
 import { SYSTEM_READS, system } from './run/system.js';
@@ -24,6 +26,8 @@ const TABS = [
   ['overview', 'Overview'],
   ['curves', 'Curves'],
   ['scores', 'Scores'],
+  ['properties', 'Properties'],
+  ['probes', 'Probes'],
   ['system', 'System'],
   ['checkpoints', 'Checkpoints'],
   ['recipe', 'Recipe'],
@@ -37,10 +41,10 @@ const KINDS = ['open', 'phase', 'state', 'sealed', 'control', 'resume', 'frozen'
 const TRAIL_KINDS = new Set(['score', 'selection', 'open']);
 
 /** Each tab's drawing function. */
-const DRAW = { overview, curves, scores, system, checkpoints, recipe: recipeTab, log };
+const DRAW = { overview, curves, scores, properties, probes, system, checkpoints, recipe: recipeTab, log };
 
 /** The kinds of line each tab reads, besides scalars; a line of another kind leaves the tab as it is. */
-const READS = { overview: OVERVIEW_READS, curves: new Set(), scores: SCORES_READS, system: SYSTEM_READS, checkpoints: CHECKPOINTS_READS, recipe: RECIPE_READS, log: LOGGED };
+const READS = { overview: OVERVIEW_READS, curves: new Set(), scores: SCORES_READS, properties: PROPERTIES_READS, probes: PROBES_READS, system: SYSTEM_READS, checkpoints: CHECKPOINTS_READS, recipe: RECIPE_READS, log: LOGGED };
 
 /** The run's held-out report, or `null` while none is written (the API answers 404). */
 async function readReport(api, key) {

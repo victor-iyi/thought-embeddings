@@ -1,7 +1,8 @@
 // The Compare page's picker, shown when fewer than two runs are named: every run as a table row with a box to tick.
 
 import { badge, roleChip, stateChip } from '../../parts/chips.js';
-import { el } from '../../parts/dom.js';
+import { el, emptyState } from '../../parts/dom.js';
+import { nextStep } from '../common.js';
 import { compactScoreBar } from '../../parts/scorebar.js';
 import { matches } from '../runs.js';
 /** The fewest and most runs one comparison takes, as the API bounds it. */
@@ -63,7 +64,7 @@ export function picker(context, scratch) {
     ),
     el('a', { class: 'small', href: scratch ? '#/compare' : '#/compare?scratch=yes', text: scratch ? 'leave scratch runs out' : 'show scratch runs too' }),
     rows.length === 0
-      ? el('div', { class: 'empty', text: 'This store holds no runs to compare yet.' })
+      ? emptyState({ title: 'No runs to compare yet', body: 'Compare lays two to eight runs side by side once the store holds them.', actions: [nextStep('Train a run', '#/ops/train')].filter(Boolean) })
       : el(
           'div',
           { class: 'data-table-wrap page-table', role: 'region', 'aria-label': 'Runs to compare', tabindex: 0, style: { '--table-top': '260px' } },

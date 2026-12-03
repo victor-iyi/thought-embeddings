@@ -57,7 +57,7 @@ async function answer(response, path) {
 }
 
 /** `GET /api/<path>` as JSON, unchecked: a reply that carries values goes through {@link sourced} or {@link sourcedItems}. */
-export async function get(path) {
+export async function get(path, { signal } = {}) {
   const snapshot = inlined();
 
   if (snapshot) {
@@ -75,7 +75,7 @@ export async function get(path) {
   }
 
   const url = `/api/${path.replace(/^\/+/, '')}`;
-  const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+  const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal });
 
   return answer(response, url);
 }

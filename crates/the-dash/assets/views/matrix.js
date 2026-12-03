@@ -5,12 +5,12 @@
 // Verdict's own leave-one-subject-out summary per arm and seed, as the API sends it: the page computes no summary.
 
 import { badge, provenanceChip, roleChip, sourceKey } from '../parts/chips.js';
-import { count, el, fixed, isNumber, short, svg } from '../parts/dom.js';
+import { count, el, emptyState, fixed, isNumber, short, svg } from '../parts/dom.js';
 import { largestMargin, matrixCell, matrixKey } from '../parts/matrix.js';
 import { floorWords, marginOver, metricName } from '../parts/scorebar.js';
 import { SERIES_STYLE, swatch } from '../parts/series.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
-import { METRICS } from './common.js';
+import { METRICS, nextStep } from './common.js';
 import { FILL } from './runs.js';
 
 /** The cells of a matrix reply that may be drawn: every cell with a metric has its source; the others carry a state. */
@@ -295,7 +295,13 @@ export async function mount(root, context) {
 
     if (!choices.plan) {
       drawControls(choices, null);
-      body.replaceChildren(el('div', { class: 'empty', text: 'This store pins no plan yet: `the train plan` or `the train matrix` writes one.' }));
+      body.replaceChildren(
+        emptyState({
+          title: 'No plan yet',
+          body: 'A matrix is the runs of one plan: arms by folds and seeds. `the train plan` or `the train matrix` writes one, or start one from Operate.',
+          actions: [nextStep('Plan a matrix', '#/ops/train')].filter(Boolean),
+        }),
+      );
       return;
     }
 

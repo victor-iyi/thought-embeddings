@@ -466,3 +466,85 @@ fn a_tier_made_before_markers_is_read_but_not_pushed_to_and_the_refusal_says_how
 
   Ok(())
 }
+
+#[test]
+fn a_lens_run_names_the_run_by_its_key_and_reads_the_test_rows_by_principal_components_unless_asked()
+-> Result<(), Box<dyn std::error::Error>> {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let run = the_runs::testing::run(&store, &the_runs::testing::Synthetic::default())?;
+  let hex = run.to_hex();
+  let prefix = &hex[..12];
+
+  let planned = plan(
+    &store,
+    None,
+    None,
+    &format!(r#"{{"kind": "lens_run", "run": "{prefix}"}}"#),
+  )?;
+
+  assert_eq!(planned.kind, Kind::LensRun);
+  assert_eq!(planned.args, ["lens", &hex, "--role", "test", "--method", "pca"]);
+  assert!(planned.label.contains("test rows, pca"), "{}", planned.label);
+
+  let asked = plan(
+    &store,
+    None,
+    None,
+    &format!(r#"{{"kind": "lens_run", "run": "{hex}", "role": "validation", "method": "umap"}}"#),
+  )?;
+
+  assert_eq!(asked.args, ["lens", &hex, "--role", "validation", "--method", "umap"]);
+
+  for (json, says) in [
+    (r#"{"kind": "lens_run", "run": "nothing"}"#.to_owned(), "nothing"),
+    (
+      format!(r#"{{"kind": "lens_run", "run": "{hex}", "method": "tsne"}}"#),
+      "unknown variant `tsne`",
+    ),
+    (
+      format!(r#"{{"kind": "lens_run", "run": "{hex}", "role": "held_out"}}"#),
+      "unknown variant `held_out`",
+    ),
+    (r#"{"kind": "lens_run", "run": "--print"}"#.to_owned(), "leading `-`"),
+  ] {
+    let refused = plan(&store, None, None, &json).err().ok_or_else(|| json.clone())?;
+
+    assert!(refused.contains(says), "{json}: {refused}");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_lens_compare_names_two_different_runs_by_their_keys_and_reads_the_test_rows_unless_asked()
+-> Result<(), Box<dyn std::error::Error>> {
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let a = the_runs::testing::run(&store, &the_runs::testing::Synthetic::default())?;
+  let b = the_runs::testing::run(
+    &store,
+    &the_runs::testing::Synthetic {
+      seed: 2,
+      ..the_runs::testing::Synthetic::default()
+    },
+  )?;
+  let (a_hex, b_hex) = (a.to_hex(), b.to_hex());
+
+  let planned = plan(
+    &store,
+    None,
+    None,
+    &format!(r#"{{"kind": "lens_compare", "a": "{a_hex}", "b": "{b_hex}"}}"#),
+  )?;
+
+  assert_eq!(planned.kind, Kind::LensCompare);
+  assert_eq!(planned.args, ["lens", "compare", &a_hex, &b_hex, "--role", "test"]);
+
+  let itself = format!(r#"{{"kind": "lens_compare", "a": "{a_hex}", "b": "{a_hex}"}}"#);
+  let refused = plan(&store, None, None, &itself).err().ok_or("a run with itself")?;
+
+  assert!(refused.contains("two different runs"), "{refused}");
+
+  Ok(())
+}

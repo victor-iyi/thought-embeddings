@@ -4,7 +4,9 @@
 //! numerics epoch; a run whose text encoder has not passed its parity gate (`unverified/base/demo/loso/S01/s1`); a
 //! run resumed with a changed tuning state (`retuned/base/demo/loso/S01/s1`); and two runs whose attempts crashed past
 //! their last seal, so a later attempt did that work again: `ghosts/base/demo/loso/S01/s1`, finished after two
-//! crashes, and `ghosts/base/demo/loso/S01/s2`, live after one.
+//! crashes, and `ghosts/base/demo/loso/S01/s2`, live after one. Beside them, for the pages that read THE-IR and the
+//! lens: a dataset of two continuous recordings on a 105-channel cap (Signals), and the spaces of two finished runs of
+//! plan `berger`, each with its PCA and its report (Space, the run's Properties and Probes, Compare).
 //!
 //! Run it with `cargo run -p the-dash --example serve_synthetic`. With no argument it prints the address, asks itself
 //! for `/api/meta` once, prints the answer's first line and leaves, removing its scratch store. With `--serve` it
@@ -23,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use the_dash::http::{DEFAULT_PORT, DashOptions, HostInfo, serve};
+use the_dash::testing::{SignalsSpec, SpaceSpec, signals, space};
 use the_dash::{Selection, snapshot};
 use the_runs::event::Why;
 use the_runs::live::State;
@@ -50,6 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let plan = testing::plan(&store, &specs)?;
   let finished = finished_plan();
   testing::plan(&store, &finished)?;
+
+  understood(&store, &finished)?;
 
   let alone = [
     Synthetic {
@@ -148,6 +153,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   for spec in &specs {
     testing::release(&testing::key(spec)?);
+  }
+
+  Ok(())
+}
+
+/// What the pages that read THE-IR and the lens show: one dataset (Signals), and the spaces of the first two runs of
+/// `finished` (Space, a run's Properties and Probes, Compare).
+fn understood(store: &Store, finished: &[Synthetic]) -> Result<(), Box<dyn std::error::Error>> {
+  signals(store, &SignalsSpec::default())?;
+
+  for (seed, spec) in (1..).zip(finished.iter().take(2)) {
+    let shape = SpaceSpec {
+      epoch: testing::EPOCH.to_owned(),
+      seed,
+      ..SpaceSpec::default()
+    };
+
+    space(store, &testing::key(spec)?, &shape)?;
   }
 
   Ok(())

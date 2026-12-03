@@ -1,12 +1,28 @@
 //! Every colour is legible in both themes and under three colour-vision simulations.
 //!
 //! `tokens.css` writes each colour token once as `--name: light-dark(#light, #dark);`. These tests read those lines,
-//! so a colour changed in the stylesheet is checked as it ships.
+//! so a colour changed in the stylesheet is checked as it ships. The 3D views' colormaps are read the same way from
+//! `parts/gl/colormap.js`: viridis's polynomial and the diverging map's two ends, evaluated here as the page does.
 
 use std::collections::BTreeMap;
 
 /// The token stylesheet, as the binary embeds it.
 const THEME: &str = include_str!("../assets/styles/tokens.css");
+
+/// The colormap module, as the binary embeds it.
+const COLORMAP: &str = include_str!("../assets/parts/gl/colormap.js");
+
+/// Samples along a colormap for the lightness and separation checks.
+const MAP_SAMPLES: usize = 64;
+
+// A sequential map read by eye must climb in lightness: a dip makes a band look like a smaller value. The polynomial
+// fit of viridis is allowed a wobble of a fraction of one L* unit, well under what an eye sees as a step.
+/// How far, in CIELAB L*, a sequential map may step back between two samples.
+const LIGHTNESS_SLACK: f64 = 0.3;
+
+// The two ends of a map must stay apart under every simulation, or the map collapses to one colour for that reader.
+/// The least CIEDE2000 distance between a colormap's two ends, under any simulation.
+const LEAST_END_DISTANCE: f64 = 25.0;
 
 /// The role tokens the visual language defines, each with a meaning on every page.
 const ROLES: [&str; 7] = [
@@ -400,4 +416,148 @@ fn the_measures_agree_with_their_references() {
     (contrast([1.0; 3], [0.0; 3]) - 21.0).abs() < 1e-9,
     "white on black is 21 to 1"
   );
+}
+
+/// The numbers of the JavaScript array literal `const NAME = [...];` in the colormap module, in order.
+fn js_numbers(name: &str) -> Vec<f64> {
+  let start = COLORMAP
+    .find(&format!("const {name} = ["))
+    .unwrap_or_else(|| panic!("colormap.js declares {name}"));
+  let rest = &COLORMAP[start + name.len() + 9..];
+  let end = rest.find("];").unwrap_or_else(|| panic!("{name} closes with `];`"));
+
+  rest[..end]
+    .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e'))
+    .filter(|item| !item.is_empty())
+    .map(|item| {
+      item
+        .parse()
+        .unwrap_or_else(|_| panic!("{name} holds `{item}`, not a number"))
+    })
+    .collect()
+}
+
+/// A colour of three numbers from the colormap module.
+fn js_colour(name: &str) -> Rgb {
+  let numbers = js_numbers(name);
+
+  assert_eq!(numbers.len(), 3, "{name} is [r, g, b]");
+
+  [numbers[0], numbers[1], numbers[2]]
+}
+
+/// Viridis at `t`, as `viridis` in the colormap module evaluates its polynomial: each channel held to [0, 1].
+fn viridis(coefficients: &[f64], t: f64) -> Rgb {
+  assert_eq!(coefficients.len(), 21, "viridis is three polynomials of order six");
+
+  std::array::from_fn(|channel| {
+    coefficients[channel * 7..channel * 7 + 7]
+      .iter()
+      .rev()
+      .fold(0.0, |sum, c| sum * t + c)
+      .clamp(0.0, 1.0)
+  })
+}
+
+/// The diverging map at `t`, as `diverging` in the colormap module blends: its middle the page's surface.
+fn diverging(t: f64, centre: Rgb, cool: Rgb, warm: Rgb) -> Rgb {
+  let x = t.clamp(0.0, 1.0) * 2.0 - 1.0;
+  let end = if x < 0.0 { cool } else { warm };
+  let w = x.abs().powf(0.8);
+
+  std::array::from_fn(|i| centre[i] + (end[i] - centre[i]) * w)
+}
+
+/// `count` evenly spaced points of `[0, 1]`, both ends included.
+fn samples(count: usize) -> impl Iterator<Item = f64> {
+  let last = u32::try_from(count - 1).unwrap_or(u32::MAX);
+
+  (0..=last).map(move |i| f64::from(i) / f64::from(last))
+}
+
+/// The steps back in lightness along `colours` as `vision` sees them, larger than [`LIGHTNESS_SLACK`].
+fn lightness_dips(colours: &[Rgb], vision: Vision) -> Vec<String> {
+  let lightness: Vec<f64> = colours.iter().map(|&rgb| lab(vision.see(rgb))[0]).collect();
+
+  lightness
+    .windows(2)
+    .enumerate()
+    .filter(|(_, pair)| pair[1] < pair[0] - LIGHTNESS_SLACK)
+    .map(|(at, pair)| format!("{vision:?}: sample {at} L* {:.2} -> {:.2}", pair[0], pair[1]))
+    .collect()
+}
+
+#[test]
+fn the_sequential_colormap_climbs_in_lightness_for_every_reader() {
+  let coefficients = js_numbers("VIRIDIS");
+  let colours: Vec<Rgb> = samples(MAP_SAMPLES).map(|t| viridis(&coefficients, t)).collect();
+  let mut failures = Vec::new();
+
+  for vision in Vision::ALL {
+    failures.extend(lightness_dips(&colours, vision));
+
+    let ends = distance(colours[0], colours[MAP_SAMPLES - 1], vision);
+
+    if ends < LEAST_END_DISTANCE {
+      failures.push(format!(
+        "{vision:?}: the ends are {ends:.2} apart, under {LEAST_END_DISTANCE}"
+      ));
+    }
+  }
+
+  assert!(failures.is_empty(), "viridis fails:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn the_diverging_colormap_fades_into_the_surface_from_two_ends_every_reader_tells_apart() {
+  let tokens = tokens();
+  let (cool, warm) = (js_colour("COOL"), js_colour("WARM"));
+  let mut failures = Vec::new();
+
+  for theme in [Theme::Light, Theme::Dark] {
+    let centre = value(&tokens, "--surface", theme);
+    // Each half read from its end to the middle: lightness must move one way only, toward the surface's.
+    let half = |end: f64| -> Vec<Rgb> {
+      samples(MAP_SAMPLES / 2)
+        .map(|s| diverging(end + (0.5 - end) * s, centre, cool, warm))
+        .collect()
+    };
+
+    for vision in Vision::ALL {
+      for (side, colours) in [("cool", half(0.0)), ("warm", half(1.0))] {
+        let toward_light = lab(vision.see(centre))[0] > lab(vision.see(colours[0]))[0];
+        let ordered: Vec<Rgb> = if toward_light {
+          colours
+        } else {
+          colours.into_iter().rev().collect()
+        };
+
+        failures.extend(
+          lightness_dips(&ordered, vision)
+            .into_iter()
+            .map(|dip| format!("{theme:?} {side} half: {dip}")),
+        );
+      }
+
+      let ends = distance(cool, warm, vision);
+
+      if ends < LEAST_END_DISTANCE {
+        failures.push(format!(
+          "{vision:?}: the cool and warm ends are {ends:.2} apart, under {LEAST_END_DISTANCE}"
+        ));
+      }
+
+      for (side, end) in [("cool", cool), ("warm", warm)] {
+        let gap = distance(end, centre, vision);
+
+        if gap < LEAST_END_DISTANCE {
+          failures.push(format!(
+            "{theme:?} {vision:?}: the {side} end is {gap:.2} from the surface, under {LEAST_END_DISTANCE}"
+          ));
+        }
+      }
+    }
+  }
+
+  assert!(failures.is_empty(), "the diverging map fails:\n{}", failures.join("\n"));
 }

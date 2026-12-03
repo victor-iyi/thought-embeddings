@@ -1,4 +1,4 @@
-// Operate's forms other than Train (Evaluate, Validate, Test, Data), and the helpers every form of the page shares.
+// Operate's forms other than Train (Evaluate, Validate, Test, Lens, Data), and the helpers every form of the page shares.
 
 import { el } from '../../parts/dom.js';
 import { checkbox, field, launcher, select } from '../../parts/launch.js';
@@ -215,5 +215,54 @@ function dataForm(context, options, started) {
   );
 }
 
+/** The rows a lens reads: role and what it means; test first, the default of every read-out. */
+const LENS_ROLES = [
+  ['test', 'test: the scored rows, never seen while fitting'],
+  ['validation', 'validation: the rows that chose the model'],
+  ['train', 'train: the rows the model fitted'],
+  ['calibration', 'calibration: label-free enrollment rows'],
+];
+
+/** The projections a lens makes. */
+const LENS_METHODS = [
+  ['pca', 'PCA: exact, linear'],
+  ['umap', 'UMAP: a picture, not evidence'],
+];
+
+/** The Lens form: one run's 3D projection and property report, for the Space page and the run's Properties tab. */
+function lensForm(context, options, started) {
+  const runs = [...context.stream.runs.values()].map((row) => row.id ?? row.key).filter(Boolean);
+  const state = { run: runs[0] ?? '', role: 'test', method: 'pca' };
+  const run = suggest('lens-run', runs, state.run, (event) => {
+    state.run = event.target.value.trim();
+    launch.refresh();
+  }, 'a run id, name or key prefix');
+  const launch = launcher(context, {
+    label: 'Run the lens',
+    actions: () => (state.run ? [{ kind: 'lens_run', run: state.run, role: state.role, method: state.method }] : { error: 'Name a run that has been scored.' }),
+    onStarted: started,
+  });
+
+  return el(
+    'div',
+    { class: 'stack' },
+    el(
+      'div',
+      { class: 'form-grid' },
+      field('Run', run.input, 'The run must be scored: its embeddings are what the lens reads.'),
+      run.nodes[1],
+      field('Rows', select(LENS_ROLES, state.role, (event) => {
+        state.role = event.target.value;
+        launch.refresh();
+      })),
+      field('Projection', select(LENS_METHODS, state.method, (event) => {
+        state.method = event.target.value;
+        launch.refresh();
+      })),
+    ),
+    launch.node,
+  );
+}
+
 /** The forms by tab, but Train's. */
-export const FORMS = { evaluate: evaluateForm, validate: validateForm, test: testForm, data: dataForm };
+export const FORMS = { evaluate: evaluateForm, validate: validateForm, test: testForm, lens: lensForm, data: dataForm };
