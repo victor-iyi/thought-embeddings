@@ -202,6 +202,7 @@ pub(super) fn split_spec(
     ProtocolName::TransferTask => Protocol::TransferTask,
     ProtocolName::Enrollment => Protocol::Enrollment { percent },
     ProtocolName::HoldOutGroups => Protocol::HoldOutGroups { groups },
+    ProtocolName::HoldOutStimuli => Protocol::HoldOutStimuli { percent },
   };
 
   Split::new(protocol, unit).seed(seed)

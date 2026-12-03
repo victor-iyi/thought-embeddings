@@ -59,7 +59,7 @@ def test_the_parts_cover_every_slot_and_refuse_an_unknown_one() -> None:
 
     assert {part.slot for part in every} == set(the.train.SLOTS)
     assert all(isinstance(part, the.train.Part) for part in every)
-    assert [part.kind for part in the.train.parts('loss')] == ['info_nce']
+    assert [part.kind for part in the.train.parts('loss')] == ['dsiglip', 'info_nce']
     assert all(field.default for part in every for field in part.fields)
 
     with pytest.raises(ValueError, match='choose one of'):
@@ -222,7 +222,7 @@ def test_parts_and_recipe_records_have_exactly_their_typed_keys(shared_demo: the
     with inside(shared_demo):
         recipe = the.train.catalog().recipe('demo')
 
-    (part,) = thought_embeddings._native.train.parts('loss')
+    part = thought_embeddings._native.train.parts('loss')[0]
     banded = recipe.replace({'loss.band': 2})
 
     assert set(part) == keys(the.train.PartRecord)

@@ -179,8 +179,8 @@ def test_a_dashboard_served_from_python_reads_the_workspaces_catalogue(demo: the
         with DIRECT.open(f'{served.url}api/ops/options?parts=experiments', timeout=30) as answer:
             options = json.load(answer)
 
-    assert options['errors'] == []
-    assert 'demo' in [experiment['name'] for experiment in options['experiments']]
+        assert options['errors'] == []
+        assert 'demo' in [experiment['name'] for experiment in options['experiments']]
 
 
 def test_the_notebook_kit_is_the_dashboards_own_score_bar() -> None:

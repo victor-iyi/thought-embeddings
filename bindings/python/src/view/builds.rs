@@ -192,11 +192,12 @@ impl PyView {
   ///
   /// Args:
   ///     protocol: Leave one subject out; the same on held-out stimuli; train on one task and test on another;
-  ///         calibrate on some of the held-out subject's stimuli and test on the rest; or hold out disjoint groups of
-  ///         subjects, one model per group.
+  ///         calibrate on some of the held-out subject's stimuli and test on the rest; hold out disjoint groups of
+  ///         subjects, one model per group; or hold out stimuli every subject read, one model on every subject.
   ///     unit: The unit event kind a fold assigns roles to.
   ///     seed: The seed of every choice the protocol makes.
-  ///     percent: The share of stimuli held out (`loso_stimulus`) or used to calibrate (`enrollment`), 1 to 99.
+  ///     percent: The share of stimuli held out (`loso_stimulus`, `hold_out_stimuli`) or used to calibrate
+  ///         (`enrollment`), 1 to 99.
   ///     groups: How many disjoint held-out groups (`hold_out_groups`), at least 2.
   ///     cancel: Stops the build when fired; Ctrl-C fires only the call's own child of it.
   ///

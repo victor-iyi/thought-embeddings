@@ -126,8 +126,14 @@ record! {
 
 /// A queries record's text: how many were offered, scored, excluded and unlabelled.
 fn queries_text(queries: &Queries) -> String {
+  let outside = if queries.outside_vocabulary > 0 {
+    format!(", outside_vocabulary={}", queries.outside_vocabulary)
+  } else {
+    String::new()
+  };
+
   format!(
-    "Queries(total={}, scored={}, excluded_no_positive={}, unlabelled={}, non_finite={})",
+    "Queries(total={}, scored={}, excluded_no_positive={}, unlabelled={}, non_finite={}{outside})",
     queries.total, queries.scored, queries.excluded_no_positive, queries.unlabelled, queries.non_finite
   )
 }
@@ -166,6 +172,14 @@ record! {
   #[getter]
   fn non_finite(&self) -> usize {
     self.inner.non_finite
+  }
+
+  /// The labelled queries whose word is outside a vocabulary gallery's words.
+  ///
+  /// They are never scored, so a number on the gallery speaks only for the rest; 0 on any other gallery.
+  #[getter]
+  fn outside_vocabulary(&self) -> usize {
+    self.inner.outside_vocabulary
   }
 }
 

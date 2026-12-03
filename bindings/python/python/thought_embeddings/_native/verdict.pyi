@@ -76,7 +76,7 @@ type FitKind = Literal['none', 'train_split', 'enrollment']
 GALLERIES: Final[list[Gallery]]
 """The galleries `score` takes: `cross-reader`, `cross-reader-band`, `text`, `text-band`."""
 
-type Gallery = Literal['cross-reader', 'cross-reader-band', 'text', 'text-band']
+type Gallery = Literal['cross-reader', 'cross-reader-band', 'text', 'text-band', 'vocab']
 """What each query is ranked against, as `score` takes it."""
 
 METRICS: Final[list[str]]
@@ -625,6 +625,12 @@ class Queries:
     @property
     def non_finite(self, /) -> int:
         """The queries dropped, on request (`drop_non_finite=True`), for a vector that was NaN or infinite."""
+    @property
+    def outside_vocabulary(self, /) -> int:
+        """The labelled queries whose word is outside a vocabulary gallery's words.
+
+        They are never scored, so a number on the gallery speaks only for the rest; 0 on any other gallery.
+        """
     @property
     def scored(self, /) -> int:
         """The queries scored: the denominator of every pooled value."""

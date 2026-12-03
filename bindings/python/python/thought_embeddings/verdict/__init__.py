@@ -84,6 +84,8 @@ class QueriesRecord(TypedDict):
         excluded_no_positive (int): The queries left out for want of a positive in the gallery.
         unlabelled (int): The queries left out for want of a stimulus label.
         non_finite (int): The queries left out because their vector is not finite.
+        outside_vocabulary (NotRequired[int]): The labelled queries of a vocabulary gallery whose word is not among
+            its words, never scored; absent when none was.
 
     Example:
         >>> record: QueriesRecord = {
@@ -98,6 +100,37 @@ class QueriesRecord(TypedDict):
     excluded_no_positive: int
     unlabelled: int
     non_finite: int
+    outside_vocabulary: NotRequired[int]
+
+
+class ResampledUnitsRecord(TypedDict):
+    """The clusters a bootstrap drew whole, as `ResampledRecord['units']` holds them.
+
+    Attributes:
+        clusters (int): The unit stimuli (sentences) a resample draws from.
+
+    Example:
+        >>> record: ResampledUnitsRecord = {'clusters': 40}
+        >>> record['clusters']
+        40
+    """
+
+    clusters: int
+
+
+class ResampledRecord(TypedDict):
+    """What every interval's bootstrap drew when it drew sentences whole, as `Basis.to_dict` returns it.
+
+    Attributes:
+        units (ResampledUnitsRecord): The clusters: the queries of one sentence drawn together.
+
+    Example:
+        >>> record: ResampledRecord = {'units': {'clusters': 40}}
+        >>> record['units']['clusters']
+        40
+    """
+
+    units: ResampledUnitsRecord
 
 
 class SummaryRecord(TypedDict):
@@ -347,6 +380,8 @@ class BasisRecord(TypedDict):
         non_finite_candidates (int): The candidates dropped because their vector is not finite.
         presentation (NotRequired[PresentationRecord]): What the presentation order lets the number mean; absent on
             a text gallery.
+        resampled (NotRequired[ResampledRecord]): The sentences every interval drew whole, under a split over
+            stimuli; absent when queries were drawn one by one.
 
     Example:
         >>> import numpy
@@ -372,6 +407,7 @@ class BasisRecord(TypedDict):
     model: ModelFitRecord
     non_finite_candidates: int
     presentation: NotRequired[PresentationRecord]
+    resampled: NotRequired[ResampledRecord]
 
 
 class LengthFloorRecord(TypedDict):
@@ -1063,6 +1099,8 @@ __all__ = [
     'QueriesRecord',
     'RankMetricRecord',
     'Readings',
+    'ResampledRecord',
+    'ResampledUnitsRecord',
     'Scorecard',
     'ScorecardRecord',
     'BitsBasisRecord',

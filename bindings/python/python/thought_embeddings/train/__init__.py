@@ -148,7 +148,7 @@ class PartRecord(TypedDict):
 
     Example:
         >>> [record['kind'] for record in _native.parts('model')]
-        ['encoder', 'windowed']
+        ['brainmodule', 'encoder', 'windowed']
     """
 
     slot: Slot
@@ -317,7 +317,7 @@ def parts(slot: Slot | None = None) -> tuple[Part, ...]:
     Example:
         >>> import the
         >>> [part.kind for part in the.train.parts('model')]
-        ['encoder', 'windowed']
+        ['brainmodule', 'encoder', 'windowed']
     """
     return tuple(Part._from(record) for record in _native.parts(slot))
 

@@ -42,7 +42,7 @@ __all__ = [
 LEVELS: Final[list[TextLevel]]
 """Which text of a unit is embedded: `sentence` or `label`."""
 
-type TextLevel = Literal['sentence', 'label']
+type TextLevel = Literal['sentence', 'label', 'word']
 """Which text of a unit is embedded: the sentence a reader read, or a trial's class label."""
 
 @final

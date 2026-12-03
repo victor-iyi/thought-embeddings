@@ -75,6 +75,7 @@ type Capability = Literal[
     'gaze.stream',
     'gaze.features',
     'montage.positions',
+    'channels.eog',
     'subjects.multi',
     'stimuli.shared',
     'tasks.multi',

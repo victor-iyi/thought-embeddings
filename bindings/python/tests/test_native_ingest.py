@@ -460,7 +460,8 @@ def test_layout_name_tables_follow_the_rust_enumerations() -> None:
     assert ir.LEVELS == ['passage', 'sentence', 'word', 'label', 'character', 'phoneme']
     assert ir.TIMINGS[0] == 'unknown' and len(ir.TIMINGS) == 8
     assert ir.ROLES[0] == 'sole'
-    assert len(set(ir.CAPABILITIES)) == len(ir.CAPABILITIES) == 14
+    assert len(set(ir.CAPABILITIES)) == len(ir.CAPABILITIES) == 15
+    assert 'channels.eog' in ir.CAPABILITIES
     assert _native.zuco.SEGMENT_KINDS == ['absent', 'slice', 'prefix_slice', 'own', 'other']
     assert _native.zuco.ET_KINDS == ['absent', 'samples', 'other']
 

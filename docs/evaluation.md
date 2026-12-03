@@ -66,8 +66,8 @@ ask about NaN. The masks keep three facts apart and never merge them (`crates/th
 ![Role grids of six subjects by eight units: the held-out subject rotating under `loso`, and fold S4 under `loso_stimulus`.](img/view-protocols.svg)
 
 A split gives every [reading unit](glossary.md#reading-unit) a [role](glossary.md#role-fold) in each
-[fold](glossary.md#fold). Every fold holds one subject out, or one group of subjects. The figure draws the
-synthetic `readers` dataset. The five [protocols](glossary.md#protocol) are in `crates/the-view/src/splits/spec.rs`,
+[fold](glossary.md#fold). Every fold holds one subject out, or one group of subjects, except `hold_out_stimuli`, which holds sentences out. The figure draws the
+synthetic `readers` dataset. The six [protocols](glossary.md#protocol) are in `crates/the-view/src/splits/spec.rs`,
 `Protocol`:
 
 | Protocol | Scored (test) | Trains and validates |
@@ -77,6 +77,7 @@ synthetic `readers` dataset. The five [protocols](glossary.md#protocol) are in `
 | [`transfer_task`](glossary.md#transfer-task) | the held-out subject's units of every task | the others' units of one training task |
 | [`enrollment`](glossary.md#enrollment) | the held-out subject's units outside the calibration share | all of the other subjects' units |
 | [`hold_out_groups`](glossary.md#hold-out-groups) | every unit of a seeded group of subjects, one model per group | all of the other subjects' units |
+| [`hold_out_stimuli`](glossary.md#hold-out-stimuli) | every subject's units of a seeded share of the sentences, one fold | every subject's units of the other sentences |
 
 **Model selection never sees the held-out subject.** Validation units come from two named training subjects, drawn
 from the seed. The [held-out subject](glossary.md#held-out-subject) is only ever in test and
@@ -132,6 +133,18 @@ A rate means nothing without the size of the gallery it was ranked in. So a
 - **[Clearing a floor](glossary.md#clears-a-floor) is paired.** Score minus floor, per query, must lie above 0. An
   unmet floor is shown, not hidden.
 - **[Fit honesty](glossary.md#fit-honesty).** A scoring is refused when anything it fitted saw a query.
+
+Word readings are scored on word galleries (`crates/the-verdict/src/gallery/vocab.rs`, `crates/the-verdict/src/rank/balanced.rs`):
+
+| Reported | What it says |
+| --- | --- |
+| [balanced top-k](glossary.md#balanced-top-k) on a [`vocab:K`](glossary.md#vocabulary-gallery) gallery | top-k per word, then over words; chance `k / K` |
+| unbalanced top-k | top-k over every query; the frequency floor is compared here |
+| outside share | how many queries fell outside the `K` words and were not scored |
+| floors | frequency, characters, length, position and gaze, on the same queries |
+
+Intervals draw whole sentences, not words, since the words of one sentence are not independent
+(`crates/the-verdict/src/stats/clusters.rs`).
 
 ## Statistics and the scorecard
 

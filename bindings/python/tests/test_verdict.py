@@ -412,7 +412,7 @@ def test_the_module_is_exported_and_the_shell_is_the_module() -> None:
 
     assert the.verdict is thought_embeddings.verdict
     assert all(hasattr(verdict, name) for name in verdict.__all__)
-    assert verdict.GALLERIES == ('cross-reader', 'cross-reader-band', 'text', 'text-band')
+    assert verdict.GALLERIES == ('cross-reader', 'cross-reader-band', 'text', 'text-band', 'vocab')
 
 
 def test_cross_reader_scoring_equals_a_brute_force_numpy_oracle() -> None:
@@ -826,7 +826,9 @@ def test_options_are_keyword_only_and_closed_sets_are_checked() -> None:
     with pytest.raises(ValueError, match='no length band'):
         verdict.score(embeddings, trained_on='undeclared', gallery='cross-reader', tol=1)
 
-    with pytest.raises(ValueError, match=r'length:TOL, position or signature:total\|multiset\|profile'):
+    with pytest.raises(
+        ValueError, match=r'length:TOL, position, signature:total\|multiset\|profile, frequency or characters:TOL'
+    ):
         verdict.score(embeddings, trained_on='undeclared', floors=['length'])
 
     with pytest.raises(ValueError, match='unknown signature'):

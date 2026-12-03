@@ -123,8 +123,8 @@ def test_tasks_narrow_the_view_and_an_unknown_task_is_refused(demo: thought_embe
 
 def test_a_refused_level_lists_the_choices(demo: thought_embeddings.DemoWorkspace) -> None:
     """A level the module does not know raises `ValueError` with `choose one of`."""
-    with inside(demo), pytest.raises(ValueError, match='choose one of sentence, label'):
-        text.targets(thought_embeddings.Store(demo.store), demo.dataset, model=MODEL, level='word')  # type: ignore[arg-type]
+    with inside(demo), pytest.raises(ValueError, match='choose one of sentence, label, word'):
+        text.targets(thought_embeddings.Store(demo.store), demo.dataset, model=MODEL, level='paragraph')  # type: ignore[arg-type]
 
 
 def test_a_model_whose_files_are_missing_names_the_command_that_fetches_them(
