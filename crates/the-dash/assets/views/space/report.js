@@ -1,19 +1,12 @@
-// What a run's `lens.report` says, drawn: the five property cards (each with its status, number, interval, chance,
-// basis and note), the probes as a chart (value with its interval, against chance and the brain-free floor) with a
-// table beside it, the semantic-structure read-out, and the checklist of what was and was not run. The Space page's
-// side panel and the Run page's Properties and Probes tabs draw from here.
+// What a run's `lens.report` says, drawn: the five properties (their tally and cards), the probes as a chart (value
+// with its interval, against chance and the brain-free floor) with a table beside it, the semantic-structure read-out,
+// and the checklist of what was and was not run. The Space page's side panel and the Run page's Properties and Probes
+// tabs draw from here.
 
 import { el, fixed, icon, isNumber, svg } from '../../parts/dom.js';
 import { dataTable, tableSwitch } from '../../parts/table.js';
+import { propertiesView } from './properties.js';
 import { adoptSpaceStyles } from './style.js';
-
-/** Each status's words and glyph. */
-const STATUS = {
-  pass: { word: 'pass', glyph: 'check' },
-  fail: { word: 'fail', glyph: 'cross' },
-  untestable: { word: 'untestable', glyph: 'slashed' },
-  needs: { word: 'needs another run', glyph: 'hourglass' },
-};
 
 /** The words of each probe target. */
 const TARGETS = {
@@ -59,35 +52,11 @@ export function roleWords(role) {
   return role === 'test' ? 'test rows (held out)' : `${role} rows (fit data, not held out)`;
 }
 
-/** One property's card: focusable, its status in words and glyph, never colour alone. */
-export function propertyCard(property, role) {
-  const status = STATUS[property.status] ?? { word: String(property.status), glyph: 'question' };
-  const hasNumber = isNumber(property.value);
-
-  return el(
-    'article',
-    { class: 'prop', tabindex: 0, dataset: { status: property.status }, 'aria-label': `${property.name}: ${status.word}` },
-    el('span', { class: 'prop-name', text: property.name }),
-    el('span', { class: 'prop-status' }, icon(status.glyph), status.word),
-    hasNumber
-      ? el(
-          'div',
-          { class: 'prop-number' },
-          el('span', { class: 'prop-value', text: fixed(property.value, 3) }),
-          property.ci ? el('span', { class: 'mono small', text: interval(property.ci) }) : null,
-          isNumber(property.chance) ? el('span', { class: 'muted small', text: `chance ${fixed(property.chance, 3)}` }) : null,
-        )
-      : null,
-    el('div', { class: 'prop-detail' }, el('span', { text: property.measure }), property.measure ? ' · ' : '', el('span', { text: property.basis || roleWords(role) })),
-    property.note ? el('div', { class: 'prop-note', text: property.note }) : null,
-  );
-}
-
-/** The five property cards of `report`. */
+/** The five properties of `report`: their tally and a card each. */
 export function propertyCards(report) {
   adoptSpaceStyles();
 
-  return el('div', { class: 'props', role: 'list', 'aria-label': 'Properties' }, (report.properties ?? []).map((property) => el('div', { role: 'listitem' }, propertyCard(property, report.role))));
+  return propertiesView(report.properties ?? [], report.role, roleWords);
 }
 
 /** The probes as a chart: one row per probe, value with its interval against chance and the floor, on 0 to 1. */

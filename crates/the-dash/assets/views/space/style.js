@@ -44,6 +44,66 @@ const CSS = `
 .prop-detail { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-sm); }
 .prop-note { grid-column: 1 / -1; font-size: var(--text-sm); }
 
+.pp { display: grid; gap: var(--space-3); }
+.pp-list { display: grid; gap: var(--space-3); }
+.pp-tally { display: grid; gap: var(--space-2); }
+.pp-tally-bar { display: flex; gap: 4px; }
+.pp-tally-bar > span { flex: 1; display: grid; place-items: center; height: 30px; border-radius: 8px; color: var(--pp-tone); background: color-mix(in srgb, var(--pp-tone) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pp-tone) 40%, transparent); }
+.pp-tally-words { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); font-size: var(--text-xs); color: var(--text-muted); }
+.pp-tally-count { display: inline-flex; align-items: center; gap: 4px; }
+.pp-tally-count b { color: var(--text); }
+.pp-tally-count .icon { width: 11px; height: 11px; }
+.pp [data-status='pass'] { --pp-tone: var(--role-model); }
+.pp [data-status='fail'] { --pp-tone: var(--role-held-out); }
+.pp [data-status='needs'] { --pp-tone: var(--role-caution); }
+.pp [data-status='untestable'] { --pp-tone: var(--role-chance); }
+.pp-icon { width: 16px; height: 16px; }
+.pp-card { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pp-tone) 7%, var(--surface)), var(--surface) 64px); position: relative; overflow: hidden; }
+.pp-card::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--pp-tone); opacity: .85; }
+.pp-card:focus-visible { outline: none; box-shadow: var(--ring); }
+.pp-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; }
+.pp-glyph { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--pp-tone); background: color-mix(in srgb, var(--pp-tone) 15%, transparent); }
+.pp-name { font-weight: var(--weight-strong); text-transform: capitalize; line-height: 1.25; }
+.pp-status { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; padding: 2px 9px; border-radius: var(--radius-pill); font-size: var(--text-xs);
+  font-weight: var(--weight-medium); color: var(--pp-tone); background: color-mix(in srgb, var(--pp-tone) 14%, transparent); border: 1px solid color-mix(in srgb, var(--pp-tone) 30%, transparent); }
+.pp-status .icon { width: 11px; height: 11px; }
+.pp-number { display: grid; gap: 4px; padding: var(--space-3); border-radius: var(--radius-small); background: var(--surface-sunk); }
+.pp-figures { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); }
+.pp-value { font-size: 26px; font-weight: var(--weight-strong); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.pp-ci { font-size: var(--text-xs); color: var(--text-muted); }
+.pp-lift { margin-left: auto; padding: 1px 8px; border-radius: var(--radius-pill); font-size: var(--text-xs); font-weight: var(--weight-strong); color: var(--role-evaluation); background: var(--tint-evaluation); }
+.pp-scale { width: 100%; height: auto; overflow: visible; }
+.pp-track { fill: var(--surface); stroke: var(--rule); }
+.pp-fill { fill: color-mix(in srgb, var(--pp-tone) 45%, transparent); }
+.pp-band { fill: color-mix(in srgb, var(--pp-tone) 22%, transparent); stroke: var(--pp-tone); stroke-width: 1; stroke-opacity: .6; }
+.pp-chance { stroke: var(--role-chance); stroke-width: 1.6; stroke-dasharray: 3 2.5; }
+.pp-dot { fill: var(--pp-tone); stroke: var(--surface); stroke-width: 2; }
+.pp-tick { fill: var(--text-muted); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.pp-label { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; font-size: 10px; letter-spacing: var(--tracking-caps); text-transform: uppercase;
+  color: var(--text-muted); background: var(--surface-sunk); }
+.pp-measure { margin: 0; font-size: var(--text-sm); line-height: 1.45; }
+.pp-floors { display: grid; gap: var(--space-2); }
+.pp-floors-head { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--text-muted); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+.pp-floors-tally { text-transform: none; letter-spacing: 0; }
+.pp-floors-tally b { color: var(--text); }
+.pp-grid { display: grid; gap: 2px; font-size: var(--text-xs); }
+.pp-grid-col { text-align: center; color: var(--text-muted); font-family: var(--mono); padding-bottom: 2px; overflow: hidden; text-overflow: ellipsis; }
+.pp-grid-row { align-self: center; padding-right: var(--space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pp-cell { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 22px; border-radius: 4px; font-variant-numeric: tabular-nums; font-size: 10.5px; }
+.pp-cell[data-state='cleared'] { background: color-mix(in srgb, var(--role-model) calc(var(--heat) * 34%), transparent); color: var(--text); }
+.pp-cell[data-state='held'] { background: color-mix(in srgb, var(--role-held-out) calc(var(--heat) * 48%), transparent); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--role-held-out) 55%, transparent); }
+.pp-cell[data-state='none'] { background: var(--surface-sunk); }
+.pp-cell-icon { width: 9px; height: 9px; flex: none; }
+.pp-cell[data-state='cleared'] .pp-cell-icon { color: var(--role-model); }
+.pp-cell[data-state='held'] .pp-cell-icon { color: var(--role-held-out); }
+.pp-basis { display: flex; flex-wrap: wrap; gap: 4px; }
+.pp-chip { padding: 1px 8px; border-radius: var(--radius-pill); border: 1px solid var(--rule); font-size: 10.5px; color: var(--text-muted); background: var(--surface); max-width: 100%; overflow-wrap: anywhere; }
+.pp-note { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px; margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-small);
+  font-size: var(--text-sm); line-height: 1.45; background: color-mix(in srgb, var(--pp-tone) 9%, transparent); }
+.pp-note-icon { width: 13px; height: 13px; margin-top: 3px; color: var(--pp-tone); }
+
 .probes-chart { width: 100%; max-width: 720px; height: auto; overflow: visible; font-size: 11px; }
 .probes-chart .axis { stroke: var(--rule-strong); stroke-width: 1; }
 .probes-chart .grid { stroke: var(--rule); stroke-width: 1; }

@@ -1,16 +1,16 @@
-// Matrix: one plan. Rows are folds, named by the held-out subject; columns are the plan's arms side by side, each in
-// its own series style. A cell is the kit's matrix cell (one dot per seed, the fill saying whether every seed, some or
-// none clears its strongest floor) with the strongest floor as a tick on the same strip; a cell whose runs are not all
-// finished shows their states and no number. The right-hand column gives each fold's floors. The bottom row is
-// Verdict's own leave-one-subject-out summary per arm and seed, as the API sends it: the page computes no summary.
+// Matrix: one plan, every run of it. A head names the plan, its basis and how many runs are done. The heat matrix
+// puts folds (named by the held-out subject) against arms, each cell shaded across its seeds on one scale with the
+// fold's strongest floor beside it; a cell whose runs are not all finished shows their states and no number. Under it,
+// the run mosaic (every run in its state), each arm's seeds on one axis with chance, and Verdict's own
+// leave-one-subject-out summary per arm and seed, as the API sends it: the page computes no summary.
 
-import { badge, provenanceChip, roleChip, sourceKey } from '../parts/chips.js';
-import { count, el, emptyState, fixed, isNumber, short, svg } from '../parts/dom.js';
-import { largestMargin, matrixCell, matrixKey } from '../parts/matrix.js';
-import { floorWords, marginOver, metricName } from '../parts/scorebar.js';
-import { SERIES_STYLE, swatch } from '../parts/series.js';
+import { provenanceChip, sourceKey } from '../parts/chips.js';
+import { count, el, emptyState, fixed, isNumber, notice, short, svg } from '../parts/dom.js';
+import { floorWords, marginOver } from '../parts/scorebar.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
 import { METRICS, nextStep } from './common.js';
+import { armStrips, heatMatrix, runMosaic, verdictCards } from './matrix/heat.js';
+import { adoptMatrixStyles } from './matrix/style.js';
 import { FILL } from './runs.js';
 
 /** The cells of a matrix reply that may be drawn: every cell with a metric has its source; the others carry a state. */
@@ -36,102 +36,6 @@ function rangeOf(cells) {
   const pad = Math.max((high - low) * 0.1, 0.01);
 
   return [Math.max(0, low - pad), Math.min(1, high + pad)];
-}
-
-/** One cell: the kit's cell of these seeds, with each distinct strongest floor drawn as a tick on its strip. */
-function cell(seeds, range, scale, context) {
-  const finished = seeds.length > 0 && seeds.every((seed) => seed.state === 'finished');
-
-  // A cell whose runs are not all finished shows their states and no number.
-  const shown = finished ? seeds : seeds.map((seed) => ({ ...seed, metric: null, source: null }));
-  const node = matrixCell(shown, {
-    range,
-    scale,
-    onOpen: (opened) => {
-      const runs = opened.map((seed) => seed.run);
-      context.navigate(runs.length === 1 ? `#/run/${encodeURIComponent(runs[0])}` : `#/compare?runs=${runs.slice(0, 8).map(encodeURIComponent).join(',')}`);
-    },
-  });
-  const strip = node.querySelector('svg.mx-seeds');
-
-  if (strip) {
-    const [low, high] = range;
-    const floors = new Map();
-
-    for (const seed of shown) {
-      const { strongest } = marginOver(seed.metric);
-
-      if (strongest) {
-        floors.set(`${floorWords(strongest.floor)} ${strongest.value}`, strongest);
-      }
-    }
-
-    for (const strongest of floors.values()) {
-      const x = `${(((Math.min(high, Math.max(low, strongest.value)) - low) / Math.max(high - low, 1e-12)) * 100).toFixed(2)}%`;
-      strip.prepend(svg('line', { class: 'mark-floor', x1: x, x2: x, y1: 1, y2: 13 }, svg('title', { text: `strongest floor: ${floorWords(strongest.floor)} ${fixed(strongest.value)}` })));
-    }
-  }
-
-  return node;
-}
-
-/** Each fold's floors, read from its cells' metrics: each floor's words and value, once. */
-function foldFloors(cells) {
-  const floors = new Map();
-  let chance = null;
-
-  for (const entry of cells) {
-    if (!entry.metric) {
-      continue;
-    }
-
-    chance ??= entry.metric.chance;
-
-    for (const outcome of entry.metric.floors ?? []) {
-      floors.set(`${floorWords(outcome.floor)} ${fixed(outcome.value)}`, outcome);
-    }
-  }
-
-  if (floors.size === 0) {
-    return el('span', { class: 'muted', text: 'floors not known yet' });
-  }
-
-  return el('div', { class: 'stack', style: { ...FILL, gap: '2px', 'font-size': '12px' } }, el('span', { class: 'muted', text: `chance ${fixed(chance)}` }), [...floors.keys()].map((words) => el('span', { text: words })));
-}
-
-/** Verdict's summary for one arm: one line per seed, in its words and numbers. */
-function summaryCell(groups, metric) {
-  if (groups.length === 0) {
-    return el('span', { class: 'muted', text: 'no summary' });
-  }
-
-  return el(
-    'div',
-    { class: 'stack', style: { ...FILL, gap: '6px', 'font-size': '12px' } },
-    groups.map((group) => {
-      const summary = group.summary;
-      const spread = summary?.spreads?.find((entry) => metricName(entry.name).label === metric);
-      const missing = group.missing ?? [];
-      const lines = [el('b', { text: `seed ${group.seed}` })];
-
-      if (!summary) {
-        lines.push(el('span', { class: 'muted', text: 'no fold has a report of this gallery' }));
-      } else {
-        lines.push(
-          spread
-            ? el('span', { text: `${metric}: mean ${fixed(spread.mean)}, sd ${fixed(spread.sd)}, range ${fixed(spread.min)} to ${fixed(spread.max)} over ${spread.folds} folds; chance ${fixed(spread.chance)}` })
-            : el('span', { class: 'muted', text: `${metric}: not in the summary` }),
-          el('span', { text: `top-1 significant in ${summary.top1_significant} of ${summary.folds} folds; above chance in ${summary.top1_above_chance}` }),
-        );
-      }
-
-      if (missing.length > 0) {
-        lines.push(el('span', { class: 'muted', text: `${missing.length} fold${missing.length === 1 ? '' : 's'} missing: ${missing.map((entry) => `${entry.held_out} (${entry.reason})`).join('; ')}` }));
-      }
-
-      return el('div', { class: 'stack', style: { ...FILL, gap: '1px' } }, lines);
-    }),
-  );
 }
 
 /** Why a run's row of the table has no number, in words that name the cause. */
@@ -181,57 +85,113 @@ function matrixTable(cells, reply) {
   });
 }
 
-/** The grid: a header of arms (with "different gallery" between arms scored on other keys), a row per fold, Verdict's row. */
-function grid(reply, cells, context) {
+/** Arms scored on another gallery key than the arm before them on some fold: not comparable on one axis. */
+function galleryBreaks(cells) {
   const arms = [...new Set(cells.map((entry) => entry.arm))];
-  const folds = [...new Set(cells.map((entry) => entry.held_out))].sort();
-  const range = rangeOf(cells.filter((entry) => entry.state === 'finished'));
-  const scale = largestMargin(cells.filter((entry) => entry.state === 'finished' && entry.metric));
-  const of = (arm, fold) => cells.filter((entry) => entry.arm === arm && entry.held_out === fold).sort((a, b) => a.seed - b.seed);
+  const folds = [...new Set(cells.map((entry) => entry.held_out))];
+  const keys = (arm, fold) => new Set(cells.filter((entry) => entry.arm === arm && entry.held_out === fold).map((entry) => entry.gallery_key).filter(Boolean));
 
-  // Two arms compare on one fold only when their cells were scored on one gallery key.
-  const differs = (left, right) =>
+  return arms.slice(1).filter((arm, index) =>
     folds.some((fold) => {
-      const keys = (arm) => new Set(of(arm, fold).map((entry) => entry.gallery_key).filter(Boolean));
-      const a = keys(left);
-      const b = keys(right);
-      return a.size > 0 && b.size > 0 && [...a].some((key) => !b.has(key));
-    });
+      const a = keys(arms[index], fold);
+      const b = keys(arm, fold);
 
-  const columns = `max-content repeat(${arms.length}, minmax(120px, 1fr)) minmax(140px, auto)`;
+      return a.size > 0 && b.size > 0 && [...a].some((key) => !b.has(key));
+    }),
+  ).map((arm) => [arms[arms.indexOf(arm) - 1], arm]);
+}
+
+/** A ring of `done` of `total`, with its words. */
+function ring(done, total) {
+  const r = 14;
+  const length = 2 * Math.PI * r;
+
+  return svg(
+    'svg',
+    { class: 'mh-ring', viewBox: '0 0 34 34', 'aria-hidden': 'true' },
+    svg('circle', { class: 'mh-ring-track', cx: 17, cy: 17, r }),
+    svg('circle', { class: 'mh-ring-done', cx: 17, cy: 17, r, 'stroke-dasharray': `${(length * done) / Math.max(total, 1)} ${length}` }),
+  );
+}
+
+/** The head: the plan, its basis as chips, and tiles for its runs, folds, arms and seeds. */
+function head(reply, cells, switcher) {
+  const finished = cells.filter((entry) => entry.state === 'finished').length;
+  const chance = cells.find((entry) => isNumber(entry.metric?.chance))?.metric.chance;
+  const tile = (value, words, extra) => el('div', { class: 'mh-tile' }, extra ?? null, el('b', { text: value }), el('span', { text: words }));
+  const distinct = (key) => new Set(cells.map((entry) => entry[key])).size;
+  const basis = [
+    ['metric', reply.metric],
+    ['scored on', reply.role === 'held_out' ? `held out, gallery ${reply.label ?? 'none'}` : "validation: each run's selection metric"],
+    ['protocol', reply.protocol],
+    isNumber(chance) ? ['chance', fixed(chance)] : null,
+  ].filter(Boolean);
+
+  return el(
+    'section',
+    { class: 'mh-head-panel', 'aria-label': `${reply.experiment} on ${reply.dataset}` },
+    el(
+      'div',
+      { class: 'mh-title' },
+      el('h2', { text: `${reply.experiment} on ${reply.dataset}` }),
+      el('div', { class: 'mh-basis' }, basis.map(([label, value]) => el('span', null, `${label} `, el('b', { text: value })))),
+      el('div', { class: 'row' }, provenanceChip(reply.plan), switcher.button),
+    ),
+    el(
+      'div',
+      { class: 'mh-tiles' },
+      tile(`${count(finished)}/${count(cells.length)}`, 'runs finished', ring(finished, cells.length)),
+      tile(count(distinct('held_out')), 'folds'),
+      tile(count(distinct('arm')), 'arms'),
+      tile(count(distinct('seed')), 'seeds'),
+    ),
+  );
+}
+
+/** A panel with a title, a line of what it shows, and its body. */
+function panel(title, words, ...body) {
+  return el('section', { class: 'panel', 'aria-label': title }, el('header', null, el('h2', { text: title }), el('span', { class: 'muted small', text: words })), ...body);
+}
+
+/** The drawing: the heat matrix, the mosaic, the arm strips and Verdict's cards. */
+function drawing(reply, cells, context) {
+  const finished = cells.filter((entry) => entry.state === 'finished');
+  const range = rangeOf(finished);
+  const chance = finished.find((entry) => isNumber(entry.metric?.chance))?.metric.chance;
+  const arms = [...new Set(cells.map((entry) => entry.arm))];
   const groups = reply.summary?.summary?.groups ?? [];
+  const breaks = galleryBreaks(cells);
+  const open = (seeds) => {
+    const runs = seeds.map((seed) => seed.run);
+    context.navigate(runs.length === 1 ? `#/run/${encodeURIComponent(runs[0])}` : `#/compare?runs=${runs.slice(0, 8).map(encodeURIComponent).join(',')}`);
+  };
 
   return el(
     'div',
-    { style: { overflow: 'auto' } },
+    { class: 'stack' },
+    breaks.length > 0
+      ? notice(breaks.map(([left, right]) => `${right} was scored on another gallery key than ${left}`).join('; ') + ': those arms are not comparable on one axis.', { tone: 'warning', title: 'Different galleries.' })
+      : null,
+    heatMatrix(cells, range, chance, open),
     el(
       'div',
-      { role: 'table', 'aria-label': `${reply.experiment} matrix`, style: { display: 'grid', 'grid-template-columns': columns, gap: '6px', 'align-items': 'stretch', 'min-width': 'min-content' } },
-      el('span', { role: 'columnheader', class: 'muted', text: 'fold' }),
-      arms.map((arm, index) =>
-        el(
-          'span',
-          { role: 'columnheader', class: 'row' },
-          swatch(SERIES_STYLE[index % SERIES_STYLE.length]),
-          el('b', { text: arm }),
-          index > 0 && differs(arms[index - 1], arm) ? badge('warning', 'different gallery', `${arm} was scored on another gallery key than ${arms[index - 1]}: not comparable on one axis`) : null,
-        ),
-      ),
-      el('span', { role: 'columnheader', class: 'muted', text: 'floors of the fold' }),
-      folds.flatMap((fold) => [
-        el('span', { role: 'rowheader' }, roleChip('held_out', fold)),
-        ...arms.map((arm) => cell(of(arm, fold), range, scale, context)),
-        foldFloors(cells.filter((entry) => entry.held_out === fold)),
-      ]),
-      el('span', { role: 'rowheader', class: 'muted', text: 'Verdict' }),
-      arms.map((arm) => summaryCell(groups.filter((group) => group.arm === arm), reply.metric)),
-      el('span', { class: 'muted', style: { 'font-size': '12px' }, text: reply.summary ? `held-out reports, gallery ${reply.summary.summary.label}` : 'no held-out report yet' }),
+      { class: 'grid two' },
+      el('div', { class: 'stack tight' }, el('h3', { text: 'Runs' }), runMosaic(cells, context.navigate)),
+      el('div', { class: 'stack tight' }, el('h3', { text: 'Seeds by arm' }), armStrips(cells, range, chance)),
+    ),
+    el(
+      'div',
+      { class: 'stack tight' },
+      el('div', { class: 'mh-section-title' }, el('h3', { text: 'Verdict' }), el('span', { class: 'muted small', text: reply.summary ? `leave one subject out, held-out reports, gallery ${reply.summary.summary.label}` : 'no held-out report yet' })),
+      verdictCards(groups, arms, reply.metric, range),
     ),
   );
 }
 
 /** Mounts the Matrix page. */
 export async function mount(root, context) {
+  adoptMatrixStyles();
+
   const { api } = context;
   const library = await api.get('library');
   const plans = api.sourcedItems(library.plans, 'plan').kept.sort((a, b) => `${a.experiment}${a.dataset}`.localeCompare(`${b.experiment}${b.dataset}`));
@@ -320,30 +280,16 @@ export async function mount(root, context) {
       drawControls(choices, reply);
       context.setTitle(`Matrix: ${reply.experiment} / ${reply.dataset}`);
 
-      const drawing = grid(shown, cells, context);
-      const switcher = tableSwitch(drawing, () => matrixTable(cells, reply), `${reply.experiment} matrix`);
-      const finished = cells.filter((entry) => entry.state === 'finished').length;
-      const unfinished = cells.length - finished;
+      const switcher = tableSwitch(drawing(shown, cells, context), () => matrixTable(cells, reply), `${reply.experiment} matrix`);
 
       body.replaceChildren(
-        el(
-          'section',
-          { class: 'panel', 'aria-label': `${reply.experiment} on ${reply.dataset}` },
-          el(
-            'header',
-            null,
-            el(
-              'div',
-              { class: 'stack', style: { ...FILL, gap: '2px' } },
-              el('h2', { text: `${reply.experiment} on ${reply.dataset} (${reply.protocol})` }),
-              el('span', { class: 'muted', text: `${reply.metric}, ${reply.role === 'held_out' ? `held out, gallery ${reply.label ?? 'none'}` : 'validation: each run\'s selection metric'} · ${count(finished)} of ${count(cells.length)} runs finished${unfinished ? `, ${unfinished} not yet` : ''}` }),
-            ),
-            el('div', { class: 'row' }, provenanceChip(reply.plan), switcher.button),
-          ),
+        head(reply, cells, switcher),
+        panel(
+          'Folds by arms',
+          'click a cell to open its runs',
           switcher.view,
-          reply.role === 'validation' && reply.metric !== 'rank percentile' ? el('p', { class: 'muted', text: 'A validation cell shows each run\'s selection metric only; other metrics are in the held-out reports.' }) : null,
-          matrixKey(),
-          el('p', { class: 'muted', text: 'The tick on each strip is the strongest floor. A plan never pools datasets: another dataset is another plan.' }),
+          reply.role === 'validation' && reply.metric !== 'rank percentile' ? el('p', { class: 'muted', text: "A validation cell shows each run's selection metric only; other metrics are in the held-out reports." }) : null,
+          el('p', { class: 'muted small', text: 'A plan never pools datasets: another dataset is another plan.' }),
         ),
       );
     } catch (error) {

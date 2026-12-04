@@ -77,8 +77,9 @@ function groupToken(i) {
 }
 
 /**
- * The treemap of `groups` (`[{ name, value, items: [{ name, value, title, open }] }]`) as an SVG `width` by
- * `height`: each group a box of its total, its items inside it. `label` names the figure for assistive technology.
+ * The treemap of `groups` (`[{ name, value, token?, items: [{ name, value, title, open }] }]`) as an SVG `width` by
+ * `height`: each group a box of its total in its colour token (the series by place when none), its items inside it.
+ * `label` names the figure for assistive technology.
  */
 export function treemap(groups, { width, height, label, format = String }) {
   const figure = svg('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', role: 'group', 'aria-label': label, class: 'treemap' }, svg('title', { text: label }));
@@ -89,7 +90,7 @@ export function treemap(groups, { width, height, label, format = String }) {
 
   for (const box of outer) {
     const group = groups[box.index];
-    const tint = colour(groupToken(box.index));
+    const tint = colour(group.token ?? groupToken(box.index));
     const header = box.h > 34 && box.w > 60 ? 16 : 0;
     const inner = squarify(
       group.items.map((item) => item.value),

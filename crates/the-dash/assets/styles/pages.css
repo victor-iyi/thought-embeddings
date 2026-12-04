@@ -155,3 +155,58 @@
     display: none;
   }
 }
+
+/* Signals: the reading track under the traces and its key. */
+.lanes .lane-event:hover rect {
+  stroke: var(--text);
+  stroke-opacity: 1;
+}
+
+.lanes .lane-fixation rect {
+  transition: transform var(--ease);
+}
+
+.lane-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
+  padding-left: 92px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.lane-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lane-ramp {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+}
+
+.lane-swatch {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 2px solid var(--role-model);
+}
+
+.lane-swatch[data-arc='back'] {
+  border-top: 2px dashed var(--role-held-out);
+}
+
+.lane-stats {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.lane-stats b {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}

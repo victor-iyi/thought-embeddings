@@ -266,3 +266,43 @@ button.mx-cell:hover {
   text-align: left;
 }
 
+
+/* Heat grids: a matrix of values as colour, its labels at the edges, a hatch-free blank for a missing value. */
+.heat {
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.heat-cell:focus-visible {
+  outline: none;
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+.heat-none {
+  fill: var(--surface-sunk);
+  stroke: var(--rule-strong);
+  stroke-dasharray: 2 2;
+}
+
+.heat-row,
+.heat-col {
+  fill: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.heat-legend {
+  display: grid;
+  grid-template-columns: auto minmax(80px, 220px) auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.heat-ramp {
+  height: 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+}
