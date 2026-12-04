@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use the_hub::Registry;
+use the_runs::pins::Pin;
 use the_store::{Key, Store};
 
 pub use kind::{Feed, Group, Kind, LensMethod, LensRole};
@@ -204,7 +205,77 @@ pub(crate) fn resume(run: Key) -> Planned {
   }
 }
 
+// A run that failed before its first state has nothing to resume, but its open record names everything `the train run`
+// needs. Started that way it keys to the same run when the catalogue is unchanged, and joins its chain as a new attempt.
+/// How a stopped run is started again: `the train resume` when the store holds a state of it, else, for a catalogue
+/// run, `the train run` from its open record; a resume, whose refusal says why, when neither applies.
+pub(crate) fn resume_or_restart(store: &Store, run: Key) -> Planned {
+  restart(store, &run).unwrap_or_else(|| resume(run))
+}
+
+/// `the train run` of `run` from its open record, when the store holds no state of it and it is a catalogue run with
+/// one held-out subject.
+fn restart(store: &Store, run: &Key) -> Option<Planned> {
+  if !matches!(store.pinned(&Pin::Last.name(run)), Ok(None)) {
+    return None;
+  }
+
+  let open = the_runs::live::read_open(&the_runs::live::folder(store, run).ok()?)
+    .ok()
+    .flatten()?;
+  let [held_out] = open.fold.held_out.as_slice() else {
+    return None;
+  };
+
+  if open.scratch || open.experiment.is_empty() {
+    return None;
+  }
+
+  let seed = open.seed.to_string();
+  let mut args = Args::new(&[
+    "train",
+    "run",
+    &open.experiment,
+    "--dataset",
+    &open.dataset,
+    "--held-out",
+    held_out,
+    "--arm",
+    &open.arm,
+    "--seed",
+    &seed,
+    "--protocol",
+    &open.protocol,
+  ]);
+  args.flag("--device", open.device.get("id").and_then(serde_json::Value::as_str));
+
+  Some(Planned {
+    kind: Kind::TrainRun,
+    label: format!(
+      "Start run {} again: {}/{} on {}, held out {held_out}, seed {seed}",
+      the_runs::pins::id(run),
+      open.experiment,
+      open.arm,
+      open.dataset
+    ),
+    args: args.0,
+    run: Some(*run),
+    target: None,
+    slots: 1,
+  })
+}
+
 impl Action {
+  /// The runs a training action asks for, for its estimate; `None` for any other action, or one whose runs the host
+  /// cannot name.
+  pub(crate) fn asked(&self, context: &Context<'_>) -> Option<crate::ops::estimate::Asked> {
+    match self {
+      Self::TrainRun(run) => run.asked(context),
+      Self::TrainMatrix(matrix) => matrix.asked(context),
+      _ => None,
+    }
+  }
+
   /// Its kind.
   pub(crate) const fn kind(&self) -> Kind {
     match self {
@@ -236,7 +307,7 @@ impl Action {
     let (label, args) = match self {
       Self::TrainRun(train) => train.command(context)?,
       Self::TrainMatrix(matrix) => matrix.command(context)?,
-      Self::TrainResume { run } => return Ok(resume(context.run(run)?)),
+      Self::TrainResume { run } => return Ok(resume_or_restart(context.store, context.run(run)?)),
       Self::RunsVerify { run, plan } => verify(context, run.as_ref(), plan.as_ref())?,
       Self::RunsSummary { plan } => (
         format!("Summarise plan {plan}"),

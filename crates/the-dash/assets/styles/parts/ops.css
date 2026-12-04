@@ -135,6 +135,29 @@
   font-size: var(--text-sm);
 }
 
+/* A training job's likely length, beside its button: the summary bold, its basis muted after it. */
+.ops-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.ops-estimate:empty {
+  display: none;
+}
+
+.ops-estimate > .icon {
+  align-self: center;
+  color: var(--role-model);
+}
+
+.ops-estimate[data-known='false'] > .icon {
+  color: var(--role-caution);
+}
+
 .ops-status:empty {
   display: none;
 }

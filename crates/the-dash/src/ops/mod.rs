@@ -17,6 +17,7 @@
 
 mod action;
 mod child;
+mod estimate;
 mod host;
 mod job;
 mod jobs;

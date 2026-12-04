@@ -61,7 +61,7 @@ impl Context<'_> {
   }
 
   /// The subjects of `dataset` when the store holds its index; `None` when they are not known here.
-  fn subjects(&self, dataset: &Name) -> Option<&[Name]> {
+  pub(super) fn subjects(&self, dataset: &Name) -> Option<&[Name]> {
     let known = self.catalogue?.dataset(dataset)?;
 
     (known.built && !known.subjects.is_empty()).then_some(known.subjects.as_slice())

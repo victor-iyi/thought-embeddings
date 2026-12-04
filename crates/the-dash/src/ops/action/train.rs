@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 use super::check::setting;
 use super::{Args, Context, Feed};
+use crate::ops::estimate::Asked;
 use crate::ops::{MANY, Name};
 
 /// The fields of a `train_run` action.
@@ -111,6 +112,24 @@ impl TrainRun {
   }
 }
 
+impl TrainRun {
+  /// The one run it asks for, as the estimate reads it; `None` when its arm or seed is left to a catalogue the host
+  /// cannot read.
+  pub(super) fn asked(&self, context: &Context<'_>) -> Option<Asked> {
+    let known = context.experiment(&self.experiment, &self.dataset).ok().flatten();
+    let arm = self.arm.as_ref().or_else(|| known?.arms.first())?;
+    let seed = self.seed.or_else(|| known?.seeds.first().copied())?;
+
+    Some(Asked {
+      experiment: self.experiment.to_string(),
+      dataset: self.dataset.to_string(),
+      runs: vec![(arm.to_string(), self.held_out.to_string(), seed)],
+      device: self.device.as_ref().map(ToString::to_string),
+      workers: 1,
+    })
+  }
+}
+
 /// The fields of a `train_matrix` action; an empty list means all of them.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +153,47 @@ pub(crate) struct TrainMatrix {
 }
 
 impl TrainMatrix {
+  /// Every run it asks for, as the estimate reads it; `None` when an empty list is left to a catalogue or an index the
+  /// host cannot read.
+  pub(super) fn asked(&self, context: &Context<'_>) -> Option<Asked> {
+    let known = context.experiment(&self.experiment, &self.dataset).ok().flatten();
+    let or_all = |listed: &[Name], all: Option<&[Name]>| {
+      if listed.is_empty() {
+        all.map(<[Name]>::to_vec)
+      } else {
+        Some(listed.to_vec())
+      }
+    };
+    let arms = or_all(&self.arms, known.map(|known| known.arms.as_slice()))?;
+    let folds = or_all(&self.folds, context.subjects(&self.dataset))?;
+    let seeds = if self.seeds.is_empty() {
+      known?.seeds.clone()
+    } else {
+      self.seeds.clone()
+    };
+
+    let runs = arms
+      .iter()
+      .flat_map(|arm| {
+        folds
+          .iter()
+          .flat_map(|fold| seeds.iter().map(|&seed| (arm.to_string(), fold.to_string(), seed)))
+      })
+      .collect();
+    let device = match self.devices.as_slice() {
+      [one] => Some(one.to_string()),
+      _ => None,
+    };
+
+    Some(Asked {
+      experiment: self.experiment.to_string(),
+      dataset: self.dataset.to_string(),
+      runs,
+      device,
+      workers: self.devices.len().max(1),
+    })
+  }
+
   /// The training slots it takes: one per device it names, every slot when it names none (it then takes every usable
   /// device).
   pub(super) const fn slots(&self) -> usize {

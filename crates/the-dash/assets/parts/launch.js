@@ -116,8 +116,10 @@ export function launcher(context, { label, actions, confirm, onStarted, preview 
   const primary = button('', { kind: 'primary' });
   const hint = el('span', { class: 'muted small' });
   const status = el('p', { class: 'ops-status', role: 'status', 'aria-live': 'polite' });
+  // A training job's likely length, read by the server from the runs this store holds; empty for any other job.
+  const estimate = el('p', { class: 'ops-estimate', 'aria-live': 'polite' });
   const box = commandBox(on ? 'Same as' : 'Run in a shell');
-  const node = el('div', { class: 'ops-launch' }, el('div', { class: 'form-row' }, primary, hint), status, preview ? box.node : null);
+  const node = el('div', { class: 'ops-launch' }, el('div', { class: 'form-row' }, primary, hint), estimate, status, preview ? box.node : null);
 
   // The server's commands for `wanted`, or its refusal; a newer ask makes an older answer moot.
   const ask = async (wanted) => {
@@ -152,6 +154,7 @@ export function launcher(context, { label, actions, confirm, onStarted, preview 
     box.set(ready ? commands.map((command) => commandOf(command.argv)) : ['—']);
     primary.disabled = busy || !ready;
     hint.textContent = ready ? '' : (commands?.error ?? '');
+    showEstimate(estimate, ready ? commands[0]?.estimate : null);
   };
 
   const draw = () => {
@@ -246,6 +249,22 @@ export function launcher(context, { label, actions, confirm, onStarted, preview 
   draw();
 
   return { node, refresh: draw };
+}
+
+/** Fills `node` with a training job's `estimate` from the server: its summary and what it rests on; empty without one. */
+function showEstimate(node, estimate) {
+  if (!estimate) {
+    node.replaceChildren();
+    return;
+  }
+
+  node.dataset.known = String(estimate.seconds != null);
+  node.replaceChildren(icon('clock'), el('strong', { text: estimate.summary }), el('span', { class: 'muted', text: estimate.basis }));
+}
+
+/** A training job's estimate in one sentence, for a confirmation; empty without one. */
+export function estimateLine(estimate) {
+  return estimate ? `${estimate.summary}. ${estimate.basis}` : '';
 }
 
 /** A labelled field around `control`, with `help` under it (the page's form field). */

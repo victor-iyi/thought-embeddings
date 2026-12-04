@@ -548,3 +548,48 @@ fn a_lens_compare_names_two_different_runs_by_their_keys_and_reads_the_test_rows
 
   Ok(())
 }
+
+/// A failed run the store holds a state of is resumed; one that failed before its first state is started again from
+/// its open record, as the same catalogue run on the same device; a scratch one is left to the resume's refusal.
+#[test]
+fn a_run_with_no_state_is_started_again_from_its_open_record() -> Result<(), Box<dyn std::error::Error>> {
+  use the_runs::pins::Pin;
+  use the_runs::testing::{Ending, Synthetic};
+
+  let root = tempfile::tempdir()?;
+  let store = Store::open(root.path())?;
+  let failed = Synthetic {
+    ending: Ending::Failed,
+    ..Synthetic::default()
+  };
+  let run = the_runs::testing::run(&store, &failed)?;
+
+  assert_eq!(
+    super::resume_or_restart(&store, run).kind,
+    Kind::TrainResume,
+    "it holds a state"
+  );
+
+  store.unpin(&Pin::Last.name(&run))?;
+  let restarted = super::resume_or_restart(&store, run);
+
+  assert_eq!((restarted.kind, restarted.run), (Kind::TrainRun, Some(run)));
+  assert_eq!(
+    restarted.args.join(" "),
+    "train run demo --dataset demo --held-out S01 --arm base --seed 1 --protocol loso --device synthetic:0"
+  );
+
+  let scratch = the_runs::testing::run(
+    &store,
+    &Synthetic {
+      scratch: true,
+      seed: 2,
+      ..failed
+    },
+  )?;
+  store.unpin(&Pin::Last.name(&scratch))?;
+
+  assert_eq!(super::resume_or_restart(&store, scratch).kind, Kind::TrainResume);
+
+  Ok(())
+}

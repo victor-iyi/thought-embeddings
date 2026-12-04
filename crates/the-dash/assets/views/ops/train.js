@@ -3,7 +3,7 @@
 // one worker per device, rather than fighting over one device as separate processes.
 
 import { el } from '../../parts/dom.js';
-import { checkbox, confirmDialog, field, launcher, select } from '../../parts/launch.js';
+import { checkbox, confirmDialog, estimateLine, field, launcher, select } from '../../parts/launch.js';
 import { pick, ticks } from './forms.js';
 
 /** The feed modes a run may take. */
@@ -225,14 +225,16 @@ export function trainForm(context, options, started) {
   launch = launcher(context, {
     label: () => (matrix() ? `Start a matrix of ${runs()} runs` : 'Start training'),
     actions,
-    confirm: async (wanted) => {
+    confirm: async (wanted, checked) => {
       if (wanted[0]?.kind !== 'train_matrix') {
         return true;
       }
 
+      const likely = estimateLine(checked?.[0]?.estimate);
+
       return confirmDialog({
         title: `Start a matrix of ${runs()} runs?`,
-        body: `One job runs them all, ${workers.length || 'one'} at a time, one per device, and skips each run the store already holds. A job started while every slot is taken waits in a queue and starts when one frees (at most ${QUEUED} waiting).`,
+        body: `${likely ? `${likely} ` : ''}One job runs them all, ${workers.length || 'one'} at a time, one per device, and skips each run the store already holds. A job started while every slot is taken waits in a queue and starts when one frees (at most ${QUEUED} waiting).`,
         ok: 'Start the matrix',
       });
     },

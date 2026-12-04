@@ -11,6 +11,7 @@ use the_store::{Closed, Key};
 
 use super::action::{Action, Body, Context, Planned};
 use super::child::{Signal, launch, signal};
+use super::estimate::{Asked, Estimate, estimate};
 use super::job::{JobState, JobView};
 use super::jobs::{Handle, PausedBy, Refused};
 use super::stop::kill;
@@ -129,16 +130,33 @@ pub(crate) fn command(shared: &Shared, request: &Request) -> Response {
 
   let free = request.param("free") == Some("true");
 
-  match plan(shared, &action) {
-    Ok(planned) => Response::json(
+  match checked(shared, &action, |context| action.asked(context)) {
+    Ok((planned, asked)) => Response::json(
       200,
       &serde_json::json!({
         "label": planned.label,
         "argv": argv(shared, &planned.args),
         "free_bytes": planned.target.as_deref().filter(|_| free).and_then(crate::api::free_bytes),
+        "estimate": asked.and_then(|asked| estimated(shared, &asked)),
       }),
     ),
     Err(refusal) => Response::error(400, &refusal),
+  }
+}
+
+/// The estimate of `asked` from the runs of the server's latest scan, else from a listing of the store; `None` when
+/// neither reads.
+fn estimated(shared: &Shared, asked: &Asked) -> Option<Estimate> {
+  if let Some(scanned) = shared.hub.scanned() {
+    return Some(estimate(asked, &scanned.summaries));
+  }
+
+  match the_runs::list::list(&shared.store) {
+    Ok(runs) => Some(estimate(asked, &runs)),
+    Err(error) => {
+      tracing::debug!(%error, "the runs could not be listed for a training estimate");
+      None
+    }
   }
 }
 
@@ -169,19 +187,25 @@ pub(crate) fn admit(shared: &Arc<Shared>, planned: Planned) -> Result<JobView, R
   Ok(admitted.view)
 }
 
-/// Admits a resume of the stopped `run` as a job, as the run's own page asks: the same job the Train tab starts.
+/// Admits a resume of the stopped `run` as a job, as the run's own page asks: the same job the Train tab starts, or,
+/// for a run that failed before its first state, its `train run` started again.
 ///
 /// # Errors
 ///
 /// As [`admit`].
 pub(crate) fn admit_resume(shared: &Arc<Shared>, run: Key) -> Result<JobView, Response> {
-  admit(shared, super::action::resume(run))
+  admit(shared, super::action::resume_or_restart(&shared.store, run))
 }
 
 /// The action checked against the workspace: its catalogue as the host reads it, the registry, the compiled
 /// backends and the configured tier, each read only for a kind that names what it holds. A catalogue the host cannot
 /// read leaves the names to the command's own checks.
 fn plan(shared: &Shared, action: &Action) -> Result<Planned, String> {
+  checked(shared, action, |_| ()).map(|(planned, ())| planned)
+}
+
+/// [`plan`], and what `also` reads from the same context.
+fn checked<T>(shared: &Shared, action: &Action, also: impl FnOnce(&Context<'_>) -> T) -> Result<(Planned, T), String> {
   let kind = action.kind();
   let catalogue = shared
     .workspace
@@ -200,13 +224,16 @@ fn plan(shared: &Shared, action: &Action) -> Result<Planned, String> {
     .flatten();
   let backends = backends(shared);
 
-  action.plan(&Context {
+  let context = Context {
     store: &shared.store,
     catalogue: catalogue.as_ref(),
     registry: registry.as_ref(),
     backends: &backends,
     remote: shared.remote.as_deref(),
-  })
+  };
+  let planned = action.plan(&context)?;
+
+  Ok((planned, also(&context)))
 }
 
 /// The backends the host says the binary was built with.
