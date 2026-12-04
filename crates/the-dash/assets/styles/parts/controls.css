@@ -352,16 +352,47 @@ details > summary.button::-webkit-details-marker {
 }
 
 
-/* A tab's glyph: muted until its tab is the current one. */
-.tabs .ops-tab-glyph {
-  display: inline-block;
-  margin-right: 6px;
-  filter: grayscale(1);
-  opacity: 0.7;
+/* An icon badge: a line icon in a small square tinted by its tone, the one mark a section or a tile carries. */
+.ic-badge {
+  --tone: var(--role-model);
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 22%, transparent);
 }
 
-.tabs button[aria-pressed='true'] .ops-tab-glyph,
-.tabs button:hover .ops-tab-glyph {
-  filter: none;
-  opacity: 1;
+.ic-badge .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.ic-badge.is-large {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.ic-badge.is-large .icon {
+  width: 19px;
+  height: 19px;
+}
+
+/* A titled heading: badge, words, then anything after them pushed to the end. */
+.ic-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.ic-title > .ic-aside {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-muted);
 }

@@ -162,26 +162,30 @@ export function progressBar(done, total, unit = 'unit') {
   );
 }
 
+/** One stat of a card's meta: a small label over its value, and `title` for the words a hover adds. */
+function stat(label, value, title = '') {
+  return el('span', { class: 'st-stat', title: title || null }, el('small', { text: label }), el('b', null, value));
+}
+
 /**
- * The meta line of a card, the one statement of its progress: units done of the total with the share done, the rate,
- * the time left, then the heartbeat's age, the device, and the attempt after the first.
+ * The meta of a card, the one statement of its progress, as a row of stats: units done of the total (the share done
+ * in its title), the rate, the time left, the heartbeat's age, the device, and the attempt after the first.
  */
 function metaNodes(row, now) {
   const age = isNumber(row.updated_unix_ms) ? (now - row.updated_unix_ms) / 1000 : null;
   const unit = row.unit || 'unit';
-  const share = `${Math.floor((100 * row.done) / Math.max(row.total, 1))}%`;
   const nodes = [
     isNumber(row.total)
-      ? el('span', null, el('b', { text: `${count(row.done)} of ${count(row.total)}` }), ` ${unit}s (${share})`)
-      : el('span', null, el('b', { text: count(row.done) }), ` ${unit}s, total unknown`),
-    isNumber(row.rate) ? el('span', null, el('b', { text: row.rate.toFixed(2) }), ' a second') : el('span', null, 'rate ', el('b', { text: 'unknown' })),
-    isNumber(row.eta_s) ? el('span', null, 'about ', el('b', { text: duration(row.eta_s) }), ' left') : el('span', null, 'time left ', el('b', { text: 'unknown' })),
-    el('span', null, 'heartbeat ', el('b', { text: age === null ? 'unknown' : `${duration(age)} ago` })),
-    el('span', null, el('b', { text: row.device || 'device unknown' }), row.host ? ` on ${row.host}` : ''),
+      ? stat(`${unit}s`, [count(row.done), el('span', { class: 'st-of', text: ` / ${count(row.total)}` })], `${count(row.done)} of ${count(row.total)} ${unit}s (${Math.floor((100 * row.done) / Math.max(row.total, 1))}%)`)
+      : stat(`${unit}s`, [count(row.done), el('span', { class: 'st-of', text: ' / ?' })], 'total unknown'),
+    stat('rate', isNumber(row.rate) ? `${row.rate.toFixed(2)}/s` : 'unknown', `${unit}s a second`),
+    stat('left', isNumber(row.eta_s) ? `~${duration(row.eta_s)}` : 'unknown', 'time left, estimated'),
+    stat('heartbeat', age === null ? 'unknown' : `${duration(age)} ago`, 'the run last wrote its state'),
+    stat('device', row.device || 'unknown', row.host ? `${row.device || 'device unknown'} on ${row.host}` : ''),
   ];
 
   if (isNumber(row.attempt) && row.attempt > 1) {
-    nodes.push(el('span', null, 'attempt ', el('b', { text: String(row.attempt) })));
+    nodes.push(stat('attempt', String(row.attempt), 'resumed after an earlier attempt'));
   }
 
   return nodes;

@@ -6,13 +6,18 @@
 
 import { Column } from '../columns.js';
 import { badge, provenanceChip, sourceKey, stateChip } from '../parts/chips.js';
-import { count, duration, el, fixed, isNumber, short } from '../parts/dom.js';
+import { count, duration, el, fixed, icon, isNumber, short, titled } from '../parts/dom.js';
 import { sparkline } from '../parts/strip.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
 import { bytesWords, checked, liveChip, unsourced } from './common.js';
-import { fact, panel } from './run/data.js';
+import { fact } from './run/data.js';
 import { LIVE, when } from './runs.js';
 import { adoptDeviceStyles, deviceGlyph, gauge } from './devices/gauge.js';
+
+/** A panel of the page: an icon badge and a title over its body. */
+function panel(glyph, title, children) {
+  return el('section', { class: 'panel', 'aria-label': title }, el('header', null, titled('h2', glyph, title, '--role-model')), children);
+}
 
 /** The seconds of history each card draws. */
 const HISTORY_S = 600;
@@ -96,13 +101,13 @@ function nowLines(sample) {
     { class: 'stack tight' },
     el(
       'div',
-      { class: 'dv-gauges' },
-      gauge(sample.util, percent(sample.util), '⚡ use'),
-      gauge(share, isNumber(memory[0]) ? bytesWords(memory[0]) : 'unknown', isNumber(memory[1]) ? `🧠 of ${bytesWords(memory[1])}` : '🧠 memory', `memory in use; this process holds ${bytesWords(sample.proc_mem)}`),
-      gauge(isNumber(sample.power_w) ? sample.power_w / 400 : null, isNumber(sample.power_w) ? `${fixed(sample.power_w, 0)} W` : 'unknown', '🔌 power'),
-      gauge(isNumber(sample.temp_c) ? sample.temp_c / 100 : null, isNumber(sample.temp_c) ? `${fixed(sample.temp_c, 0)} °C` : 'unknown', '🌡 temperature'),
+      { class: 'dv-gauges', dataset: { n: '4' } },
+      gauge(sample.util, percent(sample.util), 'use', '', 'gauge'),
+      gauge(share, isNumber(memory[0]) ? bytesWords(memory[0]) : 'unknown', isNumber(memory[1]) ? `of ${bytesWords(memory[1])}` : 'memory', `memory in use; this process holds ${bytesWords(sample.proc_mem)}`, 'memory'),
+      gauge(isNumber(sample.power_w) ? sample.power_w / 400 : null, isNumber(sample.power_w) ? `${fixed(sample.power_w, 0)} W` : 'unknown', 'power', '', 'bolt'),
+      gauge(isNumber(sample.temp_c) ? sample.temp_c / 100 : null, isNumber(sample.temp_c) ? `${fixed(sample.temp_c, 0)} °C` : 'unknown', 'temperature', '', 'thermometer'),
     ),
-    el('span', { class: 'dv-note' }, '📍 read when the page opened', liveChip(sample.source)),
+    el('span', { class: 'dv-note' }, icon('clock'), 'read when the page opened', liveChip(sample.source)),
   );
 }
 
@@ -190,8 +195,8 @@ async function card(id, reply, pending, context) {
       el('div', { class: 'dv-title' }, el('h2', { class: 'mono', text: id }), el('span', { class: 'dv-sub' }, entry?.backend ? el('span', { class: 'chip plain', title: 'backend', text: entry.backend }) : null)),
       el('span', { class: 'dv-pill', dataset: { busy: String(busy) }, style: { '--tone': busy ? 'var(--role-model)' : 'var(--text-muted)' }, title: busy ? `runs ${holding[0].name}` : idle }, el('i'), busy ? 'busy' : 'idle'),
     ),
-    busy ? null : el('p', { class: 'muted small', text: `💤 ${idle.replace(/^idle: /, '')}` }),
-    nowLines(sample) ?? el('p', { class: 'dv-note', text: '🛰 no reading here: it may be on another host' }),
+    busy ? null : el('p', { class: 'dv-note' }, icon('moon'), idle.replace(/^idle: /, '')),
+    nowLines(sample) ?? el('p', { class: 'dv-note' }, icon('cloud'), 'no reading here: it may be on another host'),
     who,
     tuningLine(entry),
     await history(id, holders, context),
@@ -203,7 +208,8 @@ function backends(built) {
   const list = Array.isArray(built) ? built : [];
 
   return panel(
-    '🧱 Backends built in',
+    'layers',
+    'Backends built in',
     list.length > 0 ? el('div', { class: 'row' }, list.map((entry) => el('span', { class: 'chip', text: typeof entry === 'string' ? entry : (entry?.name ?? JSON.stringify(entry)) }))) : el('p', { class: 'muted', text: 'The host did not list the backends this binary was built with.' }),
   );
 }
@@ -226,15 +232,15 @@ function machine(sample) {
       el(
         'div',
         { class: 'dv-gauges' },
-        gauge(sample.cpu, percent(sample.cpu), '⚙️ processor'),
-        gauge(Array.isArray(ram) && ram[1] > 0 ? ram[0] / ram[1] : null, Array.isArray(ram) ? bytesWords(ram[0]) : 'unknown', Array.isArray(ram) ? `🧠 of ${bytesWords(ram[1])}` : '🧠 memory'),
-        gauge(isNumber(sample.pressure) ? [0.3, 0.8, 1][sample.pressure] ?? null : null, pressure, '🫧 pressure'),
+        gauge(sample.cpu, percent(sample.cpu), 'processor', '', 'chip'),
+        gauge(Array.isArray(ram) && ram[1] > 0 ? ram[0] / ram[1] : null, Array.isArray(ram) ? bytesWords(ram[0]) : 'unknown', Array.isArray(ram) ? `of ${bytesWords(ram[1])}` : 'memory', '', 'memory'),
+        gauge(isNumber(sample.pressure) ? [0.3, 0.8, 1][sample.pressure] ?? null : null, pressure, 'pressure', '', 'activity'),
       ),
-      el('span', { class: 'dv-note' }, `📍 read ${isNumber(sample.t) ? when(sample.t * 1000) : 'at an unknown time'}`, liveChip(sample.source)),
+      el('span', { class: 'dv-note' }, icon('clock'), `read ${isNumber(sample.t) ? when(sample.t * 1000) : 'at an unknown time'}`, liveChip(sample.source)),
     );
   }
 
-  return panel('🖥 This machine', body);
+  return panel('screen', 'This machine', body);
 }
 
 /** Workers and tier claims: who holds which run's claim, and until when; a claim sent without a source is left out. */
@@ -260,7 +266,7 @@ function claims(reply, context) {
       })
     : el('p', { class: 'muted', text: 'No claims.' });
 
-  return panel('🤝 Workers and claims', el('div', { class: 'stack' }, el('p', { class: 'muted', text: words }), table, rejected > 0 ? unsourced(`${count(rejected)} ${rejected === 1 ? 'claim' : 'claims'}`) : null));
+  return panel('users', 'Workers and claims', el('div', { class: 'stack' }, el('p', { class: 'muted', text: words }), table, rejected > 0 ? unsourced(`${count(rejected)} ${rejected === 1 ? 'claim' : 'claims'}`) : null));
 }
 
 /** Mounts the Devices page. */
@@ -290,7 +296,7 @@ export async function mount(root, context) {
     el(
       'div',
       { class: 'page' },
-      el('p', { class: 'dv-note', title: 'A run on another host appears under Workers and claims.' }, '📍 readings of this machine, taken when the page opened'),
+      el('p', { class: 'dv-note', title: 'A run on another host appears under Workers and claims.' }, icon('location'), 'readings of this machine, taken when the page opened'),
       cards.length > 0 ? el('div', { class: 'grid' }, cards) : el('div', { class: 'empty', text: 'The host lists no device and none is held by a run.' }),
       el('div', { class: 'grid' }, backends(reply.built), machine(checked(reply.sample, "this machine's reading", context))),
       claims(reply, context),

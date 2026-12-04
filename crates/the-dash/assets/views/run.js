@@ -7,12 +7,13 @@
 // Held-out numbers appear only in the report's bars, never on a curve.
 
 import { roleChip, stateChip } from '../parts/chips.js';
-import { el } from '../parts/dom.js';
+import { el, icon } from '../parts/dom.js';
 import { PX, SETTLE_MS, newestCounting, rereadDue, scoreRow, selectionTrail } from './common.js';
 import { CHECKPOINTS_READS, STATES_CHANGE, checkpoints } from './run/checkpoints.js';
 import { curves } from './run/curves.js';
 import { preferredMetric } from './run/data.js';
 import { HEADER_READS, header } from './run/header.js';
+import { adoptTabStyles } from './run/kit.js';
 import { LOGGED, log } from './run/log.js';
 import { OVERVIEW_READS, overview } from './run/overview.js';
 import { PROBES_READS, probes } from './run/probes.js';
@@ -21,17 +22,17 @@ import { RECIPE_READS, recipeTab } from './run/recipe.js';
 import { SCORES_READS, scores } from './run/scores.js';
 import { SYSTEM_READS, system } from './run/system.js';
 
-/** The tabs, in order: route part and label. */
+/** The tabs, in order: route part, label and icon. */
 const TABS = [
-  ['overview', 'Overview'],
-  ['curves', 'Curves'],
-  ['scores', 'Scores'],
-  ['properties', 'Properties'],
-  ['probes', 'Probes'],
-  ['system', 'System'],
-  ['checkpoints', 'Checkpoints'],
-  ['recipe', 'Recipe'],
-  ['log', 'Log'],
+  ['overview', 'Overview', 'compass'],
+  ['curves', 'Curves', 'trend'],
+  ['scores', 'Scores', 'target'],
+  ['properties', 'Properties', 'shield'],
+  ['probes', 'Probes', 'flask'],
+  ['system', 'System', 'chip'],
+  ['checkpoints', 'Checkpoints', 'layers'],
+  ['recipe', 'Recipe', 'sliders'],
+  ['log', 'Log', 'list'],
 ];
 
 /** The line kinds the page reads besides scalars and scores: what the tabs, the Log and the banners show. */
@@ -111,6 +112,8 @@ async function load(id, context) {
 
 /** Mounts the Run page. */
 export async function mount(root, context) {
+  adoptTabStyles();
+
   const view = { id: null, tab: 'overview', data: null, drawn: null, frame: 0, pending: new Set(), kinds: new Set(), axis: 'units', metric: null };
   const head = el('div');
   const tabs = el('div', { class: 'tabs', role: 'group', 'aria-label': 'Run tabs' });
@@ -120,8 +123,8 @@ export async function mount(root, context) {
   /** Draws the tab buttons. */
   const drawTabs = () => {
     tabs.replaceChildren(
-      ...TABS.map(([name, label]) =>
-        el('button', { type: 'button', 'aria-pressed': String(name === view.tab), text: label, onclick: () => context.navigate(`#/run/${encodeURIComponent(view.id)}/${name}`) }),
+      ...TABS.map(([name, label, glyph]) =>
+        el('button', { type: 'button', 'aria-pressed': String(name === view.tab), onclick: () => context.navigate(`#/run/${encodeURIComponent(view.id)}/${name}`) }, icon(glyph), label),
       ),
     );
 

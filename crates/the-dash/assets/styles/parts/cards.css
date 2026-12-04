@@ -43,20 +43,41 @@
   text-decoration: underline;
 }
 
-/* Three lines are kept for the meta line, so the card's height holds as its words grow and wrap. */
+/* The meta: a row of small stats that wraps; a stat never breaks inside, so the card's layout holds as values grow. */
 .strip .st-meta {
-  display: flex;
-  gap: var(--space-1) var(--space-4);
-  flex-wrap: wrap;
-  align-content: start;
-  min-height: calc(3lh + 2 * var(--space-1));
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  background: var(--surface-sunk);
 }
 
-.strip .st-meta b {
+.strip .st-stat {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.strip .st-stat small {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.02em;
+}
+
+.strip .st-stat b {
+  overflow: hidden;
   color: var(--text);
-  font-weight: var(--weight-strong);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip .st-of {
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
 .strip .st-score {
@@ -84,7 +105,7 @@
 }
 
 .strip .st-trail {
-  min-height: 58px;
+  min-height: 48px;
 }
 
 /* On a card the selection trail gets more height than a sparkline in a table. */
@@ -93,9 +114,43 @@
 }
 
 .strip .st-foot {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
   font-size: var(--text-sm);
+}
+
+/* A run's coordinates as small crumbs: experiment, arm, seed. */
+.strip .st-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.strip .st-crumbs span {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-sunk);
+}
+
+.strip .st-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.strip .st-empty b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.strip .st-kept {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
 }
 
 .progress {

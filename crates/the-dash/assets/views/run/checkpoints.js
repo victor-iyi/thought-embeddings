@@ -1,14 +1,16 @@
-// The Run page's Checkpoints tab: the states the run published, which are best and last, the lineage drawing, the
-// result of `verify`, and the export commands (the run's records and its weights), each with its format's limits.
+// The Run page's Checkpoints tab: the states at a glance as tiles, the states the run published with best and last
+// marked, the lineage drawing, the result of `verify` as a checklist, and the exports (the run's records and its
+// weights) as cards, each with its command, its download where the server serves one, and its format's limits.
 
 import { provenanceChip } from '../../parts/chips.js';
 import { count, el, icon, short } from '../../parts/dom.js';
+import { adopt } from '../../parts/gl/overlay.js';
 import { lineage, lineageRows } from '../../parts/lineage.js';
 import { LOST_WORDS } from '../../parts/plotted.js';
 import { dataTable, tableSwitch } from '../../parts/table.js';
-import { copyable } from '../common.js';
-import { FILL } from '../runs.js';
-import { panel } from './data.js';
+import { bytesWords, copyable } from '../common.js';
+import { checklist, tiles } from './glance.js';
+import { note, tabPanel } from './kit.js';
 
 /** The kinds of journal line that change the lineage or `verify`'s answer, and only those ask for them again. */
 export const CHECKPOINTS_READS = new Set(['state', 'sealed', 'resume', 'end']);
@@ -115,18 +117,54 @@ async function statesOf(data, context) {
   return reply.states;
 }
 
-/** One export: its command to copy, a download link when the server serves it, and its limits beside them. */
-function exportRow(command, limits, href) {
+/** One export as a card: its format and file, its download when the server serves it, its limits, its command. */
+function exportCard(format, extension, limits, command, href) {
   return el(
     'div',
-    { class: 'stack', style: { ...FILL, gap: '2px' } },
+    { class: 'ck-export' },
+    el('div', { class: 'ck-export-head' }, el('b', { text: format }), el('span', { class: 'ck-ext', text: `.${extension}` }), href ? el('a', { class: 'ck-download', href, download: '' }, icon('download'), 'download') : null),
+    el('p', { text: limits }),
     copyable(command),
-    el('span', { class: 'row' }, href ? el('a', { href: href.address, text: href.text }) : null, el('span', { class: 'muted', text: limits })),
   );
 }
 
-/** The Checkpoints tab: the states, which are best and last, the lineage drawing, `verify`, the export commands. */
+/** A state's marks: best, last, and whether a resume did its work again. */
+function keptMarks(state, pins) {
+  const marks = [
+    pins.best === state.state ? ['flag', 'best', '--role-evaluation'] : null,
+    pins.last === state.state ? ['pin', 'last', '--role-model'] : null,
+    state.lost ? ['reset', LOST_WORDS, '--role-caution'] : null,
+  ].filter(Boolean);
+
+  return marks.length ? el('span', { class: 'tb-chips' }, marks.map(([glyph, words, tone]) => el('span', { class: 'tb-mark', style: { '--tone': `var(${tone})` } }, icon(glyph), words))) : el('span', { class: 'muted', text: '' });
+}
+
+/** What `verify` found, as a headline and a checklist; why it did not run, when it did not. */
+function verifyPanel(reply, context) {
+  if (reply.error) {
+    return [el('div', { class: 'ck-verdict', dataset: { clean: 'unknown' } }, icon('question'), el('b', { text: 'Not verified' })), note('alert', `verify did not run: ${reply.error}`)];
+  }
+
+  const breaks = context.api.sourcedItems(reply.breaks, 'break').kept;
+  const losers = context.api.sourcedItems(reply.losers, 'losing copy').kept;
+  const attempts = reply.attempts ?? [];
+
+  return [
+    el('div', { class: 'ck-verdict', dataset: { clean: String(Boolean(reply.clean)) } }, icon(reply.clean ? 'done' : 'alert'), el('b', { text: reply.clean ? 'The lineage verifies' : 'The lineage does not verify' })),
+    checklist([
+      [breaks.length ? 'no' : 'yes', `${count(reply.links)} links`, breaks.length ? `${count(breaks.length)} broken` : 'every link checks out'],
+      ['yes', `${count(reply.scores)} score${reply.scores === 1 ? '' : 's'} checked`, 'each score and selection against its state'],
+      ['info', `attempt${attempts.length === 1 ? '' : 's'} ${attempts.join(', ') || 'none'}`, attempts.length > 1 ? 'resumed: the later attempts did some work again' : 'one attempt'],
+      ...breaks.map((entry) => ['no', 'break', entry.text]),
+      ...losers.map((entry) => ['info', 'losing copy', entry.text]),
+    ]),
+  ];
+}
+
+/** The Checkpoints tab: the states at a glance, the states, the lineage drawing, `verify`, and the exports. */
 export async function checkpoints(data, context) {
+  adopt('run-checkpoints', CSS);
+
   const key = encodeURIComponent(data.row.key);
   const [graphReply, verifyReply, stateRows] = await Promise.all([
     context.api.get(`runs/${key}/lineage`),
@@ -138,6 +176,15 @@ export async function checkpoints(data, context) {
   const segments = context.api.sourcedItems(graphReply.segments, 'segment').kept;
   const states = context.api.sourcedItems(stateRows, 'state').kept;
   const namedBy = new Map(segments.filter((segment) => segment.segment?.state).map((segment) => [segment.segment.state.key, segment]));
+  const unitOf = (digest) => states.find((state) => state.state === digest)?.unit;
+
+  const glance = tiles([
+    ['layers', 'states kept', count(states.length), states.length ? `newest at unit ${count(Math.max(...states.map((state) => state.unit)))}` : 'none yet'],
+    ['database', 'their size', bytesWords(states.reduce((sum, state) => sum + (state.bytes ?? 0), 0)), `${count(segments.length)} segment${segments.length === 1 ? '' : 's'}`],
+    ['flag', 'best', pins.best ? short(pins.best) : 'none pinned', pins.best && unitOf(pins.best) !== undefined ? `at unit ${count(unitOf(pins.best))}` : null],
+    ['pin', 'last', pins.last ? short(pins.last) : 'none pinned', pins.last && unitOf(pins.last) !== undefined ? `at unit ${count(unitOf(pins.last))}` : null],
+    ['shield', 'verify', verifyReply.error ? 'did not run' : verifyReply.clean ? 'clean' : 'breaks', verifyReply.error ? null : `${count(verifyReply.links)} links`],
+  ]);
 
   const table = dataTable({
     caption: 'The states this run published',
@@ -145,16 +192,15 @@ export async function checkpoints(data, context) {
       { key: 'unit', label: 'unit', digits: 0 },
       { key: 'why', label: 'why', numeric: false },
       { key: 'part', label: 'part', numeric: false },
-      { key: 'bytes', label: 'size', unit: 'bytes', digits: 0 },
+      { key: 'bytes', label: 'size', numeric: false, format: (value) => bytesWords(value) },
       { key: 'held', label: 'named by segment', numeric: false },
-      { key: 'kept', label: 'kept as', numeric: false },
+      { key: 'kept', label: 'kept as', numeric: false, format: (value) => keptMarks(value, pins) },
       { key: 'state', label: 'digest', numeric: false, format: (value) => provenanceChip(value) },
     ],
     rows: states.map((state) => {
       const segment = namedBy.get(state.state);
-      const kept = [pins.best === state.state ? 'best' : null, pins.last === state.state ? 'last' : null, state.lost ? LOST_WORDS : null].filter(Boolean).join(', ');
 
-      return { unit: state.unit, why: state.why, part: state.part, bytes: state.bytes, held: segment ? `${segment.ordinal} (held: ${segment.held})` : 'not named by a segment', kept: kept || '', state: state.state };
+      return { unit: state.unit, why: state.why, part: state.part, bytes: state.bytes, held: segment ? `${segment.ordinal} (held: ${segment.held})` : 'not named by a segment', kept: state, state: state.state };
     }),
   });
   const graph = graphOf({
@@ -179,34 +225,52 @@ export async function checkpoints(data, context) {
       }),
     'lineage',
   );
-  const verified = verifyReply.error
-    ? el('p', { class: 'refusal', text: `verify did not run: ${verifyReply.error}` })
-    : el(
-        'div',
-        { class: 'stack', style: { ...FILL, gap: '4px' } },
-        el('p', null, verifyReply.clean ? icon('check') : icon('cross'), verifyReply.clean ? ' The lineage verifies: every link, score and selection checks out.' : ' The lineage does not verify.'),
-        el('p', { class: 'muted', text: `${count(verifyReply.links)} links, attempt${verifyReply.attempts?.length === 1 ? '' : 's'} ${(verifyReply.attempts ?? []).join(', ') || 'none'}, ${count(verifyReply.scores)} scores checked` }),
-        context.api.sourcedItems(verifyReply.breaks, 'break').kept.map((entry) => el('p', { class: 'refusal', text: entry.text })),
-        context.api.sourcedItems(verifyReply.losers, 'losing copy').kept.map((entry) => el('p', { class: 'muted', text: entry.text })),
-      );
   const id = data.row.id;
 
   return {
     element: el(
       'div',
-      { class: 'grid' },
-      panel('States', [table, el('p', { class: 'muted', text: `best: ${pins.best ? short(pins.best) : 'none pinned'} · last: ${pins.last ? short(pins.last) : 'none pinned'}` })], true),
-      el('section', { class: 'panel', style: { 'grid-column': '1 / -1' }, 'aria-label': 'Lineage' }, el('header', null, el('h2', { text: 'Lineage' }), switcher.button), switcher.view),
-      panel('Verify', verified),
-      panel('Export', [
-        el('h3', { text: 'The run: its scalars, scores and events' }),
-        RUN_EXPORTS.map(([format, limits]) =>
-          exportRow(`the runs export ${id} --format ${format} --out ${id}.${format}`, limits, { address: `/api/runs/${key}/export?format=${format}`, text: `download ${format}` }),
-        ),
-        el('h3', { text: 'Its weights' }),
-        WEIGHT_EXPORTS.map(([format, extension, limits]) => exportRow(`the weights export ${id} --format ${format} --out ${id}.${extension}`, limits, null)),
-      ]),
+      { class: 'tb-grid' },
+      el('div', { class: 'ck-glance' }, glance),
+      tabPanel({ glyph: 'layers', tone: '--role-evaluation', title: 'States', aside: `${count(states.length)} published` }, states.length ? table : note('hourglass', 'No state published yet: the run keeps one at each cadence and at its end.')),
+      el(
+        'section',
+        { class: 'panel tb-panel', 'aria-label': 'Lineage' },
+        el('header', { class: 'ck-head' }, el('h2', { class: 'ic-title' }, el('span', { class: 'ic-badge', style: { '--tone': 'var(--role-model)' }, 'aria-hidden': 'true' }, icon('link')), el('span', { text: 'Lineage' }), el('span', { class: 'ic-aside', text: 'inputs -> segments -> states -> record' })), switcher.button),
+        switcher.view,
+      ),
+      tabPanel({ glyph: 'shield', tone: verifyReply.clean ? '--role-evaluation' : '--role-caution', title: 'Verify', className: 'is-third' }, verifyPanel(verifyReply, context)),
+      tabPanel(
+        { glyph: 'download', tone: '--role-model', title: 'Export', aside: 'commands to copy, downloads where served', className: 'is-two-thirds' },
+        el('h3', { class: 'tb-sub' }, icon('list'), 'The run: its scalars, scores and events'),
+        el('div', { class: 'ck-exports' }, RUN_EXPORTS.map(([format, limits]) => exportCard(format, format, limits, `the runs export ${id} --format ${format} --out ${id}.${format}`, `/api/runs/${key}/export?format=${format}`))),
+        el('h3', { class: 'tb-sub' }, icon('box'), 'Its weights'),
+        el('div', { class: 'ck-exports' }, WEIGHT_EXPORTS.map(([format, extension, limits]) => exportCard(format, extension, limits, `the weights export ${id} --format ${format} --out ${id}.${extension}`, null))),
+      ),
     ),
     panels: [],
   };
 }
+
+const CSS = `
+.ck-glance .ov-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.ck-glance .ov-tile { background: var(--surface); border: 1px solid var(--rule); box-shadow: var(--shadow-card); }
+.ck-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.ck-head .ic-title { flex: 1; min-width: 0; }
+.ck-verdict { display: flex; align-items: center; gap: 8px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-small);
+  color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent); --tone: var(--text-muted); }
+.ck-verdict[data-clean='true'] { --tone: var(--role-evaluation); }
+.ck-verdict[data-clean='false'] { --tone: var(--role-caution); }
+.ck-verdict b { color: var(--text); }
+.ck-verdict .icon { width: 16px; height: 16px; }
+.ck-exports { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.ck-export { display: grid; gap: 6px; align-content: start; min-width: 0; padding: var(--space-3); border: 1px solid var(--rule); border-radius: var(--radius-small); background: var(--surface-sunk); }
+.ck-export-head { display: flex; align-items: center; gap: 8px; }
+.ck-export-head b { font-size: var(--text-md); }
+.ck-ext { color: var(--text-muted); font-family: var(--mono); font-size: var(--text-xs); }
+.ck-download { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--text-xs); }
+.ck-download .icon { width: 12px; height: 12px; }
+.ck-export p { margin: 0; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; }
+.ck-export .command { align-items: flex-start; }
+.ck-export .command code { flex: 1; }
+`;

@@ -1,6 +1,71 @@
 /* Operations, on top of the form parts: the launch forms, the command preview, job rows with their controls and log,
    the confirmation dialog, the Sync page's pair of actions and the Models page's cards. */
 
+/* ---------------------------------------------------------------- kinds of work */
+
+/* The kinds of work as a row of cards: an icon badge, the name and a few words; the one open is ringed in its tone. */
+.ops-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+
+.ops-kind {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ease), background var(--ease), transform var(--ease);
+}
+
+.ops-kind .ic-badge {
+  grid-row: span 2;
+}
+
+.ops-kind small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-kind:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--tone) 45%, var(--rule));
+}
+
+.ops-kind[aria-pressed='true'] {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, var(--surface));
+  box-shadow: 0 0 0 1px var(--tone);
+}
+
+.ops-kind:focus-visible {
+  outline: 2px solid var(--tone);
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .ops-kind small {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ops-kind {
+    transition: none;
+  }
+}
+
 /* ---------------------------------------------------------------- forms */
 
 .ops-panel > div {

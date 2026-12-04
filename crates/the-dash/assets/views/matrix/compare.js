@@ -4,7 +4,7 @@
 // mean ± sd as a thick one, the mean as a dot, chance as a dashed line through every row, and the folds where top-1
 // is significant as pips. Both draw only numbers the API sent; neither computes a statistic.
 
-import { el, fixed, isNumber, svg } from '../../parts/dom.js';
+import { el, fixed, icon, isNumber, svg } from '../../parts/dom.js';
 import { metricName, unusable } from '../../parts/scorebar.js';
 import { SERIES_STYLE, swatch } from '../../parts/series.js';
 
@@ -91,7 +91,7 @@ export function forestPlot(groups, arms, metric) {
   const known = rows.filter((row) => row.spread);
 
   if (rows.length === 0) {
-    return el('p', { class: 'muted small', text: '⌛ no held-out summary yet' });
+    return el('p', { class: 'muted small mc-wait' }, icon('hourglass'), 'no held-out summary yet');
   }
 
   const values = known.flatMap(({ spread }) => [spread.min, spread.max, spread.chance]).filter(isNumber);
@@ -110,7 +110,7 @@ export function forestPlot(groups, arms, metric) {
     return el(
       'div',
       { class: 'mc-forest-row', role: 'row', style: { '--tone': `var(${token})` } },
-      el('span', { role: 'rowheader', class: 'mc-who' }, swatch(SERIES_STYLE[arms.indexOf(arm) % SERIES_STYLE.length]), el('b', { text: arm }), el('span', { class: 'muted', text: `s${group.seed}` }), missing.length > 0 ? el('span', { class: 'mc-missing', title: missing.map((entry) => `${entry.held_out}: ${entry.reason}`).join('; '), text: `⚠ ${missing.length}` }) : null),
+      el('span', { role: 'rowheader', class: 'mc-who' }, swatch(SERIES_STYLE[arms.indexOf(arm) % SERIES_STYLE.length]), el('b', { text: arm }), el('span', { class: 'muted', text: `s${group.seed}` }), missing.length > 0 ? el('span', { class: 'mc-missing', title: missing.map((entry) => `${entry.held_out}: ${entry.reason}`).join('; ') }, icon('warning'), String(missing.length)) : null),
       el(
         'span',
         { role: 'cell', class: 'mc-track', title: spread ? `${metric}: mean ${fixed(spread.mean)}, sd ${fixed(spread.sd)}, range ${fixed(spread.min)} to ${fixed(spread.max)} over ${spread.folds} folds; chance ${fixed(spread.chance)}` : `${metric}: not in the summary` },
@@ -140,7 +140,7 @@ export function forestPlot(groups, arms, metric) {
             'div',
             { class: 'mc-forest-row is-blank', role: 'row', style: { '--tone': `var(${tokenOf(arms, arm)})` } },
             el('span', { role: 'rowheader', class: 'mc-who' }, swatch(SERIES_STYLE[arms.indexOf(arm) % SERIES_STYLE.length]), el('b', { text: arm }), el('span', { class: 'muted', text: blank.get(arm).length === 1 ? `s${blank.get(arm)[0].seed}` : `${blank.get(arm).length} seeds` })),
-            el('span', { role: 'cell', class: 'mc-blank', title: blank.get(arm).map((group) => `seed ${group.seed}: ${group.summary ? `${metric} not in the summary` : 'no fold has a report of this gallery'}`).join('; ') }, '⌛ no report of this gallery yet'),
+            el('span', { role: 'cell', class: 'mc-blank', title: blank.get(arm).map((group) => `seed ${group.seed}: ${group.summary ? `${metric} not in the summary` : 'no fold has a report of this gallery'}`).join('; ') }, icon('hourglass'), 'no report of this gallery yet'),
             el('span', { role: 'cell' }),
             el('span', { role: 'cell' }),
           )

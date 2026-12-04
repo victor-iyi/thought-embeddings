@@ -4,7 +4,7 @@
 // (the shell did) and each open run's score, selection and state lines once; the stream keeps all of it current, and
 // a `now` message redraws only the sections whose data changed.
 
-import { el, emptyState } from '../parts/dom.js';
+import { el, emptyState, titled } from '../parts/dom.js';
 import { liveStrip } from '../parts/strip.js';
 import { newestCounting, nextStep, rereadDue } from './common.js';
 import { pulse } from './now/pulse.js';
@@ -58,9 +58,9 @@ export function mount(root, context) {
   const attention = el('div');
   const finished = el('div');
   const sections = {
-    live: el('section', { 'aria-label': 'Live strip', class: 'section' }, el('h2', { class: 'np-heading' }, el('span', { class: 'np-pulse', 'aria-hidden': 'true' }), 'Live'), live),
-    attention: el('section', { class: 'panel', 'aria-label': 'Needs attention' }, el('header', null, el('h2', { text: '⚠️ Needs attention' })), attention),
-    finished: el('section', { class: 'panel', 'aria-label': 'Just finished' }, el('header', null, el('h2', { text: '🏁 Just finished' })), finished),
+    live: el('section', { 'aria-label': 'Live strip', class: 'section' }, el('h2', { class: 'np-heading' }, el('span', { class: 'np-pulse', 'aria-hidden': 'true' }), 'Live', el('span', { class: 'np-heading-hint', text: 'runs open now' })), live),
+    attention: el('section', { class: 'panel', 'aria-label': 'Needs attention' }, el('header', null, titled('h2', 'alert', 'Needs attention', '--role-caution')), attention),
+    finished: el('section', { class: 'panel', 'aria-label': 'Just finished' }, el('header', null, titled('h2', 'flag', 'Just finished', '--role-evaluation')), finished),
   };
 
   root.replaceChildren(
@@ -69,7 +69,7 @@ export function mount(root, context) {
       { class: 'page' },
       head,
       sections.live,
-      el('section', { 'aria-label': 'Matrices in motion', class: 'section' }, el('h2', { text: '🧩 Matrices in motion' }), motion),
+      el('section', { 'aria-label': 'Matrices in motion', class: 'section' }, titled('h2', 'grid', 'Matrices in motion', '--series-3'), motion),
       el('div', { class: 'grid two' }, sections.attention, sections.finished),
     ),
   );

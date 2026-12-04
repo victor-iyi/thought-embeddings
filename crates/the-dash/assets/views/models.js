@@ -6,7 +6,7 @@
 
 import { opsOptions } from '../api.js';
 import { badge } from '../parts/chips.js';
-import { count, el, notice, short } from '../parts/dom.js';
+import { count, el, icon, notice, short, titled } from '../parts/dom.js';
 import { JobFeed, jobList, onJobsEnded } from '../parts/jobs.js';
 import { controlOn, field, launcher, select } from '../parts/launch.js';
 import { inlined } from '../snapshot.js';
@@ -137,9 +137,9 @@ class ModelCard {
       el(
         'div',
         { class: 'md-facts' },
-        el('span', { class: 'md-fact', title: 'licence' }, '⚖️ ', licence(entry.card)),
-        el('span', { class: 'md-fact', title: 'size of its files' }, '💾 ', el('b', { text: size(entry) })),
-        el('span', { class: 'md-fact mono', title: commit || entry.source?.repo || '' }, '🔖 ', commit ? `${entry.source?.repo ?? ''}@${short(commit)}…` : (entry.source?.repo ?? 'not recorded')),
+        el('span', { class: 'md-fact', title: 'licence' }, icon('scale'), licence(entry.card)),
+        el('span', { class: 'md-fact', title: 'size of its files' }, icon('database'), el('b', { text: size(entry) })),
+        el('span', { class: 'md-fact mono', title: commit || entry.source?.repo || '' }, icon('tag'), commit ? `${entry.source?.repo ?? ''}@${short(commit)}…` : (entry.source?.repo ?? 'not recorded')),
       ),
     );
 
@@ -208,7 +208,7 @@ export async function mount(root, context) {
       error,
       list,
       feed
-        ? el('section', { class: 'panel', 'aria-label': 'Prepare targets' }, el('header', null, el('h2', { text: '🎯 Prepare text targets' })), el('div', { class: 'stack' }, targetsBox, targetJobs.node))
+        ? el('section', { class: 'panel', 'aria-label': 'Prepare targets' }, el('header', null, titled('h2', 'target', 'Prepare text targets', '--role-model')), el('div', { class: 'stack' }, targetsBox, targetJobs.node))
         : null,
     ),
   );
@@ -234,7 +234,7 @@ export async function mount(root, context) {
     });
 
     targetsBox.replaceChildren(
-      el('p', { class: 'muted small', text: "🎯 a dataset's text targets under a model, built once, so training never waits for them" }),
+      el('p', { class: 'muted small', text: "A dataset's text targets under a model, built once, so training never waits for them." }),
       el(
         'div',
         { class: 'form-grid' },
@@ -281,10 +281,10 @@ export async function mount(root, context) {
     const verified = rows.filter((row) => row.entry.status === 'verified').length;
 
     lede.replaceChildren(
-      el('span', { class: 'md-chip' }, '🧠 ', el('b', { text: count(rows.length) }), rows.length === 1 ? 'model' : 'models'),
-      el('span', { class: 'md-chip', title: 'models whose outputs agree with the reference implementation' }, '✅ ', el('b', { text: count(verified) }), 'verified'),
-      recommended ? el('span', { class: 'md-chip', dataset: { tone: 'recommended' }, title: recommended.why }, '⭐ ', el('b', { text: recommended.model }), 'for this machine') : '',
-      feed && !controlOn(context) ? el('span', { class: 'md-chip', title: 'Control is off for this page: each button copies its command.' }, '📋 buttons copy commands') : '',
+      el('span', { class: 'md-chip' }, icon('box'), el('b', { text: count(rows.length) }), rows.length === 1 ? 'model' : 'models'),
+      el('span', { class: 'md-chip', title: 'models whose outputs agree with the reference implementation' }, icon('done'), el('b', { text: count(verified) }), 'verified'),
+      recommended ? el('span', { class: 'md-chip', dataset: { tone: 'recommended' }, title: recommended.why }, icon('sparkle'), el('b', { text: recommended.model }), 'for this machine') : '',
+      feed && !controlOn(context) ? el('span', { class: 'md-chip', title: 'Control is off for this page: each button copies its command.' }, icon('copy'), 'buttons copy commands') : '',
       rows.length === 0 ? el('span', { class: 'md-chip', text: 'the registry lists no model' }) : '',
     );
     list.hidden = rows.length === 0;

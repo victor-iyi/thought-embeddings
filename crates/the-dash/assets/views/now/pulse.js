@@ -2,7 +2,7 @@
 // count beside it, a click lists those runs), and tiles for what is open, the plans in motion, what needs attention
 // and what just finished, each a jump to its section or page.
 
-import { count, el, svg } from '../../parts/dom.js';
+import { count, el, icon, iconBadge, svg } from '../../parts/dom.js';
 import { STATES } from '../runs/strip.js';
 
 /** The ring of `counts` (state -> runs), with the total in its middle. */
@@ -30,9 +30,9 @@ function ring(counts) {
   return figure;
 }
 
-/** A tile: a glyph, a number, its words, and where a click goes: an address, or a section of this page to scroll to. */
+/** A tile: an icon, a number, its words, and where a click goes: an address, or a section of this page to scroll to. */
 function tile(glyph, value, words, to, tone, extra = null) {
-  const parts = [el('span', { class: 'np-tile-glyph', text: glyph }), el('b', { text: value }), el('span', { class: 'np-tile-words', text: words }), extra];
+  const parts = [iconBadge(glyph, tone, 'ic-badge is-large'), el('b', { text: value }), el('span', { class: 'np-tile-words', text: words }), extra];
   const style = { '--tone': `var(${tone})` };
 
   return typeof to === 'string'
@@ -59,17 +59,17 @@ export function pulse(now, { attention, finished, sections }) {
         'ul',
         { class: 'np-legend' },
         STATES.filter(([state]) => counts[state]).map(([state, glyph, token]) =>
-          el('li', null, el('a', { href: `#/runs?q=${encodeURIComponent(`state:${state}`)}`, style: { '--tone': `var(${token})` }, title: `List the ${state} runs` }, el('span', { class: 'np-dot', text: glyph }), el('b', { text: count(counts[state]) }), state)),
+          el('li', null, el('a', { href: `#/runs?q=${encodeURIComponent(`state:${state}`)}`, style: { '--tone': `var(${token})` }, title: `List the ${state} runs` }, el('span', { class: 'np-dot' }, icon(glyph)), el('b', { text: count(counts[state]) }), state)),
         ),
       ),
     ),
     el(
       'div',
       { class: 'np-tiles' },
-      tile('🟢', count(live), live === 1 ? 'run open' : 'runs open', sections.live, '--role-model'),
-      tile('🧩', total > 0 ? `${done}/${total}` : '0', plans.length === 1 ? 'plan in motion' : 'plans in motion', plans[0] ? `#/matrix?plan=${plans[0].plan}` : '#/matrix', '--series-3', progress),
-      tile(attention > 0 ? '⚠️' : '✅', count(attention), attention === 0 ? 'all clear' : 'need you', sections.attention, attention > 0 ? '--role-caution' : '--role-evaluation'),
-      tile('🏁', count(finished), 'just finished', sections.finished, '--role-evaluation'),
+      tile('activity', count(live), live === 1 ? 'run open' : 'runs open', sections.live, '--role-model'),
+      tile('grid', total > 0 ? `${done}/${total}` : '0', plans.length === 1 ? 'plan in motion' : 'plans in motion', plans[0] ? `#/matrix?plan=${plans[0].plan}` : '#/matrix', '--series-3', progress),
+      tile(attention > 0 ? 'alert' : 'done', count(attention), attention === 0 ? 'all clear' : 'need you', sections.attention, attention > 0 ? '--role-caution' : '--role-evaluation'),
+      tile('flag', count(finished), 'just finished', sections.finished, '--role-evaluation'),
     ),
   );
 }

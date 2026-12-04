@@ -116,7 +116,7 @@ const CSS = `
 
 .mc-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); }
 .mc-card { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-sunk); }
-.mc-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); margin: 0; font-size: var(--text-md, 1rem); text-transform: none; letter-spacing: 0; }
+.mc-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0; font-size: var(--text-md, 1rem); text-transform: none; letter-spacing: 0; }
 .mc-sub { font-size: var(--text-xs); color: var(--text-muted); font-weight: normal; }
 .mc-slope-wrap { display: grid; gap: 4px; margin: 0; }
 .mc-slope { width: 100%; height: auto; overflow: visible; }
@@ -142,7 +142,13 @@ const CSS = `
 .mc-forest-head { font-size: var(--text-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--rule); border-radius: 0; }
 .mc-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); text-transform: none; letter-spacing: 0; }
 .mc-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); }
-.mc-missing { font-size: var(--text-xs); color: var(--role-caution); white-space: nowrap; }
+.mc-missing { display: inline-flex; align-items: center; gap: 3px; font-size: var(--text-xs); color: var(--role-caution); white-space: nowrap; }
+.mc-title > .icon { width: 16px; height: 16px; color: var(--text-muted); margin-right: -4px; }
+.mh-select > span { display: inline-flex; align-items: center; gap: 6px; }
+.mh-select .icon, .mc-missing .icon, .mc-blank .icon, .mc-wait .icon { width: 13px; height: 13px; }
+.mc-blank, .mc-wait { display: inline-flex; align-items: center; gap: 6px; }
+.mh-controls .segmented button { display: inline-flex; align-items: center; gap: 6px; }
+.mh-controls .segmented .icon { width: 12px; height: 12px; }
 .mc-card .mc-title, .mc-card .mc-title .mc-sub { text-transform: none; letter-spacing: 0; }
 .mc-blank { grid-column: 2 / -1; font-size: var(--text-xs); color: var(--text-muted); padding: 3px 10px; border: 1px dashed var(--rule); border-radius: 999px; justify-self: start; }
 .mc-forest-row.is-blank .mc-blank ~ span { display: none; }

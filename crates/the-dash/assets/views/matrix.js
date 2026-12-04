@@ -5,7 +5,7 @@
 // leave-one-subject-out summary per arm and seed, as the API sends it: the page computes no summary.
 
 import { provenanceChip, sourceKey } from '../parts/chips.js';
-import { count, el, emptyState, fixed, isNumber, notice, short, svg } from '../parts/dom.js';
+import { count, el, emptyState, fixed, icon, isNumber, notice, short, svg, titled } from '../parts/dom.js';
 import { floorWords, marginOver } from '../parts/scorebar.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
 import { METRICS, nextStep } from './common.js';
@@ -149,9 +149,9 @@ function head(reply, cells, switcher) {
   );
 }
 
-/** A panel with a title, a line of what it shows, and its body. */
-function panel(title, words, ...body) {
-  return el('section', { class: 'panel', 'aria-label': title }, el('header', null, el('h2', { text: title }), el('span', { class: 'muted small', text: words })), ...body);
+/** A panel with an icon badge, a title, a line of what it shows, and its body. */
+function panel(glyph, tone, title, words, ...body) {
+  return el('section', { class: 'panel', 'aria-label': title }, el('header', null, titled('h2', glyph, title, tone), el('span', { class: 'muted small', text: words })), ...body);
 }
 
 /** The scale every drawing of the page shares: the finished cells' range and chance. */
@@ -189,11 +189,11 @@ function comparison(reply, cells) {
   return el(
     'div',
     { class: 'mc-pair' },
-    el('div', { class: 'mc-card' }, el('h3', { class: 'mc-title' }, '📈 Fold by fold'), arms.length > 1 ? slopeChart(cells, range, chance) : armStrips(cells, range, chance)),
+    el('div', { class: 'mc-card' }, el('h3', { class: 'mc-title' }, icon('trend'), 'Fold by fold'), arms.length > 1 ? slopeChart(cells, range, chance) : armStrips(cells, range, chance)),
     el(
       'div',
       { class: 'mc-card' },
-      el('h3', { class: 'mc-title' }, '⚖️ Verdict', el('span', { class: 'mc-sub', text: reply.summary ? `leave one subject out · gallery ${reply.summary.summary.label}` : 'held-out reports only' })),
+      el('h3', { class: 'mc-title' }, icon('scale'), 'Verdict', el('span', { class: 'mc-sub', text: reply.summary ? `leave one subject out · gallery ${reply.summary.summary.label}` : 'held-out reports only' })),
       forestPlot(groups, arms, reply.metric),
     ),
   );
@@ -224,7 +224,7 @@ export async function mount(root, context) {
       el(
         'label',
         { class: 'mh-select' },
-        el('span', { text: label }),
+        el('span', null, icon(label === 'gallery' ? 'image' : 'ruler'), label),
         el('select', { onchange: (event) => onPick(event.target.value) }, options.map(([value, words]) => el('option', { value, selected: value === current, text: words }))),
       );
     const heldOut = (reply?.labels ?? []).length > 0;
@@ -253,18 +253,17 @@ export async function mount(root, context) {
         el(
           'div',
           { class: 'segmented', role: 'group', 'aria-label': 'role' },
-          el('button', { type: 'button', 'aria-pressed': String(choices.role !== 'held_out'), title: "each run's selection metric", text: '✓ validation', onclick: () => context.navigate(address(choices, { role: '' })) }),
+          el('button', { type: 'button', 'aria-pressed': String(choices.role !== 'held_out'), title: "each run's selection metric", onclick: () => context.navigate(address(choices, { role: '' })) }, icon('check'), 'validation'),
           el('button', {
             type: 'button',
             'aria-pressed': String(choices.role === 'held_out'),
             disabled: !heldOut,
             title: heldOut ? "each run's held-out report" : 'no run of this plan has a held-out report yet',
-            text: '🎯 held out',
             onclick: () => context.navigate(address(choices, { role: 'held_out' })),
-          }),
+          }, icon('lock'), 'held out'),
         ),
-        heldOut ? select('🖼 gallery', reply.labels.map((label) => [label, label]), reply.label, (label) => context.navigate(address(choices, { label }))) : null,
-        select('📐 metric', METRICS, choices.metric || 'rank_percentile', (metric) => context.navigate(address(choices, { metric }))),
+        heldOut ? select('gallery', reply.labels.map((label) => [label, label]), reply.label, (label) => context.navigate(address(choices, { label }))) : null,
+        select('metric', METRICS, choices.metric || 'rank_percentile', (metric) => context.navigate(address(choices, { metric }))),
       ),
     );
   };
@@ -311,13 +310,15 @@ export async function mount(root, context) {
       body.replaceChildren(
         head(reply, cells, switcher),
         panel(
-          '🔥 Folds × arms',
+          'grid',
+          '--role-model',
+          'Folds × arms',
           'a cell opens its runs',
           switcher.view,
-          reply.role === 'validation' && reply.metric !== 'rank percentile' ? el('p', { class: 'muted small', text: "ℹ A validation cell shows each run's selection metric only." }) : null,
+          reply.role === 'validation' && reply.metric !== 'rank percentile' ? el('p', { class: 'muted small', text: "A validation cell shows each run's selection metric only." }) : null,
         ),
-        panel('🧭 Arms compared', 'one axis for all', comparison(shown, cells)),
-        panel('🧱 Runs', 'a square opens its run', runMosaic(cells, context.navigate)),
+        panel('scale', '--series-3', 'Arms compared', 'one axis for all', comparison(shown, cells)),
+        panel('list', '--role-evaluation', 'Runs', 'a square opens its run', runMosaic(cells, context.navigate)),
       );
     } catch (error) {
       drawControls(choices, null);

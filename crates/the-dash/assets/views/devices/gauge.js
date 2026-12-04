@@ -2,7 +2,7 @@
 // is under it), the device's glyph by what it is, and the page's styles. A reading the machine did not report is an
 // empty gauge that says so.
 
-import { el, isNumber, pathIcon, svg } from '../../parts/dom.js';
+import { el, icon, isNumber, pathIcon, svg } from '../../parts/dom.js';
 import { adopt } from '../../parts/gl/overlay.js';
 
 /** Glyphs of the kinds of device, on the 16-unit grid. */
@@ -22,8 +22,8 @@ export function deviceGlyph(id, backend) {
   return pathIcon({ d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, 'dv-glyph-icon');
 }
 
-/** A half-ring gauge of `share` (0 to 1, or not a number when unknown) with `value` written in it and `label` under it. */
-export function gauge(share, value, label, title = '') {
+/** A half-ring gauge of `share` (0 to 1, or not a number when unknown) with `value` in it and `label` (with `glyph`) under it. */
+export function gauge(share, value, label, title = '', glyph = null) {
   const known = isNumber(share);
   const part = known ? Math.min(1, Math.max(0, share)) : 0;
   const [r, length] = [40, Math.PI * 40];
@@ -39,7 +39,7 @@ export function gauge(share, value, label, title = '') {
       known ? svg('path', { class: 'dv-gauge-fill', d: 'M10 50A40 40 0 0 1 90 50', 'stroke-dasharray': `${(part * length).toFixed(1)} ${length}` }) : null,
     ),
     el('b', { class: 'dv-gauge-value', text: known ? value : '—' }),
-    el('figcaption', { text: label }),
+    el('figcaption', null, glyph ? icon(glyph) : null, label),
   );
 }
 
@@ -58,19 +58,22 @@ const CSS = `
 .dv-pill[data-busy='true'] i { animation: dv-beat 1.6s ease-in-out infinite; }
 @keyframes dv-beat { 50% { opacity: 0.35; } }
 .dv-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--space-2); }
+.dv-gauges[data-n='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1500px) { .dv-gauges[data-n='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .dv-gauge { position: relative; display: grid; justify-items: center; margin: 0; padding: var(--space-2) var(--space-2) var(--space-1); border-radius: 12px; background: var(--surface-sunk); --g: var(--role-evaluation); }
 .dv-gauge[data-heat='warm'] { --g: var(--role-caution); }
 .dv-gauge[data-heat='hot'] { --g: var(--danger); }
-.dv-gauge svg { width: 100%; max-width: 120px; overflow: visible; }
-.dv-gauge path { fill: none; stroke-width: 9; stroke-linecap: round; }
+.dv-gauge > svg { width: 100%; max-width: 120px; overflow: visible; }
+.dv-gauge > svg path { fill: none; stroke-width: 9; stroke-linecap: round; }
 .dv-gauge-track { stroke: color-mix(in srgb, var(--text-muted) 22%, transparent); }
 .dv-gauge-fill { stroke: var(--g); transition: stroke-dasharray 400ms ease; }
 .dv-gauge-value { margin-top: -26px; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
-.dv-gauge figcaption { font-size: var(--text-xs); color: var(--text-muted); text-align: center; }
+.dv-gauge figcaption { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--text-muted); text-align: center; }
+.dv-gauge figcaption .icon, .dv-note .icon { width: 12px; height: 12px; }
 .dv-gauge[data-heat='unknown'] .dv-gauge-value { color: var(--text-muted); }
 .dv-holders { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.dv-holders li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 4px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
-.dv-note { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-muted); }
+.dv-holders li { display: inline-flex; flex-wrap: wrap; max-width: 100%; min-width: 0; align-items: center; gap: 6px; padding: 3px 4px 3px 4px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
+.dv-note { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) { .dv-pill[data-busy='true'] i { animation: none; } .dv-gauge-fill { transition: none; } }
 `;
 

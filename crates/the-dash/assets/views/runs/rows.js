@@ -134,7 +134,13 @@ export const COLUMNS = [
     key: 'progress',
     label: 'Progress',
     wrap: true,
-    cell: (row) => el('div', { class: 'stack close' }, progressBar(row.done, row.total, row.unit), el('span', { class: 'muted small', text: progressWords(row) })),
+    cell: (row) =>
+      el(
+        'div',
+        { class: 'runs-progress', title: progressWords(row) },
+        progressBar(row.done, row.total, row.unit),
+        el('span', { class: 'muted small' }, isNumber(row.total) ? `${count(row.done)} / ${count(row.total)}` : count(row.done), LIVE.has(row.state) && isNumber(row.eta_s) ? ` · ~${duration(row.eta_s)}` : ''),
+      ),
   },
   { key: 'duration', label: 'Duration', numeric: true, cell: (row) => duration(elapsed(row)) },
   { key: 'device', label: 'Device', extra: true, cell: (row) => row.device || 'unknown' },

@@ -4,17 +4,17 @@
 // Verdict's, from the API, against the first run of the same key. Seed spread is shown as each arm's seeds on one
 // strip, never as a bar of a difference, and the curves overlay the runs with a shared cursor.
 
-import { badge, provenanceChip, sourceKey, stateChip } from '../parts/chips.js';
+import { provenanceChip, sourceKey } from '../parts/chips.js';
 import { curvePanel } from '../parts/curve.js';
-import { count, el, fixed, isNumber, short } from '../parts/dom.js';
+import { count, el, fixed, isNumber, short, titled } from '../parts/dom.js';
 import { matrixCell } from '../parts/matrix.js';
 import { metricName, scoreBar } from '../parts/scorebar.js';
 import { SERIES_STYLE, swatch } from '../parts/series.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
 import { METRICS, PX, written } from './common.js';
-import { RUNS, picker } from './compare/picker.js';
+import { RUNS, chosen, picker } from './compare/picker.js';
 import { spaces } from './compare/space.js';
-import { FILL, coordinates } from './runs.js';
+import { FILL } from './runs.js';
 
 /** The rows of the runs named, from the stream's list, or read one by one when the list lacks them. */
 async function rowsOf(ids, context) {
@@ -298,9 +298,9 @@ async function curves(rows, choices, context, panels) {
   return el('div', { class: 'stack', style: FILL }, el('label', { class: 'row' }, 'series ', pick), curve.element);
 }
 
-/** A section of the page. */
-function section(title, child) {
-  return el('section', { class: 'panel', 'aria-label': title }, el('header', null, el('h2', { text: title })), child);
+/** A section of the page: an icon badge and a title over its body, and anything after the title (its switches). */
+function section(glyph, title, child, ...after) {
+  return el('section', { class: 'panel', 'aria-label': title }, el('header', null, titled('h2', glyph, title, '--role-model'), ...after), child);
 }
 
 /** Mounts the Compare page. */
@@ -350,21 +350,7 @@ export async function mount(root, context) {
       view.keys = new Set(rows.map((row) => row.key));
       context.stream.watch(rows.map((row) => row.key));
 
-      const legend = el(
-        'ol',
-        { class: 'stack', style: { ...FILL, gap: '4px', margin: '0', 'padding-left': '22px' } },
-        rows.map((row, index) =>
-          el(
-            'li',
-            { class: 'row' },
-            swatch(SERIES_STYLE[index % SERIES_STYLE.length]),
-            stateChip(row.state),
-            el('a', { href: `#/run/${encodeURIComponent(row.key)}`, text: row.name }),
-            row.scratch ? badge('scratch') : null,
-            el('span', { class: 'muted', text: coordinates(row) }),
-          ),
-        ),
-      );
+      const legend = chosen(rows);
       // One read of every run's cards, for the scores and the seed spread both.
       const cards = cardsOf(rows, choices.role, context);
       const [difference, scored, seedSpread, overlaid, pictured] = await Promise.all([
@@ -408,12 +394,12 @@ export async function mount(root, context) {
         el(
           'div',
           { class: 'stack', style: FILL },
-          section('Runs', legend),
-          section('What differs', difference),
-          el('section', { class: 'panel', 'aria-label': 'Scores' }, el('header', null, el('h2', { text: 'Scores' }), switches), scored.element),
-          section('Against seed spread', seedSpread),
-          section('Curves', overlaid),
-          pictured ? section('Spaces', pictured.element) : null,
+          section('list', 'Runs', legend),
+          section('sliders', 'What differs', difference),
+          section('target', 'Scores', scored.element, switches),
+          section('activity', 'Against seed spread', seedSpread),
+          section('trend', 'Curves', overlaid),
+          pictured ? section('eye', 'Spaces', pictured.element) : null,
         ),
       );
     } catch (error) {

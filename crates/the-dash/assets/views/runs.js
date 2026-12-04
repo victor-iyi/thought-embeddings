@@ -101,12 +101,12 @@ export function mount(root, context) {
       el(
         'div',
         { class: 'page-head runs-head' },
-        box,
+        el('label', { class: 'runs-search' }, icon('search'), box),
         el('div', { class: 'row runs-view' }, el('label', { class: 'row small' }, scratch, el('span', { class: 'runs-wide', text: 'show ' }), 'scratch runs'), group, picker),
         compare,
       ),
       strip,
-      el('div', { class: 'page-head' }, counts, keyHints([[['j', 'k'], 'move'], [['space'], 'selects'], [['Enter'], 'opens'], [['c'], 'compares the selection']])),
+      el('div', { class: 'page-head runs-foot' }, counts, keyHints([[['j', 'k'], 'move'], [['space'], 'selects'], [['Enter'], 'opens'], [['c'], 'compares the selection']])),
       body,
     ),
   );
@@ -224,9 +224,10 @@ export function mount(root, context) {
     const unstated = withState(state.filter, null);
     strip.replaceChildren(stateStrip([...stream.runs.values()].filter((row) => matches(row, unstated, state.scratch)), stateOf(state.filter), pickState));
 
-    counts.textContent = `${count(rows.length)} of ${count(stream.runs.size)} runs shown${hidden ? `; ${hidden} scratch run${hidden === 1 ? '' : 's'} left out` : ''}.`;
+    counts.replaceChildren(el('b', { text: count(rows.length) }), ` of ${count(stream.runs.size)} runs`, hidden ? el('span', { class: 'runs-hidden', title: 'scratch runs are left out unless asked for', text: ` · ${hidden} scratch hidden` }) : '');
     compare.replaceChildren(icon('arrows'), `Compare ${state.selected.size}`, el('span', { class: 'runs-wide', text: ' selected' }));
     compare.disabled = state.selected.size < 2 || state.selected.size > 8;
+    compare.classList.toggle('primary', !compare.disabled);
     compare.title = 'pick two to eight runs';
 
     body.replaceChildren(

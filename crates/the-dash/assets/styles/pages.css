@@ -80,26 +80,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Recipe lines wrap where they must, each continuation indented under its path. */
-.recipe-lines {
-  display: block;
-  margin: 0;
-  overflow: auto;
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.recipe-lines > div {
-  padding-left: 4ch;
-  text-indent: -4ch;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.recipe-lines > div[data-marked='true'] {
-  background: var(--tint-caution);
-}
-
 .histogram {
   width: 100%;
   height: auto;
@@ -122,8 +102,35 @@
 
 /* The Runs page's controls: the filter, how the rows are shown beside it, and Compare at the right. On a phone the
    filter and Compare share the first line and the view controls take one line under them, so the table starts high. */
-.runs-head > input[type='search'] {
-  width: min(100%, 320px);
+.runs-head > .runs-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(100%, 360px);
+}
+
+.runs-search > .icon {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.runs-search > input[type='search'] {
+  width: 100%;
+  padding-left: 32px;
+}
+
+.runs-progress {
+  display: grid;
+  gap: 4px;
+  min-width: 120px;
+}
+
+.runs-foot b {
+  color: var(--text);
 }
 
 .runs-head > .runs-view {
@@ -135,7 +142,7 @@
     gap: var(--space-2);
   }
 
-  .runs-head > input[type='search'] {
+  .runs-head > .runs-search {
     flex: 1 1 0;
     min-width: 0;
   }

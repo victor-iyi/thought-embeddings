@@ -5,6 +5,9 @@
 /** How long a page turn waits for the new page's first drawing before it fades to whatever is there. */
 const PAINT_WAIT_MS = 160;
 
+/** How long a page turn may wait for the browser to start it before the page is swapped without one. */
+const START_WAIT_MS = 120;
+
 /** How many addresses keep their scroll position; the oldest is forgotten first. */
 const REMEMBERED = 64;
 
@@ -22,23 +25,39 @@ export function turns() {
 /**
  * Runs `swap` (which replaces the page and returns when the new one has opened) as a page turn where `turns()`, else
  * at once. The turn waits for the new page at most `PAINT_WAIT_MS`, so a page that reads slowly is never held back.
+ *
+ * A browser starts a turn only when it next paints, so a tab that is not painting (hidden, or throttled) would wait
+ * forever: past `START_WAIT_MS` the turn is skipped and the page swapped without it. `swap` runs once either way.
  */
 export function pageTurn(swap) {
-  if (!turns()) {
+  if (!turns() || document.visibilityState !== 'visible') {
     return swap();
   }
 
-  let opened;
-  const turn = document.startViewTransition(() => {
-    opened = swap();
+  return new Promise((done) => {
+    let opened = null;
+    const once = () => {
+      if (opened === null) {
+        opened = Promise.resolve().then(swap);
+        opened.then(done, done);
+      }
 
-    return Promise.race([opened, new Promise((done) => setTimeout(done, PAINT_WAIT_MS))]);
+      return opened;
+    };
+    const turn = document.startViewTransition(() => Promise.race([once(), new Promise((wait) => setTimeout(wait, PAINT_WAIT_MS))]));
+
+    // A turn skipped (by the next one, by the fallback, or because the tab hid) is not an error: the swap still ran.
+    turn.ready.catch(() => {});
+    turn.finished.catch(() => {});
+    turn.updateCallbackDone.catch(() => {});
+
+    setTimeout(() => {
+      if (opened === null) {
+        turn.skipTransition();
+        once();
+      }
+    }, START_WAIT_MS);
   });
-
-  // A turn skipped by the next one is not an error: the page swap inside it still ran.
-  turn.finished.catch(() => {});
-
-  return turn.updateCallbackDone.then(() => opened);
 }
 
 /** Remembers where the reader was on `address` before leaving it. */

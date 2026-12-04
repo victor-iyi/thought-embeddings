@@ -3,6 +3,8 @@
 // colours resolved for canvas drawing. The form parts (buttons, fields, notices, toasts, progress, logs) are in
 // `forms.js` and come through here too, so a page imports every small tool from this one module.
 
+import { LINE_GLYPHS } from './icons.js';
+
 /** The SVG namespace, read from a parsed element so no address is written in the page. */
 const SVG_NS = (() => {
   const template = document.createElement('template');
@@ -108,11 +110,12 @@ export function pathIcon(attributes, className = 'icon') {
 
 /** An icon by name, `aria-hidden` because the word beside it carries the meaning. */
 export function icon(name, className = 'icon') {
-  const stroked = STROKED.has(name);
+  const line = !(name in GLYPHS) && name in LINE_GLYPHS;
+  const stroked = line || STROKED.has(name);
 
   return pathIcon(
     {
-      d: GLYPHS[name] ?? GLYPHS.dot,
+      d: GLYPHS[name] ?? LINE_GLYPHS[name] ?? GLYPHS.dot,
       fill: stroked ? 'none' : 'currentColor',
       stroke: stroked ? 'currentColor' : 'none',
       'stroke-width': stroked ? 1.6 : 0,
@@ -121,6 +124,16 @@ export function icon(name, className = 'icon') {
     },
     className,
   );
+}
+
+/** An icon in a small tinted square, the mark of a section or a tile; `tone` is a colour token such as `--role-model`. */
+export function iconBadge(name, tone = '--role-model', className = 'ic-badge') {
+  return el('span', { class: className, style: { '--tone': `var(${tone})` }, 'aria-hidden': 'true' }, icon(name));
+}
+
+/** A section's title: its badge, its words, and anything after them (a count, a hint). */
+export function titled(tag, name, text, tone, ...after) {
+  return el(tag, { class: 'ic-title' }, iconBadge(name, tone), el('span', { text }), ...after);
 }
 
 /** Makes sure the page holds the hatch patterns the marks refer to by id; they take their colours from the theme. */

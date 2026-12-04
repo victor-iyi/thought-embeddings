@@ -52,7 +52,7 @@ function trailChart(row, trail, newest) {
   const chart =
     trail.column.length > 1
       ? sparkline(trail.column, { name, token: '--role-model', references })
-      : el('p', { class: 'muted small', text: `One evaluation so far, at unit ${count(newest.x)}: the line starts with the second.` });
+      : el('p', { class: 'st-empty', title: 'the line starts with the second evaluation' }, el('b', { text: fixed(newest.metric.value) }), ` at unit ${count(newest.x)} · 1 evaluation`);
   const switcher = tableSwitch(
     el('div', null, chart),
     () =>
@@ -72,7 +72,7 @@ function trailChart(row, trail, newest) {
   return el(
     'section',
     { class: 'st-section', 'aria-label': name },
-    el('header', null, el('span', { text: 'Selection metric at each evaluation' }), switcher.button),
+    el('header', null, el('span', { text: 'Selection trail' }), switcher.button),
     el('div', { class: 'st-trail' }, switcher.view),
   );
 }
@@ -84,23 +84,23 @@ function trailChart(row, trail, newest) {
  */
 export function liveExtras(row, trail, context) {
   const newest = trail?.trail.at(-1);
-  const state = el('span', { class: 'muted' });
+  const state = el('span', { class: 'st-kept' });
   const nodes = [
-    el('div', { class: 'st-foot' }, el('span', { class: 'muted', text: coordinates(row) })),
+    el('div', { class: 'st-crumbs', title: coordinates(row) }, [row.experiment, row.arm, `seed ${row.seed}`].map((part) => el('span', { text: part }))),
     newest
       ? trailChart(row, trail, newest)
       : el(
           'section',
           { class: 'st-section' },
-          el('header', null, el('span', { text: 'Selection metric at each evaluation' })),
-          el('div', { class: 'st-trail' }, el('p', { class: 'muted small', text: trail === null || trail === undefined ? 'Reading the evaluations…' : 'No evaluation yet: the line starts with the second.' })),
+          el('header', null, el('span', { text: 'Selection trail' })),
+          el('div', { class: 'st-trail' }, el('p', { class: 'st-empty', text: trail === null || trail === undefined ? 'reading…' : 'no evaluation yet' })),
         ),
     el('div', { class: 'st-foot' }, state, controls(row, context, { only: ['pause', 'resume', 'stop'] })),
   ];
 
   /** Rewrites the words a heartbeat changes. */
   const refresh = () => {
-    setText(state, trail?.stateAt ? `state kept ${duration(Date.now() / 1000 - trail.stateAt)} ago` : 'no state kept yet');
+    setText(state, trail?.stateAt ? `saved ${duration(Date.now() / 1000 - trail.stateAt)} ago` : 'nothing saved yet');
   };
 
   refresh();
@@ -153,15 +153,21 @@ export function matrixGrid(matrix) {
   );
   const rest = matrix.total - matrix.finished;
   const estimate = isNumber(matrix.mean_finished_ms)
-    ? `the rest: about ${duration((rest * matrix.mean_finished_ms) / 1000)} of run time, one run at a time (finished runs took ${duration(matrix.mean_finished_ms / 1000)} each on average)`
+    ? `about ${duration((rest * matrix.mean_finished_ms) / 1000)} of run time left, one run at a time (finished runs took ${duration(matrix.mean_finished_ms / 1000)} each on average)`
     : 'no run finished yet to estimate the rest from';
+  const share = matrix.total > 0 ? matrix.finished / matrix.total : 0;
 
   return el(
     'section',
     { class: 'panel', 'aria-label': `${matrix.experiment} on ${matrix.dataset}` },
     el('header', null, el('h2', null, el('a', { href: `#/matrix?plan=${encodeURIComponent(matrix.plan)}`, text: `${matrix.experiment} / ${matrix.dataset}` })), switcher.button),
-    el('p', { class: 'answer' }, `${count(matrix.finished)} of ${count(matrix.total)} finished`),
-    el('p', { class: 'answer-sub', text: estimate }),
+    el(
+      'div',
+      { class: 'mm-progress' },
+      el('b', { class: 'mm-count' }, count(matrix.finished), el('span', { text: ` / ${count(matrix.total)}` })),
+      el('span', { class: 'mm-bar', role: 'progressbar', 'aria-label': `${count(matrix.finished)} of ${count(matrix.total)} finished`, 'aria-valuemin': 0, 'aria-valuemax': matrix.total, 'aria-valuenow': matrix.finished }, el('i', { style: { width: `${(share * 100).toFixed(1)}%` } })),
+      el('span', { class: 'mm-left', title: estimate }, icon('clock'), isNumber(matrix.mean_finished_ms) ? `~${duration((rest * matrix.mean_finished_ms) / 1000)} left` : 'no estimate yet'),
+    ),
     switcher.view,
   );
 }

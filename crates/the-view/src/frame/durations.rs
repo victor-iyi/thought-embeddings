@@ -24,7 +24,7 @@ pub struct WordReading {
   pub word: (usize, i64),
   /// How many anchor events the word has (fixations, under a fixation view).
   pub count: u32,
-  /// The duration in seconds of its first one (lowest ordinal); `NaN` when that one has no extent on the stream.
+  /// The duration in seconds of its first one (lowest ordinal) that has an extent on the stream; `NaN` when none has.
   pub first: f64,
   /// The summed durations in seconds of all of them that have an extent on the stream.
   pub total: f64,
@@ -48,8 +48,50 @@ pub struct AnchorFacts {
 struct SourceFacts {
   /// Each event's duration in seconds: the sum of its extents on the stream, which read end to end.
   seconds: HashMap<i64, f64>,
-  /// Each word event's readings: (count, first ordinal, first duration, total), by the word's event row.
-  words: HashMap<i64, (u32, i64, f64, f64)>,
+  /// Each word event's readings, by the word's event row.
+  words: HashMap<i64, Tally>,
+}
+
+// A fixation the eye tracker saw but the neural stream did not record (before its start, or in a gap) has no extent
+// there. It still counts as one of the word's fixations, but its duration is unknown on this stream, so the word's
+// first fixation is the earliest one the stream holds: a word whose first fixation fell outside it still has a reading.
+/// One word's readings so far: every anchor event under it, added in any order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tally {
+  /// How many anchor events the word has, with an extent on the stream or not.
+  count: u32,
+  /// The lowest ordinal among those with an extent on the stream, or `i64::MAX` while none has one.
+  ordinal: i64,
+  /// That event's duration in seconds; `NaN` while none has an extent.
+  first: f64,
+  /// The summed durations in seconds of those with an extent.
+  total: f64,
+}
+
+impl Tally {
+  /// A word with no anchor event yet.
+  const EMPTY: Self = Self {
+    count: 0,
+    ordinal: i64::MAX,
+    first: f64::NAN,
+    total: 0.0,
+  };
+
+  /// Adds the word's anchor event of `ordinal`, lasting `duration` seconds on the stream (`NaN`: no extent there).
+  fn add(&mut self, ordinal: i64, duration: f64) {
+    self.count += 1;
+
+    if duration.is_nan() {
+      return;
+    }
+
+    self.total += duration;
+
+    if ordinal < self.ordinal {
+      self.ordinal = ordinal;
+      self.first = duration;
+    }
+  }
 }
 
 impl SourceFacts {
@@ -71,7 +113,7 @@ impl SourceFacts {
     }
 
     let events = source.recording.events()?;
-    let mut words: HashMap<i64, (u32, i64, f64, f64)> = HashMap::new();
+    let mut words: HashMap<i64, Tally> = HashMap::new();
 
     // Each event of the anchor's kind under a word, in event order: kept sequential, it is one short pass per source
     // and the sources already run in parallel.
@@ -90,18 +132,11 @@ impl SourceFacts {
         .get(&i64::try_from(row).unwrap_or(i64::MAX))
         .copied()
         .unwrap_or(f64::NAN);
-      let entry = words.entry(parent).or_insert((0, i64::MAX, f64::NAN, 0.0));
 
-      entry.0 += 1;
-
-      if !duration.is_nan() {
-        entry.3 += duration;
-      }
-
-      if values[event::ORDINAL] < entry.1 {
-        entry.1 = values[event::ORDINAL];
-        entry.2 = duration;
-      }
+      words
+        .entry(parent)
+        .or_insert(Tally::EMPTY)
+        .add(values[event::ORDINAL], duration);
     }
 
     Ok(Self { seconds, words })
@@ -213,11 +248,11 @@ impl Frame {
             .sum();
           let first = *events.first()?;
           let word = self.parent_of(first, &wanted, at).and_then(|parent| {
-            source.words.get(&parent).map(|&(count, _, first, total)| WordReading {
+            source.words.get(&parent).map(|tally| WordReading {
               word: (position(at), parent),
-              count,
-              first,
-              total,
+              count: tally.count,
+              first: tally.first,
+              total: tally.total,
             })
           });
 
@@ -283,4 +318,51 @@ impl Frame {
 #[expect(clippy::cast_possible_truncation, reason = "a duration in seconds")]
 fn narrow(value: f64) -> f32 {
   value as f32
+}
+
+/// Tests of how a word's readings add up.
+#[cfg(test)]
+mod tests {
+  use super::Tally;
+
+  /// Adds `(ordinal, duration)` readings to an empty tally, in the order given.
+  fn tally(readings: &[(i64, f64)]) -> Tally {
+    let mut tally = Tally::EMPTY;
+
+    for &(ordinal, duration) in readings {
+      tally.add(ordinal, duration);
+    }
+
+    tally
+  }
+
+  /// The first fixation is the one of lowest ordinal, whatever order the events come in.
+  #[test]
+  fn the_first_fixation_is_the_lowest_ordinal_in_any_order() {
+    let tally = tally(&[(2, 0.3), (0, 0.1), (1, 0.2)]);
+
+    assert_eq!((tally.count, tally.first), (3, 0.1));
+    assert!((tally.total - 0.6).abs() < 1e-12);
+  }
+
+  /// A first fixation with no extent still counts, but the earliest one on the stream gives the first duration.
+  #[test]
+  fn a_first_fixation_off_the_stream_gives_way_to_the_earliest_on_it() {
+    let tally = tally(&[(1, 0.122), (0, f64::NAN)]);
+
+    assert_eq!(
+      (tally.count, tally.first, tally.total),
+      (2, 0.122, 0.122),
+      "counted, but timed by the one on the stream"
+    );
+  }
+
+  /// A word none of whose fixations lies on the stream keeps a `NaN` first duration, never a stand-in.
+  #[test]
+  fn a_word_with_no_fixation_on_the_stream_has_no_first_duration() {
+    let tally = tally(&[(0, f64::NAN), (1, f64::NAN)]);
+
+    assert_eq!((tally.count, tally.total), (2, 0.0));
+    assert!(tally.first.is_nan());
+  }
 }

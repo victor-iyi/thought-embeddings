@@ -1,12 +1,18 @@
-// The Run page's Scores tab: per gallery key, the evaluations in order as compact score bars, the newest card as a
-// table and its per-query histogram; the held-out report apart, with its probes and the gaze floor in words.
+// The Run page's Scores tab: per gallery key, a panel with the evaluations in order as compact score bars beside the
+// newest card's per-query histogram, then that card as a table whose floors are marks (cleared or not, the numbers in
+// their titles); the held-out report apart, its read-outs and floors as a checklist.
 
-import { count, el, fixed, isNumber, short, svg } from '../../parts/dom.js';
+import { roleChip } from '../../parts/chips.js';
+import { count, el, fixed, icon, isNumber, short } from '../../parts/dom.js';
+import { emptyState } from '../../parts/forms.js';
+import { adopt } from '../../parts/gl/overlay.js';
 import { compactScoreBar, floorWords, metricName, scoreBar } from '../../parts/scorebar.js';
 import { dataTable, tableSwitch } from '../../parts/table.js';
 import { encoderState, written } from '../common.js';
 import { FILL } from '../runs.js';
-import { metricOf, panel, selectionName, textOf } from './data.js';
+import { metricOf, selectionName, textOf } from './data.js';
+import { checklist } from './glance.js';
+import { barLabel, note, tabPanel, toolbar } from './kit.js';
 
 /** What the Scores tab reads: its cards, the selection line that names the metric, and the report once it is read. */
 export const SCORES_READS = new Set(['score', 'selection', 'report']);
@@ -51,29 +57,35 @@ function reportCards(report, way) {
   });
 }
 
-/** A card's metrics as a table: value, interval, chance, each floor with its difference and whether it is cleared. */
+/** One floor's outcome as a mark: cleared or not, with its value and the difference's interval in its title. */
+function floorMark(outcome, digits) {
+  const cleared = outcome.cleared === true;
+  const title = `${floorWords(outcome.floor)} ${fixed(outcome.value, digits)}; difference [${fixed(outcome.difference?.low, digits)}, ${fixed(outcome.difference?.high, digits)}]; ${cleared ? 'cleared' : 'not cleared'}`;
+
+  return el('span', { class: 'tb-mark', style: { '--tone': cleared ? 'var(--role-evaluation)' : 'var(--role-caution)' }, title }, icon(cleared ? 'check' : 'cross'), floorWords(outcome.floor));
+}
+
+/** A card's metrics as a table: value, interval, chance, each floor as a mark, the queries scored and the hits. */
 function cardTable(card, caption) {
   const rows = (card?.metrics ?? []).map((metric) => {
     const name = metricName(metric.name);
     const hits = name.id === 'top' && isNumber(metric.value) && isNumber(metric.basis?.denominator) ? `${count(Math.round(metric.value * metric.basis.denominator))} of ${count(metric.basis.denominator)}` : '';
-    const floors = (metric.floors ?? []).map(
-      (outcome) => `${floorWords(outcome.floor)} ${fixed(outcome.value, name.digits)}, difference [${fixed(outcome.difference?.low, name.digits)}, ${fixed(outcome.difference?.high, name.digits)}], ${outcome.cleared ? 'cleared' : 'not cleared'}`,
-    );
 
     return {
       metric: name.label,
       value: fixed(metric.value, name.digits),
       interval: `[${fixed(metric.ci?.low, name.digits)}, ${fixed(metric.ci?.high, name.digits)}]`,
       chance: fixed(metric.chance, name.digits),
-      floors: floors.length ? floors.join('; ') : 'no floor',
+      floors: { outcomes: metric.floors ?? [], digits: name.digits },
       queries: `${count(metric.basis?.queries?.scored)} of ${count(metric.basis?.queries?.total)}`,
       hits,
     };
   });
+  const floors = ({ outcomes, digits }) => (outcomes.length ? el('span', { class: 'tb-chips' }, outcomes.map((outcome) => floorMark(outcome, digits))) : el('span', { class: 'muted', text: 'no floor' }));
 
   return dataTable({
     caption,
-    columns: ['metric', 'value', 'interval', 'chance', 'floors', 'queries', 'hits'].map((key) => ({ key, label: key === 'hits' ? 'hits (top-k)' : key, numeric: false })),
+    columns: ['metric', 'value', 'interval', 'chance', 'floors', 'queries', 'hits'].map((key) => ({ key, label: key === 'hits' ? 'hits (top-k)' : key, numeric: false, format: key === 'floors' ? floors : key === 'value' ? (value) => el('b', { text: value }) : undefined })),
     rows,
   });
 }
@@ -93,26 +105,16 @@ function histogram(card, name) {
   }
 
   const most = Math.max(1, ...counts);
-  const width = 300;
-  const height = 80;
-  const bars = counts.map((number, index) =>
-    svg(
-      'rect',
-      { x: (index * width) / BINS + 0.5, width: width / BINS - 1, y: height - (number / most) * height, height: (number / most) * height, style: { fill: 'var(--role-model)' } },
-      svg('title', { text: `${(index / BINS).toFixed(2)} to ${((index + 1) / BINS).toFixed(2)}: ${number} queries` }),
-    ),
-  );
   const chart = el(
     'div',
-    null,
-    svg(
-      'svg',
-      { viewBox: `0 0 ${width} ${height + 14}`, role: 'img', 'aria-label': `${name}: per-query rank percentile of ${values.length} queries`, style: { width: '100%', height: 'auto', 'max-height': '170px' } },
-      bars,
-      svg('text', { x: 0, y: height + 12, class: 'mark-axis-label', text: '0' }),
-      svg('text', { x: width, y: height + 12, 'text-anchor': 'end', class: 'mark-axis-label', text: '1' }),
+    { class: 'sc-hist-frame' },
+    el(
+      'div',
+      { class: 'sc-hist', role: 'img', 'aria-label': `${name}: per-query rank percentile of ${values.length} queries` },
+      counts.map((number, index) => el('i', { class: number === 0 ? 'is-zero' : null, style: { height: `${Math.max(2, (number / most) * 100)}%` }, title: `${(index / BINS).toFixed(2)} to ${((index + 1) / BINS).toFixed(2)}: ${number} quer${number === 1 ? 'y' : 'ies'}` })),
     ),
-    el('p', { class: 'muted', text: `${count(values.length)} queries by rank percentile${unknown ? `; ${count(unknown)} unknown, not drawn` : ''}` }),
+    el('div', { class: 'sc-hist-axis', 'aria-hidden': 'true' }, el('span', { text: '0' }), el('span', { text: '0.5' }), el('span', { text: '1' })),
+    el('p', { class: 'muted small', text: `${count(values.length)} queries by rank percentile${unknown ? `; ${count(unknown)} unknown, not drawn` : ''}` }),
   );
   const switcher = tableSwitch(
     chart,
@@ -128,34 +130,34 @@ function histogram(card, name) {
     name,
   );
 
-  return el('div', null, el('div', { class: 'row' }, el('h3', { text: 'Per-query rank percentile' }), switcher.button), switcher.view);
+  return el('div', { class: 'sc-side' }, el('div', { class: 'sc-side-head' }, el('h3', { class: 'tb-sub' }, icon('grid'), 'Per-query rank percentile'), switcher.button), switcher.view);
 }
 
-/** The probes and the gaze floor's state, as plain text. */
+/** What the gaze floor's state means, by its name in the report's notes. */
+const GAZE = {
+  floored: ['yes', 'built, fitted on the training readings'],
+  no_gaze_route: ['info', 'no gaze route: the epochs carry no gaze'],
+  fit_not_on_train: ['info', 'none: the fit is not on the training split'],
+};
+
+/** The report's read-outs and floors as a checklist: each probe, the gaze floor, and each floor that is missing. */
 function probeLines(report) {
-  const lines = (report.probes ?? []).map((probe) => {
+  const probes = (report.probes ?? []).map((probe) => {
     const fitted = probe.fit?.kind === 'train_split' ? `fitted on ${count(probe.fitted)} training readings` : `fitted on ${count(probe.fitted)} readings`;
-    return `${probe.target} probe: R2 ${fixed(probe.r2, 2)}, permuted control ${fixed(probe.r2_control, 2)}, ${fitted}, scored on ${count(probe.scored)} queries`;
+
+    return ['info', `${probe.target} probe`, `R² ${fixed(probe.r2, 2)} · permuted control ${fixed(probe.r2_control, 2)} · ${fitted} · scored on ${count(probe.scored)} queries`];
   });
   const gaze = report.notes?.gaze;
+  const [verdict, words] = GAZE[gaze] ?? ['unknown', written(gaze)];
+  const missing = (report.notes?.floors_missing ?? []).map((text) => ['no', 'floor missing', text]);
 
-  const words = {
-    floored: 'gaze floor: built, fitted on the training readings',
-    no_gaze_route: 'gaze floor: no gaze route (the epochs carry no gaze)',
-    fit_not_on_train: 'gaze floor: none (the fit is not on the training split)'
-  };
-
-  lines.push(words[gaze] ?? `gaze floor: ${written(gaze)}`);
-
-  for (const missing of report.notes?.floors_missing ?? []) {
-    lines.push(`floor missing: ${missing}`);
-  }
-
-  return el('div', { class: 'stack', style: { ...FILL, gap: '2px' } }, lines.map((text) => el('p', { text })));
+  return checklist([...probes, [verdict, 'gaze floor', words], ...missing]);
 }
 
 /** The Scores tab: per gallery, the evaluations in order, the newest card as a table and its histogram; the report apart. */
 export function scores(data, context, view) {
+  adopt('run-scores', CSS);
+
   const name = view.metric ?? selectionName(data);
   const names = data.cards[0]?.card?.metrics?.map((metric) => metric.name) ?? [];
   const pick = el(
@@ -164,20 +166,28 @@ export function scores(data, context, view) {
     names.map((entry, index) => el('option', { value: index, selected: metricName(entry).label === metricName(name).label, text: metricName(entry).label })),
   );
   const flags = { scratch: data.row.scratch, unverified: encoderState(textOf(data)) === 'unverified' };
-  const sections = [...byGallery(data.cards, name)].map(([key, entries]) => {
+  const galleries = [...byGallery(data.cards, name)];
+  const sections = galleries.map(([key, entries]) => {
     const newest = entries.at(-1);
 
-    return panel(`Gallery ${key}`, [
+    return tabPanel(
+      { glyph: 'target', tone: '--role-caution', title: `Gallery ${key}`, aside: `${count(entries.length)} evaluation${entries.length === 1 ? '' : 's'}` },
       el(
         'div',
-        { class: 'stack', style: { ...FILL, gap: '4px' } },
-        entries.map(({ row, metric }) =>
-          el('div', { class: 'row' }, el('span', { class: 'muted', text: `unit ${count(row.u)} · ${row.purpose}` }), compactScoreBar(metric, { source: row.source, scorecard: row.scorecard, role: 'validation', ...flags })),
+        { class: 'sc-top' },
+        el(
+          'div',
+          { class: 'sc-evals' },
+          el('h3', { class: 'tb-sub' }, icon('trend'), 'Over training'),
+          entries.map(({ row, metric }) =>
+            el('div', { class: 'sc-eval' }, el('span', { class: 'sc-at' }, el('b', { text: `unit ${count(row.u)}` }), el('span', { text: row.purpose })), compactScoreBar(metric, { source: row.source, scorecard: row.scorecard, role: 'validation', ...flags })),
+          ),
         ),
+        histogram(newest.row.card, `Gallery ${key}`),
       ),
-      cardTable(newest.row.card, `The newest card, at unit ${count(newest.row.u)}`),
-      histogram(newest.row.card, `Gallery ${key}`),
-    ]);
+      el('h3', { class: 'tb-sub' }, icon('list'), `The newest card, at unit ${count(newest.row.u)}`),
+      cardTable(newest.row.card, `The newest card of gallery ${key}, at unit ${count(newest.row.u)}`),
+    );
   });
 
   const way = view.readings ?? 'on';
@@ -185,36 +195,64 @@ export function scores(data, context, view) {
   const toggle = both
     ? el(
         'label',
-        { class: 'row', title: `${data.report.notes.gallery_only_readings} readings of the held-out stimuli by training subjects, never trained on: with them, a cross-reader gallery has positives` },
+        { class: 'tb-toggle', title: `${data.report.notes.gallery_only_readings} readings of the held-out stimuli by training subjects, never trained on: with them, a cross-reader gallery has positives` },
         el('input', { type: 'checkbox', checked: way === 'on', onchange: (event) => view.redraw({ readings: event.target.checked ? 'on' : 'off' }) }),
-        el('span', { class: 'muted', text: 'gallery-only readings among reader-gallery candidates' }),
+        'gallery-only readings among reader-gallery candidates',
       )
-    : [];
+    : null;
   const report = data.report
-    ? panel('Held-out report: evaluated once, on the selected state', [
+    ? tabPanel(
+        { glyph: 'lock', tone: '--role-held-out', title: 'Held-out report', aside: 'evaluated once, on the selected state' },
         toggle,
         reportCards(data.report, way).map(([label, sent]) =>
           el(
             'div',
-            { class: 'stack', style: FILL },
-            el('h3', { text: label }),
+            { class: 'stack', style: { ...FILL, gap: 'var(--space-2)' } },
+            el('h3', { class: 'tb-sub' }, icon('database'), label),
             sent
               ? (sent.card?.metrics ?? []).map((metric) => scoreBar(metric, { source: sent.source, scorecard: sent.scorecard, role: 'held_out', label: 'held out, scored once', ...flags }))
-              : el('p', { class: 'muted', text: 'Nothing to score: without the gallery-only readings no query has a positive.' }),
+              : note('question', 'Nothing to score: without the gallery-only readings no query has a positive.'),
           ),
         ),
+        el('h3', { class: 'tb-sub' }, icon('flask'), 'Read-outs and floors'),
         probeLines(data.report),
-      ])
-    : el('div', { class: 'empty', text: 'No held-out report yet: it is written once, on the selected state, after the run finishes.' });
+      )
+    : tabPanel({ glyph: 'lock', tone: '--role-held-out', title: 'Held-out report' }, note('hourglass', 'Not written yet: it is scored once, on the selected state, after the run finishes.'));
+
+  const kept = data.cards.filter((row) => !row.lost).length;
+  const bar = toolbar(
+    barLabel('target', 'metric'),
+    pick,
+    el('span', { class: 'tb-push tb-chips' }, roleChip('validation', `${count(kept)} card${kept === 1 ? '' : 's'}`), roleChip('held_out', data.report ? 'report written' : 'no report yet')),
+  );
 
   return {
     element: el(
       'div',
       { class: 'stack', style: FILL },
-      el('div', { class: 'row' }, el('span', { class: 'muted', text: 'metric' }), pick),
-      sections.length ? sections : el('div', { class: 'empty', text: 'No validation score yet.' }),
+      bar,
+      sections.length ? sections : emptyState({ glyph: 'target', title: 'No validation score yet', body: 'The run scores its validation subjects as it trains; each evaluation appears here with its basis and chance.' }),
       report,
     ),
     panels: [],
   };
 }
+
+const CSS = `
+.sc-top { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr); align-items: start; }
+@media (max-width: 900px) { .sc-top { grid-template-columns: minmax(0, 1fr); } }
+.sc-evals { display: grid; gap: var(--space-2); min-width: 0; }
+.sc-eval { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--space-2); align-items: center; padding: 6px 10px; border-radius: var(--radius-small); background: var(--surface-sunk); }
+.sc-at { display: grid; line-height: 1.2; }
+.sc-at b { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.sc-at span { color: var(--text-muted); font-size: var(--text-xs); }
+.sc-side { display: grid; gap: var(--space-2); min-width: 0; }
+.sc-side-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.sc-side-head .tb-sub { margin: 0; }
+.sc-hist-frame { display: grid; gap: 4px; padding: var(--space-3); border-radius: var(--radius-small); background: var(--surface-sunk); }
+.sc-hist { display: flex; align-items: flex-end; gap: 2px; height: 110px; border-bottom: 1px solid var(--rule-strong); }
+.sc-hist i { flex: 1; min-width: 0; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--role-model) 80%, transparent); }
+.sc-hist i:hover { background: var(--role-model); }
+.sc-hist i.is-zero { background: var(--rule); }
+.sc-hist-axis { display: flex; justify-content: space-between; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+`;
