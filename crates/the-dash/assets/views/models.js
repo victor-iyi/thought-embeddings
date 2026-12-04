@@ -11,6 +11,7 @@ import { JobFeed, jobList, onJobsEnded } from '../parts/jobs.js';
 import { controlOn, field, launcher, select } from '../parts/launch.js';
 import { inlined } from '../snapshot.js';
 import { bytesWords } from './common.js';
+import { adoptModelStyles, readiness } from './models/style.js';
 
 /** Each registry status in words: what it says about the entry's pin and its parity check. */
 const STATUS = {
@@ -93,11 +94,6 @@ function about(job, name) {
   return MODEL_KINDS.has(job.kind) && (job.argv ?? []).includes(name);
 }
 
-/** One fact: a label and its value. */
-function fact(label, value) {
-  return el('div', { class: 'fact' }, el('span', { class: 'fact-label', text: label }), el('span', { class: 'fact-value' }, value));
-}
-
 /** One model as a card whose facts can be drawn again while its job list stays; with no `feed` it starts nothing. */
 class ModelCard {
   constructor(context, feed, name, started) {
@@ -132,12 +128,19 @@ class ModelCard {
         parity(entry),
       ].filter(Boolean),
     );
+    const files = row.files ?? [];
+    const partly = !stored && files.some((file) => file.present);
+
+    // The road to use first, then the facts as chips: what the licence allows, the size, the commit.
     this.facts.replaceChildren(
-      fact('Licence', licence(entry.card)),
-      fact('Size', size(entry)),
-      fact('Stored', fetched(row)),
-      fact('Pinned', pinned(entry)),
-      fact('Commit', el('span', { class: 'mono', title: commit || entry.source?.repo || '', text: commit ? `${entry.source?.repo ?? ''}@${short(commit)}…` : (entry.source?.repo ?? 'not recorded') })),
+      readiness([pinned(entry) === 'yes', stored, entry.status === 'verified'], partly, fetched(row)),
+      el(
+        'div',
+        { class: 'md-facts' },
+        el('span', { class: 'md-fact', title: 'licence' }, '⚖️ ', licence(entry.card)),
+        el('span', { class: 'md-fact', title: 'size of its files' }, '💾 ', el('b', { text: size(entry) })),
+        el('span', { class: 'md-fact mono', title: commit || entry.source?.repo || '' }, '🔖 ', commit ? `${entry.source?.repo ?? ''}@${short(commit)}…` : (entry.source?.repo ?? 'not recorded')),
+      ),
     );
 
     if (!this.jobs) {
@@ -170,7 +173,6 @@ class ModelCard {
       make('models_fetch', stored ? 'Download again' : 'Download', next === 'fetch'),
       make('models_verify', 'Verify', next === 'verify'),
       make('models_pin', 'Resolve pin', false, RESOLVE),
-      el('p', { class: 'muted small', text: 'Resolve pin prints the revision and file sizes to the log; it writes nothing.' }),
     );
   }
 
@@ -182,11 +184,13 @@ class ModelCard {
 
 /** Mounts the Models page. */
 export async function mount(root, context) {
+  adoptModelStyles();
+
   // A snapshot has no server: no job feed, no form.
   const feed = inlined() ? null : new JobFeed(context).start();
   const list = el('ul', { class: 'model-cards', 'aria-label': 'Models' });
   const targetsBox = el('div', { class: 'stack' });
-  const lede = el('p', { class: 'muted' });
+  const lede = el('div', { class: 'md-lede' });
   const error = el('div', { hidden: true });
   const cards = new Map();
   const targetJobs = feed ? jobList(feed, { filter: (job) => job.kind === 'models_targets', empty: '', label: 'Target jobs' }) : null;
@@ -202,10 +206,10 @@ export async function mount(root, context) {
       { class: 'stack ops-page' },
       lede,
       error,
-      feed
-        ? el('section', { class: 'panel', 'aria-label': 'Prepare targets' }, el('header', null, el('h2', { text: 'Prepare text targets' })), el('div', { class: 'stack' }, targetsBox, targetJobs.node))
-        : null,
       list,
+      feed
+        ? el('section', { class: 'panel', 'aria-label': 'Prepare targets' }, el('header', null, el('h2', { text: '🎯 Prepare text targets' })), el('div', { class: 'stack' }, targetsBox, targetJobs.node))
+        : null,
     ),
   );
 
@@ -230,7 +234,7 @@ export async function mount(root, context) {
     });
 
     targetsBox.replaceChildren(
-      el('p', { class: 'muted', text: "Builds, or finds in the store, a dataset's text targets under a model, so training does not wait for them." }),
+      el('p', { class: 'muted small', text: "🎯 a dataset's text targets under a model, built once, so training never waits for them" }),
       el(
         'div',
         { class: 'form-grid' },
@@ -274,16 +278,16 @@ export async function mount(root, context) {
       list.append(card.node);
     }
 
+    const verified = rows.filter((row) => row.entry.status === 'verified').length;
+
     lede.replaceChildren(
-      `${rows.length} ${rows.length === 1 ? 'model' : 'models'} in the registry. `,
-      recommended ? el('span', { title: recommended.why }, 'Recommended here: ', el('strong', { text: recommended.model }), `. ${recommended.why}. `) : '',
-      feed && !controlOn(context) ? 'Control is off for this page: each button copies its command.' : '',
+      el('span', { class: 'md-chip' }, '🧠 ', el('b', { text: count(rows.length) }), rows.length === 1 ? 'model' : 'models'),
+      el('span', { class: 'md-chip', title: 'models whose outputs agree with the reference implementation' }, '✅ ', el('b', { text: count(verified) }), 'verified'),
+      recommended ? el('span', { class: 'md-chip', dataset: { tone: 'recommended' }, title: recommended.why }, '⭐ ', el('b', { text: recommended.model }), 'for this machine') : '',
+      feed && !controlOn(context) ? el('span', { class: 'md-chip', title: 'Control is off for this page: each button copies its command.' }, '📋 buttons copy commands') : '',
+      rows.length === 0 ? el('span', { class: 'md-chip', text: 'the registry lists no model' }) : '',
     );
     list.hidden = rows.length === 0;
-
-    if (rows.length === 0) {
-      lede.append(' The registry lists no model.');
-    }
   };
 
   const read = async () => {

@@ -3,11 +3,11 @@
 // written, its seeds as dots with the strongest floor as a tick, and a glyph for how many seeds clear that floor; the
 // fold's strongest floor sits in the last column on the same scale, so a cell darker than its floor reads at a glance.
 // The run mosaic: every run of the plan as a square in its state's colour. The arm strips: each arm's finished seeds
-// on one axis with chance. The Verdict cards: Verdict's own summary per arm and seed, as the API sends it.
+// on one axis with chance, for a plan of one arm.
 
 import { count, el, fixed, icon, isNumber, svg } from '../../parts/dom.js';
 import { heatColour, heatLegend } from '../../parts/heatmap.js';
-import { floorWords, marginOver, metricName, unusable } from '../../parts/scorebar.js';
+import { floorWords, marginOver, unusable } from '../../parts/scorebar.js';
 import { SERIES_STYLE, swatch } from '../../parts/series.js';
 
 /** Where viridis turns light enough that dark ink reads on it. */
@@ -171,56 +171,5 @@ export function armStrips(cells, range, chance) {
       );
     }),
     el('div', { class: 'mh-strip-scale' }, el('span', { text: fixed(range[0]) }), isNumber(chance) ? el('span', { class: 'muted', text: chance < range[0] ? `chance ${fixed(chance)} is below the axis` : chance > range[1] ? `chance ${fixed(chance)} is above the axis` : `dashed: chance ${fixed(chance)}` }) : el('span'), el('span', { text: fixed(range[1]) })),
-  );
-}
-
-/** Verdict's summary for one arm: a card per seed with its spread on the matrix's axis and its significant folds. */
-export function verdictCards(groups, arms, metric, range) {
-  const spreadOf = (summary) => summary?.spreads?.find((entry) => metricName(entry.name).label === metric);
-
-  return el(
-    'div',
-    { class: 'mh-verdicts' },
-    arms.map((arm, index) => {
-      const mine = groups.filter((group) => group.arm === arm);
-
-      return el(
-        'article',
-        { class: 'mh-verdict' },
-        el('header', { class: 'mh-verdict-head' }, swatch(SERIES_STYLE[index % SERIES_STYLE.length]), el('b', { text: arm })),
-        mine.length === 0
-          ? el('p', { class: 'muted small', text: 'no summary' })
-          : mine.map((group) => {
-              const summary = group.summary;
-              const spread = spreadOf(summary);
-              const missing = group.missing ?? [];
-
-              return el(
-                'div',
-                { class: 'mh-seed' },
-                el('span', { class: 'mh-seed-name', text: `seed ${group.seed}` }),
-                !summary
-                  ? el('span', { class: 'muted small', text: 'no fold has a report of this gallery' })
-                  : [
-                      spread
-                        ? el(
-                            'div',
-                            { class: 'mh-spread', title: `${metric}: mean ${fixed(spread.mean)}, sd ${fixed(spread.sd)}, range ${fixed(spread.min)} to ${fixed(spread.max)} over ${spread.folds} folds; chance ${fixed(spread.chance)}` },
-                            el('span', { class: 'mh-spread-mean' }, el('b', { text: fixed(spread.mean) }), el('span', { class: 'muted', text: ` ± ${fixed(spread.sd)} sd` })),
-                            el('span', { class: 'mh-spread-bar' }, el('i', { class: 'mh-spread-range', style: { left: `${at(spread.min, range) * 100}%`, width: `${Math.max(0.5, (at(spread.max, range) - at(spread.min, range)) * 100)}%` } }), el('i', { class: 'mh-spread-dot', style: { left: `${at(spread.mean, range) * 100}%` } })),
-                          )
-                        : el('span', { class: 'muted small', text: `${metric}: not in the summary` }),
-                      el(
-                        'span',
-                        { class: 'mh-pips', title: `top-1 significant in ${summary.top1_significant} of ${summary.folds} folds; above chance in ${summary.top1_above_chance}` },
-                        Array.from({ length: summary.folds ?? 0 }, (_, i) => el('i', { dataset: { on: String(i < (summary.top1_significant ?? 0)) } })),
-                        el('span', { class: 'muted small', text: `top-1 significant in ${summary.top1_significant} of ${summary.folds}` }),
-                      ),
-                    ],
-                missing.length > 0 ? el('span', { class: 'muted small', text: `${missing.length} fold${missing.length === 1 ? '' : 's'} missing: ${missing.map((entry) => `${entry.held_out} (${entry.reason})`).join('; ')}` }) : null,
-              );
-            }),
-      );
-    }),
   );
 }

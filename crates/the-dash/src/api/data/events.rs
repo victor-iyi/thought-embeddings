@@ -12,7 +12,7 @@ use crate::error::DashError;
 /// The most events one read sends; the reply says when it stopped there.
 pub(crate) const MAX_EVENTS: usize = 5000;
 
-/// The events of stream `stream` overlapping `[t0, t1)`, by onset, at most [`MAX_EVENTS`].
+/// The events of stream `stream` overlapping `[t0, t1)`, by onset, at most [`MAX_EVENTS`]; only `kinds` when given.
 ///
 /// # Errors
 ///
@@ -21,8 +21,8 @@ pub(super) fn read(
   recording: &Recording,
   stream: usize,
   clock: &Timeline,
-  t0: f64,
-  t1: f64,
+  (t0, t1): (f64, f64),
+  kinds: Option<&[EventKind]>,
 ) -> Result<Value, DashError> {
   let (events, texts, extents) = (recording.events()?, recording.event_texts()?, recording.extents()?);
 
@@ -30,6 +30,14 @@ pub(super) fn read(
   let mut found: Vec<(f64, f64, usize)> = extents
     .iter()
     .filter(|row| extent::stream(row) == stream)
+    .filter(|row| {
+      kinds.is_none_or(|kinds| {
+        events
+          .get(extent::event(row))
+          .and_then(event::kind)
+          .is_some_and(|kind| kinds.contains(&kind))
+      })
+    })
     .filter_map(|row| {
       let onset = clock.time(extent::span(row), row[extent::ONSET] as f64)?;
       let duration = row[extent::DURATION] as f64 / clock.rate_hz;

@@ -21,7 +21,7 @@ const RESUMABLE = new Set(['failed', 'stale', 'stopped']);
 export const WARNINGS_PER_RUN = 50;
 
 /** One live run's trail: its score and selection lines, its newest state's time, and its selection as a column. */
-function trailOf(lines, preferred) {
+export function trailOf(lines, preferred) {
   const scores = lines.filter((row) => row.line.k === 'score').map(scoreRow);
   const trail = selectionTrail(scores, lines, preferred);
   const column = new Column();

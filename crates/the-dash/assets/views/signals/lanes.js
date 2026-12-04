@@ -2,7 +2,8 @@
 // text; words are tiles; fixations are the scanpath: each a capsule coloured by how long the eye rested (one fixed
 // scale, so a colour means the same duration wherever the page is), joined to the next by a saccade arc whose height
 // grows with the jump, regressions (a jump back to an earlier word) in their own colour under the line. A key and the
-// counts of the range follow. An SVG, so every event reads as text to assistive technology and a hover names it.
+// counts of the range follow. An SVG, so every event reads as text to assistive technology and a hover names it. Every
+// event is a button: a click or Enter opens it (the page zooms to it and marks its stretch on the waveform).
 
 import { colour, el, svg } from '../../parts/dom.js';
 import { heatColour } from '../../parts/heatmap.js';
@@ -42,6 +43,17 @@ function describe(event) {
   return `${event.kind.replace('_', ' ')} at ${event.t.toFixed(3)} s for ${(event.duration * 1000).toFixed(0)} ms${event.text ? `: ${event.text}` : ''}`;
 }
 
+/** The attributes that make an event's group a button, marked when it is the event in focus. */
+function hit(event, focus, extra = '') {
+  return {
+    class: `lane-event${extra}${event.event === focus ? ' is-focus' : ''}`,
+    tabindex: 0,
+    role: 'button',
+    'aria-label': `Open ${describe(event)}`,
+    dataset: { event: String(event.event) },
+  };
+}
+
 /** The horizontal extent of `event` on the axis, clipped to the plot; `null` when nothing of it shows. */
 function span(event, xOf, width) {
   const a = Math.max(GUTTER, xOf(event.t));
@@ -51,7 +63,7 @@ function span(event, xOf, width) {
 }
 
 /** A ribbon lane (sentences, trials): one rounded band per event with its text. */
-function ribbons(group, events, { top, height, token, xOf, width, fill, text }) {
+function ribbons(group, events, { top, height, token, xOf, width, fill, text, focus }) {
   for (const event of events) {
     const at = span(event, xOf, width);
 
@@ -65,7 +77,7 @@ function ribbons(group, events, { top, height, token, xOf, width, fill, text }) 
     group.append(
       svg(
         'g',
-        { class: 'lane-event' },
+        hit(event, focus),
         svg('title', { text: describe(event) }),
         svg('rect', { x: a + 0.5, y: top + 3, width: Math.max(1, b - a - 1), height: height - 6, rx: Math.min(8, (height - 6) / 2), fill: `url(#${fill})`, stroke: colour(token), 'stroke-opacity': 0.55, 'stroke-width': 1 }),
         words ? svg('text', { x: a + 8, y: top + height / 2 + 4, fill: text, 'font-size': 11.5, 'font-weight': 500, text: words }) : null,
@@ -75,7 +87,7 @@ function ribbons(group, events, { top, height, token, xOf, width, fill, text }) 
 }
 
 /** A tile lane (words, word onsets): one small block per event with its text. */
-function tiles(group, events, { top, height, token, xOf, width, text }) {
+function tiles(group, events, { top, height, token, xOf, width, text, focus }) {
   for (const event of events) {
     const at = span(event, xOf, width);
 
@@ -89,7 +101,7 @@ function tiles(group, events, { top, height, token, xOf, width, text }) {
     group.append(
       svg(
         'g',
-        { class: 'lane-event' },
+        hit(event, focus),
         svg('title', { text: describe(event) }),
         svg('rect', { x: a + 0.5, y: top + 3, width: Math.max(1, b - a - 1), height: height - 6, rx: 3, fill: colour(token), 'fill-opacity': 0.18, stroke: colour(token), 'stroke-opacity': 0.6, 'stroke-width': 0.8 }),
         words ? svg('text', { x: a + 4, y: top + height / 2 + 4, fill: text, 'font-size': 11, text: words }) : null,
@@ -99,7 +111,7 @@ function tiles(group, events, { top, height, token, xOf, width, text }) {
 }
 
 /** The scanpath: capsules coloured by duration, saccade arcs above, regressions below; returns its counts. */
-function scanpath(group, events, { top, height, xOf, width, text }) {
+function scanpath(group, events, { top, height, xOf, width, text, focus }) {
   const line = top + ARC_UP + (height - ARC_UP - ARC_DOWN) / 2;
   const capsule = height - ARC_UP - ARC_DOWN;
   const forward = colour('--role-model');
@@ -142,7 +154,7 @@ function scanpath(group, events, { top, height, xOf, width, text }) {
       group.append(
         svg(
           'g',
-          { class: 'lane-event lane-fixation' },
+          hit(event, focus, ' lane-fixation'),
           svg('title', { text: `${describe(event)}` }),
           svg('rect', { x: a + 0.5, y: line - capsule / 2, width: Math.max(2, b - a - 1), height: capsule, rx: Math.min(capsule / 2, Math.max(1, (b - a) / 2)), fill, stroke: colour('--surface'), 'stroke-width': 1 }),
           words ? svg('text', { x: (a + b) / 2, y: line + 4, 'text-anchor': 'middle', fill: light ? ink : text, 'font-size': 10.5, 'font-weight': 500, text: words }) : null,
@@ -195,10 +207,10 @@ function key(counts) {
 let drawings = 0;
 
 /**
- * The lanes of `reply` (an `events` read) as an SVG `width` CSS pixels wide, on the axis `xOf(t)`. Kinds with no
- * event in the range are left out; a reply cut at its bound says so.
+ * The lanes of `reply` (an `events` read) as an SVG `width` CSS pixels wide, on the axis `xOf(t)`, event `focus`
+ * marked; `onEvent(event)` opens one. Kinds with no event in the range are left out; a reply cut at its bound says so.
  */
-export function lanes(reply, { width, xOf }) {
+export function lanes(reply, { width, xOf, focus = null, onEvent = null }) {
   const present = LANES.filter((lane) => reply.events.some((event) => event.kind === lane.kind));
 
   if (present.length === 0) {
@@ -222,7 +234,7 @@ export function lanes(reply, { width, xOf }) {
       svg('text', { x: GUTTER - 10, y: top + lane.height / 2 + 4, 'text-anchor': 'end', fill: muted, 'font-size': 11, 'font-weight': 500, text: lane.words }),
     );
 
-    const place = { top, height: lane.height, token: lane.token, xOf, width, text, fill };
+    const place = { top, height: lane.height, token: lane.token, xOf, width, text, fill, focus };
 
     if (lane.kind === 'fixation') {
       counts = scanpath(group, events, place);
@@ -235,6 +247,24 @@ export function lanes(reply, { width, xOf }) {
     figure.append(group);
     top += lane.height + 4;
   }
+
+  // One listener for every event: a click, or Enter or Space on the focused one, opens it.
+  const byId = new Map(reply.events.map((event) => [String(event.event), event]));
+  const open = (target) => {
+    const event = byId.get(target.closest?.('.lane-event')?.dataset.event);
+
+    if (event && onEvent) {
+      onEvent(event);
+    }
+  };
+
+  figure.addEventListener('click', (event) => open(event.target));
+  figure.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      open(event.target);
+    }
+  });
 
   return el(
     'div',

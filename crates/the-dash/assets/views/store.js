@@ -1,6 +1,7 @@
 // Store: what the store holds, browsed like a file explorer. The head gives the store's size over a bar split by
-// namespace and its tiles; the explorer walks namespaces, kinds and artifacts in columns (or a treemap of the same)
-// with an inspector of the artifact chosen, its files a quick look away; the foot is the housekeeping a collection
+// namespace and its tiles; the explorer walks namespaces, kinds and artifacts in columns (or, in its space view, a
+// sunburst of where the bytes are, with the largest artifacts and how the store filled) with an inspector of the
+// artifact chosen, its files a quick look away; the foot is the housekeeping a collection
 // would do. Every provenance chip opens this page on its key (`#/store/<key>`, or `#/artifact/<key>`); `?peek=` opens
 // a file's quick look. One `/api/store` read when the page opens, one artifact read per selection. Read-only: the page
 // never produces, moves or removes an artifact.
@@ -10,7 +11,7 @@ import { checked } from './common.js';
 import { FILL } from './runs.js';
 import { explorer, glyph, namespaceOf, shelves } from './store/explorer.js';
 import { inspector, inspectorEmpty } from './store/inspector.js';
-import { storeMap } from './store/map.js';
+import { storeSpace } from './store/space.js';
 import { housekeeping, overview } from './store/overview.js';
 import { quickLook } from './store/peek.js';
 import { adoptStoreStyles } from './store/style.js';
@@ -18,8 +19,8 @@ import { adoptStoreStyles } from './store/style.js';
 /** The artifacts one listing read brings for the columns and the map: the largest, up to the server's page bound. */
 const LISTED = 1000;
 
-/** The view icons: columns and map. */
-const VIEW_GLYPHS = { columns: 'M2 2.5h12v11H2zM6 2.5v11M10 2.5v11', map: 'M2 2.5h12v11H2zM8.5 2.5v11M8.5 8H14M2 9h6.5' };
+/** The view icons: columns and space. */
+const VIEW_GLYPHS = { columns: 'M2 2.5h12v11H2zM6 2.5v11M10 2.5v11', space: 'M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13zM8 4.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7zM8 1.5v3M14.5 8h-3' };
 
 /** The address box: a key or its first characters, opened on Enter. */
 function finder(current, context) {
@@ -77,13 +78,13 @@ export async function mount(root, context) {
     el('button', { type: 'button', 'aria-pressed': String(state.view === view), title: `${words} view`, onclick: () => setView(view) }, glyph(VIEW_GLYPHS[view]), el('span', { text: words }));
   const views = el('div', { class: 'segmented sx-views', role: 'group', 'aria-label': 'View' });
 
-  /** Shows the columns or the map. */
+  /** Shows the columns or the space view, focused where the columns are. */
   const setView = (view) => {
     state.view = view;
-    views.replaceChildren(viewButton('columns', 'Columns'), viewButton('map', 'Map'));
+    views.replaceChildren(viewButton('columns', 'Columns'), viewButton('space', 'Space'));
 
-    if (view === 'map') {
-      stage.replaceChildren(storeMap(spaces, browse.state.kind ? null : browse.state.space, { onKind: (space, kind) => (browse.select({ space, kind, key: null }), setView('columns')), onKey: (key) => context.navigate(`#/store/${key}`) }));
+    if (view === 'space') {
+      stage.replaceChildren(storeSpace(spaces, reply.page?.artifacts ?? [], null, { onKind: (space, kind) => (browse.select({ space, kind, key: null }), setView('columns')), onKey: (key) => context.navigate(`#/store/${key}`) }));
     } else {
       stage.replaceChildren(browse.columns);
     }

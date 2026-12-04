@@ -5,6 +5,7 @@
 
 import { count, el, emptyState, icon } from '../parts/dom.js';
 import { nextStep } from './common.js';
+import { adoptStripStyles, stateOf, stateStrip, withState } from './runs/strip.js';
 import { GROUPS, when, matches, COLUMNS, keyHints, storedColumns, storeColumns, groupScore } from './runs/rows.js';
 
 export * from './runs/rows.js';
@@ -87,7 +88,10 @@ export function mount(root, context) {
     ),
   );
   const compare = el('button', { type: 'button', class: 'button', onclick: () => compareSelected() });
+  const strip = el('div');
   const counts = el('p', { class: 'muted small', role: 'status' });
+
+  adoptStripStyles();
   const body = el('div');
 
   root.replaceChildren(
@@ -101,6 +105,7 @@ export function mount(root, context) {
         el('div', { class: 'row runs-view' }, el('label', { class: 'row small' }, scratch, el('span', { class: 'runs-wide', text: 'show ' }), 'scratch runs'), group, picker),
         compare,
       ),
+      strip,
       el('div', { class: 'page-head' }, counts, keyHints([[['j', 'k'], 'move'], [['space'], 'selects'], [['Enter'], 'opens'], [['c'], 'compares the selection']])),
       body,
     ),
@@ -124,6 +129,14 @@ export function mount(root, context) {
 
     const text = query.toString();
     history.replaceState(null, '', `#/runs${text ? `?${text}` : ''}`);
+  }
+
+  /** Filters to `picked` (a state, or null for all), keeping the rest of the filter. */
+  function pickState(picked) {
+    state.filter = withState(state.filter, picked);
+    box.value = state.filter;
+    remember();
+    draw();
   }
 
   /** Opens Compare on the selected runs. */
@@ -206,6 +219,10 @@ export function mount(root, context) {
     } else {
       lines.push(...rows.map((row) => line(row, columns)));
     }
+
+    // The strip counts what the rest of the filter leaves, so each pill says what a click on it would show.
+    const unstated = withState(state.filter, null);
+    strip.replaceChildren(stateStrip([...stream.runs.values()].filter((row) => matches(row, unstated, state.scratch)), stateOf(state.filter), pickState));
 
     counts.textContent = `${count(rows.length)} of ${count(stream.runs.size)} runs shown${hidden ? `; ${hidden} scratch run${hidden === 1 ? '' : 's'} left out` : ''}.`;
     compare.replaceChildren(icon('arrows'), `Compare ${state.selected.size}`, el('span', { class: 'runs-wide', text: ' selected' }));

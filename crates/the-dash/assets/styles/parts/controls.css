@@ -351,3 +351,17 @@ details > summary.button::-webkit-details-marker {
   font-weight: var(--weight-strong);
 }
 
+
+/* A tab's glyph: muted until its tab is the current one. */
+.tabs .ops-tab-glyph {
+  display: inline-block;
+  margin-right: 6px;
+  filter: grayscale(1);
+  opacity: 0.7;
+}
+
+.tabs button[aria-pressed='true'] .ops-tab-glyph,
+.tabs button:hover .ops-tab-glyph {
+  filter: none;
+  opacity: 1;
+}

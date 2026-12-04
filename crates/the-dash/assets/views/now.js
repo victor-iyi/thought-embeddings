@@ -7,15 +7,16 @@
 import { el, emptyState } from '../parts/dom.js';
 import { liveStrip } from '../parts/strip.js';
 import { newestCounting, nextStep, rereadDue } from './common.js';
-import { when } from './runs.js';
-import { SUMMARY_CODES, WARNINGS_PER_RUN, liveExtras, matrixGrid, attentionRow, storeRow, finishedList } from './now/sections.js';
+import { pulse } from './now/pulse.js';
+import { adoptNowStyles } from './now/style.js';
+import { SUMMARY_CODES, WARNINGS_PER_RUN, attentionRow, finishedList, liveExtras, matrixGrid, storeRow, trailOf } from './now/sections.js';
 
 /** Mounts the Now page. */
 export function mount(root, context) {
   const { api, stream } = context;
   const trails = new Map();
   const cards = new Map();
-  const drawn = { matrices: null, attention: null, finished: null };
+  const drawn = { pulse: null, matrices: null, attention: null, finished: null };
   const state = { now: context.now ?? stream.now, frame: 0, pending: null, closed: false };
 
   // What the runs' own lines said needs attention, read once with `/api/now`, then grown by the stream's `warn` lines;
@@ -49,18 +50,27 @@ export function mount(root, context) {
     keepWarning(item);
   }
 
-  const live = el('div', { class: 'grid' });
+  adoptNowStyles();
+
+  const head = el('div');
+  const live = el('div', { class: 'grid np-live' });
   const motion = el('div', { class: 'grid two' });
   const attention = el('div');
   const finished = el('div');
+  const sections = {
+    live: el('section', { 'aria-label': 'Live strip', class: 'section' }, el('h2', { class: 'np-heading' }, el('span', { class: 'np-pulse', 'aria-hidden': 'true' }), 'Live'), live),
+    attention: el('section', { class: 'panel', 'aria-label': 'Needs attention' }, el('header', null, el('h2', { text: '⚠️ Needs attention' })), attention),
+    finished: el('section', { class: 'panel', 'aria-label': 'Just finished' }, el('header', null, el('h2', { text: '🏁 Just finished' })), finished),
+  };
 
   root.replaceChildren(
     el(
       'div',
       { class: 'page' },
-      el('section', { 'aria-label': 'Live strip', class: 'section' }, el('h2', { text: 'Live strip' }), live),
-      el('section', { 'aria-label': 'Matrices in motion', class: 'section' }, el('h2', { text: 'Matrices in motion' }), motion),
-      el('div', { class: 'grid two' }, el('section', { class: 'panel', 'aria-label': 'Needs attention' }, el('header', null, el('h2', { text: 'Needs attention' })), attention), el('section', { class: 'panel', 'aria-label': 'Just finished' }, el('header', null, el('h2', { text: 'Just finished' })), finished)),
+      head,
+      sections.live,
+      el('section', { 'aria-label': 'Matrices in motion', class: 'section' }, el('h2', { text: '🧩 Matrices in motion' }), motion),
+      el('div', { class: 'grid two' }, sections.attention, sections.finished),
     ),
   );
 
@@ -214,6 +224,10 @@ export function mount(root, context) {
     ];
     const store = api.sourcedItems(now?.store_attention, 'store warning').kept;
     const done = api.sourcedItems(now?.just_finished, 'finished run').kept;
+
+    if (changed('pulse', [now?.counts, rows.length, matrices.map((plan) => [plan.finished, plan.total]), items.length + store.length, done.length])) {
+      head.replaceChildren(pulse(now, { attention: items.length + store.length, finished: done.length, sections }));
+    }
 
     drawLive();
     follow(rows);

@@ -194,6 +194,7 @@
 }
 
 main.main {
+  view-transition-name: page;
   min-width: 0;
   max-width: var(--page-max);
   padding: var(--space-4) var(--space-5) var(--space-7);
@@ -602,5 +603,26 @@ input.palette-input:focus-visible {
 
   main.main {
     padding: var(--space-4) var(--gutter) var(--space-6);
+  }
+}
+
+/* A page turn: the page area fades and rises into the next page while the rail and the top bar hold still. */
+::view-transition-old(page) {
+  animation: 120ms var(--ease-out) both the-leave;
+}
+
+::view-transition-new(page) {
+  animation: 200ms var(--ease-out) 40ms both the-enter;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 120ms;
+}
+
+@keyframes the-leave {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
   }
 }

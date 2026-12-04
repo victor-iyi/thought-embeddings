@@ -9,14 +9,14 @@ import { controlOn } from '../parts/launch.js';
 import { FORMS as OTHERS } from './ops/forms.js';
 import { trainForm } from './ops/train.js';
 
-/** The tabs, in order: route part, label, and what the tab is for. */
+/** The tabs, in order: route part, glyph, label, and what the tab is for. */
 const TABS = [
-  { id: 'train', label: 'Train', lede: 'Train one run, or several folds, seeds and arms as one matrix over every device.' },
-  { id: 'evaluate', label: 'Evaluate', lede: "Summarise a plan's held-out scores per arm and seed." },
-  { id: 'validate', label: 'Validate', lede: "Check a run's lineage and its held-out guard, or every run of a plan. Moves nothing." },
-  { id: 'test', label: 'Test', lede: 'Score the brain-free floors of a dataset, every fold or one.' },
-  { id: 'lens', label: 'Lens', lede: "Project a scored run's embeddings to 3D and write its property report, for Space and the run's Properties." },
-  { id: 'data', label: 'Data', lede: 'Build a dataset into the store, or check its parse against the independent reader.' },
+  { id: 'train', glyph: '🏋️', label: 'Train', lede: 'Train one run, or several folds, seeds and arms as one matrix over every device.' },
+  { id: 'evaluate', glyph: '⚖️', label: 'Evaluate', lede: "Summarise a plan's held-out scores per arm and seed." },
+  { id: 'validate', glyph: '🛡️', label: 'Validate', lede: "Check a run's lineage and its held-out guard, or every run of a plan. Moves nothing." },
+  { id: 'test', glyph: '🧪', label: 'Test', lede: 'Score the brain-free floors of a dataset, every fold or one.' },
+  { id: 'lens', glyph: '🔭', label: 'Lens', lede: "Project a scored run's embeddings to 3D and write its property report, for Space and the run's Properties." },
+  { id: 'data', glyph: '🗄️', label: 'Data', lede: 'Build a dataset into the store, or check its parse against the independent reader.' },
 ];
 
 /** The forms by tab. */
@@ -90,9 +90,9 @@ export async function mount(root, context) {
         el('button', {
           type: 'button',
           'aria-pressed': String(item.id === tab.id),
-          text: item.label,
+          title: item.lede,
           onclick: () => context.navigate(`#/ops/${item.id}`),
-        }),
+        }, el('span', { class: 'ops-tab-glyph', 'aria-hidden': 'true', text: item.glyph }), item.label),
       ),
     );
     lede.textContent = tab.lede;

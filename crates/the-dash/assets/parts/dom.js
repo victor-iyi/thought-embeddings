@@ -86,10 +86,20 @@ const GLYPHS = {
   moon: 'M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z',
   screen: 'M2 3h12v8H2zM6 14h4M8 11v3',
   info: 'M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13zM7.1 7v4.8h1.8V7zm0-2.8V6h1.8V4.2z',
+  list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1',
+  reset: 'M2.8 6.2A5.5 5.5 0 1 1 2.5 9M2.5 2.5v3.8h3.8',
+  'zoom-in': 'M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9zM10.4 10.4L13.5 13.5M5 7h4M7 5v4',
+  'zoom-out': 'M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9zM10.4 10.4L13.5 13.5M5 7h4',
+  left: 'M10 3L5 8l5 5',
+  right: 'M6 3l5 5-5 5',
+  previous: 'M3.5 3v10M12.5 3L6.5 8l6 5z',
+  next: 'M12.5 3v10M3.5 3l6 5-6 5z',
+  focus: 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3M8 6.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z',
+  expand: 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10',
 };
 
 /** Glyphs drawn as outlines rather than filled shapes. */
-const STROKED = new Set(['link', 'search', 'sun', 'screen']);
+const STROKED = new Set(['link', 'search', 'sun', 'screen', 'list', 'reset', 'zoom-in', 'zoom-out', 'left', 'right', 'previous', 'next', 'focus', 'expand']);
 
 /** A 16-unit icon of one path with `attributes` (`d` and how it is painted), `aria-hidden` like every icon. */
 export function pathIcon(attributes, className = 'icon') {
@@ -107,6 +117,7 @@ export function icon(name, className = 'icon') {
       stroke: stroked ? 'currentColor' : 'none',
       'stroke-width': stroked ? 1.6 : 0,
       'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
     },
     className,
   );

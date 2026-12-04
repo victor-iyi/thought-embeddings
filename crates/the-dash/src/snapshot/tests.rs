@@ -15,7 +15,7 @@ fn the_version_is_bumped_with_every_change_of_an_embedded_asset() {
 
   assert_eq!(
     (VERSION, hasher.finalize().to_hex().as_str()),
-    (13, PAGE_DIGEST),
+    (14, PAGE_DIGEST),
     "an asset changed: bump `VERSION`, and pin it here with the new digest"
   );
 }

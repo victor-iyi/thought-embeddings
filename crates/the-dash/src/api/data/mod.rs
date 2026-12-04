@@ -11,7 +11,7 @@ mod timeline;
 mod wave;
 
 use serde_json::json;
-use the_ir::{Channel, Recording, Unit};
+use the_ir::{Channel, EventKind, Recording, Unit};
 
 use super::route::Recording as At;
 use super::{ApiError, ok};
@@ -96,8 +96,8 @@ pub(super) fn recording(shared: &Shared, at: At<'_>, _request: &Request) -> Resu
   }))
 }
 
-/// `GET /api/data/{dataset}/{recording}/events?stream&t0&t1`: the events with samples in the stream overlapping a
-/// time range.
+/// `GET /api/data/{dataset}/{recording}/events?stream&t0&t1&kind&whole`: the events with samples in the stream
+/// overlapping a time range; `kind` keeps only those kinds (`sentence,trial`), `whole` takes the stream's whole length.
 ///
 /// # Examples
 ///
@@ -106,9 +106,43 @@ pub(super) fn events(shared: &Shared, at: At<'_>, request: &Request) -> Result<R
   let opened = open::open(&shared.store.without_tier(), at)?;
   let stream = stream_of(&opened.recording, request)?;
   let clock = timeline::Timeline::of(&opened.recording, stream)?;
-  let (t0, t1) = range(request, &clock)?;
+  let kinds = request
+    .param("kind")
+    .map(|list| {
+      list
+        .split(',')
+        .map(|name| {
+          name
+            .trim()
+            .parse::<EventKind>()
+            .map_err(|_| bad(format!("`{name}` is not an event kind")))
+        })
+        .collect::<Result<Vec<_>, _>>()
+    })
+    .transpose()?;
 
-  ok(&events::read(&opened.recording, stream, &clock, t0, t1)?)
+  // The whole stream is one read only of the kinds a page lists in full: a list of every fixation would pass the cap.
+  let whole = request.param("whole").is_some();
+
+  if whole && kinds.is_none() {
+    return Err(bad(
+      "`whole` needs `kind`: the whole stream is read only for the kinds named".to_owned(),
+    ));
+  }
+
+  let range = if whole {
+    (0.0, clock.duration())
+  } else {
+    range(request, &clock)?
+  };
+
+  ok(&events::read(
+    &opened.recording,
+    stream,
+    &clock,
+    range,
+    kinds.as_deref(),
+  )?)
 }
 
 /// `GET /api/data/{dataset}/{recording}/wave?stream&t0&t1&ch&px`: min and max per pixel column per channel, binary.

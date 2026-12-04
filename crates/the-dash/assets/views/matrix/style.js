@@ -1,5 +1,5 @@
 // The styles of the Matrix page, adopted once when it first opens: the head and its tiles, the heat matrix, the run
-// mosaic, the arm strips and Verdict's cards.
+// mosaic, the arm strips, the plan cards, and the comparisons: the slope chart and Verdict's forest plot.
 
 import { adopt } from '../../parts/gl/overlay.js';
 
@@ -95,22 +95,75 @@ const CSS = `
   font-family: var(--font-mono); color: var(--text-muted); }
 .mh-strip-scale > :nth-child(2) { text-align: center; font-family: inherit; }
 
-.mh-verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--space-3); }
-.mh-verdict { display: grid; align-content: start; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius);
-  background: var(--surface-sunk); }
-.mh-verdict-head { display: flex; align-items: center; gap: 6px; }
-.mh-seed { display: grid; gap: 4px; padding-top: var(--space-2); border-top: 1px solid var(--rule); }
-.mh-seed:first-of-type { border-top: 0; padding-top: 0; }
-.mh-seed-name { font-size: var(--text-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.mh-spread { display: grid; gap: 4px; }
-.mh-spread-mean b { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
-.mh-spread-bar { position: relative; height: 8px; border-radius: 4px; background: var(--rule); }
-.mh-spread-range { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: color-mix(in srgb, var(--role-evaluation) 55%, transparent); }
-.mh-spread-dot { position: absolute; top: -3px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--role-evaluation); border: 2px solid var(--surface); }
-.mh-pips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
-.mh-pips i { width: 10px; height: 10px; border-radius: 3px; background: var(--rule); }
-.mh-pips i[data-on='true'] { background: var(--role-evaluation); }
-.mh-pips .small { margin-left: 6px; }
+
+.mh-plans { display: flex; gap: var(--space-2); overflow-x: auto; padding-bottom: 4px; }
+.mh-plan { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name shape' 'meta shape'; gap: 2px var(--space-3); align-items: center;
+  min-width: 220px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); color: var(--text); cursor: pointer; font: inherit;
+  text-align: left; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.mh-plan:hover { box-shadow: var(--shadow-card); }
+.mh-plan[aria-pressed='true'] { border-color: var(--role-model); box-shadow: 0 0 0 1px var(--role-model), var(--shadow-card);
+  background: color-mix(in srgb, var(--role-model) 7%, var(--surface)); }
+.mh-plan-name { grid-area: name; display: grid; min-width: 0; }
+.mh-plan-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mh-plan-name span { font-size: var(--text-xs); color: var(--text-muted); }
+.mh-plan-meta { grid-area: meta; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.mh-plan-shape { grid-area: shape; display: grid; gap: 2px; }
+.mh-plan-shape i { width: 6px; height: 6px; border-radius: 2px; background: color-mix(in srgb, var(--role-model) 55%, transparent); }
+.mh-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.mh-select { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface);
+  font-size: var(--text-sm); color: var(--text-muted); }
+.mh-select select { border: 0; background: transparent; }
+
+.mc-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); }
+.mc-card { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-sunk); }
+.mc-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); margin: 0; font-size: var(--text-md, 1rem); text-transform: none; letter-spacing: 0; }
+.mc-sub { font-size: var(--text-xs); color: var(--text-muted); font-weight: normal; }
+.mc-slope-wrap { display: grid; gap: 4px; margin: 0; }
+.mc-slope { width: 100%; height: auto; overflow: visible; }
+.mc-grid { stroke: var(--rule); stroke-width: 1; }
+.mc-tick { font-size: 11px; fill: var(--text-muted); font-family: var(--font-mono); }
+.mc-chance { stroke: var(--role-chance); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.mc-chance-word { font-size: 11px; fill: var(--role-chance); }
+.mc-arm-rule { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 2 3; }
+.mc-arm { font-size: 13px; font-weight: 600; }
+.mc-fold { outline: none; cursor: default; }
+.mc-line { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-opacity: 0.45; transition: stroke-opacity 120ms ease, stroke-width 120ms ease; }
+.mc-dot { stroke: var(--surface); stroke-width: 1.5; }
+.mc-fold-word { font-size: 11px; fill: var(--text-muted); font-family: var(--font-mono); opacity: 0.7; }
+.mc-slope:has(.mc-fold:hover, .mc-fold:focus) .mc-fold:not(:hover):not(:focus) { opacity: 0.18; }
+.mc-fold:hover .mc-line, .mc-fold:focus .mc-line { stroke: var(--text); stroke-opacity: 1; stroke-width: 2.5; }
+.mc-fold:hover .mc-fold-word, .mc-fold:focus .mc-fold-word { opacity: 1; fill: var(--text); font-weight: 600; }
+.mc-caption { display: flex; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-muted); }
+
+.mc-forest { display: grid; gap: 2px; }
+.mc-forest-row { display: grid; grid-template-columns: minmax(110px, 0.9fr) minmax(140px, 2fr) 92px 112px; gap: var(--space-3); align-items: center; padding: 6px 4px;
+  border-radius: 8px; }
+.mc-forest-row:not(.mc-forest-head):hover { background: var(--surface); }
+.mc-forest-head { font-size: var(--text-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--rule); border-radius: 0; }
+.mc-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); text-transform: none; letter-spacing: 0; }
+.mc-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); }
+.mc-missing { font-size: var(--text-xs); color: var(--role-caution); white-space: nowrap; }
+.mc-card .mc-title, .mc-card .mc-title .mc-sub { text-transform: none; letter-spacing: 0; }
+.mc-blank { grid-column: 2 / -1; font-size: var(--text-xs); color: var(--text-muted); padding: 3px 10px; border: 1px dashed var(--rule); border-radius: 999px; justify-self: start; }
+.mc-forest-row.is-blank .mc-blank ~ span { display: none; }
+.mc-track { position: relative; height: 22px; }
+.mc-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--rule); }
+.mc-track-chance { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 1.5px dashed var(--role-chance); }
+.mc-range { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--tone); border-radius: 1px; }
+.mc-sd { position: absolute; top: 50%; height: 10px; margin-top: -5px; border-radius: 3px; background: color-mix(in srgb, var(--tone) 40%, transparent); border: 1px solid var(--tone); }
+.mc-mean { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--tone); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--tone); }
+.mc-num { font-variant-numeric: tabular-nums; font-size: var(--text-sm); white-space: nowrap; }
+.mc-pips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.mc-pips i { width: 9px; height: 9px; border-radius: 3px; background: var(--rule); }
+.mc-pips i[data-on='true'] { background: var(--role-evaluation); }
+.mc-pips-n { margin-left: 4px; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.mc-forest-key { display: flex; flex-wrap: wrap; gap: var(--space-3); padding-top: var(--space-2); font-size: var(--text-xs); color: var(--text-muted); }
+.mc-forest-key > span { display: inline-flex; align-items: center; gap: 5px; }
+.mc-key-range { width: 18px; height: 2px; background: var(--text-muted); }
+.mc-key-sd { width: 14px; height: 9px; border-radius: 3px; border: 1px solid var(--text-muted); background: color-mix(in srgb, var(--text-muted) 30%, transparent); }
+.mc-key-mean { width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); }
+.mc-key-chance { height: 12px; border-left: 1.5px dashed var(--role-chance); }
+.mc-key-pip { width: 9px; height: 9px; border-radius: 3px; background: var(--role-evaluation); }
 
 .mh-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .mh-section-title h3 { margin: 0; }

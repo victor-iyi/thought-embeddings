@@ -289,6 +289,34 @@ fn events_carry_their_labels_and_words_on_the_streams_clock() -> Checked {
 }
 
 #[test]
+fn a_whole_read_of_named_kinds_lists_them_over_the_entire_stream() -> Checked {
+  let (_root, _dashboard, address) = served()?;
+
+  let trials = get(&address, "/api/data/cued/P01.imagined/events?kind=trial&whole=1")?.json()?;
+  let labels: Vec<&str> = trials["events"]
+    .as_array()
+    .ok_or("a list")?
+    .iter()
+    .filter_map(|event| event["text"].as_str())
+    .collect();
+
+  assert_eq!(labels, ["pat", "pot", "knew"]);
+
+  let words = get(&address, "/api/data/cued/P01.imagined/events?kind=word&whole=1")?.json()?;
+
+  assert_eq!(words["total"], 0, "a cued recording has trials and no words");
+
+  for (path, status) in [
+    ("/api/data/cued/P01.imagined/events?whole=1", 400),
+    ("/api/data/cued/P01.imagined/events?kind=paragraph&whole=1", 400),
+  ] {
+    assert_eq!(get(&address, path)?.status, status, "{path}");
+  }
+
+  Ok(())
+}
+
+#[test]
 fn a_wide_wave_is_min_and_max_per_column_and_a_narrow_one_every_sample() -> Checked {
   let (_root, _dashboard, address) = served()?;
 

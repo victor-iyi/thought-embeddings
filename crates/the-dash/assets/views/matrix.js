@@ -9,7 +9,8 @@ import { count, el, emptyState, fixed, isNumber, notice, short, svg } from '../p
 import { floorWords, marginOver } from '../parts/scorebar.js';
 import { dataTable, tableSwitch } from '../parts/table.js';
 import { METRICS, nextStep } from './common.js';
-import { armStrips, heatMatrix, runMosaic, verdictCards } from './matrix/heat.js';
+import { forestPlot, slopeChart } from './matrix/compare.js';
+import { armStrips, heatMatrix, runMosaic } from './matrix/heat.js';
 import { adoptMatrixStyles } from './matrix/style.js';
 import { FILL } from './runs.js';
 
@@ -153,13 +154,16 @@ function panel(title, words, ...body) {
   return el('section', { class: 'panel', 'aria-label': title }, el('header', null, el('h2', { text: title }), el('span', { class: 'muted small', text: words })), ...body);
 }
 
-/** The drawing: the heat matrix, the mosaic, the arm strips and Verdict's cards. */
-function drawing(reply, cells, context) {
+/** The scale every drawing of the page shares: the finished cells' range and chance. */
+function scaleOf(cells) {
   const finished = cells.filter((entry) => entry.state === 'finished');
-  const range = rangeOf(finished);
-  const chance = finished.find((entry) => isNumber(entry.metric?.chance))?.metric.chance;
-  const arms = [...new Set(cells.map((entry) => entry.arm))];
-  const groups = reply.summary?.summary?.groups ?? [];
+
+  return { range: rangeOf(finished), chance: finished.find((entry) => isNumber(entry.metric?.chance))?.metric.chance };
+}
+
+/** The heat matrix, with a warning above it when two arms were scored on different gallery keys. */
+function drawing(cells, context) {
+  const { range, chance } = scaleOf(cells);
   const breaks = galleryBreaks(cells);
   const open = (seeds) => {
     const runs = seeds.map((seed) => seed.run);
@@ -173,17 +177,24 @@ function drawing(reply, cells, context) {
       ? notice(breaks.map(([left, right]) => `${right} was scored on another gallery key than ${left}`).join('; ') + ': those arms are not comparable on one axis.', { tone: 'warning', title: 'Different galleries.' })
       : null,
     heatMatrix(cells, range, chance, open),
+  );
+}
+
+/** The arms compared: the slope chart (or, for one arm, its strip) beside Verdict's forest plot. */
+function comparison(reply, cells) {
+  const { range, chance } = scaleOf(cells);
+  const arms = [...new Set(cells.map((entry) => entry.arm))];
+  const groups = reply.summary?.summary?.groups ?? [];
+
+  return el(
+    'div',
+    { class: 'mc-pair' },
+    el('div', { class: 'mc-card' }, el('h3', { class: 'mc-title' }, '📈 Fold by fold'), arms.length > 1 ? slopeChart(cells, range, chance) : armStrips(cells, range, chance)),
     el(
       'div',
-      { class: 'grid two' },
-      el('div', { class: 'stack tight' }, el('h3', { text: 'Runs' }), runMosaic(cells, context.navigate)),
-      el('div', { class: 'stack tight' }, el('h3', { text: 'Seeds by arm' }), armStrips(cells, range, chance)),
-    ),
-    el(
-      'div',
-      { class: 'stack tight' },
-      el('div', { class: 'mh-section-title' }, el('h3', { text: 'Verdict' }), el('span', { class: 'muted small', text: reply.summary ? `leave one subject out, held-out reports, gallery ${reply.summary.summary.label}` : 'no held-out report yet' })),
-      verdictCards(groups, arms, reply.metric, range),
+      { class: 'mc-card' },
+      el('h3', { class: 'mc-title' }, '⚖️ Verdict', el('span', { class: 'mc-sub', text: reply.summary ? `leave one subject out · gallery ${reply.summary.summary.label}` : 'held-out reports only' })),
+      forestPlot(groups, arms, reply.metric),
     ),
   );
 }
@@ -195,7 +206,7 @@ export async function mount(root, context) {
   const { api } = context;
   const library = await api.get('library');
   const plans = api.sourcedItems(library.plans, 'plan').kept.sort((a, b) => `${a.experiment}${a.dataset}`.localeCompare(`${b.experiment}${b.dataset}`));
-  const controls = el('div', { class: 'row' });
+  const controls = el('div', { class: 'stack tight' });
   const body = el('div', { class: 'stack', style: FILL });
   root.replaceChildren(el('div', { class: 'stack', style: FILL }, controls, body));
 
@@ -212,34 +223,49 @@ export async function mount(root, context) {
     const select = (label, options, current, onPick) =>
       el(
         'label',
-        { class: 'row' },
-        el('span', { class: 'muted', text: label }),
+        { class: 'mh-select' },
+        el('span', { text: label }),
         el('select', { onchange: (event) => onPick(event.target.value) }, options.map(([value, words]) => el('option', { value, selected: value === current, text: words }))),
       );
     const heldOut = (reply?.labels ?? []).length > 0;
 
+    // Each plan is a card: its names, its shape (arms by folds by seeds, as dots) and how many of its runs exist.
+    const planCard = (plan) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'mh-plan',
+          'aria-pressed': String(plan.plan === choices.plan),
+          title: `${plan.experiment} / ${plan.dataset} / ${plan.protocol}: ${plan.arms} arms, ${plan.folds} folds, ${plan.seeds} seeds; ${plan.runs} runs`,
+          onclick: () => context.navigate(address(choices, { plan: plan.plan, label: '' })),
+        },
+        el('span', { class: 'mh-plan-name' }, el('b', { text: plan.experiment }), el('span', { text: `${plan.dataset} · ${plan.protocol}` })),
+        el('span', { class: 'mh-plan-shape', 'aria-hidden': 'true', style: { 'grid-template-columns': `repeat(${Math.min(plan.folds, 12)}, 6px)` } }, Array.from({ length: Math.min(plan.arms, 6) * Math.min(plan.folds, 12) }, () => el('i'))),
+        el('span', { class: 'mh-plan-meta', text: `${plan.arms}×${plan.folds}×${plan.seeds} · ${plan.runs} runs` }),
+      );
+
     controls.replaceChildren(
-      select(
-        'plan',
-        plans.map((plan) => [plan.plan, `${plan.experiment} / ${plan.dataset} / ${plan.protocol}: ${plan.arms} arms, ${plan.folds} folds, ${plan.seeds} seeds`]),
-        choices.plan,
-        (plan) => context.navigate(address(choices, { plan, label: '' })),
-      ),
+      el('div', { class: 'mh-plans', role: 'group', 'aria-label': 'Plan' }, plans.map(planCard)),
       el(
         'div',
-        { class: 'segmented', role: 'group', 'aria-label': 'role' },
-        el('button', { type: 'button', 'aria-pressed': String(choices.role !== 'held_out'), text: 'validation', onclick: () => context.navigate(address(choices, { role: '' })) }),
-        el('button', {
-          type: 'button',
-          'aria-pressed': String(choices.role === 'held_out'),
-          disabled: !heldOut,
-          title: heldOut ? 'each run\'s held-out report' : 'no run of this plan has a held-out report yet',
-          text: 'held out',
-          onclick: () => context.navigate(address(choices, { role: 'held_out' })),
-        }),
+        { class: 'mh-controls' },
+        el(
+          'div',
+          { class: 'segmented', role: 'group', 'aria-label': 'role' },
+          el('button', { type: 'button', 'aria-pressed': String(choices.role !== 'held_out'), title: "each run's selection metric", text: '✓ validation', onclick: () => context.navigate(address(choices, { role: '' })) }),
+          el('button', {
+            type: 'button',
+            'aria-pressed': String(choices.role === 'held_out'),
+            disabled: !heldOut,
+            title: heldOut ? "each run's held-out report" : 'no run of this plan has a held-out report yet',
+            text: '🎯 held out',
+            onclick: () => context.navigate(address(choices, { role: 'held_out' })),
+          }),
+        ),
+        heldOut ? select('🖼 gallery', reply.labels.map((label) => [label, label]), reply.label, (label) => context.navigate(address(choices, { label }))) : null,
+        select('📐 metric', METRICS, choices.metric || 'rank_percentile', (metric) => context.navigate(address(choices, { metric }))),
       ),
-      heldOut ? select('gallery', reply.labels.map((label) => [label, label]), reply.label, (label) => context.navigate(address(choices, { label }))) : null,
-      select('metric', METRICS, choices.metric ?? 'rank_percentile', (metric) => context.navigate(address(choices, { metric }))),
     );
   };
 
@@ -280,17 +306,18 @@ export async function mount(root, context) {
       drawControls(choices, reply);
       context.setTitle(`Matrix: ${reply.experiment} / ${reply.dataset}`);
 
-      const switcher = tableSwitch(drawing(shown, cells, context), () => matrixTable(cells, reply), `${reply.experiment} matrix`);
+      const switcher = tableSwitch(drawing(cells, context), () => matrixTable(cells, reply), `${reply.experiment} matrix`);
 
       body.replaceChildren(
         head(reply, cells, switcher),
         panel(
-          'Folds by arms',
-          'click a cell to open its runs',
+          '🔥 Folds × arms',
+          'a cell opens its runs',
           switcher.view,
-          reply.role === 'validation' && reply.metric !== 'rank percentile' ? el('p', { class: 'muted', text: "A validation cell shows each run's selection metric only; other metrics are in the held-out reports." }) : null,
-          el('p', { class: 'muted small', text: 'A plan never pools datasets: another dataset is another plan.' }),
+          reply.role === 'validation' && reply.metric !== 'rank percentile' ? el('p', { class: 'muted small', text: "ℹ A validation cell shows each run's selection metric only." }) : null,
         ),
+        panel('🧭 Arms compared', 'one axis for all', comparison(shown, cells)),
+        panel('🧱 Runs', 'a square opens its run', runMosaic(cells, context.navigate)),
       );
     } catch (error) {
       drawControls(choices, null);

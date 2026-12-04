@@ -12,6 +12,7 @@ import { dataTable, tableSwitch } from '../parts/table.js';
 import { bytesWords, checked, liveChip, unsourced } from './common.js';
 import { fact, panel } from './run/data.js';
 import { LIVE, when } from './runs.js';
+import { adoptDeviceStyles, deviceGlyph, gauge } from './devices/gauge.js';
 
 /** The seconds of history each card draws. */
 const HISTORY_S = 600;
@@ -26,11 +27,6 @@ const HISTORY = [
   ['power_w', 'power', 'W'],
   ['temp_c', 'temperature', '°C'],
 ];
-
-/** A card's headline reading: the value large, what it is under it. */
-function stat(value, label) {
-  return el('div', { class: 'stat' }, el('span', { class: 'stat-value', text: value }), el('span', { class: 'stat-label', text: label }));
-}
 
 /** A fraction of one as a percentage with its unit, or "unknown". */
 function percent(fraction) {
@@ -92,21 +88,21 @@ function nowLines(sample) {
   }
 
   const memory = sample.mem ?? [];
+  const share = isNumber(memory[0]) && isNumber(memory[1]) && memory[1] > 0 ? memory[0] / memory[1] : null;
 
+  // Power and temperature have no ceiling the host reports; their arcs use a typical one, and the number is exact.
   return el(
     'div',
     { class: 'stack tight' },
-    stat(isNumber(memory[0]) ? bytesWords(memory[0]) : 'unknown', isNumber(memory[1]) ? `memory in use, of ${bytesWords(memory[1])}` : 'memory in use'),
     el(
       'div',
-      { class: 'facts' },
-      el('h3', { text: 'now' }),
-      fact('use', percent(sample.util)),
-      fact('held by this process', bytesWords(sample.proc_mem)),
-      fact('power', isNumber(sample.power_w) ? `${fixed(sample.power_w, 1)} W` : 'unknown'),
-      fact('temperature', isNumber(sample.temp_c) ? `${fixed(sample.temp_c, 1)} °C` : 'unknown'),
-      fact('source', liveChip(sample.source)),
+      { class: 'dv-gauges' },
+      gauge(sample.util, percent(sample.util), '⚡ use'),
+      gauge(share, isNumber(memory[0]) ? bytesWords(memory[0]) : 'unknown', isNumber(memory[1]) ? `🧠 of ${bytesWords(memory[1])}` : '🧠 memory', `memory in use; this process holds ${bytesWords(sample.proc_mem)}`),
+      gauge(isNumber(sample.power_w) ? sample.power_w / 400 : null, isNumber(sample.power_w) ? `${fixed(sample.power_w, 0)} W` : 'unknown', '🔌 power'),
+      gauge(isNumber(sample.temp_c) ? sample.temp_c / 100 : null, isNumber(sample.temp_c) ? `${fixed(sample.temp_c, 0)} °C` : 'unknown', '🌡 temperature'),
     ),
+    el('span', { class: 'dv-note' }, '📍 read when the page opened', liveChip(sample.source)),
   );
 }
 
@@ -177,21 +173,26 @@ async function card(id, reply, pending, context) {
     running.length > 0
       ? el(
           'ul',
-          { class: 'stack close' },
-          running.map((holder) => el('li', { class: 'row' }, stateChip(holder.state), el('a', { href: `#/run/${encodeURIComponent(holder.run)}`, text: holder.name }), holder.scratch ? badge('scratch') : null, provenanceChip(sourceKey(holder.source)))),
+          { class: 'dv-holders', 'aria-label': 'held by' },
+          running.map((holder) => el('li', null, stateChip(holder.state), el('a', { href: `#/run/${encodeURIComponent(holder.run)}`, text: holder.name }), holder.scratch ? badge('scratch') : null, provenanceChip(sourceKey(holder.source)))),
         )
       : null;
-  const holder = holding[0];
+  const busy = holding.length > 0;
+  const idle = idleWords(holders, pending);
 
   return el(
     'section',
     { class: 'panel', 'aria-label': id },
-    el('header', null, el('h2', { class: 'mono', text: id }), entry?.backend ? el('span', { class: 'chip plain', title: 'backend', text: entry.backend }) : null),
-    holder
-      ? el('p', { class: 'answer' }, 'Runs ', el('a', { href: `#/run/${encodeURIComponent(holder.run)}`, text: holder.name }))
-      : el('p', { class: 'answer muted', text: idleWords(holders, pending).replace(/^idle/, 'Idle') }),
-    nowLines(sample) ?? el('p', { class: 'muted small', text: 'This machine has no reading for this device (it may be on another host).' }),
-    who ? el('div', { class: 'facts' }, el('h3', { text: holding.length > 0 ? 'held by' : 'held by no running run' }), who) : null,
+    el(
+      'header',
+      { class: 'dv-head' },
+      el('span', { class: 'dv-glyph' }, deviceGlyph(id, entry?.backend)),
+      el('div', { class: 'dv-title' }, el('h2', { class: 'mono', text: id }), el('span', { class: 'dv-sub' }, entry?.backend ? el('span', { class: 'chip plain', title: 'backend', text: entry.backend }) : null)),
+      el('span', { class: 'dv-pill', dataset: { busy: String(busy) }, style: { '--tone': busy ? 'var(--role-model)' : 'var(--text-muted)' }, title: busy ? `runs ${holding[0].name}` : idle }, el('i'), busy ? 'busy' : 'idle'),
+    ),
+    busy ? null : el('p', { class: 'muted small', text: `💤 ${idle.replace(/^idle: /, '')}` }),
+    nowLines(sample) ?? el('p', { class: 'dv-note', text: '🛰 no reading here: it may be on another host' }),
+    who,
     tuningLine(entry),
     await history(id, holders, context),
   );
@@ -202,7 +203,7 @@ function backends(built) {
   const list = Array.isArray(built) ? built : [];
 
   return panel(
-    'Backends built in',
+    '🧱 Backends built in',
     list.length > 0 ? el('div', { class: 'row' }, list.map((entry) => el('span', { class: 'chip', text: typeof entry === 'string' ? entry : (entry?.name ?? JSON.stringify(entry)) }))) : el('p', { class: 'muted', text: 'The host did not list the backends this binary was built with.' }),
   );
 }
@@ -217,22 +218,23 @@ function machine(sample) {
   } else if (sample === false) {
     body = unsourced("This machine's reading");
   } else {
+    const pressure = isNumber(sample.pressure) ? ['normal', 'warning', 'critical'][sample.pressure] ?? String(sample.pressure) : 'unknown';
+
     body = el(
       'div',
       { class: 'stack tight' },
-      stat(Array.isArray(ram) ? bytesWords(ram[0]) : 'unknown', Array.isArray(ram) ? `memory in use, of ${bytesWords(ram[1])}` : 'memory in use'),
       el(
         'div',
-        { class: 'facts' },
-        fact('processor use', percent(sample.cpu)),
-        fact('memory pressure', isNumber(sample.pressure) ? ['normal', 'warning', 'critical'][sample.pressure] ?? String(sample.pressure) : 'unknown'),
-        fact('read', isNumber(sample.t) ? when(sample.t * 1000) : 'unknown'),
-        fact('source', liveChip(sample.source)),
+        { class: 'dv-gauges' },
+        gauge(sample.cpu, percent(sample.cpu), '⚙️ processor'),
+        gauge(Array.isArray(ram) && ram[1] > 0 ? ram[0] / ram[1] : null, Array.isArray(ram) ? bytesWords(ram[0]) : 'unknown', Array.isArray(ram) ? `🧠 of ${bytesWords(ram[1])}` : '🧠 memory'),
+        gauge(isNumber(sample.pressure) ? [0.3, 0.8, 1][sample.pressure] ?? null : null, pressure, '🫧 pressure'),
       ),
+      el('span', { class: 'dv-note' }, `📍 read ${isNumber(sample.t) ? when(sample.t * 1000) : 'at an unknown time'}`, liveChip(sample.source)),
     );
   }
 
-  return panel('This machine', body);
+  return panel('🖥 This machine', body);
 }
 
 /** Workers and tier claims: who holds which run's claim, and until when; a claim sent without a source is left out. */
@@ -258,11 +260,13 @@ function claims(reply, context) {
       })
     : el('p', { class: 'muted', text: 'No claims.' });
 
-  return panel('Workers and claims', el('div', { class: 'stack' }, el('p', { class: 'muted', text: words }), table, rejected > 0 ? unsourced(`${count(rejected)} ${rejected === 1 ? 'claim' : 'claims'}`) : null));
+  return panel('🤝 Workers and claims', el('div', { class: 'stack' }, el('p', { class: 'muted', text: words }), table, rejected > 0 ? unsourced(`${count(rejected)} ${rejected === 1 ? 'claim' : 'claims'}`) : null));
 }
 
 /** Mounts the Devices page. */
 export async function mount(root, context) {
+  adoptDeviceStyles();
+
   let reply;
 
   try {
@@ -286,7 +290,7 @@ export async function mount(root, context) {
     el(
       'div',
       { class: 'page' },
-      el('p', { class: 'lede', text: 'Readings are of this machine, taken when the page opened. A run on another host appears under Workers and claims.' }),
+      el('p', { class: 'dv-note', title: 'A run on another host appears under Workers and claims.' }, '📍 readings of this machine, taken when the page opened'),
       cards.length > 0 ? el('div', { class: 'grid' }, cards) : el('div', { class: 'empty', text: 'The host lists no device and none is held by a run.' }),
       el('div', { class: 'grid' }, backends(reply.built), machine(checked(reply.sample, "this machine's reading", context))),
       claims(reply, context),

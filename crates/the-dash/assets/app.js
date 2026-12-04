@@ -9,6 +9,7 @@ import { ColumnStore } from './columns.js';
 import { inlined } from './snapshot.js';
 import { livePill, stateChip, STATES } from './parts/chips.js';
 import { applyTheme, count, cutParts, el, emptyState, goTo, icon, pathIcon, skeleton, storedTheme, themeSwitch } from './parts/dom.js';
+import { arrive, leave, pageTurn, turns } from './parts/flow.js';
 import { palette } from './parts/palette.js';
 
 /** The rail's groups, in order: what each group of pages is for. */
@@ -83,6 +84,7 @@ const shell = {
   columns: new ColumnStore(),
   view: null,
   mounted: null,
+  address: null,
 };
 
 /** The elements of the shell that change. */
@@ -281,19 +283,41 @@ async function navigate() {
   showTitle(label);
   showIntro(current.entry);
 
+  // An address is its path without the query, so a page that writes its filters into the address keeps one place.
+  const address = location.hash.split('?')[0];
+
+  if (shell.address && shell.address !== address) {
+    leave(shell.address);
+  }
+
+  shell.address = address;
+
   if (shell.view === view && shell.mounted?.update) {
     shell.mounted.update(current);
     return;
   }
 
+  shell.view = view;
+  await pageTurn(() => open(view, label, current));
+
+  if (shell.view === view) {
+    arrive(address);
+  }
+}
+
+/** Replaces the page with `view`'s: a placeholder while its module loads, then the page itself. */
+async function open(view, label, current) {
   shell.mounted?.unmount?.();
   shell.mounted = null;
-  shell.view = view;
   // A placeholder holds the page's place while its module loads and its first read comes back.
   parts.main.replaceChildren(skeleton({ label: `Loading ${label}` }));
   parts.main.classList.remove('entering');
-  void parts.main.offsetWidth;
-  parts.main.classList.add('entering');
+
+  // Where pages turn, the turn is the page's entrance; elsewhere it settles in on its own.
+  if (!turns()) {
+    void parts.main.offsetWidth;
+    parts.main.classList.add('entering');
+  }
 
   let module;
 
