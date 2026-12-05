@@ -45,10 +45,12 @@ def route(lines: list[str], user_cell: bool | None) -> list[str]:
     Example:
         >>> route(['let x = 1;'], True)
         ['%%rust\n', 'let x = 1;']
-        >>> route(['# list the folder\n', '!ls'], True)
-        ['# list the folder\n', '!ls']
+        >>> route(['# list the folder\n', '!ls \\\n', '  -a'], True)
+        ['# list the folder\n', '!ls \\\n', '  -a']
     """
-    written = [line.lstrip() for line in lines if line.strip()]
+    # A shell line may go on over several, each but the last ending in a backslash.
+    written = ''.join(lines).replace('\\\n', ' ').splitlines()
+    written = [line.lstrip() for line in written if line.strip()]
     host = bool(written) and written[0].startswith('%%')
     host = host or all(line.startswith(('%', '!', '#')) for line in written)
     if host or user_cell is False:

@@ -549,6 +549,10 @@ def test_a_clone_with_no_record_is_used_until_a_secret_names_another_tree(
     assert root.resolve() == clone.resolve()
     assert (clone / 'kept.txt').is_file()
 
+    run_bootstrap(clone, monkeypatch, {'THE_REF': 'some-branch'})
+
+    assert (clone / 'kept.txt').is_file()
+
     run_bootstrap(clone, monkeypatch, {'THE_REPO': str(workspace), 'THE_REF': commit})
 
     assert 'changed since' in capsys.readouterr().out

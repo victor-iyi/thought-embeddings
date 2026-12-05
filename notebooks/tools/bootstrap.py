@@ -1,8 +1,8 @@
 """What a Python notebook's bootstrap cell runs, through `bootstrap.ipy`: find the workspace, load the host package.
 
 Note:
-    On Colab, with no workspace found, it clones the repository's main branch, or unpacks a source bundle. The Colab
-    secrets it reads are all optional: THE_SOURCE, or THE_REPO, THE_REF and GITHUB_TOKEN.
+    On Colab it uses the clone the cell fetched at THE_REF, unless an optional Colab secret names another tree:
+    THE_SOURCE (a source bundle to unpack), or THE_REPO with GITHUB_TOKEN (another repository, cloned at THE_REF).
 """
 
 import base64
@@ -147,8 +147,8 @@ def _colab() -> pathlib.Path:
     else:
         origin = f'git {_setting("THE_REPO") or _REPO} {ref}'
 
-    # A clone with no record was made by the cell's own `git clone` of the default branch, or by hand.
-    if present is not None and (recorded or f'git {_REPO} {_REF}') == origin:
+    # A clone with no record is the cell's own, which it keeps at THE_REF, or one made by hand.
+    if present is not None and (recorded or f'git {_REPO} {ref}') == origin:
         return present
 
     if present is not None:

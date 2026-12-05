@@ -24,19 +24,30 @@ BOOTSTRAP_MARKER: Final = '# the:bootstrap'
 STAMPED: Final = '(written by `notebooks/tools/nb.py stamp`; do not edit here)'
 """What every setup cell's first line says after its marker."""
 
-# On Colab the kernel runs in /content, where `thought-embeddings` is cloned; elsewhere the notebook already sits in the
-# workspace. Both kinds of notebook open with these lines, so `.workspace` names the workspace in the lines after them.
-WORKSPACE_LINES: Final = """\
-# On Colab: clone the repository, once. Anywhere else this notebook already sits in the workspace.
-![ -d /content ] && [ ! -d thought-embeddings ] && git clone --depth 1 https://github.com/victor-iyi/thought-embeddings
+REPOSITORY: Final = 'victor-iyi/thought-embeddings'
+"""The repository on GitHub, as `owner/name`: where Colab opens a notebook from."""
+
+BRANCH: Final = 'main'
+"""The branch a notebook's Colab link opens, and the one its setup clones."""
+
+# On Colab the kernel runs in /content, where the repository is fetched at THE_REF on every run (so a new push or a
+# changed THE_REF arrives; ignored files such as `res/` stay); elsewhere the notebook already sits in the workspace.
+# Both kinds of notebook open with these lines, so `.workspace` names the workspace in the lines after them.
+WORKSPACE_LINES: Final = f"""\
+# On Colab: fetch the repository at THE_REF, a branch or tag; in Colab, change it to run another. Elsewhere unused.
+%env THE_REF={BRANCH}
+![ -d /content ] && git init -q thought-embeddings && cd thought-embeddings && \\
+  git fetch -q --depth 1 https://github.com/{REPOSITORY} "$THE_REF" && \\
+  git checkout -q --detach FETCH_HEAD
 # `.workspace`, where this kernel runs, points at the workspace from here on.
-!ln -sfn "$(git rev-parse --show-toplevel 2>/dev/null || echo /content/thought-embeddings)" .workspace"""
-"""The lines that find or clone the workspace and link it as `.workspace`."""
+!ln -sfn "$(git rev-parse --show-toplevel 2>/dev/null || echo /content/thought-embeddings)" .workspace
+![ -d .workspace/notebooks ] || echo "No notebooks folder in the workspace: set THE_REF to a branch that has one\""""
+"""The lines that find or fetch the workspace and link it as `.workspace`."""
 
 BOOTSTRAP_CELL: Final = f"""{BOOTSTRAP_MARKER} - the workspace {STAMPED}.
 {WORKSPACE_LINES}
-# Puts the notebook package on the path. The Colab secrets THE_REF, THE_REPO, GITHUB_TOKEN or THE_SOURCE (all
-# optional) switch the workspace to another branch, repository or source bundle.
+# Puts the notebook package on the path. The Colab secrets THE_REPO with GITHUB_TOKEN, or THE_SOURCE (all optional),
+# switch the workspace to another repository or a source bundle.
 %run .workspace/notebooks/tools/bootstrap.ipy"""
 """The bootstrap cell, the second cell of every Python notebook."""
 
@@ -62,11 +73,6 @@ RUST_SETUP: Final = (
 )
 """The two setup cells every Rust notebook opens with, after its header."""
 
-REPOSITORY: Final = 'victor-iyi/thought-embeddings'
-"""The repository on GitHub, as `owner/name`: where Colab opens a notebook from."""
-
-BRANCH: Final = 'main'
-"""The branch a notebook's Colab link opens, and the one its setup clones."""
 
 COLAB_BADGE: Final = 'https://colab.research.google.com/assets/colab-badge.svg'
 """Colab's own "Open in Colab" badge."""

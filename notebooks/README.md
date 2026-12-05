@@ -3,7 +3,8 @@
 Jupyter notebooks that walk through thought-embeddings, run its experiments and read their results. Fifteen of them:
 fourteen in Python and one in Rust. Every one is written for Google Colab, your own Jupyter and VS Code, and opens on
 a plain Python 3 kernel. Each header has an **Open in Colab** link: click it on GitHub, then choose Runtime -> Run all.
-The first cells clone the repository and set everything up; no secret is needed while the repository is public.
+The first cells fetch the repository's `main` branch and set everything up. To run another branch, change the
+`%env THE_REF=main` line of the first setup cell in Colab before Run all.
 
 > [!TIP]
 > Every notebook starts on the demo workspace or a synthetic fixture. So "Run all" works on a new machine with no data
@@ -90,12 +91,12 @@ when a form asks for it (`store='workspace'`), or on Colab.
 
 | Way                         | How the source gets there                                                        | What you set                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Colab, from the repository  | the bootstrap cell clones the repository's `main` branch                         | nothing. Optional secrets: `THE_REF` (a branch or commit), `THE_REPO`, `GITHUB_TOKEN` |
+| Colab, from the repository  | the bootstrap cell fetches `THE_REF` (`main`; edit the cell's `%env` line for another branch) | nothing. Optional secrets: `THE_REPO`, `GITHUB_TOKEN` |
 | Colab, with a source bundle | the bootstrap cell unpacks a bundle from Drive (`nb.py bundle-source` makes one) | the Colab secret `THE_SOURCE`: the bundle's path under `/content/drive`               |
 | local Jupyter or VS Code    | nothing: the notebook is already in the workspace                                | nothing; open it with the kernel above                                                |
 
 On Colab, open the `.ipynb` any way you like (its Open in Colab link, Drive, or an upload) and choose Run all. The
-bootstrap cell clones the repository into `/content/thought-embeddings`, and the setup cell builds the rest. Locally,
+bootstrap cell fetches the repository at `THE_REF` into `/content/thought-embeddings`, and the setup cell builds the rest. Locally,
 the notebook already sits in the workspace. The bootstrap cell is short: it links `.workspace` to the workspace and
 runs `notebooks/tools/bootstrap.ipy`, where the real work lives. A failure there stops Run all with one line. The
 secrets are read by that file, after the first clone of the public repository: they switch to another tree, but
@@ -113,7 +114,7 @@ the one Rust notebook today.
 
 | Cell | What it does | On a rerun |
 | --- | --- | --- |
-| 1 | on Colab, clones the repository into `/content/thought-embeddings`; everywhere, links `.workspace` to the workspace | nothing to clone |
+| 1 | on Colab, fetches the repository at `THE_REF` into `/content/thought-embeddings`; everywhere, links `.workspace` to the workspace | nothing to clone |
 | 2 | `setup.sh --install`: installs Rust and `evcxr_jupyter`, builds the kernel for this machine's GPU (Metal, CUDA, else the CPU); then hands every later cell to that kernel | `found, skipped`, seconds |
 | 3 on | Rust, run by the kernel **Rust (the)** | |
 

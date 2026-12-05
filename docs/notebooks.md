@@ -31,7 +31,7 @@ Rust kernel instead.
 | Way | What you set |
 | --- | --- |
 | local | nothing: `uv` and `cargo` on the path, and a kernel of Python 3.12 or newer with IPython |
-| Colab, from the repository | nothing: the header's Open in Colab link, then Run all; the bootstrap cell clones `main`. Optional secrets, read after that clone: `THE_REF`, `THE_REPO`, `GITHUB_TOKEN` |
+| Colab, from the repository | nothing: the header's Open in Colab link, then Run all; the first cell fetches `main`; for another branch, edit its `%env THE_REF=main` line in Colab. Optional secrets: `THE_REPO`, `GITHUB_TOKEN` |
 | Colab, from a [source bundle](glossary.md#source-bundle) | the secret `THE_SOURCE`: the bundle's path under `/content/drive` |
 | Colab, with Drive | also `THE_DRIVE_ROOT`: the folder under `/content/drive` that already holds `store/` |
 
@@ -82,7 +82,7 @@ kernels, so the notebook opens on Python 3, and its first two cells hold shell l
 
 | Cell | What it does |
 | --- | --- |
-| 1 | on Colab, clones the repository into `/content/thought-embeddings`; links `.workspace` to the workspace |
+| 1 | on Colab, fetches the repository at `THE_REF` into `/content/thought-embeddings`, on every run; links `.workspace` to the workspace |
 | 2 | `notebooks/kernel/setup.sh --install` installs Rust and evcxr and builds the kernel once per machine; `notebooks/kernel/attach.ipy` starts it and sends it every later cell |
 | 3 on | plain Rust |
 
