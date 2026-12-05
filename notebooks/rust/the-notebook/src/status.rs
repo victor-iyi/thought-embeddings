@@ -1,8 +1,8 @@
 //! The status strip a figure carries in its footer: the device and whether its backend has been checked, the
 //! text encoder's parity, and the scratch and fixture marks.
 //!
-//! A strip is built from records, never typed: [`Context::status_of`](crate::Context::status_of) for the device a run
-//! trained on and the session's fixture mark; parity comes from a report, and the marks only ever turn on.
+//! A strip is built from records: the device a run's own record names, parity from a report. The one value a caller
+//! states is the fixture mark, for a workspace it opened as synthetic data. The marks only ever turn on.
 
 use std::fmt;
 
@@ -74,9 +74,18 @@ pub struct Status {
 }
 
 impl Status {
-  /// The strip of a session on `device`, in a fixture session when `fixture`; parity none so far.
+  /// The strip of numbers made on `device` (as a run's record names it), from a demo or fixture workspace when
+  /// `fixture`; parity none so far.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// let strip = the_notebook::Status::new(Some("flex:0"), true);
+  ///
+  /// assert!(strip.fixture());
+  /// ```
   #[must_use]
-  pub(crate) fn session(device: Option<&str>, fixture: bool) -> Self {
+  pub fn new(device: Option<&str>, fixture: bool) -> Self {
     Self {
       device: device.map(str::to_owned),
       parity: Parity::None,
@@ -167,9 +176,7 @@ mod tests {
 
   #[test]
   fn the_strip_names_an_unchecked_backend_and_the_marks() {
-    let text = Status::session(Some("cuda:0"), true)
-      .run(&label(true, false))
-      .to_string();
+    let text = Status::new(Some("cuda:0"), true).run(&label(true, false)).to_string();
 
     assert!(text.contains("first runs on this backend, unverified"));
     assert!(text.contains("encoder parity: none"));
@@ -184,7 +191,7 @@ mod tests {
   fn only_the_checked_backends_read_as_checked_and_no_device_reads_as_unknown() {
     for checked in CHECKED_BACKENDS {
       assert!(
-        !Status::session(Some(&format!("{checked}:0")), false)
+        !Status::new(Some(&format!("{checked}:0")), false)
           .to_string()
           .contains("unverified")
       );
@@ -192,17 +199,17 @@ mod tests {
 
     for other in ["cuda:0", "rocm:0", "vulkan:0", "wgpu:0"] {
       assert!(
-        Status::session(Some(other), false).to_string().contains("unverified"),
+        Status::new(Some(other), false).to_string().contains("unverified"),
         "{other}"
       );
     }
 
-    assert!(Status::session(None, false).to_string().contains("device unknown"));
+    assert!(Status::new(None, false).to_string().contains("device unknown"));
   }
 
   #[test]
   fn a_mark_once_on_stays_on() {
-    let status = Status::session(None, true)
+    let status = Status::new(None, true)
       .run(&label(true, true))
       .run(&label(false, false));
 
@@ -226,7 +233,7 @@ mod tests {
 
   #[test]
   fn one_unchecked_device_among_several_marks_the_strip() {
-    let mut status = Status::session(Some("flex:0; metal:0"), false);
+    let mut status = Status::new(Some("flex:0; metal:0"), false);
     assert!(!status.to_string().contains("unverified"));
 
     status.device = Some("flex:0; cuda:0".to_owned());

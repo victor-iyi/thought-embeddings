@@ -1,6 +1,6 @@
-//! The crate under real evcxr, as a Rust notebook's cells use it: the context a cell keeps serves later cells, a cell
-//! run again opens without an error, a table shows itself through `evcxr_display` rather than `Debug`, and a stop
-//! is one line and the end of the cell's process.
+//! The crate under real evcxr, as a Rust notebook's cells use it: a store opened in one cell serves later cells, a
+//! later cell sets the compute runtime up again without an error, a table shows itself through `evcxr_display` rather
+//! than `Debug`, and a stop is one line and the end of the cell's process.
 //!
 //! It drives the `evcxr` REPL (which evaluates cells as `evcxr_jupyter` does) with one cell per line, and is skipped,
 //! saying so, when `evcxr` is not on `PATH`. Its build workspace lives beside the test binary's target folder, so a
@@ -83,7 +83,7 @@ fn build_workspace(crate_dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
 
 // One session, since each evcxr start pays its own load of the crate: every promise is checked on its transcript.
 #[test]
-fn under_evcxr_one_context_serves_every_cell_a_table_shows_itself_and_a_stop_ends_the_process() -> TestResult {
+fn under_evcxr_values_live_across_cells_a_table_shows_itself_and_a_stop_ends_the_process() -> TestResult {
   if !on_path("evcxr") {
     eprintln!("skipped: evcxr is not on PATH (cargo install --locked evcxr_repl)");
     return Ok(());
@@ -96,15 +96,32 @@ fn under_evcxr_one_context_serves_every_cell_a_table_shows_itself_and_a_stop_end
   let config = dir.path().join("evcxr-config");
   std::fs::create_dir_all(&config)?;
 
+  let workspace = format!("{:?}", demo.root.display().to_string());
+  let store = format!("{:?}", demo.store.display().to_string());
+  // Other settings than the store's: `init` refuses them where the runtime is already set up, so an `Ok` in a later
+  // cell shows that cell has a runtime of its own, which is why a notebook's computing cells call `init` first.
+  let other = format!("{:?}", dir.path().join("other-tuning").display().to_string());
   let cells = [
     format!(":dep the-notebook = {{ path = {:?} }}", crate_dir.display().to_string()),
     "use the_notebook as nb;".to_owned(),
-    "let book = nb::open()?;".to_owned(),
-    r#"println!("same context in one cell: {}", std::ptr::eq(nb::open()?, nb::open()?));"#.to_owned(),
-    r#"println!("a later cell opens again: {}", nb::open()?.card() == book.card());"#.to_owned(),
-    r#"println!("card: {}", book.card());"#.to_owned(),
+    "use nb::the;".to_owned(),
+    format!("let store = the::store::Store::open({store})?;"),
+    format!("let workspace = std::path::PathBuf::from({workspace});"),
+    "let catalog = the::train::Catalog::load(&workspace)?;".to_owned(),
+    "let settings = the::compute::Settings::in_dir(store.local(the::store::Area::Compute)?);".to_owned(),
+    "let compute = the::compute::Compute::resolve(Some(\"flex\".parse()?), &settings)?;".to_owned(),
+    format!(
+      "println!(\"a later cell has a fresh runtime: {{}}\", the::compute::init(&the::compute::Settings::in_dir({other})).is_ok());"
+    ),
+    r#"println!("a later cell sets the runtime up again: {}", the::compute::init(&settings).is_ok());"#.to_owned(),
+    "let provider = the::text::Provider::new(the::hub::Registry::load(&workspace)?).with_compute(compute.clone());"
+      .to_owned(),
+    "let plan = the::train::plan(&store, &catalog, \"demo\", \"demo\", &Default::default(), &provider, \
+     &the::store::Cancel::new())?;"
+      .to_owned(),
+    r#"println!("runs planned: {}", plan.runs.len());"#.to_owned(),
     r#"println!("--- table");"#.to_owned(),
-    "nb::table(&book.plan_frame(&book.plan(\"demo\", \"demo\")?)?)".to_owned(),
+    "nb::table(&nb::plans::frame(&store, &plan)?)".to_owned(),
     r#"println!("--- stop");"#.to_owned(),
     r#"nb::stop("stopped on purpose");"#.to_owned(),
   ];
@@ -115,12 +132,6 @@ fn under_evcxr_one_context_serves_every_cell_a_table_shows_itself_and_a_stop_end
     .env("EVCXR_TMPDIR", root.join("ctx"))
     .env("EVCXR_CONFIG_DIR", &config)
     .env("THE_NO_DOTENV", "1")
-    .env("THE_NB_WORKSPACE", &demo.root)
-    .env("THE_STORE", &demo.store)
-    .env("THE_NB_DEVICE", "flex")
-    .env("THE_NB_FIXTURE", "1")
-    .env_remove("THE_NB_SESSION")
-    .env_remove("THE_NB_TIER")
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
@@ -144,14 +155,19 @@ fn under_evcxr_one_context_serves_every_cell_a_table_shows_itself_and_a_stop_end
   };
 
   assert!(
-    said.contains("same context in one cell: true"),
-    "a second open is the first one:\n{said}"
+    said.contains("a later cell has a fresh runtime: true"),
+    "each cell links its own copy of the runtime, unset until that cell sets it:\n{said}"
   );
   assert!(
-    said.contains("a later cell opens again: true"),
-    "a cell run again opens the same session without an error:\n{said}"
+    said.contains("a later cell sets the runtime up again: true"),
+    "each cell's own copy of the runtime is set up with the same settings, without an error:\n{said}"
   );
-  assert!(said.contains("card: workspace "), "{said}");
+  assert!(
+    said
+      .lines()
+      .any(|line| line.starts_with("runs planned: ") && !line.ends_with(" 0")),
+    "the store, catalogue and provider of earlier cells plan in a later one:\n{said}"
+  );
   assert!(
     between("--- table", "--- stop").is_empty(),
     "a table shows itself as HTML, which the REPL does not print, never as its Debug:\n{said}"

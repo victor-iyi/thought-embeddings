@@ -10,13 +10,13 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Final
 
-from the_colab import products, runtime, workspace
+from the_colab import drive, products, runtime, workspace
 from the_colab.session import steps
 
 if TYPE_CHECKING:
     from the_colab.session import Session, child
 
-# On Drive a tier's listing is one request per shard folder, up to 257 of them; the card does not wait on it.
+# A store on a slow disk is counted with a bound; a tier on Drive is not counted at all.
 COUNT_TIMEOUT_SECONDS: Final[float] = 5.0
 """Longest the card waits for a store's or tier's artifact count."""
 
@@ -35,10 +35,16 @@ def _package_rows(package_facts: dict[str, object]) -> list[tuple[str, str]]:
 def _counts(store: pathlib.Path, tier: pathlib.Path | None) -> tuple[str, str]:
     """The store's and the tier's counts as shown: 'N artifacts', '? artifacts' when unreadable, or 'not counted'."""
     pool = ThreadPoolExecutor(max_workers=2)
-    jobs = [pool.submit(steps.count, store), pool.submit(steps.count, tier)]
+    # A tier on Drive is not counted: its listing is slow, loads the mount, and the card would only wait for it.
+    on_drive = tier is not None and drive.MOUNT in tier.parents
+    jobs = [pool.submit(steps.count, store), None if on_drive else pool.submit(steps.count, tier)]
     shown = []
     deadline = time.monotonic() + COUNT_TIMEOUT_SECONDS
     for job in jobs:
+        if job is None:
+            shown.append('on Drive, not counted')
+            continue
+
         try:
             counted = job.result(timeout=max(deadline - time.monotonic(), 0.0))
         except FutureTimeout:

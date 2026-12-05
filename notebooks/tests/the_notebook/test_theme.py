@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import plotly.io as pio
 from the_notebook import theme
 
-TOKENS = pathlib.Path(__file__).resolve().parents[3] / 'crates' / 'the-dash' / 'assets' / 'tokens.css'
+TOKENS = pathlib.Path(__file__).resolve().parents[3] / 'crates' / 'the-dash' / 'assets' / 'styles' / 'tokens.css'
 """The dashboard's token file in this workspace."""
 
 

@@ -317,13 +317,26 @@ def dotenv_values(root: pathlib.Path) -> dict[str, str]:
     return {name: value for name, value in found.items() if value}
 
 
+def drive_paths(layout: drive.Layout | None) -> dict[str, str]:
+    """`THE_DATA` and, when the drive holds digests, `THE_PARITY`, at the drive root's folders; none without Drive."""
+    if layout is None:
+        return {}
+
+    paths = {'THE_DATA': str(layout.data)}
+    if layout.parity.is_dir():
+        paths['THE_PARITY'] = str(layout.parity)
+
+    return paths
+
+
 def child_env(plan: Plan, folder: pathlib.Path, results: pathlib.Path, path: list[pathlib.Path]) -> dict[str, str]:
     """The environment every child gets.
 
     Note:
         Children never read `.env` themselves: with `dotenv=True` only the `DOTENV_NAMES` it sets are copied in here,
-        so a tier or a store comes from `tier=` and `store=` alone. `THE_STORE_REMOTE` is empty, which every reader
-        takes as unset.
+        so a tier or a store comes from `tier=` and `store=` alone. `THE_STORE_REMOTE` repeats `THE_NB_TIER` for the
+        `the` binary: every `!the` command but training publishes to it (`the train` needs `--remote`); without a
+        tier it is empty, which every reader takes as unset.
     """
     variables = {
         'THE_NB_ROOT': str(plan.root),
@@ -334,7 +347,7 @@ def child_env(plan: Plan, folder: pathlib.Path, results: pathlib.Path, path: lis
         'THE_NB_TIER': str(plan.tier) if plan.tier is not None else '',
         'THE_NB_DEVICE': plan.device,
         'THE_STORE': str(plan.store),
-        'THE_STORE_REMOTE': '',
+        'THE_STORE_REMOTE': str(plan.tier) if plan.tier is not None else '',
         'THE_NO_DOTENV': '1',
         'PYTHONPATH': str(plan.root / workspace.SUPPORT),
     }
@@ -350,6 +363,12 @@ def child_env(plan: Plan, folder: pathlib.Path, results: pathlib.Path, path: lis
     if plan.options.dotenv:
         # As the package does: a value the process already has wins over the file.
         variables.update({name: value for name, value in dotenv_values(plan.root).items() if not os.environ.get(name)})
+
+    # With Drive, datasets and parity digests are read where they already sit, so nothing is downloaded twice; a value
+    # the process already has still wins, and the drive's own folders win over the `.env` of another machine. A demo
+    # or fixture workspace makes its own data, so it takes neither.
+    if not plan.place.generated:
+        variables.update({name: value for name, value in drive_paths(plan.layout).items() if not os.environ.get(name)})
 
     if path:
         variables['PATH'] = os.pathsep.join([*map(str, path), os.environ.get('PATH', '')])

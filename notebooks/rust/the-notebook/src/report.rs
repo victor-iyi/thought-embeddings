@@ -2,10 +2,12 @@
 //! and one row per floor comparison. A row never leaves without its chance level and basis.
 
 use polars::prelude::{DataFrame, NamedFrom, Series};
+use the::store::Key;
+use the::train::RunSpec;
 use the::verdict::Scorecard;
 
 use crate::error::NbResult;
-use crate::frames::frame;
+use crate::frames::{frame, short};
 
 /// Which run a card belongs to, as the rows name it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,6 +26,32 @@ pub struct RunLabel {
   pub scratch: bool,
   /// Whether the run was made on a demo or fixture workspace.
   pub fixture: bool,
+}
+
+impl RunLabel {
+  /// The label of the run `key`, made from `spec`; `fixture` marks a run of a demo or fixture workspace.
+  ///
+  /// # Examples
+  ///
+  /// ```no_run
+  /// # fn label(run: &the_notebook::the::train::FinishedRun, spec: &the_notebook::the::train::RunSpec) {
+  /// let label = the_notebook::report::RunLabel::new(&run.key(), spec, true);
+  ///
+  /// assert_eq!(label.arm, spec.arm);
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn new(key: &Key, spec: &RunSpec, fixture: bool) -> Self {
+    Self {
+      run: short(&key.to_hex()).to_owned(),
+      name: spec.name(),
+      arm: spec.arm.clone(),
+      seed: spec.seed,
+      held_out: spec.held_out.clone(),
+      scratch: spec.scratch,
+      fixture,
+    }
+  }
 }
 
 /// Rows of scorecards, gathered card by card, then turned into frames.

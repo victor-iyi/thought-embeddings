@@ -87,7 +87,7 @@ pub enum Action {
     #[arg(long, value_name = "HOURS", default_value_t = 24, value_parser = clap::value_parser!(u64).range(..=MAX_STAGING_HOURS))]
     staging_hours: u64,
   },
-  /// Upload every local artifact the remote tier lacks.
+  /// Upload every local artifact the remote tier lacks, then every dataset pin whose artifact the tier holds.
   #[command(after_long_help = examples!("the --remote /mnt/tier store push"))]
   Push,
 }
@@ -113,6 +113,11 @@ struct Unpinned<'a> {
 struct Pushed {
   /// Artifacts uploaded to the remote tier.
   uploaded: usize,
+  /// Dataset pins written to the remote tier.
+  pins: usize,
+  /// Dataset pins left alone because the tier's pin names another build.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  conflicts: Vec<String>,
 }
 
 /// Runs one `the store` action and returns its exit status: failure when `verify` found a bad artifact, and
@@ -231,16 +236,36 @@ pub fn run(store: &Store, action: &Action, json: bool, cancel: &Cancel) -> Resul
       }
     }
     Action::Gc { apply, staging_hours } => return gc(store, *apply, *staging_hours, json, cancel),
-    Action::Push => {
-      let uploaded = store.push()?;
-
-      if json {
-        emit(&Pushed { uploaded })?;
-      } else {
-        println!("uploaded {uploaded} artifacts");
-      }
-    }
+    Action::Push => push(store, json)?,
   }
 
   Ok(ExitCode::SUCCESS)
+}
+
+/// `the store push`: the artifacts the tier lacks, then the dataset pins, each conflict said.
+///
+/// # Errors
+///
+/// The store's and the tier's errors, and a JSON document that cannot be printed.
+fn push(store: &Store, json: bool) -> Result<()> {
+  let uploaded = store.push()?;
+  let pushed = store.push_pins()?;
+
+  if json {
+    emit(&Pushed {
+      uploaded,
+      pins: pushed.written,
+      conflicts: pushed.conflicts,
+    })?;
+
+    return Ok(());
+  }
+
+  println!("uploaded {uploaded} artifacts and {} pins", pushed.written);
+
+  for name in &pushed.conflicts {
+    println!("left {name} on the tier as it is: it names another build, made on another machine");
+  }
+
+  Ok(())
 }

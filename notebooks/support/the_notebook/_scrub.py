@@ -37,7 +37,7 @@ DISTINCTIVE: Final[re.Pattern[str]] = re.compile(r'[.\-0-9]')
 """What makes a host or user name safe to replace anywhere."""
 
 SHALLOWEST: Final[int] = 3
-"""Path parts a shared ancestor of the results and the tier needs to stand as a root of its own (`/content/drive`)."""
+"""Path parts a shared ancestor of the results and the tier needs to stand as a root of its own (`/gdrive/MyDrive`)."""
 
 
 def _anywhere(name: str) -> re.Pattern[str]:

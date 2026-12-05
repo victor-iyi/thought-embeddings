@@ -1,4 +1,4 @@
-"""`nb.py` and a Rust notebook: `stamp` writes its setup cells, `check` applies its own rules, the rest leave it be."""
+"""`nb.py` and a Rust notebook: `stamp` gives it the Rust kernel, `check` has its own rules, the rest leave it be."""
 
 import json
 import pathlib
@@ -10,7 +10,7 @@ import nb
 import nbformat
 import pytest
 from nbtools import check, rustfmt
-from nbtools.cells import RUST_SETUP, colab_link, is_rust_setup, read_notebook, stamp_file, stamp_text
+from nbtools.cells import NATIVE_KERNELSPEC, colab_link, read_notebook, stamp_file, stamp_text
 
 type NotebookFactory = Callable[..., pathlib.Path]
 
@@ -19,11 +19,11 @@ REPO: Final = pathlib.Path(__file__).resolve().parents[2]
 FIRST_RUN: Final = REPO / 'notebooks' / 'rust' / 'walkthroughs' / '01_first_run.ipynb'
 """The Rust walkthrough of this repository."""
 
-OPENING: Final = 'use the_notebook as nb;\n\nlet book = nb::must(nb::open());'
+OPENING: Final = 'use the_notebook as nb;\n\nlet seed: u64 = 1;'
 """A first Rust cell that passes the check."""
 
-FIRST_RUST: Final = 4
-"""The cell number (from 1) of a stamped Rust notebook's first Rust cell: after the header and the two setup cells."""
+FIRST_RUST: Final = 2
+"""The cell number (from 1) of a stamped Rust notebook's first Rust cell: right after the header."""
 
 SCRIPT: Final = """# ---
 # jupyter:
@@ -49,9 +49,9 @@ def run(*arguments: str | pathlib.Path) -> int:
 
 
 def native(path: pathlib.Path, *cells: str, opening: str = OPENING) -> pathlib.Path:
-    """Write a stamped Rust notebook: a title, the setup cells, the opening cell, `cells`, a closing line."""
+    """Write a stamped Rust notebook: a title, the opening cell, `cells`, a closing line."""
     notebook = nbformat.v4.new_notebook()
-    notebook.metadata = {'kernelspec': {'display_name': 'Rust (the)', 'language': 'rust', 'name': 'the-rust'}}
+    notebook.metadata = {'kernelspec': dict(NATIVE_KERNELSPEC)}
     notebook.cells = [
         nbformat.v4.new_markdown_cell('# A Rust notebook'),
         nbformat.v4.new_code_cell(opening),
@@ -89,19 +89,25 @@ def test_the_rust_walkthrough_of_this_repository_is_in_its_stamped_form() -> Non
     assert stamp_text(text) == text
 
 
-def test_stamp_puts_the_setup_cells_after_the_header_and_the_python_kernelspec_on_a_rust_notebook(
-    workspace: pathlib.Path,
-) -> None:
+def test_stamp_gives_a_rust_notebook_the_rust_kernel_and_no_cell_of_its_own(workspace: pathlib.Path) -> None:
     path = native(workspace / 'notebooks' / 'rust' / 'a.ipynb', 'let x = 1;')
 
     notebook = read_notebook(path)
 
-    assert notebook.metadata.kernelspec.name == 'python3'
-    assert tuple(cell.source for cell in notebook.cells[1:3]) == RUST_SETUP
-    assert notebook.cells[3].source == OPENING
-    assert all(cell.metadata.vscode.languageId == 'rust' for cell in notebook.cells[3:-1])
-    assert not any('vscode' in cell.metadata for cell in notebook.cells[1:3])
-    assert colab_link(pathlib.PurePosixPath('notebooks/rust/a.ipynb')) in notebook.cells[0].source
+    assert notebook.metadata.kernelspec == NATIVE_KERNELSPEC
+    assert notebook.metadata.language_info.name == 'rust'
+    assert [cell.source for cell in notebook.cells[1:-1]] == [OPENING, 'let x = 1;']
+    assert all(cell.metadata.vscode.languageId == 'rust' for cell in notebook.cells[1:-1])
+    assert 'Open in Colab' not in notebook.cells[0].source
+
+
+def test_stamp_takes_an_older_colab_link_out_of_a_rust_notebooks_header(workspace: pathlib.Path) -> None:
+    path = native(workspace / 'notebooks' / 'rust' / 'a.ipynb')
+    link = colab_link(pathlib.PurePosixPath('notebooks/rust/a.ipynb'))
+    rewrite(path, lambda raw: raw['cells'][0].update(source=['# A Rust notebook\n', '\n', f'{link}\n', '\n', 'Text.']))
+
+    assert stamp_file(path) is True
+    assert read_notebook(path).cells[0].source == '# A Rust notebook\n\nText.'
 
 
 def test_stamping_a_stamped_rust_notebook_changes_nothing(workspace: pathlib.Path) -> None:
@@ -110,7 +116,6 @@ def test_stamping_a_stamped_rust_notebook_changes_nothing(workspace: pathlib.Pat
 
     assert stamp_file(path) is False
     assert path.read_bytes() == before
-    assert sum(map(is_rust_setup, read_notebook(path).cells)) == len(RUST_SETUP)
 
 
 def test_a_rust_notebook_passes_without_a_bootstrap_cell_a_python_setup_cell_or_a_header_table(
@@ -121,24 +126,21 @@ def test_a_rust_notebook_passes_without_a_bootstrap_cell_a_python_setup_cell_or_
     assert findings(workspace, path) == []
 
 
-def test_an_edited_setup_cell_gets_that_finding_alone(workspace: pathlib.Path) -> None:
+@pytest.mark.parametrize(
+    'text',
+    [
+        colab_link(pathlib.PurePosixPath('notebooks/a.ipynb')),
+        '[Colab](https://colab.research.google.com/github/o/r/blob/main/notebooks/a.ipynb)',
+    ],
+)
+def test_a_colab_link_in_a_rust_notebook_gets_that_finding_alone(workspace: pathlib.Path, text: str) -> None:
     path = native(workspace / 'notebooks' / 'a.ipynb')
-    rewrite(path, lambda raw: raw['cells'][2]['source'].append('\n!echo more'))
+    rewrite(path, lambda raw: raw['cells'][-1].update(source=[f'Open it here: {text}']))
 
     lines = findings(workspace, path)
 
     assert len(lines) == 1
-    assert 'cell 2: the Rust setup cells are not cells 2 and 3 as written' in lines[0]
-
-
-def test_a_header_without_its_colab_link_gets_that_finding_alone(workspace: pathlib.Path) -> None:
-    path = native(workspace / 'notebooks' / 'a.ipynb')
-    rewrite(path, lambda raw: raw['cells'][0].update(source=['# A Rust notebook']))
-
-    lines = findings(workspace, path)
-
-    assert len(lines) == 1
-    assert 'cell 1: the header lacks the Colab link of this notebook' in lines[0]
+    assert 'a Rust notebook runs locally and carries no Colab link' in lines[0]
 
 
 def test_a_rust_notebook_that_is_not_nbformat_4_5_gets_that_finding_alone(workspace: pathlib.Path) -> None:

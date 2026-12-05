@@ -79,6 +79,10 @@ dmypy.json
 # Cursor
 .cursor/
 
+# Zed
+.zed/
+# .zed/settings.json
+
 # MacOS
 .DS_Store
 

@@ -31,6 +31,7 @@ pub use artifact::{Artifact, Outcome};
 pub use gc::{GcOptions, GcReport};
 pub use list::StoreStatus;
 pub(crate) use pins::is_pin_name;
+pub use pins::{PinsPushed, SHARED_PINS, is_shared_pin};
 pub use publisher::{Flushed, Publisher};
 pub use staging::write_replacing;
 pub(crate) use staging::{unique_name, unique_suffix, write_aside};

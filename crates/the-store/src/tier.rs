@@ -5,14 +5,17 @@
 //! attaches one: misses are fetched from it and verified, and new artifacts are published to it.
 //!
 //! A tier can also hold claims ([`Tier::claim`]): who works on a named job, until when, with a note. They let
-//! machines sharing a tier split work, and they are advice, never a lock: nothing published depends on one.
+//! machines sharing a tier split work, and they are advice, never a lock: nothing published depends on one. And it
+//! can hold pins ([`Tier::pin`]), so a machine that shares it knows what a name such as `dataset.zuco1` means.
 
 mod claims;
 mod copy;
 mod dir;
 mod mount;
+mod pins;
 mod upload;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub use dir::{DirTier, TIER_MARKER};
@@ -357,6 +360,112 @@ pub trait Tier: Send + Sync {
   /// which is not "no one holds it".
   fn request(&self, _name: &str, _request: &[u8]) -> Result<bool, StoreError> {
     Ok(false)
+  }
+
+  /// Keeps pin `name` pointing at `key` on the tier, so another machine that shares it finds what the name means. A
+  /// tier that keeps no pins does nothing, as the default does. A store sends only its shared pins
+  /// ([`SHARED_PINS`](crate::SHARED_PINS)).
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`] and [`StoreError::Io`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{DirTier, Producer, Recipe, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// let tier = DirTier::open(drive.path())?;
+  /// let key = Recipe::new("doc.tier.pin", Producer::built_in("doc", "1")).key();
+  ///
+  /// tier.pin("dataset.demo", &key)?;
+  /// assert_eq!(tier.pinned("dataset.demo")?, Some(key));
+  /// assert!(tier.unpin("dataset.demo")?);
+  /// assert_eq!(tier.pinned("dataset.demo")?, None);
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn pin(&self, _name: &str, _key: &Key) -> Result<(), StoreError> {
+    Ok(())
+  }
+
+  /// The key the tier's pin `name` holds; `None` when it holds no such pin, or keeps no pins, as the default.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`], [`StoreError::Io`] and
+  /// [`StoreError::InvalidKey`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{DirTier, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// assert_eq!(DirTier::open(drive.path())?.pinned("dataset.demo")?, None);
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn pinned(&self, _name: &str) -> Result<Option<Key>, StoreError> {
+    Ok(None)
+  }
+
+  /// Removes the tier's pin `name`: whether there was one. The default keeps no pins, so there never is.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own: [`DirTier`]'s are [`StoreError::InvalidPinName`] and [`StoreError::Io`].
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use the_store::{DirTier, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// assert!(!DirTier::open(drive.path())?.unpin("dataset.demo")?, "nothing to remove");
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn unpin(&self, _name: &str) -> Result<bool, StoreError> {
+    Ok(false)
+  }
+
+  /// The tier's pins whose names start with `prefix` and are not in `skip`, sorted by name; none by default. Only the
+  /// names not skipped are read. A file that is not a pin is left out; one that cannot be read, or holds no key, is
+  /// left out with a warning.
+  ///
+  /// # Errors
+  ///
+  /// A tier's own, for pins that cannot be listed.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::collections::BTreeSet;
+  ///
+  /// use the_store::{DirTier, Producer, Recipe, Tier};
+  ///
+  /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+  /// let drive = tempfile::tempdir()?;
+  /// let tier = DirTier::open(drive.path())?;
+  /// let key = Recipe::new("doc.tier.pins", Producer::built_in("doc", "1")).key();
+  ///
+  /// for name in ["dataset.b", "dataset.a", "dataset.c"] {
+  ///   tier.pin(name, &key)?;
+  /// }
+  ///
+  /// let skip = BTreeSet::from(["dataset.c".to_owned()]);
+  /// let names: Vec<String> = tier.pins("dataset.", &skip)?.into_iter().map(|(name, _)| name).collect();
+  /// assert_eq!(names, ["dataset.a", "dataset.b"]);
+  /// # Ok(())
+  /// # }
+  /// ```
+  fn pins(&self, _prefix: &str, _skip: &BTreeSet<String>) -> Result<Vec<(String, Key)>, StoreError> {
+    Ok(Vec::new())
   }
 }
 

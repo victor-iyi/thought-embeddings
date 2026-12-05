@@ -8,7 +8,7 @@ dependencies = ['numpy>=2.5.5']
 # Nothing heavy is installed by default: `uv sync --group text` for the text scripts, `--group formats` for ONNX.
 # `transformers` brings `tokenizers` and `safetensors`, which the scripts also import.
 [dependency-groups]
-text = ['torch>=2.15.0', 'transformers>=5.24.0']
+text = ['torch>=2.15.0', 'transformers>=5.26.0']
 formats = ['torch>=2.15.0', 'onnx>=1.23.2', 'onnxruntime>=1.32.0']
 dev = ['ruff>=0.17.6']
 

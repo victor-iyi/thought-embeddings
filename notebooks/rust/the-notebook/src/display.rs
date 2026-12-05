@@ -194,7 +194,7 @@ mod tests {
       Series::new("name".into(), vec!["</script><b>", "</script><b>"]).into(),
       Series::new("value".into(), vec![0.5, 0.25]).into(),
     ])?;
-    let status = crate::status::Status::session(Some("flex:0"), true);
+    let status = crate::status::Status::new(Some("flex:0"), true);
     let figure = crate::figures::curves(&scalars, &[], "loss", &status, &Palette::fallback(Mode::Light))?;
 
     let html = figure_html(&figure)?;

@@ -1,5 +1,6 @@
 //! [`DirTier`]: a tier in a directory, its opening, and its answers to the [`Tier`] calls.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -29,10 +30,10 @@ const MARKER_TEXT: &[u8] = b"a remote tier of a thought-embeddings store\n";
 // and is fetched again, so correctness never rests on the rename.
 /// A tier backed by a directory: a mounted Google Drive folder, a network share or a second disk.
 ///
-/// Laid out like a store: `objects/<2 hex>/<key>/` holds each artifact and `tmp/` the uploads in progress. Beside
-/// them `claims/` holds one `<name>.json` per claim and a `<name>.request` left for its holder, and [`TIER_MARKER`]
-/// says the folder is a tier. Opening the tier makes `objects/` and `claims/`, and the marker with a new `objects/`;
-/// `tmp/` and a shard under `objects/` are made by their first write.
+/// Laid out like a store: `objects/<2 hex>/<key>/` holds each artifact, `pins/<name>` each shared pin and `tmp/` the
+/// uploads in progress. Beside them `claims/` holds one `<name>.json` per claim and a `<name>.request` left for its
+/// holder, and [`TIER_MARKER`] says the folder is a tier. Opening the tier makes `objects/` and `claims/`, and the
+/// marker with a new `objects/`; `tmp/`, `pins/` and a shard under `objects/` are made by their first write.
 ///
 /// # Examples
 ///
@@ -347,5 +348,25 @@ impl Tier for DirTier {
   fn request(&self, name: &str, request: &[u8]) -> Result<bool, StoreError> {
     crate::io::assert_off_runtime("DirTier::request");
     self.leave_request(name, request)
+  }
+
+  fn pin(&self, name: &str, key: &Key) -> Result<(), StoreError> {
+    crate::io::assert_off_runtime("DirTier::pin");
+    self.pin_name(name, key)
+  }
+
+  fn pinned(&self, name: &str) -> Result<Option<Key>, StoreError> {
+    crate::io::assert_off_runtime("DirTier::pinned");
+    self.pinned_name(name)
+  }
+
+  fn unpin(&self, name: &str) -> Result<bool, StoreError> {
+    crate::io::assert_off_runtime("DirTier::unpin");
+    self.unpin_name(name)
+  }
+
+  fn pins(&self, prefix: &str, skip: &BTreeSet<String>) -> Result<Vec<(String, Key)>, StoreError> {
+    crate::io::assert_off_runtime("DirTier::pins");
+    self.list_pins(prefix, skip)
   }
 }

@@ -951,13 +951,13 @@ fn files_digest(files: &Files) -> String {
 const STORED: [(&str, &str, &str); 3] = [
   (
     "zscore",
-    "d31839f56dfec1250d2ddae8f9d7d27c2893b4ed402d7b6cf01bf996983626fa",
-    "5c1fe9a52e6ea60f2acb33fe8093161539a201e5411f373c3867d306d2bbca8e",
+    "2816e1ffc5b44dc83a4c3acd8a02b661634eb5e8c53ff11b4e4e2a0bb6a16256",
+    "6801a42690b7d1bb2de55d28e0f012a3a16871e5fd0af08f32fff0ab15d9e10f",
   ),
   (
     "per-subject alignment",
-    "856c771899d6fe94f893dace293ad4ca510f9c6bf47da6b2e4e9ff5cd84a3abf",
-    "09c2da1725a0bb0bb84ae0ba065d58930a0639c9ada32de092864a0c4ebfc86c",
+    "4bcc4d06847d068ada036d271feb101c64732a26592d03d42a8498e109716a02",
+    "52d925e94756dc32b728b8cb8b9e63bef6a13712d36d192a5487eac43d7a34cf",
   ),
   (
     "pooled alignment",

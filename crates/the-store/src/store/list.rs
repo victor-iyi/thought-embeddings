@@ -278,7 +278,8 @@ impl Store {
       artifacts: sizes.len(),
       unreadable: unreadable.len(),
       bytes: sizes.iter().sum(),
-      pins: self.pins()?.len(),
+      // This store's own: a tier's pins are another home's, and counting them would cost a listing of the mount.
+      pins: self.read_pins(false, "")?.len(),
       stale_staging: self.sweep_entries("tmp", old, false, &Cancel::new())?.stale,
       quarantined,
       set_aside,

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 /// The dashboard's stylesheet of tokens, relative to the repository workspace.
-pub const TOKENS_CSS: &str = "crates/the-dash/assets/tokens.css";
+pub const TOKENS_CSS: &str = "crates/the-dash/assets/styles/tokens.css";
 
 /// Which of a token's two values to use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,12 +69,13 @@ impl Palette {
       .map_or_else(|_| Self::fallback(mode), |css| Self::from_css(&css, mode))
   }
 
-  /// The palette of the repository workspace `THE_NB_ROOT` names, else the built-in copy, in light mode.
+  // The crate's folder is known when it is compiled, so the palette is found whatever folder a notebook opens from.
+  /// The palette of the repository workspace that holds this crate, else the built-in copy, in light mode.
   #[must_use]
   pub fn current() -> Self {
-    match crate::env::path_var(crate::env::ROOT) {
-      Ok(Some(root)) => Self::load(&root, Mode::Light),
-      _ => Self::fallback(Mode::Light),
+    match the::store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR"))) {
+      Some(root) => Self::load(root, Mode::Light),
+      None => Self::fallback(Mode::Light),
     }
   }
 
@@ -177,6 +178,17 @@ mod tests {
       "a token the sheet lacks takes the built-in value"
     );
     assert_eq!(light.series(8), light.series(0), "series colours cycle");
+  }
+
+  #[test]
+  fn the_workspace_palette_is_read_from_the_dashboards_sheet() {
+    let root = the::store::find_workspace(Path::new(env!("CARGO_MANIFEST_DIR")));
+
+    assert!(
+      root.is_some_and(|root| root.join(TOKENS_CSS).is_file()),
+      "{TOKENS_CSS} is where the dashboard keeps its tokens"
+    );
+    assert!(Palette::current().from_tokens, "not the built-in copy");
   }
 
   #[test]

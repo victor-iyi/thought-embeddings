@@ -650,7 +650,9 @@ fn the_facade_holds_the_runtime_and_a_network_client() -> TestResult {
 // One HTTP client at any time: the facade's downloads run on reqwest with ring's TLS, and nothing compiles the client
 // it replaced or the TLS provider its default features would pull. The one exception is a build script: the CUDA
 // backend's LLVM bundler fetches LLVM with ureq (on ring) while it compiles, so a closure that turns CUDA on (the
-// Python package's on Linux and Windows) lists ureq beside the bundler. No code of this workspace calls it.
+// Python package's on Linux and Windows) lists ureq beside the bundler. No code of this workspace calls it. ureq
+// 3.6 moved its `rustls` feature, which the bundler turns on, to aws-lc-rs: the lock holds ureq at 3.5.2 until the
+// bundler stops asking for it, and this test refuses a lock that moves it.
 #[test]
 fn the_facade_closure_holds_reqwest_and_only_the_llvm_bundler_brings_ureq() -> TestResult {
   let real = real_closures()?;

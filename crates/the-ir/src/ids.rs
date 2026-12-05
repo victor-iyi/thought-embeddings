@@ -57,7 +57,8 @@ pub(crate) fn stream_slug(text: &str) -> Result<(), &'static str> {
   }
 }
 
-/// The prefix of every pin naming a dataset's THE-IR index; the id follows it.
+/// The prefix of every pin naming a dataset's THE-IR index; the id follows it. A store shares these pins with its
+/// tier, so a machine that shares the tier finds a dataset built on another one.
 ///
 /// # Examples
 ///
@@ -66,6 +67,7 @@ pub(crate) fn stream_slug(text: &str) -> Result<(), &'static str> {
 ///
 /// assert_eq!(DatasetId::from_static("demo").pin(), format!("{DATASET_PIN}demo"));
 /// assert_eq!("dataset.demo".strip_prefix(DATASET_PIN), Some("demo"));
+/// assert!(the_store::is_shared_pin(&DatasetId::from_static("demo").pin()), "a tier shares it");
 /// ```
 pub const DATASET_PIN: &str = "dataset.";
 

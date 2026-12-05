@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="notebooks-colab-title notebooks-colab-desc">
   <title id="notebooks-colab-title">Plan where the data is, train on a Colab VM by plan key, and keep on Drive whatever must outlive the VM</title>
-  <desc id="notebooks-colab-desc">An animated loop of twelve seconds. Top left, your machine's terminal runs the train plan command with push-inputs and prints a plan key. Top right, a Colab VM with a GPU chip, three run bars, a slot for the wheel and its own disk, lost when the VM ends. Below, the Drive folder, mounted on the VM at /content/drive, with store/ (the plan and the run states), builds/ (the wheel) and results/ (bundles). The plan goes down to store/, the mount lights, the wheel comes up from builds/, the GPU works as the runs fill and each run's state goes down to store/, a bundle goes to results/, then the VM fades with the words VM gone while Drive is marked kept, and a fresh VM fades back in. In a still frame the VM has finished every run and Drive holds everything.</desc>
+  <desc id="notebooks-colab-desc">An animated loop of twelve seconds. Top left, your machine's terminal runs the train plan command with push-inputs and prints a plan key. Top right, a Colab VM with a GPU chip, three run bars, a slot for the wheel and its own disk, lost when the VM ends. Below, the Drive folder, mounted on the VM at /gdrive, with store/ (the plan and the run states), builds/ (the wheel) and results/ (bundles). The plan goes down to store/, the mount lights, the wheel comes up from builds/, the GPU works as the runs fill and each run's state goes down to store/, a bundle goes to results/, then the VM fades with the words VM gone while Drive is marked kept, and a fresh VM fades back in. In a still frame the VM has finished every run and Drive holds everything.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -213,7 +213,7 @@
   <!-- the mount -->
   <line class="wire" x1="600" y1="262" x2="600" y2="310"/>
   <line class="data-line flash f-mount" x1="600" y1="262" x2="600" y2="310"/>
-  <text class="sub mono code" x="610" y="290">/content/drive</text>
+  <text class="sub mono code" x="610" y="290">/gdrive</text>
 
   <!-- Drive: the folder that outlives every VM -->
   <path class="eval-tint" d="M30 302 a8 8 0 0 1 8 -8 H182 a8 8 0 0 1 8 8 V310 H922 a8 8 0 0 1 8 8 V402 a8 8 0 0 1 -8 8 H38 a8 8 0 0 1 -8 -8 Z"/>

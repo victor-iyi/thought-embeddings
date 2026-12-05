@@ -9,15 +9,16 @@ import sys
 import time
 import types
 from collections.abc import Callable, Iterator
+from typing import Final
 
 import pytest
-from the_colab import env, products, runtime, session
+from the_colab import drive, env, products, runtime, session
 from the_colab import procs as real_procs
 from the_colab.session import steps
 
-SUPPORT = pathlib.Path(__file__).resolve().parents[2] / 'support'
+SUPPORT: Final[pathlib.Path] = pathlib.Path(__file__).resolve().parents[2] / 'support'
 
-CONTRACT_ENV = (
+CONTRACT_ENV: Final[tuple[str, ...]] = (
     'THE_NB_ROOT',
     'THE_NB_WORKSPACE',
     'THE_NB_SESSION',
@@ -530,7 +531,7 @@ def test_a_generated_workspace_refuses_a_tier(
 def test_an_explicit_tier_off_colab_is_attached_and_counted(
     root: pathlib.Path, fakes: types.SimpleNamespace, tmp_path: pathlib.Path
 ) -> None:
-    """Off Colab a tier is attached only when named; the card counts its artifacts."""
+    """Off Colab a tier is attached only when named, for the package and the binary alike; the card counts it."""
     tier = tmp_path / 'tier'
     (tier / 'objects' / 'ab').mkdir(parents=True)
     (tier / 'objects' / 'ab' / ('ab' + '0' * 62)).mkdir()
@@ -539,6 +540,7 @@ def test_an_explicit_tier_off_colab_is_attached_and_counted(
 
     assert made.tier == tier.resolve()
     assert fakes.bridge.configured[0][2]['THE_NB_TIER'] == str(tier.resolve())
+    assert fakes.bridge.configured[0][2]['THE_STORE_REMOTE'] == str(tier.resolve()), 'a `!the` command publishes too'
     assert dict(fakes.cards[0])['tier'] == f'{tier.resolve()} (1 artifacts)'
 
 
@@ -786,3 +788,16 @@ def test_a_failed_product_write_stops_in_one_line(
 
     with pytest.raises(session.Stop, match=r'building the products failed: \[Errno 5\] Input/output error'):
         session.setup()
+
+
+def test_children_read_data_and_parity_from_the_drive_root(tmp_path: pathlib.Path) -> None:
+    """With Drive, `THE_DATA` is its `data/` and `THE_PARITY` its `parity/` when there; without Drive, neither."""
+    (tmp_path / 'store').mkdir()
+    found = drive.layout(tmp_path)
+
+    assert steps.drive_paths(found) == {'THE_DATA': str(tmp_path / 'data')}
+
+    (tmp_path / 'parity').mkdir()
+
+    assert steps.drive_paths(found)['THE_PARITY'] == str(tmp_path / 'parity')
+    assert steps.drive_paths(None) == {}

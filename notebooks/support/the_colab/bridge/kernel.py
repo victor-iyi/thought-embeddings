@@ -337,7 +337,7 @@ class ChildKernel:
         return '\n'.join(list(self._stderr_tail)[-lines:])
 
     def _run_prelude(self) -> None:
-        # The start-up code is Python: a child of another language (the Rust kernel) runs only its own prelude.
+        # The start-up code is Python: a child of another language runs only its own prelude.
         start_up: list[Prelude] = []
         if self._isolated:
             source = CHILD_SOURCE.read_text(encoding='utf-8')

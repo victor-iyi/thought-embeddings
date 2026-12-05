@@ -1,10 +1,15 @@
 # Notebooks
 
-Jupyter notebooks that walk through thought-embeddings, run its experiments and read their results. Fifteen of them:
-fourteen in Python and one in Rust. Every one is written for Google Colab, your own Jupyter and VS Code, and opens on
-a plain Python 3 kernel. Each header has an **Open in Colab** link: click it on GitHub, then choose Runtime -> Run all.
-The first cells fetch the repository's `main` branch and set everything up. To run another branch, change the
-`%env THE_REF=main` line of the first setup cell in Colab before Run all.
+Jupyter notebooks that walk through thought-embeddings, run its experiments and read their results. Eighteen of them:
+fourteen in Python and four in Rust.
+
+- **Python notebooks** do the real work: training, evaluation, experiments, analysis. They are written for Google
+  Colab, your own Jupyter and VS Code, and open on a plain Python 3 kernel. Each header has an **Open in Colab** link:
+  click it on GitHub, then choose Runtime -> Run all. The first cells fetch the repository's `main` branch and set
+  everything up. To run another branch, change the `%env THE_REF=main` line of the first setup cell in Colab before
+  Run all.
+- **Rust notebooks** are for reading the code: every step is a call into the system, with charts and tables. They run
+  on your own machine, on the kernel **Rust (the)**; see [The Rust kernel](#the-rust-kernel). Each has a Python twin.
 
 > [!TIP]
 > Every notebook starts on the demo workspace or a synthetic fixture. So "Run all" works on a new machine with no data
@@ -15,11 +20,10 @@ The first cells fetch the repository's `main` branch and set everything up. To r
 > **What has been checked, and what has not.** Every Python notebook ran twice, start to end, on a local machine, under
 > a kernel pinned like Colab's, on its default form. The host package has changed since those runs. On the changed
 > host its tests pass, with real child kernels, and two Python notebooks have run from start to end, headless, on one
-> Mac on Metal: `00_preflight.ipynb` and `python/walkthroughs/01_first_run.ipynb`. The other twelve have not. The Rust
-> notebook ran on one Mac, headless, on Metal and on the CPU, and, from its setup cells, in a fresh Ubuntu 24.04
-> container (arm64, CPU only) with no Rust installed. Nothing has run on Google Colab itself, on x86_64 Linux, on a CUDA
-> GPU or against real Google Drive. No real ZuCo experiment has run through the notebooks yet. Each notebook's
-> header says what it could not be checked on.
+> Mac on Metal: `00_preflight.ipynb` and `python/walkthroughs/01_first_run.ipynb`. The other twelve have not. The four
+> Rust notebooks, in their current form, ran headless on one Mac, on the kernel **Rust (the)**. Nothing has run on
+> Google Colab itself, on x86_64 Linux, on a CUDA GPU or against real Google Drive. No real ZuCo experiment has run
+> through the notebooks yet. Each notebook's header says what it could not be checked on.
 
 - [Notebooks](#notebooks)
   - [The notebooks](#the-notebooks)
@@ -53,10 +57,13 @@ catalogued experiment and write a results bundle. Analysis notebooks read a bund
 | [`python/analysis/03_dynamics_and_resources.ipynb`](python/analysis/03_dynamics_and_resources.ipynb)           | How did training go, and what did it cost?                                                           | python                                          | any results bundle; default the demo bundle (synthetic)                                                                      | nothing for the default; a bundle folder for real results; the store that holds the plan for the static cost                                                        |
 | [`python/analysis/04_confounds_and_falsification.ipynb`](python/analysis/04_confounds_and_falsification.ipynb) | What would show that the embeddings carry nothing from the brain, and did it happen?                 | python                                          | the bundle's own (default: the demo bundle, synthetic data)                                                                  | nothing for the default: the demo bundle is made here; else a results bundle folder                                                                                 |
 | [`python/analysis/zuco/zuco1_vs_zuco2.ipynb`](python/analysis/zuco/zuco1_vs_zuco2.ipynb)                       | How do the two ZuCo datasets differ before any model sees them?                                      | python, and the `the` binary for the floors     | ZuCo 1 and ZuCo 2 where both are built; default two synthetic datasets of the `readers` fixture                              | nothing for the default; for ZuCo, a store where both are built (`the ingest build --dataset zuco1`, then `zuco2`)                                                  |
-| [`rust/walkthroughs/01_first_run.ipynb`](rust/walkthroughs/01_first_run.ipynb)                                 | What does one thought-embedding run look like, end to end, from plain Rust cells?                    | Rust, on the kernel **Rust (the)**              | demo (synthetic)                                                                                                             | nothing: its two setup cells install Rust and build the kernel, once per machine. No data and no download                                                          |
+| [`rust/walkthroughs/01_first_run.ipynb`](rust/walkthroughs/01_first_run.ipynb)                                 | What does one thought-embedding run look like, end to end, in plain Rust?                            | Rust, on the kernel **Rust (the)**              | demo (synthetic)                                                                                                             | the kernel **Rust (the)**, built once per machine by `notebooks/kernel/setup.sh`. No data and no download                                                          |
+| [`rust/walkthroughs/02_data_and_views.ipynb`](rust/walkthroughs/02_data_and_views.ipynb)                       | What does a dataset look like in THE-IR, and how does a view cut it for a model?                     | Rust, on the kernel **Rust (the)**              | demo, and `readers` (synthetic, with gaze)                                                                                   | the kernel **Rust (the)**, built once per machine by `notebooks/kernel/setup.sh`. No data and no download                                                          |
+| [`rust/walkthroughs/03_training_and_runs.ipynb`](rust/walkthroughs/03_training_and_runs.ipynb)                 | How do I change an experiment and keep every run reproducible?                                       | Rust, on the kernel **Rust (the)**              | demo (synthetic)                                                                                                             | the kernel **Rust (the)**, built once per machine by `notebooks/kernel/setup.sh`. No data and no download                                                          |
+| [`rust/walkthroughs/04_scoring_with_verdict.ipynb`](rust/walkthroughs/04_scoring_with_verdict.ipynb)           | How is an embedding scored, and when is a score worth believing?                                     | Rust, on the kernel **Rust (the)**              | demo (synthetic)                                                                                                             | the kernel **Rust (the)**, built once per machine by `notebooks/kernel/setup.sh`. No data and no download                                                          |
 
 Only the notebooks under a `zuco/` or `zuco1/` folder name a real dataset in code. The Python ones take theirs from
-their form. The Rust one names the demo in its first code cell.
+their form. The Rust ones name the demo in their first code cell.
 
 ## What they can show about the five properties
 
@@ -73,7 +80,7 @@ below. On the demo every output is a fixture run, so none of it is evidence yet:
 
 ## What you need
 
-This table is for the Python notebooks. The Rust notebook needs only [the Rust kernel](#the-rust-kernel).
+This table is for the Python notebooks. The Rust notebooks need only [the Rust kernel](#the-rust-kernel).
 
 | Where            | What                                                                                                                                                                                                                                                                          |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -92,7 +99,7 @@ when a form asks for it (`store='workspace'`), or on Colab.
 | Way                         | How the source gets there                                                        | What you set                                                                          |
 | --------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | Colab, from the repository  | the bootstrap cell fetches `THE_REF` (`main`; edit the cell's `%env` line for another branch) | nothing. Optional secrets: `THE_REPO`, `GITHUB_TOKEN` |
-| Colab, with a source bundle | the bootstrap cell unpacks a bundle from Drive (`nb.py bundle-source` makes one) | the Colab secret `THE_SOURCE`: the bundle's path under `/content/drive`               |
+| Colab, with a source bundle | the bootstrap cell unpacks a bundle from Drive (`nb.py bundle-source` makes one) | the Colab secret `THE_SOURCE`: the bundle's path under `/gdrive`                      |
 | local Jupyter or VS Code    | nothing: the notebook is already in the workspace                                | nothing; open it with the kernel above                                                |
 
 On Colab, open the `.ipynb` any way you like (its Open in Colab link, Drive, or an upload) and choose Run all. The
@@ -108,22 +115,13 @@ before the cells that read it.
 
 ## The Rust kernel
 
-Colab runs only Python kernels, so a Rust notebook opens on Python 3 everywhere. Its first two cells are shell lines
-and IPython commands, and no Python; every cell after them is plain Rust. `rust/walkthroughs/01_first_run.ipynb` is
-the one Rust notebook today.
+A Rust notebook runs on your own machine only, on the kernel **Rust (the)**: Colab cannot select a kernel of its own.
+It holds Rust cells only, and no setup cell. There are four, under `rust/walkthroughs/`, `01` to `04`, each the twin of
+the Python walkthrough of the same number.
 
-| Cell | What it does | On a rerun |
-| --- | --- | --- |
-| 1 | on Colab, fetches the repository at `THE_REF` into `/content/thought-embeddings`; everywhere, links `.workspace` to the workspace | nothing to clone |
-| 2 | `setup.sh --install`: installs Rust and `evcxr_jupyter`, builds the kernel for this machine's GPU (Metal, CUDA, else the CPU); then hands every later cell to that kernel | `found, skipped`, seconds |
-| 3 on | Rust, run by the kernel **Rust (the)** | |
-
-The build in cell 2 is the slow part, once per machine: it prints `template built in N s`, and
-[`kernel/README.md`](kernel/README.md) has the times measured. A Colab VM has 2 to 8 cores, so expect tens of minutes
-there. Locally you can also run `notebooks/kernel/setup.sh` in a terminal and open the notebook on the kernel
-**Rust (the)** itself, from cell 4 on.
-
-[`kernel/README.md`](kernel/README.md) has the rest: the set-up, `THE_DEVICE`, and a kernel that refuses to start.
+Build the kernel once per machine with `notebooks/kernel/setup.sh --install`, in a terminal, then open the notebook on
+the kernel **Rust (the)** and run it from the top. [`kernel/README.md`](kernel/README.md) has the steps, the times
+measured, `THE_DEVICE`, and a kernel that refuses to start.
 
 ## The folder
 
@@ -132,9 +130,9 @@ notebooks/
   00_preflight.ipynb      is this runtime ready?
   python/                 walkthroughs/, experiments/, analysis/: the Python notebooks
   rust/
-    walkthroughs/         the Rust notebook
-    the-notebook/         the helper crate every Rust cell builds on
-  kernel/                 the Rust kernel: setup.sh builds it, launch.sh starts it, attach.ipy hands it the cells
+    walkthroughs/         the Rust notebooks
+    the-notebook/         the helper crate: tables, figures and cards for the Rust cells
+  kernel/                 the Rust kernel: setup.sh builds and registers it, launch.sh starts it
   support/                the two packages of the Python notebooks
     the_colab/            the host package: setup, the bridge to the Python child, products, Drive
     the_notebook/         the child package: session, plans, bundles, frames, figures, predicates, resources

@@ -1,4 +1,4 @@
-"""Google Drive on Colab: mount, the drive root shaped like the owner's `res/` (store, data, parity, notebooks).
+"""Google Drive on Colab: mount, then the drive root (named or found), shaped like `res/`: store, data, parity.
 
 Off Colab every function here is a no-op or refuses: Drive is only ever mounted inside a Colab runtime.
 """
@@ -18,14 +18,29 @@ from the_colab import runtime
 
 log = logging.getLogger('the_colab')
 
-MOUNT: Final = pathlib.Path('/content/drive')
+MOUNT: Final[pathlib.Path] = pathlib.Path('/gdrive')
 """Where Colab mounts Drive."""
 
-ROOT_ENV: Final = 'THE_DRIVE_ROOT'
+ROOT_ENV: Final[str] = 'THE_DRIVE_ROOT'
 """The secret or environment variable naming the drive root, relative to `MOUNT` (or absolute)."""
 
-NOTEBOOK_FOLDERS: Final = ('builds', 'results')
+NOTEBOOK_FOLDERS: Final[tuple[str, ...]] = ('builds', 'results')
 """The folders under `<drive root>/notebooks/` that the notebooks write."""
+
+# The owner's shared folder, the same `res/` a Mac reaches through its Drive app.
+DEFAULT_ROOT: Final[str] = 'MyDrive/Sharables/thought-embeddings/res'
+"""The drive root made on first use when none is named and none is found."""
+
+# Colab names the top folder `MyDrive`; the Drive app and older mounts say `My Drive`, so both are read.
+DRIVE_TOPS: Final[tuple[str, ...]] = ('MyDrive', 'My Drive')
+"""The names a Drive's top folder goes by under `MOUNT`."""
+
+# One listing of the top folder finds a root one folder deep (`MyDrive/<folder>/thought-embeddings/res`); a deeper
+# search would walk Drive through its slow mount on every setup.
+SEARCH: Final[tuple[str, ...]] = tuple(
+    pattern for top in DRIVE_TOPS for pattern in (f'{top}/thought-embeddings/res', f'{top}/*/thought-embeddings/res')
+)
+"""Where an unnamed drive root is looked for, relative to `MOUNT`."""
 
 
 class DriveError(Exception):
@@ -106,28 +121,63 @@ def mount() -> pathlib.Path:
 
 
 def root_name(drive_root: str) -> str:
-    """The drive root as named: `drive_root`, else the `THE_DRIVE_ROOT` environment variable or secret.
+    """The drive root as named: `drive_root`, else the `THE_DRIVE_ROOT` environment variable or secret, else ''."""
+    return drive_root or os.environ.get(ROOT_ENV, '') or _secret(ROOT_ENV)
+
+
+def _default_root() -> pathlib.Path:
+    """`DEFAULT_ROOT` under the top folder this Drive has, `MyDrive` when it has neither."""
+    top = next((name for name in DRIVE_TOPS if (MOUNT / name).is_dir()), DRIVE_TOPS[0])
+
+    return MOUNT / top / DEFAULT_ROOT.split('/', 1)[1]
+
+
+def discover() -> pathlib.Path:
+    """The one folder of `SEARCH` that holds `store/` or `data/`; with none, `DEFAULT_ROOT`, made with `store/`.
+
+    The answer is kept in `THE_DRIVE_ROOT` for the rest of the runtime, so a second setup does not search again.
 
     Raises:
-        DriveError: When none names it.
+        DriveError: When several are found, naming them, or the default cannot be made.
     """
-    named = drive_root or os.environ.get(ROOT_ENV, '') or _secret(ROOT_ENV)
-    if not named:
-        raise DriveError(
-            "No drive root: pass drive_root='MyDrive/<folder>/thought-embeddings/res' (the folder holding store/), "
-            f'set the {ROOT_ENV} secret, or pass drive=False'
-        )
+    # Keyed by the resolved path: where both top names exist, one is a link to the other.
+    found = sorted(
+        {
+            path.resolve(): path
+            for pattern in SEARCH
+            for path in MOUNT.glob(pattern)
+            if (path / 'store').is_dir() or (path / 'data').is_dir()
+        }.values()
+    )
+    if len(found) > 1:
+        named = ', '.join(str(path.relative_to(MOUNT)) for path in found)
+        raise DriveError(f'several drive roots hold a store/ or data/ ({named}): name one with the {ROOT_ENV} secret')
 
-    return named
+    root = found[0] if found else _default_root()
+    try:
+        made = not (root / 'store').is_dir()
+        (root / 'store').mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise DriveError(f'{root / "store"} could not be made on Drive: {error}') from error
+
+    if made:
+        print(f'made a new tier on Drive: {root / "store"}', flush=True)
+
+    os.environ[ROOT_ENV] = str(root)
+
+    return root
 
 
 def resolve_root(drive_root: str) -> pathlib.Path:
-    """The drive root under `MOUNT` (or absolute); it must already hold the tier's `store/`.
+    """The drive root: a named one under `MOUNT` (or absolute), which must already hold `store/`; else `discover()`.
 
     Raises:
-        DriveError: When no root is named, the named folder does not exist, or it holds no `store/`.
+        DriveError: When the named folder does not exist or holds no `store/`, or discovery fails.
     """
     named = root_name(drive_root)
+    if not named:
+        return discover()
+
     root = pathlib.Path(named) if os.path.isabs(named) else MOUNT / named
     if not root.is_dir():
         raise DriveError(f'{root} does not exist on Drive; check drive_root (it is relative to {MOUNT})')
@@ -142,9 +192,10 @@ def resolve_root(drive_root: str) -> pathlib.Path:
 
 
 def layout(root: pathlib.Path) -> Layout:
-    """The folders under the drive root, creating the notebooks' own ones that are missing (`created` names them)."""
+    """The drive root's folders, making `data/` and the notebooks' own ones when missing (`created` names them)."""
     created = []
-    for folder in (root / 'notebooks' / name for name in NOTEBOOK_FOLDERS):
+    # `data/` too: `the ingest fetch` then downloads into Drive, once for every later runtime.
+    for folder in (root / 'data', *(root / 'notebooks' / name for name in NOTEBOOK_FOLDERS)):
         if not folder.is_dir():
             folder.mkdir(parents=True, exist_ok=True)
             created.append(str(folder.relative_to(root)))
@@ -163,12 +214,11 @@ def layout(root: pathlib.Path) -> Layout:
 
 
 def attach(drive_root: str) -> Layout:
-    """Mount Drive and return the layout of the drive root; the root is named before anyone is asked for access.
+    """Mount Drive and return the layout of the drive root, named or found (see `resolve_root`).
 
     Raises:
-        DriveError: Off Colab, when the drive root is not named, missing or holds no tier, or Drive fails.
+        DriveError: Off Colab, when a named root is missing or holds no tier, when discovery fails, or Drive fails.
     """
-    root_name(drive_root)
     mount()
     try:
         found = layout(resolve_root(drive_root))

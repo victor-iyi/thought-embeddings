@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="notebooks-rust-title notebooks-rust-desc">
   <title id="notebooks-rust-title">A Rust notebook: one kernel, built once per machine, compiles each Rust cell into a small library and runs it</title>
-  <desc id="notebooks-rust-desc">A schematic in three numbered steps, animated in a loop of twelve seconds. On the left, a Rust notebook with three cells (use the_notebook as nb, a plan, a run), each with its value under it. In the middle, the Rust kernel the-rust on evcxr. Step 1, on the right: a terminal runs notebooks/kernel/setup.sh with its steps tools, template, check and kernelspec, once per machine, and an arrow points at the template it builds, holding the crates the-notebook, the, polars and plotly. Step 2: each cell is compiled into a small library of its own beside the template. Step 3: the device chip runs each cell. What moves: the terminal lights and a dot goes to the template, which lights; then each cell in turn lights and sends a dot to the kernel, the gear turns one tooth as the cell is compiled, its library appears, the device lights while it runs, the dot comes back and the cell's value and done mark appear. After a rest the libraries and values fade together. In a still frame all three cells have run.</desc>
+  <desc id="notebooks-rust-desc">A schematic in three numbered steps, animated in a loop of twelve seconds. On the left, a Rust notebook with three cells (use the_notebook as nb, the::train::plan, the::train::run), each with its value under it. In the middle, the Rust kernel the-rust on evcxr. Step 1, on the right: a terminal runs notebooks/kernel/setup.sh with its steps tools, template, check and kernelspec, once per machine, and an arrow points at the template it builds, holding the crates the-notebook, the, polars and plotly. Step 2: each cell is compiled into a small library of its own beside the template. Step 3: the device chip runs each cell. What moves: the terminal lights and a dot goes to the template, which lights; then each cell in turn lights and sends a dot to the kernel, the gear turns one tooth as the cell is compiled, its library appears, the device lights while it runs, the dot comes back and the cell's value and done mark appear. After a rest the libraries and values fade together. In a still frame all three cells have run.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -157,12 +157,12 @@
 
   <rect class="sheet" x="68" y="198" width="324" height="26" rx="5"/>
   <rect class="glow train cellglow s1" x="68" y="198" width="324" height="26" rx="5"/>
-  <text class="ink mono code" x="80" y="215">let plan = nb::must(book.plan(…));</text>
+  <text class="ink mono code" x="80" y="215">let plan = nb::must(the::train::plan(…));</text>
   <circle class="ring" cx="50" cy="211" r="6"/>
 
   <rect class="sheet" x="68" y="298" width="324" height="26" rx="5"/>
   <rect class="glow train cellglow s2" x="68" y="298" width="324" height="26" rx="5"/>
-  <text class="ink mono code" x="80" y="315">let run = nb::must(book.run(…));</text>
+  <text class="ink mono code" x="80" y="315">let outcome = nb::must(the::train::run(…));</text>
   <circle class="ring" cx="50" cy="311" r="6"/>
 
   <!-- each cell's line to the kernel -->
@@ -263,5 +263,5 @@
   <circle class="train-fill token s1" cx="396" cy="211" r="4"/>
   <circle class="train-fill token s2" cx="396" cy="311" r="4"/>
 
-  <text class="sub sans small" x="30" y="384">Only Rust runs here: no host, no setup cell and no Python.</text>
+  <text class="sub sans small" x="30" y="384">Only Rust runs here, on your own machine: no setup cell, no Python, no Colab.</text>
 </svg>

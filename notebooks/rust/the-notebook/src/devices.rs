@@ -12,17 +12,6 @@ pub fn backends() -> Vec<&'static str> {
   the::compute::BUILT.iter().map(|backend| backend.name()).collect()
 }
 
-impl crate::Context {
-  /// The devices of this build as [`devices`] lists them, under this context's compute settings.
-  ///
-  /// # Errors
-  ///
-  /// The store's error for its compute area, and a polars error.
-  pub fn devices(&self) -> NbResult<DataFrame> {
-    devices(&Settings::in_dir(self.store.local(the::store::Area::Compute)?))
-  }
-}
-
 /// Every device of every compiled-in backend that opens under `settings`: `id`, `backend`, `name`, `memory_bytes`
 /// (null where the backend does not report it), `unified_memory`, `driver`.
 ///

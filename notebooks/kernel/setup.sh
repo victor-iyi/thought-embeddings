@@ -18,11 +18,11 @@ set -euo pipefail
 # shellcheck source=notebooks/kernel/launch.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/launch.sh"
 
-# rustup's installer, pinned by version, for the machines --install can set up from nothing (Colab's among them).
+# rustup's installer, pinned by version, for the Linux machines --install can set up from nothing.
 RUSTUP_VERSION="1.29.3"
 RUSTUP_LINUX_SHA256="b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
 # The evcxr_jupyter release archive for x86_64 Linux; its binary's own hash is EVCXR_LINUX_SHA256.
-EVCXR_LINUX_ARCHIVE_SHA256="c4c9ffa198d79e2e21518061567f1661c452c44702a09fcb5123fdcaeda0af7a"
+EVCXR_LINUX_ARCHIVE_SHA256="71c629aeaa58275d1f835c722976ecf70534c41f093f4063a4a4fc81218a5f96"
 # The kernelspec's name, which a notebook's metadata carries, and the name Jupyter shows.
 KERNEL_NAME="the-rust"
 DISPLAY_NAME="Rust (the)"
@@ -285,13 +285,13 @@ render_kernelspec() {
 EOF
 }
 
-# Writes the kernelspec into Jupyter's data folder (JUPYTER_DATA_DIR moves it) unless it is there already. Without
-# Jupyter it writes none: a notebook reaches the kernel through its setup cells, which need no kernelspec.
+# Writes the kernelspec into Jupyter's data folder (JUPYTER_DATA_DIR moves it) unless it is there already: a Rust
+# notebook names it, and opens on nothing else. Without Jupyter it writes none and says what to install.
 write_kernelspec() {
   local path
 
   if ! command -v jupyter >/dev/null 2>&1; then
-    say kernelspec "skipped: no jupyter command, so the kernel is reached only through a notebook's setup cells"
+    say kernelspec "skipped: no jupyter command; install Jupyter, then run this again so a notebook can select it"
     return 0
   fi
 
@@ -370,7 +370,7 @@ main() {
   mkdir -p "$POOL"
   build_template
   write_kernelspec
-  say next "run a Rust notebook from the top; its setup cells find this kernel"
+  say next "open a Rust notebook on the kernel '$DISPLAY_NAME' and run it from the top"
 }
 
 main "$@"

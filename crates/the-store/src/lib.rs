@@ -136,7 +136,8 @@ pub use npy::{Bool, Dtype, Npy, NpyDtype, NpyTable, NpyWriter, npy_bytes};
 pub use producer::{LOCK_HASH, Producer, closure};
 pub use sources::{SourceReader, SourceState};
 pub use store::{
-  Artifact, Flushed, GcOptions, GcReport, Outcome, Publisher, Pushed, Store, StoreStatus, Verification, write_replacing,
+  Artifact, Flushed, GcOptions, GcReport, Outcome, PinsPushed, Publisher, Pushed, SHARED_PINS, Store, StoreStatus,
+  Verification, is_shared_pin, write_replacing,
 };
 pub use the_macros::{Closed, Id};
 pub use tier::{Claim, Claimed, DirTier, TIER_MARKER, Tier};

@@ -14,7 +14,7 @@ import plotly.io as pio
 type Mode = Literal['light', 'dark']
 """Which of the two themes."""
 
-TOKENS_CSS: Final[PurePosixPath] = PurePosixPath('crates/the-dash/assets/tokens.css')
+TOKENS_CSS: Final[PurePosixPath] = PurePosixPath('crates/the-dash/assets/styles/tokens.css')
 """The dashboard's token file, relative to the workspace root."""
 
 FONT: Final[str] = 'Poppins, system-ui, sans-serif'
@@ -32,6 +32,13 @@ FALLBACK: Final[Mapping[str, tuple[str, str]]] = {
     'text': ('#161A26', '#E8ECF4'),
     'text-muted': ('#5A6478', '#9AA3B5'),
     'header': ('#1E2536', '#E8ECF4'),
+    'surface-hover': ('#F3F5F9', '#20263A'),
+    'accent': ('#0B7A70', '#2DD4A7'),
+    'accent-hover': ('#09665E', '#5EE0BE'),
+    'accent-ink': ('#FFFFFF', '#0F1218'),
+    'danger': ('#BE3150', '#FB7185'),
+    'danger-hover': ('#A12843', '#FD9AA9'),
+    'danger-ink': ('#FFFFFF', '#0F1218'),
     'role-model': ('#0E9488', '#2DD4A7'),
     'role-held-out': ('#D9455F', '#FB7185'),
     'role-chance': ('#5D6871', '#667183'),
@@ -57,6 +64,8 @@ FALLBACK: Final[Mapping[str, tuple[str, str]]] = {
     'ramp-ink-3': ('#161A26', '#E8ECF4'),
     'ramp-ink-4': ('#161A26', '#0F1218'),
     'ramp-ink-5': ('#FFFFFF', '#0F1218'),
+    'skeleton': ('#E9EDF4', '#1F2431'),
+    'skeleton-sheen': ('#F6F8FB', '#2A3140'),
 }
 
 SYMBOLS: Final[tuple[str, ...]] = (

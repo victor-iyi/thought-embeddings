@@ -284,9 +284,9 @@ impl DirTier {
   /// # Errors
   ///
   /// [`StoreError::Io`] if the file cannot be written or renamed.
-  fn replace(&self, name: &str, path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+  pub(super) fn replace(&self, name: &str, path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let folder = self.root.join("tmp");
-    let temp = folder.join(format!("claim-{name}-{}", unique_suffix()));
+    let temp = folder.join(format!("{name}-{}", unique_suffix()));
 
     match self.mount(WRITE, || write_aside(&temp, path, bytes, true)) {
       // `tmp/` is made by its first write: this may be it. Its root is never made again, so a tier removed under a
@@ -489,7 +489,7 @@ impl DirTier {
     }
 
     // A newer request replaces one the holder has not taken yet.
-    self.replace(name, &request_path(&path), request)?;
+    self.replace(&format!("claim-{name}"), &request_path(&path), request)?;
 
     Ok(true)
   }

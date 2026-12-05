@@ -14,15 +14,14 @@ import nbformat
 from . import rustfmt
 from .cells import (
     BOOTSTRAP_CELL,
+    COLAB_HOST,
     HEADER_ROWS,
-    RUST_SETUP,
     SETUP_CALL,
     Node,
     colab_link,
     discover,
     is_bootstrap,
     is_native,
-    is_rust_setup,
     read_notebook,
     stamp_text,
     trim_lead,
@@ -31,7 +30,7 @@ from .locks import HELPER_LOCK, LockCheckUnavailable, comparer
 
 # The same alternatives `scripts/check.sh` greps for: macOS and Linux homes, root's home, Windows homes and a tilde
 # path. The pieces are joined so that this file does not itself match the pattern it describes.
-HOME_PATHS: Final = re.compile(
+HOME_PATHS: Final[re.Pattern] = re.compile(
     '|'.join(
         [
             r'/(?:Users|home)/[A-Za-z0-9._-]+/',
@@ -43,53 +42,53 @@ HOME_PATHS: Final = re.compile(
 )
 """A path that names one user's home."""
 
-CELL_ID: Final = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+CELL_ID: Final[re.Pattern] = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 """What nbformat accepts as a cell id."""
 
 # A word that introduces a result, then (within a short reach, not across a sentence) a decimal or a percentage.
-RESULT_NUMBER: Final = re.compile(
+RESULT_NUMBER: Final[re.Pattern] = re.compile(
     r'(?i)(?:\b(?:top-?\d+|accuracy|acc|mrr|recall|precision|f1|auc|chance|score|rank|ci)\b|\bp\s*[=<>])'
     r'[^.\n|]{0,24}?(\d+\.\d+|\d+(?:\.\d+)?\s*%)'
 )
 """Markdown text that looks like a result number."""
 
-NUMBERS_OK: Final = 'nb-check: numbers-ok'
+NUMBERS_OK: Final[str] = 'nb-check: numbers-ok'
 """A comment in a markdown cell that tells the check its numbers are not results."""
 
-FORMAT_VERSION: Final = (4, 5)
+FORMAT_VERSION: Final[tuple[int, int]] = (4, 5)
 """The nbformat version every notebook carries, as major and minor."""
 
-BOOTSTRAP_INDEX: Final = 1
+BOOTSTRAP_INDEX: Final[int] = 1
 """Where the bootstrap cell sits (0-based): after the header."""
 
-SETUP_INDEX: Final = 2
+SETUP_INDEX: Final[int] = 2
 """Where the setup cell sits (0-based): after the bootstrap."""
 
-TABLE_BARS: Final = 3
+TABLE_BARS: Final[int] = 3
 """The fewest `|` a header table row has: a leading bar, a divider and a closing bar."""
 
-HOST_PACKAGE: Final = re.compile(r'\bthe_colab\b')
+HOST_PACKAGE: Final[re.Pattern] = re.compile(r'\bthe_colab\b')
 """A cell naming the host package runs on the host, where neither `the` nor `the_notebook` is importable."""
 
-CHILD_NAMES: Final = re.compile(
+CHILD_NAMES: Final[re.Pattern] = re.compile(
     r'^\s*(?:import|from)\s+(?:the|the_notebook|thought_embeddings)\b|\bthe_notebook\.|\bthe\.[A-Za-z_]', re.MULTILINE
 )
 """An import of, or an attribute of, a package that only the Python child has."""
 
-SESSION_END: Final = re.compile(r'\bsession\.end\(')
+SESSION_END: Final[re.Pattern] = re.compile(r'\bsession\.end\(')
 """A call of the host session's `end`, which a cell that does not name `the_colab` sends to the child."""
 
-NATIVE_OPENING: Final = 'use the_notebook as nb;'
+NATIVE_OPENING: Final[str] = 'use the_notebook as nb;'
 """How the first Rust cell of a Rust notebook begins: the helper crate under its short name."""
 
-ESCAPE_LINE: Final = re.compile(r'^[%!:]', re.MULTILINE)
+ESCAPE_LINE: Final[re.Pattern] = re.compile(r'^[%!:]', re.MULTILINE)
 """A line that starts as a magic, a shell command or a kernel command, which no Rust cell of a Rust notebook holds."""
 
 # `ruff format` puts a space after `#`, and Colab reads the spaced form too, so only that form stays stable.
-UNSPACED_FORM: Final = re.compile(r'#@(?:title|param|markdown)\b')
+UNSPACED_FORM: Final[re.Pattern] = re.compile(r'#@(?:title|param|markdown)\b')
 """A Colab form marker written without the space after `#`."""
 
-WORKERS: Final = 8
+WORKERS: Final[int] = 8
 """Notebooks checked at once; rustfmt dominates and each run is short."""
 
 
@@ -317,25 +316,18 @@ def _hosts(cells: Sequence[Node], name: str) -> list[Finding]:
 def _native(
     notebook: Node, raw_cells: Sequence[dict], name: str, root: pathlib.Path, *, rust_format: bool
 ) -> list[Finding]:
-    """The findings for a Rust notebook: the rules of any notebook, its setup cells, then every Rust cell formatted."""
+    """The findings for a Rust notebook: the rules of any notebook, no Colab link, then every Rust cell formatted."""
     found = _version(notebook, name, f'run `nb.py stamp {name}`')
     found += _ids(raw_cells, name, f'run `nb.py stamp {name}`')
     found += _outputs(notebook.cells, name, f'run `nb.py stamp {name}`')
     found += _home_paths(notebook, name)
     found += _numbers(notebook.cells, name)
-    found += _link(notebook.cells, name)
 
-    setup = [cell.source for cell in notebook.cells[1:3] if is_rust_setup(cell)]
-    if tuple(setup) != RUST_SETUP or sum(map(is_rust_setup, notebook.cells)) != len(RUST_SETUP):
-        found.append(
-            Finding(name, 2, 'the Rust setup cells are not cells 2 and 3 as written', f'run `nb.py stamp {name}`')
-        )
+    # A Rust notebook runs on the machine that built its kernel; Colab cannot select that kernel.
+    if any(COLAB_HOST in cell.source for cell in notebook.cells if cell.cell_type == 'markdown'):
+        found.append(Finding(name, 1, 'a Rust notebook runs locally and carries no Colab link', 'remove the link'))
 
-    code = [
-        (number, cell.source)
-        for number, cell in enumerate(notebook.cells, start=1)
-        if cell.cell_type == 'code' and not is_rust_setup(cell)
-    ]
+    code = [(number, cell.source) for number, cell in enumerate(notebook.cells, start=1) if cell.cell_type == 'code']
     if code and not code[0][1].startswith(NATIVE_OPENING):
         found.append(
             Finding(

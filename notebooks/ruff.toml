@@ -10,7 +10,6 @@ extension = { ipy = "python" }
 "support/the_colab/**" = "py312"
 "tools/bootstrap.py" = "py312"
 "tools/bootstrap.ipy" = "py312"
-"kernel/attach.ipy" = "py312"
 # The host package's tests run in that interpreter too (and the shared conftest with them).
 "tests/the_colab/**" = "py312"
 "tests/conftest.py" = "py312"

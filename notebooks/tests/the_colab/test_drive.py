@@ -1,11 +1,18 @@
-"""Drive: refused off Colab, the root named before access is asked, an existing tier required, one-line errors."""
+"""Drive: refused off Colab, a named root must hold a tier, an unnamed one is found or made, one-line errors."""
 
+import os
 import pathlib
 import sys
 import types
 
 import pytest
 from the_colab import drive
+
+
+@pytest.fixture(autouse=True)
+def _no_root_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test sees a root named by the machine, and one a test's discovery remembers is gone after it."""
+    monkeypatch.delenv(drive.ROOT_ENV, raising=False)
 
 
 def test_mount_is_refused_off_colab(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,15 +40,66 @@ def test_the_drive_root_is_relative_to_the_mount(monkeypatch: pytest.MonkeyPatch
 
 
 def test_the_drive_root_falls_back_to_its_variable(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
-    """With no argument the root comes from `THE_DRIVE_ROOT`; with neither the message says how to name it."""
+    """With no argument the root comes from `THE_DRIVE_ROOT`."""
     (tmp_path / 'res' / 'store').mkdir(parents=True)
     monkeypatch.setattr(drive, 'MOUNT', tmp_path)
     monkeypatch.setenv(drive.ROOT_ENV, 'res')
 
     assert drive.resolve_root('') == tmp_path / 'res'
 
-    monkeypatch.delenv(drive.ROOT_ENV)
-    with pytest.raises(drive.DriveError, match='drive_root='):
+
+def test_an_unnamed_root_is_found_one_folder_deep(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """Named nowhere, the root is the one `MyDrive/<folder>/thought-embeddings/res` holding store/; nothing is made."""
+    (tmp_path / 'MyDrive' / 'Projects' / 'thought-embeddings' / 'res' / 'store').mkdir(parents=True)
+    (tmp_path / 'MyDrive' / 'other' / 'thought-embeddings' / 'res').mkdir(parents=True)
+    monkeypatch.setattr(drive, 'MOUNT', tmp_path)
+    monkeypatch.delenv(drive.ROOT_ENV, raising=False)
+
+    assert drive.resolve_root('') == tmp_path / 'MyDrive' / 'Projects' / 'thought-embeddings' / 'res'
+    assert not (tmp_path / drive.DEFAULT_ROOT).exists()
+
+
+def test_a_root_under_my_drive_with_a_space_is_found(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """The Drive app's `My Drive` spelling is read as well as Colab's `MyDrive`."""
+    (tmp_path / 'My Drive' / 'Sharables' / 'thought-embeddings' / 'res' / 'data').mkdir(parents=True)
+    monkeypatch.setattr(drive, 'MOUNT', tmp_path)
+
+    assert drive.resolve_root('') == tmp_path / 'My Drive' / 'Sharables' / 'thought-embeddings' / 'res'
+
+
+def test_one_root_reached_by_both_top_names_is_found_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Where `My Drive` links to `MyDrive`, the one root is not refused as two."""
+    (tmp_path / 'MyDrive' / 'Sharables' / 'thought-embeddings' / 'res' / 'store').mkdir(parents=True)
+    (tmp_path / 'My Drive').symlink_to(tmp_path / 'MyDrive')
+    monkeypatch.setattr(drive, 'MOUNT', tmp_path)
+
+    assert drive.resolve_root('').resolve() == (tmp_path / drive.DEFAULT_ROOT).resolve()
+
+
+def test_with_no_root_anywhere_the_default_is_made(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """A first runtime on a Drive with no root makes the default root with its store; the next finds it."""
+    (tmp_path / 'MyDrive').mkdir()
+    monkeypatch.setattr(drive, 'MOUNT', tmp_path)
+    monkeypatch.delenv(drive.ROOT_ENV, raising=False)
+
+    made = drive.resolve_root('')
+
+    assert made == tmp_path / drive.DEFAULT_ROOT
+    assert (made / 'store').is_dir()
+    assert drive.resolve_root('') == made
+
+
+def test_two_found_roots_are_refused_by_name(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """Two roots holding a store: neither is guessed; the message names both and the secret that picks one."""
+    for folder in ('a', 'b'):
+        (tmp_path / 'MyDrive' / folder / 'thought-embeddings' / 'res' / 'store').mkdir(parents=True)
+
+    monkeypatch.setattr(drive, 'MOUNT', tmp_path)
+    monkeypatch.delenv(drive.ROOT_ENV, raising=False)
+
+    with pytest.raises(drive.DriveError, match=f'MyDrive/a/.*MyDrive/b/.*{drive.ROOT_ENV}'):
         drive.resolve_root('')
 
 
@@ -76,8 +134,8 @@ def test_layout_makes_only_the_missing_notebook_folders(tmp_path: pathlib.Path) 
 
     assert found.store == tmp_path / 'store'
     assert (tmp_path / 'store' / 'objects').is_dir()
-    assert found.created == ('notebooks/builds', 'notebooks/results')
-    assert all(folder.is_dir() for folder in (found.builds, found.results))
+    assert found.created == ('data', 'notebooks/builds', 'notebooks/results')
+    assert all(folder.is_dir() for folder in (found.data, found.builds, found.results))
     assert drive.layout(tmp_path).created == ()
     assert isinstance(found.free(), int)
 
@@ -103,12 +161,13 @@ def colab(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> types.Simp
     return calls
 
 
-def test_no_drive_root_stops_before_access_is_asked(colab: types.SimpleNamespace) -> None:
-    """Without a root named anywhere the user is not shown the Drive consent prompt only to be stopped after it."""
-    with pytest.raises(drive.DriveError, match='No drive root'):
-        drive.attach('')
+def test_no_drive_root_mounts_once_and_uses_the_default(colab: types.SimpleNamespace) -> None:
+    """Named nowhere: Drive is mounted once, and the default root is made with its tier, data and notebook folders."""
+    found = drive.attach('')
 
-    assert colab.mounted == []
+    assert colab.mounted == [str(drive.MOUNT)]
+    assert found.root == drive.MOUNT / drive.DEFAULT_ROOT
+    assert all(folder.is_dir() for folder in (found.store, found.data, found.builds, found.results))
 
 
 def test_a_refused_grant_is_one_line(colab: types.SimpleNamespace) -> None:
@@ -144,3 +203,17 @@ def test_a_failed_unmount_is_a_drive_error(colab: types.SimpleNamespace, monkeyp
 
     with pytest.raises(drive.DriveError, match='flush_and_unmount failed'):
         drive.flush_and_unmount()
+
+
+def test_a_root_holding_only_data_is_found_and_given_a_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Datasets already on Drive, no store yet: that root is used, not a second empty one, and it is remembered."""
+    root = tmp_path / 'MyDrive' / 'Projects' / 'thought-embeddings' / 'res'
+    (root / 'data' / 'zuco1').mkdir(parents=True)
+    monkeypatch.setattr(drive, 'MOUNT', tmp_path)
+
+    assert drive.resolve_root('') == root
+    assert (root / 'store').is_dir()
+    assert not (tmp_path / drive.DEFAULT_ROOT).exists()
+    assert os.environ[drive.ROOT_ENV] == str(root), 'a second setup in this runtime searches nothing'

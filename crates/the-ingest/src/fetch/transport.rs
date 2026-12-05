@@ -95,7 +95,14 @@ pub(crate) fn build(resolver: Option<Arc<dyn reqwest::dns::Resolve>>) -> Result<
   let mut roots = rustls::RootCertStore::empty();
   roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
-  let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+  // ring stays the provider: aws-lc-rs, the one with post-quantum key exchange, is a C build on every machine, and
+  // every download here is public data, which a post-quantum exchange would not protect any better.
+  #[expect(
+    deprecated,
+    reason = "ring's provider lacks post-quantum key exchange, which public downloads do not need"
+  )]
+  let provider = rustls::crypto::ring::default_provider();
+  let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
     .with_safe_default_protocol_versions()
     .map_err(|error| error.to_string())?
     .with_root_certificates(roots)

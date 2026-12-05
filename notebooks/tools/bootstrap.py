@@ -19,7 +19,7 @@ from typing import Final
 _CLONE: Final[pathlib.Path] = pathlib.Path('/content/thought-embeddings')
 _REPO: Final[str] = 'https://github.com/victor-iyi/thought-embeddings.git'
 _REF: Final[str] = 'main'
-_DRIVE: Final[str] = '/content/drive'
+_DRIVE: Final[str] = '/gdrive'
 _NO_WORKSPACE: Final[str] = (
     'No workspace found. Open this notebook from inside the repository, or on Colab, where it clones the '
     'repository by itself.'
@@ -59,7 +59,7 @@ def _reason(error: Exception) -> str:
 
 
 def _mount(source: str) -> None:
-    if not source.startswith(_DRIVE) or os.path.ismount(_DRIVE):
+    if not (source == _DRIVE or source.startswith(_DRIVE + '/')) or os.path.ismount(_DRIVE):
         return
 
     try:

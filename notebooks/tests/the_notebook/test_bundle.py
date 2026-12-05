@@ -461,7 +461,7 @@ def test_publishing_over_another_exporters_bundle_replaces_it_and_leaves_no_copy
 
 
 def test_the_scrubber_names_no_host_user_or_drive_folder_and_leaves_data_words_alone(tmp_path: pathlib.Path) -> None:
-    drive = pathlib.Path('/content/drive/MyDrive/Jane Doe/the')
+    drive = pathlib.Path('/gdrive/MyDrive/Jane Doe/the')
     home = pathlib.Path('/', 'home', 'jane')
     scrub = _scrub.Scrubber(
         {'results': drive / 'res' / 'notebooks' / 'results', 'drive': drive},

@@ -4,7 +4,7 @@
 use polars::df;
 use polars::prelude::{DataFrame, DataType, NamedFrom, Series};
 
-use super::{SCORE_KIND, counted, scores};
+use super::{DATA_KIND, SCORE_KIND, chart, counted, scores};
 use crate::display;
 use crate::error::{NbError, NbResult};
 use crate::metrics;
@@ -44,7 +44,7 @@ fn floor_frame() -> NbResult<DataFrame> {
 
 /// The status strip of a fixture session on the CPU backend.
 fn status() -> Status {
-  Status::session(Some("flex:0"), true)
+  Status::new(Some("flex:0"), true)
 }
 
 /// `figure`'s plot as JSON.
@@ -183,6 +183,57 @@ fn every_score_metric_is_one_of_the_constants() -> NbResult<()> {
     let name = column.get(row).unwrap_or_default();
 
     assert!(metrics::ALL.contains(&name), "{name}");
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_chart_keeps_the_cells_traces_and_bar_mode_takes_the_theme_and_claims_no_retrieval_number() -> NbResult<()> {
+  let mut plot = plotly::Plot::new();
+  plot.add_trace(plotly::Bar::new(vec!["S1", "S2"], vec![3, 4]).name("recordings"));
+  plot.add_trace(plotly::Bar::new(vec!["S1", "S2"], vec![1, 2]).name("tasks"));
+  plot.set_layout(plotly::Layout::new().bar_mode(plotly::layout::BarMode::Stack));
+
+  let figure = chart(
+    &plot,
+    "per subject",
+    "subject",
+    "count",
+    &status(),
+    &Palette::fallback(Mode::Light),
+  );
+  let json = plot_json(&figure)?;
+  let facts = figure.facts();
+  let html = display::figure_html(&figure)?;
+
+  assert_eq!(
+    json["data"].as_array().map(Vec::len),
+    Some(2),
+    "both traces of the cell"
+  );
+  assert_eq!(json["layout"]["title"]["text"], "per subject");
+  assert_eq!(json["layout"]["xaxis"]["title"]["text"], "subject");
+  assert_eq!(json["layout"]["yaxis"]["title"]["text"], "count");
+  assert_eq!(
+    json["layout"]["barmode"], "stack",
+    "the cell's bar mode survives the theme"
+  );
+
+  assert_eq!(facts.kind, DATA_KIND);
+  assert!(facts.fixture, "the status strip's fixture mark reaches the facts");
+  assert!(
+    [&facts.dataset, &facts.gallery, &facts.basis, &facts.chance, &facts.n]
+      .iter()
+      .all(|field| field.is_none()),
+    "a chart of data names no basis, chance or denominator"
+  );
+
+  for line in facts.footer() {
+    assert!(
+      html.contains(&display::escape(&line)),
+      "the shown chart carries `{line}`"
+    );
   }
 
   Ok(())

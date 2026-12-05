@@ -51,9 +51,9 @@ default_features() {
 }
 
 # The evcxr_jupyter release this file's kernels are built for and proven on.
-EVCXR_VERSION="0.22.0"
+EVCXR_VERSION="0.23.0"
 # The SHA-256 of that release's binary for x86_64 Linux, as its GitHub release archive holds it.
-EVCXR_LINUX_SHA256="6357b28fa664c8908e11df917a0a2785e3cca30940760a6412237029bf9df396"
+EVCXR_LINUX_SHA256="faab0370dac1ec07218bf24c1f5054e3110c5e64a7b507b834e4ece01d539355"
 
 # The SHA-256 of the file $1.
 sha256_of() {

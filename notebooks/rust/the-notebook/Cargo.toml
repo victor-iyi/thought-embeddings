@@ -39,7 +39,7 @@ uuid = { version = "1.29.2", features = ["v4"] }
 [dev-dependencies]
 tempfile = "3.27.0"
 # Reads this manifest and the root's for the alignment checks in `tests/manifest.rs`.
-toml = { version = "1.2.2", default-features = false, features = ["std", "serde", "parse"] }
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 
 [lints]
 workspace = true

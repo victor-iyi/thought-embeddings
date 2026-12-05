@@ -18,8 +18,8 @@ Python child, and each output comes back under its cell](img/notebooks-session.s
 Colab cannot run a custom kernel. So a Python notebook opens with the plain `python3` kernel, the
 [host](glossary.md#notebook-host), and the host's [bridge](glossary.md#notebook-bridge) passes each cell to the
 [Python child](glossary.md#python-child). A host that is itself Python 3.14 with `the` installed runs the cells
-itself, and no child starts. A [Rust notebook](#rust-notebooks) opens on the same kernel and sends its cells to the
-Rust kernel instead.
+itself, and no child starts. A [Rust notebook](#rust-notebooks) does not use the host: it opens on the Rust kernel, on
+your own machine.
 
 | A cell | Runs on |
 | --- | --- |
@@ -32,8 +32,15 @@ Rust kernel instead.
 | --- | --- |
 | local | nothing: `uv` and `cargo` on the path, and a kernel of Python 3.12 or newer with IPython |
 | Colab, from the repository | nothing: the header's Open in Colab link, then Run all; the first cell fetches `main`; for another branch, edit its `%env THE_REF=main` line in Colab. Optional secrets: `THE_REPO`, `GITHUB_TOKEN` |
-| Colab, from a [source bundle](glossary.md#source-bundle) | the secret `THE_SOURCE`: the bundle's path under `/content/drive` |
-| Colab, with Drive | also `THE_DRIVE_ROOT`: the folder under `/content/drive` that already holds `store/` |
+| Colab, from a [source bundle](glossary.md#source-bundle) | the secret `THE_SOURCE`: the bundle's path under `/gdrive` |
+| Colab, with Drive | nothing: setup mounts Drive at `/gdrive` and finds `MyDrive/thought-embeddings/res` or `MyDrive/<folder>/thought-embeddings/res`, or makes `MyDrive/Sharables/thought-embeddings/res`. To pick another, the secret `THE_DRIVE_ROOT`: the folder under `/gdrive` that holds `store/` |
+
+On Colab, Drive is the lasting `res/`: `store/` is the [remote tier](glossary.md#tier-remote) of the VM's own
+store, `data/` is `THE_DATA`, and `notebooks/` keeps builds and results. Dataset pins live there too, so a fresh VM
+finds a dataset built on another machine and fetches it instead of building it. A run is found by its key. The
+store stays on the VM's disk: Drive's
+mount is slow for training's many small reads. Run `the store push` once where datasets were built before, and the
+end cell before you leave Colab, so Drive has everything.
 
 The [bootstrap cell](glossary.md#bootstrap-cell) is the same few lines in every Python notebook: on Colab it clones
 the repository, then it runs `notebooks/tools/bootstrap.ipy`, which finds the workspace and loads the host package. The
@@ -77,22 +84,24 @@ Colab, from the same commit or bundle, open `python/experiments/02_experiment_ma
 ![A Rust notebook sends each Rust cell to the Rust kernel, which compiles it into a small library beside a template
 built once per machine by setup.sh, runs it on the device and shows its last value](img/notebooks-rust.svg)
 
-A Rust notebook runs its cells on the [Rust kernel](glossary.md#rust-kernel), `the-rust`. Colab runs only Python
-kernels, so the notebook opens on Python 3, and its first two cells hold shell lines and IPython commands, no Python:
+A Rust notebook is for reading the code. It runs on your own machine, on the [Rust kernel](glossary.md#rust-kernel),
+`the-rust`, with Rust cells only. Long GPU work (training plans, evaluations, experiments) belongs in the Python
+notebooks, which also run on Colab; each Rust walkthrough has a Python twin.
 
-| Cell | What it does |
-| --- | --- |
-| 1 | on Colab, fetches the repository at `THE_REF` into `/content/thought-embeddings`, on every run; links `.workspace` to the workspace |
-| 2 | `notebooks/kernel/setup.sh --install` installs Rust and evcxr and builds the kernel once per machine; `notebooks/kernel/attach.ipy` starts it and sends it every later cell |
-| 3 on | plain Rust |
+Build the kernel once per machine with `notebooks/kernel/setup.sh --install`, then open the notebook on the kernel
+**Rust (the)** and run it from the top.
 
-[evcxr](glossary.md#evcxr) runs the cells. They build on the [helper crate](glossary.md#helper-crate),
-`the-notebook`, imported as `nb`: it re-exports the [facade](glossary.md#facade) `the`, `polars` and `plotly`. The
-kernel has never run on Colab itself.
+[evcxr](glossary.md#evcxr) runs the cells. Each cell calls the [facade](glossary.md#facade) `the` itself
+(`the::train::plan`, `the::train::run`, `the::train::evaluate`), so you read every step. The
+[helper crate](glossary.md#helper-crate), `the-notebook`, imported as `nb`, only shows values: tables, figures and
+report cards. It re-exports `the`, `polars` and `plotly`.
+
+The kernel carries each cell's variables to the next, and it can carry only values that own their data. In a cell
+you write, keep an owned value (`.clone()`, `.to_vec()`), and keep a borrowed one inside a `{ }` block.
 
 [`notebooks/kernel/README.md`](../notebooks/kernel/README.md) has the set-up, the first cell, what stops a notebook
 and a kernel that refuses to start. [`notebooks/rust/the-notebook/README.md`](../notebooks/rust/the-notebook/README.md)
-has what a cell calls and the rule for the helper crate's own lock.
+has what the helper crate shows and the rule for its own lock.
 
 ## Reading results
 
@@ -135,7 +144,8 @@ rows of depth 0.
 to the text](img/notebooks-writing.svg)
 
 Edit a Python notebook as [percent text](glossary.md#percent-text), never as JSON. Only `.ipynb` files are
-committed. A Rust notebook is edited as the `.ipynb` itself: `to-text`, `from-text` and `stamp` skip it.
+committed. A Rust notebook is edited as the `.ipynb` itself: `to-text` and `from-text` skip it, and `stamp` gives
+it the Rust kernel's spec and no Colab link.
 
 ```sh
 export THE_NO_DOTENV=1; alias nb='uv run --project notebooks python notebooks/tools/nb.py'
@@ -152,7 +162,7 @@ uv run --project notebooks python -m pytest notebooks/tests -q -p no:cacheprovid
 | cells out of order, an edited bootstrap cell, kept outputs, a home path | every Python notebook has one stamped form |
 | markdown that looks like a result number | a number appears only on the system's card or a figure, with its basis |
 | `the_colab` in a child cell; `the.<name>` or `the_notebook.` in a host cell, even in a comment | routing reads the cell's text |
-| in a Rust notebook: a line that starts with `%`, `!` or `:`; a first code cell that does not begin `use the_notebook as nb;`; a cell `rustfmt` would change | every cell is plain Rust; only its syntax is checked |
+| in a Rust notebook: a Colab link; a line that starts with `%`, `!` or `:`; a first code cell that does not begin `use the_notebook as nb;`; a cell `rustfmt` would change | it runs on your own machine, and every cell is plain Rust; only its syntax is checked |
 
 ## When a notebook stops
 
@@ -162,9 +172,10 @@ A stop is one plain line with no traceback. The cell that printed it says where 
 | --- | --- | --- |
 | `No workspace found.` | locally, the notebook is outside the workspace | open it from inside the workspace |
 | `Could not get <ref> of <repo>.` | a private repository without `GITHUB_TOKEN`, or a `THE_REF` that does not exist | add the secret, with notebook access, or fix the ref |
-| `the-rust: refused: ...` (Rust) | the Rust kernel is not built, or is older than a source | read cell 2's output above it; run cell 2 again |
+| `the-rust: refused: ...` (Rust) | the Rust kernel is not built, or is older than a source | run `notebooks/kernel/setup.sh` in a terminal, then restart the kernel |
 | `gpu='cuda' needs an NVIDIA GPU` | the form names a backend the runtime lacks | set `gpu` to `auto`, or choose a GPU runtime |
-| `... holds no store/` | the drive root is one folder too high or too low | point `THE_DRIVE_ROOT` at the folder that holds `store/` |
+| `... holds no store/` | `THE_DRIVE_ROOT` names a folder one level too high or too low | point it at the folder that holds `store/` |
+| `several drive roots hold a store/ or data/` | two `thought-embeddings/res` folders on Drive | name one with the secret `THE_DRIVE_ROOT` |
 | `the 'the' kernel died` | the child crashed or ran out of memory; its variables are gone | run the setup cell again, then the cells after it |
 | `the session has ended: run the setup cell again` | a cell ran after the end cell | run the setup cell again |
 | `No plan <key> in this store or its tier` (Python) | the plan was not pushed, or the tier is another folder | plan with `--push-inputs` to the same tier |

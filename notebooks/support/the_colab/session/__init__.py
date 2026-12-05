@@ -4,7 +4,7 @@ Note:
     Off Colab the defaults never touch the owner's real state: the store is the scratch store under `res/notebooks/`
     (the real `res/store` needs `store='workspace'`), no tier is attached unless one is named, no child reads `.env`,
     and nothing is cloned. The host's own environment gets the same `THE_*` values as the children, so a `!the` or
-    `%%bash` cell sees the session's store and no tier.
+    `%%bash` cell sees the session's store, and its tier when one is attached.
 """
 
 from __future__ import annotations
@@ -123,11 +123,13 @@ def setup(  # noqa: PLR0913 - the notebook-facing signature, every argument keyw
         binary (bool): The `the` binary is on the path of the host's and the children's commands.
         rust (bool): cargo is on the path of the host's and the children's commands (rustup installs it on Colab).
         store (str): 'scratch', 'workspace' (the real `res/store`) or an absolute path.
-        drive (bool): On Colab, mount Drive and use its tier and builds folder.
-        drive_root (str): The Drive folder holding store/, relative to the mount; '' reads `THE_DRIVE_ROOT`.
+        drive (bool): On Colab, mount Drive and use its tier, data, parity and builds folders.
+        drive_root (str): The Drive folder holding store/, relative to the mount; '' reads `THE_DRIVE_ROOT`, else
+            finds `MyDrive/thought-embeddings/res` or `MyDrive/<folder>/thought-embeddings/res`, else makes
+            `MyDrive/Sharables/thought-embeddings/res`.
         tier (str | os.PathLike[str] | None): An explicit tier folder; `None` uses Drive's store/ when attached.
         dotenv (bool): Copy `THE_DATA`, `THE_PARITY` and the hub settings from the workspace's `.env` (never a store
-            or a tier; children still never read the file).
+            or a tier; children still never read the file). With Drive, its `data/` and `parity/` win over the file.
         analysis_gpu (bool): Install the GPU analysis extra (CuPy) into the child's environment.
         route (str): How plain cells reach the child, passed to the bridge.
         params (dict[str, object] | None): The notebook's parameters (JSON values).

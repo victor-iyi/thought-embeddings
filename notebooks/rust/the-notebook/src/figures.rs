@@ -47,6 +47,11 @@ impl Figure {
 
 /// The layout every figure shares: the palette's text and grid on a transparent page, `title`, axis titles.
 fn layout(palette: &Palette, title: &str, x: &str, y: &str) -> Layout {
+  themed(Layout::new(), palette, title, x, y)
+}
+
+/// `base` with the shared theme set over it: what `base` set beside the theme (a bar mode, a range) stays.
+fn themed(base: Layout, palette: &Palette, title: &str, x: &str, y: &str) -> Layout {
   let axis = |text: &str| {
     Axis::new()
       .title(Title::with_text(text))
@@ -54,7 +59,7 @@ fn layout(palette: &Palette, title: &str, x: &str, y: &str) -> Layout {
       .zero_line_color(palette.rule.clone())
   };
 
-  Layout::new()
+  base
     .title(Title::with_text(title))
     .font(Font::new().color(palette.text.clone()))
     .paper_background_color("rgba(0,0,0,0)")
@@ -136,6 +141,48 @@ pub fn curves(
     facts,
     muted: palette.muted.clone(),
   })
+}
+
+// Borrowed, not taken: a cell that moved its plot into the figure could not keep its own variables, since the kernel
+// carries each cell's variables to the next one.
+/// A copy of `plot`, built in a cell from plotly's own traces, themed like every other figure: `title`, the axis
+/// titles `x` and `y`, and the footer from `status`; what the cell set on the layout (a bar mode) stays. Its facts are of [`DATA_KIND`]: a chart of data draws no
+/// retrieval number.
+///
+/// # Examples
+///
+/// ```
+/// use the_notebook as nb;
+/// use nb::plotly::{Bar, Plot};
+///
+/// let mut plot = Plot::new();
+/// plot.add_trace(Bar::new(vec!["S1", "S2"], vec![3, 4]));
+///
+/// let status = nb::Status::new(None, true);
+/// let figure = nb::figures::chart(&plot, "recordings", "subject", "count", &status, &nb::theme::Palette::current());
+///
+/// assert!(figure.facts().fixture);
+/// ```
+#[must_use]
+pub fn chart(plot: &Plot, title: &str, x: &str, y: &str, status: &Status, palette: &Palette) -> Figure {
+  let mut plot = plot.clone();
+  let theme = themed(plot.layout().clone(), palette, title, x, y);
+
+  plot.set_layout(theme);
+
+  let facts = FigureFacts {
+    kind: DATA_KIND.to_owned(),
+    status: status.to_string(),
+    scratch: status.scratch(),
+    fixture: status.fixture(),
+    ..FigureFacts::default()
+  };
+
+  Figure {
+    plot,
+    facts,
+    muted: palette.muted.clone(),
+  }
 }
 
 /// The held-out scores of `metric` on gallery `label`, one point per run with its interval, its chance level (a
@@ -370,12 +417,15 @@ pub const SCORE_KIND: &str = "score";
 /// The kind of a figure of training curves, which draws no retrieval number.
 pub const CURVES_KIND: &str = "curves";
 
+/// The kind of a figure of data a cell built: counts, lengths, samples; it draws no retrieval number.
+pub const DATA_KIND: &str = "data";
+
 /// What a figure stands on, shown under it and carried in its JSON as `layout.meta.the`: its kind and, for retrieval
 /// numbers, the dataset, gallery, basis, chance level and query count, the status strip, and the scratch and fixture
 /// marks.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct FigureFacts {
-  /// [`SCORE_KIND`] or [`CURVES_KIND`].
+  /// [`SCORE_KIND`], [`CURVES_KIND`] or [`DATA_KIND`].
   pub kind: String,
   /// The dataset the numbers were measured on.
   #[serde(skip_serializing_if = "Option::is_none")]

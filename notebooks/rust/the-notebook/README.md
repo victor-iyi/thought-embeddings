@@ -1,44 +1,40 @@
 # the-notebook
 
-Small, non-generic helpers for the Rust notebooks. The kernel `the-rust` (`notebooks/kernel`) adds this crate, so a
-notebook's first cell says `use the_notebook as nb;`. Every cell is plain Rust in the evcxr style: variables live
-across cells, and the last expression of a cell shows itself. A cell is a line or two:
+What the Rust notebooks show: tables, figures, report cards and their colours. The kernel `the-rust`
+(`notebooks/kernel`) adds this crate, so a notebook's first cell says `use the_notebook as nb;`. Every cell is plain
+Rust in the evcxr style: variables live across cells, and the last expression of a cell shows itself.
+
+The work itself is never here. A Rust notebook is for reading the code, so its cells call the system directly, and
+this crate only turns what those calls return into something to look at:
 
 ```rust
 use the_notebook as nb;
 
-let book = nb::must(nb::open());
-```
+use nb::the;
 
-```rust
-let plan = nb::must(book.plan("demo", "demo"));
+let plan = nb::must(the::train::plan(&store, &catalog, "demo", "demo", &Default::default(), &provider, &cancel));
 
-nb::table(&nb::must(book.plan_frame(&plan)))
+nb::table(&nb::must(nb::plans::frame(&store, &plan)))
 ```
 
 ## What a cell calls
 
 | Call | What it does |
 | --- | --- |
-| `nb::open()` | opens the session's context from the environment, once: `&'static Context`, kept for later cells |
 | `nb::must(result)` | the value, or the notebook stops with the error's text |
 | `nb::stop(why)` | writes `STOP: why` on the error stream and ends the cell's process with status 1 |
-| `book.plan(experiment, dataset)` | plans: nothing trains |
-| `book.plan_frame(&plan)` | the plan as a frame |
-| `book.run(&planned)` | trains a run, or finds its record |
-| `book.evaluate(&run)` | the held-out report, done once |
-| `book.trained_on(&run)`, `book.status_of(&run)` | the device the run trained on, and the status strip that names it |
-| `book.scalars(&run)`, `nb::runs::report_rows(&report, &label)` | a run's curves and a report's cards as frames |
-| `book.devices()`, `nb::devices::backends()` | the devices and the backends of this build |
+| `nb::plans::frame(&store, &plan)` | a plan as a frame, with whether the store holds each run's record |
+| `nb::devices::backends()`, `nb::devices::devices(&settings)` | the backends of this build, and its devices as a frame |
+| `nb::report::RunLabel::new(&key, &spec, fixture)` | how frames and figures name a run |
+| `nb::runs::report_rows(&report, &label)` | a report's cards as frames' rows: `.scores()`, `.floors()` |
+| `nb::Status::new(device, fixture)` | the status strip a figure carries; `.run(&label)`, `.report(&report)` add to it |
 
 > [!IMPORTANT]
 > A failed `?` does not stop a notebook: the kernel prints it and runs the next cell. The end of the cell's process
 > is the one stop every front end keeps, so a cell takes a value with `nb::must`.
 
-evcxr links this crate into each cell's library, so each cell has its own copy of every static. A cell run again
-opens an equal context without an error, and the `book` an earlier cell kept serves later cells. For the same reason
-`book.plan`, `book.run` and `book.evaluate` set the compute runtime up before they compute; a cell that makes tensors
-itself calls `book.runtime()` first.
+evcxr links this crate and the facade into each cell's library, so each cell has its own copy of every static:
+`notebooks/kernel/README.md` says what that asks of a cell, and `tests/evcxr.rs` shows it.
 
 ## Values that show themselves
 
@@ -56,13 +52,10 @@ A figure is HTML that loads plotly.js from its CDN when the page lacks it.
 
 | Module | What it holds |
 | --- | --- |
-| `kernel` | `open`, `stop`, `must` |
-| `context`, `env` | the store, catalogue, model registry, device and cancel token, opened from the environment |
+| `kernel` | `stop`, `must` |
 | `devices` | the devices and backends of this build, as a frame |
-| `plans` | plan an experiment, a plan as a frame |
-| `runs` | train a planned run, evaluate it, its report as text and frames, scalars |
-| `report` | a report's cards as frames |
-| `stages` | the guard that writes a stage's marks |
+| `plans` | a plan as a frame |
+| `runs`, `report` | a report's cards as text and as frames; `RunLabel` |
 | `output`, `display` | values that show themselves, and the HTML behind them |
 | `figures`, `theme` | training curves and held-out score figures in the dashboard's colours |
 | `metrics` | the metric names frames and figures use (`top-1`, `MRR`, ...) |
@@ -75,29 +68,9 @@ It re-exports the facade (`nb::the`), `polars`, `plotly`, `rayon` and `serde_jso
 - Every score frame row carries its chance level, its basis and how many floors it cleared. A score figure refuses a
   row without its chance level, basis, value or interval.
 - A figure is shown with the status strip in its footer: the device (Flex and Metal are the checked backends; any
-  other is a first run), encoder parity, and the scratch and fixture marks. A strip is built from records, never typed.
-- A plan, a run and an evaluation each open a stage. A run or an evaluation the store already held is marked `hit`; a
-  plan only when this store already pinned the very plan returned. The marks are written only when `THE_NB_SESSION`
-  names a folder.
-
-## Environment
-
-`nb::open()` needs nothing set. With no variable it works in the demo workspace, which it writes (or finds unchanged)
-at `res/notebooks/rust-demo` of the repository this crate was built in, with the demo's own store, marked as a
-fixture, on the device `auto`.
-
-| Variable | What it names | When unset |
-| --- | --- | --- |
-| `THE_NB_WORKSPACE` | the working workspace | the demo workspace |
-| `THE_STORE` | the local store | `res/store` in the working workspace |
-| `THE_NB_DEVICE`, else `THE_DEVICE` | the device (`metal`, `cuda:0`, `flex`) | `auto` |
-| `THE_NB_FIXTURE` | `1`: the workspace holds synthetic data | a fixture only for the demo workspace |
-| `THE_NB_TIER` | a folder attached as the store's remote tier | no tier |
-| `THE_NB_SESSION` | a folder for the stage marks (`stages.jsonl`) | no marks |
-| `THE_NB_ROOT` | the repository workspace, for the dashboard's colours | the built-in copy of the colours |
-
-Every path must be absolute. The demo's data lives in its own store, so a `THE_STORE` that names another folder is
-refused there. `THE_STORE_REMOTE` is not read.
+  other is a first run), encoder parity, and the scratch and fixture marks. A strip is built from records; the one
+  value a notebook states is the fixture mark, for a demo or fixture workspace it opened.
+- The dashboard's colours come from the repository this crate was built in, else from a built-in copy.
 
 ## Features
 
