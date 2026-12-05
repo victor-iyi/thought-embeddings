@@ -630,12 +630,14 @@ fn embed_counts_every_role_by_default_and_refuses_what_it_cannot_embed() -> Test
   Ok(())
 }
 
-/// `the weights import WEIGHTS --check REFERENCE` on the fold holding out S1 (split with seed 1), run to its end.
+/// `the weights import WEIGHTS --check REFERENCE` on the fold holding out S1 (split with seed 1) and any `extra`
+/// arguments, run to its end.
 fn checked(
   made: &the::testing::DemoWorkspace,
   weights: &Path,
   reference: &Path,
   json: bool,
+  extra: &[&str],
 ) -> Result<std::process::Output, Box<dyn std::error::Error>> {
   let recipe = made.root.join("experiments/recipes/demo.toml");
   let mut args = vec![
@@ -661,6 +663,7 @@ fn checked(
     arg(reference)?,
   ]);
   args.extend(["--held-out", "S1", "--seed", "1"]);
+  args.extend(extra);
 
   Ok(run_in(made, &args)?)
 }
@@ -689,7 +692,7 @@ fn an_imported_model_embeds_the_fold_to_the_rows_a_run_wrote_and_a_changed_vecto
   )?;
 
   // The weights come back through the file, so the model embeds what the run's own model embedded.
-  let clean = checked(&made, &weights, &reference, true)?;
+  let clean = checked(&made, &weights, &reference, true, &[])?;
   assert!(clean.status.success(), "{}", text(&clean.stderr));
 
   let report: Value = serde_json::from_slice(&clean.stdout)?;
@@ -704,7 +707,7 @@ fn an_imported_model_embeds_the_fold_to_the_rows_a_run_wrote_and_a_changed_vecto
   assert_eq!(check["largest"].as_f64(), Some(0.0), "{check}");
   assert_eq!(check["tolerance"], 1e-4);
 
-  let said = text(&checked(&made, &weights, &reference, false)?.stdout);
+  let said = text(&checked(&made, &weights, &reference, false, &[])?.stdout);
 
   assert!(
     said.contains(&format!(
@@ -725,7 +728,7 @@ fn an_imported_model_embeds_the_fold_to_the_rows_a_run_wrote_and_a_changed_vecto
   let tampered = dir.path().join("tampered.npz");
   changed.write(&tampered)?;
 
-  let failed = checked(&made, &weights, &tampered, true)?;
+  let failed = checked(&made, &weights, &tampered, true, &[])?;
   assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
 
   let report: Value = serde_json::from_slice(&failed.stdout)?;
@@ -738,10 +741,103 @@ fn an_imported_model_embeds_the_fold_to_the_rows_a_run_wrote_and_a_changed_vecto
   assert_eq!(differing[0]["content_id"], changed.readings.stimulus(3));
   assert!(differing[0]["largest"].as_f64().is_some_and(|largest| largest > 0.4));
 
-  let said = text(&checked(&made, &weights, &tampered, false)?.stdout);
+  let said = text(&checked(&made, &weights, &tampered, false, &[])?.stdout);
 
   assert!(said.contains("NOT within tolerance"), "{said}");
   assert!(said.contains("differs: unit "), "{said}");
+
+  Ok(())
+}
+
+#[test]
+fn a_check_splits_the_fold_over_the_tasks_the_reference_names() -> TestResult {
+  let (dir, made) = demo()?;
+  let recipe = made.root.join("experiments/recipes/demo.toml");
+  let reference = dir.path().join("reference.npz");
+  let weights = dir.path().join("m.safetensors");
+
+  // A run on one of the dataset's two tasks: its fold, and the transforms fitted on it, hold no reading of the other.
+  let trained = json_in(
+    &made,
+    &[
+      "train",
+      "run",
+      "--recipe",
+      arg(&recipe)?,
+      "--scratch",
+      "--dataset",
+      "demo",
+      "--held-out",
+      "S1",
+      "--seed",
+      "1",
+      "--tasks",
+      "read",
+    ],
+  )?;
+  let run = trained["run"].as_str().ok_or("the run's key")?;
+
+  json_in(&made, &["embed", run, "--out", arg(&reference)?])?;
+  json_in(
+    &made,
+    &[
+      "weights",
+      "export",
+      run,
+      "--format",
+      "safetensors",
+      "--out",
+      arg(&weights)?,
+    ],
+  )?;
+
+  // With no `--tasks` the check reads the run's one task from the reference and reproduces every value.
+  let clean = checked(&made, &weights, &reference, true, &[])?;
+  assert!(clean.status.success(), "{}", text(&clean.stderr));
+
+  let report: Value = serde_json::from_slice(&clean.stdout)?;
+  let check = &report["check"];
+
+  assert_eq!(check["tasks"], serde_json::json!(["read"]), "{report}");
+  assert_eq!(check["tasks_from"], "reference");
+  assert_eq!(check["missing_in_reference"], 0, "{check}");
+  assert_eq!(check["largest"].as_f64(), Some(0.0), "{check}");
+
+  let said = text(&checked(&made, &weights, &reference, false, &[])?.stdout);
+  assert!(
+    said.contains("on the fold holding out S1 over tasks read (from the reference):"),
+    "{said}"
+  );
+
+  // The run's own task named with `--tasks` reproduces it the same way.
+  let named = checked(&made, &weights, &reference, true, &["--tasks", "read"])?;
+  assert!(named.status.success(), "{}", text(&named.stderr));
+
+  let report: Value = serde_json::from_slice(&named.stdout)?;
+  assert_eq!(report["check"]["tasks_from"], "flag", "{report}");
+  assert_eq!(report["check"]["largest"].as_f64(), Some(0.0), "{report}");
+
+  // A reference of the held-out subject alone carries only that subject's tasks, so they are not taken on trust.
+  let test_only = dir.path().join("test.npz");
+  json_in(&made, &["embed", run, "--role", "test", "--out", arg(&test_only)?])?;
+
+  let refused = checked(&made, &weights, &test_only, false, &[])?;
+  assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stdout));
+  assert!(text(&refused.stderr).contains("--tasks"), "{}", text(&refused.stderr));
+
+  // Naming both tasks builds a fold the run never had: its extra readings are counted and the check fails.
+  let widened = checked(&made, &weights, &reference, true, &["--tasks", "listen,read"])?;
+  assert_eq!(widened.status.code(), Some(1), "{}", text(&widened.stderr));
+
+  let report: Value = serde_json::from_slice(&widened.stdout)?;
+  let check = &report["check"];
+
+  assert_eq!(check["tasks"], serde_json::json!(["listen", "read"]), "{report}");
+  assert!(
+    check["missing_in_reference"].as_u64().is_some_and(|extra| extra > 0),
+    "{check}"
+  );
+  assert_eq!(check["within_tolerance"], false);
 
   Ok(())
 }

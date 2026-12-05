@@ -75,6 +75,10 @@ pub struct ImportArgs {
   /// With `--check`: which readings of the fold are compared.
   #[arg(long, value_parser = closed::<EmbedRole>(), default_value_t = EmbedRole::All, requires = "check")]
   role: EmbedRole,
+  /// With `--check`: the tasks the run was split over [default: the tasks the reference's rows carry, else every task
+  /// of the dataset]. Name them when the reference holds only some of the run's tasks.
+  #[arg(long, value_delimiter = ',', value_name = "TASK,..", requires = "check")]
+  tasks: Option<Vec<String>>,
 }
 
 /// What `import --json` prints.
@@ -149,6 +153,7 @@ pub fn import(cli: &Cli, args: &ImportArgs, cancel: &Cancel) -> Result<ExitCode>
         protocol: args.protocol.map(ProtocolName::name),
         seed: args.seed,
         roles: args.role.roles(),
+        tasks: args.tasks.as_deref(),
       };
 
       // Embedded as a run's held-out rows are, by a copy that records no graph: the model as built records one on the
