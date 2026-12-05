@@ -137,8 +137,8 @@ pub fn built() -> usize {
 EOF
 }
 
-# Runs the toolchain's cargo in the template's scratch crate as evcxr runs it: cargo and rustc by path, the target
-# folder inside the scratch crate, the host triple named, evcxr's flags.
+# Runs the toolchain's cargo command $1 (more arguments after it) in the template's scratch crate as evcxr runs it:
+# cargo and rustc by path, the target folder inside the scratch crate, the host triple named, evcxr's flags.
 kernel_cargo() {
   local sysroot host
   sysroot="$(rustc --print sysroot)"
@@ -151,8 +151,16 @@ kernel_cargo() {
     export CARGO_TARGET_DIR=target CARGO_BUILD_BUILD_DIR=target RUSTC="$sysroot/bin/rustc"
     RUSTFLAGS="$(kernel_rustflags "$FEATURES")"
     export RUSTFLAGS
-    "$sysroot/bin/cargo" "$1" --target "$host"
+    "$sysroot/bin/cargo" "$@" --target "$host"
   )
+}
+
+# tracel-llvm-bundler (under the CUDA backend) has cargo watch the mark it leaves on the bundle it installs, and
+# writes that mark on its first run: cargo then takes the run as stale, and the next build would compile every crate
+# above it again. The mark is an empty file; dated back to the build's start (the file $1), it no longer looks new.
+settle_llvm_bundle() {
+  find "${XDG_DATA_HOME:-$HOME/.local/share}/tracel" "$HOME/Library/Application Support/tracel" \
+    -name .tracel-llvm-installed -newer "$1" -exec touch -r "$1" {} + 2>/dev/null || true
 }
 
 # The packages of the lock file $1, one per line and sorted: name, version, checksum.
@@ -225,17 +233,22 @@ from (${drifted%; }). Re-derive that lock (its README says how) and run this aga
 
   # The second pass is the one evcxr runs for the message of a cell that does not compile: run here once, it costs
   # such a cell seconds instead of a check of every dependency.
-  if ! { kernel_cargo build && kernel_cargo check; } 2>&1 | tee "$POOL/build.log"; then
+  if ! { kernel_cargo build && settle_llvm_bundle "$stamp" && kernel_cargo check; } 2>&1 | tee "$POOL/build.log"; then
     stop template "failed after $(($(date +%s) - began)) s: cargo's lines above say why ($POOL/build.log keeps them)"
   fi
 
   say template "built in $(($(date +%s) - began)) s"
 
-  # Cargo's own answer: asked to build again, it must find nothing to compile.
-  again="$(kernel_cargo build 2>&1)" || stop check "failed: cargo could not build again right after the build: $again"
+  # Cargo's own answer: asked to build again, it must find nothing to compile. Verbose, it names each crate it finds
+  # dirty and why, and the first of those go into the message.
+  again="$(kernel_cargo build --verbose 2>&1)" \
+    || stop check "failed: cargo could not build again right after the build: $again"
+  printf '%s\n' "$again" >"$POOL/check.log"
   compiled="$(printf '%s\n' "$again" | command grep -c '^ *Compiling' || true)"
   if [[ "$compiled" != "0" ]]; then
-    stop check "failed: cargo compiled $compiled crates again right after the build, so a kernel start would build"
+    stop check "failed: cargo compiled $compiled crates again right after the build, so a kernel start would build. \
+Cargo's first reasons: $(printf '%s\n' "$again" | command grep -m 3 '^ *Dirty ' | sed 's/^ *//' | tr '\n' ' ')\
+($POOL/check.log keeps them all)"
   fi
 
   # Cargo drops from the seeded lock what these features do not use, and adds the wrapper's two crates. Any other

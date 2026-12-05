@@ -115,9 +115,11 @@ kernel does not use it.
 ## Not proven
 
 > [!WARNING]
-> Everything above was measured on one Mac with the `metal` build. These have not been run:
+> Everything above was measured on one Mac with the `metal` build. The `cuda` build was built and started, with no GPU,
+> in an arm64 container with the CUDA 12.6 toolkit: a kernel start compiled nothing. These have not been run:
 
-- CUDA and Colab: the `cuda` build, the pinned x86_64 downloads in a real Colab VM, and Colab's page itself.
+- CUDA on a GPU and Colab: a `cuda` kernel on a real GPU, the pinned x86_64 downloads in a real Colab VM, and Colab's
+  page itself.
 - The kernel in a browser: only headless runs (`jupyter nbconvert --execute`) were made, on Python 3 through the
   setup cells as well as on the kernel itself.
 - A Jupyter started where a compiler variable (`CC`, `CFLAGS`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, ...) differs

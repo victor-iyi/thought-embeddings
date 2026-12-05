@@ -310,10 +310,12 @@ clone_template() {
   find "$POOL" -maxdepth 1 -name "$(basename "$slot").new.*" -exec rm -rf {} +
   rm -rf "$slot"
 
+  # The copy keeps every file's time: cargo compares them, and a file that looks newer than the build that used it
+  # makes a kernel start compile its crate again, and every crate above it.
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    command cp -cR "$TEMPLATE" "$slot.new.$$"
+    command cp -cRp "$TEMPLATE" "$slot.new.$$"
   else
-    command cp -R --reflink=auto "$TEMPLATE" "$slot.new.$$"
+    command cp -R --preserve=mode,timestamps,links --reflink=auto "$TEMPLATE" "$slot.new.$$"
   fi
 
   mv "$slot.new.$$" "$slot"
