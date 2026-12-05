@@ -3,7 +3,7 @@
 // Each panel aborts its read when a newer one starts, and a pan keeps the mounted head, only giving it new values.
 
 import { getFrame } from '../../parts/binary.js';
-import { el } from '../../parts/dom.js';
+import { el, iconSummary } from '../../parts/dom.js';
 import { spectrogramFigure } from '../../parts/spectrogram.js';
 import { dataTable } from '../../parts/table.js';
 import { mountTopomap } from '../../parts/topomap.js';
@@ -154,7 +154,7 @@ export function bandsPanel(base) {
     const table = el(
       'details',
       null,
-      el('summary', { text: 'The values as a table' }),
+      iconSummary('table', 'The values as a table'),
       dataTable({
         caption: `Band power per channel (${header.unit})`,
         columns: [{ key: 'name', label: 'channel', numeric: false }, { key: 'kind', label: 'kind', numeric: false }, ...bands.map((b, i) => ({ key: `b${i}`, label: b.name, digits: 2 }))],

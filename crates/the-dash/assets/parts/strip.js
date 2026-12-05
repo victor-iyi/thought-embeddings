@@ -136,7 +136,7 @@ function nameAtEnds(references, py) {
   const overflow = placed.length ? Math.max(0, placed.at(-1).at - 1) : 0;
 
   return placed.map(({ reference, at }) =>
-    el('span', { class: `sp-name ${reference.kind ?? ''}`.trim(), style: { top: `${(Math.min(1, Math.max(0, at - overflow)) * 100).toFixed(1)}%` }, text: reference.label }),
+    el('span', { class: `sp-name ${reference.kind ?? ''}`.trim(), style: { top: `${(Math.min(1, Math.max(0, at - overflow)) * 100).toFixed(1)}%` }, title: reference.label, text: reference.label }),
   );
 }
 

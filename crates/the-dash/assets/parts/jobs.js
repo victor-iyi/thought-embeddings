@@ -4,7 +4,7 @@
 
 import { askJob, jobLog, listJobs } from '../api.js';
 import { jobStateChip } from './chips.js';
-import { button, duration, el } from './dom.js';
+import { button, duration, el, iconSummary } from './dom.js';
 import { commandBox, commandOf, confirmDialog, controlOn, refusal } from './launch.js';
 
 /** The most characters of one job's log the page holds; older text is cut at a line break. */
@@ -321,7 +321,7 @@ export class JobRow {
     this.actions = el('span', { class: 'job-actions row' });
     this.message = el('span', { class: 'job-message small', role: 'status', 'aria-live': 'polite' });
     this.command = commandBox('Command');
-    this.details = el('details', { class: 'job-details' }, el('summary', { text: 'Log' }));
+    this.details = el('details', { class: 'job-details' }, iconSummary('terminal', 'Log'));
     this.details.addEventListener('toggle', () => this.showLog(this.details.open));
     this.node = el(
       'li',

@@ -26,7 +26,7 @@ const CSS = `
   border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; text-align: left; cursor: pointer; font: inherit;
   box-shadow: var(--shadow-card); overflow: hidden; transition: transform 140ms ease, border-color 140ms ease; }
 .np-tile::after { content: ''; position: absolute; inset: auto 0 0 0; height: 3px; background: var(--tone); opacity: 0.8; }
-.np-tile:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--tone) 50%, var(--rule)); }
+.np-tile:hover { border-color: color-mix(in srgb, var(--tone) 50%, var(--rule)); }
 .np-tile:focus-visible { outline: 2px solid var(--tone); outline-offset: 2px; }
 .np-tile b { margin-top: var(--space-2); font-size: 1.9rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
 .np-tile-words { font-size: var(--text-sm); color: var(--text-muted); }

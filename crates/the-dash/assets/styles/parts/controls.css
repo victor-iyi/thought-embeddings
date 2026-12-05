@@ -245,6 +245,32 @@
   background: var(--tint-evaluation);
 }
 
+/* A button that is only an icon: square, its name in its tooltip. */
+.button.icon-only {
+  flex: none;
+  width: var(--control);
+  padding: 0;
+}
+
+.button.icon-only.small {
+  width: var(--control-small);
+}
+
+details[open] > summary.button.icon-only {
+  border-color: var(--role-evaluation);
+  background: var(--tint-evaluation);
+}
+
+.button.icon-only[data-done='true'] {
+  border-color: var(--role-model);
+  color: var(--role-model);
+}
+
+.button.icon-only[data-done='false'] {
+  border-color: var(--role-caution);
+  color: var(--role-caution);
+}
+
 details > summary.button {
   list-style: none;
 }

@@ -188,7 +188,7 @@ const CSS = `
 .cp-chosen { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-2); }
 .cp-card { display: grid; gap: 6px; padding: var(--space-3); border: 1px solid var(--rule); border-top: 3px solid var(--tone); border-radius: 10px; background: var(--surface);
   color: var(--text); text-decoration: none; transition: border-color 120ms ease, transform 120ms ease; }
-.cp-card:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--tone) 50%, var(--rule)); border-top-color: var(--tone); }
+.cp-card:hover { border-color: color-mix(in srgb, var(--tone) 50%, var(--rule)); border-top-color: var(--tone); }
 .cp-card-top { display: flex; align-items: center; gap: 8px; }
 .cp-card-name { font-size: var(--text-md); }
 .cp-card-where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

@@ -230,7 +230,7 @@ export function explorer(spaces, context, { onKey }) {
         meta: bytesWords(entry.bytes),
         mono: true,
         sub: [
-          entry.pins.length ? el('span', { class: 'sx-pin', title: `pinned as ${entry.pins.join(', ')}` }, glyph(GLYPH.pin), entry.pins.length === 1 ? entry.pins[0] : `${entry.pins.length} pins`) : null,
+          entry.pins.length ? el('span', { class: 'sx-pin', title: `pinned as ${entry.pins.join(', ')}` }, glyph(GLYPH.pin), el('span', { text: entry.pins.length === 1 ? entry.pins[0] : `${entry.pins.length} pins` })) : null,
           `${count(entry.files)} ${entry.files === 1 ? 'file' : 'files'}`,
           Number.isFinite(entry.age_ms) ? ` · ${ago(entry.age_ms)}` : '',
         ],

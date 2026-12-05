@@ -7,8 +7,8 @@ use rayon::prelude::*;
 use the_ir::EventKind;
 use the_ir::layout::{NONE, event, extent};
 
-use super::Frame;
 use super::source::Source;
+use super::{Frame, UNSET};
 use crate::epochs::{epoch, segment};
 use crate::error::ViewError;
 use crate::table::at;
@@ -262,7 +262,8 @@ impl Frame {
     )
   }
 
-  /// The sources `rows` read, sorted, and each one's [`SourceFacts`], read in parallel over sources.
+  /// The sources `rows` read, sorted, and each one's [`SourceFacts`], read in parallel over sources; a row the frame does
+  /// not hold reads none.
   ///
   /// # Errors
   ///
@@ -270,7 +271,9 @@ impl Frame {
   fn source_facts(&self, rows: &[u32]) -> Result<(Vec<usize>, Vec<SourceFacts>), ViewError> {
     let mut wanted: Vec<usize> = rows
       .iter()
-      .filter_map(|&row| self.source_of.get(row as usize).map(|&source| source as usize))
+      .filter_map(|&row| self.source_of.get(row as usize).copied())
+      .filter(|&source| source != UNSET)
+      .map(|source| source as usize)
       .collect();
     wanted.sort_unstable();
     wanted.dedup();
@@ -364,5 +367,41 @@ mod tests {
 
     assert_eq!((tally.count, tally.total), (2, 0.0));
     assert!(tally.first.is_nan());
+  }
+
+  /// An epoch the frame does not hold has no facts, and asking about it beside held ones does not fail.
+  #[test]
+  fn an_epoch_the_frame_does_not_hold_has_no_facts() -> Result<(), Box<dyn std::error::Error>> {
+    use the_ir::EventKind;
+
+    use crate::frame::UNSET;
+    use crate::{Epoch, Policy, Signal, View, testing};
+
+    let root = testing::tempdir()?;
+    let store = the_store::Store::open(root.path())?;
+    testing::reading(&store, "reading")?;
+
+    let view = View::open(&store, "reading")?;
+    let spec = Epoch::new(EventKind::Fixation, "eeg")
+      .policy(Policy::First)
+      .onset(0, 100_000_000);
+    let mut frame = view.frame(&view.epochs(&spec)?, &Signal::default())?;
+    let rows: Vec<u32> = frame.all().to_vec();
+
+    // The first epoch's recording is one the view does not select.
+    let mut sources = frame.source_of.to_vec();
+    sources[rows[0] as usize] = UNSET;
+    frame.source_of = sources.into();
+
+    let facts = frame.anchor_facts(&rows)?;
+    let seconds = frame.anchor_seconds(&rows)?;
+
+    assert!(facts[0].is_none() && seconds[0].is_nan());
+    assert!(
+      facts[1..].iter().all(Option::is_some),
+      "the held epochs keep their facts"
+    );
+
+    Ok(())
   }
 }

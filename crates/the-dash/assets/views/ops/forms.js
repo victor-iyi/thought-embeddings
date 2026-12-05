@@ -220,7 +220,7 @@ const LENS_ROLES = [
   ['test', 'test: the scored rows, never seen while fitting'],
   ['validation', 'validation: the rows that chose the model'],
   ['train', 'train: the rows the model fitted'],
-  ['calibration', 'calibration: label-free enrollment rows'],
+  ['calibration', 'calibration: label-free enrollment rows (only runs that calibrate have them)'],
 ];
 
 /** The projections a lens makes. */
@@ -231,7 +231,12 @@ const LENS_METHODS = [
 
 /** The Lens form: one run's 3D projection and property report, for the Space page and the run's Properties tab. */
 function lensForm(context, options, started) {
-  const runs = [...context.stream.runs.values()].map((row) => row.id ?? row.key).filter(Boolean);
+  // Only a finished run has the embeddings a lens reads; any other would start a job that fails at once.
+  const runs = [...context.stream.runs.values()]
+    .filter((row) => row.state === 'finished')
+    .sort((a, b) => (b.started_unix_ms ?? 0) - (a.started_unix_ms ?? 0))
+    .map((row) => row.id ?? row.key)
+    .filter(Boolean);
   const state = { run: runs[0] ?? '', role: 'test', method: 'pca' };
   const run = suggest('lens-run', runs, state.run, (event) => {
     state.run = event.target.value.trim();
@@ -239,7 +244,7 @@ function lensForm(context, options, started) {
   }, 'a run id, name or key prefix');
   const launch = launcher(context, {
     label: 'Run the lens',
-    actions: () => (state.run ? [{ kind: 'lens_run', run: state.run, role: state.role, method: state.method }] : { error: 'Name a run that has been scored.' }),
+    actions: () => (state.run ? [{ kind: 'lens_run', run: state.run, role: state.role, method: state.method }] : { error: 'Name a finished run: only a finished run has embeddings to read.' }),
     onStarted: started,
   });
 

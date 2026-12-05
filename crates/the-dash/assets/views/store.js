@@ -75,7 +75,7 @@ export async function mount(root, context) {
   browse.inspect(inspectorEmpty());
 
   const viewButton = (view, words) =>
-    el('button', { type: 'button', 'aria-pressed': String(state.view === view), title: `${words} view`, onclick: () => setView(view) }, glyph(VIEW_GLYPHS[view]), el('span', { text: words }));
+    el('button', { type: 'button', 'aria-pressed': String(state.view === view), title: `${words} view`, 'aria-label': `${words} view`, onclick: () => setView(view) }, glyph(VIEW_GLYPHS[view]));
   const views = el('div', { class: 'segmented sx-views', role: 'group', 'aria-label': 'View' });
 
   /** Shows the columns or the space view, focused where the columns are. */

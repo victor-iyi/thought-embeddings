@@ -3,7 +3,7 @@
 // always the server's own (`GET /api/ops/command`), so the page never builds one of its own.
 
 import { ApiError, controlToken, opsCommand, startJob } from '../api.js';
-import { button, el, field as formField, icon, toast } from './dom.js';
+import { button, copyButton, el, field as formField, icon, toast } from './dom.js';
 
 /** How long the preview waits after the last change of a form before it asks the server for the command. */
 const PREVIEW_WAIT_MS = 250;
@@ -42,7 +42,7 @@ async function copy(text, target) {
 /** A command line with its copy button; `set(lines)` rewrites it. */
 export function commandBox(label = 'Command') {
   const code = el('code', { class: 'ops-command-text' });
-  const copier = button('Copy', { small: true, onclick: (event) => copy(code.textContent, event.currentTarget) });
+  const copier = copyButton(() => code.textContent, 'Copy the command');
   const node = el('div', { class: 'ops-command' }, el('span', { class: 'ops-command-label', text: label }), code, copier);
 
   return {

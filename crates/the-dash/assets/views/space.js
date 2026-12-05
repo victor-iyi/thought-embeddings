@@ -6,7 +6,7 @@
 
 import { getFrame } from '../parts/binary.js';
 import { get, startJob } from '../api.js';
-import { el, count, emptyState, fixed, onTheme } from '../parts/dom.js';
+import { el, count, emptyState, fixed, iconSummary, onTheme } from '../parts/dom.js';
 import { nextStep } from './common.js';
 import { controlOn, refusal } from '../parts/launch.js';
 import { parseRgb } from '../parts/gl/colormap.js';
@@ -367,7 +367,7 @@ export async function mount(root, context) {
     side.selection.replaceChildren(hint());
     const stage = el('div', { class: 'gl-stage' });
     const stats = el('div', { class: 'space-stats' });
-    const table = el('details', null, el('summary', { text: 'The points as a table' }));
+    const table = el('details', null, iconSummary('table', 'The points as a table'));
 
     root.replaceChildren(
       el(

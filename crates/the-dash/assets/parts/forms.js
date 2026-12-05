@@ -1,6 +1,7 @@
 // The form parts every page may use (their styles are in `styles/parts/forms.css`, each shown in `kit.html`), reached
 // through `dom.js`:
 //   button(label, { kind, small, icon, ...attributes })  kind: 'primary' | 'secondary' (default) | 'danger' | 'ghost'
+//   iconButton(glyph, label, attributes), copyButton(text, label), iconSummary(glyph, label)  icon-only controls
 //   field(label, control, { help, wide })                 a label over its control, with help text under it
 //   checkField(label, { checked, help, ...attributes })   a checkbox and its words, one click target
 //   formGrid(...fields), formRow(...controls)             fields in auto-fitting columns; controls in a wrapping row
@@ -17,6 +18,49 @@ export function button(label, { kind = 'secondary', small = false, icon: glyph, 
   const classes = ['button', kind === 'secondary' ? null : kind, small ? 'small' : null].filter(Boolean).join(' ');
 
   return el('button', { type: 'button', ...attributes, class: [classes, attributes.class].filter(Boolean).join(' ') }, glyph ? icon(glyph) : null, label);
+}
+
+/** A button that is only an icon: `label` is its accessible name and its tooltip. */
+export function iconButton(glyph, label, { small = true, ...attributes } = {}) {
+  return el('button', {
+    type: 'button',
+    title: label,
+    'aria-label': label,
+    ...attributes,
+    class: ['button', 'icon-only', small ? 'small' : null, attributes.class].filter(Boolean).join(' '),
+  }, icon(glyph));
+}
+
+/** A disclosure's summary that is only an icon, `label` its accessible name and its tooltip; pressed while open. */
+export function iconSummary(glyph, label) {
+  return el('summary', { class: 'button icon-only small', title: label, 'aria-label': label }, icon(glyph));
+}
+
+/** A copy button for `text` (or the text `text()` returns): a tick for a moment once copied, a cross if it failed. */
+export function copyButton(text, label = 'Copy') {
+  const node = iconButton('copy', label, {
+    onclick: async () => {
+      let done = true;
+
+      try {
+        await navigator.clipboard.writeText(typeof text === 'function' ? text() : text);
+      } catch {
+        done = false;
+      }
+
+      node.dataset.done = String(done);
+      node.replaceChildren(icon(done ? 'check' : 'cross'));
+      node.title = done ? 'Copied' : 'Copy failed';
+
+      setTimeout(() => {
+        delete node.dataset.done;
+        node.replaceChildren(icon('copy'));
+        node.title = label;
+      }, 1400);
+    },
+  });
+
+  return node;
 }
 
 /** How many fields this page has numbered, so each label names its control. */

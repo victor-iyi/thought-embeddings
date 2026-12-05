@@ -11,7 +11,7 @@ const CSS = `
 .lb-stations { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--space-2); }
 .lb-station { position: relative; display: grid; justify-items: center; gap: 4px; padding: var(--space-3) var(--space-2); border: 1px solid var(--rule); border-radius: var(--radius-small);
   background: var(--surface); color: var(--text); text-decoration: none; transition: transform var(--ease), border-color var(--ease), box-shadow var(--ease); }
-.lb-station:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--role-content) 55%, transparent); box-shadow: var(--shadow-lift); }
+.lb-station:hover { border-color: color-mix(in srgb, var(--role-content) 55%, transparent); box-shadow: var(--shadow-lift); }
 .lb-station:focus-visible { outline: none; box-shadow: var(--ring); }
 .lb-station:not(:last-child)::after { content: ''; position: absolute; top: 50%; right: calc(-1 * var(--space-2)); width: var(--space-2); height: 2px;
   background: color-mix(in srgb, var(--role-content) 45%, transparent); }
@@ -61,7 +61,7 @@ const CSS = `
 .lb-plans { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
 .lb-plan { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-small); background: var(--surface-sunk);
   color: var(--text); text-decoration: none; transition: border-color var(--ease), transform var(--ease); }
-a.lb-plan:hover { border-color: var(--accent); transform: translateY(-1px); }
+a.lb-plan:hover { border-color: var(--accent); }
 .lb-plan-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .lb-plan-foot { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; font-size: var(--text-sm); }
 .lb-shape { display: grid; gap: 4px; padding: var(--space-2) 0; }

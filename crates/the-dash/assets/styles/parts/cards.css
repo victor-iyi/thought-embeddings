@@ -222,7 +222,10 @@
 
 .spark-frame .sp-name {
   position: absolute;
+  right: 0;
   left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-xs);
   line-height: 12px;
   white-space: nowrap;

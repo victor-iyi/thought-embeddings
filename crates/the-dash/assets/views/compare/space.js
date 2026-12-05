@@ -3,7 +3,7 @@
 // unit in the other. Beside them, the linear CKA `the lens compare` stored for the pair, with its chance level and
 // basis, or the command and the job that make it; and the caption that says what the section is not.
 
-import { count, el, fixed, isNumber } from '../../parts/dom.js';
+import { count, el, fixed, iconSummary, isNumber } from '../../parts/dom.js';
 import { startJob } from '../../api.js';
 import { getFrame } from '../../parts/binary.js';
 import { lut } from '../../parts/gl/colormap.js';
@@ -144,7 +144,7 @@ export async function spaces(rows, context) {
 
   const { columns, header } = frame;
   const colour = displacementColours(columns.displacement);
-  const table = el('details', null, el('summary', { text: 'The matched units as a table' }), matchedTable(columns));
+  const table = el('details', null, iconSummary('table', 'The matched units as a table'), matchedTable(columns));
   const readout = el('p', { class: 'muted small', role: 'status', text: 'Hover or click a point: the same unit is marked in both pictures.' });
   const scenes = [];
 

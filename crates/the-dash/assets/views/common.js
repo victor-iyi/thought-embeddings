@@ -5,7 +5,7 @@
 
 import { controlToken } from '../api.js';
 import { provenanceChip, sourceKey } from '../parts/chips.js';
-import { count, el, goTo, icon, isNumber } from '../parts/dom.js';
+import { copyButton, count, el, goTo, icon, isNumber } from '../parts/dom.js';
 import { inlined } from '../snapshot.js';
 import { metricName } from '../parts/scorebar.js';
 import { when } from './runs.js';
@@ -125,7 +125,7 @@ export function copyable(command) {
     'span',
     { class: 'command' },
     el('code', { text: command }),
-    el('button', { type: 'button', class: 'button', 'aria-label': `copy ${command}`, text: 'Copy', onclick: () => navigator.clipboard?.writeText(command) }),
+    copyButton(command, 'Copy the command'),
   );
 }
 

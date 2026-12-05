@@ -32,7 +32,7 @@ const CSS = `
   border: 1px solid color-mix(in srgb, var(--text) 10%, transparent); border-radius: 10px; background: var(--heat); color: #fff; text-align: left; cursor: pointer;
   font: inherit; transition: transform 120ms ease, box-shadow 120ms ease; }
 .mh-cell[data-ink='dark'] { color: #14161a; }
-.mh-cell:hover:not(:disabled), .mh-cell:focus-visible { transform: translateY(-1px); box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--text) 40%, transparent); outline: none; }
+.mh-cell:hover:not(:disabled), .mh-cell:focus-visible { box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--text) 40%, transparent); outline: none; }
 .mh-cell:focus-visible { box-shadow: 0 0 0 2px var(--focus, var(--role-model)); }
 .mh-cell[data-fill='unknown'] { background: repeating-linear-gradient(135deg, var(--surface-sunk) 0 6px, var(--surface) 6px 12px); color: var(--text-muted);
   border-style: dashed; border-color: var(--rule-strong, var(--rule)); }
@@ -77,7 +77,7 @@ const CSS = `
 .mh-mosaic-group { display: flex; gap: 4px; }
 .mh-mosaic-group .mh-run { width: 18px; height: 18px; border-radius: 5px; cursor: pointer; }
 .mh-mosaic-group .mh-run:disabled { cursor: default; }
-.mh-mosaic-group .mh-run:hover:not(:disabled) { transform: scale(1.15); }
+.mh-mosaic-group .mh-run:hover:not(:disabled) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .mh-mosaic-key { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: 0; padding: 0; list-style: none; font-size: var(--text-xs); color: var(--text-muted); }
 .mh-mosaic-key li { display: inline-flex; align-items: center; gap: 6px; }
 .mh-mosaic-key b { color: var(--text); }

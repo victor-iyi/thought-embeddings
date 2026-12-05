@@ -1,7 +1,7 @@
 // Tables: a real `<table>` of plotted data, and the switch every chart carries to show its data as one. Numbers are
 // right-aligned with tabular figures, units are in the headers, and a missing value is written "unknown".
 
-import { el, fixed, isNumber } from './dom.js';
+import { el, fixed, icon, isNumber } from './dom.js';
 
 /**
  * A data table. `columns`: `{ key, label, unit?, digits?, numeric?, format? }`; `rows`: objects keyed by column, or
@@ -54,11 +54,18 @@ export function tableSwitch(chart, table, name) {
 
   const button = el('button', {
     type: 'button',
-    class: 'button table-switch',
+    class: 'button small icon-only table-switch',
     'aria-pressed': 'false',
     'aria-label': `Show ${name} as a table`,
-    text: 'Table',
-  });
+    title: 'Show as a table',
+  }, icon('table'));
+
+  /** Names what a press shows next, in the button's name, tooltip and icon. */
+  const next = (glyph, words) => {
+    button.setAttribute('aria-label', `Show ${name} as a ${words}`);
+    button.title = `Show as a ${words}`;
+    button.replaceChildren(icon(glyph));
+  };
 
   const render = () => {
     if (shown) {
@@ -71,15 +78,13 @@ export function tableSwitch(chart, table, name) {
       shown.replaceWith(chart);
       shown = null;
       button.setAttribute('aria-pressed', 'false');
-      button.setAttribute('aria-label', `Show ${name} as a table`);
-      button.textContent = 'Table';
+      next('table', 'table');
       chart.dispatchEvent(new CustomEvent('the:shown'));
     } else {
       shown = table();
       chart.replaceWith(shown);
       button.setAttribute('aria-pressed', 'true');
-      button.setAttribute('aria-label', `Show ${name} as a chart`);
-      button.textContent = 'Chart';
+      next('chart', 'chart');
     }
   });
 
