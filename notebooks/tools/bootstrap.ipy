@@ -1,0 +1,5 @@
+# The file a Python notebook's bootstrap cell runs. `%run` stops "Run all" on an error only in an `.ipy` file, so this
+# one runs `bootstrap.py` beside it, whose errors then stop the notebook with one line.
+import runpy as _runpy
+
+_runpy.run_path(__file__.removesuffix('.ipy') + '.py', run_name='__main__')

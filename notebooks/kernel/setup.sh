@@ -2,22 +2,27 @@
 # Sets the Rust kernel `the-rust` up on this machine. Run it from a terminal, once, and again whenever the kernel
 # refuses to start; a step that is already done says `found, skipped`.
 #
-#   setup.sh [--features LIST] [--jobs N]
+#   setup.sh [--install] [--features LIST] [--jobs N]
 #   setup.sh --remove
 #
+#   --install         install what is missing first: rustup, the pinned toolchain with rust-src, evcxr_jupyter
 #   --features LIST   backend features of the helper crate, comma-separated; "" builds the CPU backend only
-#                     (default: what the kernel was built with; on a first build metal on macOS, none on Linux)
+#                     (default: what the kernel was built with; on a first build metal on macOS, cuda where an
+#                     NVIDIA driver answers, else none)
 #   --jobs N          cargo's parallel jobs for the build (default: cargo's own choice)
 #   --remove          remove the kernelspec and the kernel's build folders
 #
-# It installs nothing: when a tool is missing it prints the command that installs it and stops.
+# Without --install it installs nothing: when a tool is missing it prints the command that installs it and stops.
 set -euo pipefail
 
 # shellcheck source=notebooks/kernel/launch.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/launch.sh"
 
-# The evcxr_jupyter release the kernel is built for and proven on.
-EVCXR_VERSION="0.22.0"
+# rustup's installer, pinned by version, for the machines --install can set up from nothing (Colab's among them).
+RUSTUP_VERSION="1.29.3"
+RUSTUP_LINUX_SHA256="b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
+# The evcxr_jupyter release archive for x86_64 Linux; its binary's own hash is EVCXR_LINUX_SHA256.
+EVCXR_LINUX_ARCHIVE_SHA256="c4c9ffa198d79e2e21518061567f1661c452c44702a09fcb5123fdcaeda0af7a"
 # The kernelspec's name, which a notebook's metadata carries, and the name Jupyter shows.
 KERNEL_NAME="the-rust"
 DISPLAY_NAME="Rust (the)"
@@ -35,7 +40,7 @@ stop() {
 
 # Prints how to call this file.
 usage() {
-  sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+  sed -n '2,15s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
 }
 
 # Checks the tools the kernel needs; installs none.
@@ -50,9 +55,57 @@ check_tools() {
     || stop tools "rust-src is missing. Run: rustup component add rust-src --toolchain $channel"
   [[ "$(evcxr_version)" == "$EVCXR_VERSION" ]] || stop tools \
     "evcxr_jupyter $EVCXR_VERSION is missing. Run: cargo install --locked evcxr_jupyter --version $EVCXR_VERSION"
-  command -v jupyter >/dev/null 2>&1 || stop tools "jupyter is missing. Install JupyterLab and run this again"
 
-  say tools "found: toolchain $channel with rust-src, evcxr_jupyter $EVCXR_VERSION, jupyter"
+  say tools "found: toolchain $channel with rust-src, evcxr_jupyter $EVCXR_VERSION"
+}
+
+# Downloads the URL $1 to the file $2 and refuses it unless its SHA-256 is $3.
+fetch_pinned() {
+  curl --fail --silent --show-error --location --retry 3 --output "$2" "$1" || stop tools "could not download $1"
+  [[ "$(sha256_of "$2")" == "$3" ]] || stop tools "refused $1: its SHA-256 is not the pinned one"
+}
+
+# Installs what check_tools would find missing. rustup and evcxr_jupyter come from pinned, hash-checked releases on
+# x86_64 Linux; elsewhere rustup is left to its own installer and evcxr_jupyter is built by cargo.
+install_tools() {
+  local channel="$RUSTUP_TOOLCHAIN" host scratch
+  host="$(uname -s)-$(uname -m)"
+  scratch="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$scratch'" RETURN
+
+  if ! command -v rustup >/dev/null 2>&1; then
+    [[ "$host" == "Linux-x86_64" ]] || stop tools "rustup is missing. Install it from https://rustup.rs and run this again"
+
+    say tools "installing rustup $RUSTUP_VERSION"
+    fetch_pinned "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init" \
+      "$scratch/rustup-init" "$RUSTUP_LINUX_SHA256"
+    chmod +x "$scratch/rustup-init"
+    "$scratch/rustup-init" -y --quiet --no-modify-path --profile minimal --default-toolchain none \
+      || stop tools "rustup-init failed"
+    PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+  fi
+
+  if ! rustup toolchain list | command grep "^$channel-" >/dev/null; then
+    say tools "installing toolchain $channel with rust-src"
+    rustup toolchain install "$channel" --profile minimal --component rust-src || stop tools "toolchain install failed"
+  elif ! rustup component list --toolchain "$channel" --installed | command grep '^rust-src' >/dev/null; then
+    rustup component add rust-src --toolchain "$channel" || stop tools "rust-src install failed"
+  fi
+
+  if [[ "$(evcxr_version)" != "$EVCXR_VERSION" ]]; then
+    say tools "installing evcxr_jupyter $EVCXR_VERSION"
+
+    if [[ "$host" == "Linux-x86_64" ]]; then
+      fetch_pinned "https://github.com/evcxr/evcxr/releases/download/v$EVCXR_VERSION/evcxr_jupyter-v$EVCXR_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
+        "$scratch/evcxr.tar.gz" "$EVCXR_LINUX_ARCHIVE_SHA256"
+      tar -xzf "$scratch/evcxr.tar.gz" -C "$scratch"
+      mkdir -p "${CARGO_HOME:-$HOME/.cargo}/bin"
+      install -m 0755 "$scratch"/evcxr_jupyter-*/evcxr_jupyter "${CARGO_HOME:-$HOME/.cargo}/bin/evcxr_jupyter"
+    else
+      cargo install --locked evcxr_jupyter --version "$EVCXR_VERSION" || stop tools "cargo install evcxr_jupyter failed"
+    fi
+  fi
 }
 
 # Writes evcxr's scratch crate in the template as evcxr itself will once it has read the init file (same name,
@@ -219,9 +272,16 @@ render_kernelspec() {
 EOF
 }
 
-# Writes the kernelspec into Jupyter's data folder (JUPYTER_DATA_DIR moves it) unless it is there already.
+# Writes the kernelspec into Jupyter's data folder (JUPYTER_DATA_DIR moves it) unless it is there already. Without
+# Jupyter it writes none: a notebook reaches the kernel through its setup cells, which need no kernelspec.
 write_kernelspec() {
   local path
+
+  if ! command -v jupyter >/dev/null 2>&1; then
+    say kernelspec "skipped: no jupyter command, so the kernel is reached only through a notebook's setup cells"
+    return 0
+  fi
+
   path="$(jupyter --data-dir)/kernels/$KERNEL_NAME/kernel.json"
 
   if [[ -f "$path" ]] && [[ "$(command cat "$path")" == "$(render_kernelspec)" ]]; then
@@ -236,7 +296,7 @@ write_kernelspec() {
 # Removes the kernelspec and every build folder of the kernel, unless a kernel is running.
 remove_kernel() {
   local spec live
-  spec="$(jupyter --data-dir)/kernels/$KERNEL_NAME"
+  spec="$(jupyter --data-dir 2>/dev/null || echo /nonexistent)/kernels/$KERNEL_NAME"
   live="$(live_kernels)"
 
   if [[ -n "$live" ]]; then stop remove "refused: kernels $live are running. Shut the Rust notebooks down first"; fi
@@ -259,7 +319,7 @@ remove_kernel() {
 
 # Reads the options, then runs the steps in order.
 main() {
-  local remove=0 chosen=0
+  local remove=0 chosen=0 install=0
 
   while (($# > 0)); do
     case "$1" in
@@ -268,6 +328,7 @@ main() {
       --jobs) export CARGO_BUILD_JOBS="${2:?--jobs needs a number}"; shift 2 ;;
       --jobs=*) export CARGO_BUILD_JOBS="${1#--jobs=}"; shift ;;
       --remove) remove=1; shift ;;
+      --install) install=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) usage >&2; exit 2 ;;
     esac
@@ -290,11 +351,13 @@ main() {
     return 0
   fi
 
+  if ((install)); then install_tools; fi
+
   check_tools
   mkdir -p "$POOL"
   build_template
   write_kernelspec
-  say next "open a notebook and choose the kernel \"$DISPLAY_NAME\""
+  say next "run a Rust notebook from the top; its setup cells find this kernel"
 }
 
 main "$@"

@@ -40,14 +40,38 @@ toolchain() {
   sed -n 's/^channel *= *"\(.*\)"/\1/p' "$ROOT/rust-toolchain.toml"
 }
 
-# The backend features a kernel is built with unless told otherwise: the GPU this kind of machine has.
+# The backend features a kernel is built with unless told otherwise: the GPU this machine has (Metal on a Mac, CUDA
+# where an NVIDIA driver answers), else the CPU.
 default_features() {
-  if [[ "$(uname -s)" == "Darwin" ]]; then echo "metal"; fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    echo "metal"
+  elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+    echo "cuda"
+  fi
 }
 
-# The installed evcxr_jupyter's version, as cargo recorded it; empty when cargo did not install one.
+# The evcxr_jupyter release this file's kernels are built for and proven on.
+EVCXR_VERSION="0.22.0"
+# The SHA-256 of that release's binary for x86_64 Linux, as its GitHub release archive holds it.
+EVCXR_LINUX_SHA256="6357b28fa664c8908e11df917a0a2785e3cca30940760a6412237029bf9df396"
+
+# The SHA-256 of the file $1.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# The installed evcxr_jupyter's version: as cargo recorded it, or the pinned release's when the binary is that
+# release's own (the release has no --version); empty otherwise.
 evcxr_version() {
-  cargo install --list 2>/dev/null | sed -n 's/^evcxr_jupyter v\([^:]*\):.*/\1/p'
+  local found binary
+  found="$(cargo install --list 2>/dev/null | sed -n 's/^evcxr_jupyter v\([^:]*\):.*/\1/p')"
+  binary="$(command -v evcxr_jupyter 2>/dev/null || true)"
+
+  if [[ -z "$found" ]] && [[ -n "$binary" ]] && [[ "$(sha256_of "$binary")" == "$EVCXR_LINUX_SHA256" ]]; then
+    found="$EVCXR_VERSION"
+  fi
+
+  echo "$found"
 }
 
 # Puts rustup's tools on PATH (a Jupyter started from a desktop has no shell profile) and names the toolchain,

@@ -10,6 +10,7 @@
   "reportMissingModuleSource": "none",
   "executionEnvironments": [
     { "root": "support/the_colab", "pythonVersion": "3.12", "extraPaths": ["support"] },
+    { "root": "tools/bootstrap.py", "pythonVersion": "3.12", "extraPaths": ["support"] },
     { "root": "support", "extraPaths": ["support"] },
     { "root": "tools", "extraPaths": ["support", "tools"] }
   ]

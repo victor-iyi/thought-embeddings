@@ -10,7 +10,7 @@ from typing import Final
 import nbformat
 
 from . import text
-from .cells import NATIVE_KERNEL, TOOLS_DIR, NativeNotebook, discover, stamp_file
+from .cells import TOOLS_DIR, NativeNotebook, discover, stamp_file
 from .check import run_check
 from .routing import RoutingUnavailable, explicit_text, rules
 from .sources import SourceError, bundle_source, derive_lock
@@ -68,8 +68,8 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _skipped(path: pathlib.Path) -> str:
-    """The one line a command prints for a Rust-kernel notebook, which it leaves exactly as it is."""
-    return f'skipped {path}: a {NATIVE_KERNEL} notebook has no Python-hosted form and is left as it is'
+    """The one line a command prints for a Rust notebook, which it leaves exactly as it is."""
+    return f'skipped {path}: a Rust notebook has no Python-hosted form and is left as it is'
 
 
 def _stamp(arguments: argparse.Namespace) -> int:

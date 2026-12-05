@@ -31,6 +31,9 @@ def from_text(source: pathlib.Path, destination: pathlib.Path) -> None:
         raise NativeNotebook
 
     notebook = jupytext.read(source, fmt=PERCENT)
+    if is_native(notebook):
+        raise NativeNotebook
+
     stamped = render(normalise(notebook))
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(stamped, encoding='utf-8')

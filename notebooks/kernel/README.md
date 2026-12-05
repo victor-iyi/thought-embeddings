@@ -1,9 +1,12 @@
 # The Rust kernel
 
 `the-rust`, shown in Jupyter as **Rust (the)**: Rust cells on `evcxr_jupyter` 0.22.0, with this project already
-linked in. No Python runs in it. On this Mac it is built for the GPU (`metal`).
+linked in. No Python runs in it. It is built for the machine's GPU: `metal` on a Mac, `cuda` where an NVIDIA driver
+answers (Colab's GPU runtimes), else the CPU.
 
 ## Set it up: one command per machine, `notebooks/kernel/setup.sh`
+
+A Rust notebook's second setup cell runs `setup.sh --install` for you, so on Colab you only choose Run all.
 
 | Step         | What it does                                                                   | On a rerun       |
 | ------------ | ------------------------------------------------------------------------------ | ---------------- |
@@ -13,10 +16,13 @@ linked in. No Python runs in it. On this Mac it is built for the GPU (`metal`).
 | `kernelspec` | writes `the-rust` into Jupyter's data folder                                   | `found, skipped` |
 
 > [!NOTE]
-> It installs nothing: when a tool is missing it prints the command to run and stops.
+> Without `--install` it installs nothing: when a tool is missing it prints the command to run and stops. With it, it
+> installs rustup, the pinned toolchain with `rust-src` and `evcxr_jupyter`. On x86_64 Linux (Colab) rustup and
+> `evcxr_jupyter` come from pinned releases, checked by SHA-256; elsewhere rustup is yours to install and cargo
+> builds `evcxr_jupyter`. Without `jupyter` on the path, no kernelspec is written: the notebook needs none.
 
-Options: `--features LIST` (`""` is the CPU only), `--jobs N`, `--remove`. A first build takes `metal` on macOS and
-no feature on Linux; a rerun keeps the features the kernel was built with.
+Options: `--install`, `--features LIST` (`""` is the CPU only), `--jobs N`, `--remove`. A first build takes `metal`
+on macOS, `cuda` where `nvidia-smi -L` answers, else no feature; a rerun keeps the features the kernel was built with.
 The kernel is built on the helper crate's own `Cargo.lock`. Before a build, the set-up stops when that lock holds a
 version the root `Cargo.lock` has moved from, and says to re-derive it.
 The set-up is bash for now: written in Rust it would need a build of its own before this build, and its home is
@@ -24,12 +30,12 @@ the `the` command line.
 
 ## Open a Rust notebook
 
-Choose the kernel **Rust (the)**: in JupyterLab it is picked from the notebook; in Cursor or VS Code, choose
-Select Kernel -> Jupyter Kernel -> Rust (the) (reload the window after `setup.sh`). A plain **Rust** kernel has
-nothing of this project linked in: there `use the_notebook as nb;` fails, and the editor saves its own kernel name
-into the notebook.
+A Rust notebook opens on Python 3, on Colab and anywhere else. Run it from the top: cell 1 finds or clones the
+workspace, cell 2 builds this kernel if needed and starts it, and every later cell runs in it. Locally you may instead
+pick the kernel **Rust (the)** (in Cursor or VS Code: Select Kernel -> Jupyter Kernel -> Rust (the)) and run from
+cell 4 on. A plain **Rust** kernel has nothing of this project linked in: there `use the_notebook as nb;` fails.
 
-The first cell:
+The first Rust cell:
 
 ```rust
 use the_notebook as nb;
@@ -39,8 +45,8 @@ let book = nb::must(nb::open());
 
 - With nothing set it works on the demo workspace (synthetic data), which it writes at `res/notebooks/rust-demo`
   (23M after the first walkthrough, by `du -sh`).
-- `THE_DEVICE` names the device (`metal`, `flex`); unset, it is `auto`. The kernel reads it once, when it starts, so
-  export it in the shell that starts Jupyter. The card `book.card()` prints says which device opened.
+- `THE_DEVICE` names the device (`metal`, `cuda`, `flex`); unset, it is `auto`. The kernel reads it once, when it
+  starts, so export it in the shell that starts Jupyter. The card `book.card()` prints says which device opened.
 - The workspace's `.env` is not read. Export every `THE_*` variable a notebook needs in that same shell.
 - A cell shows one value: its last expression, such as `nb::table(&frame)`.
 - `nb::stop("why")` and `nb::must(result)` stop the notebook. A failed `?` does not: the next cell still runs.
@@ -111,9 +117,9 @@ kernel does not use it.
 > [!WARNING]
 > Everything above was measured on one Mac with the `metal` build. These have not been run:
 
-- Linux: the scripts have a Linux branch (`LD_LIBRARY_PATH`, `cp --reflink=auto`, `flock`) that has never run.
-- CUDA, Colab, and any features but `metal`: `--features` is passed through as written and was never built.
-- The kernel in a browser: only headless runs (`jupyter nbconvert --execute`) were made.
+- CUDA and Colab: the `cuda` build, the pinned x86_64 downloads in a real Colab VM, and Colab's page itself.
+- The kernel in a browser: only headless runs (`jupyter nbconvert --execute`) were made, on Python 3 through the
+  setup cells as well as on the kernel itself.
 - A Jupyter started where a compiler variable (`CC`, `CFLAGS`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, ...) differs
   from the terminal that ran `setup.sh`: build scripts watch them, so the kernel may build at its start.
 - The lock check stops at versions. `nb::open()` checks no lock; whether the kernel builds the facade's closure as

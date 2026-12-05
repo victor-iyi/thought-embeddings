@@ -1,6 +1,10 @@
-# the:bootstrap - the same cell in every notebook (written by `notebooks/tools/nb.py stamp`; do not edit here).
-# Finds the workspace from any folder. On Colab, with none found, it unpacks a source bundle or clones.
-# Colab secrets it reads (all optional): THE_SOURCE, or THE_REF with THE_REPO and GITHUB_TOKEN.
+"""What a Python notebook's bootstrap cell runs, through `bootstrap.ipy`: find the workspace, load the host package.
+
+Note:
+    On Colab, with no workspace found, it clones the repository's main branch, or unpacks a source bundle. The Colab
+    secrets it reads are all optional: THE_SOURCE, or THE_REPO, THE_REF and GITHUB_TOKEN.
+"""
+
 import base64
 import json
 import os
@@ -13,10 +17,12 @@ import urllib.parse
 from typing import Final
 
 _CLONE: Final[pathlib.Path] = pathlib.Path('/content/thought-embeddings')
+_REPO: Final[str] = 'https://github.com/victor-iyi/thought-embeddings.git'
+_REF: Final[str] = 'main'
 _DRIVE: Final[str] = '/content/drive'
 _NO_WORKSPACE: Final[str] = (
-    'No workspace found. Open this notebook from inside the repository, or on Colab set the secret THE_SOURCE '
-    '(a source bundle made by `notebooks/tools/nb.py bundle-source`) or THE_REPO and THE_REF.'
+    'No workspace found. Open this notebook from inside the repository, or on Colab, where it clones the '
+    'repository by itself.'
 )
 
 
@@ -89,10 +95,7 @@ def _git_environment() -> dict[str, str]:
 
 
 def _clone(ref: str, into: pathlib.Path) -> None:
-    repo = _setting('THE_REPO')
-    if not repo:
-        raise _Stop('THE_REF is set but THE_REPO is not. Set THE_REPO to the repository URL, or set THE_SOURCE.')
-
+    repo = _setting('THE_REPO') or _REPO
     parts = urllib.parse.urlsplit(repo)
     if parts.username or parts.password:
         raise _Stop(
@@ -129,29 +132,27 @@ def _identity(root: pathlib.Path) -> str:
     return 'no commit and no source manifest'
 
 
-# The clone keeps a record of what it was made from (the bundle's path, size and time, or the ref), so a changed
-# secret or a new bundle is fetched again instead of running the old tree; `res/` moves over to the new tree.
+# The clone keeps a record of what it was made from (the bundle's path, size and time, or the repository and ref), so a
+# changed secret or a new bundle is fetched again instead of running the old tree; `res/` moves over to the new tree.
 def _colab() -> pathlib.Path:
     record = _CLONE.with_name(f'.{_CLONE.name}.origin')
     recorded = record.read_text(encoding='utf-8').strip() if record.is_file() else ''
     present = _workspace(_CLONE)
     source = _setting('THE_SOURCE')
-    ref = '' if source else _setting('THE_REF')
+    ref = '' if source else _setting('THE_REF') or _REF
     if source:
         _mount(source)
         stat = pathlib.Path(source).stat() if os.path.isfile(source) else None
         origin = f'source {source} {stat.st_size} {stat.st_mtime_ns}' if stat else f'source {source}'
     else:
-        origin = f'git {ref}' if ref else ''
+        origin = f'git {_setting("THE_REPO") or _REPO} {ref}'
 
-    if present is not None and (not origin or origin == recorded):
+    # A clone with no record was made by the cell's own `git clone` of the default branch, or by hand.
+    if present is not None and (recorded or f'git {_REPO} {_REF}') == origin:
         return present
 
-    if not origin:
-        raise _Stop(_NO_WORKSPACE)
-
     if present is not None:
-        print(f'THE_SOURCE or THE_REF changed since {_CLONE} was made; fetching it again')
+        print(f'THE_SOURCE, THE_REPO or THE_REF changed since {_CLONE} was made; fetching it again')
 
     partial = _CLONE.with_name(f'.{_CLONE.name}.partial')
     shutil.rmtree(partial, ignore_errors=True)
@@ -176,7 +177,9 @@ def _colab() -> pathlib.Path:
     return _CLONE
 
 
-_root = _workspace(pathlib.Path(os.environ.get('THE_NB_ROOT') or pathlib.Path.cwd()).resolve())
+# `bootstrap.ipy` runs this file by its path; run as text (a test), the working directory decides.
+_start = os.environ.get('THE_NB_ROOT') or globals().get('__file__') or pathlib.Path.cwd()
+_root = _workspace(pathlib.Path(_start).resolve())
 if 'google.colab' in sys.modules and (_root is None or _root == _CLONE.resolve()):
     _root = _colab()
 

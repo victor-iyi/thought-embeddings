@@ -18,7 +18,8 @@ Python child, and each output comes back under its cell](img/notebooks-session.s
 Colab cannot run a custom kernel. So a Python notebook opens with the plain `python3` kernel, the
 [host](glossary.md#notebook-host), and the host's [bridge](glossary.md#notebook-bridge) passes each cell to the
 [Python child](glossary.md#python-child). A host that is itself Python 3.14 with `the` installed runs the cells
-itself, and no child starts. A [Rust notebook](#rust-notebooks) has no host: its own kernel runs every cell.
+itself, and no child starts. A [Rust notebook](#rust-notebooks) opens on the same kernel and sends its cells to the
+Rust kernel instead.
 
 | A cell | Runs on |
 | --- | --- |
@@ -30,12 +31,13 @@ itself, and no child starts. A [Rust notebook](#rust-notebooks) has no host: its
 | Way | What you set |
 | --- | --- |
 | local | nothing: `uv` and `cargo` on the path, and a kernel of Python 3.12 or newer with IPython |
-| Colab, from the repository | the secrets `THE_REPO` and `THE_REF` (a commit), and `GITHUB_TOKEN` when it is private |
+| Colab, from the repository | nothing: the header's Open in Colab link, then Run all; the bootstrap cell clones `main`. Optional secrets, read after that clone: `THE_REF`, `THE_REPO`, `GITHUB_TOKEN` |
 | Colab, from a [source bundle](glossary.md#source-bundle) | the secret `THE_SOURCE`: the bundle's path under `/content/drive` |
 | Colab, with Drive | also `THE_DRIVE_ROOT`: the folder under `/content/drive` that already holds `store/` |
 
-The [bootstrap cell](glossary.md#bootstrap-cell) is the same text in every Python notebook: it finds or fetches
-the workspace. The [setup cell](glossary.md#setup-cell) is a form and one call:
+The [bootstrap cell](glossary.md#bootstrap-cell) is the same few lines in every Python notebook: on Colab it clones
+the repository, then it runs `notebooks/tools/bootstrap.ipy`, which finds the workspace and loads the host package. The
+[setup cell](glossary.md#setup-cell) is a form and one call:
 
 ```python
 # @title Setup
@@ -75,10 +77,18 @@ Colab, from the same commit or bundle, open `python/experiments/02_experiment_ma
 ![A Rust notebook sends each Rust cell to the Rust kernel, which compiles it into a small library beside a template
 built once per machine by setup.sh, runs it on the device and shows its last value](img/notebooks-rust.svg)
 
-A Rust notebook holds only Rust cells and runs on the [Rust kernel](glossary.md#rust-kernel), `the-rust`. It has no
-host, no bootstrap cell, no setup cell and no Python. [evcxr](glossary.md#evcxr) runs the cells. They build on the
-[helper crate](glossary.md#helper-crate), `the-notebook`, imported as `nb`: it re-exports the
-[facade](glossary.md#facade) `the`, `polars` and `plotly`. The kernel has never run on Colab.
+A Rust notebook runs its cells on the [Rust kernel](glossary.md#rust-kernel), `the-rust`. Colab runs only Python
+kernels, so the notebook opens on Python 3, and its first two cells hold shell lines and IPython commands, no Python:
+
+| Cell | What it does |
+| --- | --- |
+| 1 | on Colab, clones the repository into `/content/thought-embeddings`; links `.workspace` to the workspace |
+| 2 | `notebooks/kernel/setup.sh --install` installs Rust and evcxr and builds the kernel once per machine; `notebooks/kernel/attach.ipy` starts it and sends it every later cell |
+| 3 on | plain Rust |
+
+[evcxr](glossary.md#evcxr) runs the cells. They build on the [helper crate](glossary.md#helper-crate),
+`the-notebook`, imported as `nb`: it re-exports the [facade](glossary.md#facade) `the`, `polars` and `plotly`. The
+kernel has never run on Colab itself.
 
 [`notebooks/kernel/README.md`](../notebooks/kernel/README.md) has the set-up, the first cell, what stops a notebook
 and a kernel that refuses to start. [`notebooks/rust/the-notebook/README.md`](../notebooks/rust/the-notebook/README.md)
@@ -150,8 +160,9 @@ A stop is one plain line with no traceback. The cell that printed it says where 
 
 | The line starts | Cause | What to do |
 | --- | --- | --- |
-| `No workspace found.` | no `THE_SOURCE`, and no `THE_REPO` with `THE_REF`; locally, the notebook is outside the workspace | set the secrets and give the notebook access |
-| `Could not get <ref> of <repo>.` | a private repository without `GITHUB_TOKEN` | add the secret, with notebook access |
+| `No workspace found.` | locally, the notebook is outside the workspace | open it from inside the workspace |
+| `Could not get <ref> of <repo>.` | a private repository without `GITHUB_TOKEN`, or a `THE_REF` that does not exist | add the secret, with notebook access, or fix the ref |
+| `the-rust: refused: ...` (Rust) | the Rust kernel is not built, or is older than a source | read cell 2's output above it; run cell 2 again |
 | `gpu='cuda' needs an NVIDIA GPU` | the form names a backend the runtime lacks | set `gpu` to `auto`, or choose a GPU runtime |
 | `... holds no store/` | the drive root is one folder too high or too low | point `THE_DRIVE_ROOT` at the folder that holds `store/` |
 | `the 'the' kernel died` | the child crashed or ran out of memory; its variables are gone | run the setup cell again, then the cells after it |

@@ -142,6 +142,7 @@ class ChildKernel:
         interrupt_wait: float = INTERRUPT_WAIT,
         prelude: Sequence[Prelude] = (),
         registry: str | os.PathLike[str] | None = None,
+        interrupt_mode: str = 'signal',
     ) -> None:
         """Describe a child; nothing starts until the first `execute` or `start`.
 
@@ -155,6 +156,7 @@ class ChildKernel:
             prelude (Sequence[Prelude]): Cells run right after start, before the first user cell.
             registry (str | os.PathLike[str] | None): The session folder whose pid registry records the child;
                 `THE_NB_SESSION` from `env` by default.
+            interrupt_mode (str): How an interrupt reaches the child: 'signal' (SIGINT) or 'message' (a request).
         """
         self.name = name
         self.argv = list(argv)
@@ -163,6 +165,7 @@ class ChildKernel:
         self.startup_timeout = startup_timeout
         self.interrupt_wait = interrupt_wait
         self.prelude = list(prelude)
+        self.interrupt_mode = interrupt_mode
         registry = registry if registry is not None else self.env.get('THE_NB_SESSION') or None
         self.registry = os.fspath(registry) if registry is not None else None
         self.started_seconds: float | None = None
@@ -334,11 +337,14 @@ class ChildKernel:
         return '\n'.join(list(self._stderr_tail)[-lines:])
 
     def _run_prelude(self) -> None:
-        source = CHILD_SOURCE.read_text(encoding='utf-8')
-        namespace = f"{{'__name__': '__the_bridge__', '__procs__': {str(PROCS_SOURCE)!r}}}"
-        start_up = f'exec(compile({source!r}, {str(CHILD_SOURCE.name)!r}, "exec"), {namespace})'
+        # The start-up code is Python: a child of another language (the Rust kernel) runs only its own prelude.
+        start_up: list[Prelude] = []
+        if self._isolated:
+            source = CHILD_SOURCE.read_text(encoding='utf-8')
+            namespace = f"{{'__name__': '__the_bridge__', '__procs__': {str(PROCS_SOURCE)!r}}}"
+            start_up.append((f'exec(compile({source!r}, {str(CHILD_SOURCE.name)!r}, "exec"), {namespace})', True))
 
-        for code, silent in [(start_up, True), *self.prelude]:
+        for code, silent in [*start_up, *self.prelude]:
             self.execute(code, silent=silent)
 
     def _stop(self, msg_id: str, result: Result, sink: Sink, code: str) -> None:
@@ -370,7 +376,7 @@ class ChildKernel:
         folder = os.path.join(self._spec_dir, 'child')
         os.makedirs(folder)
         argv = [*self.argv, *ISOLATED] if self._isolated else self.argv
-        spec = {'argv': argv, 'display_name': self.name, 'language': 'python', 'interrupt_mode': 'signal'}
+        spec = {'argv': argv, 'display_name': self.name, 'language': 'python', 'interrupt_mode': self.interrupt_mode}
         with open(os.path.join(folder, 'kernel.json'), 'w', encoding='utf-8') as file:
             json.dump(spec, file)
 

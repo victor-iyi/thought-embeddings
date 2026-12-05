@@ -13,13 +13,16 @@ import nbformat
 
 from . import rustfmt
 from .cells import (
+    BOOTSTRAP_CELL,
     HEADER_ROWS,
+    RUST_SETUP,
     SETUP_CALL,
     Node,
-    bootstrap_source,
+    colab_link,
     discover,
     is_bootstrap,
     is_native,
+    is_rust_setup,
     read_notebook,
     stamp_text,
     trim_lead,
@@ -77,10 +80,10 @@ SESSION_END: Final = re.compile(r'\bsession\.end\(')
 """A call of the host session's `end`, which a cell that does not name `the_colab` sends to the child."""
 
 NATIVE_OPENING: Final = 'use the_notebook as nb;'
-"""How the first code cell of a Rust-kernel notebook begins: the helper crate under its short name."""
+"""How the first Rust cell of a Rust notebook begins: the helper crate under its short name."""
 
 ESCAPE_LINE: Final = re.compile(r'^[%!:]', re.MULTILINE)
-"""A line that starts as a magic, a shell command or a kernel command, which no cell of a Rust-kernel notebook holds."""
+"""A line that starts as a magic, a shell command or a kernel command, which no Rust cell of a Rust notebook holds."""
 
 # `ruff format` puts a space after `#`, and Colab reads the spaced form too, so only that form stays stable.
 UNSPACED_FORM: Final = re.compile(r'#@(?:title|param|markdown)\b')
@@ -151,7 +154,7 @@ def _shape(notebook: Node, name: str) -> list[Finding]:
 
     if len(cells) <= BOOTSTRAP_INDEX or not is_bootstrap(cells[BOOTSTRAP_INDEX]):
         found.append(Finding(name, 2, 'the bootstrap cell is not the second cell', f'run `nb.py stamp {name}`'))
-    elif cells[BOOTSTRAP_INDEX].source.rstrip('\n') != bootstrap_source():
+    elif cells[BOOTSTRAP_INDEX].source.rstrip('\n') != BOOTSTRAP_CELL:
         found.append(Finding(name, 2, 'the bootstrap cell differs from its source', f'run `nb.py stamp {name}`'))
 
     if (
@@ -191,6 +194,15 @@ def _header(cells: Sequence[Node], name: str) -> list[Finding]:
         )
 
     return found
+
+
+def _link(cells: Sequence[Node], name: str) -> list[Finding]:
+    """The finding about a header without the Colab link of this very notebook."""
+    link = colab_link(pathlib.PurePosixPath(name))
+    if cells and cells[0].cell_type == 'markdown' and link in cells[0].source.split('\n'):
+        return []
+
+    return [Finding(name, 1, 'the header lacks the Colab link of this notebook', f'run `nb.py stamp {name}`')]
 
 
 def _plain(cell: str) -> str:
@@ -305,20 +317,31 @@ def _hosts(cells: Sequence[Node], name: str) -> list[Finding]:
 def _native(
     notebook: Node, raw_cells: Sequence[dict], name: str, root: pathlib.Path, *, rust_format: bool
 ) -> list[Finding]:
-    """The findings for a Rust-kernel notebook: the rules of any notebook, then every code cell formatted Rust."""
-    found = _version(notebook, name, 'save it as nbformat 4.5, with an id on every cell')
-    found += _ids(raw_cells, name, 'give the cell a short id of its own')
-    found += _outputs(notebook.cells, name, 'clear the outputs and save the notebook')
+    """The findings for a Rust notebook: the rules of any notebook, its setup cells, then every Rust cell formatted."""
+    found = _version(notebook, name, f'run `nb.py stamp {name}`')
+    found += _ids(raw_cells, name, f'run `nb.py stamp {name}`')
+    found += _outputs(notebook.cells, name, f'run `nb.py stamp {name}`')
     found += _home_paths(notebook, name)
     found += _numbers(notebook.cells, name)
+    found += _link(notebook.cells, name)
 
-    code = [(number, cell.source) for number, cell in enumerate(notebook.cells, start=1) if cell.cell_type == 'code']
+    setup = [cell.source for cell in notebook.cells[1:3] if is_rust_setup(cell)]
+    if tuple(setup) != RUST_SETUP or sum(map(is_rust_setup, notebook.cells)) != len(RUST_SETUP):
+        found.append(
+            Finding(name, 2, 'the Rust setup cells are not cells 2 and 3 as written', f'run `nb.py stamp {name}`')
+        )
+
+    code = [
+        (number, cell.source)
+        for number, cell in enumerate(notebook.cells, start=1)
+        if cell.cell_type == 'code' and not is_rust_setup(cell)
+    ]
     if code and not code[0][1].startswith(NATIVE_OPENING):
         found.append(
             Finding(
                 name,
                 code[0][0],
-                f'the first code cell does not begin `{NATIVE_OPENING}`',
+                f'the first Rust cell does not begin `{NATIVE_OPENING}`',
                 'put that line first, so every later cell reaches the helper as `nb`',
             )
         )
@@ -366,14 +389,15 @@ def check_notebook(path: pathlib.Path, root: pathlib.Path, *, rust_format: bool)
         ]
 
     if is_native(notebook):
-        return _native(notebook, raw.get('cells', []), name, root, rust_format=rust_format)
-
-    found = _shape(notebook, name)
-    found += _ids(raw.get('cells', []), name, f'run `nb.py stamp {name}`')
-    found += _outputs(notebook.cells, name, f'run `nb.py stamp {name}`')
-    found += _home_paths(notebook, name)
-    found += _numbers(notebook.cells, name)
-    found += _hosts(notebook.cells, name)
+        found = _native(notebook, raw.get('cells', []), name, root, rust_format=rust_format)
+    else:
+        found = _shape(notebook, name)
+        found += _ids(raw.get('cells', []), name, f'run `nb.py stamp {name}`')
+        found += _outputs(notebook.cells, name, f'run `nb.py stamp {name}`')
+        found += _home_paths(notebook, name)
+        found += _numbers(notebook.cells, name)
+        found += _hosts(notebook.cells, name)
+        found += _link(notebook.cells, name)
 
     if not found and stamp_text(path.read_text(encoding='utf-8')) != path.read_text(encoding='utf-8'):
         found.append(Finding(name, None, 'is not in its stamped form', f'run `nb.py stamp {name}`'))

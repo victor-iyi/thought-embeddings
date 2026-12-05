@@ -6,7 +6,7 @@ from types import ModuleType
 import nbformat
 from IPython.core.inputtransformer2 import TransformerManager
 
-from .cells import Node, normalise, render
+from .cells import NativeNotebook, Node, is_native, normalise, render
 from .support import SupportUnavailable, import_support, support
 
 
@@ -68,8 +68,12 @@ def explicit_text(text: str, router: ModuleType) -> tuple[str, int]:
     Raises:
         NativeNotebook: The Rust kernel runs the notebook, which has no host to route from.
     """
+    read = nbformat.reads(text, as_version=nbformat.NO_CONVERT)
+    if is_native(read):
+        raise NativeNotebook
+
     # Stamped first, so no cell starts with the blank lines or indent that would put `%%the` above a host magic.
-    notebook = normalise(nbformat.reads(text, as_version=nbformat.NO_CONVERT))
+    notebook = normalise(read)
     changed = to_explicit(notebook, router)
 
     return render(normalise(notebook)), changed

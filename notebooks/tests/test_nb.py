@@ -14,7 +14,7 @@ import nbformat
 import pytest
 from IPython.core.inputtransformer2 import TransformerManager
 from nbtools import routing
-from nbtools.cells import bootstrap_source, cell_id, is_bootstrap, read_notebook, stamp_text
+from nbtools.cells import BOOTSTRAP_CELL, cell_id, is_bootstrap, read_notebook, stamp_text
 
 type NotebookFactory = Callable[..., pathlib.Path]
 
@@ -77,7 +77,7 @@ def test_stamp_writes_the_bootstrap_cell_second_from_its_source(tmp_path: pathli
 
     cells = read_notebook(path).cells
     assert is_bootstrap(cells[1])
-    assert cells[1].source == bootstrap_source()
+    assert cells[1].source == BOOTSTRAP_CELL
     assert cells[1].source.startswith('# the:bootstrap')
 
 
@@ -91,7 +91,7 @@ def test_stamp_replaces_a_stale_bootstrap_and_moves_a_misplaced_one(tmp_path: pa
 
     cells = read_notebook(path).cells
     assert [index for index, cell in enumerate(cells) if is_bootstrap(cell)] == [1]
-    assert cells[1].source == bootstrap_source()
+    assert cells[1].source == BOOTSTRAP_CELL
 
 
 def test_stamp_strips_outputs_counts_and_run_metadata_but_keeps_colab_form_keys(tmp_path: pathlib.Path) -> None:
@@ -234,7 +234,7 @@ def test_an_explicit_cell_is_not_routed_again() -> None:
 
 
 def test_the_bootstrap_cell_starts_with_the_marker_the_bridge_keeps_on_the_host() -> None:
-    assert bootstrap_source().startswith(ROUTER.BOOTSTRAP_MARKER)
+    assert BOOTSTRAP_CELL.startswith(ROUTER.BOOTSTRAP_MARKER)
 
 
 def test_explicit_form_puts_the_magic_on_its_own_first_line() -> None:
@@ -293,7 +293,7 @@ def test_to_explicit_copies_a_nested_tree_and_marks_only_routed_cells(
     assert '%%the\nx = 1' in sources
     assert '%%the\n%%time\ny = 2' in sources
     assert '%%host\nprint(1)' in sources
-    assert one[1].source == bootstrap_source()
+    assert one[1].source == BOOTSTRAP_CELL
     assert one[2].source == "the_colab.setup(workspace='demo')"
     assert 'text' in sources
     two = [cell.source for cell in read_notebook(output / 'two.ipynb').cells]

@@ -14,7 +14,7 @@ from typing import Final
 import nb
 import pytest
 from nbtools import locks
-from nbtools.cells import bootstrap_source
+from nbtools.cells import BOOTSTRAP_SCRIPT
 
 IGNORE: Final = 'res/\nignored.txt\n__pycache__/\n'
 """What the temporary repository ignores."""
@@ -195,7 +195,7 @@ def run_bootstrap(
     Note:
         The kernel starts with no `the_colab` imported, or with `loaded` as the one an earlier run left behind.
     """
-    source = bootstrap_source()
+    source = BOOTSTRAP_SCRIPT.read_text(encoding='utf-8')
     fixed = "pathlib.Path('/content/thought-embeddings')"
     assert fixed in source
     source = source.replace(fixed, f'pathlib.Path({str(clone)!r})')
@@ -337,13 +337,25 @@ def test_a_bad_bundle_stops_with_one_line_and_a_later_good_one_still_unpacks(
     assert root.resolve() == clone.resolve()
 
 
-def test_no_workspace_and_no_settings_stops_with_one_line(
+def test_with_no_settings_it_clones_the_main_branch_of_the_projects_repository(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    calls: list[list[str]] = []
+
+    def refused(command: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(command))
+
+        return subprocess.CompletedProcess(command, 1, b'', b'')
+
+    monkeypatch.setattr(subprocess, 'run', refused)
+
     with pytest.raises(Exception) as stopped:
         run_bootstrap(tmp_path / 'clone' / 'thought-embeddings', monkeypatch, {})
 
-    assert stopped.value._render_traceback_()[0].startswith('No workspace found.')  # type: ignore[attr-defined]
+    repository = 'https://github.com/victor-iyi/thought-embeddings.git'
+    assert stopped.value._render_traceback_()[0].startswith(f'Could not get main of {repository}.')  # type: ignore[attr-defined]
+    assert calls[0][:2] == ['git', 'clone']
+    assert repository in calls[0]
 
 
 def test_a_repository_url_holding_a_token_is_refused_without_printing_it(
@@ -521,3 +533,23 @@ def test_lock_without_a_helper_crate_says_so(workspace: pathlib.Path, capsys: py
     assert run('--root', workspace, 'lock') == 1
 
     assert 'no helper crate to lock' in capsys.readouterr().err
+
+
+def test_a_clone_with_no_record_is_used_until_a_secret_names_another_tree(
+    workspace: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit = git_repository(workspace)
+    clone = workspace.parent / 'clone' / 'thought-embeddings'
+    clone.parent.mkdir(parents=True)
+    subprocess.run(['git', 'clone', '-q', str(workspace), str(clone)], check=True)
+    (clone / 'kept.txt').write_text("made by the cell's own clone\n", encoding='utf-8')
+
+    root, _ = run_bootstrap(clone, monkeypatch, {})
+
+    assert root.resolve() == clone.resolve()
+    assert (clone / 'kept.txt').is_file()
+
+    run_bootstrap(clone, monkeypatch, {'THE_REPO': str(workspace), 'THE_REF': commit})
+
+    assert 'changed since' in capsys.readouterr().out
+    assert not (clone / 'kept.txt').exists()
