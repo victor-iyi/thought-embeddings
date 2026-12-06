@@ -39,18 +39,18 @@ the dash                                                    # open the address i
 
 ## The commands
 
-| Job | Command |
-| --- | --- |
-| see the datasets, and which are built here | `the datasets` |
-| download and build a [dataset](glossary.md#dataset) | `the ingest build --dataset zuco1 --fetch` |
-| check the parse against an independent reader | `the ingest verify --dataset zuco1` |
-| get datasets and models in one call | `the obtain --dataset zuco1 --model e5-base-v2` |
-| plan an experiment, then train it | `the train plan EXP --dataset ID`, `the train run ...`, `the train matrix ...` |
-| list, read and steer runs | `the runs ls`, `the runs show ID`, `the runs pause ID` |
-| score embeddings; rank the floors | `the verdict score --embeddings F.npz`, `the verdict floors --dataset ID --loso` |
-| watch runs in a browser | `the dash`, or `the dash snapshot --plan PLAN --out FILE` for one HTML file |
-| start, pause or stop training, checks, pushes and model downloads from a browser | `the dash`, page Operate (and Sync, Models) |
-| see what the store holds, and free space | `the store status`, `the store gc` (reports), `the store gc --apply` |
+| Job                                                                              | Command                                                                          |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| see the datasets, and which are built here                                       | `the datasets`                                                                   |
+| download and build a [dataset](glossary.md#dataset)                              | `the ingest build --dataset zuco1 --fetch`                                       |
+| check the parse against an independent reader                                    | `the ingest verify --dataset zuco1`                                              |
+| get datasets and models in one call                                              | `the obtain --dataset zuco1 --model e5-base-v2`                                  |
+| plan an experiment, then train it                                                | `the train plan EXP --dataset ID`, `the train run ...`, `the train matrix ...`   |
+| list, read and steer runs                                                        | `the runs ls`, `the runs show ID`, `the runs pause ID`                           |
+| score embeddings; rank the floors                                                | `the verdict score --embeddings F.npz`, `the verdict floors --dataset ID --loso` |
+| watch runs in a browser                                                          | `the dash`, or `the dash snapshot --plan PLAN --out FILE` for one HTML file      |
+| start, pause or stop training, checks, pushes and model downloads from a browser | `the dash`, page Operate (and Sync, Models)                                      |
+| see what the store holds, and free space                                         | `the store status`, `the store gc` (reports), `the store gc --apply`             |
 
 `the COMMAND --help` lists every flag; `--json` makes every built command print JSON (`transfer`, `decode` and
 `lens` are not built yet and only say so). An id or a [key](glossary.md#key) may
@@ -74,19 +74,20 @@ thought-embeddings/              the workspace: the folder that holds experiment
 The first one set wins: a flag -> a shell variable -> [`.env`](glossary.md#dotenv) -> the folder under `res/`. A
 variable holds an absolute path. Outside a workspace there is no default store: pass `--store` or set `THE_STORE`.
 
-| Variable | Sets |
-| --- | --- |
-| `THE_DATA` | the parent folder of the source files; the dataset id is added |
-| `THE_STORE` | the local store; set it to share one store between clones |
+| Variable           | Sets                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `THE_DATA`         | the parent folder of the source files; the dataset id is added                              |
+| `THE_STORE`        | the local store; set it to share one store between clones                                   |
 | `THE_STORE_REMOTE` | a [remote tier](glossary.md#tier-remote): a folder the store also reads from and uploads to |
-| `THE_DEVICE` | the device a run uses when nothing else names one (`auto`, `flex`, `metal`, `cuda:1`) |
-| `THE_LOG` | a log filter such as `the_ingest=trace`; wins over `-v` and `-q` |
-| `THE_NO_DOTENV` | any value turns the `.env` file off |
+| `THE_DEVICE`       | the device a run uses when nothing else names one (`auto`, `flex`, `metal`, `cuda:1`)       |
+| `THE_LOG`          | a log filter such as `the_ingest=trace`; wins over `-v` and `-q`                            |
+| `THE_NO_DOTENV`    | any value turns the `.env` file off                                                         |
 
 `.env` holds lines such as `THE_DATA="/Volumes/External/data"`. Only `THE_*` names are read, by the binary and by
 `import the` (`crates/the/src/dotenv.rs`). An [artifact](glossary.md#artifact) stays in the store until
 `the store gc --apply` removes what no [pin](glossary.md#pin) reaches.
 
+<!-- markdownlint-disable no-inline-html -->
 <a id="one-package-two-names"></a>
 
 ## Python: one package, two names
@@ -122,16 +123,16 @@ the stored files, with no copy. The package reference is [`bindings/python/READM
 
 ## Examples: which one to read first
 
-| You want to | Run |
-| --- | --- |
-| see the whole system on a made-up dataset | `cargo run -p the --example pipeline` |
-| understand the store: produce once, hit, pin, collect | `cargo run -p the-store --example walkthrough` |
-| add a dataset: the smallest complete adapter | `cargo run -p the-ingest --example csv_dataset` |
-| go from a dataset to the samples a fold trains on | `cargo run -p the-view --example fold_to_samples` |
-| score embeddings against floors kept in the store | `cargo run -p the-verdict --example reading_gallery` |
-| train one run and read its held-out report | `cargo run -p the-train --features testing --example scratch_run` |
-| see the dashboard on synthetic runs | `cargo run -p the-dash --example serve_synthetic` |
-| read any dataset from Python | `cd bindings/python && uv run python examples/data/read_ir.py` |
+| You want to                                           | Run                                                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| see the whole system on a made-up dataset             | `cargo run -p the --example pipeline`                             |
+| understand the store: produce once, hit, pin, collect | `cargo run -p the-store --example walkthrough`                    |
+| add a dataset: the smallest complete adapter          | `cargo run -p the-ingest --example csv_dataset`                   |
+| go from a dataset to the samples a fold trains on     | `cargo run -p the-view --example fold_to_samples`                 |
+| score embeddings against floors kept in the store     | `cargo run -p the-verdict --example reading_gallery`              |
+| train one run and read its held-out report            | `cargo run -p the-train --features testing --example scratch_run` |
+| see the dashboard on synthetic runs                   | `cargo run -p the-dash --example serve_synthetic`                 |
+| read any dataset from Python                          | `cd bindings/python && uv run python examples/data/read_ir.py`    |
 
 Each one makes its own small input, takes no arguments and ends by itself. `cargo run -p CRATE --example` with no
 name lists that crate's examples. The Python scripts are listed in
@@ -165,14 +166,14 @@ budget fails](img/guide-tests.svg)
 One script runs every check: format, clippy, tests, benchmarks once, examples, docs, the Python package. Run it
 before you hand work over; its flags run one part.
 
-| Command | Runs |
-| --- | --- |
-| `scripts/check.sh` | everything |
-| `scripts/check.sh --rust-only`, `--python-only` | one half |
-| `scripts/check.sh --rust-lint`, `--rust-test` | the Rust half's rustfmt, clippy and docs, or its tests |
-| `scripts/check.sh --docs-only` | what a docs change can break: links, citations, `cargo doc` |
-| `cargo run -p the-testguard -- run -- --workspace --exclude the-py` | the Rust tests under their budgets |
-| `cd bindings/python && uv run python -m pytest -q` | the Python tests |
+| Command                                                             | Runs                                                        |
+| ------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `scripts/check.sh`                                                  | everything                                                  |
+| `scripts/check.sh --rust-only`, `--python-only`                     | one half                                                    |
+| `scripts/check.sh --rust-lint`, `--rust-test`                       | the Rust half's rustfmt, clippy and docs, or its tests      |
+| `scripts/check.sh --docs-only`                                      | what a docs change can break: links, citations, `cargo doc` |
+| `cargo run -p the-testguard -- run -- --workspace --exclude the-py` | the Rust tests under their budgets                          |
+| `cd bindings/python && uv run python -m pytest -q`                  | the Python tests                                            |
 
 [testguard](glossary.md#testguard) (`tools/testguard`) runs the Rust tests under the memory and time budgets in
 `ci/budgets.toml`, whose header states the rule the figure shows (`tools/testguard/src/budgets/mod.rs`,

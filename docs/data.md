@@ -31,16 +31,16 @@ hash of its level and its normalised text. The same sentence has the same id eve
 same sentence" is a join on an id. [Features](glossary.md#feature) add values per event, such as how often a word was
 fixated. The figure's numbers are the synthetic `reading` dataset's first recording (`the.view.synthetic`).
 
-| File                          | Holds                                                             |
-| ----------------------------- | ----------------------------------------------------------------- |
-| `recording.json`              | who and what, the streams and their montages, counts, provenance  |
-| `streams/<name>/part-<k>.npy` | the samples, `(rows, channels)` f32                               |
-| `streams/<name>/spans.npy`    | which rows of which part each span covers                         |
-| `events.npy`                  | per event: kind, parent, word index, ordinal, timing, role        |
-| `event_texts.npy`             | the content ids each event names, row for row with `events.npy`   |
-| `extents.npy`                 | event, stream, span, onset, duration                              |
-| `features.npy`                | one column per feature; NaN where the source gave none            |
-| `text/units.npy`, `bytes.npy` | content id -> level and a range of UTF-8 bytes                    |
+| File                          | Holds                                                            |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `recording.json`              | who and what, the streams and their montages, counts, provenance |
+| `streams/<name>/part-<k>.npy` | the samples, `(rows, channels)` f32                              |
+| `streams/<name>/spans.npy`    | which rows of which part each span covers                        |
+| `events.npy`                  | per event: kind, parent, word index, ordinal, timing, role       |
+| `event_texts.npy`             | the content ids each event names, row for row with `events.npy`  |
+| `extents.npy`                 | event, stream, span, onset, duration                             |
+| `features.npy`                | one column per feature; NaN where the source gave none           |
+| `text/units.npy`, `bytes.npy` | content id -> level and a range of UTF-8 bytes                   |
 
 The columns are named in `crates/the-ir/src/layout/mod.rs`. Whatever an adapter leaves out is listed in
 `recording.json` as an [omission](glossary.md#omission), with a count and a reason. To watch two subjects lowered
@@ -79,21 +79,21 @@ The [engine](glossary.md#engine) needs the parse of a source file and its [finge
 which keys the artifact. Both come from [one read](glossary.md#single-read). A byte the parse skips is hashed by
 `finish`, at the end. How many bytes are read, per byte of the file:
 
-| Read order                                                | Bytes read ÷ file size                    |
-| --------------------------------------------------------- | ----------------------------------------- |
-| front to back                                             | 1.00: the hash shares every byte          |
-| seek ahead: reads bytes 0 to 10, then 50 to 60, of 100    | 1.10: `finish` hashes 10 to 100           |
-| HDF5, hashing: gaps read in order, in pieces up to 8 MiB  | 2.18 (2925.2 MB)                          |
-| HDF5, fingerprint known: the parse seeks freely           | 1.18 (1585.1 MB)                          |
+| Read order                                               | Bytes read ÷ file size           |
+| -------------------------------------------------------- | -------------------------------- |
+| front to back                                            | 1.00: the hash shares every byte |
+| seek ahead: reads bytes 0 to 10, then 50 to 60, of 100   | 1.10: `finish` hashes 10 to 100  |
+| HDF5, hashing: gaps read in order, in pieces up to 8 MiB | 2.18 (2925.2 MB)                 |
+| HDF5, fingerprint known: the parse seeks freely          | 1.18 (1585.1 MB)                 |
 
 The HDF5 rows are the megabytes read that `cargo run --release -p the-adapter --example mat73_read -- <file>` prints
 for `resultsYAC_NR.mat` of ZuCo 2.0 (1,340,390,157 bytes), divided by the file's size.
 
-| Call   | What it promises                                                                                    |
-| ------ | --------------------------------------------------------------------------------------------------- |
-| fetch  | several files at once, largest first; a stopped download resumes; each file is checksummed          |
-| build  | one read per file; units run largest first on every core; a rerun skips what the store already has  |
-| verify | each native parse is checked against an [independent reader](glossary.md#independent-reader)        |
+| Call   | What it promises                                                                                   |
+| ------ | -------------------------------------------------------------------------------------------------- |
+| fetch  | several files at once, largest first; a stopped download resumes; each file is checksummed         |
+| build  | one read per file; units run largest first on every core; a rerun skips what the store already has |
+| verify | each native parse is checked against an [independent reader](glossary.md#independent-reader)       |
 
 ```sh
 the ingest fetch  --dataset zuco2          # download into res/data/zuco2 (or $THE_DATA/zuco2)
@@ -117,13 +117,13 @@ id to `IMPLEMENTED`, beside `ADAPTERS`. Step 6 sets `status = "implemented"` by 
 The contract is four types in `crates/the-adapter/src` (`adapter/mod.rs`, `adapter/native.rs`, `adapter/verify.rs`,
 `source.rs`). The engine does the rest, the same way for every dataset.
 
-| Type      | You write                                                             | Needed when                  |
-| --------- | --------------------------------------------------------------------- | ---------------------------- |
-| `Adapter` | `id`, `card`, `expected`, `discover` (files -> units), `lowering`, `lower` (unit -> recording) | always |
-| `Adapter` | `remote`, `place`, `descend`: where the files are published           | the dataset can be fetched   |
-| `Native`  | `parse`: a lossless, cached copy of the source into easy files        | the format is hard to read   |
-| `Parity`  | `digest`: the parse as a small JSON digest                            | an independent reader exists |
-| `Source`  | nothing: the engine hands you each file, and hashes it as you read    | always; read front to back   |
+| Type      | You write                                                                                      | Needed when                  |
+| --------- | ---------------------------------------------------------------------------------------------- | ---------------------------- |
+| `Adapter` | `id`, `card`, `expected`, `discover` (files -> units), `lowering`, `lower` (unit -> recording) | always                       |
+| `Adapter` | `remote`, `place`, `descend`: where the files are published                                    | the dataset can be fetched   |
+| `Native`  | `parse`: a lossless, cached copy of the source into easy files                                 | the format is hard to read   |
+| `Parity`  | `digest`: the parse as a small JSON digest                                                     | an independent reader exists |
+| `Source`  | nothing: the engine hands you each file, and hashes it as you read                             | always; read front to back   |
 
 The smallest complete adapter is `cargo run -p the-ingest --example csv_dataset`, one file with every step marked.
 
@@ -173,11 +173,11 @@ front to back, inflating as it goes. A [MAT v7.3](glossary.md#mat-v73) file is [
 found by position, and a reader follows addresses from the superblock. Both readers hand out the same value trees
 and stream a struct array one element at a time, so the code after them is shared.
 
-| Format   | MATLAB flag         | Reader                                 | `cargo run -p the-adapter --example` |
-| -------- | ------------------- | -------------------------------------- | ------------------------------------ |
-| MAT v5   | `-v5`, `-v6`, `-v7` | `crates/the-adapter/src/mat`           | `mat_tree`, `mat_stream`             |
-| MAT v7.3 | `-v7.3`             | `crates/the-adapter/src/mat73`         | `mat73_read`                         |
-| HDF5     | (under v7.3)        | `crates/the-adapter/src/hdf5`, pure Rust | `hdf5_walk`                        |
+| Format   | MATLAB flag         | Reader                                   | `cargo run -p the-adapter --example` |
+| -------- | ------------------- | ---------------------------------------- | ------------------------------------ |
+| MAT v5   | `-v5`, `-v6`, `-v7` | `crates/the-adapter/src/mat`             | `mat_tree`, `mat_stream`             |
+| MAT v7.3 | `-v7.3`             | `crates/the-adapter/src/mat73`           | `mat73_read`                         |
+| HDF5     | (under v7.3)        | `crates/the-adapter/src/hdf5`, pure Rust | `hdf5_walk`                          |
 
 The HDF5 reader accepts the subset MATLAB writes and refuses anything else with a typed error. A reader for a new
 shared format (EDF, BrainVision) goes beside these. `the ingest probe <file.mat>` prints the schema of a MAT v5 file.
