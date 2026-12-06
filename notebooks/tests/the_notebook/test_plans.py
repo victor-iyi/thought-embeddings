@@ -288,8 +288,8 @@ def test_a_run_a_live_worker_keeps_is_named_after_the_wait(monkeypatch: pytest.M
     monkeypatch.setattr(the.train, 'matrix', lambda *_args, **_kwargs: (Held('c' * 64, ['running']),))
     lines: list[str] = []
 
-    plans._retry_held(
-        None, None, (Held('c' * 64, ['running']),), devices=('flex',), slots=1, exec=None, out=lines.append
-    )  # type: ignore[arg-type]
+    held = (Held('c' * 64, ['running']),)
+
+    plans._retry_held(None, None, held, devices=('flex',), slots=1, exec=None, out=lines.append)  # type: ignore[arg-type]
 
     assert lines[-1] == f'1 run(s) still held by a live worker elsewhere: {"c" * 12}'

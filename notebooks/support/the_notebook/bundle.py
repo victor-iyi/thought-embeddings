@@ -176,7 +176,7 @@ def export(  # noqa: PLR0913, PLR0915 - the bundle's options, all keyword-only; 
                         staging,
                         scrub,
                         embeddings=embeddings,
-                        device=current.device,
+                        device=current.device_name(),
                         previous=previous,
                         old=dest,
                     ),
@@ -257,6 +257,11 @@ class Bundle:
     def plan(self) -> str:
         """The plan's key."""
         return str(self.manifest['plan'])
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        """The files the manifest lists, by path in the bundle; empty for a bundle written before it listed them."""
+        return tuple(_swap._listed(self.manifest))
 
     @property
     def fixture(self) -> bool:
@@ -358,6 +363,6 @@ def demo(*, out: Printer = print) -> Path:
     with contextlib.chdir(root):
         plan = the.train.plan(store, 'demo', 'demo', arms=['base'], seeds=[1])
 
-    runs = plans.run(store, plan, devices=(session.current().device,), workspace=root, out=out)
+    runs = plans.run(store, plan, devices=(session.current().device_name(),), workspace=root, out=out)
 
     return export(store, plan, runs, session.current().results / name_of(plan), fixture=True, out=out)

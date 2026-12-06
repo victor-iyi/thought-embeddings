@@ -363,7 +363,7 @@ def test_the_real_store_needs_its_opt_in(root: pathlib.Path, fakes: types.Simple
 
 def _nvidia_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine reads as a runtime with one NVIDIA GPU."""
-    monkeypatch.setattr(runtime, '_nvidia', lambda: ((runtime.gpu.Gpu(0, 'T4', 'nvidia'),), '550.0', '12.4'))
+    monkeypatch.setattr(runtime, '_nvidia', lambda: ((runtime.Gpu(0, 'T4', 'nvidia'),), '550.0', '12.4'))
 
 
 def _no_gpu(monkeypatch: pytest.MonkeyPatch) -> None:

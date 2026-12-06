@@ -19,5 +19,6 @@ __all__ = [
     'session',
     'status',
     'theme',
+    'typed',
     'workspaces',
 ]

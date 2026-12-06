@@ -8,6 +8,24 @@ pytest.importorskip('the')
 
 from the_notebook import frames, predicates  # noqa: E402
 
+
+def interval(result: predicates.Predicate, name: str) -> tuple[float, float]:
+    """The `(low, high)` input `name` of a predicate's result."""
+    value = result.inputs[name]
+    assert isinstance(value, tuple)
+    low, high = value
+
+    return low, high
+
+
+def vote(result: predicates.Predicate) -> str:
+    """The vote count a predicate's result reports, in words."""
+    value = result.inputs['vote']
+    assert isinstance(value, str)
+
+    return value
+
+
 pytestmark = pytest.mark.needs_the
 
 FOLDS = ('S1', 'S2', 'S3', 'S4')
@@ -149,7 +167,7 @@ def test_clears_chance_holds_when_the_fold_interval_of_score_minus_chance_lies_a
     result = predicates.clears_chance(scores(), plan())
 
     assert result.outcome == 'holds'
-    assert result.inputs['fold interval'][0] > 0
+    assert interval(result, 'fold interval')[0] > 0
     assert result.inputs['sign test p'] == 0.0625
     assert result.inputs['vote'] == '4 of 4 planned folds clear chance at p < 0.05'
     assert (result.inputs['expected'], result.inputs['unscored']) == (4, 0)
@@ -161,14 +179,14 @@ def test_a_consistent_lift_holds_although_no_single_fold_is_significant() -> Non
     result = predicates.clears_chance(scores(p=0.2, values={'base': 0.3}), plan())
 
     assert result.outcome == 'holds'
-    assert result.inputs['vote'].startswith('0 of 4')
+    assert vote(result).startswith('0 of 4')
 
 
 def test_clears_chance_fails_when_every_fold_is_at_or_below_chance() -> None:
     result = predicates.clears_chance(per_fold([0.2, 0.25, 0.1, 0.25]), plan())
 
     assert result.outcome == 'fails'
-    assert result.inputs['fold interval'][1] <= 0
+    assert interval(result, 'fold interval')[1] <= 0
 
 
 def test_clears_chance_is_not_shown_when_the_interval_straddles_zero() -> None:
@@ -232,7 +250,7 @@ def test_seeds_are_averaged_within_a_fold_before_the_folds_are_tested() -> None:
 
     assert result.inputs['mean difference from chance'] == pytest.approx(0.075)
     assert result.inputs['folds above'] == 4
-    assert result.inputs['vote'].startswith('0 of 4')
+    assert vote(result).startswith('0 of 4')
 
 
 def test_a_call_off_the_registered_constants_is_marked_non_default() -> None:
@@ -375,7 +393,7 @@ def test_base_against_fixed_holds_fails_or_is_not_shown_by_its_interval() -> Non
     near = predicates.base_against_fixed(rank_scores(base, 0.5 * base + rng.normal(0, 0.1, 12)), fold_plan(12))
 
     assert kept.outcome == 'holds'
-    assert kept.inputs['share interval'][0] >= predicates.RETAINED
+    assert interval(kept, 'share interval')[0] >= predicates.RETAINED
     assert lost.outcome == 'fails'
     assert near.outcome == 'not shown'
     assert 'duration or later latencies; read with the gaze floor' in kept.rule

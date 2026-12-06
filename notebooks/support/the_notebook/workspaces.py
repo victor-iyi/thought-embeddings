@@ -46,7 +46,7 @@ class Fixture:
     """
 
     kind: SyntheticKind
-    changes: Mapping[str, object]
+    changes: Mapping[str, the.store.Json]
     trains: bool
     note: str
 

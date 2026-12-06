@@ -6,7 +6,8 @@ import os
 import pathlib
 import subprocess
 import sys
-import types
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -20,6 +21,15 @@ from the_notebook import resources
 import the
 
 GIB = 1024**3
+
+
+@dataclass(frozen=True, slots=True)
+class Read:
+    """A bundle as `bundle.load` returns it, reduced to what the ledger reads: its folder and manifest."""
+
+    path: pathlib.Path
+    manifest: Mapping[str, object] = field(default_factory=dict)
+
 
 SUPPORT = pathlib.Path(__file__).resolve().parents[2] / 'support'
 """The support packages' folder."""
@@ -170,7 +180,7 @@ def test_a_bundle_is_read_through_its_resources_folder(
             (target / name).write_bytes((folder / name).read_bytes())
 
     table = resources.table(bundle)
-    loaded = resources.table(types.SimpleNamespace(path=bundle, manifest={}))
+    loaded = resources.table(Read(bundle))
 
     assert set(table['name'].to_list()) == {'matrix', 'run'}
     assert loaded.equals(table), 'a loaded bundle reads the same ledger as its folder'

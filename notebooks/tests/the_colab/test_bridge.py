@@ -20,6 +20,7 @@ from the_colab import bridge, procs
 from the_colab.bridge import child as child_code
 from the_colab.bridge import magics
 from the_colab.bridge.kernel import RecordingSink, Value, environment
+from the_colab.bridge.output import Result
 
 CHILD = os.environ.get('THE_BRIDGE_TEST_CHILD') or sys.executable
 ARGV = [CHILD, '-m', 'ipykernel_launcher', '-f', '{connection_file}']
@@ -32,13 +33,27 @@ def _interrupt_after(seconds: float) -> threading.Timer:
     return timer
 
 
+def text(result: Result) -> str:
+    """The plain text of the value a cell returned."""
+    assert result.value is not None
+    value = result.value['text/plain']
+    assert isinstance(value, str)
+
+    return value
+
+
 @pytest.fixture(scope='module')
 def shell():
     """An IPython shell whose display calls are recorded instead of sent anywhere."""
     instance = InteractiveShell.instance()
     published: list[tuple[dict, dict | None, dict]] = []
-    instance.display_pub.publish = lambda data, metadata=None, **kwargs: published.append((data, metadata, kwargs))
-    instance.published = published
+
+    def publish(data, metadata=None, **kwargs):
+        published.append((data, metadata, kwargs))
+
+    # Test doubles on a real shell: an instance attribute shadows the method, and the record rides along.
+    setattr(instance.display_pub, 'publish', publish)
+    setattr(instance, 'published', published)
     bridge.install(instance)
     yield instance
     instance.input_transformers_cleanup.remove(magics.transform)
@@ -150,7 +165,7 @@ def test_shell_commands_get_no_terminal_and_a_prompt_fails_at_once(child, capsys
 
 # IPython 7.x (Colab's pin) does not rewrite `x = !cmd` on Python 3.12 and newer; the real child is IPython 9 on 3.14.
 @pytest.mark.skipif(
-    CHILD == sys.executable and IPython.version_info < (8,) and sys.version_info >= (3, 12),
+    CHILD == sys.executable and IPython.version_info[0] < 8 and sys.version_info >= (3, 12),
     reason='the child is this IPython 7 interpreter, which leaves `x = !cmd` unrewritten; set THE_BRIDGE_TEST_CHILD',
 )
 def test_captured_shell_output_is_a_list_of_lines(child):
@@ -181,7 +196,7 @@ def test_an_interrupt_that_outlasts_the_wait_says_the_child_may_still_be_stoppin
         timer.cancel()
 
         assert 'had not stopped after' in capsys.readouterr().err
-        assert kernel.execute('1 + 1').value['text/plain'] == '2'
+        assert text(kernel.execute('1 + 1')) == '2'
     finally:
         kernel.shutdown()
 
@@ -281,7 +296,7 @@ def test_set_cwd_moves_the_host_and_every_child(routed, tmp_path):
     seen = bridge.run('import os\nos.getcwd()')
 
     assert Path(os.getcwd()).resolve() == tmp_path.resolve()
-    assert Path(eval(seen.value['text/plain'])).resolve() == tmp_path.resolve()
+    assert Path(eval(text(seen))).resolve() == tmp_path.resolve()
 
 
 def test_push_sets_child_globals_and_run_reads_them(routed):
@@ -289,7 +304,7 @@ def test_push_sets_child_globals_and_run_reads_them(routed):
 
     result = bridge.run('alpha + sum(beta)')
 
-    assert result.value['text/plain'] == '4'
+    assert text(result) == '4'
     with pytest.raises(TypeError):
         bridge.push(unserialisable=object())
 
@@ -362,8 +377,8 @@ def test_a_python_child_ignores_the_hosts_ipython_configuration(shell, registry,
     kernel = bridge.ChildKernel('isolated', ARGV, registry=registry, startup_timeout=30.0)
     try:
         kernel.start()
-        ran = kernel.execute("'host_config_ran' in globals()").value['text/plain']
-        folder = kernel.execute('__import__("os").environ["IPYTHONDIR"]').value['text/plain']
+        ran = text(kernel.execute("'host_config_ran' in globals()"))
+        folder = text(kernel.execute('__import__("os").environ["IPYTHONDIR"]'))
     finally:
         kernel.shutdown()
 
@@ -379,7 +394,8 @@ def test_an_interrupted_cell_shows_its_one_line_and_no_host_traceback(routed, ca
 
     captured = capsys.readouterr()
     assert isinstance(result.error_in_exec, KeyboardInterrupt)
-    assert result.error_in_exec._render_traceback_() == []
+    # The bridge gives the interrupt a `_render_traceback_` of its own, which `KeyboardInterrupt` does not declare.
+    assert result.error_in_exec._render_traceback_() == []  # pyright: ignore[reportAttributeAccessIssue]
     assert 'it stopped after' in captured.err
     assert 'run_cell_magic' not in captured.out + captured.err
 

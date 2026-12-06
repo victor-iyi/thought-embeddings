@@ -198,6 +198,7 @@ def test_reap_kills_what_a_dead_leader_left_running_in_its_group(tmp_path):
     shell = subprocess.Popen(
         ['/bin/sh', '-c', 'sleep 300 & echo $!; wait'], stdout=subprocess.PIPE, text=True, start_new_session=True
     )
+    assert shell.stdout is not None
     left = int(shell.stdout.readline())
     procs.register(tmp_path, shell.pid, 'shell')
     _rewrite(tmp_path, owner=_dead_pid(), owner_start='')

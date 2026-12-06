@@ -53,6 +53,7 @@ class RunInfo:
     plan: str
     fixture: bool
     gaze: bool | None = None
+    labels: tuple[str, ...] = ()
 
     def context(self) -> dict[str, str | int | bool | None]:
         """The columns every row of this run carries."""
@@ -197,6 +198,8 @@ def runs(source: Source) -> Iterator[RunInfo]:
         if gaze is not None and not isinstance(gaze, bool):
             raise FrameError(f'{place}: `gaze_route` is not a boolean')
 
+        labels = run.get('labels') or []
+
         yield RunInfo(
             key=text(run, 'key', place),
             id=identifier,
@@ -212,6 +215,7 @@ def runs(source: Source) -> Iterator[RunInfo]:
             plan=plan,
             fixture=fixture,
             gaze=gaze,
+            labels=tuple(str(label) for label in seq(labels, f'{place} labels')),
         )
 
 

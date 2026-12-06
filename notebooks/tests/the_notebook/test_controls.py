@@ -1,7 +1,12 @@
 """The instrument's negative control: shuffled vectors keep their readings and score at chance through Verdict."""
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pytest
+
+if TYPE_CHECKING:
+    from the.verdict import Embeddings, Scorecard
 
 the = pytest.importorskip('the')
 
@@ -16,7 +21,7 @@ TEXTS = 40
 """Texts each reader read."""
 
 
-def embeddings(signal: float = 1.0) -> the.verdict.Embeddings:
+def embeddings(signal: float = 1.0) -> Embeddings:
     """Every reader reads every text; a vector is its text's direction times `signal`, plus noise."""
     rng = np.random.default_rng(7)
     directions = rng.normal(size=(TEXTS, 32))
@@ -29,7 +34,7 @@ def embeddings(signal: float = 1.0) -> the.verdict.Embeddings:
     return the.verdict.Embeddings(vectors, readings, name='synthetic')
 
 
-def score(data: the.verdict.Embeddings) -> the.verdict.Scorecard:
+def score(data: Embeddings) -> Scorecard:
     """Reader S0 held out against the other readers of each text, the others declared as the training set."""
     trained = [f'S{index}' for index in range(1, SUBJECTS)]
 

@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from typing import Any
 
 import numpy as np
 import pytest
@@ -78,7 +79,12 @@ def setup(patch: pytest.MonkeyPatch, demo: pathlib.Path, folder: pathlib.Path, *
     (folder / 'session.json').write_text(json.dumps(card), encoding='utf-8')
 
 
-def manifest_of(folder: pathlib.Path) -> dict[str, object]:
+# A manifest read back is indexed by the shape each test expects, which a type checker cannot follow from JSON.
+type Manifest = Any
+"""A bundle's `manifest.json`, as parsed."""
+
+
+def manifest_of(folder: pathlib.Path) -> Manifest:
     """A bundle's manifest."""
     return json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
 
@@ -125,6 +131,17 @@ def test_a_source_bundle_without_a_commit_is_named_by_its_tree_and_not_told_to_r
     assert (manifest['tree'], manifest['commit'], manifest['closure']) == ('abc', 'unknown', 'c' * 64)
     assert any('no git commit (a source bundle)' in line for line in lines)
     assert not any('run the setup cell' in line for line in lines)
+
+
+def test_a_loaded_bundle_lists_its_files_and_each_runs_labels_as_the_manifest_has_them(exported: pathlib.Path) -> None:
+    manifest = manifest_of(exported)
+
+    loaded = bundle.load(exported)
+
+    assert loaded.files == tuple(manifest['contents'])
+    assert 'summary.json' in loaded.files
+    assert [run.labels for run in loaded.runs] == [tuple(entry['labels']) for entry in manifest['runs']]
+    assert all(run.labels for run in loaded.runs)
 
 
 def test_a_scratch_run_keeps_its_scratch_mark_arm_seed_and_fold(exported: pathlib.Path) -> None:
@@ -305,7 +322,9 @@ def test_a_plan_whose_pin_another_plan_moved_still_gets_its_snapshot_from_its_ru
         moved = bundle.export(store, plan, runs, tmp_path / 'moved', embeddings=False, out=quiet)
 
     assert (moved / 'snapshot.html').is_file()
-    assert bundle.load(moved).manifest['snapshot']['written'] is True
+    snapshot = bundle.load(moved).manifest['snapshot']
+    assert isinstance(snapshot, dict)
+    assert snapshot['written'] is True
 
 
 def test_a_folder_that_is_not_this_plans_bundle_is_refused_and_kept(

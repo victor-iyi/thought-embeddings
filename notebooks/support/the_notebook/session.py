@@ -92,6 +92,34 @@ class Session:
 
         return the.Store(self.store_root, remote=tier)
 
+    def session_folder(self) -> Path:
+        """The session folder, where this notebook writes its outputs and ledger.
+
+        Raises:
+            Stop: There is no session: the setup cell has not run.
+        """
+        if self.folder is None:
+            stop('There is no session folder: run the setup cell first (it makes one and says where).')
+
+        return self.folder
+
+    def device_name(self) -> the.compute.DeviceName:
+        """The device request as every `device=` argument takes it: `auto`, a backend, or a `(backend, index)` pair.
+
+        Raises:
+            Stop: The request names no backend this package knows, or its index is not a number.
+        """
+        import the  # noqa: PLC0415 - as above
+
+        backend, colon, index = self.device.partition(':')
+        if backend == 'auto' and not colon:
+            return 'auto'
+
+        if backend not in the.compute.BACKENDS or (colon and not index.isdigit()):
+            stop(f'THE_NB_DEVICE is {self.device!r}: name `auto`, a backend or `backend:index`.')
+
+        return (backend, int(index)) if colon else backend
+
     def card(self) -> dict[str, object]:
         """The facts `setup` recorded in `session.json`, or an empty dict outside a session."""
         if self.folder is None:
@@ -102,6 +130,40 @@ class Session:
             return {}
 
         return json.loads(path.read_text(encoding='utf-8'))
+
+    def host(self) -> Host:
+        """What `setup` recorded of the runtime, typed; empty outside a session or for a field it did not record."""
+        found = self.card().get('host')
+        record = found if isinstance(found, dict) else {}
+
+        return Host(
+            products=_texts(record.get('products')),
+            gpus=tuple(str(gpu['name']) for gpu in record.get('gpus') or [] if isinstance(gpu, dict) and 'name' in gpu),
+            card=_texts(record.get('card')),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Host:
+    """The runtime as the setup cell recorded it in `session.json`.
+
+    Attributes:
+        products: How each product (`wheel`, `binary`) was had: built, found or downloaded.
+        gpus: The names of the runtime's GPUs; empty without one.
+        card: The runtime card's rows by name (`runtime`, `rustc`, `gpu`, ...).
+    """
+
+    products: Mapping[str, str]
+    gpus: tuple[str, ...]
+    card: Mapping[str, str]
+
+
+def _texts(value: object) -> dict[str, str]:
+    """A JSON object of text values as a dict; anything else is empty."""
+    if not isinstance(value, dict):
+        return {}
+
+    return {str(name): str(text) for name, text in value.items()}
 
 
 def size(count: float) -> str:

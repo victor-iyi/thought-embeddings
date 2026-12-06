@@ -55,7 +55,7 @@ def route(card: Mapping[str, object]) -> tuple[list[str] | None, bool | None]:
     return requires, any(need in GAZE_NEEDS for requirement in requires for need in requirement.split('|'))
 
 
-def _embeddings(store: the.Store, run: the.runs.Run, path: Path, device: str) -> str:
+def _embeddings(store: the.Store, run: the.runs.Run, path: Path, device: the.compute.DeviceName) -> str:
     """Writes a run's embeddings of every role with their labels as a `numpy.savez` archive; returns their key."""
     embedded = the.nn.embed(store, run.key, role='all', device=device)
     readings = embedded.readings
@@ -130,7 +130,7 @@ def export_run(  # noqa: PLR0913 - one run's export, the options keyword-only
     scrub: Scrubber,
     *,
     embeddings: bool,
-    device: str,
+    device: the.compute.DeviceName,
     previous: Mapping[str, object] | None,
     old: Path,
 ) -> Exported:

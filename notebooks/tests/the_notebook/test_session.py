@@ -120,3 +120,66 @@ def test_the_session_is_read_once_per_environment_and_its_parameters_on_every_ca
     assert (first.params, second.params) == ({'seed': 1}, {'seed': 2})
     assert first.device == second.device == 'flex'
     assert third.device == 'cuda'
+
+
+@pytest.mark.parametrize(
+    ('request_text', 'expected'),
+    [('auto', 'auto'), ('flex', 'flex'), ('cuda:1', ('cuda', 1))],
+)
+def test_the_device_request_reads_as_the_typed_name_every_device_argument_takes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, request_text: str, expected: object
+) -> None:
+    set_session(monkeypatch, tmp_path, THE_NB_DEVICE=request_text)
+
+    assert session.current().device_name() == expected
+
+
+@pytest.mark.parametrize('request_text', ['tpu', 'cuda:first', 'auto:0'])
+def test_a_device_request_naming_no_backend_stops_the_cell(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, request_text: str
+) -> None:
+    set_session(monkeypatch, tmp_path, THE_NB_DEVICE=request_text)
+
+    with pytest.raises(session.Stop, match='THE_NB_DEVICE'):
+        session.current().device_name()
+
+
+def test_the_session_folder_is_there_inside_a_session_and_stops_the_cell_outside_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    set_session(monkeypatch, tmp_path)
+    inside = session.current()
+    outside = session.Session(
+        id='',
+        root=tmp_path,
+        workspace=tmp_path,
+        folder=None,
+        results=tmp_path,
+        tier=None,
+        device='auto',
+        fixture=False,
+        store_root=None,
+    )
+
+    assert inside.session_folder() == tmp_path / 'res' / 'notebooks' / 'sessions' / 's1'
+    with pytest.raises(session.Stop, match='setup cell'):
+        outside.session_folder()
+
+
+def test_the_host_record_is_read_typed_and_empty_where_setup_recorded_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    set_session(monkeypatch, tmp_path)
+    current = session.current()
+    assert current.folder is not None
+    current.folder.mkdir(parents=True)
+    host = {'products': {'wheel': 'built'}, 'gpus': [{'name': 'T4'}, {'index': 1}], 'card': {'rustc': '1.99'}}
+    (current.folder / 'session.json').write_text(session.json.dumps({'host': host}), encoding='utf-8')
+
+    found = current.host()
+
+    assert found.products == {'wheel': 'built'}
+    assert found.gpus == ('T4',)
+    assert found.card == {'rustc': '1.99'}
+    (current.folder / 'session.json').write_text('{}', encoding='utf-8')
+    assert current.host() == session.Host(products={}, gpus=(), card={})
