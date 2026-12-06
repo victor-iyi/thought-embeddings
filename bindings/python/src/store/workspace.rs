@@ -2,7 +2,8 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_native_store.py::test_a_store_inside_a_workspace_but_outside_its_res_is_warned_about`.
+//! Shown in use by
+//! `tests/store/test_native_store.py::test_a_store_inside_a_workspace_but_outside_its_res_is_warned_about`.
 
 use std::ffi::CString;
 use std::path::Path;

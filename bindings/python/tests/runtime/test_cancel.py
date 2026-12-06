@@ -15,7 +15,7 @@ import the
 import thought_embeddings
 from thought_embeddings import _native
 
-TESTS: Final[Path] = Path(__file__).resolve().parent
+TESTS: Final[Path] = Path(__file__).resolve().parents[1]
 """This folder, which a child process puts on its path to reach `conftest`."""
 
 # Short of the proxy's delay by far: a call that waited for the proxy's answer would take all of it.

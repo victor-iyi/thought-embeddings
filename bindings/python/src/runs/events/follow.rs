@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_runs.py::test_following_a_finished_run_reads_it_once_and_ends`.
+//! Shown in use by `tests/runs/test_runs.py::test_following_a_finished_run_reads_it_once_and_ends`.
 
 use std::time::Duration;
 

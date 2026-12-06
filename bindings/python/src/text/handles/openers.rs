@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_handles.py::test_a_fired_cancel_stops_open_encoder`.
+//! Shown in use by `tests/models/test_handles.py::test_a_fired_cancel_stops_open_encoder`.
 
 use std::sync::Arc;
 

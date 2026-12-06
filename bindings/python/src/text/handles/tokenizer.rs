@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_handles.py::test_a_tokenizer_gives_what_tokenize_gives`.
+//! Shown in use by `tests/models/test_handles.py::test_a_tokenizer_gives_what_tokenize_gives`.
 
 use std::sync::Arc;
 

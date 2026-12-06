@@ -15,7 +15,7 @@ import pytest
 import the
 import thought_embeddings
 
-ALIAS: Final[Path] = Path(__file__).resolve().parents[1] / 'python' / 'the'
+ALIAS: Final[Path] = Path(__file__).resolve().parents[2] / 'python' / 'the'
 """The `the` sources: the import shim and its typing shells."""
 
 

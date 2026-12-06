@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_native_store.py::test_params_are_part_of_the_key`.
+//! Shown in use by `tests/store/test_native_store.py::test_params_are_part_of_the_key`.
 
 use std::convert::Infallible;
 

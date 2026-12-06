@@ -103,8 +103,8 @@ pub(crate) fn to_py_verdict(error: Error) -> PyErr {
 ///
 /// # Examples
 ///
-/// Shown in use by `verdict.score(..., gallery='text-band')`, which `tests/test_verdict.py` calls without a `tol` to
-/// see the `ValueError`.
+/// Shown in use by `verdict.score(..., gallery='text-band')`, which `tests/verdict/test_verdict.py` calls without a
+/// `tol` to see the `ValueError`.
 pub(crate) fn gallery_spec(name: GalleryName, tol: Option<u32>) -> PyResult<GallerySpec> {
   let kind = name.name();
 

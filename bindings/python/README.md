@@ -169,8 +169,8 @@ The scripts in [`examples/`](examples/) each show one thing, in one folder per a
 | `runs/`       | following, awaiting and reading a run; TensorBoard; the dashboard                    |
 
 Run one from `bindings/python` as `uv run python examples/<folder>/<name>.py`; each takes `--help`.
-`tests/test_examples.py` runs them all. [`examples/README.md`](examples/README.md) lists what each shows, with the
-real-data commands.
+`tests/package/test_examples.py` runs them all. [`examples/README.md`](examples/README.md) lists what each shows,
+with the real-data commands.
 
 ## For contributors
 
@@ -190,6 +190,8 @@ python/thought_embeddings/   the package: one folder per module above
   _native/*.pyi              generated stubs, never edited by hand
 python/the/                  `import the`: alias shim + typing shells
 examples/<area>/              the scripts above, one folder per area
+tests/<area>/                pytest, one folder per area: package, runtime, store, data, view,
+                             verdict, models, runs; `conftest.py` beside them holds the shared fixtures
 tests/fixtures/zuco/         a two-file synthetic corpus
 tests/fixtures/zuco-parity/  the independent reader's digests of it
 tools/stub-gen               writes the stubs
@@ -219,15 +221,15 @@ uv run cargo run -p the-stub-gen -- --check  # what scripts/check.sh runs: fail 
 <details>
 <summary><b>Rules that tests enforce</b></summary>
 
-- A new native export is re-exported by its subpackage (`tests/test_package.py`).
-- A new module of the package gets a typing shell under `python/the` (`tests/test_alias.py`).
+- A new native export is re-exported by its subpackage (`tests/package/test_package.py`).
+- A new module of the package gets a typing shell under `python/the` (`tests/package/test_alias.py`).
 - A closed set of names is a Rust enum with `#[derive(Closed)]`, listed once in `choices!` (`src/choice.rs`) and
   exported as its module's alias (`const Policy: Alias<Policy>`). A call takes or returns `Choice<Policy>`, and the
-  stubs say `type Policy = Literal[...]` once and `policy: Policy` everywhere (`tests/test_package.py` checks
+  stubs say `type Policy = Literal[...]` once and `policy: Policy` everywhere (`tests/package/test_package.py` checks
   `CHOICES`). A defaulted argument keeps its default in the stubs by naming the alias as text: `policy: "Policy" =
   "all"`, or `"ir.EventKind"` for another module's.
 - Any other type PyO3 cannot infer goes in the signature as text: `-> "list[tuple[int, int]]"`.
-- Docstrings are Google style. Every `>>>` example runs against the fixture corpus (`tests/test_docstrings.py`),
+- Docstrings are Google style. Every `>>>` example runs against the fixture corpus (`tests/package/test_docstrings.py`),
   except the few marked `# doctest: +SKIP` that need real data or the network.
 
 </details>

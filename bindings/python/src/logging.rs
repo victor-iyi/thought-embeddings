@@ -196,7 +196,7 @@ pub(crate) enum LogLevel {
 ///
 /// # Examples
 ///
-/// Shown in use by `init_logging`, whose test `tests/test_native_logging.py` passes lower-case names.
+/// Shown in use by `init_logging`, whose test `tests/runtime/test_native_logging.py` passes lower-case names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LevelName(LogLevel);
 

@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_handles.py::test_an_encoder_gives_what_encode_gives`.
+//! Shown in use by `tests/models/test_handles.py::test_an_encoder_gives_what_encode_gives`.
 
 use std::convert::Infallible;
 

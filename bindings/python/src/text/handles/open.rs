@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_handles.py::test_an_encoder_keeps_its_model_when_the_store_loses_it`.
+//! Shown in use by `tests/models/test_handles.py::test_an_encoder_keeps_its_model_when_the_store_loses_it`.
 
 use std::sync::Arc;
 

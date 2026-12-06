@@ -160,7 +160,7 @@ def test_non_finite_params_are_refused(tmp_path: Path, params: str) -> None:
 
 def test_the_package_version_is_the_workspace_version() -> None:
     """`__version__` is the one version every crate inherits from the workspace manifest, whatever it is today."""
-    manifest = Path(__file__).resolve().parents[3] / 'Cargo.toml'
+    manifest = Path(__file__).resolve().parents[4] / 'Cargo.toml'
     workspace = tomllib.loads(manifest.read_text(encoding='utf-8'))['workspace']
 
     assert thought_embeddings.__version__ == workspace['package']['version']
@@ -177,7 +177,7 @@ def test_without_the_store_the_default_is_the_workspaces_res_store_from_any_fold
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With `THE_STORE` unset, the store is `res/store` in this workspace, even from a folder outside it."""
-    workspace = Path(__file__).resolve().parents[3]
+    workspace = Path(__file__).resolve().parents[4]
     monkeypatch.delenv('THE_STORE', raising=False)
 
     # Outside the workspace neither the folder nor the interpreter (often a uv or Homebrew Python) is inside it; the

@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_convert.py::test_every_record_is_plain_python`.
+//! Shown in use by `tests/package/test_convert.py::test_every_record_is_plain_python`.
 
 use std::convert::Infallible;
 use std::fmt::{self, Display};

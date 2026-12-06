@@ -18,7 +18,7 @@ use crate::view::{Hint, Typed};
 /// # Examples
 ///
 /// Shown in use by every record class's `to_dict` (`Metric.to_dict`, `Scorecard.to_dict`), whose keys
-/// `tests/test_verdict.py` checks against the `TypedDict` the stubs name.
+/// `tests/verdict/test_verdict.py` checks against the `TypedDict` the stubs name.
 pub(super) fn dict<'py, H: Hint>(py: Python<'py>, value: &impl Serialize) -> PyResult<Typed<'py, H>> {
   plain(py, value).map(Typed::new)
 }

@@ -11,18 +11,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from types import UnionType
-from typing import Final, Literal, TypeAliasType, Union, get_args, get_origin, get_type_hints, is_typeddict
+from typing import Final
 
 import numpy
 import pytest
+from conftest import mismatches
 from scipy import stats
 
 import thought_embeddings
 from thought_embeddings import verdict, view
 from thought_embeddings._native import verdict as _native_verdict
 
-CASES: Final[Path] = Path(__file__).resolve().parents[3] / 'crates' / 'the-verdict' / 'tests' / 'fixtures' / 'cases'
+CASES: Final[Path] = Path(__file__).resolve().parents[4] / 'crates' / 'the-verdict' / 'tests' / 'fixtures' / 'cases'
 """The synthetic cases `tools/verdict-cases` generates: seeded readings with exact ties planted on purpose."""
 
 RELATIVE: Final[float] = 1e-9
@@ -1432,100 +1432,6 @@ def test_a_sweep_is_indexed_by_position_from_either_end_and_by_name() -> None:
 
     with pytest.raises(TypeError, match='subject name or position'):
         sweep[1.5]  # type: ignore[index]
-
-
-def typed_dict_mismatches(value: object, hint: type, at: str) -> list[str]:
-    """Where a value departs from a `TypedDict`: it must hold exactly the declared keys, each of its declared type.
-
-    Args:
-        value (object): The value, as the binding returned it.
-        hint (type): The `TypedDict`.
-        at (str): Where the value sits, for the messages.
-
-    Returns:
-        list[str]: One line per departure; empty when the value fits.
-    """
-    if not isinstance(value, dict):
-        return [f'{at}: {type(value).__name__} is not a dict']
-
-    declared = hint.__required_keys__ | hint.__optional_keys__  # pyright: ignore[reportAttributeAccessIssue]
-    missing = sorted(hint.__required_keys__ - value.keys())  # pyright: ignore[reportAttributeAccessIssue]
-    extra = sorted(value.keys() - declared)
-    found = [f'{at}: missing {missing}, unexpected {extra}'] if missing or extra else []
-    fields = get_type_hints(hint)
-
-    return found + [
-        line for key in sorted(value.keys() & declared) for line in mismatches(value[key], fields[key], f'{at}.{key}')
-    ]
-
-
-def container_mismatches(value: object, hint: object, at: str) -> list[str]:
-    """Where a value departs from `list[X]` or `dict[K, V]`: the container, then each item.
-
-    Args:
-        value (object): The value, as the binding returned it.
-        hint (object): The `list` or `dict` type.
-        at (str): Where the value sits, for the messages.
-
-    Returns:
-        list[str]: One line per departure; empty when the value fits.
-    """
-    kind = get_origin(hint)
-
-    if not isinstance(value, kind):  # pyright: ignore[reportArgumentType]
-        return [f'{at}: {type(value).__name__} is not a {kind.__name__}']  # pyright: ignore[reportOptionalMemberAccess]
-
-    if isinstance(value, list):
-        (item,) = get_args(hint)
-
-        return [line for index, entry in enumerate(value) for line in mismatches(entry, item, f'{at}[{index}]')]
-
-    key_type, item = get_args(hint)
-
-    return [
-        line
-        for key, entry in value.items()  # pyright: ignore[reportAttributeAccessIssue]
-        for line in mismatches(key, key_type, f'{at} key') + mismatches(entry, item, f'{at}[{key!r}]')
-    ]
-
-
-def mismatches(value: object, hint: object, at: str = 'record') -> list[str]:
-    """Where a value the binding returned departs from the type that names it, walking every nested record.
-
-    A `TypedDict` must hold exactly its declared keys (no more, no fewer); a union must match one of its members, a
-    `Literal` one of its values, a list or dict each of its items.
-
-    Args:
-        value (object): The value, as the binding returned it.
-        hint (object): The type the stubs give it.
-        at (str): Where the value sits, for the messages.
-
-    Returns:
-        list[str]: One line per departure; empty when the value fits.
-    """
-    origin = get_origin(hint)
-
-    if isinstance(hint, TypeAliasType):
-        found = mismatches(value, hint.__value__, at)
-    elif is_typeddict(hint):
-        found = typed_dict_mismatches(value, hint, at)  # pyright: ignore[reportArgumentType]
-    elif origin is Union or isinstance(hint, UnionType):
-        members = [mismatches(value, member, at) for member in get_args(hint)]
-        found = [] if any(not member for member in members) else min(members, key=len)
-    elif origin is Literal:
-        found = [] if value in get_args(hint) else [f'{at}: {value!r} is not one of {get_args(hint)}']
-    elif origin in (list, dict):
-        found = container_mismatches(value, hint, at)
-    elif hint is None or hint is type(None):
-        found = [] if value is None else [f'{at}: {value!r} is not None']
-    else:
-        # A bool is an int to Python, but a record never holds one where a number belongs; an int is a float there.
-        number = isinstance(value, int) and not isinstance(value, bool)
-        fits = (hint is float and (number or isinstance(value, float))) or (hint is int and number)
-        fits = fits or (hint not in (int, float) and isinstance(value, hint))  # pyright: ignore[reportArgumentType]
-        found = [] if fits else [f'{at}: {value!r} is not {hint}']
-
-    return found
 
 
 def test_every_record_dict_has_exactly_the_keys_and_types_its_typeddict_declares() -> None:

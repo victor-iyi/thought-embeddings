@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_convert.py::test_a_verdict_record_dict_equals_its_json`.
+//! Shown in use by `tests/package/test_convert.py::test_a_verdict_record_dict_equals_its_json`.
 
 use pyo3::BoundObject as _;
 use pyo3::prelude::*;

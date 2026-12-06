@@ -25,7 +25,7 @@ import thought_embeddings
 from thought_embeddings import _native, ir, view
 from thought_embeddings.view import batches
 
-SRC: Final[Path] = Path(__file__).resolve().parents[1] / 'src'
+SRC: Final[Path] = Path(__file__).resolve().parents[2] / 'src'
 """The Rust sources of the binding, which the awaitable-names test reads."""
 
 ROUNDS: Final[int] = 20
@@ -506,6 +506,10 @@ def test_samples_many_equals_samples_concatenated(tmp_path: Path) -> None:
 
         for at, each in enumerate(expected):
             np.testing.assert_array_equal(samples[offsets[at] : offsets[at + 1]], each)
+
+    # The rest reads the `concat` view, which the store hands back from the loop's last pass.
+    epochs = reading.epochs('fixation', 'eeg', policy='concat')
+    rows = np.array([cast('int', epochs.row(index)) for index in range(len(epochs))], dtype=np.uint32)
 
     assert max(len(epochs.samples(int(row))) for row in rows) > 1, 'a concat epoch has segments'
 

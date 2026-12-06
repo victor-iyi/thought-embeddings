@@ -5,8 +5,8 @@
 //! # Examples
 //!
 //! Shown in use by
-//! `tests/test_view.py::test_every_report_and_spec_dict_has_exactly_the_keys_and_types_its_typeddict_declares`, and in
-//! the stubs, where `View.recordings` reads `list[thought_embeddings.ir.layout.RecordingEntryRecord]`.
+//! `tests/view/test_view.py::test_every_report_and_spec_dict_has_exactly_the_keys_and_types_its_typeddict_declares`,
+//! and in the stubs, where `View.recordings` reads `list[thought_embeddings.ir.layout.RecordingEntryRecord]`.
 
 use super::{Hint, record_hint};
 

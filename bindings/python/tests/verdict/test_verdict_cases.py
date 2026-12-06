@@ -11,7 +11,7 @@ from typing import Final
 import numpy
 import pytest
 
-WORKSPACE: Final[Path] = Path(__file__).resolve().parents[3]
+WORKSPACE: Final[Path] = Path(__file__).resolve().parents[4]
 """The workspace holding this package."""
 
 GENERATOR: Final[Path] = WORKSPACE / 'tools' / 'verdict-cases'

@@ -159,7 +159,7 @@ box.replaceChildren(...drawn);";
 ///
 /// # Examples
 ///
-/// Shown in use by `tests/test_runs.py::test_a_scorecards_bars_draw_each_metric_as_its_dict_holds_it`.
+/// Shown in use by `tests/runs/test_runs.py::test_a_scorecards_bars_draw_each_metric_as_its_dict_holds_it`.
 fn bars(card: &Scorecard, options: &Value, compact: bool, items: &mut Vec<Item>, fallback: &mut String) {
   for metric in &card.metrics {
     if let Ok(drawn) = serde_json::to_value(metric) {

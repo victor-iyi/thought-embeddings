@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_view.py::test_a_fit_is_refused_in_another_fold`.
+//! Shown in use by `tests/view/test_view.py::test_a_fit_is_refused_in_another_fold`.
 
 use std::sync::Arc;
 

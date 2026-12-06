@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_convert.py::test_every_dict_has_string_keys_in_sorted_order`.
+//! Shown in use by `tests/package/test_convert.py::test_every_dict_has_string_keys_in_sorted_order`.
 
 use std::borrow::Cow;
 

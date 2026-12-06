@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_aio.py::test_events_table_columns_equal_the_iterated_events`.
+//! Shown in use by `tests/runtime/test_aio.py::test_events_table_columns_equal_the_iterated_events`.
 
 use serde_json::Value;
 use the::runs::reader::{ReadLine, Source};

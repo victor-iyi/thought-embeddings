@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_ergonomics.py::test_every_view_class_has_a_repr_naming_what_it_is`.
+//! Shown in use by `tests/view/test_ergonomics.py::test_every_view_class_has_a_repr_naming_what_it_is`.
 
 use std::sync::Arc;
 

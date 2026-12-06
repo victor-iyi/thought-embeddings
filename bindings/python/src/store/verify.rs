@@ -3,7 +3,7 @@
 //! # Examples
 //!
 //! Shown in use by
-//! `tests/test_native_store.py::test_verify_many_answers_for_every_key_in_order_past_a_corrupt_or_missing_one`.
+//! `tests/store/test_native_store.py::test_verify_many_answers_for_every_key_in_order_past_a_corrupt_or_missing_one`.
 
 use the::store::{Cancel, Key, Store, Verification};
 

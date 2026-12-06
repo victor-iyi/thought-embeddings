@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_runs.py::test_events_read_in_order_and_filtered_by_kind`.
+//! Shown in use by `tests/runs/test_runs.py::test_events_read_in_order_and_filtered_by_kind`.
 
 use std::sync::Arc;
 

@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_ergonomics.py::test_a_frame_has_a_length_and_splits_iterate_their_folds`.
+//! Shown in use by `tests/view/test_ergonomics.py::test_a_frame_has_a_length_and_splits_iterate_their_folds`.
 
 use std::sync::Arc;
 

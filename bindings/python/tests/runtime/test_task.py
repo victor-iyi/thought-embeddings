@@ -16,7 +16,7 @@ from conftest import CORPUS
 import thought_embeddings
 from thought_embeddings import _native
 
-TESTS: Final[Path] = Path(__file__).resolve().parent
+TESTS: Final[Path] = Path(__file__).resolve().parents[1]
 """This folder, which a child process puts on its path to reach `conftest`."""
 
 TASKS: Final[int] = 256

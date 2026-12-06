@@ -26,7 +26,7 @@ import the
 import thought_embeddings
 from thought_embeddings import _native
 
-TESTS: Final[Path] = Path(__file__).resolve().parent
+TESTS: Final[Path] = Path(__file__).resolve().parents[1]
 """This folder, which a child process puts on its path to reach `conftest`."""
 
 TOOL: Final[Path] = TESTS.parent / 'tools' / 'aio-gen' / 'aio_gen.py'

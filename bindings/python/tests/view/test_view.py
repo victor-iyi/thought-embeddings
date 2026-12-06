@@ -12,8 +12,8 @@ from typing import Final, Literal
 
 import numpy as np
 import pytest
+from conftest import mismatches
 from scipy.signal import resample_poly
-from test_verdict import mismatches
 
 import thought_embeddings
 from thought_embeddings import _native, ir, view

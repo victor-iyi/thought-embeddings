@@ -18,7 +18,7 @@ from conftest import inside, literal, ticking
 import the
 import thought_embeddings
 
-BINARY: Final[Path] = Path(__file__).resolve().parents[3] / 'target' / 'debug' / 'the'
+BINARY: Final[Path] = Path(__file__).resolve().parents[4] / 'target' / 'debug' / 'the'
 """The `the` binary a development build leaves; `scripts/check.sh` builds it before the Python tests."""
 
 

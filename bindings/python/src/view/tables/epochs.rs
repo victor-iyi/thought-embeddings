@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_view.py::test_an_epochs_samples_are_the_rows_its_segments_name`.
+//! Shown in use by `tests/view/test_view.py::test_an_epochs_samples_are_the_rows_its_segments_name`.
 
 use std::sync::Arc;
 

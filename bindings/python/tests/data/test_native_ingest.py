@@ -49,7 +49,7 @@ def tree(record: object) -> Tree:
     return record
 
 
-REGISTRY = Path(__file__).resolve().parents[3] / 'datasets' / 'registry.toml'
+REGISTRY = Path(__file__).resolve().parents[4] / 'datasets' / 'registry.toml'
 """The dataset registry, read here independently of the Rust parser."""
 
 

@@ -3,7 +3,8 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_ir.py::test_each_ir_record_is_its_json_file_with_its_directories_and_sorted_keys`, which
+//! Shown in use by
+//! `tests/data/test_ir.py::test_each_ir_record_is_its_json_file_with_its_directories_and_sorted_keys`, which
 //! reads them through `open_recording`, `open_dataset` and `dataset_index`.
 
 use std::borrow::Cow;

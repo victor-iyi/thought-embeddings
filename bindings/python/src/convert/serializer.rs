@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_convert.py::test_a_large_unsigned_id_stays_an_exact_int`.
+//! Shown in use by `tests/package/test_convert.py::test_a_large_unsigned_id_stays_an_exact_int`.
 
 use pyo3::BoundObject as _;
 use pyo3::prelude::*;

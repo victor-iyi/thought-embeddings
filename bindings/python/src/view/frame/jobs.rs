@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_view.py::test_a_fold_gives_every_epoch_one_role_and_packs_each_one_whole`.
+//! Shown in use by `tests/view/test_view.py::test_a_fold_gives_every_epoch_one_role_and_packs_each_one_whole`.
 
 use std::sync::Arc;
 

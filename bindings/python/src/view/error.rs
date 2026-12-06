@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_view.py::test_requests_that_cannot_be_met_raise_with_the_choices`.
+//! Shown in use by `tests/view/test_view.py::test_requests_that_cannot_be_met_raise_with_the_choices`.
 
 use pyo3::prelude::*;
 use the::view::ViewError as Error;

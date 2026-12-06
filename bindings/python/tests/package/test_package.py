@@ -210,7 +210,7 @@ def test_importing_the_package_does_not_import_numpy() -> None:
 
 def test_the_rebuild_keys_cover_every_crate_the_extension_links() -> None:
     """The extension is rebuilt by uv when any crate the `the` facade depends on changes, and not for the-cli."""
-    package = Path(__file__).resolve().parents[1]
+    package = Path(__file__).resolve().parents[2]
     crates = package.parents[1] / 'crates'
 
     keys = {

@@ -5,7 +5,8 @@ script takes `--help`.
 
 > [!TIP]
 > Each works in a temporary store, deleted on exit, unless you pass `--root DIR` (`verify_parity.py --real` uses the
-> default store, so its build is kept). `tests/test_examples.py` runs them all, so they stay in step with the API.
+> default store, so its build is kept). `tests/package/test_examples.py` runs them all, so they stay in step with the
+> API.
 
 ## Every script
 

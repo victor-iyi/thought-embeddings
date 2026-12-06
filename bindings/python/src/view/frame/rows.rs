@@ -2,7 +2,7 @@
 //!
 //! # Examples
 //!
-//! Shown in use by `tests/test_view.py::test_rows_are_taken_as_a_uint32_or_int64_array_or_any_ints`.
+//! Shown in use by `tests/view/test_view.py::test_rows_are_taken_as_a_uint32_or_int64_array_or_any_ints`.
 
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyOverflowError;

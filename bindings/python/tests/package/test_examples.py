@@ -8,7 +8,7 @@ from typing import Final
 
 import pytest
 
-EXAMPLES: Final[Path] = Path(__file__).resolve().parents[1] / 'examples'
+EXAMPLES: Final[Path] = Path(__file__).resolve().parents[2] / 'examples'
 """The package's runnable examples."""
 
 SCRIPTS: Final[dict[str, Path]] = {path.name: path for path in sorted(EXAMPLES.glob('*/*.py'))}

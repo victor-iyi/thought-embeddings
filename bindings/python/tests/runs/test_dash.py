@@ -15,7 +15,7 @@ from conftest import inside
 
 import the
 
-ASSETS: Final[Path] = Path(__file__).resolve().parents[3] / 'crates' / 'the-dash' / 'assets'
+ASSETS: Final[Path] = Path(__file__).resolve().parents[4] / 'crates' / 'the-dash' / 'assets'
 """The dashboard's assets, which the extension embeds."""
 
 
