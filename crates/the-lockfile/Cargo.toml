@@ -1,0 +1,23 @@
+[package]
+name = "the-lockfile"
+description = "Closure v2 and `closures.lock`: each workspace package's closure, and the check that keeps the file current."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+# No build script and no workspace crate below it: testguard rewrites `closures.lock` through this crate, so nothing
+# here may stop on a stale file the way the store's build does.
+[dependencies]
+blake3.workspace = true
+rayon.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+# Small workspaces cargo resolves for real, in scratch directories.
+tempfile.workspace = true
+
+[lints]
+workspace = true

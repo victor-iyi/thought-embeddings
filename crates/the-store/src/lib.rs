@@ -97,8 +97,6 @@ mod hex;
 pub mod io;
 mod key;
 mod location;
-#[cfg(test)]
-mod lockfile;
 mod manifest;
 #[expect(
   unsafe_code,

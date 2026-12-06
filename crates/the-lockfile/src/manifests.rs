@@ -1,7 +1,7 @@
 //! The two fingerprints `closures.lock` is checked against, the file's reader, and the check that stops a stale build.
 //!
-//! One file, compiled by the store's build script, by testguard and by the store's tests, so the hashes the check
-//! compares cannot drift between them. It reads files and never starts cargo.
+//! One module, used by the store's build script and by testguard, so the hashes the check compares cannot drift
+//! between them. It reads files and never starts cargo.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

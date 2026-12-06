@@ -3,8 +3,8 @@
 //! For each workspace package, `cargo tree --target all` lists the packages its own default features compile through
 //! normal and build edges; each row is joined with `Cargo.lock` for its source and checksum and the sorted rows are
 //! hashed. A path proc-macro package is left out, its dependencies kept. A feature another workspace crate turns on
-//! never enters, and the answer is the same on every machine. Compiled by testguard, which writes `closures.lock`,
-//! and by the store's tests; the build script only reads the file.
+//! never enters, and the answer is the same on every machine. Used by testguard, which writes `closures.lock`; the
+//! store's build script only reads the file.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

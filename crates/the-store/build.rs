@@ -10,9 +10,8 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-// The same file testguard compiles to write and check `closures.lock`, so the two hash alike.
-#[path = "src/lockfile/manifests.rs"]
-mod manifests;
+// The same check testguard runs to write and verify `closures.lock`, so the two hash alike.
+use the_lockfile::manifests;
 
 /// The first `Cargo.lock` at or above `start` (the crate's manifest directory): the lock of the workspace this crate
 /// is built in.
@@ -23,15 +22,13 @@ fn find_lock(start: &Path) -> Option<PathBuf> {
     .find(|lock| lock.is_file())
 }
 
-/// Emits `THE_LOCK_HASH` and writes `closures.rs`, watching `closures.lock`, the lock, the manifests and the checker.
+/// Emits `THE_LOCK_HASH` and writes `closures.rs`, watching `closures.lock`, the lock and the manifests.
 ///
 /// # Errors
 ///
 /// An environment variable Cargo sets is missing, or `closures.rs` cannot be written. A stale or missing
 /// `closures.lock` stops the build through `cargo::error`, with the command to run.
 fn main() -> Result<(), Box<dyn Error>> {
-  println!("cargo:rerun-if-changed=src/lockfile/manifests.rs");
-
   let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
   let mut table = String::from("/// Each workspace package's closure hash, sorted by package name.\n");
 

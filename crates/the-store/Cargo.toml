@@ -24,8 +24,7 @@ bytemuck.workspace = true
 zstd.workspace = true
 
 [build-dependencies]
-blake3.workspace = true
-toml.workspace = true
+the-lockfile.workspace = true
 
 [dev-dependencies]
 # Random splits of a body across writes, for the hashing writers.

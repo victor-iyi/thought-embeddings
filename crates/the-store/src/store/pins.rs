@@ -446,7 +446,7 @@ impl Store {
         Err(error) => return Err(io(&path)(error)),
       };
 
-      match text.trim().parse() {
+      match text.trim().parse::<Key>() {
         Ok(key) => out.push((name, key)),
         Err(error) if strict => {
           return Err(StoreError::GcRefused(format!(

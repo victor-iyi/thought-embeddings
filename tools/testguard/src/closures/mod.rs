@@ -2,8 +2,8 @@
 //!
 //! The check reads three kinds of file and never starts cargo, so it runs where cargo's cache lacks the crates of
 //! other platforms. Writing and verifying run `cargo tree --target all` for every workspace package and need them.
-//! The closure code is the store's own, compiled here by path: this tool must not depend on `the-store`, whose
-//! build stops on the very file this tool rewrites.
+//! The closure code is `the-lockfile`, the one the store's build script checks with: this tool must not depend on
+//! `the-store`, whose build stops on the very file this tool rewrites.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -12,12 +12,8 @@ use std::process::ExitCode;
 
 use anyhow::Context as _;
 
-#[path = "../../../../crates/the-store/src/lockfile/closure.rs"]
-mod closure;
-#[path = "../../../../crates/the-store/src/lockfile/manifests.rs"]
-mod manifests;
-
-use manifests::{CLOSURES_LOCK, Locked};
+use the_lockfile::closure;
+use the_lockfile::manifests::{self, CLOSURES_LOCK, Locked};
 
 /// What `testguard closures` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

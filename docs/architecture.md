@@ -12,8 +12,7 @@ Read it bottom up. Dashed crates are placeholders. The exact edges are in each c
 feature: `net` for `the-ingest` and `the-hub` -> `the-io`, `fixtures` for `the-bench` -> `the-adapter` and
 `the-train`. The facade's re-exports live in `crates/the/src/lib.rs`.
 
-The shape is deliberate. Tests in `crates/the-store/src/lockfile/tests/resolved.rs` hold the first, second and fourth
-rule:
+The shape is deliberate. Tests in `crates/the-lockfile/src/tests/resolved.rs` hold the first, second and fourth rule:
 
 | Rule | What it buys |
 | --- | --- |

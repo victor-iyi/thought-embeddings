@@ -465,6 +465,7 @@ The system is written once, in Rust, and reached three ways:
 | -------------- | ------------------------------------------------------------------------------------------------------------- |
 | `the-store`    | Content-addressed artifacts, verified reads, tiers, pins, GC, NPY columns, per-crate closures                 |
 | `the-macros`   | The derives the store re-exports: `Closed` (a closed set of names) and `Id` (a typed identifier)              |
+| `the-lockfile` | Each workspace package's closure and the check that keeps `closures.lock` current (store build, testguard)    |
 | `the-io`       | The one async runtime, for sockets and timers                                                                 |
 | `the-ir`       | Dataset-agnostic IR: streams, spans, events, extents, features, texts by content id, capabilities             |
 | `the-adapter`  | The adapter contract (Adapter, Native, Parity, Source) and shared format readers (MAT v5, MAT v7.3)           |

@@ -8,8 +8,8 @@ use std::process::Command;
 
 use super::super::closure::{entry, fresh, parse, tree};
 use super::super::manifests::{Entry, check, manifests};
+use super::TestResult;
 use super::{workspace, workspace_at};
-use crate::testing::TestResult;
 
 /// What a test returns when it builds a fixture.
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;

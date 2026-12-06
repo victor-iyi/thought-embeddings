@@ -8,6 +8,7 @@ members = [
 ]
 default-members = [
   "crates/the-macros",
+  "crates/the-lockfile",
   "crates/the-store",
   "crates/the-io",
   "crates/the-ir",
@@ -44,6 +45,7 @@ authors = [
 [workspace.dependencies]
 # Internal crates.
 the-macros = { path = "crates/the-macros" }
+the-lockfile = { path = "crates/the-lockfile" }
 the-store = { path = "crates/the-store" }
 the-io = { path = "crates/the-io" }
 the-ir = { path = "crates/the-ir" }
@@ -140,7 +142,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 # The dashboard's server. It keeps its own query parser and serde_json bodies: no `query` or `json` extractor.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 # The checksum dataset hosts (OSF, Zenodo, OpenNeuro) publish for each file, checked as the file streams in.
-sha2 = "0.11.2"
+sha2 = "0.11.3"
 bytemuck = { version = "1.25.2", features = ["derive", "min_const_generics"] }
 # Only the streaming encoder and decoder are used: no legacy formats, array helpers or dictionary builder.
 zstd = { version = "0.14.5", default-features = false }
@@ -181,7 +183,7 @@ ciborium = "0.2.2"
 crc32fast = "1.5.6"
 # Host and GPU readings for the dashboard. `nvml-wrapper` loads NVIDIA's library at run time and fails softly
 # without it, so it is a dependency on every target and every machine type-checks the probe; `macmon` is macOS only.
-sysinfo = { version = "0.40.4", default-features = false, features = ["system", "gpu"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "gpu"] }
 macmon = { version = "0.12.2", default-features = false }
 nvml-wrapper = "0.13.0"
 # Runs our exported ONNX graph on the CPU in a test; optional in `the-nn`, behind `onnx-run`.

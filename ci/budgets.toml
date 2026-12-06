@@ -388,6 +388,10 @@ wall_secs = 60
 rss_mib = 5
 wall_secs = 10
 
+[binary."the-lockfile:lib"]
+rss_mib = 37
+wall_secs = 10
+
 [binary."the-macros:lib"]
 rss_mib = 5
 wall_secs = 10

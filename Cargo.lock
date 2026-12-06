@@ -7274,6 +7274,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "the-lockfile"
+version = "0.2.0"
+dependencies = [
+ "blake3",
+ "rayon",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "the-macros"
 version = "0.2.0"
 dependencies = [
@@ -7345,6 +7355,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "the-lockfile",
  "the-macros",
  "thiserror 2.0.21",
  "toml",
@@ -7384,6 +7395,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "the-lockfile",
  "thiserror 2.0.21",
  "toml",
 ]

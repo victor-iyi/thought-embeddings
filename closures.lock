@@ -1,10 +1,10 @@
 # Written by `cargo run -p the-testguard -- closures`. Never edited by hand.
-lock = "27eba2e12657b946c9c13effb614c89d45e517f23ef1c6fdd5b626c2eeab48e3"
-manifests = "fcf17fcdcfe1b53d3d53a200141e8bc3c706d9a29ee9538cca20eec9ab21c5f4"
+lock = "4c8fbcc5c0d5df43850c66b714c17f9a73b2b377ba174d9875a6760409ade783"
+manifests = "4ec8422d57de926783a8d35b1cff7db5f69139a5529b352dcaa7c5d70480eda5"
 
 [closure.the]
-packages = 433
-hash = "8edbe68bc8d63470637c867ec7d2c64154c5ff595dace371d4abfbad795e7399"
+packages = 434
+hash = "c4b64463b8035bc1baf6025c6ee4f91626a65a262f97bb2d2e1de30446c658cc"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -319,6 +319,7 @@ list = [
   "the-ir",
   "the-kernels",
   "the-lens",
+  "the-lockfile",
   "the-nn",
   "the-runs",
   "the-store",
@@ -442,8 +443,8 @@ list = [
 ]
 
 [closure.the-adapter]
-packages = 57
-hash = "9fe465fa6b86b5a5665ee07466edced1ace04fa016143f27184a816a14bc3bab"
+packages = 58
+hash = "b98aa8aa532c7875632850e349faa2a71a2faa6429cc961aeaaa838093323e0d"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -484,6 +485,7 @@ list = [
   "syn 3.0.10",
   "the-adapter",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -505,8 +507,8 @@ list = [
 ]
 
 [closure.the-bench]
-packages = 434
-hash = "b18fd681fb54abf5333545ab1eb2859d01356cf96bff3cb7a61fda4147a96d0a"
+packages = 435
+hash = "8b0a1471c33e746528ea50a5bca03607fb311d02324d8fd5769e3cad32e8b6ad"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -822,6 +824,7 @@ list = [
   "the-ir",
   "the-kernels",
   "the-lens",
+  "the-lockfile",
   "the-nn",
   "the-runs",
   "the-store",
@@ -945,8 +948,8 @@ list = [
 ]
 
 [closure.the-cli]
-packages = 462
-hash = "d261f1e50b8f4d49a15a10f21381c2233a7b9763084ac7e9e016892d0fa024ca"
+packages = 463
+hash = "7bd041c54798821c2c897cce1934523b5a0e47e749270e25eda180527068d77f"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -1287,6 +1290,7 @@ list = [
   "the-ir",
   "the-kernels",
   "the-lens",
+  "the-lockfile",
   "the-nn",
   "the-runs",
   "the-store",
@@ -1413,8 +1417,8 @@ list = [
 ]
 
 [closure.the-compute]
-packages = 221
-hash = "0fc6b1007e31be405a100b25ea28b9552c0319f28b60f1b1a11703d8b8d929ca"
+packages = 222
+hash = "2fdb0f7ee5567a074d5b6c136c0511d29519a9ab31b020cac5dfa84b3babb4c0"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -1594,6 +1598,7 @@ list = [
   "tempfile 3.27.0",
   "textdistance 1.1.2",
   "the-compute",
+  "the-lockfile",
   "the-store",
   "thiserror 1.0.69",
   "thiserror 2.0.21",
@@ -1640,8 +1645,8 @@ list = [
 ]
 
 [closure.the-dash]
-packages = 184
-hash = "a567d556de255fd33fa4e6d8801f373db6abd1168bad991ac1dbb1278cbeeff8"
+packages = 185
+hash = "6fce2931a2b74b9505f7ef9646adb4c6cb4b2dfe56d821e6685f761e9b137097"
 list = [
   "arrayvec 0.7.9",
   "atomic-waker 1.1.2",
@@ -1764,6 +1769,7 @@ list = [
   "the-io",
   "the-ir",
   "the-lens",
+  "the-lockfile",
   "the-runs",
   "the-store",
   "the-verdict",
@@ -1830,8 +1836,8 @@ list = [
 ]
 
 [closure.the-data]
-packages = 58
-hash = "47494937b2c0fd118835e640857895598bbdeae282362f97b9f922429d11992a"
+packages = 59
+hash = "6de2e5170a08770842f16c10bb535b0b783d28976412ecb1657a42825d8cb131"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -1873,6 +1879,7 @@ list = [
   "the-adapter",
   "the-data",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -1894,8 +1901,8 @@ list = [
 ]
 
 [closure.the-formats]
-packages = 60
-hash = "38ded17da4d7187fadf6dfd3b68c68845a5ea7a15ef91ae9cd48ad5221d42eb9"
+packages = 61
+hash = "ebd2d690f62f1acaca52607d6bf7995abea8e86b6820e46eaa7d96db2a61f518"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -1940,6 +1947,7 @@ list = [
   "syn 2.0.119",
   "syn 3.0.10",
   "the-formats",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -1960,8 +1968,8 @@ list = [
 ]
 
 [closure.the-hub]
-packages = 106
-hash = "abf06924fafc9faebc9a8fd21a93a8240408441e0325ed6a38ac119aa7e8a8a9"
+packages = 107
+hash = "aa7b2c1d370d73ff3fdb0356313c7a33adff32f2623084a9568ae9e4145b0d31"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -2032,6 +2040,7 @@ list = [
   "the-hub",
   "the-ingest",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -2072,8 +2081,8 @@ list = [
 ]
 
 [closure.the-ingest]
-packages = 95
-hash = "51049a7a6648fa647a4ddb20f1dfa6c499ae9e6bce4629856eeb13e1836df1ef"
+packages = 96
+hash = "100f1fb09d43a892bab24585469fb0da6b5fd63fa2a1458755866d18109b7c3f"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -2136,6 +2145,7 @@ list = [
   "the-adapter",
   "the-ingest",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -2173,8 +2183,8 @@ list = [
 ]
 
 [closure.the-io]
-packages = 64
-hash = "a4e2c5540baac1c8e503eedea16d228b145879721a5f14a0a60555b273d5c8a8"
+packages = 65
+hash = "aa9f306afac7091ce46aff0b6d47dffe76add6837a8444164e763c0c9c7ec3b9"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -2220,6 +2230,7 @@ list = [
   "syn 2.0.119",
   "syn 3.0.10",
   "the-io",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -2243,8 +2254,8 @@ list = [
 ]
 
 [closure.the-ir]
-packages = 54
-hash = "ed55516bf4c7bbd901ca72169e141799573ed6b87fda78ce59e409dee1ea6d3b"
+packages = 55
+hash = "7f5399f67362c4ba80f987fca2d3fb460543860185abb45580848167691a0bf1"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -2283,6 +2294,7 @@ list = [
   "syn 2.0.119",
   "syn 3.0.10",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -2303,8 +2315,8 @@ list = [
 ]
 
 [closure.the-kernels]
-packages = 52
-hash = "2e34e0b28f284d7702603884ff1cff9ee482f11ef11e23cd4da9bd3f788901f8"
+packages = 53
+hash = "928d443c794f7d1a676449d3fdc0911188bb3c3647f431a796a86bd96651adfd"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -2343,6 +2355,7 @@ list = [
   "syn 2.0.119",
   "syn 3.0.10",
   "the-kernels",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -2361,8 +2374,8 @@ list = [
 ]
 
 [closure.the-lens]
-packages = 71
-hash = "0b9c28a709a6979d17f8394e642ebf4aaa2ee156ef6443926138490fc381123b"
+packages = 72
+hash = "5ca04cfa932e390c9e370dde35ca8ded9557fbdf51534af198cb9cab44a65216"
 list = [
   "arrayvec 0.7.9",
   "autocfg 1.5.1",
@@ -2413,6 +2426,7 @@ list = [
   "syn 3.0.10",
   "the-ir",
   "the-lens",
+  "the-lockfile",
   "the-runs",
   "the-store",
   "the-verdict",
@@ -2437,6 +2451,40 @@ list = [
   "zstd-sys 2.2.0+zstd.1.6.0",
 ]
 
+[closure.the-lockfile]
+packages = 28
+hash = "4376f38e46da7847f2f95573ef2099fbc37508203c855b98def19b4064a8d488"
+list = [
+  "arrayvec 0.7.9",
+  "blake3 1.8.9",
+  "cc 1.13.0",
+  "cfg-if 1.0.5",
+  "constant_time_eq 0.6.2",
+  "cpufeatures 0.3.1",
+  "crossbeam-deque 0.8.8",
+  "crossbeam-epoch 0.9.21",
+  "crossbeam-utils 0.8.23",
+  "either 1.19.0",
+  "find-msvc-tools 0.1.17",
+  "libc 0.2.191",
+  "proc-macro2 1.0.107",
+  "quote 1.0.47",
+  "rayon 1.12.0",
+  "rayon-core 1.13.0",
+  "rustversion 1.0.23",
+  "serde_core 1.0.229",
+  "serde_derive 1.0.229",
+  "serde_spanned 1.1.3",
+  "shlex 2.0.1",
+  "syn 3.0.10",
+  "the-lockfile",
+  "toml 1.2.3+spec-1.1.0",
+  "toml_datetime 1.1.3+spec-1.1.0",
+  "toml_parser 1.1.7+spec-1.1.0",
+  "unicode-ident 1.0.27",
+  "winnow 1.0.5",
+]
+
 [closure.the-macros]
 packages = 4
 hash = "20be20f1689260f04b020c03fa909505a79f104892749077a717df07499ac3ea"
@@ -2448,8 +2496,8 @@ list = [
 ]
 
 [closure.the-nn]
-packages = 224
-hash = "2e82573218edb4f04a20f243d2de847486d112de87cf8aa13b7ec79a9645d65e"
+packages = 225
+hash = "061d9677a13201482c6ece83fe8c253c564fd6a4ada761400418b0e75b2772b8"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -2631,6 +2679,7 @@ list = [
   "the-compute",
   "the-formats",
   "the-kernels",
+  "the-lockfile",
   "the-nn",
   "the-store",
   "thiserror 1.0.69",
@@ -2678,8 +2727,8 @@ list = [
 ]
 
 [closure.the-py]
-packages = 703
-hash = "19639f2a09ee74738edd15f0b804136f29a18417bca7e4c081d14b468331b9d6"
+packages = 704
+hash = "4c33d66863ebd4fe775a9b58b2f892f8095b62af4400f9897b65e0a2c994cd65"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -3213,6 +3262,7 @@ list = [
   "the-ir",
   "the-kernels",
   "the-lens",
+  "the-lockfile",
   "the-nn",
   "the-py",
   "the-runs",
@@ -3387,8 +3437,8 @@ list = [
 ]
 
 [closure.the-runs]
-packages = 52
-hash = "641b3353e982cd7c1774ba413c6df8f875aeca3895cabab0a69c18ac8cc3b324"
+packages = 53
+hash = "65216e524542713304697c4ca4b447a29ee0cc036cb93930da5211643787d5de"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -3426,6 +3476,7 @@ list = [
   "shlex 2.0.1",
   "syn 2.0.119",
   "syn 3.0.10",
+  "the-lockfile",
   "the-runs",
   "the-store",
   "thiserror 2.0.21",
@@ -3445,8 +3496,8 @@ list = [
 ]
 
 [closure.the-store]
-packages = 51
-hash = "856f8e724f04d0200f47286e8f30899b28925655d8bf6c31acbd2602a277013a"
+packages = 52
+hash = "1eb1e9e55d48337605f1c9e4855d5d8a34a40531ee1d99f5e682e05f1c410df4"
 list = [
   "arrayvec 0.7.9",
   "blake3 1.8.9",
@@ -3484,6 +3535,7 @@ list = [
   "shlex 2.0.1",
   "syn 2.0.119",
   "syn 3.0.10",
+  "the-lockfile",
   "the-store",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -3527,8 +3579,8 @@ list = [
 ]
 
 [closure.the-telepath]
-packages = 238
-hash = "a238267a60b4a3b6b18e86f5f934a242953049d9b39510d89e4292be4443492e"
+packages = 239
+hash = "3754410109c6ed5d403ea3d9decca688ae61481187883d6b5fbfc7b59b71de17"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -3718,6 +3770,7 @@ list = [
   "the-formats",
   "the-ir",
   "the-kernels",
+  "the-lockfile",
   "the-nn",
   "the-store",
   "the-telepath",
@@ -3771,8 +3824,8 @@ list = [
 ]
 
 [closure.the-testguard]
-packages = 63
-hash = "7333a83b5b2ef9e96033eb697eb1338180c597ce59ad124eb9e36d242beb0b4f"
+packages = 64
+hash = "bc980e0441d63ba1c049e085af1e1c321947355d244f881ed1bc842c842c0c22"
 list = [
   "anstream 1.0.1",
   "anstyle 1.0.15",
@@ -3822,6 +3875,7 @@ list = [
   "strsim 0.11.1",
   "syn 3.0.10",
   "terminal_size 0.4.4",
+  "the-lockfile",
   "the-testguard",
   "thiserror 2.0.21",
   "thiserror-impl 2.0.21",
@@ -3840,8 +3894,8 @@ list = [
 ]
 
 [closure.the-text]
-packages = 299
-hash = "d102d06db57912cbc2c1786b9d691b836f2b77d14409d3c5da7beac69e43274c"
+packages = 300
+hash = "382419143352493ca8b9c27beba793031a8cfb2dcba2f1bf2132302a14db7060"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -4079,6 +4133,7 @@ list = [
   "the-hub",
   "the-ingest",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "the-text",
   "the-verdict",
@@ -4145,8 +4200,8 @@ list = [
 ]
 
 [closure.the-train]
-packages = 244
-hash = "e2d050f17e94210f0aff2299f4923be8fdcb2bc1c9ca3c8d3ad941a85a3fda53"
+packages = 245
+hash = "3014c8049726615193bc35951cf7701c08327fd8cbdc745ce56255bcdb3bd6be"
 list = [
   "addr2line 0.27.1",
   "adler2 2.0.1",
@@ -4339,6 +4394,7 @@ list = [
   "the-io",
   "the-ir",
   "the-kernels",
+  "the-lockfile",
   "the-nn",
   "the-runs",
   "the-store",
@@ -4395,8 +4451,8 @@ list = [
 ]
 
 [closure.the-verdict]
-packages = 69
-hash = "291b8dbbc83c9bd3b2dd14eb0fbff8705be62612f43ae7f18fd4cdca5832740d"
+packages = 70
+hash = "74e92fc69b302faa850363a7cb097b6bbf148cec347229ad8d51a93c72b71ad2"
 list = [
   "arrayvec 0.7.9",
   "autocfg 1.5.1",
@@ -4446,6 +4502,7 @@ list = [
   "syn 2.0.119",
   "syn 3.0.10",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "the-verdict",
   "the-view",
@@ -4470,8 +4527,8 @@ list = [
 ]
 
 [closure.the-view]
-packages = 64
-hash = "637839b8b7e968d3457dd85b3a6a2d4ebc9415df70a5bf2a5be03c38e11434f0"
+packages = 65
+hash = "9bcf8a6cd0f248e119a40247c83b915291f24b6e21ba9ef85d948adf57a92071"
 list = [
   "arrayvec 0.7.9",
   "autocfg 1.5.1",
@@ -4518,6 +4575,7 @@ list = [
   "syn 2.0.119",
   "syn 3.0.10",
   "the-ir",
+  "the-lockfile",
   "the-store",
   "the-view",
   "thiserror 2.0.21",

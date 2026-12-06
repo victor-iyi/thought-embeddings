@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use super::closure::{LockPackage, entry, parse, render};
 use super::manifests::{CLOSURES_LOCK, Entry, Locked, WRITE_COMMAND, check, lock_hash, manifests, manifests_hash};
-use crate::testing::TestResult;
+
+/// A test that fails with any error it meets.
+type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const LOCK: &str = r#"
 version = 4
